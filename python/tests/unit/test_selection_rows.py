@@ -1054,3 +1054,92 @@ def test_unreadable_managed_row_keeps_its_index(monkeypatch: pytest.MonkeyPatch)
     assert result[5].element is rows[5]
     with pytest.raises(ActionError, match="row 0, column 0"):
         result[0].cell(0)
+
+
+@pytest.mark.parametrize("realized", [True, False])
+@pytest.mark.parametrize("mapped", [True, False])
+def test_unreadable_row_managed_cell_fallback(monkeypatch, page, realized, mapped):
+    import importlib
+    from types import SimpleNamespace as NS
+
+    from wintestkit.backends.element import WpfElement
+    from wintestkit.errors import UIAError
+
+    resolver = importlib.import_module("wintestkit.engine.resolve")
+    raw = FakeElement("DataGrid", "Grid")
+
+    def ref(name, kind):
+        return NS(object_id=name, generation=1, type=NS(name=kind))
+
+    grid_ref, row_ref, cell_ref = (
+        ref("grid", "DataGrid"),
+        ref("row", "DataGridRow"),
+        ref("cell", "DataGridCell"),
+    )
+    item_ref = ref("item", "Item")
+
+    def value(scalar=None, object_ref=None):
+        return NS(value=NS(status="ok", scalar=scalar, object_ref=object_ref, runtime_type="Item"))
+
+    class Client:
+        def read(self, object_id, generation, paths, **kwargs):
+            name = paths[0][0].name
+            if object_id == "grid":
+                return ([value(object_ref=item_ref)], None)
+            if object_id == "row":
+                assert name == "Item"
+                return ([value(object_ref=item_ref)], None)
+            if name == "Column":
+                assert paths[0][1].name == "DisplayIndex"
+                return ([value(0)], None)
+            assert name == "Text" and paths[0][0].kind == "object"
+            return ([value("Summary")], None)
+
+        def query_find_all(self, locator, **kwargs):
+            name = locator.predicates[0].value
+            return NS(
+                complete=True,
+                matches=([row_ref] if realized else []) if name == "DataGridRow" else [cell_ref],
+            )
+
+    grid = WpfElement(Client(), grid_ref, 1)
+    monkeypatch.setattr(actions, "uia_of", lambda el: raw)
+    monkeypatch.setattr(resolver, "uia_of", lambda el: raw)
+    monkeypatch.setattr(actions, "wpf_capable", lambda el: True)
+    monkeypatch.setattr(actions, "to_managed", lambda el: grid)
+    target = raw if mapped else grid
+    monkeypatch.setattr(actions, "grid_headers", lambda el: ["Label"])
+    monkeypatch.setattr(actions, "grid_header_index", lambda el, name: 0)
+    monkeypatch.setattr(patterns, "grid_size", lambda el: (1, 1))
+
+    def unavailable(*args):
+        raise UIAError("gone", element_gone=True)
+
+    monkeypatch.setattr(patterns, "grid_item", unavailable)
+    rows = actions.grid_data_rows(target)
+    if not realized:
+        with pytest.raises(ActionError, match="row 0, column 0"):
+            rows[0].cell(0)
+        return
+    cell = rows[0].cell(0)
+    assert isinstance(cell, WpfElement) and cell.ref is cell_ref
+    assert rows[0].cell_text(0) == "Summary"
+    assert actions.get_text(cell) == "Summary"
+    locator = page.grid.cell(0, "Label").locator
+    assert resolver._apply_item(target, locator, "window", locator).ref is cell_ref
+
+
+def test_unreadable_cell_without_inspector(monkeypatch):
+    from wintestkit.errors import UIAError
+
+    raw = FakeElement("DataGrid", "Grid")
+    row = actions.GridRow(0, None, raw, None, 0, 1, set(), [])
+
+    def unavailable(*args):
+        raise UIAError("gone", element_gone=True)
+
+    monkeypatch.setattr(actions, "uia_of", lambda el: el)
+    monkeypatch.setattr(patterns, "grid_item", unavailable)
+    monkeypatch.setattr(actions, "to_managed", unavailable)
+    with pytest.raises(ActionError, match="row 0, column 0"):
+        row.cell(0)
