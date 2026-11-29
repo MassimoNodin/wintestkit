@@ -284,12 +284,17 @@ def _attach_managed(
                 log.info("inspector session of pid %d expired while idle", identity.pid)
             _inspector_attempted.add(identity)
         attach_limit = time.monotonic() + config.attach_timeout
-        caller_limited = deadline < attach_limit
+        # An implicit attach is one-time setup, not part of the lookup that triggered it: it gets
+        # the whole attach budget, so a lookup's short slice of time (a poll of a wait, one window
+        # of an application search) cannot cut off an injection that is still loading. An
+        # explicit attach keeps the caller's deadline.
+        attach_deadline = min(deadline, attach_limit) if explicit else attach_limit
+        caller_limited = attach_deadline < attach_limit
         try:
             client = registry.attach(
                 identity,
                 target_hwnd=target_hwnd,
-                deadline=min(deadline, attach_limit),
+                deadline=attach_deadline,
                 **({"spy_invoke": True} if spy_invoke else {}),
             )
         except Exception as exc:

@@ -336,11 +336,34 @@ def test_concurrent_wait_respects_its_own_deadline(
     assert not thread.is_alive()
 
 
+def test_implicit_attach_gets_the_whole_attach_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lookup's short slice of time must not cut off a first injection that is still loading."""
+    monkeypatch.setattr(sessions, "SessionRegistry", FakeRegistry)
+    monkeypatch.setattr(probe, "current_identity", _identity)
+    cfg = load_config(tmp_path, {"inspector.enabled": True, "inspector.attach": "on-demand"})
+    with runtime.config_scope(cfg):
+        registry = runtime.inspector_sessions()
+        deadlines: list[float] = []
+
+        def fail(*args: Any, deadline: float, **kwargs: Any) -> Any:
+            deadlines.append(deadline - time.monotonic())
+            raise InspectorUnavailableError("did not finish", code="injectionStalled")
+
+        monkeypatch.setattr(registry, "attach", fail)
+        for _ in range(2):
+            with pytest.raises(InspectorUnavailableError, match="did not finish"):
+                runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
+        # One attempt with the whole budget; its failure is the process's, so it is not retried.
+        assert len(deadlines) == 1 and deadlines[0] > cfg.inspector.attach_timeout - 1
+
+
 @pytest.mark.parametrize(
     ("code", "message"),
     [("timeout", "readiness deadline expired"), ("injectionStalled", "did not finish")],
 )
-def test_caller_limited_attach_timeout_is_retried(
+def test_caller_limited_explicit_attach_timeout_is_retried(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, message: str
 ) -> None:
     monkeypatch.setattr(sessions, "SessionRegistry", FakeRegistry)
@@ -355,7 +378,9 @@ def test_caller_limited_attach_timeout_is_retried(
             raise InspectorUnavailableError(message, code=code)
 
         monkeypatch.setattr(registry, "attach", fail)
-        for _ in range(2):
-            with pytest.raises(InspectorUnavailableError, match=message):
-                runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
+        with pytest.raises(InspectorUnavailableError, match=message):
+            runtime.attach_managed(_identity(42), deadline=time.monotonic() + 0.5)
+        # The explicit attempt was cut off by its caller, so the next lookup attaches again.
+        with pytest.raises(InspectorUnavailableError, match=message):
+            runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
         assert len(calls) == 2

@@ -78,6 +78,9 @@ inspector:
 
 Redaction names from configuration layers are additive. There are no inspector environment
 variable overrides. By default, the inspector attaches after the first WPF window appears.
+An attach that a lookup starts on its own (`on-launch` or `on-demand`) always gets the whole
+`attach_timeout`, even when the lookup has less time left, so the first managed lookup of a process
+can take up to that long; an explicit attach keeps the deadline it is given.
 If the application restarts itself, the new process is attached when a test touches its window.
 Set `attach: on-demand` to attach on the first managed query, `enabled: false` to disable
 inspection, or `attach: manual` to require explicit attachment.
