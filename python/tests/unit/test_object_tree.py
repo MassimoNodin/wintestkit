@@ -305,6 +305,17 @@ def test_index_and_duplicates_follow_the_object_tree_order(app_walk):
         assert result[0].ref.object_id == expected
 
 
+def test_object_tree_search_skips_windows_without_an_object_tree(app_walk):
+    label = Locator(automation_id="x", tree="objects", depth=2, app_scope=True)
+    # A native window of the same application has no object tree: it holds no candidates.
+    app_walk.windows.insert(0, SimpleNamespace(framework_id="Win32", key=3))
+    assert walk(app_walk, label) == ["main", "dialog"]
+    # With no WPF window at all, the link still reports that it needs one.
+    del app_walk.windows[1:]
+    with pytest.raises(InvalidLocatorError, match="needs a WPF window"):
+        walk(app_walk, label)
+
+
 # -- the migration finders -----------------------------------------------------------------------
 
 

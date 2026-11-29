@@ -768,7 +768,16 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
     readiness_errors: list[InspectorUnavailableError] = []
     node_ordinals: dict[str, int] = {}
     type_ordinals: dict[str, int] = {}
-    for window in scope.app.top_level_windows():
+    windows = scope.app.top_level_windows()
+    if locator.tree == "objects" and locator.uia_form is None:
+        # Only a WPF window has an object tree; other windows of the application (a native
+        # dialog, a splash screen) hold no candidates for this link.
+        auto = runtime.get_config().backend == "auto"
+        wpf_windows = [window for window in windows if auto and window.framework_id == "WPF"]
+        if windows and not wpf_windows:
+            locator.for_uia()  # raises the object-tree error
+        windows = wpf_windows
+    for window in windows:
         wpf_window = window.framework_id == "WPF" and runtime.get_config().backend == "auto"
         link = locator if wpf_window else locator.for_uia()
         if wpf_window and (locator.uia_form is not None or locator.tree is None):
