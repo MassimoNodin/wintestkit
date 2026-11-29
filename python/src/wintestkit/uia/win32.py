@@ -73,6 +73,8 @@ SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 
+GW_HWNDNEXT = 2
+GW_CHILD = 5
 GW_OWNER = 4
 GA_PARENT = 1
 GA_ROOT = 2
@@ -613,6 +615,22 @@ def desktop_windows() -> list[int]:
 def root_window(hwnd: int) -> int:
     """The top-level ancestor of ``hwnd`` (the window itself if it is top level)."""
     return int(GetAncestor(hwnd, GA_ROOT) or hwnd)
+
+
+def child_windows(hwnd: int, depth: int | None = None) -> list[int]:
+    """Child HWNDs in pre-order and z-order, optionally limited by HWND depth."""
+    found: list[int] = []
+
+    def visit(parent: int, level: int) -> None:
+        child = int(GetWindow(parent, GW_CHILD) or 0)
+        while child:
+            found.append(child)
+            if depth is None or level < depth:
+                visit(child, level + 1)
+            child = int(GetWindow(child, GW_HWNDNEXT) or 0)
+
+    visit(hwnd, 1)
+    return found
 
 
 def window_owner(hwnd: int) -> int:

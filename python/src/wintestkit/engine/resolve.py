@@ -69,6 +69,7 @@ from wintestkit.errors import (
     InspectorError,
     InspectorLimitError,
     InspectorUnavailableError,
+    InvalidLocatorError,
     LocatorError,
     NoUiaPeerError,
     UIAError,
@@ -231,6 +232,65 @@ def _query_root(root: TargetElement, link: Locator) -> TargetElement:
     return root
 
 
+def _window_query(root: TargetElement, link: Locator) -> list[TargetElement]:
+    """Search HWND descendants, then convert matching handles to ordinary UIA peers."""
+    __tracebackhide__ = True
+    from wintestkit.uia import win32
+    from wintestkit.uia.element import from_handle
+
+    if link.any_of or link.has is not None:
+        raise InvalidLocatorError('tree="windows" does not support any_of or has')
+    if link.automation_id is not None or link.control_type is not None:
+        raise InvalidLocatorError('tree="windows" accepts native window properties only')
+    fields = {
+        "wndclass": "class_name",
+        "wndcaption": "text",
+        "controlid": "control_id",
+        "wndstyle": "style",
+        "wndexstyle": "ex_style",
+        "wndprocessid": "process_id",
+        "wndthreadid": "thread_id",
+        "wndhandle": "handle",
+        "wndparent": "parent",
+        "wndowner": "owner",
+        "visible": "visible",
+        "enabled": "enabled",
+        "isvisible": "visible",
+        "isenabled": "enabled",
+        "visibleonscreen": "visible",
+    }
+    for key, _ in link.where:
+        if key.casefold() not in fields:
+            raise InvalidLocatorError(f'tree="windows" does not support property {key!r}')
+    node = uia_of(root)
+    while node is not None and not node.native_window_handle:
+        node = node.parent()
+    if node is None:
+        raise InvalidLocatorError('tree="windows" requires a scope with a native window handle')
+    backend = win32.Win32WindowBackend()
+    found: list[TargetElement] = []
+    for hwnd in win32.child_windows(node.native_window_handle, link.depth):
+        raw = backend.read(hwnd)
+        if raw is None:
+            continue
+        if link.class_name is not None and not match_value(link.class_name, raw.class_name):
+            continue
+        if link.name is not None and not match_value(link.name, raw.text or ""):
+            continue
+
+        def matches(key: str, expected: Any, hwnd: int = hwnd, raw: Any = raw) -> bool:
+            __tracebackhide__ = True
+            field = fields[key.casefold()]
+            actual = hwnd if field == "handle" else getattr(raw, field)
+            if field == "control_id" and isinstance(expected, str) and expected.isdecimal():
+                expected = int(expected)
+            return actual is not None and property_matches(actual, expected)
+
+        if all(matches(key, value) for key, value in link.where):
+            found.append(from_handle(hwnd))
+    return found
+
+
 def _match_link(
     scope: Scope,
     root: TargetElement,
@@ -248,6 +308,8 @@ def _match_link(
     is also what a link below a window node sees (the node's only child is its root visual).
     """
     __tracebackhide__ = True
+    if link.tree == "windows":
+        return _window_query(root, link)
     root = _query_root(root, link)
     if link.has is not None:
         return _match_has(
@@ -535,7 +597,10 @@ def _resolve_link(
     matches = _match_link(scope, root, link, full, first, use_index=True, root_level=root_level)
     # A migrated locator carries its ordinal as an index only in the UIA form, which is also how a
     # WinForms control is searched, through the agent or not.
-    if is_winforms_element(root):
+    if link.tree == "windows":
+        index = link.index
+        searched_in += " in the native window tree"
+    elif is_winforms_element(root):
         index = winforms_form(link).index
     elif isinstance(root, WpfElement):
         index = link.index
@@ -577,7 +642,16 @@ def _resolve_link(
             diagnostic_root = uia_of(root)
         except NoUiaPeerError:
             diagnostic_root = window_root
-        diagnostic = diagnose_not_found(diagnostic_root, link, searched_in, full)
+        if link.tree == "windows":
+            diagnostic = Diagnostic(
+                kind="not_found",
+                message=f"No element matches {link.describe()} in the native window tree",
+                locator=full.describe(),
+                searched_in=searched_in,
+                match_count=0,
+            )
+        else:
+            diagnostic = diagnose_not_found(diagnostic_root, link, searched_in, full)
         if isinstance(root, WpfElement) and isinstance(link.automation_id, str):
             hint = _wpf_id_hint(scope, root, window_root, link.automation_id)
             if hint:
@@ -779,7 +853,11 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
                     unreadable.append(getattr(found_below, "unreadable", None))
                     candidates.extend(found_below)
                 else:
-                    candidates.extend(query_all(root, child))
+                    candidates.extend(
+                        _window_query(root, child)
+                        if child.tree == "windows"
+                        else query_all(root, child)
+                    )
         for candidate in candidates:
             if not any(
                 other.same_as(cast(Any, candidate))

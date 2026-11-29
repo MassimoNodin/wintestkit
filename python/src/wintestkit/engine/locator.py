@@ -277,7 +277,7 @@ class Locator:
     #: ``"objects"`` searches the migration object tree of a WPF window: depth counts its levels,
     #: the first match is the pre-order one and ``index`` counts in that order. ``None`` is the UIA
     #: tree.
-    tree: Literal["objects"] | None = None
+    tree: Literal["objects", "windows"] | None = None
     #: The same link as the UIA tree understands it, used when the target is not a WPF window. Only
     #: its properties, ``where``, ``index``, ``any_of`` and ``has`` count; it is not serialized.
     uia_form: Locator | None = None
@@ -290,8 +290,8 @@ class Locator:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "where", normalize_where(dict(self.where), self.taken()))
-        if self.tree not in (None, "objects"):
-            raise ValueError(f"tree must be 'objects' or None, got {self.tree!r}")
+        if self.tree not in (None, "objects", "windows"):
+            raise ValueError(f"tree must be 'objects', 'windows' or None, got {self.tree!r}")
         if self.uia_form is not None and not isinstance(self.uia_form, Locator):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("uia_form must be a Locator")
         if self.control_type is not None:
@@ -396,7 +396,7 @@ class Locator:
         """This link as the UIA tree searches it: ``uia_form`` if it has one, else itself."""
         __tracebackhide__ = True
         if self.uia_form is None:
-            if self.tree is not None:
+            if self.tree == "objects":
                 raise InvalidLocatorError(
                     f"tree={self.tree!r} searches the WPF object tree: it needs a WPF window with "
                     "the inspector, not a UIA-only window or backend: uia"

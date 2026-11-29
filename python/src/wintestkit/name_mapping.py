@@ -476,8 +476,18 @@ class _Generator:
         used: set[str],
         blocked: bool,
         wpf: bool,
+        native_parent: bool = True,
     ) -> None:
         wpf = _is_wpf(node, wpf)
+        native = (
+            native_parent
+            and not wpf
+            and bool(node.properties)
+            and all(
+                name.casefold().startswith("wnd") or name.casefold() == "controlid"
+                for name, _ in node.properties
+            )
+        )
         alias = _unique(_identifier(node.label), used)
         declaration = _translate(node, window=False)
         for todo in declaration.todos:
@@ -499,9 +509,17 @@ class _Generator:
             managed = self.managed and wpf
             form = locator if managed else cast(Locator, locator.uia_form)
             where = list(form.where) if self.managed else self.class_todos(lines, alias, form.where)
+            if native:
+                where = [
+                    (name, value)
+                    for name, value in node.properties
+                    if name.casefold() not in {"wndclass", "wndcaption"}
+                ]
             self.note(form, where)
             lines.append(f"    {alias} = Element(")
             for key in ("automation_id", "name", "class_name", "index"):
+                if native and key == "automation_id":
+                    continue
                 value = getattr(form, key)
                 if value is not None:
                     lines.append(f"        {key}={_literal(value)},")
@@ -511,7 +529,9 @@ class _Generator:
                     f"            {_literal(key)}: {_literal(value)}," for key, value in where
                 )
                 lines.append("        },")
-            if managed:
+            if native:
+                lines.append('        tree="windows",')
+            elif managed:
                 lines.append('        tree="objects",')
             if not extended:
                 lines.append("        depth=1,")
@@ -522,7 +542,7 @@ class _Generator:
             self.declared += 1
             parent = alias
         for child in node.children:
-            self.elements(lines, child, parent, used, blocked, wpf)
+            self.elements(lines, child, parent, used, blocked, wpf, native)
 
     # the module ------------------------------------------------------------------------------
 
@@ -537,7 +557,15 @@ class _Generator:
             if node.children:
                 lines.append("")
             for child in node.children:
-                self.elements(lines, child, None, used, False, _is_wpf(node))
+                self.elements(
+                    lines,
+                    child,
+                    None,
+                    used,
+                    False,
+                    _is_wpf(node),
+                    any(name.casefold() == "wndclass" for name, _ in node.properties),
+                )
             classes.append(lines)
         if not classes:
             raise ValueError("no NameMapping windows were found below the process nodes")

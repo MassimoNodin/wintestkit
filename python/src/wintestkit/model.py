@@ -144,7 +144,7 @@ class ChildOptions(TypedDict, total=False):
     where: Mapping[str, WhereValue]
     any_of: Sequence[Mapping[str, Any]]
     has: Element[Any] | Locator
-    tree: Literal["objects"]
+    tree: Literal["objects", "windows"]
 
 
 class ChildGroupOptions(TypedDict, total=False):
@@ -158,7 +158,7 @@ class ChildGroupOptions(TypedDict, total=False):
     where: Mapping[str, WhereValue]
     any_of: Sequence[Mapping[str, Any]]
     has: Element[Any] | Locator
-    tree: Literal["objects"]
+    tree: Literal["objects", "windows"]
 
 
 _CHILD_FORBIDDEN = ("within", "depth", "window")
@@ -2261,7 +2261,7 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
         where: Mapping[str, WhereValue] | None = None,
         any_of: Sequence[Mapping[str, Any]] | None = None,
         has: Element[Any] | Locator | None = None,
-        tree: Literal["objects"] | None = None,
+        tree: Literal["objects", "windows"] | None = None,
     ) -> None:
         __tracebackhide__ = True
         self._init(
@@ -2296,7 +2296,7 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
         where: Mapping[str, WhereValue] | None = None,
         any_of: Sequence[Mapping[str, Any]] | None = None,
         has: Element[Any] | Locator | None = None,
-        tree: Literal["objects"] | None = None,
+        tree: Literal["objects", "windows"] | None = None,
     ) -> None:
         __tracebackhide__ = True
         if within is not None and (
@@ -2446,7 +2446,7 @@ class Elements(Element[BoundElement]):
         where: Mapping[str, WhereValue] | None = None,
         any_of: Sequence[Mapping[str, Any]] | None = None,
         has: Element[Any] | Locator | None = None,
-        tree: Literal["objects"] | None = None,
+        tree: Literal["objects", "windows"] | None = None,
     ) -> None:
         __tracebackhide__ = True
         self._init(
