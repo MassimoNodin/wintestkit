@@ -84,6 +84,23 @@ namespace WinTestKit.Inspector.Agent.Inspection
 
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPhysicalPoint(NativePoint point);
+        [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
+        [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hwnd);
+
+        /// <summary>
+        /// The WinForms control window at a physical screen point inside a WPF window: a WindowsFormsHost shows its control in a
+        /// child window that WPF hit testing does not see. Zero when the point is over WPF content or another window.
+        /// </summary>
+        private static IntPtr HostedWinFormsWindowAt(IntPtr hwnd, PointDto point)
+        {
+            if (!WinFormsNative.IsLoaded) return IntPtr.Zero;
+            IntPtr at = WindowFromPhysicalPoint(new NativePoint { X = (int)Math.Round(point.X), Y = (int)Math.Round(point.Y) });
+            if (at == IntPtr.Zero || at == hwnd || !IsChild(hwnd, at)) return IntPtr.Zero;
+            for (IntPtr current = at; current != IntPtr.Zero && current != hwnd; current = GetParent(current))
+                if (WinFormsNative.FromHandle(current) != null) return current;
+            return IntPtr.Zero;
+        }
 
         internal static int? VisualSiblingIndex(DependencyObject node)
         {
@@ -117,6 +134,8 @@ namespace WinTestKit.Inspector.Agent.Inspection
                 throw new ProtocolException(ErrorCodes.MappingFailed, "Invalid window handle.");
             HwndSource? source = HwndSource.FromHwnd(hwnd);
             if (source == null) return await HitTestWinFormsAsync(hwnd, point, deadline, timeoutMs, includePath, objectTree, token).ConfigureAwait(false);
+            IntPtr hosted = HostedWinFormsWindowAt(hwnd, point);
+            if (hosted != IntPtr.Zero) return await HitTestWinFormsAsync(hosted, point, deadline, timeoutMs, includePath, objectTree, token).ConfigureAwait(false);
             DateTime end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             if (deadline < end) end = deadline;
             int remaining = (int)Math.Max(0, (end - DateTime.UtcNow).TotalMilliseconds);

@@ -375,6 +375,10 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                     var labels = hit.Path!.Select(n => n.Label).ToArray();
                     Assert.Equal("Window", labels[0]);
                     Assert.Equal(new[] { "WindowsFormsHost", "HostedSeriesChart", "Label" }, labels.Skip(labels.Length - 3));
+                    // A pick through the WPF window's own handle reaches the hosted control too.
+                    var windowHandle = await ui.Dispatcher.InvokeAsync(() => new System.Windows.Interop.WindowInteropHelper(window).Handle).Task;
+                    var picked = await service.HitTestAsync(windowHandle.ToInt64(), new PointDto { X = point.screen.X, Y = point.screen.Y }, Deadline, 2000, None, true);
+                    Assert.Equal(labels, picked.Path!.Select(n => n.Label).ToArray());
                 }
                 finally { await ui.Dispatcher.InvokeAsync(() => window.Close()).Task; }
             }
