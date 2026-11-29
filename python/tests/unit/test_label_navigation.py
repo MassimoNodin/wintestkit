@@ -208,3 +208,29 @@ def test_a_window_node_is_labelled_by_the_x_name_of_its_root_visual(monkeypatch)
     assert root.label == 'WPFObject("SettingsViewWindow")'
     assert fake.resolve(from_label(fake.app, root.full_name)) is named
     runtime.reset()
+
+
+def test_window_nodes_raise_when_the_inspector_cannot_be_reached(monkeypatch):
+    from types import SimpleNamespace
+
+    from wintestkit.engine import objects
+    from wintestkit.errors import InspectorMappingError, InspectorUnavailableError
+
+    windows = [SimpleNamespace(framework_id="WPF"), SimpleNamespace(framework_id="WPF")]
+    app = SimpleNamespace(top_level_windows=lambda: windows)
+
+    def unreachable(window):
+        raise InspectorUnavailableError("Inspector readiness deadline expired", code="timeout")
+
+    # Leaving the windows out would report an application with no children.
+    monkeypatch.setattr(objects, "route", unreachable)
+    with pytest.raises(InspectorUnavailableError, match="readiness"):
+        objects.window_nodes(app)  # type: ignore[arg-type]
+
+    def unmapped(window):
+        raise InspectorMappingError("Window mapping is ambiguous", code="ambiguous")
+
+    # A window that cannot be mapped is still just left out.
+    monkeypatch.setattr(objects, "route", unmapped)
+    assert objects.window_nodes(app) == []  # type: ignore[arg-type]
+    runtime.reset()

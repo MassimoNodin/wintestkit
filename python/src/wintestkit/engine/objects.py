@@ -15,7 +15,7 @@ from wintestkit.backends.element import TargetElement, WpfElement
 from wintestkit.engine.locator import Locator
 from wintestkit.engine.managed import operation_deadline
 from wintestkit.engine.wpf_resolve import query, route
-from wintestkit.errors import InspectorLimitError, UIAError, WtkError
+from wintestkit.errors import InspectorLimitError, InspectorUnavailableError, UIAError, WtkError
 from wintestkit.inspector.paths import PathSegment
 from wintestkit.uia.element import UIAElement
 
@@ -80,7 +80,11 @@ def wpf_children(parent: WpfElement) -> list[Child]:
 
 
 def window_nodes(app: App) -> list[Child]:
-    """The window nodes of an application: one per top-level WPF window, in window order."""
+    """The window nodes of an application: one per top-level WPF window, in window order.
+
+    A window that closes or cannot be mapped is left out. When the inspector itself cannot be
+    reached, the error is raised: leaving its windows out would report wrong children and ordinals.
+    """
     __tracebackhide__ = True
     nodes: list[Child] = []
     for window in app.top_level_windows():
@@ -93,6 +97,8 @@ def window_nodes(app: App) -> list[Child]:
             title = read_node(root)
             node_type = labels.window_node_type(title.type_name, title.name)
             nodes.append(Child(root, labels.ObjectNode(node_type, title.text, "")))
+        except InspectorUnavailableError:
+            raise
         except (WtkError, UIAError):
             continue
     return nodes
