@@ -3885,6 +3885,7 @@ export interface QueryFindAllResult {
  */
 export interface QueryUnreadable {
   count: number;
+  checked?: number;
   reasons: {
     [k: string]: number;
   };
