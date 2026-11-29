@@ -22,7 +22,7 @@ using WinTestKit.Inspector.Protocol;
 
 namespace WinTestKit.Inspector.Agent.Inspection
 {
-    public sealed partial class WpfInspectionService : IInspectionService, IItemsInspectionService, IStylingInspectionService, IResourceInspectionService, IMemberEventsInspectionService, IParentInspectionService, ISpyFieldInspectionService, ISpyMethodInspectionService, IExactMappingCapability, IQueryInspectionService, IStateInspectionService, IWaitInspectionService, IActionInspectionService, IRealizeInspectionService, IHitTestInspectionService, IWriteInspectionService, ISpyInvokeInspectionService, Events.IEventInspectionService
+    public sealed partial class WpfInspectionService : IInspectionService, IHandOutLedger, IItemsInspectionService, IStylingInspectionService, IResourceInspectionService, IMemberEventsInspectionService, IParentInspectionService, ISpyFieldInspectionService, ISpyMethodInspectionService, IExactMappingCapability, IQueryInspectionService, IStateInspectionService, IWaitInspectionService, IActionInspectionService, IRealizeInspectionService, IHitTestInspectionService, IFocusInspectionService, IWriteInspectionService, ISpyInvokeInspectionService, Events.IEventInspectionService
     {
         private readonly DispatcherExecutor executor;
         private readonly ObjectRegistry registry;
@@ -84,6 +84,23 @@ namespace WinTestKit.Inspector.Agent.Inspection
 
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+        [DllImport("user32.dll")] private static extern IntPtr WindowFromPhysicalPoint(NativePoint point);
+        [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
+        [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr hwnd);
+
+        /// <summary>
+        /// The WinForms control window at a physical screen point inside a WPF window: a WindowsFormsHost shows its control in a
+        /// child window that WPF hit testing does not see. Zero when the point is over WPF content or another window.
+        /// </summary>
+        private static IntPtr HostedWinFormsWindowAt(IntPtr hwnd, PointDto point)
+        {
+            if (!WinFormsNative.IsLoaded) return IntPtr.Zero;
+            IntPtr at = WindowFromPhysicalPoint(new NativePoint { X = (int)Math.Round(point.X), Y = (int)Math.Round(point.Y) });
+            if (at == IntPtr.Zero || at == hwnd || !IsChild(hwnd, at)) return IntPtr.Zero;
+            for (IntPtr current = at; current != IntPtr.Zero && current != hwnd; current = GetParent(current))
+                if (WinFormsNative.FromHandle(current) != null) return current;
+            return IntPtr.Zero;
+        }
 
         internal static int? VisualSiblingIndex(DependencyObject node)
         {
@@ -107,15 +124,18 @@ namespace WinTestKit.Inspector.Agent.Inspection
             return node;
         }
 
-        public Task<Protocol.HitTestResult> HitTestAsync(long nativeWindowHandle, PointDto point, DateTime deadline, int timeoutMs, CancellationToken ct, bool includePath = false) => RunAsync(async token =>
+        public Task<Protocol.HitTestResult> HitTestAsync(long nativeWindowHandle, PointDto point, DateTime deadline, int timeoutMs, CancellationToken ct, bool includePath = false, string? tree = null) => RunAsync(async token =>
         {
+            bool objectTree = tree == TreeKind.Objects;
             IntPtr hwnd;
             try { hwnd = new IntPtr(nativeWindowHandle); }
             catch (OverflowException) { throw new ProtocolException(ErrorCodes.MappingFailed, "Invalid window handle."); }
             if (GetWindowThreadProcessId(hwnd, out uint processId) == 0 || processId != (uint)Process.GetCurrentProcess().Id)
                 throw new ProtocolException(ErrorCodes.MappingFailed, "Invalid window handle.");
             HwndSource? source = HwndSource.FromHwnd(hwnd);
-            if (source == null) return await HitTestWinFormsAsync(hwnd, point, deadline, timeoutMs, includePath, token).ConfigureAwait(false);
+            if (source == null) return await HitTestWinFormsAsync(hwnd, point, deadline, timeoutMs, includePath, objectTree, token).ConfigureAwait(false);
+            IntPtr hosted = HostedWinFormsWindowAt(hwnd, point);
+            if (hosted != IntPtr.Zero) return await HitTestWinFormsAsync(hosted, point, deadline, timeoutMs, includePath, objectTree, token).ConfigureAwait(false);
             DateTime end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             if (deadline < end) end = deadline;
             int remaining = (int)Math.Max(0, (end - DateTime.UtcNow).TotalMilliseconds);
@@ -142,6 +162,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
                         while (target != null && !(target is UIElement) && !(target is ContentElement))
                             target = VisualTreeHelper.GetParent(target);
                         if (target == null) throw new ProtocolException(ErrorCodes.NotFound, "No hit.");
+                        if (objectTree && ObjectTree.Hidden(target)) target = ObjectTree.Parent(target) ?? target;
                         Protocol.InnerElementDto? inner = null;
                         if (root is UIElement inputRoot && inputRoot.InputHitTest(local) is ContentElement content)
                         {
@@ -159,24 +180,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
                         if (includePath)
                         {
                             var path = new List<ManagedNodeDto>();
-                            DependencyObject? current = target;
-                            while (current != null)
-                            {
-                                timed.Token.ThrowIfCancellationRequested();
-                                if (path.Count >= 256) throw new ProtocolException(ErrorCodes.LimitExceeded, "Hit test path limit reached.");
-                                AddNode(path, current);
-                                var identity = new NodeIdentityDto { SiblingIndex = VisualSiblingIndex(current) };
-                                if (current is FrameworkElement || current is FrameworkContentElement)
-                                {
-                                    string declaringType = current is FrameworkElement ? "System.Windows.FrameworkElement" : "System.Windows.FrameworkContentElement";
-                                    identity.XName = ReadIdentity(current, new PathSegment { Kind = "property", Name = "Name", DeclaringType = declaringType }, source.Dispatcher, timed.Token);
-                                }
-                                identity.AutomationId = ReadIdentity(current, new PathSegment { Kind = "uia", Name = "automation_id" }, source.Dispatcher, timed.Token);
-                                path[path.Count - 1].Identity = identity;
-                                if (ReferenceEquals(current, root)) break;
-                                current = current is Visual || current is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(current) : LogicalTreeHelper.GetParent(current);
-                            }
-                            if (current == null) throw new ProtocolException(ErrorCodes.MappingFailed, "Hit is not connected to the window root.");
+                            AppendWpfPath(path, target, root, objectTree, source.Dispatcher, timed.Token);
                             path.Reverse();
                             hit.Path = path;
                         }
@@ -186,6 +190,28 @@ namespace WinTestKit.Inspector.Agent.Inspection
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new ProtocolException(ErrorCodes.Timeout, "Request deadline elapsed."); }
             }
         }, ct);
+
+        private void AppendWpfPath(List<ManagedNodeDto> path, DependencyObject start, DependencyObject root, bool objectTree, Dispatcher dispatcher, CancellationToken token)
+        {
+            DependencyObject? current = start;
+            while (current != null)
+            {
+                token.ThrowIfCancellationRequested();
+                if (path.Count >= 256) throw new ProtocolException(ErrorCodes.LimitExceeded, "Hit test path limit reached.");
+                AddNode(path, current, objectTree);
+                var identity = new NodeIdentityDto { SiblingIndex = VisualSiblingIndex(current) };
+                if (current is FrameworkElement || current is FrameworkContentElement)
+                {
+                    string declaringType = current is FrameworkElement ? "System.Windows.FrameworkElement" : "System.Windows.FrameworkContentElement";
+                    identity.XName = ReadIdentity(current, new PathSegment { Kind = "property", Name = "Name", DeclaringType = declaringType }, dispatcher, token);
+                }
+                identity.AutomationId = ReadIdentity(current, new PathSegment { Kind = "uia", Name = "automation_id" }, dispatcher, token);
+                path[path.Count - 1].Identity = identity;
+                if (ReferenceEquals(current, root)) return;
+                current = objectTree ? ObjectTree.Parent(current) : current is Visual || current is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(current) : LogicalTreeHelper.GetParent(current);
+            }
+            throw new ProtocolException(ErrorCodes.MappingFailed, "Hit is not connected to the window root.");
+        }
 
         public Task<ActRealizeItemResult> RealizeItemAsync(ItemSearch search, DateTime deadline, int timeoutMs, CancellationToken ct) => RunAsync(async token =>
         {
@@ -231,8 +257,8 @@ namespace WinTestKit.Inspector.Agent.Inspection
         public Task<QueryFindResult> FindAsync(Locator locator, DateTime deadline, int timeoutMs, CancellationToken ct) =>
             RunAsync(token => query.FindAsync(locator, deadline, timeoutMs, token), ct);
 
-        public Task<QueryFindAllResult> FindAllAsync(Locator locator, DateTime deadline, int timeoutMs, CancellationToken ct) =>
-            RunAsync(token => query.FindAllAsync(locator, deadline, timeoutMs, token), ct);
+        public Task<QueryFindAllResult> FindAllAsync(Locator locator, DateTime deadline, int timeoutMs, string? continuation, CancellationToken ct) =>
+            RunAsync(token => query.FindAllAsync(locator, deadline, timeoutMs, continuation, token), ct);
 
         public Task<MappingDto> ResolveAsync(int[] runtimeId, long? nativeWindowHandle, CancellationToken ct) =>
             RunAsync(async token => await TryResolveWinFormsAsync(runtimeId, nativeWindowHandle, token).ConfigureAwait(false)
@@ -271,12 +297,12 @@ namespace WinTestKit.Inspector.Agent.Inspection
             return NewPage("", 0, "roots", "", nodes, Array.Empty<Diagnostic>(), size, token);
         }, ct);
 
-        public Task<ParentResult> ParentAsync(string objectId, long generation, CancellationToken ct) => RunAsync(async token =>
+        public Task<ParentResult> ParentAsync(string objectId, long generation, string? tree, CancellationToken ct) => RunAsync(async token =>
         {
             object target = GetObject(objectId, generation, out Dispatcher dispatcher);
             return await executor.ExecuteAsync(dispatcher, () =>
             {
-                object? parent = target is DependencyObject dependency ? TreeWalker.Parent(dependency) : WinFormsNative.ParentOf(target);
+                object? parent = target is DependencyObject dependency ? (tree == "objects" ? ObjectTree.Parent(dependency) : TreeWalker.Parent(dependency)) : WinFormsNative.ParentOf(target);
                 return new ParentResult { Handle = parent == null ? null : registry.Register(parent, dispatcher, inspector.DescribeType(parent.GetType())) };
             }, token).ConfigureAwait(false);
         }, ct);
@@ -285,7 +311,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
             int? pageSize, string? pageToken, CancellationToken ct) => RunAsync(async token =>
         {
             int size = PageSize(pageSize);
-            if (tree != TreeKind.Visual && tree != TreeKind.Logical)
+            if (tree != TreeKind.Visual && tree != TreeKind.Logical && tree != TreeKind.Objects)
                 throw new ProtocolException(ErrorCodes.InvalidParams, "Unknown tree kind.");
             object target = GetObject(objectId, generation, out Dispatcher dispatcher);
             PageDto<ManagedNodeDto> page;
@@ -296,8 +322,16 @@ namespace WinTestKit.Inspector.Agent.Inspection
             }
             var nodes = new List<ManagedNodeDto>();
             if (target is DependencyObject dependencyObject)
+            {
                 await CollectNodesAsync(dispatcher, () => TreeWalker.EnumerateChildren(dependencyObject, tree),
-                    nodes, new HashSet<object>(ReferenceComparer.Instance), walker.NewBudget(), token).ConfigureAwait(false);
+                    nodes, new HashSet<object>(ReferenceComparer.Instance), walker.NewBudget(), token, tree == TreeKind.Objects).ConfigureAwait(false);
+                await executor.ExecuteAsync(dispatcher, () =>
+                {
+                    object? child = WinFormsNative.HostedChild(dependencyObject);
+                    if (child != null) AddWinFormsNode(nodes, child, dispatcher);
+                    return true;
+                }, token).ConfigureAwait(false);
+            }
             else if (WinFormsNative.IsWinFormsObject(target))
                 await CollectWinFormsChildrenAsync(target, dispatcher, nodes, token).ConfigureAwait(false);
             page = NewPage(objectId, generation, "children", tree, nodes, Array.Empty<Diagnostic>(), size, token);
@@ -364,12 +398,16 @@ namespace WinTestKit.Inspector.Agent.Inspection
             return await executor.ExecuteAsync(dispatcher, () => inspector.GetBindings(target, memberKeys, registry, dispatcher), token).ConfigureAwait(false);
         }, ct);
 
-        public Task<int> ReleaseAsync(IReadOnlyList<string> objectIds, CancellationToken ct) => RunAsync(token =>
+        public Task<ReleaseResult> ReleaseAsync(IReadOnlyList<ReleaseItem> objects, CancellationToken ct) => RunAsync(token =>
         {
-            CheckCount(objectIds.Count, ProtocolLimits.MaxReleaseIds, true);
+            CheckCount(objects.Count, ProtocolLimits.MaxReleaseIds, true);
             token.ThrowIfCancellationRequested();
-            return Task.FromResult(registry.Release(objectIds));
+            return Task.FromResult(registry.Release(objects));
         }, ct);
+
+        public long BeginRequest() => registry.BeginRequest();
+        public void EndRequest(long token) => registry.EndRequest(token);
+        public void CountHandOuts(IReadOnlyList<KeyValuePair<string, long>> handles) => registry.CountHandOuts(handles);
 
         private async Task<IReadOnlyList<PathValue>> ReadValuesAsync(string objectId, long generation,
             IReadOnlyList<IReadOnlyList<PathSegment>> paths, CancellationToken ct)
@@ -457,24 +495,26 @@ namespace WinTestKit.Inspector.Agent.Inspection
             catch (Exception) { return null; }
         }
 
-        private void AddNode(List<ManagedNodeDto> nodes, DependencyObject target)
+        /// <summary>With <paramref name="objectTree"/> both child flags say whether the object tree (template parts hidden) has children below the node.</summary>
+        private void AddNode(List<ManagedNodeDto> nodes, DependencyObject target, bool objectTree = false)
         {
             if (nodes.Count >= ProtocolLimits.ScanMaxObjects)
                 throw new ProtocolException(ErrorCodes.LimitExceeded, "Tree scan limit reached.");
             var peer = PeerRuntimeIdAdapter.ExistingPeer(target);
             int[]? runtimeId = peer == null || !adapter.IsAvailable ? null : adapter.GetRuntimeId(peer);
+            bool hosted = WinFormsNative.HostedChild(target) != null;
             nodes.Add(new ManagedNodeDto
             {
                 Object = registry.Register(target, target.Dispatcher, inspector.DescribeType(target.GetType())),
                 Label = target.GetType().Name,
-                HasVisualChildren = TreeWalker.EnumerateChildren(target, TreeKind.Visual).Any(),
-                HasLogicalChildren = TreeWalker.EnumerateChildren(target, TreeKind.Logical).Any(),
+                HasVisualChildren = hosted || TreeWalker.EnumerateChildren(target, objectTree ? TreeKind.Objects : TreeKind.Visual).Any(),
+                HasLogicalChildren = hosted || TreeWalker.EnumerateChildren(target, objectTree ? TreeKind.Objects : TreeKind.Logical).Any(),
                 RuntimeId = runtimeId == null ? null : (int[])runtimeId.Clone()
             });
         }
 
         private async Task CollectNodesAsync(Dispatcher dispatcher, Func<IEnumerable<DependencyObject>> enumerate,
-            List<ManagedNodeDto> nodes, HashSet<object> seen, ScanBudget budget, CancellationToken ct)
+            List<ManagedNodeDto> nodes, HashSet<object> seen, ScanBudget budget, CancellationToken ct, bool objectTree = false)
         {
             IEnumerator<DependencyObject> iterator = await executor.ExecuteAsync(dispatcher, () => enumerate().GetEnumerator(), ct).ConfigureAwait(false);
             try
@@ -494,7 +534,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
                             DependencyObject current = iterator.Current;
                             if (!seen.Add(current)) continue;
                             if (!budget.Take()) throw new ProtocolException(ErrorCodes.LimitExceeded, "Tree scan limit reached.");
-                            AddNode(nodes, current);
+                            AddNode(nodes, current, objectTree);
                         }
                         return false;
                     }, ct).ConfigureAwait(false);
@@ -593,8 +633,9 @@ namespace WinTestKit.Inspector.Agent.Inspection
                 foreach (PathSegment segment in path) json.Add(segment.ToJson());
                 if (StrictJson.Serialize(json).Length > ProtocolLimits.MaxPathBytes)
                     throw new ProtocolException(ErrorCodes.LimitExceeded, "Path byte limit reached.");
-                if (path.Count > 1 && path.Any(segment => segment.Kind == SegmentKind.Type))
-                    throw new ProtocolException(ErrorCodes.InvalidParams, "Type path must contain one segment.");
+                // Type metadata describes the object a path reaches, so it can only end a path (type:Name@DataContext).
+                if (path.Count > 1 && path.Take(path.Count - 1).Any(segment => segment.Kind == SegmentKind.Type))
+                    throw new ProtocolException(ErrorCodes.InvalidParams, "Type metadata must be the final path segment.");
             }
         }
 

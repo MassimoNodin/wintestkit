@@ -10,6 +10,7 @@ import wintestkit
 
 EXPECTED = {
     "App",
+    "AsText",
     "BoundButton",
     "BoundCheckBox",
     "BoundComboBox",
@@ -72,6 +73,7 @@ EXPECTED = {
     "Window",
     "WtkConfig",
     "__version__",
+    "clipboard",
     "errors",
     "expect",
     "find",
@@ -80,6 +82,7 @@ EXPECTED = {
     "keyboard",
     "load_config",
     "log",
+    "soft",
     "step",
 }
 

@@ -43,6 +43,17 @@ def test_launch_policy_and_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         assert error.value.code == "blockedByPolicy"
         assert "Allow-list" in str(error.value)
 
+        # A slow injection does not fail the launch; managed lookups attach later.
+        for code in ("timeout", "injectionStalled"):
+
+            def slow(identity: ProcessIdentity, code: str = code, **kwargs: Any) -> Any:
+                raise InspectorUnavailableError("readiness deadline expired", code=code)
+
+            monkeypatch.setattr(runtime, "_attach_managed", slow)
+            with runtime.step("app.start", "app", "app") as record:
+                assert runtime.attach_on_launch(window, deadline=time.monotonic() + 2) == identity
+            assert record.args["attach_deferred"] == code
+
     for mode in ("manual", "on-demand"):
         with runtime.config_scope(load_config(tmp_path, {"inspector.attach": mode})):
             assert runtime.attach_on_launch(window, deadline=time.monotonic() + 2) is None

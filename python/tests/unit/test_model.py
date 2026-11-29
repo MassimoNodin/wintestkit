@@ -1105,6 +1105,19 @@ def test_unclassified_resolution_failure_remains_sensitive(
         page.status.type("ordinary text")
 
 
+@pytest.mark.parametrize("password", [False, True])
+def test_disabled_target_failure_follows_its_classification(
+    page: MainPage, recorder: Recorder, monkeypatch: pytest.MonkeyPatch, password: bool
+) -> None:
+    recorder.element.is_enabled = False
+    monkeypatch.setattr(actions, "is_password", lambda el: password)
+    for act in (lambda: page.status.type("ordinary text"), lambda: page.status.press("Enter")):
+        with pytest.raises(ActionError) as failure:
+            act()
+        assert ("details redacted" in str(failure.value)) is password
+        assert ("is disabled" in str(failure.value)) is not password
+
+
 def test_mouse_checked_state_and_unchanged_dialog(monkeypatch: pytest.MonkeyPatch) -> None:
     element = FakeElement("CheckBox", "Choice")
     state = [False]
@@ -1122,3 +1135,148 @@ def test_mouse_checked_state_and_unchanged_dialog(monkeypatch: pytest.MonkeyPatc
     assert clicks == ["mouse"]
     with pytest.raises(ActionError, match="may have opened a dialog"):
         actions.set_checked(element, False, mode="mouse", timeout=0)
+
+
+def test_exists_mode_acts_on_an_offscreen_item_the_agent_can_scroll(
+    page: MainPage, recorder: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A realized grid cell or list item has no ScrollItem pattern of its own but still scrolls."""
+    recorder.element.is_offscreen = True
+    monkeypatch.setattr(model.patterns, "has_pattern", lambda el, name: False)
+    monkeypatch.setattr(actions, "scrolls_through_agent", lambda el: True)
+    seen: list[Any] = []
+    monkeypatch.setattr(actions, "click", lambda el, *, mode, **_kw: seen.append(el))
+    page.sign_in.click(timeout=1)
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize(
+    "change", ["normal", "password", "later_password", "outside", "later_outside", "unclassified"]
+)
+def test_delegated_typing_focus_and_report(page, monkeypatch, runtime_setup, change):
+    from wintestkit.backends.element import WpfElement
+    from wintestkit.inspector.client import FocusResult
+    from wintestkit.inspector.models import ObjectRef, TypeInfo
+    from wintestkit.uia import input as keyboard
+
+    info = TypeInfo("T", "T", "A", "T, A", ())
+    target_ref = ObjectRef("s", "target", 1, info, "d")
+    part_ref = ObjectRef("s", "part", 1, info, "d")
+
+    class Client:
+        calls = 0
+
+        def focused(self, scope, *, deadline):
+            assert scope == target_ref
+            self.calls += 1
+            later = self.calls >= 5
+            return FocusResult(
+                part_ref,
+                change == "password" or (change == "later_password" and later),
+                change != "unclassified",
+                change != "outside" and not (change == "later_outside" and later),
+            )
+
+        def release(self, *args, **kwargs):
+            pass
+
+    client = Client()
+    element = WpfElement(client, target_ref, 1)
+    monkeypatch.setattr(model.BoundControl, "perform", lambda self, timeout, fn: fn(element))
+    monkeypatch.setattr(actions.PasswordClassifier, "is_password", lambda self, el: False)
+    monkeypatch.setattr(actions, "focus", lambda el: None)
+    monkeypatch.setattr(actions, "_wpf_window", lambda el: 1)
+    monkeypatch.setattr(keyboard.win32, "MapVirtualKeyW", lambda *args: 0)
+    sent = []
+    monkeypatch.setattr(
+        keyboard.win32, "SendInput", lambda count, events, size: sent.append(count) or count
+    )
+    monkeypatch.setattr(keyboard.time, "sleep", lambda seconds: None)
+    if change in ("outside", "later_outside", "unclassified"):
+        with pytest.raises(ActionError) as error:
+            page.status.type("abc", keys=True, clear=False)
+        if change == "unclassified":
+            assert error.value.code == "focusUnclassified"
+            assert runtime_setup[-1].error["code"] == "focusUnclassified"
+        if change == "later_outside":
+            assert len(sent) == 2
+        else:
+            assert not sent
+    else:
+        page.status.type("abc", keys=True, clear=False)
+        expected = "***" if change in ("password", "later_password") else "abc"
+        assert runtime_setup[-1].args["text"] == expected
+        assert len(sent) == 4
+
+
+@pytest.mark.parametrize("method", ["type", "press", "send_keys"])
+@pytest.mark.parametrize("password, explicit", [(False, False), (True, False), (False, True)])
+def test_wpf_focus_failure_follows_classification(
+    page, recorder, monkeypatch, runtime_setup, method, password, explicit
+):
+    from types import SimpleNamespace
+
+    from wintestkit import finders
+    from wintestkit.backends.element import WpfElement
+
+    class Client:
+        def read(self, object_id, generation, paths, *, deadline):
+            return [SimpleNamespace(value=SimpleNamespace(status="ok", scalar=password))], "read"
+
+        def act_focus(self, *args, **kwargs):
+            raise ActionError("focus unavailable", code="actionUnsupported")
+
+        def release(self, *args, **kwargs):
+            pass
+
+    element = WpfElement(Client(), SimpleNamespace(session_id="s", object_id="o", generation=1), 1)
+    monkeypatch.setattr(model.BoundControl, "perform", lambda self, timeout, fn: fn(element))
+    monkeypatch.setattr(actions, "_wpf_window", lambda *args, **kwargs: None)
+    with pytest.raises(ActionError) as failure:
+        if method == "send_keys":
+            finders.send_keys(page.status, "5", secret=explicit)
+        else:
+            getattr(page.status, method)("5", secret=explicit)
+    if password or explicit:
+        assert "details redacted" in str(failure.value)
+        assert "focus unavailable" not in str(failure.value)
+    else:
+        assert failure.value.code == "actionUnsupported"
+        assert "focus unavailable" in str(failure.value)
+        assert runtime_setup[-1].error["code"] == "actionUnsupported"
+
+
+@pytest.mark.parametrize("method", ["type", "press", "send_keys"])
+def test_retry_classification_failure_remains_sensitive(
+    page, recorder, monkeypatch, runtime_setup, method
+):
+    from wintestkit import finders
+
+    calls = 0
+
+    def classify(self, element):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise ActionError("private classification failure")
+        return False
+
+    def perform(self, timeout, operation):
+        operation(recorder.element)
+        operation(recorder.element)
+
+    monkeypatch.setattr(actions.PasswordClassifier, "is_password", classify)
+    monkeypatch.setattr(model.BoundControl, "perform", perform)
+    monkeypatch.setattr(actions, "type_text", lambda *args, **kwargs: "keys")
+    monkeypatch.setattr(actions, "press", lambda *args, **kwargs: None)
+    monkeypatch.setattr(finders, "uia_of", lambda el: el)
+    monkeypatch.setattr(actions, "focus", lambda el: None)
+    monkeypatch.setattr(actions, "_keyboard_target", lambda el: None)
+    monkeypatch.setattr(finders, "play_keys", lambda segments: None)
+    with pytest.raises(ActionError, match="details redacted") as failure:
+        if method == "send_keys":
+            finders.send_keys(page.status, "5")
+        else:
+            getattr(page.status, method)("5")
+    assert "private classification failure" not in str(failure.value)
+    assert "private classification failure" not in str(runtime_setup[-1].to_dict())

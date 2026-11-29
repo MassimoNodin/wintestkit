@@ -8,12 +8,15 @@ from typing import Any, Literal, cast
 
 from wintestkit.errors import InvalidLocatorError
 
-MANAGED_PREFIXES = ("type:", "clr:", "field:", "dp:")
+MANAGED_PREFIXES = ("type:", "clr:", "field:", "dp:", "wpf:")
+
+#: The names ``wpf:`` reads: the migration text of an element and its same-type ordinal.
+OBJECT_NAMES = ("Text", "Ordinal")
 
 
 @dataclass(frozen=True)
 class PathSegment:
-    kind: Literal["property", "field", "dependency", "type", "uia"]
+    kind: Literal["property", "field", "dependency", "type", "uia", "object"]
     name: str
     declaring_type: str | None = None
     member_key: str | None = None
@@ -30,7 +33,7 @@ class PathSegment:
             required, allowed = {"kind", "name"}, {"kind", "name", "declaringType", "memberKey"}
         elif kind == "dependency":
             required = allowed = {"kind", "name", "ownerType", "ownerAssembly"}
-        elif kind in ("type", "uia"):
+        elif kind in ("type", "uia", "object"):
             required = allowed = {"kind", "name"}
         else:
             raise ValueError("Invalid path segment kind")
@@ -47,6 +50,8 @@ class PathSegment:
             "BaseTypes",
         }:
             raise ValueError("Invalid type metadata name")
+        if kind == "object" and data["name"] not in OBJECT_NAMES:
+            raise ValueError("Invalid object-tree name")
         if (
             kind == "uia"
             and not re.fullmatch(r"(?:selection|item)_name_(0|[1-9][0-9]{0,8})", data["name"])
@@ -67,6 +72,7 @@ class PathSegment:
                 "is_password",
                 "selection_count",
                 "item_count",
+                "data_row_count",
             }
         ):
             raise ValueError("Invalid UIA name")
@@ -121,7 +127,7 @@ def _split(text: str, separator: str, offset: int) -> list[str]:
                 raise InvalidLocatorError(f"Empty segment at position {offset + index}")
             parts.append(part)
             part = ""
-        elif char in "[]()*" or char.isspace():
+        elif char in "()*" or char.isspace():
             raise InvalidLocatorError(f"Invalid character {char!r} at position {offset + index}")
         else:
             part += char
@@ -132,7 +138,15 @@ def _split(text: str, separator: str, offset: int) -> list[str]:
     for part in parts:
         if part.isdecimal():
             raise InvalidLocatorError(f"Integer index {part!r} is not allowed")
-    return parts
+        if ("[" in part or "]" in part) and not re.fullmatch(r"[^\[\]]+\[-?[0-9]{1,9}\]", part):
+            raise InvalidLocatorError(f"Invalid indexer {part!r}")
+    normalized: list[str] = []
+    for part in parts:
+        if part.startswith("Item[") and normalized and "[" not in normalized[-1]:
+            normalized[-1] += part[4:]
+        else:
+            normalized.append(part)
+    return normalized
 
 
 def parse_managed_key(key: str) -> ManagedPath:
@@ -147,7 +161,8 @@ def parse_managed_key(key: str) -> ManagedPath:
     prefix, body = key.split(":", 1)
     offset = len(prefix) + 1
     if prefix == "type":
-        if body not in {
+        facet, marker, nested = body.partition("@")
+        if facet not in {
             "Name",
             "FullName",
             "AssemblyName",
@@ -155,8 +170,23 @@ def parse_managed_key(key: str) -> ManagedPath:
             "BaseTypes",
             "Is",
         }:
-            raise InvalidLocatorError(f"Invalid type name {body!r} at position {offset}")
-        segments = [PathSegment("type", body)]
+            raise InvalidLocatorError(f"Invalid type name {facet!r} at position {offset}")
+        if marker:
+            if facet == "Is":
+                raise InvalidLocatorError("type:Is cannot read a nested value")
+            segments = [
+                PathSegment("property", name)
+                for name in _split(nested, ".", offset + len(facet) + 1)
+            ]
+            segments.append(PathSegment("type", facet))
+        else:
+            segments = [PathSegment("type", facet)]
+    elif prefix == "wpf":
+        if body not in OBJECT_NAMES:
+            raise InvalidLocatorError(
+                f"Invalid wpf: name {body!r} at position {offset}; use wpf:Text or wpf:Ordinal"
+            )
+        segments = [PathSegment("object", body)]
     elif prefix == "dp":
         if body.count("|") != 1 or body.count("::") != 1:
             raise InvalidLocatorError(f"Invalid dependency path delimiters at position {offset}")

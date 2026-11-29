@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
+from collections.abc import Iterable
 from dataclasses import replace
 from typing import cast
 
 from wintestkit import runtime
 from wintestkit.backends.element import WpfElement, uia_of
+from wintestkit.engine.diagnose import Diagnostic
 from wintestkit.engine.locator import Locator, Matcher, match_value
 from wintestkit.engine.managed import ManagedCondition, locator_deadline
 from wintestkit.engine.properties import Condition, matches, read, resolve_where
@@ -22,6 +25,7 @@ from wintestkit.errors import (
     InspectorReadError,
     NoUiaPeerError,
 )
+from wintestkit.inspector.models import QueryUnreadable
 from wintestkit.inspector.paths import PathSegment
 from wintestkit.uia.element import UIAElement
 
@@ -33,9 +37,135 @@ class QueryMatches(list[WpfElement]):
     indexed = False
     complete = True
     total_count: int | None = None
+    #: Candidates the agent could not read: they were non-matches, not failures of the search.
+    unreadable: QueryUnreadable | None = None
 
     def __len__(self) -> int:
         return self.total_count if self.total_count is not None else super().__len__()
+
+
+def to_managed(element: UIAElement) -> WpfElement:
+    """The WPF object behind a UI Automation element, for the elements UIA hands out itself.
+
+    Rows, cells and the other helpers of a grid come from UI Automation; this maps one of them
+    to the agent's object so managed keys can be read and matched on it like on any element found
+    in the object tree.
+    """
+    __tracebackhide__ = True
+    deadline = locator_deadline()
+    try:
+        client = runtime.managed_client_for(
+            element.process_id, deadline=deadline, target_hwnd=root_handle(element)
+        )
+        rid, hwnd = runtime.managed_element_identity(element)
+        mapping = client.resolve(rid, hwnd, deadline=deadline)
+        if mapping.status != "exact" or mapping.object_ref is None:
+            raise InspectorMappingError(f"Element mapping is {mapping.status}", code=mapping.status)
+    except InspectorError as error:
+        kind = "WinForms" if is_winforms_element(element) else "WPF"
+        raise error.copy_with_message(
+            f"{element.info().short()} cannot be read through the {kind} inspector "
+            f"({error.code}): {str(error).rstrip('.')}."
+        ) from error
+    return WpfElement(client, mapping.object_ref, element.process_id)
+
+
+#: UI Automation's FrameworkId of a WinForms window or control.
+WINFORMS_FRAMEWORKS = frozenset({"WinForm", "WinForms"})
+
+
+def is_winforms_element(element: object) -> bool:
+    """Whether a UI Automation element is a WinForms window or control.
+
+    A control hosted in a WPF ``WindowsFormsHost`` counts: it is a WinForms control whatever
+    window holds it. UI Automation names the framework ``WinForm``; a control whose provider
+    reports a plain window (``Win32``) is told by its ``WindowsForms10`` class name.
+    """
+    if isinstance(element, WpfElement):
+        return element.ref.is_winforms
+    framework = getattr(element, "framework_id", None)
+    if framework in WINFORMS_FRAMEWORKS:
+        return True
+    class_name = getattr(element, "class_name", "") if framework == "Win32" else ""
+    return isinstance(class_name, str) and class_name.startswith("WindowsForms")
+
+
+def wpf_capable(element: object) -> bool:
+    """Whether an element is a UI Automation element of a WPF window the inspector can map."""
+    return (
+        not isinstance(element, WpfElement)
+        and runtime.get_config().backend == "auto"
+        and getattr(element, "framework_id", None) == "WPF"
+    )
+
+
+def managed_capable(element: object) -> bool:
+    """Whether the inspector can map a UI Automation element to its managed object.
+
+    That is an element of a WPF window or a WinForms window or control (also one hosted in WPF):
+    the agent maps it by its UI Automation runtime ID or window handle and reads its native
+    members on the thread that owns it.
+    """
+    return wpf_capable(element) or (
+        not isinstance(element, WpfElement)
+        and runtime.get_config().backend == "auto"
+        and is_winforms_element(element)
+    )
+
+
+def merge_unreadable(parts: Iterable[QueryUnreadable | None]) -> QueryUnreadable | None:
+    """The unreadable candidates of several searches as one count by reason."""
+    totals: dict[str, int] = {}
+    checked = 0
+    known = True
+    for part in parts:
+        if part is not None:
+            if part.checked is None:
+                known = False
+            else:
+                checked += part.checked
+            for reason, number in part.reasons:
+                totals[reason] = totals.get(reason, 0) + number
+    if not totals:
+        return None
+    return QueryUnreadable(
+        sum(totals.values()), tuple(sorted(totals.items())), checked if known else None
+    )
+
+
+def with_unreadable(diagnostic: Diagnostic, unreadable: QueryUnreadable | None) -> Diagnostic:
+    """A not-found diagnostic that also says how many candidates could not be read."""
+    if unreadable is None:
+        return diagnostic
+    message = diagnostic.message
+    missing = dict(unreadable.reasons).get("memberMissing", 0)
+    if missing:
+        # A missing member is a plain non-match, not an unreadable value; say how common it was.
+        paths = re.findall(r"(?:clr|field):([\w.\[\]]+)=", diagnostic.locator)
+        member = f"member {paths[0]}" if len(paths) == 1 else "the searched member"
+        of = f" of {unreadable.checked}" if unreadable.checked is not None else ""
+        plural = "candidate has" if missing == 1 and not of else "candidates have"
+        message = f"{message}; {missing}{of} {plural} no {member}"
+    reasons = tuple(
+        (reason, count) for reason, count in unreadable.reasons if reason != "memberMissing"
+    )
+    if reasons:
+        readable = QueryUnreadable(sum(count for _, count in reasons), reasons)
+        message = f"{message}; {readable.describe()}"
+    return replace(diagnostic, message=message)
+
+
+def winforms_form(link: Locator) -> Locator:
+    """The link as it is searched below a WinForms control.
+
+    The migration object tree is WPF's. Below a WinForms control a migrated link is searched as UI
+    Automation counts it (``Control.Controls`` levels, name and zero-based index): its UIA form.
+    A link without one (a declared locator that asks for ``tree="objects"``) keeps its keys and
+    drops the tree, which the agent walks by ``Control.Controls`` whatever the kind.
+    """
+    if link.tree is None:
+        return link
+    return link.for_uia() if link.uia_form is not None else replace(link, tree=None)
 
 
 def route(window: UIAElement, *, force: bool = False) -> UIAElement | WpfElement:
@@ -106,6 +236,18 @@ def matches_root(root: WpfElement, conditions: list[ManagedCondition]) -> bool:
     return root.ref in result.matches
 
 
+def x_name(element: WpfElement) -> str:
+    """The element's x:Name; empty when it has none or it cannot be read."""
+    values, _ = element.client.read(
+        element.ref.object_id,
+        element.ref.generation,
+        [(PathSegment("property", "Name"),)],
+        deadline=locator_deadline(),
+    )
+    value = values[0].value
+    return value.scalar if value.status == "ok" and isinstance(value.scalar, str) else ""
+
+
 def identity_value(element: WpfElement, name: str) -> str | None:
     value = getattr(element, name)
     if name != "automation_id" or value:
@@ -140,7 +282,17 @@ def identity_value(element: WpfElement, name: str) -> str | None:
     raise InspectorReadError(f"Cannot read WPF Name: {result.status}", code="readFailed")
 
 
-def query(root: WpfElement, locator: Locator, *, use_index: bool = False) -> QueryMatches:
+def query(
+    root: WpfElement, locator: Locator, *, use_index: bool = False, root_level: bool = False
+) -> QueryMatches:
+    """Matches of ``locator`` below ``root`` (``root`` itself is never a match, except see below).
+
+    ``root_level`` is for an object-tree search from a window: the root visual is the window
+    node's child, so it counts as depth 1 and may match; it is ignored for the UIA-like trees.
+    """
+    if root.ref.is_winforms:
+        locator = winforms_form(locator)
+    root_level = root_level and locator.tree == "objects"
     constraints = resolve_where(locator.where, locator.describe_link(), locator.taken())
     pushed: list[Condition | ManagedCondition] = []
     local: list[Condition] = []
@@ -165,7 +317,7 @@ def query(root: WpfElement, locator: Locator, *, use_index: bool = False) -> Que
             else:
                 pushed.append(condition)
     stripped = replace(locator, **dict.fromkeys(identities), index=0)
-    wire = translate(stripped, tuple(pushed), root.ref)
+    wire = translate(stripped, tuple(pushed), root.ref, root_level=root_level)
     deadline = locator_deadline()
     timeout = max(1, min(2000, int((deadline - time.monotonic()) * 1000)))
     result = root.client.query_find_all(wire, timeout_ms=timeout, deadline=deadline)
@@ -177,7 +329,9 @@ def query(root: WpfElement, locator: Locator, *, use_index: bool = False) -> Que
             code="limitExceeded",
         )
     elements = [
-        WpfElement(root.client, ref, root.process_id) for ref in result.matches if ref != root.ref
+        WpfElement(root.client, ref, root.process_id)
+        for ref in result.matches
+        if root_level or ref != root.ref
     ]
 
     def accepts(element: WpfElement) -> bool:
@@ -188,20 +342,28 @@ def query(root: WpfElement, locator: Locator, *, use_index: bool = False) -> Que
             return False
         try:
             return all(
-                matches(condition, read(uia_of(element), condition.spec)) for condition in local
+                matches(
+                    condition,
+                    read(
+                        element if condition.spec.name == "VisibleOnScreen" else uia_of(element),
+                        condition.spec,
+                    ),
+                )
+                for condition in local
             )
         except NoUiaPeerError:
             return False
 
     filtered = QueryMatches(element for element in elements if accepts(element))
     filtered.complete = result.complete
+    filtered.unreadable = result.unreadable
     if (
         use_index
         and locator.index is not None
         and locator.index >= len(filtered)
         and not result.complete
     ):
-        offset = int(root.ref in result.matches)
+        offset = int(root.ref in result.matches and not root_level)
         raw_index = len(result.matches) if local or identities else locator.index + offset
         extra_queries = 0
         while raw_index <= 9999:
@@ -238,8 +400,8 @@ def query(root: WpfElement, locator: Locator, *, use_index: bool = False) -> Que
                                     raise
                                 high = middle
                             else:
-                                # Release the probe's lease through the normal wrapper lifecycle.
-                                WpfElement(root.client, probe.match, root.process_id)
+                                # The probe's handle is released when `probe` is collected.
+                                del probe
                                 low = middle + 1
                         filtered.total_count = low - offset
                     filtered.complete = True

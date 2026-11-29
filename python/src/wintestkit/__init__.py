@@ -5,12 +5,14 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING, Any
 
-__version__ = "0.1.1rc8"
+__version__ = "0.1.1rc9"
 
 if TYPE_CHECKING:
+    from wintestkit import clipboard as clipboard
     from wintestkit import errors as errors
     from wintestkit import keyboard as keyboard
     from wintestkit import log as log
+    from wintestkit import soft as soft
     from wintestkit.app import App as App
     from wintestkit.config import WtkConfig as WtkConfig
     from wintestkit.config import load_config as load_config
@@ -58,6 +60,7 @@ if TYPE_CHECKING:
     from wintestkit.controls import ToggleButton as ToggleButton
     from wintestkit.controls import ToolBar as ToolBar
     from wintestkit.controls import TreeView as TreeView
+    from wintestkit.engine.properties import AsText as AsText
     from wintestkit.expect import expect as expect
     from wintestkit.finders import find as find
     from wintestkit.finders import find_all_children as find_all_children
@@ -82,6 +85,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "App",
+    "AsText",
     "BoundButton",
     "BoundCheckBox",
     "BoundComboBox",
@@ -144,6 +148,7 @@ __all__ = [
     "Window",
     "WtkConfig",
     "__version__",
+    "clipboard",
     "errors",
     "expect",
     "find",
@@ -152,6 +157,7 @@ __all__ = [
     "keyboard",
     "load_config",
     "log",
+    "soft",
     "step",
 ]
 
@@ -167,6 +173,7 @@ _LAZY: dict[str, tuple[str, str]] = {
     "Null": ("wintestkit.managed", "Null"),
     "step": ("wintestkit.runtime", "user_step"),
     "App": ("wintestkit.app", "App"),
+    "AsText": ("wintestkit.engine.properties", "AsText"),
     "BoundButton": ("wintestkit.controls", "BoundButton"),
     "BoundCheckBox": ("wintestkit.controls", "BoundCheckBox"),
     "BoundComboBox": ("wintestkit.controls", "BoundComboBox"),
@@ -230,7 +237,7 @@ _LAZY: dict[str, tuple[str, str]] = {
 
 
 def __getattr__(name: str) -> Any:
-    if name in ("errors", "keyboard", "log"):
+    if name in ("clipboard", "errors", "keyboard", "log", "soft"):
         return importlib.import_module("wintestkit." + name)
     target = _LAZY.get(name)
     if target is None:

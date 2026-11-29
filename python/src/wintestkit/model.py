@@ -37,7 +37,7 @@ from typing import (
     overload,
 )
 
-from wintestkit import runtime
+from wintestkit import effects, runtime
 from wintestkit.app import App
 from wintestkit.backends.element import TargetElement, WpfElement
 from wintestkit.engine import actions, overlay, relocate, waits
@@ -67,6 +67,7 @@ from wintestkit.errors import (
     WindowNotFoundError,
     WriteDeniedError,
     WtkError,
+    is_stale,
 )
 from wintestkit.uia import patterns
 from wintestkit.uia.element import ElementInfo, Rect, UIAElement
@@ -101,6 +102,38 @@ _PASSWORD_CLASS = "PasswordBox"
 # An ambiguous locator is a mistake in the test, not a transient state: fail immediately instead
 # of retrying it until the timeout.
 _RETRY_ON = (ElementNotFoundError, WindowNotFoundError, UIAError)
+
+
+def _unmet(message: str, element: TargetElement) -> ActionError:
+    """An actionability error that remembers the resolved element it is about."""
+    __tracebackhide__ = True
+    error = ActionError(message)
+    error.actionable_element = element  # type: ignore[attr-defined]
+    return error
+
+
+def reveal_unmet(
+    record: runtime.StepRecord,
+    secret: bool,
+    classifier: actions.PasswordClassifier,
+    error: BaseException,
+) -> None:
+    """Show an actionability failure (disabled, hidden) of an element classified as non-secret.
+
+    The message describes the element, never the input, so once the element is known not to be
+    a password field it need not be redacted; an unclassifiable element stays redacted.
+    """
+    __tracebackhide__ = True
+    element = getattr(error, "actionable_element", None)
+    if element is None or secret:
+        return
+    try:
+        if not classifier.is_password(element):
+            record.sensitive = False
+    except Exception:  # a classification failure keeps the step redacted
+        logging.getLogger("wintestkit").debug(
+            "Could not classify %r; its failure stays redacted", element, exc_info=True
+        )
 
 
 def _caller_source() -> tuple[str, int] | None:
@@ -143,6 +176,7 @@ class ChildOptions(TypedDict, total=False):
     where: Mapping[str, WhereValue]
     any_of: Sequence[Mapping[str, Any]]
     has: Element[Any] | Locator
+    tree: Literal["objects", "windows"]
 
 
 class ChildGroupOptions(TypedDict, total=False):
@@ -156,6 +190,7 @@ class ChildGroupOptions(TypedDict, total=False):
     where: Mapping[str, WhereValue]
     any_of: Sequence[Mapping[str, Any]]
     has: Element[Any] | Locator
+    tree: Literal["objects", "windows"]
 
 
 _CHILD_FORBIDDEN = ("within", "depth", "window")
@@ -720,6 +755,24 @@ class _BoundBase:
             self.explain_relocation(exc)
             raise
 
+    def _read[T](self, read: Callable[[TargetElement], T], timeout: float | None = None) -> T:
+        """Resolve the element and read from it.
+
+        The element is looked up anew on every access, but its handle can still go stale between
+        the lookup and the read (the object was replaced, or the agent dropped it). That is a
+        cue to resolve it again from its locator, once, and read again, rather than to fail or
+        to poll until the timeout. Only reads come through here: an action is retried by
+        ``perform``, and only while nothing it did had an effect.
+        """
+        __tracebackhide__ = True
+        element = self.resolve(timeout)
+        try:
+            return read(element)
+        except (InspectorError, UIAError) as exc:
+            if not is_stale(exc):
+                raise
+        return read(self.resolve(timeout))
+
     def exists(self, timeout: float = 0) -> bool:
         """Whether the element is found (``timeout`` > 0 waits for it to appear)."""
         __tracebackhide__ = True
@@ -746,7 +799,7 @@ class _BoundBase:
 
     def info(self) -> ElementInfo:
         __tracebackhide__ = True
-        return self.resolve().info(with_patterns=True)
+        return self._read(lambda element: element.info(with_patterns=True))
 
     def wait_for(self, state: State = "visible", *, timeout: float | None = None) -> Any:
         """Wait until the element reaches ``state`` and return ``self``."""
@@ -776,6 +829,38 @@ class _BoundBase:
             self.explain_relocation(exc)
             raise
         return self
+
+    def refresh(self, *, timeout: float | None = None) -> Self:
+        """Look the element up again and return it.
+
+        Bound elements and windows never cache what they found: every action and check resolves
+        them anew, so this is rarely needed. It is what a migrated ``Refresh()`` becomes: it waits
+        until the element exists, which also makes the next read start from fresh state.
+        """
+        __tracebackhide__ = True
+        self.resolve(timeout)
+        return self
+
+    @property
+    def rect(self) -> Rect:
+        """The current bounds in physical screen pixels."""
+        __tracebackhide__ = True
+        bounds = self._read(lambda element: element.rect)
+        if bounds is None:
+            raise ActionError(f"{self._description()} has no on-screen rectangle")
+        return bounds
+
+    @property
+    def width(self) -> int:
+        """The current width in physical pixels, for offsets such as ``click(x=el.width - 20)``."""
+        __tracebackhide__ = True
+        return round(self.rect.width)
+
+    @property
+    def height(self) -> int:
+        """The current height in physical pixels."""
+        __tracebackhide__ = True
+        return round(self.rect.height)
 
     def highlight(self, duration_ms: int = 1500, *, timeout: float | None = None) -> None:
         """Bring the owning window forward, then flash an outline (blocks for the duration)."""
@@ -847,6 +932,40 @@ class BoundWindow(_BoundBase):
         __tracebackhide__ = True
         return self.resolve().name
 
+    # -- label steps: ``el.WPFObject("Button", "OK", 2).Window("Edit")`` ---------------------------
+
+    def wpf_object(
+        self,
+        cls: str,
+        text: str | int | None = None,
+        index: int | None = None,
+        *,
+        strict: bool = False,
+    ) -> BoundElement:
+        """``WPFObject(cls, text, index)``: a direct object-tree child (``finders.wpf_object``)."""
+        __tracebackhide__ = True
+        from wintestkit import finders
+
+        return finders.wpf_object(self, cls, text, index, strict=strict)
+
+    def window(
+        self,
+        cls: str,
+        caption: str | int | None = "*",
+        index: int | None = None,
+        *,
+        strict: bool = False,
+    ) -> BoundElement:
+        """``Window(cls, caption, index)``: a Win32 child window (see ``finders.window``)."""
+        __tracebackhide__ = True
+        from wintestkit import finders
+
+        return finders.window(self, cls, caption, index, strict=strict)
+
+    #: The spelling of existing suites, so that ported code reads unchanged.
+    WPFObject = wpf_object
+    Window = window
+
     def close(self, *, timeout: float | None = None) -> None:
         __tracebackhide__ = True
         with runtime.step("window.close", self.qualname, self.locator.describe()):
@@ -886,15 +1005,6 @@ class BoundWindow(_BoundBase):
             return actions.window_is_active(self.resolve_once())
         except (LocatorError, UIAError):
             return False
-
-    @property
-    def rect(self) -> Rect:
-        """The window's current bounds in physical screen pixels."""
-        __tracebackhide__ = True
-        bounds = self.resolve().rect
-        if bounds is None:
-            raise ActionError(f"{self._description()} has no on-screen rectangle")
-        return bounds
 
     def move(self, x: int, y: int, *, timeout: float | None = None) -> None:
         """Move the window's top-left corner to physical screen coordinates ``(x, y)``."""
@@ -1057,10 +1167,11 @@ class BoundControl(_BoundBase):
                     if strict:
                         unmet[0] = "to be enabled"
                         return None
-                    raise ActionError(
+                    raise _unmet(
                         f"{self._description()} is disabled; actions no longer wait for enabled "
                         "elements: wait with expect(...).to_be_enabled() or set actionability: "
-                        "strict"
+                        "strict",
+                        element,
                     )
                 if element.is_offscreen and not (
                     patterns.has_pattern(element, "ScrollItem")
@@ -1068,14 +1179,16 @@ class BoundControl(_BoundBase):
                         not isinstance(element, WpfElement)
                         and patterns.has_pattern(element, "VirtualizedItem")
                     )
+                    or actions.scrolls_through_agent(element)
                 ):
                     if strict:
                         unmet[0] = "to be visible"
                         return None
-                    raise ActionError(
+                    raise _unmet(
                         f"{self._description()} is hidden (off-screen and cannot be scrolled "
                         "into view); actions no longer wait for visible elements: wait with "
-                        "expect(...).to_be_visible() or set actionability: strict"
+                        "expect(...).to_be_visible() or set actionability: strict",
+                        element,
                     )
                 return element
             except InspectorDeadlineError as error:
@@ -1119,16 +1232,19 @@ class BoundControl(_BoundBase):
 
         This is the hook for writing actions: it auto-waits (for the element to exist, or with
         ``actionability: strict`` also to be enabled and visible), highlights
-        when configured, and resolves and acts once more if the element vanishes mid-action.
+        when configured, and resolves and acts once more if the element vanishes mid-action: but
+        only while nothing the action did had an effect (no input was sent, no pattern or agent
+        action ran), because repeating one that already typed or clicked would do it twice.
         """
         __tracebackhide__ = True
         for attempt in range(2):
             element = self._actionable(timeout)
             self._maybe_highlight(element)
+            acted = effects.count()
             try:
                 return act(element)
             except UIAError as exc:
-                if not exc.element_gone or attempt == 1:
+                if not exc.element_gone or attempt == 1 or effects.count() != acted:
                     raise
         raise AssertionError("unreachable")  # pragma: no cover
 
@@ -1173,7 +1289,13 @@ class BoundControl(_BoundBase):
             raise ActionError("Writes require the WPF backend")
         element = self.resolve()
         if not isinstance(element, WpfElement):
-            raise ActionError("Writes require the WPF backend and a WPF element")
+            from wintestkit.engine.wpf_resolve import managed_capable, to_managed
+
+            if not managed_capable(element):
+                raise ActionError("Writes require the WPF backend and a WPF or WinForms element")
+            # An element found through UI Automation (a WinForms control, a grid row): map it to
+            # its managed object; the agent applies the same allowlist to either kind.
+            element = to_managed(cast(Any, element))
         return element
 
     def _write(
@@ -1396,6 +1518,27 @@ class BoundControl(_BoundBase):
                 ),
             )
 
+    def drag(
+        self,
+        x: int,
+        y: int,
+        dx: int,
+        dy: int,
+        *,
+        timeout: float | None = None,
+        button: actions.MouseButton = "left",
+        modifiers: str | None = None,
+    ) -> None:
+        """Drag from the point ``x``, ``y`` of the element by ``dx``, ``dy`` physical pixels.
+
+        ``x`` and ``y`` count from the top-left corner and ``-1`` is the centre of that axis, as
+        for ``click``. ``modifiers`` (``"Shift"``, ``"Ctrl+Shift"``) are held for the whole drag.
+        """
+        __tracebackhide__ = True
+        self.drag_by(
+            dx, dy, timeout=timeout, source_offset=(x, y), button=button, modifiers=modifiers
+        )
+
     def scroll(
         self,
         clicks: int,
@@ -1422,6 +1565,25 @@ class BoundControl(_BoundBase):
         with self.step("focus"):
             self.perform(timeout, actions.focus)
 
+    def activate(self, *, timeout: float | None = None) -> None:
+        """Bring the window that holds the element to the foreground (``ActionError`` if refused).
+
+        For a window node found with ``app.WPFObject("HwndSource: ...")`` this is the window itself.
+        """
+        __tracebackhide__ = True
+        with self.step("activate"):
+            actions.activate_window(self.resolve(timeout))
+
+    def close(self, *, timeout: float | None = None) -> None:
+        """Ask the window that holds the element to close (the window of a window node).
+
+        This posts the close request and returns; it does not wait for the window to go away.
+        Use ``wait_for("detached")`` or ``expect(...).not_.to_exist()`` for that.
+        """
+        __tracebackhide__ = True
+        with self.step("close"):
+            actions.close_window_of(self.resolve(timeout))
+
     def scroll_into_view(self, *, timeout: float | None = None) -> None:
         __tracebackhide__ = True
         with self.step("scroll_into_view"):
@@ -1430,17 +1592,20 @@ class BoundControl(_BoundBase):
                 patterns.realize(element)
             if patterns.has_pattern(element, "ScrollItem"):
                 patterns.scroll_into_view(element)
-            else:
-                actions.ensure_visible(element)
+            actions.ensure_visible(element)
 
     # -- reads (wait for the element to exist only) ---------------------------------------------
 
     def get(self, name: str) -> Any:
         """Read a UIA property or qualified managed path."""
         __tracebackhide__ = True
+        from wintestkit.engine import pseudo
         from wintestkit.engine.property_read import read_property
+        from wintestkit.uia.constants import PROPERTY_IDS
 
-        return read_property(self.resolve(), name)
+        if name in PROPERTY_IDS or ":" in name or name in runtime.get_config().property_aliases:
+            return self._read(lambda element: read_property(element, name))
+        return self._read(lambda element: pseudo.read_any(self, element, name))
 
     def wait_for_property(self, name: str, expected: Any, *, timeout: float | None = None) -> Self:
         """Wait for a property to match and return this element."""
@@ -1478,11 +1643,11 @@ class BoundControl(_BoundBase):
     def text(self) -> str:
         """The element's text: its value, document text or UIA name."""
         __tracebackhide__ = True
-        return actions.get_text(self.resolve())
+        return self._read(actions.get_text)
 
     def is_enabled(self) -> bool:
         __tracebackhide__ = True
-        return self.resolve().is_enabled
+        return self._read(lambda element: element.is_enabled)
 
     # -- derivation -----------------------------------------------------------------------------
 
@@ -1490,6 +1655,81 @@ class BoundControl(_BoundBase):
         """The ``i``-th match (0-based) of this locator."""
         __tracebackhide__ = True
         return self._derive(self.locator.with_index(i))
+
+    # -- navigation in the object tree (WPF) or among child windows (UIA) -------------------------
+
+    @property
+    def parent(self) -> BoundElement | None:
+        """The parent element; ``None`` at the top (a root visual's parent is its window node)."""
+        __tracebackhide__ = True
+        from wintestkit import finders
+
+        return finders.parent_of(self)
+
+    def children(self) -> list[BoundElement]:
+        """The children as elements that re-resolve by their label step below this element."""
+        __tracebackhide__ = True
+        from wintestkit import finders
+
+        return finders.children_of(self)
+
+    @property
+    def child_count(self) -> int:
+        """How many children ``children()`` returns."""
+        __tracebackhide__ = True
+        from wintestkit import finders
+
+        return finders.child_count_of(self)
+
+    @property
+    def label(self) -> str:
+        """This element's own label step, with only the arguments that tell siblings apart."""
+        __tracebackhide__ = True
+        from wintestkit import finders
+
+        return finders.label_of(self)
+
+    @property
+    def full_name(self) -> str:
+        """The label chain from the process; ``from_label`` parses it back to this element."""
+        __tracebackhide__ = True
+        from wintestkit import finders
+
+        return finders.full_name_of(self)
+
+    # -- label steps: ``el.WPFObject("Button", "OK", 2).Window("Edit")`` ---------------------------
+
+    def wpf_object(
+        self,
+        cls: str,
+        text: str | int | None = None,
+        index: int | None = None,
+        *,
+        strict: bool = False,
+    ) -> BoundElement:
+        """``WPFObject(cls, text, index)``: a direct object-tree child (``finders.wpf_object``)."""
+        __tracebackhide__ = True
+        from wintestkit import finders
+
+        return finders.wpf_object(self, cls, text, index, strict=strict)
+
+    def window(
+        self,
+        cls: str,
+        caption: str | int | None = "*",
+        index: int | None = None,
+        *,
+        strict: bool = False,
+    ) -> BoundElement:
+        """``Window(cls, caption, index)``: a Win32 child window (see ``finders.window``)."""
+        __tracebackhide__ = True
+        from wintestkit import finders
+
+        return finders.window(self, cls, caption, index, strict=strict)
+
+    #: The spelling of existing suites, so that ported code reads unchanged.
+    WPFObject = wpf_object
+    Window = window
 
     # -- children: ``page.panel.Button(name="OK")`` searches the direct children of ``panel`` -----
 
@@ -1584,9 +1824,11 @@ class _Clickable(BoundControl):
     ) -> None:
         """Click the element.
 
-        ``x`` and ``y`` (together) click that many physical pixels from the top-left corner;
-        a position, a non-left ``button`` or ``modifiers`` (``"Ctrl"``, ``"Ctrl+Shift"``) always
-        use the mouse.
+        ``x`` and ``y`` (together) click that many physical pixels from the top-left corner,
+        where ``-1`` on an axis is the centre of that axis (``x=-1, y=-1`` is the centre, ``x=-1,
+        y=4`` the middle of the top edge); compute offsets from ``width`` and ``height``. A
+        position, a non-left ``button`` or ``modifiers`` (``"Ctrl"``, ``"Ctrl+Shift"``) always use
+        the mouse.
         """
         __tracebackhide__ = True
         offset, keys, args = _mouse_options(x, y, modifiers, button)
@@ -1635,7 +1877,7 @@ class _Valued(BoundControl):
     def value(self) -> str:
         """The ValuePattern value (for a combo box, the text of its edit part)."""
         __tracebackhide__ = True
-        return actions.get_value(self.resolve())
+        return self._read(actions.get_value)
 
 
 class _TextEntry(_Valued):
@@ -1658,12 +1900,31 @@ class _TextEntry(_Valued):
             def enter(el: TargetElement) -> str:
                 __tracebackhide__ = True
                 nonlocal secret
+                rec.sensitive = True  # fail closed until the element is classified
                 secret = secret or classifier.is_password(el)
+                # WPF input stays hidden in the record, but errors follow the classification.
+                rec.set_arguments(args, secret=secret or isinstance(el, WpfElement))
                 rec.sensitive = secret
-                rec.set_arguments(args, secret=secret)
+
+                def mark_password() -> None:
+                    __tracebackhide__ = True
+                    nonlocal secret
+                    secret = True
+                    rec.set_arguments(args, secret=True)
+
+                if isinstance(el, WpfElement):
+                    result = actions.type_text(
+                        el, text, clear=clear, keys=keys, on_password=mark_password
+                    )
+                    rec.set_arguments(args, secret=secret)
+                    return result
                 return actions.type_text(el, text, clear=clear, keys=keys)
 
-            rec.args["strategy"] = self.perform(timeout, enter)
+            try:
+                rec.args["strategy"] = self.perform(timeout, enter)
+            except ActionError as error:
+                reveal_unmet(rec, secret, classifier, error)
+                raise
 
     def clear(self, *, timeout: float | None = None) -> None:
         __tracebackhide__ = True
@@ -1680,12 +1941,17 @@ class _TextEntry(_Valued):
             def send(el: TargetElement) -> None:
                 __tracebackhide__ = True
                 nonlocal secret
+                rec.sensitive = True
                 secret = secret or classifier.is_password(el)
                 rec.sensitive = secret
                 rec.set_arguments({"keys": keys}, secret=secret)
                 actions.press(el, keys)
 
-            self.perform(timeout, send)
+            try:
+                self.perform(timeout, send)
+            except ActionError as error:
+                reveal_unmet(rec, secret, classifier, error)
+                raise
 
 
 class _Checkable(BoundControl):
@@ -1820,18 +2086,19 @@ class _GridControl(BoundControl):
         return BoundElement(self.page, self.definition, locator)
 
     def cell(self, row: int, column: int | str) -> BoundElement:
-        """The cell at data row ``row`` (0-based) and column index or header name."""
+        """The cell at data row ``row`` and visible-column index (both 0-based) or header name."""
         __tracebackhide__ = True
         locator = self.locator.with_item(ItemSelector("cell", row, column))
         return BoundElement(self.page, self.definition, locator)
 
     def row_count(self) -> int:
         __tracebackhide__ = True
-        return len(actions.grid_data_rows(self.resolve()))
+        return actions.grid_row_count(self.resolve())
 
     def column_count(self) -> int:
         __tracebackhide__ = True
-        return patterns.grid_size(self.resolve())[1]
+        """Number of visible columns, matching numeric cell indexes."""
+        return len(actions.grid_visible_columns(self.resolve()))
 
     def find_row(
         self, column: int | str, value: Matcher, *, timeout: float | None = None
@@ -1847,12 +2114,14 @@ class _GridControl(BoundControl):
                 "narrow the grid or use row(i)"
             )
         if isinstance(column, str):
-            names = [header.name for header in patterns.column_headers(grid)]
-            if column not in names:
+            names = actions.grid_headers(grid)
+            found_index = actions.grid_header_index(grid, column)
+            if found_index is None:
                 raise ActionError(f"{self.qualname} has no column {column!r} (columns: {names})")
-            column_index = names.index(column)
+            column_index = found_index
         else:
-            column_index = column
+            visible = actions.grid_visible_columns(grid)
+            column_index = visible[column] if 0 <= column < len(visible) else columns
         if not 0 <= column_index < columns:
             raise ActionError(f"column {column!r} is out of range (grid has {columns} columns)")
         for index, row in enumerate(data_rows):
@@ -2035,6 +2304,7 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
         where: Mapping[str, WhereValue] | None = None,
         any_of: Sequence[Mapping[str, Any]] | None = None,
         has: Element[Any] | Locator | None = None,
+        tree: Literal["objects", "windows"] | None = None,
     ) -> None:
         __tracebackhide__ = True
         self._init(
@@ -2051,6 +2321,7 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
             where,
             any_of,
             has,
+            tree,
         )
 
     def _init(
@@ -2068,6 +2339,7 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
         where: Mapping[str, WhereValue] | None = None,
         any_of: Sequence[Mapping[str, Any]] | None = None,
         has: Element[Any] | Locator | None = None,
+        tree: Literal["objects", "windows"] | None = None,
     ) -> None:
         __tracebackhide__ = True
         if within is not None and (
@@ -2095,6 +2367,7 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
             where=normalize_where(where, {}),
             any_of=any_of_from_mappings(any_of),
             has=_has_locator(has),
+            tree=tree,
         )
         self.name: str | None = None
         self.owner: type | None = None
@@ -2216,6 +2489,7 @@ class Elements(Element[BoundElement]):
         where: Mapping[str, WhereValue] | None = None,
         any_of: Sequence[Mapping[str, Any]] | None = None,
         has: Element[Any] | Locator | None = None,
+        tree: Literal["objects", "windows"] | None = None,
     ) -> None:
         __tracebackhide__ = True
         self._init(
@@ -2231,6 +2505,7 @@ class Elements(Element[BoundElement]):
             where=where,
             any_of=any_of,
             has=has,
+            tree=tree,
         )
 
     @overload  # type: ignore[override]

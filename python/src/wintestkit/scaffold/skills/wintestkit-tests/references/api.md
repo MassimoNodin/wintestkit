@@ -8,14 +8,17 @@ button="left", modifiers=None)`, `double_click(x=None, y=None, modifiers=None)` 
 offset and modifier options, `drag_to(target, source_offset=None, target_offset=None, button="left",
 modifiers=None)`, `drag_by(dx, dy, source_offset=None, button="left", modifiers=None)` and
 `scroll(clicks, x=None, y=None, horizontal=False)`. Offsets are physical pixels from the top-left;
-both coordinates are required, otherwise the center is used. Position, modifiers, or a non-left
+both coordinates are required, otherwise the center is used, and `-1` on an axis is the centre of
+that axis (`click(x=-1, y=-1, modifiers="Shift")`; compute offsets from `el.width`, `el.height`, `el.rect`).
+`drag(x, y, dx, dy, button="left", modifiers=None)` drags from a point by a delta. `activate()` and `close()` act on the
+window that holds an element; `refresh()` looks an element or window up again. Position, modifiers, or a non-left
 button force mouse input. Buttons are left, right or middle; modifiers include `"Ctrl+Shift"`.
 Wheel positive is up, or right horizontally. Drag releases input even on failure. Mouse targeting
 also accepts the app's owned popups.
 
 Bound windows offer `activate()`, `is_active()`, `rect`, `move(x, y)`, `resize(width, height)`,
 `press(keys, secret=False)` and `type(text, secret=False)` as well as close/maximize/minimize/restore.
-Window keys activate the window and target its focused control; `finders.send_keys` accepts windows.
+Window keys activate the window and target its focused control; `finders.send_keys` accepts windows. WPF control typing accepts focus delegated to a descendant; it stops if focus leaves the control and redacts password parts.
 `from wintestkit import keyboard` provides `press(keys, secret=False)`, `type(text, secret=False)`
 and `hold(modifiers)` as a context manager. They do not activate a window: the app fixture or a
 bound page must register the current app, and its window must already own the foreground, otherwise
@@ -71,15 +74,24 @@ class P(Page):
 ```
 
 Element options: `automation_id`, `name`, `control_type`, `class_name`, `index`, `depth`, `within`,
-`window`, `timeout`, `validate` (typed elements only), `where`, `any_of`, `has`. Windows and `Elements` also accept
+`window`, `timeout`, `validate` (typed elements only), `where`, `any_of`, `has`, `tree`. Windows and `Elements` also accept
 `where={"HelpText": "Save", "ItemStatus": re.compile(r"AddressBox$")}`. Entries AND together;
 boolean/numeric properties require boolean/numeric values. With `backend: auto`, WPF uses its
 managed tree; other windows use UIA. Qualified keys such as `type:FullName`, `type:Is`, `clr:`,
 `field:` and `dp:` require WPF and fail under `backend: uia`. `property_aliases` can map names
 to qualified or UIA keys. Use paths observed in Spy and never put secrets in `where`. Managed
 reads execute application code. Do not duplicate a property via a keyword and `where`.
+`tree="objects"` (any `Element`, `Elements`, typed element or child) searches the migration object tree of a
+WPF window instead: the visual tree without control-template parts and items-panel elements (their visible
+descendants move up to the nearest visible ancestor), each popup its own root. `depth`, the first match and
+`index` follow it (from an `App`, depth 1 is window nodes labelled `HwndSource: <root x:Name, else type>` and depth 2 the root
+visuals; from a window, depth 1 is the root visual). `wpf:Text` (the element's text: `Text` of text blocks and
+text boxes, `Title` of windows, `Content` then `Header` of headered content controls, `Header` of headered
+items controls, `Content` of other content controls; else `''`) and `wpf:Ordinal` (1-based position among
+same-type object-tree siblings) match on it; both work in `where` and `el.get(...)`. When a content or header value is a non-string, non-element object without a `ToString` override, the first matching content presenter in the visual subtree supplies the first non-empty visible `TextBlock` or `AccessText` text in its template. A `DataGridRow` supplies the first non-empty text from realized cells in column display order, skipping columns that are not visible. The visual walk is limited to 2,000 nodes.
+Object labels: `app.WPFObject(cls, text, index)`/`.Window(cls, caption, index)` (also `.wpf_object`/`.window`, `finders.from_label(parent, 'WPFObject("A").Window("B")')`) select direct object-tree children and Win32 child windows as migrated suites write them; `el.parent`, `el.children()`, `el.child_count`, `el.label`, `el.full_name` navigate (see references/migration.md).
 Strings match exactly; a compiled regex
-matches with `re.search`. `window = Window()` with no arguments means the application's main window.
+matches with `re.search`. Managed values are exactly typed; `AsText("15")` compares a managed value's invariant text instead (15, `True`). Managed paths accept indexers (`clr:Rows[3].Value`) and `type:Name@DataContext` reads the runtime type of a nested value. `window = Window()` with no arguments means the application's main window.
 
 `any_of=[{"automation_id": "Save"}, {"name": "Save"}]` ORs non-empty
 property groups (at least two when provided), each merged with the element's properties; conflicts raise at definition time.
@@ -122,7 +134,7 @@ shortcut: `page(CustomerPage)`. `Page.check()` returns `{path: error or None}`.
 | `Text` | `BoundText` | `text` |
 
 Common to every element: `exists()`, `is_visible()`, `is_enabled()`, `text`, `info()`,
-`get(name)` reads a UIA property or managed path; `wait_for_property(name, expected)` waits for a value or regex.
+`get(name)` reads a UIA property, managed path or pseudo-property; UIA names, configured aliases and qualified keys take precedence; `wait_for_property(name, expected)` waits for a value or regex.
 `wait_for(state)` (`attached`, `detached`, `visible`, `hidden`, `enabled`, `disabled`, `stable`),
 `focus()`, `scroll_into_view()`, `hover()`, `highlight()`, `nth(i)`, `resolve()`. Plain `Element`
 offers generic actions. `select(item)` takes a name, a 0-based index or a compiled regex.
@@ -144,7 +156,10 @@ the project setting for that test.
 
 `to_exist()`, `to_be_visible()`, `to_be_hidden()`, `to_be_enabled()`, `to_be_disabled()`,
 `to_be_checked()`, `to_be_selected()`, `to_have_text(str | regex)`, `to_contain_text(str)`,
-`to_have_value(str | regex)`, `to_have_count(n)`, `to_have_property(name, expected)` (UIA or managed, including regex); `.not_`
+`to_have_value(str | regex)`, `to_have_count(n)`, `to_have_property(name, expected, op="==")` (UIA, managed or pseudo-property; `op` is `==`, `!=`, `<`,
+`<=`, `>`, `>=`, `contains`, `not contains` or a name such as `lessOrEqual`; pseudo-properties are `exists`, `visible_on_screen`,
+`enabled`, `checked`, `text`, `name`, `value`, `items`, `item_list`, `item_count`, `child_count`); `expect(x, soft=True)` records a
+failure and lets the test continue; `.not_`
 negates: `expect(x).not_.to_be_checked()`. It retries until the timeout (default 10 s).
 Prefer `expect` to `assert` for anything asynchronous. Window targets: `expect(dialog.window).to_exist()`;
 windows also have `close()`, `maximize()`, `minimize()`, `restore()`, `title`.
@@ -156,7 +171,33 @@ Timeout precedence: call `timeout=` > `Element(timeout=)` > `@pytest.mark.wtk(ti
 
 `App.attach(process="X.exe")`, `App.launch(path, process=...)`, `app.close()`, `app.launched`,
 `app.main_window(timeout=...)`. The plugin provides the fixtures `app` (launch mode from
-`[tool.wintestkit] launch = "attach" | "per-test"`), `page` and `wtk_config`.
+`[tool.wintestkit] launch = "attach" | "per-test"`), `page`, `apps` and `wtk_config`.
+
+Several apps in one test: `apps.launch(path, args=[...], elevated=False)` / `apps.attach("x.exe")` (the `apps` fixture, or
+`with Apps() as apps:`) return an `App`; bind a page to each (`ToolPage(tool)`), and the group closes or releases them at the end.
+`finders.process("x.exe")` (raises `AppNotRunningError`), `finders.wait_process("x.exe", ms)` (`App` or `None`, `0` checks once) and
+`finders.Sys.Process` / `Sys.WaitProcess` find a running process; `"x"` and `"x.exe"` are the same. `App.launch(..., elevated=True)` and
+`app.elevated` in `[tool.wintestkit.app]` start it with `runas`; a non-elevated runner cannot drive that app (`ElevationError`).
+Closing: `app.request_close("wm_close" | "alt_f4")`, `app.close_gracefully(on_prompt=fn, prompt_timeout=3, exit_timeout=30, kill=False, force=False)`
+returns `"exited" | "killed" | "running"`, `app.kill()` (all processes of the exe), `app.wait_for_exit(s)`.
+`close()` and `close_gracefully()` refuse an app attached to the Windows shell (`explorer.exe`: they would close every shell window) unless `force=True`.
+Clipboard: `from wintestkit import clipboard`; `clipboard.get_text(secret=False, timeout=2)`, `set_text(text)`, `clear()`; report steps,
+`ClipboardError` when there is no text or the clipboard stays locked.
+
+## WebView2 content (`pip install "wintestkit[web]"`)
+
+Web pages hosted in the app, through its remote debugging port (Playwright attaches to the running WebView2; no browser download).
+Open the port: `App.launch(path, webview_debug_port=9223)` or `webview_debug_port = 9223` in `[tool.wintestkit.app]` (merged into
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`; an app that passes `--remote-debugging-port` itself needs only `port=` below). Loopback only, but any
+local process can drive the page while it is open: test machines only.
+`page = app.web_page(url="*", *, port=None, timeout=None)` (wildcards `*` `?`, any case, or a compiled regex; first match; waits) and
+`app.web_pages(url="*")` (list). `page.playwright_page` is the Playwright `Page`; `page.url`, `page.title`.
+`page.find_element(css, first=False, nth=None, timeout=None)` is strict (several matches: `AmbiguousElementError` at once; none: `ElementNotFoundError`
+after the wait), `page.find_elements(css)` is a list (no wait), `page.query_selector(css)` is the first match or `None` (no wait). Elements have the same
+lookups plus `shadow_root(0)` (0 is the only index; a plain CSS selector pierces open shadow roots too), `click()`, `set_text(text, secret=False)` (clears,
+then types), `text`, `get_attribute(name)`, `is_visible()` and `locator` (Playwright). Every lookup and action is a report step (`web.find`, `web.click`, ...);
+password inputs are masked. Connections are one per app and port, closed with the app and at the end of the test. Aliases for ported code: `app.Page`, `FindElement`,
+`FindElements`, `QuerySelector`, `ShadowRoot`, `Click`, `SetText`. Without the extra the first call raises `WebExtraMissingError`.
 
 ## Custom controls
 
@@ -199,11 +240,16 @@ intent methods like any other.
 
 `from wintestkit import log, step` exposes `with step(name, **details):` for
 nested groups, `log.message(text, **details)`, `log.warning(text, **details)`,
-and `log.picture(target=None, name="picture")`. Warnings do not fail tests.
+`log.error(text, **details)` (records an error: the test continues and fails when it ends, with every error listed),
+`log.checkpoint(text)` (a passed check) and `log.picture(target=None, name="picture")`. Warnings do not fail tests.
+`from wintestkit import soft`: `soft.continue_on_error()` makes every `expect` in a block soft, `@pytest.mark.wtk(soft=True)` a whole
+test or module; `soft.errors()` lists the recorded errors.
 Use `secret=True` to redact all step or message details; sensitive picture
 targets are skipped.
 
-`wintestkit.finders.send_keys(target, text, secret=False, timeout=None)` sends migrated key strings; `parse_keys(text)` parses segments and `to_keys(text)` converts key-only strings to `press()` syntax.
+`wintestkit.finders.send_keys(target, text, secret=False, timeout=None)` sends migrated key strings (`^a[Del]hello[Enter]`, `[Hold]^[Hold]![F8]`); `keyboard.keys(text, secret=False)` sends the same grammar to the foreground window; `parse_keys(text)` parses segments and `to_keys(text)` converts key-only strings to `press()` syntax.
+
+Migration helpers (`wintestkit.finders`): `check_property(el, prop, condition, value, timeout=None, soft=False) -> bool` runs an old property check (`WPFControlText`, `Exists`, `VisibleOnScreen`, `wText`, `wItemList`, `wItemCount`, `ChildCount`, `WndCaption`, `Enabled`, `DataContext.X`... with `equal`, `notEqual`, `contains`, `lessOrEqual`, `greaterOrEqual`) as an `expect` assertion; `wait_property(el, prop, value, timeout_ms=None, condition="equal") -> bool` waits and returns `True`/`False` without raising; `map_property(name, wpf=True)` shows what a name is read as.
 
 Managed calls accept `Int32`, `Int64`, `Single`, `Double`, `Decimal`, `Enum` and `Null` from `wintestkit` to select exact CLR overloads. For example, allowlist `Method(System.Int32)` for `Int32(1)`, `Method(Ns.Choice)` for `Enum("Ns.Choice", "First")`, and ``Method(System.Nullable`1[System.Int32])`` for ``Null("System.Nullable`1[System.Int32]")``. Plain `int`, `float`, `str`, `bool`, and `decimal.Decimal` map to Int64, Double, String, Boolean, and Decimal. Use `Null(type)` instead of `None` and explicit `Enum(...)` instead of Python enum members.
 

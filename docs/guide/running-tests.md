@@ -68,6 +68,8 @@ app:
   startup_timeout: 30
   close_timeout: 10
   close_existing: false
+  elevated: false
+  webview_debug_port: 9223   # optional; see WebView2 content
 ```
 
 `backend: auto` selects the WPF tree for WPF windows and UI Automation for other windows.
@@ -124,6 +126,15 @@ fresh copy instead, set `app.close_existing: true`: a running copy is then asked
 save, the run fails with that message and the copy keeps running. Only an instance that WinTestKit
 launched is force-killed when its own graceful close is blocked. Every launch passes `app.args`
 (record them with `wtk init --app PATH --args "..."`).
+
+`app.elevated: true` starts the application with administrator rights (the `runas` verb). It needs a runner that is already
+elevated: otherwise the consent prompt appears on the secure desktop, where a test cannot answer it, and an elevated
+application cannot be driven from a non-elevated runner (Windows blocks it; WinTestKit raises `ElevationError` that says so).
+`app.env` cannot be combined with it unless the runner is elevated. See [launch variants](migrating-existing-suites.md#launch-variants).
+`app.webview_debug_port` opens the remote debugging port of the application's WebView2 content for a launch and is the
+port `app.web_page()` connects to; see [WebView2 content](webview2-content.md), including its security note.
+Further applications of one test (a second app, Notepad) are started in the test with the `apps` fixture; see
+[several applications](migrating-existing-suites.md#several-applications-in-one-test).
 
 The Test Target view offers exactly these two choices, and the setting it saves is the only one that decides how the app is obtained: **Attach** (use the app that is
 running) and **Launch for tests** (WinTestKit starts the app and closes it when the tests finish).
@@ -407,3 +418,12 @@ summary and the paths of the report and JUnit file.
 When an indexed WPF locator requires Python-side filtering beyond the first 200 raw matches,
 WinTestKit checks at most 50 more indexed candidates. The inspector protocol has no offset
 paging for `findAll`; if this bound is reached, narrow the locator to reduce the candidate set.
+
+### Launchers and shared processes
+
+A launcher may exit after starting another process, or open a new window in an already running
+process. `App.launch` and `apps.launch` follow a newly started process with the requested exe
+name (use `process=` when it differs from the launcher). If a new window appears in an existing
+process instead, `app.new_windows_only` is `True`: window searches and closing are limited to
+windows opened after launch, and the shared process is never killed by close. A tab added to an
+existing window cannot be distinguished from content that was already there.

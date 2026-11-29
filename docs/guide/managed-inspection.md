@@ -24,14 +24,17 @@ Framework-dependent WPF targets include .NET Framework 4.8, .NET 8 and .NET 10 o
 and x64. Check `wtk doctor --agent` on the actual machine and target.
 
 Spy also attaches to WinForms applications on the same runtimes: it lists the control tree and
-shows the members of a control. Locators and queries stay WPF only.
+shows the members of a control. Tests also read and match WinForms controls by managed keys: see
+[WinForms controls](#winforms-controls).
 
 Unsupported targets include ARM64, applications with neither a WPF nor a WinForms UI, NativeAOT, trimmed, self-contained or
 single-file applications, multiple WPF runtimes or AppDomains in one process, different
 users or Windows sessions, protected processes, and mismatched integrity levels. Unlisted
 .NET versions are not assumed compatible. Use an interactive Windows desktop.
 
-With the default `backend: auto`, WPF windows use the agent and non-WPF windows use UIA.
+With the default `backend: auto`, WPF windows use the agent and non-WPF windows use UIA. A WinForms
+window or control uses the agent only when a read or a locator names a managed key (see
+[WinForms controls](#winforms-controls)); a plain lookup stays on UIA and never attaches.
 Agent failures do not fall back silently: if security software blocks the agent, WPF tests
 fail until it is allow-listed. Run `wtk doctor --agent`; use `backend: uia` to opt out.
 The default `input_mode: mouse` sends real input on both backends; use `input_mode: pattern`
@@ -40,6 +43,11 @@ to request automation-peer or UIA pattern actions instead.
 WPF can find hidden descendants of collapsed expanders and peerless elements that UIA may
 omit. Peerless elements require mouse actions. DataGrid row/cell reads and counts still use
 UIA Grid patterns, and mouse row selection may use a row header or pattern fallback.
+The elements `row()`, `cell()` and `find_row()` return come from UIA, but managed reads and
+`where` conditions on them (`cell.get('clr:DataContext.Name')`, `type:Name@DataContext`) go
+through the WPF object behind them, like on any other element of a WPF window. An off-screen row,
+cell or list item that is realized is scrolled into view through its ScrollItem pattern or its
+row's, and otherwise by the agent, even when its peer does not offer the pattern.
 A visible irregular region may have no safe click point; unrooted handles may go stale.
 
 ## Installation and configuration
@@ -70,6 +78,12 @@ inspector:
 
 Redaction names from configuration layers are additive. There are no inspector environment
 variable overrides. By default, the inspector attaches after the first WPF window appears.
+An attach that a lookup starts on its own (`on-launch` or `on-demand`) always gets the whole
+`attach_timeout`, even when the lookup has less time left, so the first managed lookup of a process
+can take up to that long; an explicit attach keeps the deadline it is given. If such an attach
+times out, later lookups try again, since a slow start can outlast one budget; after three timeouts
+in a row, lookups report the last failure until an explicit attach. A launch whose attach times out
+still succeeds, with a warning in the log; its first managed lookup attaches again.
 If the application restarts itself, the new process is attached when a test touches its window.
 Set `attach: on-demand` to attach on the first managed query, `enabled: false` to disable
 inspection, or `attach: manual` to require explicit attachment.
@@ -340,26 +354,187 @@ Element(where={'type:Is': 'Example.BaseView'})
 Element(automation_id='Order', where={'clr:DataContext.Status': 'Ready'})
 Element(automation_id='Order', where={'field:State': 'Ready'})
 Element(automation_id='Order', where={'dp:PresentationFramework|System.Windows.FrameworkElement::Tag': 'Ready'})
+Element(automation_id='Order', where={'clr:DataContext.Rows[3].Value': 'Ready'})
+Element(automation_id='Order', where={'type:Name@DataContext': 'OrderViewModel'})
+Element(automation_id='Order', where={'clr:DataContext.PersistId': AsText('15')})
 ```
 
 `type:` accepts `Name`, `FullName`, `AssemblyName`, `AssemblyQualifiedName`, or `BaseTypes`.
 `type:Is` matches a loaded type or a derived type by its exact full name and requires an agent query.
+`wpf:Text` and `wpf:Ordinal` read the text and same-type position of an element in the
+[object tree](#the-object-tree).
 `clr:` traverses properties separated by dots; `field:` starts with a field and continues
 with properties. Escape a literal dot as `\.` and a backslash as `\\` in the key (double
 backslashes again in ordinary Python string literals). `dp:` uses
 `assembly|owner-type::property` followed optionally by slash-separated property segments;
 escape literal slashes as `\/` and backslashes as `\\` in those segments. Paths allow at
-most eight segments and 1,024 UTF-8 bytes; whitespace, indexers and method calls are not
+most eight segments and 1,024 UTF-8 bytes; whitespace and method calls are not
 supported. Do not guess paths or dependency owners.
 
+### WinForms controls
+
+A WinForms control is read and matched like a WPF element, with the same agent, redaction and time
+limits. This is what a suite needs when a control exposes native .NET members (an int such as
+`SeriesCount`, a nested object such as `Footer.Text`) that UI Automation does not show:
+
+```python
+# pseudo-code
+chart = find_child(window, "WinFormsControlName", "chart1")
+chart.get("clr:SeriesCount")                  # 3
+chart.get("clr:Footer.Text")                  # "Page 1 of 2"
+chart.get("clr:Series[1].Title")              # indexers and nested types work as on WPF
+chart.get("type:Name")                        # "SeriesChartControl"
+expect(chart).to_have_property("clr:SeriesCount", 3)
+Element(where={"type:Name": "SeriesChartControl", "clr:SeriesCount": 5})
+```
+
+- **Where it works.** A control found by UI Automation in a WinForms window, in a window that holds it
+  through a WPF `WindowsFormsHost`, or by a managed `where` on either. A UI Automation element is mapped
+  by its window handle (`Control.FromHandle`) and its members are read on the thread that owns the
+  control. A control without a window handle of its own (a tool strip item, a control drawn by its
+  parent) cannot be mapped from a UI Automation element; find it by a managed `where` from its
+  parent instead.
+- **Attaching.** The first managed key attaches the agent on demand under the same rules as for a WPF
+  process (same user, session and integrity; `inspector.attach: manual` refuses and says to attach
+  first). A WinForms process needs no WPF UI; `wtk doctor --agent` checks it. Lookups that use only
+  UI Automation properties never attach.
+- **`where` on WinForms windows.** A link with a managed key (`clr:`, `field:`, `type:`, `wpf:`) is
+  matched by the agent below the window, a control or a `WindowsFormsHost`. The search uses the UIA
+  form of the link: depth counts `Control.Controls` levels (1 is the direct children),
+  `WPFControlText` is the UIA name and `WPFControlOrdinalNo` a zero-based index over all matches. In a
+  WPF window the hosted control is one object-tree level below its `WindowsFormsHost`.
+- **Names.** `WinFormsControlName` is `automation_id`. UI Automation reports a control's `Name` as its
+  AutomationId, and the agent reads `automation_id` of a control (or tool strip item) as its `Name`, so
+  both give the same result; without the agent the UIA value is used. `ClrClassName` and
+  `ClrFullClassName` are `type:Name` and `type:FullName` of the control's runtime type. `wpf:Text`
+  is the control's `Text` and `wpf:Ordinal` its 1-based position among siblings of the same type;
+  a password box has no readable text.
+- **Safety.** Reads execute the control's getters on its UI thread under the usual time limit; a
+  getter that throws is unreadable for that candidate, not a failure of the search. A password text
+  box and the names in `inspector.redact` are redacted, and a password box never matches a value.
+  Writes and method calls (`set_property`, `call`) need the same allowlist entries, naming the
+  control's full type, and are audited. `dp:` keys have no meaning on WinForms.
+- **Limits.** The Spy tree does not show a hosted control below its `WindowsFormsHost` node (pick it
+  with the pointer), and `parent` of a hosted control stops at the host's container.
+
+### Indexers
+
+A property or field name can end in an indexer, `Name[3]`: the integer applies to the member's
+value, and `el.get('clr:DataContext.Rows[3].Value')` and `where` conditions read through it.
+The index is a 32-bit integer of up to nine digits and counts as part of its segment, so it uses
+no extra segment and the eight-segment and 1,024-byte limits are unchanged. The .NET spelling
+`Items.Item[0].Name` means `Items[0].Name`. An indexer follows an ordinary member name and takes
+one index: `Item[0]` alone is a property named `Item`, and `A[0][1]` is not supported (name the
+intermediate member, `A[0].B[1]`).
+
+The value must be an array, an `IList`/`IList<T>`, an object with a default indexer taking one
+`int` (such as a `Dictionary<int, V>`), or any other `IEnumerable`, which is enumerated up to
+the index (at most 10,000 items, within the request deadline). Multidimensional arrays are not
+indexable. A negative or out-of-range index is a read error, `index out of range`, for
+`el.get(...)` and a non-match, not an error, inside `where`. A null collection is a
+`nullIntermediate` result in `get()` and a non-match in `where`. Redaction applies to the
+member name as before.
+
+### The type of a nested value
+
+`type:<Facet>@<path>` reads the runtime type of the value at a managed path, for example
+`type:Name@DataContext` (the short class name of the DataContext, such as `OrderViewModel`) or
+`type:FullName@DataContext.Items[0]`. `<Facet>` is one of `Name`, `FullName`, `AssemblyName`,
+`AssemblyQualifiedName` or `BaseTypes`; `<path>` uses the `clr:` syntax and counts towards the
+eight-segment limit together with the type segment (up to seven properties). It works in `where`
+(exact, regular expression, wildcards through the [find helpers](property-matching.md)) and in
+`el.get('type:Name@DataContext')`. The type is the runtime type, not the declared one. A null
+value has no type: the key is a non-match in `where` and `nullIntermediate` in `get()`.
+`type:Is` cannot be nested.
+
+### Comparing by text
+
+Ordinary `where` values are exactly typed: `15` matches an integer, `'15'` only a string.
+`AsText('15')` (`from wintestkit import AsText`) compares the managed value's invariant-culture
+text instead, for suites that supply numbers and booleans as strings: `AsText('15')` matches
+the integer 15, `AsText('True')` (any case) the boolean true, and an enum matches its name or
+its integer text. A decimal or double also matches the same number with other trailing zeros
+(`AsText('1.5')` matches `1.50m`); integers do not (`'015'` is not 15). Null never matches, and
+objects, collections and truncated strings cannot be compared. It applies to `clr:`, `field:`,
+`dp:` and `type:` keys only.
+
+### The object tree
+
+Migrated suites address this tree with `WPFObject(...)` calls; see [object labels](migrating-existing-suites.md#object-labels-wpfobject-and-window).
+A request for the parent of an object can ask for the object-tree parent (`tree.parent` with `tree: "objects"`), which
+is what `el.parent` and `el.full_name` use.
+
+The default search covers the combined WPF tree. Suites migrated from other tools expect a different
+tree, which `tree="objects"` selects for any locator (`Element`, `Elements`, typed elements,
+`parent.Button(...)`, and the `find_child` helpers do it for you on WPF windows):
+
+```python
+# pseudo-code
+Element(automation_id='Save', tree='objects', depth=2, where={'wpf:Text': 'Save', 'wpf:Ordinal': 2})
+```
+
+- **The tree.** The WPF visual tree, with every popup as a root of its own. An element is hidden when its
+  `TemplatedParent` is a `Control` (the parts of a `ControlTemplate`) or an `ItemsPresenter` (the
+  `ItemsPanel` instances). Elements created by a `DataTemplate` (their `TemplatedParent` is a
+  `ContentPresenter`) and elements without a `TemplatedParent` stay. The visible descendants of a
+  hidden element become children of the nearest visible ancestor, in visual order, so a `DataGridCell`
+  is a direct child of its `DataGridRow`, a `ComboBoxItem` of its popup's decorator and a ribbon's tabs
+  of the ribbon.
+- **Depth** counts levels of that tree below the search root, the first match is the depth-first
+  **pre-order** one, and `index` counts in the same order. Above each root visual sits a *window node*
+  (the `HwndSource` level, labelled `HwndSource: <root visual x:Name, else type>`, with the window title as its text). From
+  an `App`, depth 1 is the window nodes, depth 2 the root visuals and depth 3 their children. From a window or
+  a page without a root element, depth 1 is the root visual itself, so it can match. A window node matches
+  `type:Name`, `wpf:Text` and `wpf:Ordinal` (its place among the window nodes with the same label); any other managed
+  key is a member of an element, which a window node is not. A window node and the root visual below it are one element, counted
+  once.
+- **`wpf:Ordinal`** is the element's 1-based position among its object-tree siblings of the same runtime
+  type, in visual order. The text plays no part. It reads as an integer; `AsText('2')` and regular
+  expressions work as for any managed value.
+- **`wpf:Text`** is the text an element shows: a `TextBlock` (and subclasses) and `TextBoxBase`
+  descendants give their `Text`, a `Window` its `Title`, a `HeaderedContentControl` the first non-empty of
+  `Content` and `Header`, a `HeaderedItemsControl` its `Header`, a `ContentControl` or `ContentPresenter` its
+  `Content`; any other class gives `''`. A value becomes text like this: a string stays as it is, an element
+  contributes its own `wpf:Text` (never its `ToString`), null is `''`, and any other object is its
+  `ToString()` if its runtime type overrides it (declared on anything but `System.Object`) and `''` otherwise.
+  When a content or header value is a non-string, non-element object without a `ToString` override, the first matching content presenter in the visual subtree supplies the first non-empty visible `TextBlock` or `AccessText` text in its template. A `DataGridRow` supplies the first non-empty text from realized cells in column display order, skipping columns that are not visible. The visual walk is limited to 2,000 nodes.
+
+Reading text runs application getters and `ToString` overrides, with the same safeguards as other managed
+reads: the per-request time limit, redaction (a protected identity such as a `PasswordBox`, or a member or
+type name matching a redaction rule, gives a redacted result instead of text), and exception capture (a throwing
+`ToString` is an unreadable value with the sanitized error). A password field never matches a `wpf:Text`
+condition, so it does not fail a search that passes it. `wpf:Text` and
+`wpf:Ordinal` work in `where`, in `el.get(...)` and in aliases.
+
 Agent queries search the combined WPF tree, including elements without UIA peers.
-The agent returns at most 200 matches: if traversal
-is incomplete with fewer than 200, the query raises a limit error; 200 incomplete matches
-are returned because ambiguity is already evident. Managed keys require `backend: auto` and a WPF window; they are not supported by the UIA
+The agent returns at most 200 matches. A traversal that does not fit one request's time and
+object budget (2 s and 10,000 elements) pauses and WinTestKit resumes it with further requests,
+so very large trees are searched completely; the whole search stays within the locator
+timeout, and the agent stops a single search at 250,000 elements. A query therefore either
+completes, or raises a limit error when it runs out of time or elements; 200 incomplete matches
+are returned because ambiguity is already evident.
+Within one search a path such as `clr:DataContext.Status` is evaluated once per distinct
+intermediate object (elements sharing a DataContext read it once), type and identity conditions
+run before member reads, and per-type member lookups are cached. A path is finite, so an object
+met twice on it is not a cycle: an element that is its own DataContext (`DataContext = this`) or a view
+model that points back at its view reads normally inside a search. Managed keys require `backend: auto` and a WPF window; they are not supported by the UIA
 backend. Equality and regular expressions use the
 normal `where` matching rules; managed scalar comparison distinguishes booleans from numbers
 and supports enum names or integer values. Redacted, unsupported or ambiguous values cannot
 be treated as ordinary matches. See [property matching](property-matching.md).
+
+#### Unreadable candidates
+
+A search looks at elements of every type, so some candidates cannot be read: the member is missing,
+an index is out of range, an intermediate value is null, a getter throws, the member is not readable or
+its value is not comparable, the value is redacted or the element is protected (a password field).
+In a search each such candidate is a **non-match**, whatever the other conditions say, and the search
+goes on; the value is never compared, so a redacted one cannot leak. A candidate stops at the first
+condition that rejects it, cheapest conditions first, so only candidates that reach an unreadable
+condition are counted. When nothing matches, the not-found message says how many candidates were
+unreadable and why, for example `3 candidates could not be read (exception: 2, unsupported: 1)`; the
+reasons are the value statuses above plus `ambiguous`. Reading a value yourself with `el.get(...)` is
+not a search: it still raises when the value cannot be read.
 
 ## CLI
 

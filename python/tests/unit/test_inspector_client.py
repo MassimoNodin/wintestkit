@@ -129,6 +129,59 @@ def test_dispatcher_busy_stops_after_session_invalidation(monkeypatch: pytest.Mo
         client._request("state.get", {}, time.monotonic() + 1)
 
 
+def test_focused_result_and_scope_ownership() -> None:
+    from wintestkit.inspector.handouts import owner_of
+
+    ref = ObjectRef(
+        "session", "object", 1, TypeInfo("TextBox", "TextBox", "App", "TextBox", ()), "dispatcher"
+    )
+    requests: list[dict[str, Any]] = []
+
+    def handler(request: dict[str, Any]) -> object:
+        requests.append(request)
+        return {
+            "id": request["id"],
+            "result": {
+                "ref": ref.to_json(),
+                "isPassword": False,
+                "classified": True,
+                "withinScope": True,
+            },
+        }
+
+    client = InspectorClient(ScriptedTransport(handler), session())
+    try:
+        result = client.focused(ref, deadline=time.monotonic() + 1)
+        assert result is not None
+        assert result.ref == ref and owner_of(result.ref) is not None
+        assert not result.is_password and result.classified and result.within_scope
+        assert requests[0]["method"] == "focus.current"
+        assert requests[0]["params"] == {
+            "sessionId": "session",
+            "scope": {"objectId": "object", "generation": 1},
+        }
+    finally:
+        client.close()
+
+
+def test_focused_none_and_invalid_result() -> None:
+    client = InspectorClient(
+        ScriptedTransport(lambda r: {"id": r["id"], "result": None}), session()
+    )
+    try:
+        assert client.focused(deadline=time.monotonic() + 1) is None
+    finally:
+        client.close()
+    client = InspectorClient(
+        ScriptedTransport(lambda r: {"id": r["id"], "result": {"isPassword": 1}}), session()
+    )
+    try:
+        with pytest.raises(InspectorUnavailableError):
+            client.focused(deadline=time.monotonic() + 1)
+    finally:
+        client.close()
+
+
 def test_realize_item_wire_validation_and_gate() -> None:
     ref = ObjectRef(
         "session", "object", 1, TypeInfo("ListBox", "ListBox", "App", "ListBox", ()), "dispatcher"
@@ -286,6 +339,9 @@ class ScriptedTransport:
         self.buffer = bytearray()
         self.requests: list[dict[str, Any]] = []
         self.closed = False
+        #: Answer ``release`` requests (the client gives parsed handles back as they die) without
+        #: involving the handler; a test that scripts releases itself turns this off.
+        self.answer_release = True
 
     def feed(self, value: object) -> None:
         data = json.dumps(value).encode()
@@ -312,6 +368,12 @@ class ScriptedTransport:
         request = json.loads(data[4:])
         with self.condition:
             self.requests.append(request)
+        if self.answer_release and request["method"] == "release":
+            count = len(request["params"]["objects"])
+            self.feed(
+                {"id": request["id"], "result": {"releasedCount": count, "overReleasedCount": 0}}
+            )
+            return
         response = self.handler(request)
         if response is not None:
             self.feed(response)
@@ -818,13 +880,18 @@ def test_protocol2_query_and_state_requests() -> None:
         assert client.wait_until(
             WaitCondition("exists", locator), timeout_ms=2000, deadline=deadline
         ).satisfied
-        assert [r["method"] for r in transport.requests] == [
+        # Handles dropped on the way are given back, after the request that follows them.
+        assert [r["method"] for r in transport.requests if r["method"] != "release"] == [
             "query.find",
             "query.findAll",
             "state.get",
             "wait.until",
         ]
-        assert all(1 <= r["params"]["timeoutMs"] <= 1000 for r in transport.requests)
+        assert all(
+            1 <= r["params"]["timeoutMs"] <= 1000
+            for r in transport.requests
+            if r["method"] != "release"
+        )
     finally:
         client.close()
 
@@ -1463,3 +1530,169 @@ def test_send_short_budget_preserves_session_and_write_has_floor(
         assert not client._closed
     finally:
         client.close()
+
+
+def test_find_all_resumes_a_suspended_traversal() -> None:
+    from pathlib import Path
+
+    from wintestkit.inspector.models import ElementState, Locator, Scope
+
+    fixture = json.loads(
+        (
+            Path(__file__).resolve().parents[3]
+            / "wpf-inspector/protocol/fixtures/valid/p2-state-runtime-id.json"
+        ).read_text(encoding="utf-8")
+    )["instance"]
+    fixture["handle"]["sessionId"] = "session"
+    handle = ElementState.from_json(fixture).handle
+    locator = Locator(Scope("object", handle), "combined", (), 256, 200, "tree")
+    pages = iter(
+        [
+            {"matches": [], "complete": False, "continuation": "one"},
+            {"matches": [], "complete": False, "continuation": "two"},
+            {"matches": [handle.to_json()], "complete": True, "count": 1},
+        ]
+    )
+
+    def handler(request: dict[str, Any]) -> object:
+        if request["method"] == "session.close":
+            return {"id": request["id"], "result": {"closed": True}}
+        return {"id": request["id"], "result": next(pages)}
+
+    transport = ScriptedTransport(handler)
+    client = InspectorClient(transport, session())
+    try:
+        deadline = time.monotonic() + 5
+        result = client.query_find_all(locator, timeout_ms=2000, deadline=deadline)
+        assert result.complete and result.matches == (handle,)
+        assert [r["params"].get("continuation") for r in transport.requests] == [
+            None,
+            "one",
+            "two",
+        ]
+        assert all(
+            r["params"]["locator"] == transport.requests[0]["params"]["locator"]
+            for r in transport.requests
+        )
+    finally:
+        client.close()
+
+
+def test_find_all_returns_the_incomplete_result_when_the_deadline_passes() -> None:
+    from wintestkit.inspector.models import Locator, Scope
+
+    transport = ScriptedTransport(
+        lambda request: {
+            "id": request["id"],
+            "result": {"closed": True}
+            if request["method"] == "session.close"
+            else {"matches": [], "complete": False, "continuation": "more"},
+        }
+    )
+    client = InspectorClient(transport, session())
+    try:
+        result = client.query_find_all(
+            Locator(Scope("allRoots"), "combined", (), 256, 200, "tree"),
+            timeout_ms=2000,
+            deadline=time.monotonic() + 0.3,
+        )
+        assert not result.complete and result.continuation == "more"
+        assert len(transport.requests) >= 1
+    finally:
+        client.close()
+
+
+def test_nested_type_read_round_trips_through_the_client() -> None:
+    """``type:Name@DataContext`` is a property segment followed by the type facet."""
+    from wintestkit.inspector.paths import parse_managed_key
+
+    segments = parse_managed_key("type:FullName@DataContext").segments
+    wire = [segment.to_json() for segment in segments]
+    assert wire == [
+        {"kind": "property", "name": "DataContext"},
+        {"kind": "type", "name": "FullName"},
+    ]
+
+    def handler(request: dict[str, Any]) -> object:
+        if request["method"] == "session.close":
+            return {"id": request["id"], "result": {"closed": True}}
+        return {
+            "id": request["id"],
+            "result": {
+                "readId": "read",
+                "values": [
+                    {
+                        "path": request["params"]["paths"][0],
+                        "value": {
+                            "status": "ok",
+                            "kind": "string",
+                            "declaredType": "System.String",
+                            "runtimeType": "System.String",
+                            "scalar": "Example.OrderViewModel",
+                        },
+                    }
+                ],
+            },
+        }
+
+    transport = ScriptedTransport(handler)
+    client = InspectorClient(transport, session())
+    try:
+        values, _ = client.read("object", 1, [segments], deadline=time.monotonic() + 2)
+        assert values[0].value.scalar == "Example.OrderViewModel"
+        assert transport.requests[0]["params"]["paths"] == [wire]
+        # The facet ends a path: it cannot start or sit inside one.
+        with pytest.raises(InspectorError) as bad:
+            client.read("object", 1, [tuple(reversed(segments))], deadline=time.monotonic() + 2)
+        assert bad.value.code == "invalidParams"
+    finally:
+        client.close()
+
+
+def test_find_all_result_reports_unreadable_candidates() -> None:
+    from wintestkit.inspector.models import QueryFindAllResult
+
+    parsed = QueryFindAllResult.from_json(
+        {
+            "matches": [],
+            "complete": True,
+            "count": 0,
+            "unreadable": {"count": 3, "reasons": {"redacted": 1, "exception": 2}},
+        }
+    )
+    assert parsed.unreadable is not None
+    assert parsed.unreadable.reasons == (("exception", 2), ("redacted", 1))
+    assert (
+        parsed.unreadable.describe() == "3 candidates could not be read (exception: 2, redacted: 1)"
+    )
+    assert QueryFindAllResult.from_json({"matches": [], "complete": True}).unreadable is None
+    for bad in (
+        {"count": 5, "reasons": {"exception": 2}},
+        {"count": 1, "reasons": {"mystery": 1}},
+        {"count": 1, "reasons": {}},
+        {"count": 0, "reasons": {"exception": 0}},
+        {"count": 1},
+        {"count": 1, "reasons": {"exception": 1}, "extra": 1},
+    ):
+        with pytest.raises(ValueError):
+            QueryFindAllResult.from_json({"matches": [], "complete": True, "unreadable": bad})
+
+
+def test_parent_asks_for_the_object_tree_only_when_told_to() -> None:
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: dict[str, Any]) -> object:
+        seen.append(request)
+        return {"id": request["id"], "result": {"handle": None}}
+
+    client = InspectorClient(ScriptedTransport(handler), session())
+    try:
+        assert client.parent("object", 1, deadline=time.monotonic() + 1) is None
+        assert client.parent("object", 1, tree="objects", deadline=time.monotonic() + 1) is None
+        with pytest.raises(InspectorError, match="Invalid tree"):
+            client.parent("object", 1, tree="visual", deadline=time.monotonic() + 1)  # type: ignore[arg-type]
+    finally:
+        client.close()
+    assert [request["method"] for request in seen][:2] == ["tree.parent", "tree.parent"]
+    assert "tree" not in seen[0]["params"]
+    assert seen[1]["params"]["tree"] == "objects"

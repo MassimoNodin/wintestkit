@@ -25,6 +25,8 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
 
         private static readonly CancellationToken None = CancellationToken.None;
 
+        private static IReadOnlyList<KeyValuePair<string, long>> Hand(ObjectRef handle) => new[] { new KeyValuePair<string, long>(handle.ObjectId, handle.Generation) };
+        private static IReadOnlyList<ReleaseItem> Items(string objectId, int count = 1) => new[] { new ReleaseItem { ObjectId = objectId, Count = count } };
         private static IReadOnlyList<IReadOnlyList<PathSegment>> Paths(params string[] names) =>
             names.Select(name => (IReadOnlyList<PathSegment>)new[] { new PathSegment { Kind = SegmentKind.Property, Name = name } }).ToArray();
 
@@ -67,7 +69,8 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                     PageDto<MethodMetadataDto>.FromJson(all.ToJson(), MethodMetadataDto.FromJson);
                     await Error(ErrorCodes.InvalidPageToken, () => service.MembersAsync(handle.ObjectId, handle.Generation, 1, first.NextToken, None));
                     await Error(ErrorCodes.ObjectStale, () => service.SpyMethodsAsync(handle.ObjectId, handle.Generation + 1, 1, null, None));
-                    await service.ReleaseAsync(new[] { handle.ObjectId }, None);
+                    service.CountHandOuts(Hand(handle));
+                    await service.ReleaseAsync(Items(handle.ObjectId), None);
                     await Error(ErrorCodes.ObjectStale, () => service.SpyMethodsAsync(handle.ObjectId, handle.Generation, 1, first.NextToken, None));
                 }
             }
@@ -184,6 +187,45 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                     Assert.Equal(hit.Handle.ObjectId, hit.Path.Last().Object.ObjectId);
                 }
                 finally { await window.Thread.Dispatcher.InvokeAsync(() => data.popup.IsOpen = false).Task; }
+            }
+        }
+
+        [Fact]
+        public async Task ObjectTreeChildrenHideTemplatePartsAndTheHitTestSnapsToTheControl()
+        {
+            using (var window = new MappingWindow(1))
+            using (var service = new WpfInspectionService("objects", new FakeInspector()))
+            {
+                var registry = (ObjectRegistry)typeof(WpfInspectionService).GetField("registry", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
+                ObjectRef button = await window.Thread.Dispatcher.InvokeAsync(() => registry.Register(window.Buttons[0], window.Thread.Dispatcher, new TypeInfoDto { Name = "Button" })).Task;
+                // The visual child of a button is its template (chrome); the object tree shows the content the presenter created.
+                var visual = await service.ChildrenAsync(button.ObjectId, button.Generation, TreeKind.Visual, null, null, None);
+                var objects = await service.ChildrenAsync(button.ObjectId, button.Generation, TreeKind.Objects, null, null, None);
+                Assert.NotEqual("TextBlock", Assert.Single(visual.Items).Label);
+                ManagedNodeDto content = Assert.Single(objects.Items);
+                Assert.Equal("TextBlock", content.Label);
+                Assert.False(content.HasVisualChildren);
+                Assert.False(content.HasLogicalChildren);
+                Assert.True(registry.TryGet(content.Object.ObjectId, content.Object.Generation, out object contentTarget, out _));
+                Assert.IsType<TextBlock>(contentTarget);
+                ObjectRef panel = await PanelHandle(service, window);
+                Assert.True(Assert.Single((await service.ChildrenAsync(panel.ObjectId, panel.Generation, TreeKind.Objects, null, null, None)).Items).HasVisualChildren);
+                // A hit on the chrome is a hit on the button in the object tree, and the path leaves the template out.
+                await window.Thread.Dispatcher.InvokeAsync(() => window.Window.UpdateLayout()).Task;
+                Point screen = await window.Thread.Dispatcher.InvokeAsync(() => window.Buttons[0].PointToScreen(new Point(3, 11))).Task;
+                await window.Thread.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle).Task;
+                var point = new PointDto { X = screen.X, Y = screen.Y };
+                var plain = await service.HitTestAsync(window.Handle.ToInt64(), point, DateTime.UtcNow.AddSeconds(60), 1000, None, true);
+                Assert.True(registry.TryGet(plain.Handle.ObjectId, plain.Handle.Generation, out object plainTarget, out _));
+                Assert.NotSame(window.Buttons[0], plainTarget);
+                var snapped = await service.HitTestAsync(window.Handle.ToInt64(), point, DateTime.UtcNow.AddSeconds(60), 1000, None, true, TreeKind.Objects);
+                Assert.True(registry.TryGet(snapped.Handle.ObjectId, snapped.Handle.Generation, out object snappedTarget, out _));
+                Assert.Same(window.Buttons[0], snappedTarget);
+                Assert.Equal(new[] { typeof(Window), typeof(StackPanel), typeof(Button) }, snapped.Path!.Select(node =>
+                {
+                    Assert.True(registry.TryGetWeak(node.Object.ObjectId, node.Object.Generation, out object item));
+                    return item.GetType();
+                }).ToArray());
             }
         }
 
@@ -459,6 +501,23 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
         }
 
         [Fact]
+        public async Task ATypeFacetMayEndAMultiSegmentReadPathButNeverStartOrInterruptIt()
+        {
+            var inspector = new FakeInspector();
+            using (var window = new MappingWindow())
+            using (var service = new WpfInspectionService("nested-type", inspector))
+            {
+                ObjectRef root = await WindowHandle(service, window);
+                IReadOnlyList<PathSegment> nested = new[] { new PathSegment { Kind = SegmentKind.Property, Name = "DataContext" }, new PathSegment { Kind = SegmentKind.Type, Name = "Name" } };
+                ReadResult result = await service.ReadAsync(root.ObjectId, root.Generation, new[] { nested }, None);
+                Assert.Equal(new[] { "DataContext", "Name" }, Assert.Single(result.Values).Path.Select(segment => segment.Name));
+                IReadOnlyList<PathSegment> inner = new[] { new PathSegment { Kind = SegmentKind.Type, Name = "Name" }, new PathSegment { Kind = SegmentKind.Property, Name = "DataContext" } };
+                await Error(ErrorCodes.InvalidParams, () => service.ReadAsync(root.ObjectId, root.Generation, new[] { inner }, None));
+                await Error(ErrorCodes.InvalidParams, () => service.ReadBatchAsync(new[] { new CandidateRequest(new[] { 42 }, null) }, new[] { inner }, None));
+            }
+        }
+
+        [Fact]
         public async Task BatchResolvesOnceKeepsOrderAndReadsOnlyExactCandidates()
         {
             var inspector = new FakeInspector();
@@ -496,9 +555,14 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                 Assert.Same(second.Window, inspector.BindingTarget);
                 Assert.Equal(keys, inspector.BindingKeys);
                 await Error(ErrorCodes.ObjectStale, () => service.ReadAsync(root.ObjectId, root.Generation + 1, Paths("A"), None));
-                Assert.Equal(1, await service.ReleaseAsync(new[] { root.ObjectId, root.ObjectId, "unknown" }, None));
+                service.CountHandOuts(Hand(root));
+                var released = await service.ReleaseAsync(new[] { new ReleaseItem { ObjectId = root.ObjectId, Count = 1 }, new ReleaseItem { ObjectId = "unknown", Count = 1 } }, None);
+                Assert.Equal(1, released.ReleasedCount);
+                Assert.Equal(1, released.OverReleasedCount);
                 await Error(ErrorCodes.ObjectStale, () => service.ActAsync(PipeMethods.ActFocus, root, DateTime.UtcNow.AddSeconds(60), 2000, None));
-                Assert.Equal(0, await service.ReleaseAsync(new[] { root.ObjectId }, None));
+                released = await service.ReleaseAsync(Items(root.ObjectId), None);
+                Assert.Equal(0, released.ReleasedCount);
+                Assert.Equal(1, released.OverReleasedCount);
                 await Error(ErrorCodes.ObjectStale, () => service.ReadAsync(root.ObjectId, root.Generation, Paths("A"), None));
                 await Error(ErrorCodes.ObjectStale, () => service.BindingsAsync(root.ObjectId, root.Generation, keys, None));
                 await Error(ErrorCodes.ObjectStale, () => service.MembersAsync(root.ObjectId, root.Generation, null, null, None));
@@ -518,7 +582,7 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                 await Error(ErrorCodes.LimitExceeded, () => service.ReadBatchAsync(candidates, Paths("A"), None));
                 await Error(ErrorCodes.LimitExceeded, () => service.ReadAsync("unknown", 1, Paths(Enumerable.Repeat("A", 33).ToArray()), None));
                 await Error(ErrorCodes.LimitExceeded, () => service.BindingsAsync("unknown", 1, Enumerable.Repeat("A", 33).ToArray(), None));
-                await Error(ErrorCodes.LimitExceeded, () => service.ReleaseAsync(Enumerable.Repeat("A", 257).ToArray(), None));
+                await Error(ErrorCodes.LimitExceeded, () => service.ReleaseAsync(Enumerable.Repeat("A", 257).Select(id => new ReleaseItem { ObjectId = id, Count = 1 }).ToArray(), None));
                 Assert.Empty(inspector.Reads);
             }
         }
@@ -664,8 +728,11 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                 Assert.Equal(32, inspector.BindingKeys!.Count);
                 var candidates = Enumerable.Range(0, 32).Select(index => new CandidateRequest(new[] { index + 1 }, window.Handle.ToInt64())).ToArray();
                 Assert.Equal(32, (await service.ReadBatchAsync(candidates, Paths("A"), None)).Candidates.Count);
-                Assert.Equal(1, await service.ReleaseAsync(Enumerable.Repeat(root.ObjectId, 256).ToArray(), None));
-                Assert.Equal(0, await service.ReleaseAsync(Array.Empty<string>(), None));
+                service.CountHandOuts(Hand(root));
+                var all = await service.ReleaseAsync(Enumerable.Repeat(root.ObjectId, 256).Select(id => new ReleaseItem { ObjectId = id, Count = 1 }).ToArray(), None);
+                Assert.Equal(1, all.ReleasedCount);
+                Assert.Equal(1, all.OverReleasedCount);
+                Assert.Equal(0, (await service.ReleaseAsync(Array.Empty<ReleaseItem>(), None)).ReleasedCount);
             }
         }
 

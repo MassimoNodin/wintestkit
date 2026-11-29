@@ -45,11 +45,11 @@ from wintestkit.report.html import write_report
 from wintestkit.report.results import RunRecorder, prepare_directory
 
 if TYPE_CHECKING:
-    from wintestkit.app import App
+    from wintestkit.app import App, Apps
 
 log = logging.getLogger("wintestkit.pytest")
 
-_MARKER_KEYS = {"launch", "timeout", "actionability"}
+_MARKER_KEYS = {"launch", "timeout", "actionability", "soft"}
 _MAX_MESSAGE = 2000
 _ENV_VARS = (
     "WTK_APP_PATH",
@@ -118,6 +118,8 @@ def launch_app(config: WtkConfig, progress: Callable[[str], None] | None = None)
         startup_timeout=settings.startup_timeout,
         progress=progress,
         owned_only=True,
+        elevated=settings.elevated,
+        webview_debug_port=settings.webview_debug_port,
     )
 
 
@@ -212,8 +214,9 @@ _EXISTING_APP = pytest.StashKey["App"]()
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
-        "wtk(launch=None, timeout=None, actionability=None): override the WinTestKit launch "
-        "mode, default timeout or action waiting for one test",
+        "wtk(launch=None, timeout=None, actionability=None, soft=False): override the WinTestKit "
+        "launch mode, default timeout or action waiting for one test; soft=True makes every "
+        "expect() failure soft (the test continues and fails at its end)",
     )
     if not _is_wintestkit_run(config):
         return  # not a WinTestKit project: stay inert
@@ -226,6 +229,71 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     controller = config.stash.get(CONTROLLER_KEY, None)
     if controller is not None:
         controller.close()
+
+
+# -- soft errors: the test carries on after them and fails when it ends ---------------------------
+#
+# These hooks cost nothing when no error was recorded, so they run for every project.
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    from wintestkit import soft
+
+    soft.clear()
+
+
+def _soft_marker(item: pytest.Item) -> bool:
+    marker = item.get_closest_marker("wtk")
+    return marker is not None and bool(marker.kwargs.get("soft"))
+
+
+def _finish_soft(failure: BaseException | None) -> None:
+    """End of a phase: raise the soft errors, or list them on the failure the phase already has.
+
+    A phase that was skipped or interrupted drops them: they belong to a test that did not finish.
+    """
+    __tracebackhide__ = True
+    from wintestkit import soft
+
+    found = soft.drain()
+    if not found:
+        return
+    if failure is None:
+        raise soft.SoftErrorsFailure(found)
+    if isinstance(failure, Exception | pytest.fail.Exception):
+        failure.add_note(soft.failure_message(found))
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item) -> Generator[None, Any, Any]:
+    """Fail the test, with every soft error listed, when its body is done."""
+    __tracebackhide__ = True
+    from wintestkit import soft
+
+    try:
+        with soft.continue_on_error(_soft_marker(item)):
+            result = yield
+    except BaseException as exc:
+        _finish_soft(exc)
+        raise
+    _finish_soft(None)
+    return result
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(
+    item: pytest.Item, nextitem: pytest.Item | None
+) -> Generator[None, Any, Any]:
+    """Also fail for errors recorded after the body, by fixture finalizers."""
+    __tracebackhide__ = True
+    try:
+        result = yield
+    except BaseException as exc:
+        _finish_soft(exc)
+        raise
+    _finish_soft(None)
+    return result
 
 
 # -- the controller: per-run state and hook implementations ---------------------------------------
@@ -710,6 +778,7 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
             yield attached
         finally:
             runtime.set_current_app(None)
+            attached.close_web()
             attached.detach_inspector()
     else:
         with runtime.step("app.start", name, _app_path(config)):
@@ -735,6 +804,8 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
             runtime.set_current_app(None)
             if launched.launched:
                 launched.close(timeout=config.app.close_timeout if config.app else 10.0)
+            else:
+                launched.close_web()
 
 
 def _announce(config: pytest.Config, message: str) -> None:
@@ -796,6 +867,20 @@ class _AttachNotRunning(AttachNotRunningError, pytest.fail.Exception):
 
     def to_dict(self) -> dict[str, Any]:
         return {"type": "AttachNotRunningError", "message": self.message}
+
+
+@pytest.fixture
+def apps(request: pytest.FixtureRequest) -> Generator[Apps, None, None]:
+    """Further applications of one test (a second app, Notepad, a dialog of the shell): launched
+    or attached through it, they are closed or released when the test ends."""
+    from wintestkit.app import Apps
+
+    config = _effective_config(request)
+    group = Apps(close_timeout=config.app.close_timeout if config.app else 10.0)
+    try:
+        yield group
+    finally:
+        group.close_all()
 
 
 @pytest.fixture

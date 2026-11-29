@@ -175,6 +175,10 @@ def _type_name(value: object) -> str:
     return _str(value, 1024, empty=True)
 
 
+def _continuation(value: object) -> str:
+    return _str(value, 128)
+
+
 def _runtime_id(value: object) -> tuple[int, ...]:
     return _array(value, lambda item: _int(item, -2_147_483_648, 2_147_483_647), 1024, 1)
 
@@ -215,6 +219,11 @@ def _camel(name: str) -> str:
 
 
 def _wire(value: Any) -> Any:
+    if type(value).__name__ == "QueryUnreadable":
+        result = {"count": value.count, "reasons": dict(value.reasons)}
+        if value.checked is not None:
+            result["checked"] = value.checked
+        return result
     if isinstance(value, PathSegment):
         return value.to_json()
     if type(value).__name__ == "MemberEvent":
@@ -366,6 +375,45 @@ class ObjectRef(WireModel):
             TypeInfo.from_json(data["type"]),
             _identifier(data["dispatcherId"]),
         )
+
+
+@dataclass(frozen=True)
+class ReleaseItem(WireModel):
+    """How many hand-outs of one object the client gives back."""
+
+    object_id: str
+    count: int
+
+    @classmethod
+    def from_json(cls, value: object) -> ReleaseItem:
+        data = _obj(value, "objectId count")
+        return cls(_identifier(data["objectId"]), _int(data["count"], 1, 1_000_000))
+
+
+@dataclass(frozen=True)
+class ReleaseParams(WireModel):
+    session_id: str
+    objects: tuple[ReleaseItem, ...]
+
+    @classmethod
+    def from_json(cls, value: object) -> ReleaseParams:
+        data = _obj(value, "sessionId objects")
+        return cls(
+            _identifier(data["sessionId"]), _array(data["objects"], ReleaseItem.from_json, 256)
+        )
+
+
+@dataclass(frozen=True)
+class ReleaseResult(WireModel):
+    """Objects whose lease ended, and objects released more often than they were handed out."""
+
+    released_count: int
+    over_released_count: int
+
+    @classmethod
+    def from_json(cls, value: object) -> ReleaseResult:
+        data = _obj(value, "releasedCount overReleasedCount")
+        return cls(_int(data["releasedCount"], 0, 256), _int(data["overReleasedCount"], 0, 256))
 
 
 @dataclass(frozen=True)
@@ -874,8 +922,11 @@ class Value(WireModel):
 
 def parse_path(value: object) -> tuple[PathSegment, ...]:
     path = _array(value, PathSegment.from_json, 8, 1)
-    if len(path) > 1 and any(segment.kind in {"type", "uia"} for segment in path):
-        raise ValueError("Type metadata must be the only segment")
+    if len(path) > 1 and (
+        any(segment.kind in ("uia", "object") for segment in path)
+        or any(segment.kind == "type" for segment in path[:-1])
+    ):
+        raise ValueError("Type metadata must be the final segment")
     if (
         len(
             json.dumps(
@@ -1918,13 +1969,19 @@ class Predicate(WireModel):
     @classmethod
     def from_json(cls, value: object) -> Predicate:
         data = _obj(value, "kind", "path value pattern flags fullName")
-        kind = _choice(data["kind"], {"equals", "regex", "assignableTo"})
+        kind = _choice(data["kind"], {"equals", "equalsText", "regex", "assignableTo"})
         if kind == "assignableTo":
             _obj(value, "kind fullName")
             return cls(kind, full_name=_key(data["fullName"]))
         if kind == "equals":
             _obj(value, "kind path value")
             return cls(kind, path=parse_path(data["path"]), value=_scalar(data["value"]))
+        if kind == "equalsText":
+            _obj(value, "kind path value")
+            text = _scalar(data["value"])
+            if not isinstance(text, str):
+                raise ValueError("equalsText requires a string value")
+            return cls(kind, path=parse_path(data["path"]), value=text)
         _obj(value, "kind path pattern flags")
         flags = _array(
             data["flags"], lambda x: _choice(x, {"ignoreCase", "multiline", "singleline"}), 3
@@ -1981,7 +2038,7 @@ class Locator(WireModel):
         d = _obj(value, "scope tree predicates depth depthMode limit", "index")
         return cls(
             Scope.from_json(d["scope"]),
-            _choice(d["tree"], {"visual", "logical", "combined"}),
+            _choice(d["tree"], {"visual", "logical", "combined", "objects"}),
             _array(d["predicates"], Predicate.from_json, 32),
             _int(d["depth"], 0, 256),
             _int(d["limit"], 1, 200),
@@ -2147,20 +2204,78 @@ class QueryFindResult(WireModel):
         return cls(ObjectRef.from_json(d["match"]), _optional(d, "warning", MatchWarning.from_json))
 
 
+UNREADABLE_REASONS = frozenset(
+    {
+        "unavailable",
+        "notRead",
+        "notReadable",
+        "exception",
+        "redacted",
+        "truncated",
+        "cycle",
+        "timeout",
+        "unsupported",
+        "ambiguous",
+        "memberMissing",
+        "other",
+    }
+)
+
+
+@dataclass(frozen=True)
+class QueryUnreadable(WireModel):
+    """Candidates a search could not read: each one is a non-match, counted by reason."""
+
+    count: int
+    reasons: tuple[tuple[str, int], ...]
+    checked: int | None = None
+
+    @classmethod
+    def from_json(cls, value: object) -> QueryUnreadable:
+        d = _obj(value, "count reasons", "checked")
+        raw = d["reasons"]
+        if not isinstance(raw, dict) or not raw:
+            raise ValueError("Invalid unreadable reasons")
+        reasons = tuple(
+            (_choice(reason, UNREADABLE_REASONS), _int(number, 1, 2**31 - 1))
+            for reason, number in sorted(cast(dict[str, object], raw).items())
+        )
+        count = _int(d["count"], 1, 2**31 - 1)
+        if sum(number for _, number in reasons) != count:
+            raise ValueError("Unreadable reasons do not add up")
+        checked = _optional(d, "checked", lambda x: _int(x, count, 2**31 - 1))
+        return cls(count, reasons, checked)
+
+    def describe(self) -> str:
+        """``3 candidates could not be read (exception: 2, redacted: 1)``."""
+        noun = "candidate" if self.count == 1 else "candidates"
+        listed = ", ".join(f"{reason}: {number}" for reason, number in self.reasons)
+        return f"{self.count} {noun} could not be read ({listed})"
+
+
 @dataclass(frozen=True)
 class QueryFindAllResult(WireModel):
     matches: tuple[ObjectRef, ...]
     complete: bool
     count: int | None = None
+    #: Present when the traversal stopped at a request budget and can be resumed.
+    continuation: str | None = None
+    #: Present when candidates could not be read; they are counted as non-matches.
+    unreadable: QueryUnreadable | None = None
 
     @classmethod
     def from_json(cls, value: object) -> QueryFindAllResult:
-        d = _obj(value, "matches complete", "count")
-        return cls(
+        d = _obj(value, "matches complete", "count continuation unreadable")
+        result = cls(
             _array(d["matches"], ObjectRef.from_json, 200),
             _bool(d["complete"]),
             _optional(d, "count", lambda x: _int(x, 0, 10000)),
+            _optional(d, "continuation", _continuation),
+            _optional(d, "unreadable", QueryUnreadable.from_json),
         )
+        if result.complete and result.continuation is not None:
+            raise ValueError("A complete result has no continuation")
+        return result
 
 
 @dataclass(frozen=True)

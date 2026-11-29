@@ -1,19 +1,66 @@
 using System;
+using System.Threading;
 using System.Windows;
+using System.Windows.Threading;
+using WinTestKit.Inspector.Agent.Inspection.Members;
 using WinTestKit.Inspector.Protocol;
 
 namespace WinTestKit.Inspector.Agent.Query
 {
-    internal sealed class QueryPredicateContext
+    /// <summary>Per-request evaluation state shared by the predicates of one query pass.</summary>
+    internal sealed class QueryPredicateContext : IDisposable
     {
+        private CancellationTokenSource? cancellation;
+        private object? lastTarget;
+        private bool lastProtected;
         internal QueryPredicateContext(DateTime deadline) { Deadline = deadline; }
         internal DateTime Deadline { get; }
         internal TimeSpan Remaining => Deadline - DateTime.UtcNow;
+
+        /// <summary>Set when a predicate rejected the current candidate because its member path does not exist on it.</summary>
+        internal bool MemberMissing { get; set; }
+
+        /// <summary>Records that the member path does not exist on the candidate; a missing member is a non-match.</summary>
+        internal bool NoteMemberMissing() { MemberMissing = true; return false; }
+
+        /// <summary>Sibling ordinals shared by the predicates of one traversal slice; the tree can change between slices.</summary>
+        internal ObjectTreeCache Objects { get; } = new ObjectTreeCache();
+
+        /// <summary>A token that cancels when the request budget elapses; created once per request instead of once per element.</summary>
+        internal CancellationToken Token
+        {
+            get
+            {
+                if (cancellation == null)
+                {
+                    cancellation = new CancellationTokenSource();
+                    cancellation.CancelAfter(Remaining > TimeSpan.Zero ? Remaining : TimeSpan.Zero);
+                }
+                return cancellation.Token;
+            }
+        }
+
+        /// <summary>Protection of the element being evaluated, computed once however many predicates inspect it.</summary>
+        internal bool IsProtected(object target)
+        {
+            if (!ReferenceEquals(target, lastTarget))
+            {
+                lastProtected = RedactionPolicy.IsProtectedIdentity(target);
+                lastTarget = target;
+            }
+            return lastProtected;
+        }
+
+        public void Dispose() { cancellation?.Dispose(); cancellation = null; lastTarget = null; }
     }
 
     internal interface IQueryPredicate
     {
         bool Matches(DependencyObject target, QueryPredicateContext context);
+        /// <summary>Any searched object: a WPF element, or a WinForms control or tool strip item, with the dispatcher of its thread.</summary>
+        bool Matches(object target, Dispatcher dispatcher, QueryPredicateContext context);
+        /// <summary>Relative evaluation cost; cheaper predicates run first so expensive reads see fewer elements.</summary>
+        int Cost { get; }
     }
 
     internal static class PredicateFactory
@@ -21,7 +68,7 @@ namespace WinTestKit.Inspector.Agent.Query
         internal static IQueryPredicate Create(Predicate predicate, Inspection.Members.ObjectInspector inspector, Inspection.ObjectRegistry registry)
         {
             if (predicate.Kind == "assignableTo") return new AssignablePredicate(predicate.FullName!);
-            if (predicate.Kind == "equals" || predicate.Kind == "regex")
+            if (predicate.Kind == "equals" || predicate.Kind == "equalsText" || predicate.Kind == "regex")
                 return new ValuePredicate(predicate, inspector, registry);
             throw new ProtocolException(ErrorCodes.InvalidParams, "Unknown predicate kind.");
         }
@@ -30,7 +77,9 @@ namespace WinTestKit.Inspector.Agent.Query
         {
             private readonly string fullName;
             internal AssignablePredicate(string fullName) { this.fullName = fullName; }
-            public bool Matches(DependencyObject target, QueryPredicateContext context)
+            public int Cost => 0;
+            public bool Matches(DependencyObject target, QueryPredicateContext context) => Matches((object)target, target.Dispatcher, context);
+            public bool Matches(object target, Dispatcher dispatcher, QueryPredicateContext context)
             {
                 Type type = target.GetType();
                 for (Type? current = type; current != null; current = current.BaseType)

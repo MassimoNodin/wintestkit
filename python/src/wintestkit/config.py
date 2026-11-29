@@ -106,6 +106,8 @@ _APP_KEYS = {
     "startup_timeout",
     "close_timeout",
     "close_existing",
+    "elevated",
+    "webview_debug_port",
 }
 _INSPECTOR_KEYS = {
     "enabled",
@@ -144,6 +146,11 @@ class AppConfig:
     startup_timeout: float = 30.0
     close_timeout: float = 10.0
     close_existing: bool = False
+    #: Start the application with administrator rights (see ``App.launch(elevated=True)``).
+    elevated: bool = False
+    #: Remote debugging port of the application's WebView2 content (see ``App.web_page``). Set,
+    #: it also makes a launch enable that port; unset, a port can still be given per call.
+    webview_debug_port: int | None = None
 
     @property
     def process_name(self) -> str:
@@ -276,6 +283,13 @@ def _positive_int(key: str, value: Any) -> int:
     return value
 
 
+def _port(key: str, value: Any) -> int:
+    """A TCP port a browser can listen on; 0 (a random port) cannot be connected to later."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
+        raise _fail(key, f"expected a port number from 1 to 65535, got {value!r}")
+    return value
+
+
 def _highlight_thickness(value: Any) -> int:
     number = _positive_int("highlight_thickness", value)
     if number > 20:
@@ -332,7 +346,7 @@ def _property_aliases(value: Any) -> dict[str, str]:
             raise _fail(key, f"{alias!r} is a UIA property name and cannot be used as an alias")
         if target in value:
             raise _fail(key, f"{alias!r} chains to another alias {target!r}")
-        if target.startswith(("type:", "clr:", "field:", "dp:")):
+        if target.startswith(("type:", "clr:", "field:", "dp:", "wpf:")):
             from wintestkit.inspector.paths import parse_managed_key
 
             try:
@@ -494,6 +508,8 @@ def _build_app(root: Path, values: Mapping[str, Any]) -> AppConfig | None:
         "app.startup_timeout": lambda k, v: _number(k, v, positive=True),
         "app.close_timeout": lambda k, v: _number(k, v, positive=True),
         "app.close_existing": _boolean,
+        "app.elevated": _boolean,
+        "app.webview_debug_port": _port,
     }
     converted = {key[4:]: converters[key](key, values[key]) for key in keys}
     return AppConfig(**converted)

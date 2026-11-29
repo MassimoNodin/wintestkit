@@ -5,6 +5,9 @@ using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Input;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
 using System.Windows.Threading;
 using WinTestKit.Inspector.Agent.Inspection;
 using WinTestKit.Inspector.Protocol;
@@ -37,18 +40,64 @@ namespace WinTestKit.Inspector.Agent.Actions
             finally { timed.Dispose(); }
         }
 
+        private static bool ScrollGridContent(DependencyObject element)
+        {
+            DataGridCell? cell = null;
+            DataGridRow? row = null;
+            for (DependencyObject? node = element; node != null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node is DataGridCell foundCell) cell = foundCell;
+                if (node is DataGridRow foundRow) { row = foundRow; break; }
+            }
+            if (row == null || !(ItemsControl.ItemsControlFromItemContainer(row) is DataGrid grid)) return false;
+            if (cell?.Column != null) grid.ScrollIntoView(row.Item, cell.Column);
+            else grid.ScrollIntoView(row.Item);
+            return true;
+        }
+
+        private static void FindFocusDescendants(DependencyObject parent, ref UIElement? first, ref UIElement? textBox)
+        {
+            int count = VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < count; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                if (child is UIElement candidate && candidate.Focusable && candidate.IsEnabled && candidate.IsVisible &&
+                    (KeyboardNavigation.GetIsTabStop(candidate) || candidate is TextBoxBase))
+                {
+                    if (first == null) first = candidate;
+                    if (textBox == null && candidate is TextBoxBase) textBox = candidate;
+                }
+                FindFocusDescendants(child, ref first, ref textBox);
+            }
+        }
+
         private static string Perform(object target, string method, CancellationToken ct, object? parameters)
         {
             ct.ThrowIfCancellationRequested();
             if (!(target is UIElement element) || !element.IsEnabled) throw Unsupported();
-            AutomationPeer? peer = PeerIdentity.GetPeer(element);
-            if (peer == null) throw Unsupported();
-            if (method == PipeMethods.ActFocus)
+            if (method == PipeMethods.ActBringIntoView && element is FrameworkElement bringElement)
             {
-                if (element.IsKeyboardFocused) return ActionOutcome.NoChange;
-                if (!element.Focus() && Keyboard.Focus(element) != element) throw Unsupported();
+                bringElement.BringIntoView();
                 return ActionOutcome.Performed;
             }
+            if (method == PipeMethods.ActScrollIntoView && ScrollGridContent(element)) return ActionOutcome.Performed;
+            if (method == PipeMethods.ActFocus)
+            {
+                if (element.IsKeyboardFocusWithin) return ActionOutcome.NoChange;
+                if (!element.Focus()) Keyboard.Focus(element);
+                if (!element.IsKeyboardFocusWithin)
+                {
+                    UIElement? first = null;
+                    UIElement? textBox = null;
+                    FindFocusDescendants(element, ref first, ref textBox);
+                    UIElement? descendant = textBox ?? first;
+                    if (descendant != null && !descendant.Focus()) Keyboard.Focus(descendant);
+                }
+                if (!element.IsKeyboardFocusWithin) throw Unsupported();
+                return ActionOutcome.Performed;
+            }
+            AutomationPeer? peer = PeerIdentity.GetPeer(element);
+            if (peer == null) throw Unsupported();
             if (method == PipeMethods.ActBringIntoView)
             {
                 if (!(element is FrameworkElement framework)) throw Unsupported();

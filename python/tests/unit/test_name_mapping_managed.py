@@ -1,40 +1,91 @@
-"""S8 golden importer output preserves the default and opts into runtime type matching."""
+"""Golden importer output with ``--managed-class-names`` uses the object-tree keys."""
+
+from pathlib import Path
 
 from wintestkit.cli import main
 from wintestkit.name_mapping import convert
 
+SAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "name_mapping_sample.xml"
 
-def test_managed_flag_and_default_output_are_golden(tmp_path):
-    source = tmp_path / "mapping.xml"
-    source.write_text(
-        '<Root><Item><Properties><Property Name="WPFControlName" Value="Address" />'
-        '<Property Name="ClrFullClassName" Value="Acme.AddressBox" />'
-        "</Properties></Item></Root>",
-        encoding="utf-8",
-    )
-    expected = '''"""Generated from NameMapping; review locators before use.
+EXPECTED = '''"""Generated from NameMapping; review locators before use.
 
-ClrFullClassName requires a verified application-specific UIA property alias.
+Processes: App. Attach or launch the application, then use these pages.
+
+Managed class names and the object tree (tree="objects", wpf:Text and wpf:Ordinal) require the WPF inspector.
+Each element takes the first match (index=0 unless the mapping gives an ordinal), as NameMapping does.
 """
 
-from wintestkit import Element, Page
+import re
+
+from wintestkit import Element, Page, Window
 
 
-class ImportedPage(Page):
-    Address = Element(
-        automation_id="Address",
+class MainWindow(Page):
+    window = Window(automation_id="MainWindow")
+
+    MainView = Element(
+        name=re.compile("^.*\\\\Z", re.DOTALL),
+        index=0,
         where={
-            "ClrFullClassName": "Acme.AddressBox",
+            "type:Name": "MainWindow",
         },
+        tree="objects",
+    )
+    SaveButton = Element(
+        index=0,
+        where={
+            "type:FullName": "System.Windows.Controls.Button",
+            "wpf:Text": "Save",
+            "wpf:Ordinal": 1,
+        },
+        tree="objects",
+        within=MainView,
+    )
+    NameBox = Element(
+        automation_id="NameBox",
+        index=0,
+        where={
+            "clr:IsVisible": True,
+        },
+        tree="objects",
+        within=MainView,
+    )
+
+
+class OrdersDialog(Page):
+    window = Window(
+        title="Orders",
+        class_name="#32770",
+    )
+
+    # TODO OrdersGrid: 'ObjectIdentifier' = 'OrdersGrid' (no equivalent; compare by hand)
+    # TODO OrdersGrid: 'ObjectGroupIndex' = 1 (no equivalent; compare by hand)
+    OrdersGrid = Element(
+        class_name="Company.Controls.OrdersGrid",
+        index=0,
+        where={
+            "FrameworkId": "WPF",
+            "LocalizedControlType": "table",
+        },
+        tree="objects",
         depth=1,
     )
 '''
-    assert convert(source) == expected
-    managed = expected.replace(
-        "ClrFullClassName requires a verified application-specific UIA property alias.",
-        "Managed class names require the WPF inspector.",
-    ).replace('"ClrFullClassName"', '"type:FullName"')
-    assert convert(source, managed_class_names=True) == managed
+
+
+def test_managed_flag_output_is_golden(tmp_path: Path) -> None:
+    assert convert(SAMPLE, managed_class_names=True) == EXPECTED
     target = tmp_path / "page.py"
-    assert main(["import-namemapping", str(source), str(target), "--managed-class-names"]) == 0
-    assert target.read_text(encoding="utf-8") == managed
+    assert main(["import-namemapping", str(SAMPLE), str(target), "--managed-class-names"]) == 0
+    assert target.read_text(encoding="utf-8") == EXPECTED
+
+
+def test_non_wpf_dialog_children_use_plain_locators(tmp_path: Path) -> None:
+    xml = SAMPLE.read_text(encoding="utf-8").replace(
+        '<Value Value="WPF" />', '<Value Value="Win32" />'
+    )
+    source = tmp_path / "mapping.xml"
+    source.write_text(xml, encoding="utf-8")
+    dialog = convert(source, managed_class_names=True).split("class OrdersDialog(Page):")[1]
+    assert 'tree="objects"' not in dialog
+    assert '"FrameworkId": "Win32"' in dialog

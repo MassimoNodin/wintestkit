@@ -159,5 +159,20 @@
       }
     },
     "describe": "Group[name=\"Panel\", depth=1, has=*[depth=2, any_of=(id=\"A\" | name=\"B\", control_type=Button)]]"
+  },
+  {
+    "locator": {
+      "where": { "clr:PersistId": { "asText": "15" }, "clr:Name": "x" }
+    },
+    "describe": "*[clr:PersistId=AsText(\"15\"), clr:Name=\"x\"]"
+  },
+  {
+    "locator": {
+      "automationId": "Row",
+      "depth": 2,
+      "tree": "objects",
+      "where": { "wpf:Text": "OK", "wpf:Ordinal": 2 }
+    },
+    "describe": "*[id=\"Row\", depth=2, tree=objects, wpf:Text=\"OK\", wpf:Ordinal=2]"
   }
 ]

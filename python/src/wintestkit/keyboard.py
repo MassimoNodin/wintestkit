@@ -20,16 +20,18 @@ _LOCATOR = "foreground window"
 def _check_foreground() -> None:
     """Refuse unless the foreground window belongs to the application under test."""
     __tracebackhide__ = True
-    app = runtime.current_app()
-    if app is None:
+    apps = runtime.known_apps()
+    if not apps:
         raise ActionError(
             "There is no application under test to send keys to: use wintestkit.keyboard in a "
             "test that uses the `app` fixture (or a page bound to an App)"
         )
     hwnd = win32.GetForegroundWindow()
-    if not hwnd or win32.window_pid(hwnd) not in set(app.pids):
+    owner = win32.window_pid(hwnd) if hwnd else 0
+    if not owner or not any(owner in app.pids for app in apps):
+        names = " or ".join(dict.fromkeys(app.process_name for app in apps))
         raise ActionError(
-            f"The foreground window does not belong to {app.process_name}; refusing to send keys. "
+            f"The foreground window does not belong to {names}; refusing to send keys. "
             "Activate one of its windows first (window.activate())"
         )
 
@@ -43,6 +45,26 @@ def press(keys: str, *, secret: bool = False) -> None:
         record.set_arguments(args, secret=secret)
         _check_foreground()
         input.press(keys)
+
+
+def keys(text: str, *, secret: bool = False) -> None:
+    """Send a migrated key string (``"^s"``, ``"[Hold]![F5]"``) to the foreground window.
+
+    The grammar is the one of ``finders.send_keys`` (see ``wintestkit.keystrings``): ``^`` Ctrl,
+    ``!`` Alt, ``~`` Shift, ``[Enter]``-style names, ``[Hold]`` and ``[Release]``. This is the
+    global form: the keys go to whatever has focus in the foreground window, which must belong
+    to the application under test.
+    """
+    __tracebackhide__ = True
+    from wintestkit.keystrings import parse_keys, play_keys
+
+    segments = parse_keys(text)
+    args = {"keys": text}
+    with runtime.step("keys", _TARGET, _LOCATOR, args, secret=True) as record:
+        record.sensitive = True
+        record.set_arguments(args, secret=secret)
+        _check_foreground()
+        play_keys(segments)
 
 
 def type(text: str, *, secret: bool = False) -> None:

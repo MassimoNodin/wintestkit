@@ -65,6 +65,7 @@ An element is found by its locator in the WPF tree or, for a UIA window, by UI A
 | `has` | require a matching descendant; see [Alternatives and required children](locators-for-wpf.md#alternatives-and-required-children) |
 | `index` | the n-th match (0-based) when several elements match |
 | `depth` | maximum search depth below the container (`1`: direct children only) |
+| `tree` | `"objects"` searches the migration [object tree](managed-inspection.md#the-object-tree) of a WPF window: `depth`, the first match and `index` follow it, and `where={"wpf:Text": ..., "wpf:Ordinal": ...}` match its text and same-type position |
 | `within` | another `Element` to search inside instead of the whole window; see also [Direct children](#direct-children) |
 | `window` | a `Window` overriding the page's window for this element |
 | `timeout` | default auto-wait for this element, in seconds |
@@ -147,6 +148,36 @@ cover them; declare the child on the page when you want those. A grid row or cel
 "Direct child" means a direct automation-peer level (also on the WPF backend), which is not always the XAML
 tree: WPF layout containers are often not exposed. Check with `wtk inspect` before relying on it.
 Custom element types have no child method; use `MyType(..., within=panel, depth=1)`.
+
+## Label chains
+
+A suite migrated from another tool addresses elements by walking *object labels*: `WPFObject(type, text, index)` for a
+direct child in the WPF object tree and `Window(class, caption, index)` for a Win32 window. The same calls are methods
+of bound elements, bound windows and the `App`, and every result is a lazy element like any other:
+
+```python
+# pseudo-code
+class OrdersPage(Page):
+    window = Window(title="Orders")
+    grid = Element(automation_id="OrdersGrid")
+
+    def cell(self, row: int, column: int):
+        return self.grid.WPFObject("DataGridRow", "", row).WPFObject("DataGridCell", "*", column)
+
+def test_total(app):
+    root = app.WPFObject("HwndSource: OrdersView", "Orders*").WPFObject("OrdersView", "Orders*")
+    root.WPFObject("SaveButton").click()
+    save_as = app.Window("#32770", "Save As")
+    expect(save_as.Window("Edit", "", 1)).to_have_text("")
+```
+
+`.wpf_object(...)` and `.window(...)` are the same methods in Python spelling, `wintestkit.finders.from_label(parent,
+'WPFObject("A").Window("B", "x", 2)')` parses a whole chain (for example a label copied from the Spy), and
+`el.parent`, `el.children()`, `el.child_count`, `el.label` and `el.full_name` walk and name the tree. The arguments, the
+selection rules (`""` and `"*"` with and without an index, one-argument x:Name lookups, window nodes, the Win32 index
+rules) and the navigation are described in [migrating an existing suite](migrating-existing-suites.md#object-labels-wpfobject-and-window).
+Declared elements stay the primary way to build pages; label chains are for ported code and for places a chain is
+shorter than a locator, such as one row or cell of a grid or one item of a popup.
 
 ## `Elements`
 

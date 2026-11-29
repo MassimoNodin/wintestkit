@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 import threading
 import time
+import weakref
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -143,9 +145,28 @@ StepListener = Callable[[StepRecord], None]
 _lock = threading.Lock()
 _config: WtkConfig | None = None
 _scoped_config: ContextVar[WtkConfig | None] = ContextVar("wtk_config", default=None)
+_attach_suppressed: ContextVar[bool] = ContextVar("wtk_attach_suppressed", default=False)
+
+
+@contextmanager
+def existing_sessions_only() -> Generator[None]:
+    """Let managed lookups use attached sessions but not start an attach.
+
+    For diagnostics built after a lookup failed: a scan that only explains the failure must not
+    spend another attach budget, nor use up a retry of an attach that timed out.
+    """
+    __tracebackhide__ = True
+    token = _attach_suppressed.set(True)
+    try:
+        yield
+    finally:
+        _attach_suppressed.reset(token)
+
+
 _listeners: list[StepListener] = []
 _current_test: str | None = None
 _current_app: App | None = None
+_known_apps: weakref.WeakSet[App] = weakref.WeakSet()
 _seq = 0
 _inspector_registry: SessionRegistry | None = None
 _inspector_request_timeout: float | None = None
@@ -154,6 +175,10 @@ _inspector_writes_allow: tuple[str, ...] | None = None
 _inspector_failures: dict[ProcessIdentity, Exception] = {}
 _inspector_attempted: set[ProcessIdentity] = set()
 _inspector_attached: set[ProcessIdentity] = set()
+# Implicit attaches that used their whole budget and timed out, per process run. A slow cold start
+# can outlast one budget, so a timeout is retried by later lookups until this many in a row.
+_inspector_timeouts: dict[ProcessIdentity, int] = {}
+_ATTACH_TIMEOUTS_BEFORE_CACHING = 3
 _inspector_identity_locks: dict[ProcessIdentity, threading.Lock] = {}
 _inspector_epoch = 0
 _inspector_lock = threading.RLock()
@@ -192,6 +217,7 @@ def inspector_sessions() -> SessionRegistry:
             if policy_changed:
                 _inspector_failures.clear()
                 _inspector_attempted.clear()
+                _inspector_timeouts.clear()
         registry = _inspector_registry
     if old is not None:
         old.close_all()
@@ -254,6 +280,7 @@ def _attach_managed(
             if explicit:
                 _inspector_failures.pop(identity, None)
                 _inspector_attempted.discard(identity)
+                _inspector_timeouts.pop(identity, None)
         client = registry.get(identity)
         if client is not None:
             with _inspector_lock:
@@ -270,26 +297,46 @@ def _attach_managed(
                 )
                 raise fresh from cached
             if not explicit and identity in _inspector_attempted:
-                raise InspectorUnavailableError(
-                    "Inspector session ended; explicitly attach again", code="notAttached"
-                )
+                if not registry.expired_by_idle(identity):
+                    raise InspectorUnavailableError(
+                        "Inspector session ended; explicitly attach again", code="notAttached"
+                    )
+                # The agent drops a session that got no request for five minutes, which a test
+                # that only waits can legitimately cause. The process is still the same run (the
+                # attach checks its identity), so the lookup attaches again; a process that
+                # exited or a session that was detached never gets here.
+                log.info("inspector session of pid %d expired while idle", identity.pid)
             _inspector_attempted.add(identity)
         attach_limit = time.monotonic() + config.attach_timeout
-        caller_limited = deadline < attach_limit
+        # An implicit attach is one-time setup, not part of the lookup that triggered it: it gets
+        # the whole attach budget, so a lookup's short slice of time (a poll of a wait, one window
+        # of an application search) cannot cut off an injection that is still loading. An
+        # explicit attach keeps the caller's deadline.
+        attach_deadline = min(deadline, attach_limit) if explicit else attach_limit
+        caller_limited = attach_deadline < attach_limit
         try:
             client = registry.attach(
                 identity,
                 target_hwnd=target_hwnd,
-                deadline=min(deadline, attach_limit),
+                deadline=attach_deadline,
                 **({"spy_invoke": True} if spy_invoke else {}),
             )
         except Exception as exc:
             with _inspector_lock:
                 if epoch == _inspector_epoch:
-                    if caller_limited and (
-                        isinstance(exc, TimeoutError)
-                        or (isinstance(exc, InspectorError) and exc.code == "timeout")
-                    ):
+                    timed_out = isinstance(exc, TimeoutError) or (
+                        isinstance(exc, InspectorError)
+                        and exc.code in ("timeout", "injectionStalled")
+                    )
+                    # A caller's short deadline that cut an attach (or a still-running injection)
+                    # off says nothing about the process, so the next lookup may try again. A
+                    # timeout of the whole budget may be a slow start: it is retried a few times
+                    # before it is taken as the process's failure.
+                    if timed_out and not caller_limited:
+                        timeouts = _inspector_timeouts.get(identity, 0) + 1
+                        _inspector_timeouts[identity] = timeouts
+                        timed_out = timeouts < _ATTACH_TIMEOUTS_BEFORE_CACHING
+                    if timed_out:
                         _inspector_attempted.discard(identity)
                     else:
                         _inspector_failures[identity] = exc
@@ -299,6 +346,7 @@ def _attach_managed(
             if valid:
                 _inspector_attached.add(identity)
                 _inspector_failures.pop(identity, None)
+                _inspector_timeouts.pop(identity, None)
         if not valid:
             client.close()
             raise InspectorUnavailableError("Inspector runtime was reset", code="cancelled")
@@ -329,6 +377,10 @@ def managed_client_for(pid: int, *, deadline: float, target_hwnd: int | None) ->
             "Attach the inspector to this process before using managed locators",
             code="notAttached",
         )
+    if _attach_suppressed.get():
+        raise InspectorUnavailableError(
+            "The inspector is not attached to this process", code="notAttached"
+        )
     return _attach_managed(identity, deadline=deadline, target_hwnd=target_hwnd, explicit=False)
 
 
@@ -336,7 +388,8 @@ def attach_on_launch(window: UIAElement, *, deadline: float) -> ProcessIdentity 
     """Attach to a WPF window when launch-time inspection is enabled.
 
     A WinForms application is driven through UI Automation, so launching it never injects the
-    agent; Spy attaches to it on demand.
+    agent; Spy attaches to it on demand. An attach that times out does not fail the launch: the
+    application is running, and the first managed lookup tries to attach again.
     """
     __tracebackhide__ = True
     config = get_config().inspector
@@ -358,6 +411,16 @@ def attach_on_launch(window: UIAElement, *, deadline: float) -> ProcessIdentity 
             explicit=False,
         )
     except InspectorError as exc:
+        if exc.code in ("timeout", "injectionStalled"):
+            log.warning(
+                "inspector attach to pid %d timed out at launch (%s); managed lookups will retry",
+                facts.identity.pid,
+                exc.code,
+            )
+            record = _current_step.get()
+            if record is not None:
+                record.args["attach_deferred"] = exc.code
+            return facts.identity
         raise InspectorUnavailableError(
             f"{exc} ({exc.code}). {inspector_error_hint(exc.code)} Run wtk doctor --agent.",
             code=exc.code,
@@ -376,6 +439,7 @@ def detach_inspector(identity: ProcessIdentity) -> None:
         registry = _inspector_registry
         _inspector_failures.pop(identity, None)
         _inspector_attempted.discard(identity)
+        _inspector_timeouts.pop(identity, None)
         _inspector_identity_locks.pop(identity, None)
     if registry is not None:
         registry.remove(identity)
@@ -441,6 +505,7 @@ def close_inspector_sessions() -> None:
         _inspector_epoch += 1
         _inspector_failures.clear()
         _inspector_attempted.clear()
+        _inspector_timeouts.clear()
         _inspector_identity_locks.clear()
     if registry is not None:
         registry.close_all()
@@ -512,20 +577,46 @@ def end_test() -> None:
     global _current_test
     with _lock:
         _current_test = None
+    web = sys.modules.get("wintestkit.web")
+    if web is not None:  # only a test that used WebView2 content has connections to close
+        web.close_all()
 
 
 def set_current_app(app: App | None) -> None:
-    """Record the application under test (what ``wintestkit.keyboard`` may send keys to)."""
+    """Record the application under test (what ``wintestkit.keyboard`` may send keys to).
+
+    An application that is set is also known: a test that drives several applications keeps
+    sending keys to each of them (see :func:`known_apps`).
+    """
     __tracebackhide__ = True
     global _current_app
     with _lock:
         _current_app = app
+        if app is not None:
+            _known_apps.add(app)
+
+
+def register_app(app: App) -> None:
+    """Make an application one that ``wintestkit.keyboard`` may send keys to, without making it
+    the current one. Launching or attaching an :class:`~wintestkit.app.App` does this."""
+    __tracebackhide__ = True
+    with _lock:
+        _known_apps.add(app)
 
 
 def current_app() -> App | None:
     __tracebackhide__ = True
     with _lock:
         return _current_app
+
+
+def known_apps() -> list[App]:
+    """The current application first, then every other one the test launched, attached or bound
+    a page to, while it is still referenced."""
+    __tracebackhide__ = True
+    with _lock:
+        others = [app for app in _known_apps if app is not _current_app]
+        return ([_current_app] if _current_app is not None else []) + others
 
 
 def current_test() -> str | None:
@@ -545,6 +636,7 @@ def reset() -> None:
         _config = None
         _current_test = None
         _current_app = None
+        _known_apps.clear()
         _seq = 0
         _listeners.clear()
         _log_listeners.clear()
@@ -614,6 +706,28 @@ def _notify(record: StepRecord) -> None:
             log.exception("step listener %r failed", listener)
 
 
+_PROTOCOL_CODE = re.compile(r"[A-Za-z][A-Za-z0-9_.]{0,63}")
+
+
+def _failure_label(exc: BaseException) -> str:
+    """The protocol error code behind a failure, which says what happened and carries no value.
+
+    A redacted failure still has to say *what* failed: ``objectStale`` and ``timeout`` are fixed
+    protocol identifiers, so they are kept (looking through the exceptions this one was raised
+    from), while the message, which may quote the text that was typed, is dropped.
+    """
+    __tracebackhide__ = True
+    current: BaseException | None = exc
+    for _ in range(4):
+        if current is None:
+            break
+        code = getattr(current, "code", None)
+        if isinstance(code, str) and _PROTOCOL_CODE.fullmatch(code):
+            return code
+        current = current.__cause__
+    return ""
+
+
 class _StepContext:
     """Context manager behind :func:`step`.
 
@@ -652,10 +766,23 @@ class _StepContext:
             record.status = "failed"
             if record.sensitive:
                 record.args = _redact(record.args, True)
+                if isinstance(exc, ActionError) and (
+                    exc.code == "focusUnclassified"
+                    or str(exc) == "keyboard focus is outside the target"
+                ):
+                    record.error = _error_info(exc)
+                    _notify(record)
+                    return
+                label = _failure_label(exc)
                 safe_error = (
-                    AssertionError("Sensitive assertion failed (details redacted)")
+                    AssertionError(
+                        f"Sensitive assertion failed{': ' + label if label else ''} "
+                        "(details redacted)"
+                    )
                     if isinstance(exc, AssertionError)
-                    else ActionError("Sensitive action failed (details redacted)")
+                    else ActionError(
+                        f"Sensitive action failed: {label or type(exc).__name__} (details redacted)"
+                    )
                 )
                 record.error = _error_info(safe_error)
                 _notify(record)

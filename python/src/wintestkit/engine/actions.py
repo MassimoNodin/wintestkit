@@ -7,11 +7,12 @@ synthetic mouse and keyboard input.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import time
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, Literal
 
 from wintestkit import runtime
@@ -21,6 +22,7 @@ from wintestkit.engine.diagnose import Candidate, Diagnostic, quote
 from wintestkit.engine.locator import Locator
 from wintestkit.engine.managed import in_query_budget, operation_deadline
 from wintestkit.engine.query import query_all
+from wintestkit.engine.wpf_resolve import to_managed, wpf_capable
 from wintestkit.errors import (
     ActionError,
     ElementNotFoundError,
@@ -29,6 +31,7 @@ from wintestkit.errors import (
     NoUiaPeerError,
     UIAError,
 )
+from wintestkit.inspector.client import FocusResult
 from wintestkit.inspector.models import ElementState, ItemMatch
 from wintestkit.inspector.paths import PathSegment
 from wintestkit.uia import element, input, patterns, win32
@@ -149,12 +152,38 @@ def _wpf_window(el: WpfElement, *, activate: bool = False) -> int:
     return hwnd
 
 
-def _wpf_keyboard_target(el: WpfElement) -> None:
+def _wpf_keyboard_target(el: WpfElement) -> FocusResult:
     __tracebackhide__ = True
     _wpf_window(el)
-    state = el.client.state_get(el.ref, timeout_ms=2000, deadline=operation_deadline(2))
-    if not state.focused:
-        raise ActionError("Target control does not own keyboard focus; refusing global input")
+    result = el.client.focused(scope=el.ref, deadline=operation_deadline(2))
+    if result is None or not result.within_scope:
+        raise ActionError("keyboard focus is outside the target")
+    if not result.classified:
+        raise ActionError("keyboard focus could not be classified", code="focusUnclassified")
+    return result
+
+
+@contextlib.contextmanager
+def wpf_input_guard(el: WpfElement, on_password: Callable[[], None] | None = None):
+    __tracebackhide__ = True
+
+    def check() -> None:
+        __tracebackhide__ = True
+        result = _wpf_keyboard_target(el)
+        if result.is_password:
+            if on_password is None and result.ref != el.ref:
+                # Focus was delegated to a password part the caller can't redact (a target that
+                # is itself a password field is redacted by its own classification), so refuse.
+                raise ActionError(
+                    "keyboard focus is on a password field; type it as a secret",
+                    code="focusPassword",
+                )
+            if on_password is not None:
+                on_password()
+
+    check()
+    with input.guard_input(check):
+        yield
 
 
 # -- visibility and focus -------------------------------------------------------------------------
@@ -167,24 +196,107 @@ def ensure_visible(el: TargetElement) -> None:
         try:
             if not el.as_live().is_offscreen:
                 return
-            _wpf_act(
-                el, "scroll_into_view" if "ScrollItem" in _wpf_patterns(el) else "bring_into_view"
-            )
-            if el.as_live().is_offscreen:
-                raise ActionError(f"{_short(el)} is off-screen and cannot be scrolled into view")
+            try:
+                peer = el.as_uia()
+                _scroll_realized_item(peer, use_agent=False)
+                if _settled_visible(peer):
+                    return
+            except (InspectorError, UIAError, ActionError):
+                if "ScrollItem" in _wpf_patterns(el):
+                    _wpf_act(el, "scroll_into_view")
+                    if not el.as_live().is_offscreen:
+                        return
+            _wpf_act(el, "bring_into_view")
+            for attempt in range(_SETTLE_ATTEMPTS):
+                if not el.as_live().is_offscreen:
+                    return
+                if attempt + 1 < _SETTLE_ATTEMPTS:
+                    time.sleep(0.05)
+            _wpf_act(el, "scroll_into_view")
+            for attempt in range(_SETTLE_ATTEMPTS):
+                if not el.as_live().is_offscreen:
+                    return
+                if attempt + 1 < _SETTLE_ATTEMPTS:
+                    time.sleep(0.05)
+            raise ActionError(f"{_short(el)} is off-screen and cannot be scrolled into view")
         except InspectorError as exc:
             _translate_wpf_error(exc, "checking visibility")
             raise
-        return
     el = uia_of(el)
     if not el.is_offscreen:
         return
     if patterns.has_pattern(el, "VirtualizedItem"):
         patterns.realize(el)
-    if patterns.has_pattern(el, "ScrollItem"):
-        patterns.scroll_into_view(el)
+    _scroll_realized_item(el)
     if el.is_offscreen:
         raise ActionError(f"{_short(el)} is off-screen and cannot be scrolled into view")
+
+
+#: UI Automation item types that a scrolling container realizes and can scroll to.
+_SCROLLABLE_ITEMS = ("DataItem", "ListItem", "TreeItem")
+#: How far above a cell or item the ScrollItem pattern of its row is looked for.
+_SCROLL_ANCESTORS = 2
+_SETTLE_ATTEMPTS = 5
+
+
+def scrolls_through_agent(el: TargetElement) -> bool:
+    """Whether the agent can scroll an off-screen realized grid row, cell or list item into view.
+
+    Its container scrolls it into view even when its own UI Automation peer does not advertise
+    the ScrollItem pattern: the agent scrolls the WPF object. That holds for an element found in
+    the object tree too, which reports no patterns of its own.
+    """
+    __tracebackhide__ = True
+    agent = wpf_capable(el) or (isinstance(el, WpfElement) and not el.ref.is_winforms)
+    return agent and (
+        getattr(el, "control_type", "") in _SCROLLABLE_ITEMS
+        or getattr(el, "class_name", "") in ("DataGridCell", "DataGridRow")
+    )
+
+
+def _settled_visible(el: UIAElement) -> bool:
+    """Whether the element is on screen, allowing the layout a moment to follow a scroll."""
+    __tracebackhide__ = True
+    for attempt in range(_SETTLE_ATTEMPTS):
+        if not el.is_offscreen:
+            return True
+        if attempt + 1 < _SETTLE_ATTEMPTS:
+            time.sleep(0.05)
+    return False
+
+
+def _scroll_realized_item(el: UIAElement, *, use_agent: bool = True) -> None:
+    """Scroll an off-screen element that is realized (a grid row or cell, a list item).
+
+    First through UI Automation: the element's own ScrollItem pattern, then its row's. When the
+    element is still off-screen, through the agent, which scrolls the WPF object into view.
+    """
+    __tracebackhide__ = True
+    node: UIAElement | None = el
+    for _ in range(_SCROLL_ANCESTORS + 1):
+        if node is None or not patterns.has_pattern(node, "ScrollItem"):
+            node = node.parent() if node is not None else None
+            continue
+        with contextlib.suppress(UIAError):
+            patterns.scroll_into_view(node)
+        if _settled_visible(el):
+            return
+        node = node.parent()
+    if not use_agent or not wpf_capable(el):
+        return
+    try:
+        managed = to_managed(el)
+    except (InspectorError, ActionError, UIAError) as exc:
+        log.debug("managed mapping failed for %s: %s", _short(el), exc)
+        return
+    for verb in ("bring_into_view", "scroll_into_view"):
+        try:
+            _wpf_act(managed, verb)
+        except (InspectorError, ActionError, UIAError) as exc:
+            log.debug("managed %s failed for %s: %s", verb, _short(el), exc)
+            continue
+        if _settled_visible(el):
+            return
 
 
 def _top_level_hwnd(el: TargetElement) -> int:
@@ -292,6 +404,16 @@ def activate_window(el: TargetElement) -> None:
         raise ActionError("Windows refused to bring the window to the foreground")
 
 
+def close_window_of(el: TargetElement) -> None:
+    """Ask the window that holds ``el`` to close, like its close button (``WM_CLOSE``)."""
+    __tracebackhide__ = True
+    hwnd, process_id = _window_target(el)
+    if not hwnd or not win32.IsWindow(hwnd) or win32.window_pid(hwnd) != process_id:
+        raise ActionError("The window is no longer available to close")
+    if not win32.PostMessageW(hwnd, win32.WM_CLOSE, 0, 0):
+        raise ActionError("The window did not accept the close request")
+
+
 def window_is_active(el: TargetElement) -> bool:
     """Whether the window, or a window it owns, is the foreground window."""
     __tracebackhide__ = True
@@ -383,14 +505,23 @@ def parse_modifiers(text: str | None) -> tuple[int, ...]:
         raise ActionError(str(exc)) from exc
 
 
+#: An offset of ``-1`` on an axis stands for the centre of the element on that axis.
+CENTRE = -1
+
+
 def _offset_point(
     el_text: str, left: float, top: float, width: float, height: float, offset: Offset
 ) -> tuple[int, int]:
     __tracebackhide__ = True
     ox, oy = offset
+    shown = (ox, oy)
+    # The centre is floored, so a one-pixel element still has a point inside it.
+    ox = float(int(width // 2)) if ox == CENTRE else ox
+    oy = float(int(height // 2)) if oy == CENTRE else oy
     if not (0 <= ox < width and 0 <= oy < height):
         raise ActionError(
-            f"Offset ({ox}, {oy}) lies outside {el_text} ({round(width)}x{round(height)} px)"
+            f"Offset {shown} lies outside {el_text} ({round(width)}x{round(height)} px); "
+            f"-1 stands for the centre of an axis"
         )
     return round(left + ox), round(top + oy)
 
@@ -836,25 +967,40 @@ def _can_set_value(el: UIAElement) -> bool:
     return patterns.has_pattern(el, "Value") and not patterns.is_read_only(el)
 
 
-def type_text(el: TargetElement, text: str, *, clear: bool = True, keys: bool = False) -> str:
+def type_text(
+    el: TargetElement,
+    text: str,
+    *,
+    clear: bool = True,
+    keys: bool = False,
+    on_password: Callable[[], None] | None = None,
+) -> str:
     """Enter text; returns ``"value"`` (ValuePattern) or ``"keys"`` (keyboard input)."""
     __tracebackhide__ = True
     if isinstance(el, WpfElement):
-        password = is_password(el)
-        if (
-            not keys
-            and not password
-            and "Value" in _wpf_patterns(el)
-            and not _wpf_read(el, "is_read_only", "Value")
-        ):
-            value = text if clear else str(_wpf_read(el, "value", "Value")) + text
-            _wpf_act(el, "set_value", "Value", value)
-            return "value"
         focus(el)
-        _wpf_keyboard_target(el)
-        input.press("Ctrl+A Delete" if clear else "Ctrl+End")
-        _wpf_keyboard_target(el)
-        input.type_text(text)
+        with wpf_input_guard(el, on_password):
+            focused = _wpf_keyboard_target(el)
+            if focused.is_password and on_password is not None:
+                on_password()
+            if not keys and not focused.is_password:
+                try:
+                    if (
+                        focused.ref == el.ref
+                        and "Value" in _wpf_patterns(el)
+                        and not _wpf_read(el, "is_read_only", "Value")
+                    ):
+                        value = text if clear else str(_wpf_read(el, "value", "Value")) + text
+                        _wpf_act(el, "set_value", "Value", value)
+                        return "value"
+                    peer = WpfElement(el.client, focused.ref, el.process_id).as_uia()
+                    if _can_set_value(peer):
+                        patterns.set_value(peer, text if clear else patterns.get_value(peer) + text)
+                        return "value"
+                except (NoUiaPeerError, InspectorError, UIAError):
+                    log.debug("Focused element has no usable ValuePattern; falling back to keys")
+            input.press("Ctrl+A Delete" if clear else "Ctrl+End")
+            input.type_text(text)
         return "keys"
     el = uia_of(el)
     if not keys and _can_set_value(el) and (clear or not is_password(el)):
@@ -1750,9 +1896,118 @@ def grid_headers(el: TargetElement) -> list[str]:
     """The column header names of a grid (empty when it exposes none)."""
     __tracebackhide__ = True
     try:
-        return [header.name for header in patterns.column_headers(el)]
+        names = [header.name for header in patterns.column_headers(el)]
+        count, columns = patterns.grid_size(el)
+        if len(names) >= columns and columns:
+            names = names[:columns]
+            if count:
+                available = grid_visible_columns(el)
+                if len(available) < columns:
+                    return [names[index] for index in available]
+        return names
     except (ActionError, UIAError):
         return []
+
+
+def grid_visible_columns(el: TargetElement) -> list[int]:
+    """Return GridPattern indexes for columns with cells, in visible order."""
+    __tracebackhide__ = True
+    count, columns = patterns.grid_size(el)
+    if isinstance(el, WpfElement) or wpf_capable(el):
+        try:
+            managed = el if isinstance(el, WpfElement) else to_managed(uia_of(el))
+            paths = [
+                (PathSegment("property", f"Columns[{c}]"), PathSegment("property", "Visibility"))
+                for c in range(columns)
+            ]
+            if paths:
+                values, _ = managed.client.read(
+                    managed.ref.object_id,
+                    managed.ref.generation,
+                    paths,
+                    deadline=operation_deadline(2),
+                )
+                if len(values) == columns and all(item.value.status == "ok" for item in values):
+                    return [
+                        c for c, item in enumerate(values) if str(item.value.scalar) == "Visible"
+                    ]
+        except (InspectorError, UIAError, ActionError, ValueError, TypeError):
+            pass
+    if not count:
+        return list(range(columns))
+    try:
+        headers = patterns.column_headers(el)
+        if len(headers) >= columns and all(hasattr(header, "rect") for header in headers[:columns]):
+            visible = [
+                c
+                for c, header in enumerate(headers[:columns])
+                if not header.is_offscreen
+                and header.rect is not None
+                and not header.rect.is_empty()
+            ]
+            if len(visible) < columns:
+                return visible
+    except (ActionError, UIAError, AttributeError):
+        pass
+    available: list[int] = []
+    for c in range(columns):
+        try:
+            if patterns.grid_item(el, 0, c) is not None:
+                available.append(c)
+        except UIAError as exc:
+            if not exc.element_gone:
+                raise
+            available.append(c)
+    return available
+
+
+def grid_row_count(el: TargetElement) -> int:
+    """Prefer the managed data count on disagreement: it excludes the new-item placeholder.
+
+    GridPattern is authoritative when the agent is unavailable or agrees; a negative
+    GridPattern count is invalid and falls back to the managed count or row enumeration.
+    """
+    __tracebackhide__ = True
+    try:
+        count, _ = patterns.grid_size(el)
+    except (ActionError, UIAError):
+        count = -1
+    if isinstance(el, WpfElement) or wpf_capable(el):
+        try:
+            managed = el if isinstance(el, WpfElement) else to_managed(uia_of(el))
+            actual = int(str(_wpf_read(managed, "data_row_count")))
+            if actual >= 0:
+                return actual if count != actual else count
+        except (InspectorError, UIAError, ActionError, ValueError, TypeError):
+            pass
+    if count >= 0 and getattr(el, "framework_id", "") == "WPF":
+        return count
+    return len(grid_data_rows(el))
+
+
+def grid_header_index(el: TargetElement, name: str) -> int | None:
+    """Resolve a visible header to its underlying GridPattern column index."""
+    __tracebackhide__ = True
+    headers = grid_headers(el)
+    if not name or name not in headers:
+        return None
+    count, columns = patterns.grid_size(el)
+    index = headers.index(name)
+    try:
+        raw = [header.name for header in patterns.column_headers(el)]
+        if len(raw) >= columns and name in raw[:columns]:
+            candidate = raw.index(name)
+            if not count or candidate in grid_visible_columns(el):
+                return candidate
+    except (ActionError, UIAError):
+        pass
+    if count:
+        available = grid_visible_columns(el)
+        if len(headers) == len(available):
+            return available[index]
+        if index not in available:
+            return None
+    return index if index < columns else None
 
 
 def _is_grid(el: TargetElement) -> bool:
@@ -1769,21 +2024,30 @@ class GridRow:
     def __init__(
         self,
         raw_index: int,
-        element: UIAElement,
+        element: UIAElement | None,
         grid: UIAElement,
-        first: UIAElement,
+        first: UIAElement | None,
+        first_column: int,
         columns: int,
         hidden: set[int],
         headers: list[str],
     ) -> None:
         __tracebackhide__ = True
         self.raw_index = raw_index
-        self.element = element
+        self._element = element
         self._grid = grid
-        self._cells: list[UIAElement | None] = [first, *([None] * (columns - 1))]
+        self._cells: list[UIAElement | None] = [None] * columns
+        self._cells[first_column] = first
         self._texts: list[str] | None = None
         self.hidden = hidden
         self.headers = headers
+
+    @property
+    def element(self) -> UIAElement:
+        __tracebackhide__ = True
+        if self._element is None:
+            raise ActionError(f"Row {self.raw_index} is not available")
+        return self._element
 
     @property
     def column_count(self) -> int:
@@ -1795,7 +2059,16 @@ class GridRow:
         __tracebackhide__ = True
         found = self._cells[column]
         if found is None:
-            found = self._cells[column] = patterns.grid_item(self._grid, self.raw_index, column)
+            try:
+                found = self._cells[column] = patterns.grid_item(self._grid, self.raw_index, column)
+            except UIAError as exc:
+                if not exc.element_gone:
+                    raise
+                raise ActionError(
+                    f"Cell at row {self.raw_index}, column {column} is not available"
+                ) from exc
+        if found is None:
+            raise ActionError(f"Column {column} has no available cell")
         return found
 
     @property
@@ -1812,6 +2085,8 @@ class GridRow:
 
     def cell_text(self, column: int) -> str:
         __tracebackhide__ = True
+        if self._element is None:
+            raise ActionError(f"Cell at row {self.raw_index}, column {column} is not available")
         if column in self.hidden:
             return ""
         try:
@@ -1819,6 +2094,9 @@ class GridRow:
             if column >= len(self.headers) or not self.headers[column]:
                 cell.get_property("IsPassword")
             value = get_text(cell).strip()
+        except ActionError:
+            self.hidden.add(column)
+            return ""
         except UIAError as exc:
             if not exc.element_gone:
                 raise
@@ -1883,7 +2161,16 @@ def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]
     for index in range(count):
         for attempt in range(2):
             try:
-                first = patterns.grid_item(grid, index, 0)
+                first_column = next(
+                    (
+                        c
+                        for c in range(columns)
+                        if (first := patterns.grid_item(grid, index, c)) is not None
+                    ),
+                    None,
+                )
+                if first_column is None or first is None:
+                    break
                 row = first.parent()
                 if row is None or row.control_type in ("Group", "Header", "HeaderItem"):
                     break
@@ -1893,10 +2180,11 @@ def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]
                     break
                 if row.name in ("{NewItemPlaceholder}", "NewItemPlaceholder"):
                     break
-                candidate = GridRow(index, row, grid, first, columns, hidden, headers)
+                candidate = GridRow(index, row, grid, first, first_column, columns, hidden, headers)
                 managed_group = _managed_group_row(el, row) if isinstance(el, WpfElement) else None
                 if managed_group is True or (
                     managed_group is None
+                    and not isinstance(el, WpfElement)
                     and row.name
                     and not any(candidate.cell_text(c) for c in range(columns))
                 ):
@@ -1907,6 +2195,8 @@ def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]
                 if not exc.element_gone:
                     raise
                 if attempt == 1:
+                    if isinstance(el, WpfElement):
+                        result.append(GridRow(index, None, grid, None, 0, columns, hidden, headers))
                     break
         if limit is not None and len(result) >= limit:
             break

@@ -13,7 +13,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
 
-from wintestkit.engine.properties import Where, normalize_where
+from wintestkit.engine.properties import AsText, Where, normalize_where
+from wintestkit.errors import InvalidLocatorError
 from wintestkit.uia.constants import CONTROL_TYPES, normalize_control_type
 
 Matcher = str | re.Pattern[str]
@@ -78,18 +79,35 @@ def _check_unknown_keys(kind: str, data: Mapping[str, Any], allowed: set[str]) -
 def describe_where(where: Where) -> list[str]:
     parts: list[str] = []
     for key, value in where:
-        rendered = (
-            describe_matcher(value) if isinstance(value, str | re.Pattern) else json.dumps(value)
-        )
+        if isinstance(value, AsText):
+            rendered = f"AsText({json.dumps(value.text, ensure_ascii=False)})"
+        elif isinstance(value, str | re.Pattern):
+            rendered = describe_matcher(value)
+        else:
+            rendered = json.dumps(value)
         parts.append(f"{key}={rendered}")
     return parts
 
 
 def where_to_data(where: Where) -> dict[str, Any]:
     return {
-        key: matcher_to_data(value) if isinstance(value, str | re.Pattern) else value
+        key: {"asText": value.text}
+        if isinstance(value, AsText)
+        else matcher_to_data(value)
+        if isinstance(value, str | re.Pattern)
+        else value
         for key, value in where
     }
+
+
+def _where_value_from_data(value: Any) -> Any:
+    if not isinstance(value, Mapping):
+        return value
+    mapping = cast("Mapping[str, Any]", value)
+    if "asText" in mapping:
+        _check_unknown_keys("asText matcher", mapping, {"asText"})
+        return AsText(mapping["asText"])
+    return matcher_from_data(mapping)
 
 
 def where_from_data(data: Any) -> Where:
@@ -97,7 +115,7 @@ def where_from_data(data: Any) -> Where:
         raise ValueError("where must be an object")
     return normalize_where(
         {
-            key: matcher_from_data(value) if isinstance(value, Mapping) else value
+            key: _where_value_from_data(value)
             for key, value in cast("Mapping[str, Any]", data).items()
         },
         {},
@@ -256,9 +274,26 @@ class Locator:
     any_of: tuple[Locator, ...] = ()
     #: Keep only matches that contain a descendant matching this locator.
     has: Locator | None = None
+    #: ``"objects"`` searches the migration object tree of a WPF window: depth counts its levels,
+    #: the first match is the pre-order one and ``index`` counts in that order. ``None`` is the UIA
+    #: tree.
+    tree: Literal["objects", "windows"] | None = None
+    #: The same link as the UIA tree understands it, used when the target is not a WPF window. Only
+    #: its properties, ``where``, ``index``, ``any_of`` and ``has`` count; it is not serialized.
+    uia_form: Locator | None = None
+    #: Checked on the element ``index`` picked, after it: a ``Window(cls, caption, index)`` counts
+    #: the sibling windows of its class and then requires this caption. Runtime-only, like
+    #: ``uia_form``; it is not serialized.
+    name_after_index: Matcher | None = None
+    app_scope: bool = False
+    allow_empty: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "where", normalize_where(dict(self.where), self.taken()))
+        if self.tree not in (None, "objects", "windows"):
+            raise ValueError(f"tree must be 'objects', 'windows' or None, got {self.tree!r}")
+        if self.uia_form is not None and not isinstance(self.uia_form, Locator):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("uia_form must be a Locator")
         if self.control_type is not None:
             object.__setattr__(self, "control_type", normalize_control_type(self.control_type))
         _check_index("index", self.index)
@@ -275,7 +310,7 @@ class Locator:
             if not isinstance(self.has, Locator):  # pyright: ignore[reportUnnecessaryIsInstance]
                 raise TypeError("has= must be an Element or a Locator")
             self.has.check_has()
-        if self.is_empty() and self.index is None:
+        if self.is_empty() and self.index is None and not self.allow_empty:
             raise ValueError("locator needs at least one property")
 
     def check_has(self) -> None:
@@ -307,6 +342,7 @@ class Locator:
             for name, value in (
                 ("index", self.index),
                 ("depth", self.depth),
+                ("tree", self.tree),
                 ("within", self.within),
                 ("window", self.window),
                 ("item", self.item),
@@ -349,10 +385,32 @@ class Locator:
         return links
 
     def with_index(self, index: int) -> Locator:
-        return replace(self, index=index)
+        """The same locator choosing match ``index``, in the UIA form too when it has one."""
+        uia = self.uia_form.with_index(index) if self.uia_form is not None else None
+        return replace(self, index=index, uia_form=uia)
 
     def with_item(self, item: ItemSelector) -> Locator:
         return replace(self, item=item)
+
+    def for_uia(self) -> Locator:
+        """This link as the UIA tree searches it: ``uia_form`` if it has one, else itself."""
+        __tracebackhide__ = True
+        if self.uia_form is None:
+            if self.tree == "objects":
+                raise InvalidLocatorError(
+                    f"tree={self.tree!r} searches the WPF object tree: it needs a WPF window with "
+                    "the inspector, not a UIA-only window or backend: uia"
+                )
+            return self
+        return replace(
+            self.uia_form,
+            depth=self.depth,
+            within=self.within,
+            window=self.window,
+            item=self.item,
+            tree=None,
+            uia_form=None,
+        )
 
     def exact_props(self) -> dict[str, str | int]:
         """Properties usable directly in a UIA condition (string matchers and control type)."""
@@ -403,8 +461,12 @@ class Locator:
             parts.append(f"class={describe_matcher(self.class_name)}")
         if include_index and self.index is not None:
             parts.append(f"index={self.index}")
+        if self.name_after_index is not None:
+            parts.append(f"name_after_index={describe_matcher(self.name_after_index)}")
         if self.depth is not None:
             parts.append(f"depth={self.depth}")
+        if self.tree is not None:
+            parts.append(f"tree={self.tree}")
         parts.extend(describe_where(self.where))
         if self.any_of:
             alternatives = " | ".join(alt.describe_properties() for alt in self.any_of)
@@ -440,6 +502,8 @@ class Locator:
             data["index"] = self.index
         if self.depth is not None:
             data["depth"] = self.depth
+        if self.tree is not None:
+            data["tree"] = self.tree
         if self.within is not None:
             data["within"] = self.within.to_dict()
         if self.window is not None:
@@ -464,6 +528,7 @@ class Locator:
                 "className",
                 "index",
                 "depth",
+                "tree",
                 "within",
                 "window",
                 "item",
@@ -481,6 +546,7 @@ class Locator:
             class_name=matcher_from_data(data["className"]) if "className" in data else None,
             index=data.get("index"),
             depth=data.get("depth"),
+            tree=data.get("tree"),
             within=cls.from_dict(data["within"]) if "within" in data else None,
             window=WindowLocator.from_dict(data["window"]) if "window" in data else None,
             item=ItemSelector.from_dict(data["item"]) if "item" in data else None,
@@ -488,6 +554,21 @@ class Locator:
             any_of=tuple(cls.from_dict(alt) for alt in data.get("anyOf", ())),
             has=cls.from_dict(data["has"]) if "has" in data else None,
         )
+
+
+def is_window_node(link: Locator) -> bool:
+    """Whether this link selects window nodes: an application-level object-tree step on the
+    type ``"HwndSource: <root visual type>"``. The node's only child is its root visual."""
+    from wintestkit.labels import WINDOW_NODE_PREFIX
+
+    return (
+        link.app_scope
+        and link.tree == "objects"
+        and any(
+            key == "type:Name" and isinstance(value, str) and value.startswith(WINDOW_NODE_PREFIX)
+            for key, value in link.where
+        )
+    )
 
 
 def alternative_from_mapping(data: Mapping[str, Any]) -> Locator:

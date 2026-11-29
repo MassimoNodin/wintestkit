@@ -34,7 +34,15 @@ namespace WinTestKit.Inspector.Protocol
     public sealed class ParentParams
     {
         public string SessionId { get; set; } = ""; public string ObjectId { get; set; } = ""; public long Generation { get; set; }
-        public static ParentParams FromJson(JsonNode n) { var o = DtoHelpers.Object(n, "sessionId", "objectId", "generation"); return new ParentParams { SessionId = DtoHelpers.Required(o, "sessionId"), ObjectId = DtoHelpers.Required(o, "objectId"), Generation = DtoHelpers.Integer(o.Get("generation"), 1) }; }
+        /// <summary>Null asks for the visual (else logical) parent; "objects" for the parent in the object tree of the migration model.</summary>
+        public string? Tree { get; set; }
+        public static ParentParams FromJson(JsonNode n)
+        {
+            var o = DtoHelpers.Object(n, "sessionId", "objectId", "generation", "tree");
+            string? tree = null;
+            if (o.TryGet("tree", out var node)) { tree = DtoHelpers.String(node); DtoHelpers.OneOf(tree, "objects"); }
+            return new ParentParams { SessionId = DtoHelpers.Required(o, "sessionId"), ObjectId = DtoHelpers.Required(o, "objectId"), Generation = DtoHelpers.Integer(o.Get("generation"), 1), Tree = tree };
+        }
     }
     public sealed class ParentResult
     {
@@ -87,18 +95,29 @@ namespace WinTestKit.Inspector.Protocol
         public JsonObjectNode ToJson() { var o = new JsonObjectNode(); o.Add("bindings", MethodDtoHelpers.Bindings(Bindings)); FromJson(o); return o; }
         public static BindingsResult FromJson(JsonNode node) { var o = DtoHelpers.Object(node, "bindings"); return new BindingsResult { Bindings = MethodDtoHelpers.Bindings(o.Get("bindings")) }; }
     }
+    /// <summary>One object to release: the number of hand-outs of the object the client no longer holds.</summary>
+    public sealed class ReleaseItem
+    {
+        public string ObjectId { get; set; } = "";
+        public int Count { get; set; }
+        public JsonObjectNode ToJson() { var o = new JsonObjectNode(); DtoHelpers.Add(o, "objectId", ObjectId); o.Add("count", JsonNumberNode.From(Count)); FromJson(o); return o; }
+        public static ReleaseItem FromJson(JsonNode node) { var o = DtoHelpers.Object(node, "objectId", "count"); return new ReleaseItem { ObjectId = DtoHelpers.Required(o, "objectId"), Count = (int)DtoHelpers.Integer(o.Get("count"), 1, ProtocolLimits.MaxReleaseCount) }; }
+    }
     public sealed class ReleaseParams
     {
         public string SessionId { get; set; } = "";
-        public IReadOnlyList<string> ObjectIds { get; set; } = new List<string>();
-        public JsonObjectNode ToJson() { var o = new JsonObjectNode(); DtoHelpers.Add(o, "sessionId", SessionId); o.Add("objectIds", DtoHelpers.Strings(ObjectIds)); FromJson(o); return o; }
-        public static ReleaseParams FromJson(JsonNode node) { var o = DtoHelpers.Object(node, "sessionId", "objectIds"); return new ReleaseParams { SessionId = DtoHelpers.Required(o, "sessionId"), ObjectIds = DtoHelpers.Strings(o.Get("objectIds"), ProtocolLimits.MaxReleaseIds, ProtocolLimits.MaxIdentifierLength) }; }
+        public IReadOnlyList<ReleaseItem> Objects { get; set; } = new List<ReleaseItem>();
+        public JsonObjectNode ToJson() { var o = new JsonObjectNode(); DtoHelpers.Add(o, "sessionId", SessionId); var items = new JsonArrayNode(); foreach (var item in Objects) items.Add(item.ToJson()); o.Add("objects", items); FromJson(o); return o; }
+        public static ReleaseParams FromJson(JsonNode node) { var o = DtoHelpers.Object(node, "sessionId", "objects"); var items = new List<ReleaseItem>(); foreach (var item in DtoHelpers.Array(o.Get("objects"), ProtocolLimits.MaxReleaseIds).Items) items.Add(ReleaseItem.FromJson(item)); return new ReleaseParams { SessionId = DtoHelpers.Required(o, "sessionId"), Objects = items }; }
     }
     public sealed class ReleaseResult
     {
+        /// <summary>Objects whose last hand-out was released, which ended their lease.</summary>
         public int ReleasedCount { get; set; }
-        public JsonObjectNode ToJson() { var o = new JsonObjectNode(); o.Add("releasedCount", JsonNumberNode.From(ReleasedCount)); FromJson(o); return o; }
-        public static ReleaseResult FromJson(JsonNode node) { var o = DtoHelpers.Object(node, "releasedCount"); return new ReleaseResult { ReleasedCount = (int)DtoHelpers.Integer(o.Get("releasedCount"), 0, ProtocolLimits.MaxReleaseIds) }; }
+        /// <summary>Objects for which more hand-outs were released than were outstanding (or that were unknown); the excess was ignored.</summary>
+        public int OverReleasedCount { get; set; }
+        public JsonObjectNode ToJson() { var o = new JsonObjectNode(); o.Add("releasedCount", JsonNumberNode.From(ReleasedCount)); o.Add("overReleasedCount", JsonNumberNode.From(OverReleasedCount)); FromJson(o); return o; }
+        public static ReleaseResult FromJson(JsonNode node) { var o = DtoHelpers.Object(node, "releasedCount", "overReleasedCount"); return new ReleaseResult { ReleasedCount = (int)DtoHelpers.Integer(o.Get("releasedCount"), 0, ProtocolLimits.MaxReleaseIds), OverReleasedCount = (int)DtoHelpers.Integer(o.Get("overReleasedCount"), 0, ProtocolLimits.MaxReleaseIds) }; }
     }
     public sealed class CancelParams
     {
@@ -125,7 +144,7 @@ namespace WinTestKit.Inspector.Protocol
     }
     internal static class MethodDtoHelpers
     {
-        internal static string Tree(JsonNode node) { var value = DtoHelpers.String(node); DtoHelpers.OneOf(value, "visual", "logical"); return value; }
+        internal static string Tree(JsonNode node) { var value = DtoHelpers.String(node); DtoHelpers.OneOf(value, "visual", "logical", "objects"); return value; }
         internal static bool True(JsonNode node) { if (!DtoHelpers.Boolean(node)) throw DtoHelpers.Invalid("Expected true"); return true; }
         internal static IReadOnlyList<CandidateRequestDto> Candidates(JsonNode node) { var values = new List<CandidateRequestDto>(); foreach (var item in DtoHelpers.Array(node, ProtocolLimits.MaxBatchCandidates).Items) values.Add(CandidateRequestDto.FromJson(item)); if (values.Count == 0) throw DtoHelpers.Invalid("Empty candidates"); return values; }
         internal static JsonArrayNode Candidates(IEnumerable<CandidateRequestDto> values) { var result = new JsonArrayNode(); foreach (var value in values) result.Add(value.ToJson()); return result; }

@@ -37,7 +37,7 @@ export type ItemMatch =
       flags: RegexFlags;
     };
 /**
- * Type and UIA segments must be alone. Serialized paths must not exceed 1024 UTF-8 bytes.
+ * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 1024 UTF-8 bytes.
  *
  * @minItems 1
  * @maxItems 8
@@ -132,6 +132,10 @@ export type PathSegment =
             | "selection_count"
             | "item_count"
           );
+    }
+  | {
+      kind: "object";
+      name: "Text" | "Ordinal";
     };
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -329,6 +333,16 @@ export type Features = (
 )[];
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "FocusResult".
+ */
+export type FocusResult = null | {
+  ref: ObjectRef;
+  isPassword: boolean;
+  classified: boolean;
+  withinScope: boolean;
+};
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectChildrenResult".
  */
 export type InspectChildrenResult =
@@ -457,7 +471,7 @@ export type InspectManagedMembersResult = {
   nextToken?: Identifier;
 };
 /**
- * Type and UIA segments must be alone. Serialized paths must not exceed 1024 UTF-8 bytes.
+ * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 1024 UTF-8 bytes.
  *
  * @minItems 1
  * @maxItems 8
@@ -585,7 +599,7 @@ export type Scope =
       handle: ObjectRef;
     };
 /**
- * Validate the shared regex subset and bounds before matching; Python re.search semantics with ASCII-only case folding, multiline anchors and singleline dot; reject unsupported constructs and malformed patterns. Equality is type-aware; assignability uses already-loaded metadata. Unavailable, redacted, truncated or failed values cannot silently match.
+ * Validate the shared regex subset and bounds before matching; Python re.search semantics with ASCII-only case folding, multiline anchors and singleline dot; reject unsupported constructs and malformed patterns. Equality is type-aware; equalsText compares the value's invariant-culture text (15 equals 15 as text, true equals True, numbers also equal the same number written with other trailing zeros; null never matches); assignability uses already-loaded metadata. Unavailable, redacted, truncated or failed values cannot silently match.
  *
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "Predicate".
@@ -595,6 +609,11 @@ export type Predicate =
       kind: "equals";
       path: Path;
       value: Scalar;
+    }
+  | {
+      kind: "equalsText";
+      path: Path;
+      value: string;
     }
   | {
       kind: "regex";
@@ -869,7 +888,7 @@ export type MemberPage2 = ManagedMemberPage1;
  */
 export type MethodPage2 = ManagedMethodPage1;
 /**
- * Type and UIA segments must be alone. Serialized paths must not exceed 1024 UTF-8 bytes.
+ * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 1024 UTF-8 bytes.
  *
  * @minItems 1
  * @maxItems 8
@@ -989,6 +1008,7 @@ export interface ProtocolContracts {
   AppStartingNotification?: AppStartingNotification;
   AppStatusParams?: AppStatusParams;
   AppStatusResult?: AppStatusResult;
+  AsTextMatcher?: AsTextMatcher;
   AttributeInfo?: AttributeInfo;
   AttributeLiteral?: AttributeLiteral;
   BindingInfo?: BindingInfo;
@@ -1040,6 +1060,9 @@ export interface ProtocolContracts {
   FlowEntry?: FlowEntry;
   FlowRunParams?: FlowRunParams;
   FlowRunResult?: FlowRunResult;
+  FocusParams?: FocusParams;
+  FocusResult?: FocusResult;
+  FocusScope?: FocusScope;
   HelloParams?: HelloParams;
   HelloResult?: HelloResult;
   HitTestParams?: HitTestParams;
@@ -1166,6 +1189,7 @@ export interface ProtocolContracts {
   QueryFindAllResult?: QueryFindAllResult;
   QueryFindParams?: QueryFindParams;
   QueryFindResult?: QueryFindResult;
+  QueryUnreadable?: QueryUnreadable;
   Range?: Range;
   ReadBatchParams?: ReadBatchParams;
   ReadBatchResult?: ReadBatchResult;
@@ -1174,6 +1198,7 @@ export interface ProtocolContracts {
   Rect?: Rect;
   RegexFlags?: RegexFlags;
   RelativeSource?: RelativeSource;
+  ReleaseItem?: ReleaseItem;
   ReleaseParams?: ReleaseParams;
   ReleaseResult?: ReleaseResult;
   Relocation?: Relocation;
@@ -1475,6 +1500,13 @@ export interface AppStatusResult {
   owned: boolean;
   pids: number[];
   mainWindowTitle?: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "AsTextMatcher".
+ */
+export interface AsTextMatcher {
+  asText: string;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -1905,7 +1937,10 @@ export interface ChildrenParams {
   sessionId: Identifier;
   objectId: Identifier;
   generation: number;
-  tree: "visual" | "logical";
+  /**
+   * objects is the object tree of migrated suites: the visual tree without ControlTemplate parts and ItemsPanel instances, whose visible descendants belong to their nearest visible ancestor. For it both hasVisualChildren and hasLogicalChildren say whether the object tree has children below the node.
+   */
+  tree: "visual" | "logical" | "objects";
   pageSize?: number;
   pageToken?: Identifier;
 }
@@ -2082,7 +2117,7 @@ export interface ElementEntry {
  */
 export interface LocatorData {
   where?: {
-    [k: string]: Matcher | boolean | number;
+    [k: string]: Matcher | AsTextMatcher | boolean | number;
   };
   automationId?: Matcher;
   name?: Matcher;
@@ -2090,6 +2125,7 @@ export interface LocatorData {
   className?: Matcher;
   index?: number;
   depth?: number;
+  tree?: "objects";
   within?: LocatorData;
   window?: WindowLocatorData;
   item?: ItemSelectorData;
@@ -2105,7 +2141,7 @@ export interface LocatorData {
  */
 export interface WindowLocatorData {
   where?: {
-    [k: string]: Matcher | boolean | number;
+    [k: string]: Matcher | AsTextMatcher | boolean | number;
   };
   title?: Matcher;
   process?: string;
@@ -2344,6 +2380,22 @@ export interface FlowRunResult {
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "FocusParams".
+ */
+export interface FocusParams {
+  sessionId: Identifier;
+  scope?: FocusScope;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "FocusScope".
+ */
+export interface FocusScope {
+  objectId: Identifier;
+  generation: number;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "HelloParams".
  */
 export interface HelloParams {
@@ -2379,6 +2431,10 @@ export interface HitTestParams {
     y: number;
   };
   timeoutMs: number;
+  /**
+   * Walk the path in the object tree: template parts are left out and a hit on one resolves to its nearest visible ancestor.
+   */
+  tree?: "objects";
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2447,9 +2503,9 @@ export interface InitializeResult {
 export interface InspectChildrenParams {
   nodeId: string;
   /**
-   * Opt into the requested tree; omit for the legacy UIA array.
+   * Opt into the requested tree; omit for the legacy UIA array. objects is the object tree of migrated suites: the visual tree without ControlTemplate parts and ItemsPanel instances.
    */
-  tree?: "visual" | "logical";
+  tree?: "visual" | "logical" | "objects";
   /**
    * Maximum children per page; defaults to 200.
    */
@@ -2474,6 +2530,18 @@ export interface NodeInfo {
     automationId?: string;
     siblingIndex?: number;
   };
+  /**
+   * The wpf:Text of a WPF object, the text a label step selects by; absent when it cannot be read. For a window node it is the window title.
+   */
+  wpfText?: string;
+  /**
+   * The wpf:Ordinal of a WPF object: its 1-based place among the object-tree siblings of the same type.
+   */
+  wpfOrdinal?: number;
+  /**
+   * A WPF window row: a window node whose only child is the root visual. identity describes that root visual (its type and x:Name), wpfText is the window title.
+   */
+  windowNode?: true;
 }
 export interface ManagedProcessIdentity {
   pid: number;
@@ -2600,7 +2668,7 @@ export interface InspectManagedChildrenParams {
   sessionId: string;
   objectId: string;
   generation: number;
-  tree: "visual" | "logical";
+  tree: "visual" | "logical" | "objects";
   pageSize?: number;
   pageToken?: string;
 }
@@ -3583,7 +3651,7 @@ export interface ItemsResult {
  */
 export interface Locator {
   scope: Scope;
-  tree: "visual" | "logical" | "combined";
+  tree: "visual" | "logical" | "combined" | "objects";
   /**
    * @maxItems 32
    */
@@ -3598,7 +3666,7 @@ export interface Locator {
  * via the `definition` "LogEntry".
  */
 export interface LogEntry {
-  level: "info" | "warning";
+  level: "info" | "warning" | "error";
   text: string;
   details: {
     [k: string]: unknown;
@@ -3773,6 +3841,7 @@ export interface ParentParams {
   sessionId: Identifier;
   objectId: Identifier;
   generation: number;
+  tree?: "objects";
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -3781,12 +3850,19 @@ export interface ParentParams {
 export interface ParentResult {
   handle: ObjectRef | null;
 }
+/**
+ * continuation resumes the traversal a previous incomplete result paused; it must be sent with the same locator.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "QueryFindAllParams".
+ */
 export interface QueryFindAllParams {
   locator: Locator;
   timeoutMs: number;
+  continuation?: string;
 }
 /**
- * Count only after full traversal; incomplete results may be capped or budget-limited.
+ * Count only after full traversal; incomplete results may be capped or budget-limited. A traversal that stopped at a request budget returns no matches, complete false and a continuation token for the next request; a complete result never has one.
  *
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "QueryFindAllResult".
@@ -3798,6 +3874,21 @@ export interface QueryFindAllResult {
   matches: ObjectRef[];
   count?: number;
   complete: boolean;
+  continuation?: string;
+  unreadable?: QueryUnreadable;
+}
+/**
+ * Candidates whose value a search could not read. Each is a non-match, never a failure; count is the sum of the reasons.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "QueryUnreadable".
+ */
+export interface QueryUnreadable {
+  count: number;
+  checked?: number;
+  reasons: {
+    [k: string]: number;
+  };
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -3868,6 +3959,16 @@ export interface ReadResult {
   readId: Identifier;
 }
 /**
+ * The number of hand-outs of one object that the client no longer holds. The agent counts every handle it sends, and an object's lease ends only when its count returns to zero.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "ReleaseItem".
+ */
+export interface ReleaseItem {
+  objectId: Identifier;
+  count: number;
+}
+/**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "ReleaseParams".
  */
@@ -3876,14 +3977,21 @@ export interface ReleaseParams {
   /**
    * @maxItems 256
    */
-  objectIds: Identifier[];
+  objects: ReleaseItem[];
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "ReleaseResult".
  */
 export interface ReleaseResult {
+  /**
+   * Objects whose last outstanding hand-out was released, which ended their lease.
+   */
   releasedCount: number;
+  /**
+   * Objects for which more hand-outs were released than were outstanding, or that were unknown. The excess was ignored and nothing live was freed.
+   */
+  overReleasedCount: number;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -3936,6 +4044,7 @@ export interface RequestEnvelope {
     | "act.realizeItem"
     | "wait.until"
     | "hitTest"
+    | "focus.current"
     | "write.setProperty"
     | "write.call"
     | "spy.invoke"
@@ -4195,7 +4304,7 @@ export interface Suggestion {
 export interface SpyRepickParams {
   x: number;
   y: number;
-  tree?: "visual" | "logical";
+  tree?: "visual" | "logical" | "objects";
 }
 export interface SpyRepickResult {
   innerElement?: {
@@ -4223,7 +4332,7 @@ export interface SpyRepickResult {
  */
 export interface SpyStartParams {
   sessionId?: string;
-  tree?: "visual" | "logical";
+  tree?: "visual" | "logical" | "objects";
   /**
    * Remember the foreground window belonging to this process or an ancestor and reactivate it after an element is picked.
    */
@@ -5061,14 +5170,6 @@ export interface StateGetParams8 {
 export interface ActResult11 {
   outcome: "performed" | "noChange";
   handle: ObjectRef;
-}
-/**
- * This interface was referenced by `ProtocolContracts`'s JSON-Schema
- * via the `definition` "QueryFindAllParams".
- */
-export interface QueryFindParams1 {
-  locator: Locator;
-  timeoutMs: number;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

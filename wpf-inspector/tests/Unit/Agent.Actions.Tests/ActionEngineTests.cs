@@ -92,6 +92,38 @@ namespace WinTestKit.Inspector.Agent.Actions.Tests
             return await ActionEngine.ExecuteAsync(executor, ui.Dispatcher, target, new ObjectRef(), method, DateTime.UtcNow.AddSeconds(60), timeout, CancellationToken.None);
         }
 
+        [Fact]
+        public async Task ScrollsRealizedGridRowIntoViewport()
+        {
+            using (var ui = new Ui())
+            {
+                var setup = await ui.Dispatcher.InvokeAsync(() =>
+                {
+                    var grid = new DataGrid { AutoGenerateColumns = false, EnableRowVirtualization = false, CanUserAddRows = false };
+                    grid.Columns.Add(new DataGridTextColumn { Header = "Value", Binding = new System.Windows.Data.Binding(".") });
+                    for (int i = 0; i < 80; i++) grid.Items.Add("Item " + i);
+                    var window = new Window { Width = 240, Height = 160, Content = grid };
+                    window.Show();
+                    grid.UpdateLayout();
+                    var row = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(70);
+                    return (window, grid, row);
+                }).Task;
+                try
+                {
+                    Assert.NotNull(setup.row);
+                    await Act(ui, new DispatcherExecutor(), setup.row, PipeMethods.ActScrollIntoView);
+                    bool intersects = await ui.Dispatcher.InvokeAsync(() =>
+                    {
+                        setup.grid.UpdateLayout();
+                        var bounds = setup.row.TransformToAncestor(setup.grid).TransformBounds(new Rect(setup.row.RenderSize));
+                        return bounds.IntersectsWith(new Rect(setup.grid.RenderSize));
+                    }, DispatcherPriority.ApplicationIdle).Task;
+                    Assert.True(intersects);
+                }
+                finally { await ui.Dispatcher.InvokeAsync(() => setup.window.Close()).Task; }
+            }
+        }
+
         [Theory]
         [InlineData(PipeMethods.ActSetValue)]
         [InlineData(PipeMethods.ActSetRange)]
@@ -171,7 +203,6 @@ namespace WinTestKit.Inspector.Agent.Actions.Tests
         [InlineData(PipeMethods.ActCollapse)]
         [InlineData(PipeMethods.ActSelect)]
         [InlineData(PipeMethods.ActFocus)]
-        [InlineData(PipeMethods.ActBringIntoView)]
         [InlineData(PipeMethods.ActScrollIntoView)]
         public async Task MissingPatternsAreUnsupported(string method)
         {
@@ -189,6 +220,33 @@ namespace WinTestKit.Inspector.Agent.Actions.Tests
             {
                 var button = await ui.Dispatcher.InvokeAsync(() => new Button { IsEnabled = false }).Task;
                 Assert.Equal(ErrorCodes.ActionUnsupported, (await Assert.ThrowsAsync<ProtocolException>(() => Act(ui, new DispatcherExecutor(), button, PipeMethods.ActInvoke))).Code);
+            }
+        }
+
+        [Fact]
+        public async Task FocusSearchIgnoresDisconnectedInvisibleDescendants()
+        {
+            using (var ui = new Ui())
+            {
+                await ui.Dispatcher.InvokeAsync(() =>
+                {
+                    var root = new StackPanel();
+                    var button = new Button();
+                    var nested = new StackPanel();
+                    var hidden = new TextBox { Visibility = System.Windows.Visibility.Collapsed };
+                    var disabled = new TextBox { IsEnabled = false };
+                    var text = new TextBox { IsTabStop = false };
+                    root.Children.Add(button);
+                    root.Children.Add(nested);
+                    nested.Children.Add(hidden);
+                    nested.Children.Add(disabled);
+                    nested.Children.Add(text);
+                    var method = typeof(ActionEngine).GetMethod("FindFocusDescendants", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                    object?[] args = { root, null, null };
+                    method.Invoke(null, args);
+                    Assert.Null(args[1]);
+                    Assert.Null(args[2]);
+                }).Task;
             }
         }
 

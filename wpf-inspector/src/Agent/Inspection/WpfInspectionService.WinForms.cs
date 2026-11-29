@@ -151,7 +151,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
             return new NodeIdentityDto { XName = name.Length == 0 ? null : name, AutomationId = name.Length == 0 ? null : name, SiblingIndex = index };
         }
 
-        private async Task<Protocol.HitTestResult> HitTestWinFormsAsync(IntPtr hwnd, PointDto point, DateTime deadline, int timeoutMs, bool includePath, CancellationToken token)
+        private async Task<Protocol.HitTestResult> HitTestWinFormsAsync(IntPtr hwnd, PointDto point, DateTime deadline, int timeoutMs, bool includePath, bool objectTree, CancellationToken token)
         {
             object? root = WinFormsNative.IsLoaded ? WinFormsNative.FromHandle(hwnd) : null;
             if (root == null) throw new ProtocolException(ErrorCodes.MappingFailed, "Window is not a WPF or WinForms source.");
@@ -174,12 +174,19 @@ namespace WinTestKit.Inspector.Agent.Inspection
                         if (includePath)
                         {
                             var path = new List<ManagedNodeDto>();
-                            for (object? current = target; current != null; current = WinFormsNative.ParentOf(current))
+                            object? current = target;
+                            for (; current != null && WinFormsNative.IsWinFormsObject(current); current = WinFormsNative.ParentOf(current))
                             {
                                 timed.Token.ThrowIfCancellationRequested();
                                 if (path.Count >= 256) throw new ProtocolException(ErrorCodes.LimitExceeded, "Hit test path limit reached.");
                                 AddWinFormsNode(path, current, dispatcher);
                                 path[path.Count - 1].Identity = WinFormsIdentity(current);
+                            }
+                            if (current is System.Windows.DependencyObject host)
+                            {
+                                var source = System.Windows.PresentationSource.FromDependencyObject(host) as System.Windows.Interop.HwndSource;
+                                if (source?.RootVisual == null) throw new ProtocolException(ErrorCodes.MappingFailed, "Host has no WPF root.");
+                                AppendWpfPath(path, host, source.RootVisual, objectTree, dispatcher, timed.Token);
                             }
                             path.Reverse();
                             hit.Path = path;

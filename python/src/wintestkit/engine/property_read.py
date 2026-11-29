@@ -6,9 +6,12 @@ from typing import Any, cast
 from wintestkit import runtime
 from wintestkit.backends.element import TargetElement, WpfElement
 from wintestkit.engine.managed import operation_deadline
+from wintestkit.engine.properties import AsText, text_matches
+from wintestkit.engine.wpf_resolve import managed_capable, to_managed
 from wintestkit.errors import ActionError, InvalidLocatorError
 from wintestkit.inspector.models import Value
 from wintestkit.inspector.paths import is_managed_key, parse_managed_key
+from wintestkit.uia.element import UIAElement
 
 
 def read_property(element: TargetElement, name: str) -> Any:
@@ -16,11 +19,14 @@ def read_property(element: TargetElement, name: str) -> Any:
     target = config.property_aliases.get(name, name)
     if not is_managed_key(target):
         return element.get_property(target)
+    if managed_capable(element):
+        # A grid row or cell comes from UI Automation: read it through its WPF object.
+        element = to_managed(cast(UIAElement, element))
     if config.backend == "uia" or not isinstance(element, WpfElement):
         raise InvalidLocatorError(
             f"Managed key {target!r} requires the WPF backend; "
             f"backend: {config.backend}, window framework: {element.framework_id}. "
-            "Use backend: auto with a WPF window."
+            "Use backend: auto with a WPF window or a WinForms window."
         )
     path = parse_managed_key(target)
     if target == "type:Is":
@@ -57,6 +63,8 @@ def to_python(value: Value) -> Any:
 
 
 def property_matches(actual: Any, expected: Any) -> bool:
+    if isinstance(expected, AsText):
+        return text_matches(expected, actual)
     if isinstance(expected, re.Pattern):
         return (
             isinstance(actual, str) and cast(re.Pattern[str], expected).search(actual) is not None

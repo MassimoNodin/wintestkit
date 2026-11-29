@@ -16,7 +16,7 @@ namespace WinTestKit.Inspector.Agent.Contracts
         Task<PageDto<MemberInfo>> MembersAsync(string objectId, long generation, int? pageSize, string? pageToken, CancellationToken ct);
         Task<ReadResult> ReadAsync(string objectId, long generation, IReadOnlyList<IReadOnlyList<PathSegment>> paths, CancellationToken ct);
         Task<IReadOnlyList<BindingInfoDto>> BindingsAsync(string objectId, long generation, IReadOnlyList<string> memberKeys, CancellationToken ct);
-        Task<int> ReleaseAsync(IReadOnlyList<string> objectIds, CancellationToken ct);
+        Task<ReleaseResult> ReleaseAsync(IReadOnlyList<ReleaseItem> objects, CancellationToken ct);
     }
 
     public interface IItemsInspectionService
@@ -43,7 +43,7 @@ namespace WinTestKit.Inspector.Agent.Contracts
 
     public interface IParentInspectionService
     {
-        Task<ParentResult> ParentAsync(string objectId, long generation, CancellationToken ct);
+        Task<ParentResult> ParentAsync(string objectId, long generation, string? tree, CancellationToken ct);
     }
 
     public interface ISpyFieldInspectionService
@@ -66,7 +66,7 @@ namespace WinTestKit.Inspector.Agent.Contracts
     public interface IQueryInspectionService
     {
         Task<QueryFindResult> FindAsync(Locator locator, DateTime deadline, int timeoutMs, CancellationToken ct);
-        Task<QueryFindAllResult> FindAllAsync(Locator locator, DateTime deadline, int timeoutMs, CancellationToken ct);
+        Task<QueryFindAllResult> FindAllAsync(Locator locator, DateTime deadline, int timeoutMs, string? continuation, CancellationToken ct);
     }
 
     public interface IStateInspectionService
@@ -74,9 +74,14 @@ namespace WinTestKit.Inspector.Agent.Contracts
         Task<StateGetResult> GetStateAsync(ObjectRef handle, DateTime deadline, int timeoutMs, CancellationToken ct);
     }
 
+    public interface IFocusInspectionService
+    {
+        Task<FocusResult?> FocusedAsync(FocusScope? scope, DateTime deadline, CancellationToken ct);
+    }
+
     public interface IHitTestInspectionService
     {
-        Task<HitTestResult> HitTestAsync(long nativeWindowHandle, PointDto point, DateTime deadline, int timeoutMs, CancellationToken ct, bool includePath = false);
+        Task<HitTestResult> HitTestAsync(long nativeWindowHandle, PointDto point, DateTime deadline, int timeoutMs, CancellationToken ct, bool includePath = false, string? tree = null);
     }
 
     public interface IActionInspectionService

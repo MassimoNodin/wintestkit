@@ -8,7 +8,7 @@ from typing import cast
 
 from wintestkit.engine.locator import Locator
 from wintestkit.engine.managed import ManagedCondition
-from wintestkit.engine.properties import Condition
+from wintestkit.engine.properties import AsText, Condition
 from wintestkit.inspector.models import Locator as WireLocator
 from wintestkit.inspector.models import ObjectRef, Predicate, Scope
 from wintestkit.inspector.paths import PathSegment
@@ -59,6 +59,13 @@ def predicate(path: tuple[PathSegment, ...], value: object) -> Predicate:
         ):
             raise UnsupportedQuery("unsupported regex quantifier")
         return result
+    if isinstance(value, AsText):
+        try:
+            return Predicate.from_json(
+                {"kind": "equalsText", "path": [p.to_json() for p in path], "value": value.text}
+            )
+        except ValueError as error:
+            raise UnsupportedQuery("unsupported text") from error
     if isinstance(value, Decimal):
         value = float(value)
     try:
@@ -73,7 +80,14 @@ def translate(
     locator: Locator,
     constraints: tuple[Condition | ManagedCondition, ...],
     handle: ObjectRef | None,
+    *,
+    root_level: bool = False,
 ) -> WireLocator:
+    """The wire query for one link.
+
+    ``root_level`` marks an object-tree search whose root is the window's root visual: the window
+    node above it is level 0, so the root visual is depth 1 and the agent's own depth is one less.
+    """
     if locator.any_of:
         raise UnsupportedQuery("any_of alternatives cannot be expressed as one query")
     if locator.has is not None:
@@ -97,6 +111,11 @@ def translate(
             predicates.append(predicate(condition.path.segments, condition.value))
     if len(predicates) > 32:
         raise UnsupportedQuery("more than 32 predicates")
+    if locator.tree == "objects":
+        depth = 256 if locator.depth is None else locator.depth - 1 if root_level else locator.depth
+        return WireLocator(
+            Scope("object", handle), "objects", tuple(predicates), depth, 200, "tree"
+        )
     return WireLocator(
         Scope("object", handle),
         "combined",

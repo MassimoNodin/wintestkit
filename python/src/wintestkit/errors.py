@@ -52,6 +52,14 @@ class AppNotRunningError(AppError):
     """The application under test is not running."""
 
 
+class ElevationError(AppError):
+    """The application runs elevated and the test runner does not, so Windows (UIPI) blocks it.
+
+    A process at a lower integrity level cannot send input or window messages to a higher one,
+    and cannot use UI Automation or the inspector on it. Start the runner elevated.
+    """
+
+
 class AttachNotRunningError(AppNotRunningError):
     """A test run in ``attach`` mode found the application not running, so it was never launched."""
 
@@ -103,6 +111,20 @@ class WaitTimeoutError(WtkError):
 class ActionError(WtkError):
     """The requested action is not possible on the element."""
 
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        if self.code is not None:
+            result["code"] = self.code
+        return result
+
+
+class ClipboardError(ActionError):
+    """The clipboard holds no text, or another process kept it locked."""
+
 
 class UIAError(WtkError):
     """A COM error raised by UI Automation."""
@@ -116,6 +138,25 @@ class UIAError(WtkError):
         super().__init__(message)
         self.hresult = hresult
         self.element_gone = element_gone
+
+
+def is_stale(error: BaseException) -> bool:
+    """Whether a failure means "the handle or element I was given no longer exists".
+
+    True for an inspector ``objectStale`` and for the UI Automation error a vanished element
+    raises, including the translation of the former into the latter. Such a failure is the cue
+    to resolve the element again from its locator.
+    """
+    seen = 0
+    current: BaseException | None = error
+    while current is not None and seen < 4:
+        if isinstance(current, InspectorError) and current.code == "objectStale":
+            return True
+        if isinstance(current, UIAError) and current.element_gone:
+            return True
+        current = current.__cause__
+        seen += 1
+    return False
 
 
 class NoUiaPeerError(UIAError):
@@ -194,3 +235,23 @@ class InspectorDeadlineError(InspectorLimitError):
             "clientDeadline",
             "queryBudget",
         }
+
+
+class WebError(WtkError):
+    """A WebView2 content (browser protocol) operation failed."""
+
+
+class WebExtraMissingError(WebError):
+    """The optional ``wintestkit[web]`` extra (Playwright) is not installed."""
+
+
+class WebConnectionError(WebError):
+    """The WebView2 remote debugging port could not be reached."""
+
+
+class WebPageNotFoundError(WebError):
+    """The debugging port answered, but no page matched; ``targets`` lists the ones it has."""
+
+    def __init__(self, message: str, targets: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.targets = targets

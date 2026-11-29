@@ -19,6 +19,7 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
 dwmapi.DwmGetWindowAttribute.argtypes = [
     wintypes.HWND,
@@ -72,6 +73,8 @@ SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 
+GW_HWNDNEXT = 2
+GW_CHILD = 5
 GW_OWNER = 4
 GA_PARENT = 1
 GA_ROOT = 2
@@ -92,6 +95,11 @@ TOKEN_ELEVATION_CLASS = 20
 WAIT_OBJECT_0 = 0
 WAIT_TIMEOUT = 0x102
 STILL_ACTIVE = 259
+SEE_MASK_NOCLOSEPROCESS = 0x00000040
+SEE_MASK_NOASYNC = 0x00000100
+SEE_MASK_FLAG_NO_UI = 0x00000400
+SW_SHOWNORMAL = 1
+ERROR_CANCELLED = 1223
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
 SRCCOPY = 0x00CC0020
@@ -259,6 +267,26 @@ class TOKEN_ELEVATION(ctypes.Structure):
     _fields_ = [("TokenIsElevated", wintypes.DWORD)]
 
 
+class SHELLEXECUTEINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("fMask", wintypes.ULONG),
+        ("hwnd", wintypes.HWND),
+        ("lpVerb", wintypes.LPCWSTR),
+        ("lpFile", wintypes.LPCWSTR),
+        ("lpParameters", wintypes.LPCWSTR),
+        ("lpDirectory", wintypes.LPCWSTR),
+        ("nShow", ctypes.c_int),
+        ("hInstApp", wintypes.HINSTANCE),
+        ("lpIDList", ctypes.c_void_p),
+        ("lpClass", wintypes.LPCWSTR),
+        ("hkeyClass", wintypes.HKEY),
+        ("dwHotKey", wintypes.DWORD),
+        ("hIconOrMonitor", wintypes.HANDLE),
+        ("hProcess", wintypes.HANDLE),
+    ]
+
+
 # -- function declarations -----------------------------------------------------------------------
 
 
@@ -396,6 +424,9 @@ DeleteDC = _declare(gdi32, "DeleteDC", _B, wintypes.HDC)
 # kernel32
 GetCurrentThreadId = _declare(kernel32, "GetCurrentThreadId", _D)
 OpenProcess = _declare(kernel32, "OpenProcess", HANDLE, _D, _B, _D)
+GetProcessTimes = _declare(
+    kernel32, "GetProcessTimes", _B, HANDLE, *([ctypes.POINTER(wintypes.FILETIME)] * 4)
+)
 CloseHandle = _declare(kernel32, "CloseHandle", _B, HANDLE)
 WaitForSingleObject = _declare(kernel32, "WaitForSingleObject", _D, HANDLE, _D)
 GetExitCodeProcess = _declare(kernel32, "GetExitCodeProcess", _B, HANDLE, ctypes.POINTER(_D))
@@ -408,6 +439,10 @@ QueryFullProcessImageNameW = _declare(
 )
 ProcessIdToSessionId = _declare(kernel32, "ProcessIdToSessionId", _B, _D, ctypes.POINTER(_D))
 GetModuleHandleW = _declare(kernel32, "GetModuleHandleW", wintypes.HMODULE, _S)
+GetProcessId = _declare(kernel32, "GetProcessId", _D, HANDLE)
+
+# shell32
+ShellExecuteExW = _declare(shell32, "ShellExecuteExW", _B, ctypes.POINTER(SHELLEXECUTEINFOW))
 
 # user32 (continued)
 WaitForInputIdle = _declare(user32, "WaitForInputIdle", _D, HANDLE, _D)
@@ -582,6 +617,22 @@ def root_window(hwnd: int) -> int:
     return int(GetAncestor(hwnd, GA_ROOT) or hwnd)
 
 
+def child_windows(hwnd: int, depth: int | None = None) -> list[int]:
+    """Child HWNDs in pre-order and z-order, optionally limited by HWND depth."""
+    found: list[int] = []
+
+    def visit(parent: int, level: int) -> None:
+        child = int(GetWindow(parent, GW_CHILD) or 0)
+        while child:
+            found.append(child)
+            if depth is None or level < depth:
+                visit(child, level + 1)
+            child = int(GetWindow(child, GW_HWNDNEXT) or 0)
+
+    visit(hwnd, 1)
+    return found
+
+
 def window_owner(hwnd: int) -> int:
     """HWND of the owner window, or 0 when the window is unowned."""
     return int(GetWindow(hwnd, GW_OWNER) or 0)
@@ -605,6 +656,27 @@ def is_dialog_window(hwnd: int) -> bool:
         return False
     ex_style = int(GetWindowLongW(hwnd, GWL_EXSTYLE)) & 0xFFFFFFFF
     return not ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+
+
+def process_creation_time(pid: int) -> float | None:
+    """Return the process creation time as Unix seconds, or None if unavailable."""
+    handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return None
+    try:
+        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+        if not GetProcessTimes(
+            handle,
+            ctypes.byref(created),
+            ctypes.byref(exited),
+            ctypes.byref(kernel),
+            ctypes.byref(user),
+        ):
+            return None
+        ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+        return ticks / 10_000_000 - 11_644_473_600
+    finally:
+        CloseHandle(handle)
 
 
 def window_text(hwnd: int) -> str:
@@ -678,6 +750,39 @@ class Win32WindowBackend:
             enabled=bool(IsWindowEnabled(hwnd)),
             dpi=dpi or None,
         )
+
+
+def shell_execute(
+    path: str, parameters: str = "", directory: str | None = None, *, verb: str = "runas"
+) -> tuple[int, int]:
+    """Start ``path`` through the shell with ``verb``; returns ``(process handle, pid)``.
+
+    With ``runas`` the shell asks for elevation (UAC) unless the caller is already elevated. The
+    handle is the caller's to close. Raises ``OSError`` (``winerror`` 1223 when the prompt was
+    declined) and ``OSError`` without a code when the launch produced no process.
+    """
+    info = SHELLEXECUTEINFOW()
+    info.cbSize = ctypes.sizeof(SHELLEXECUTEINFOW)
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
+    info.lpVerb = verb
+    info.lpFile = path
+    info.lpParameters = parameters or None
+    info.lpDirectory = directory
+    info.nShow = SW_SHOWNORMAL
+    if not ShellExecuteExW(ctypes.byref(info)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    handle = int(info.hProcess or 0)
+    if not handle:
+        raise OSError(f"{path} did not start a process that can be followed")
+    return handle, int(GetProcessId(handle))
+
+
+def process_exit_code(handle: int) -> int | None:
+    """The exit code of the process behind ``handle``; ``None`` while it is still running."""
+    code = wintypes.DWORD(0)
+    if not GetExitCodeProcess(handle, ctypes.byref(code)):
+        return None
+    return None if code.value == STILL_ACTIVE else int(code.value)
 
 
 def process_is_elevated(pid: int) -> bool | None:
