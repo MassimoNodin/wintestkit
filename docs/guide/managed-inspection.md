@@ -82,7 +82,8 @@ An attach that a lookup starts on its own (`on-launch` or `on-demand`) always ge
 `attach_timeout`, even when the lookup has less time left, so the first managed lookup of a process
 can take up to that long; an explicit attach keeps the deadline it is given. If such an attach
 times out, later lookups try again, since a slow start can outlast one budget; after three timeouts
-in a row, lookups report the last failure until an explicit attach.
+in a row, lookups report the last failure until an explicit attach. A launch whose attach times out
+still succeeds, with a warning in the log; its first managed lookup attaches again.
 If the application restarts itself, the new process is attached when a test touches its window.
 Set `attach: on-demand` to attach on the first managed query, `enabled: false` to disable
 inspection, or `attach: manual` to require explicit attachment.

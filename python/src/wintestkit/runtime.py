@@ -388,7 +388,8 @@ def attach_on_launch(window: UIAElement, *, deadline: float) -> ProcessIdentity 
     """Attach to a WPF window when launch-time inspection is enabled.
 
     A WinForms application is driven through UI Automation, so launching it never injects the
-    agent; Spy attaches to it on demand.
+    agent; Spy attaches to it on demand. An attach that times out does not fail the launch: the
+    application is running, and the first managed lookup tries to attach again.
     """
     __tracebackhide__ = True
     config = get_config().inspector
@@ -410,6 +411,16 @@ def attach_on_launch(window: UIAElement, *, deadline: float) -> ProcessIdentity 
             explicit=False,
         )
     except InspectorError as exc:
+        if exc.code in ("timeout", "injectionStalled"):
+            log.warning(
+                "inspector attach to pid %d timed out at launch (%s); managed lookups will retry",
+                facts.identity.pid,
+                exc.code,
+            )
+            record = _current_step.get()
+            if record is not None:
+                record.args["attach_deferred"] = exc.code
+            return facts.identity
         raise InspectorUnavailableError(
             f"{exc} ({exc.code}). {inspector_error_hint(exc.code)} Run wtk doctor --agent.",
             code=exc.code,
