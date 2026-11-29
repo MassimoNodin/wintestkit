@@ -243,10 +243,12 @@ def scrolls_through_agent(el: TargetElement) -> bool:
     """Whether the agent can scroll an off-screen realized grid row, cell or list item into view.
 
     Its container scrolls it into view even when its own UI Automation peer does not advertise
-    the ScrollItem pattern: the agent scrolls the WPF object.
+    the ScrollItem pattern: the agent scrolls the WPF object. That holds for an element found in
+    the object tree too, which reports no patterns of its own.
     """
     __tracebackhide__ = True
-    return wpf_capable(el) and (
+    agent = wpf_capable(el) or (isinstance(el, WpfElement) and not el.ref.is_winforms)
+    return agent and (
         getattr(el, "control_type", "") in _SCROLLABLE_ITEMS
         or getattr(el, "class_name", "") in ("DataGridCell", "DataGridRow")
     )

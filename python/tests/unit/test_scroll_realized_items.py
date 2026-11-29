@@ -142,6 +142,21 @@ def test_realized_item_types_scroll_through_the_agent(
     assert actions.scrolls_through_agent(FakeElement(control_type)) is False
 
 
+@pytest.mark.parametrize(
+    ("class_name", "winforms", "expected"),
+    [("DataGridCell", False, True), ("DataGridRow", False, True), ("DataGridCell", True, False)],
+)
+def test_object_tree_grid_items_scroll_through_the_agent(
+    class_name: str, winforms: bool, expected: bool
+) -> None:
+    from wintestkit.backends.element import WpfElement
+
+    element = object.__new__(WpfElement)
+    element.ref = SimpleNamespace(is_winforms=winforms)  # type: ignore[misc]
+    element._get_identity = lambda: {"class_name": class_name, "control_type": "Custom"}  # type: ignore[method-assign]
+    assert actions.scrolls_through_agent(element) is expected
+
+
 def test_grid_scroll_follows_unsuccessful_bring_into_view(monkeypatch: pytest.MonkeyPatch) -> None:
     row, cell = _grid_cell()
     calls: list[str] = []
