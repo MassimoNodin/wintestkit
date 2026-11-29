@@ -91,7 +91,9 @@ def test_several_matches_are_ambiguous_unless_chosen(host: App) -> None:
 
 
 def test_the_page_is_found_again_after_a_reload(host: App) -> None:
-    page = host.web_page("*")
+    # A WebView2 starts on about:blank, which "*" also matches; reloading that would race the
+    # host's first navigation, so the page is chosen by its address.
+    page = host.web_page("https://app.example/*")
     page.playwright_page.reload()
     page.find_element("#submit").click()
 
