@@ -382,3 +382,126 @@ def test_shared_graceful_close_never_kills_process(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(app, "kill", lambda: pytest.fail("shared process killed"))
     assert app.close_gracefully(exit_timeout=0, kill=True) == "running"
     assert posted == [11]
+
+
+def test_bare_executable_resolves_on_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    exe = tmp_path / "Demo.exe"
+    exe.write_bytes(b"")
+    launcher = Launcher(monkeypatch, existing=[])
+    monkeypatch.setattr("wintestkit.app.shutil.which", lambda name: str(exe))
+    App.launch("Demo.exe")
+    assert launcher.commands[0][0] == str(exe)
+
+
+def test_missing_executable_reports_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("wintestkit.app.shutil.which", lambda name: None)
+    with pytest.raises(AppError, match="current directory and PATH using PATHEXT"):
+        App.launch("missing-demo.exe")
+
+
+@pytest.fixture
+def stub_launch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
+    from wintestkit.uia import element, patterns
+
+    exe = tmp_path / "Stub.exe"
+    exe.write_bytes(b"")
+    table = [(5, "Old.exe")]
+    handles = {5: [10]}
+    closed: list[int] = []
+    monkeypatch.setattr(win32, "list_processes", lambda: list(table))
+    monkeypatch.setattr(
+        win32,
+        "top_level_windows",
+        lambda pids=None, visible_only=True: [
+            h for pid, hs in handles.items() if pids is None or pid in pids for h in hs
+        ],
+    )
+    monkeypatch.setattr(
+        win32, "window_pid", lambda h: next(p for p, hs in handles.items() if h in hs)
+    )
+    monkeypatch.setattr(win32, "window_owner", lambda h: 0)
+    monkeypatch.setattr(win32, "window_text", lambda h: f"Window {h}")
+    monkeypatch.setattr(
+        win32, "process_creation_time", lambda pid: 0 if pid == 5 else time.time() + 1
+    )
+    monkeypatch.setattr(App, "ensure_drivable", lambda self: None)
+    monkeypatch.setattr(App, "_wait_for_input_idle", lambda *args: None)
+    monkeypatch.setattr(App, "_attach_window", lambda *args: None)
+    monkeypatch.setattr(App, "detach_inspector", lambda self: None)
+    monkeypatch.setattr(
+        element,
+        "from_handle",
+        lambda h: SimpleNamespace(native_window_handle=h, control_type="Window"),
+    )
+
+    def close(window: Any) -> None:
+        h = window.native_window_handle
+        closed.append(h)
+        pid = next(p for p, hs in handles.items() if h in hs)
+        handles[pid].remove(h)
+        table[:] = [(p, n) for p, n in table if p != pid]
+
+    monkeypatch.setattr(patterns, "window_close", close)
+    monkeypatch.setattr(
+        "wintestkit.app.subprocess.Popen", lambda *a, **kw: SimpleNamespace(pid=7, poll=lambda: 0)
+    )
+    return SimpleNamespace(exe=exe, table=table, handles=handles, closed=closed)
+
+
+def test_exited_stub_follows_later_new_process_and_closes_it(
+    monkeypatch: pytest.MonkeyPatch, stub_launch: Any
+) -> None:
+    def appear(self: App, deadline: float) -> None:
+        stub_launch.table.append((6, "Real.exe"))
+        stub_launch.handles[6] = [11]
+
+    monkeypatch.setattr(App, "_wait_for_window_change", appear)
+    app = App.launch(stub_launch.exe, startup_timeout=1)
+    assert app.process_name == "Real.exe" and app.pids == [6]
+    assert app.main_window().native_window_handle == 11
+    app.close(timeout=0)
+    assert stub_launch.closed == [11] and stub_launch.handles[5] == [10]
+
+
+def test_exited_stub_ignores_old_process_and_reports_timeout(stub_launch: Any) -> None:
+    def launch(*args: Any, **kwargs: Any) -> Any:
+        stub_launch.handles[5].append(12)
+        return SimpleNamespace(pid=7, poll=lambda: 0)
+
+    from pytest import MonkeyPatch
+
+    with MonkeyPatch.context() as patch:
+        patch.setattr("wintestkit.app.subprocess.Popen", launch)
+        with pytest.raises(AppError, match=r"exited.*Old.exe.*Window 12.*process="):
+            App.launch(stub_launch.exe, startup_timeout=0)
+
+
+def test_running_launch_without_window_terminates_only_its_process(
+    stub_launch: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stopped: list[str] = []
+    popen = SimpleNamespace(
+        pid=7,
+        poll=lambda: None,
+        terminate=lambda: stopped.append("terminate"),
+        wait=lambda timeout=None: 0,
+        kill=lambda: stopped.append("kill"),
+    )
+    monkeypatch.setattr("wintestkit.app.subprocess.Popen", lambda *a, **kw: popen)
+    monkeypatch.setattr(App, "kill", lambda self: pytest.fail("killed processes by exe name"))
+    with pytest.raises(AppError, match=r"Stub\.exe did not show a window"):
+        App.launch(stub_launch.exe, startup_timeout=0)
+    assert stopped == ["terminate"]
+
+
+def test_exited_stub_reports_ambiguous_new_processes(
+    stub_launch: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def launch(*args: Any, **kwargs: Any) -> Any:
+        stub_launch.table.extend([(6, "One.exe"), (8, "Two.exe")])
+        stub_launch.handles.update({6: [11], 8: [12]})
+        return SimpleNamespace(pid=7, poll=lambda: 0)
+
+    monkeypatch.setattr("wintestkit.app.subprocess.Popen", launch)
+    with pytest.raises(AppError, match=r"One.exe.*Window 11.*Two.exe.*Window 12.*process="):
+        App.launch(stub_launch.exe, startup_timeout=1)

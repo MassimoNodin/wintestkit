@@ -415,6 +415,7 @@ def test_export_opens_in_the_other_tool(app, apps):
 
 - The `apps` fixture (or `with Apps() as apps:`) closes what it launched and releases what it attached when the
   test ends. It reports each start as an `app.start` / `app.attach` step.
+- A bare executable name is searched in the current directory and on PATH using PATHEXT. If a launcher exits, a single new window owned by a newly started process is followed. Pass `process=` when several processes could match.
 - The same exe may be launched again with other `args`: launches through `Apps` (and `App.launch(...,
   owned_only=True)`) follow only the process they started, and instances launched by one test never see each
   other's processes. Without `owned_only`, a launcher that hands over to another process is followed by exe name.

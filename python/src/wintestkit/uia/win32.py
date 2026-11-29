@@ -422,6 +422,9 @@ DeleteDC = _declare(gdi32, "DeleteDC", _B, wintypes.HDC)
 # kernel32
 GetCurrentThreadId = _declare(kernel32, "GetCurrentThreadId", _D)
 OpenProcess = _declare(kernel32, "OpenProcess", HANDLE, _D, _B, _D)
+GetProcessTimes = _declare(
+    kernel32, "GetProcessTimes", _B, HANDLE, *([ctypes.POINTER(wintypes.FILETIME)] * 4)
+)
 CloseHandle = _declare(kernel32, "CloseHandle", _B, HANDLE)
 WaitForSingleObject = _declare(kernel32, "WaitForSingleObject", _D, HANDLE, _D)
 GetExitCodeProcess = _declare(kernel32, "GetExitCodeProcess", _B, HANDLE, ctypes.POINTER(_D))
@@ -635,6 +638,27 @@ def is_dialog_window(hwnd: int) -> bool:
         return False
     ex_style = int(GetWindowLongW(hwnd, GWL_EXSTYLE)) & 0xFFFFFFFF
     return not ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+
+
+def process_creation_time(pid: int) -> float | None:
+    """Return the process creation time as Unix seconds, or None if unavailable."""
+    handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return None
+    try:
+        created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+        if not GetProcessTimes(
+            handle,
+            ctypes.byref(created),
+            ctypes.byref(exited),
+            ctypes.byref(kernel),
+            ctypes.byref(user),
+        ):
+            return None
+        ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+        return ticks / 10_000_000 - 11_644_473_600
+    finally:
+        CloseHandle(handle)
 
 
 def window_text(hwnd: int) -> str:

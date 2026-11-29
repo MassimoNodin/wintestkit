@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import subprocess
 import time
 import weakref
@@ -149,6 +150,7 @@ class App:
         #: True when launch adopted a new window in a process that was already running.
         self.new_windows_only = False
         self._baseline_windows: frozenset[int] = frozenset()
+        self._launch_time = 0.0
         self._known_pids: set[int] = set()
         self._inspector_identities: set[Any] = set()
         self._startup_complete = False
@@ -177,6 +179,10 @@ class App:
     ) -> App:
         """Start ``path`` and wait until it shows a main window.
 
+        A bare executable name is searched in the current directory and then on PATH using
+        PATHEXT. If a launcher exits before showing a window, a single new window belonging to
+        a newly started process is followed; pass ``process=`` to disambiguate candidates.
+
         ``progress`` is called with ``"process"`` once the process has started and with
         ``"window"`` once it is waiting for the main window. Launch the same exe again with other
         ``args`` for a second instance; pass ``owned_only=True`` to follow only the process that
@@ -203,14 +209,18 @@ class App:
         __tracebackhide__ = True
         exe = Path(path)
         if not exe.is_file():
-            raise AppError(f"Application executable not found: {exe}")
+            if exe.parent == Path(".") and not any(sep in str(path) for sep in ("/", "\\")):
+                resolved = shutil.which(str(path))
+                if resolved is None:
+                    raise AppError(
+                        f"Application executable not found: {path} (searched the current "
+                        "directory and PATH using PATHEXT)"
+                    )
+                exe = Path(resolved)
+            else:
+                raise AppError(f"Application executable not found: {exe} (searched this path)")
         process_name = process or exe.name
         baseline = frozenset(win32.pids_by_name(process_name))
-        baseline_windows: frozenset[int] = (
-            frozenset(win32.top_level_windows(set(baseline), visible_only=False))
-            if baseline
-            else frozenset()
-        )
         through_shell = elevated and not win32.current_process_is_elevated()
         environment: dict[str, str] = {**os.environ, **(env or {})}
         if webview_debug_port is not None:
@@ -226,6 +236,8 @@ class App:
                 )
             web.apply_debug_port(environment, webview_debug_port)
         popen: _Process
+        baseline_windows = frozenset(win32.top_level_windows(visible_only=False))
+        launch_time = time.time()
         if through_shell:
             popen = cls._start_elevated(exe, args, cwd, env)
         else:
@@ -242,6 +254,7 @@ class App:
             process_name, launched=True, popen=popen, baseline=baseline, by_name=not owned_only
         )
         app._baseline_windows = baseline_windows
+        app._launch_time = launch_time
         app.elevated = elevated
         app.webview_debug_port = webview_debug_port
         _register(app)
@@ -758,8 +771,11 @@ class App:
         self._wait_for_input_idle(self._popen.pid, min(10.0, startup_timeout))
         if progress is not None:
             progress("window")
+        seen_windows: dict[int, tuple[str, str]] = {}
         while True:
-            if self._popen.poll() is not None and not self.new_windows_only:
+            exited = self._popen.poll() is not None
+            new_pids: set[int] = set()
+            if exited and not self.new_windows_only:
                 new_pids = (
                     set(win32.pids_by_name(self.process_name)) - self._baseline - self._peer_pids()
                 )
@@ -782,9 +798,42 @@ class App:
                 pass
             except WindowNotFoundError:
                 pass
+            if exited and not new_pids and not self.new_windows_only and self._pinned_pid is None:
+                names = dict(win32.list_processes())
+                candidates: dict[int, list[tuple[str, str]]] = {}
+                for hwnd in win32.top_level_windows():
+                    if hwnd in self._baseline_windows:
+                        continue
+                    pid = win32.window_pid(hwnd)
+                    name = names.get(pid, f"PID {pid}")
+                    title = win32.window_text(hwnd)
+                    seen_windows[hwnd] = (name, title)
+                    started = win32.process_creation_time(pid)
+                    if pid in names and started is not None and started > self._launch_time:
+                        candidates.setdefault(pid, []).append((name, title))
+                if len(candidates) > 1:
+                    details = ", ".join(
+                        f"{name} (pid {pid}, {title!r})"
+                        for pid, windows in candidates.items()
+                        for name, title in windows
+                    )
+                    raise AppError(f"Multiple new window processes: {details}; pass process=.")
+                if candidates:
+                    pid = next(iter(candidates))
+                    self.process_name = names[pid]
+                    self._pinned_pid = pid
+                    self._by_name = False
+                    continue
             if time.monotonic() >= deadline:
-                if not self.new_windows_only:
-                    self.kill()
+                if exited:
+                    details = (
+                        ", ".join(f"{name} ({title!r})" for name, title in seen_windows.values())
+                        or "none"
+                    )
+                    raise AppError(
+                        f"{self.process_name} exited and did not show a window within "
+                        f"{startup_timeout:g}s; new windows seen: {details}. Pass process=."
+                    )
                 raise AppError(
                     f"{self.process_name} did not show a window within {startup_timeout:g}s"
                 )
