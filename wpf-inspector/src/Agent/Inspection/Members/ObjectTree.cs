@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
@@ -171,15 +172,121 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 return property == null ? string.Empty : Member("Text", redaction, ct, seen, () => property.GetValue(element, null));
             }
             if (element is Window window) return Member("Title", redaction, ct, seen, () => window.Title);
+            if (element is DataGridRow row) return RowText(row, redaction, ct, seen);
             if (element is HeaderedContentControl headeredContent)
             {
-                string content = Member("Content", redaction, ct, seen, () => headeredContent.Content);
-                return content.Length != 0 ? content : Member("Header", redaction, ct, seen, () => headeredContent.Header);
+                object? contentValue = ReadMember("Content", redaction, () => headeredContent.Content);
+                string content = Text(contentValue, redaction, ct, seen);
+                if (content.Length != 0) return content;
+                object? headerValue = ReadMember("Header", redaction, () => headeredContent.Header);
+                string header = Text(headerValue, redaction, ct, seen);
+                if (header.Length != 0) return header;
+                int remaining = VisualNodeLimit;
+                content = FallbackText(element, contentValue, redaction, ct, seen, ref remaining);
+                return content.Length != 0 ? content : FallbackText(element, headerValue, redaction, ct, seen, ref remaining);
             }
-            if (element is HeaderedItemsControl headeredItems) return Member("Header", redaction, ct, seen, () => headeredItems.Header);
-            if (element is ContentControl control) return Member("Content", redaction, ct, seen, () => control.Content);
-            if (element is ContentPresenter presenter) return Member("Content", redaction, ct, seen, () => presenter.Content);
+            if (element is HeaderedItemsControl headeredItems) return ContentText(element, "Header", redaction, ct, seen, () => headeredItems.Header);
+            if (element is ContentControl control) return ContentText(element, "Content", redaction, ct, seen, () => control.Content);
+            if (element is ContentPresenter presenter) return ContentText(element, "Content", redaction, ct, seen, () => presenter.Content);
             return string.Empty;
+        }
+
+        private const int VisualNodeLimit = 2000;
+
+        private static string ContentText(DependencyObject owner, string name, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, Func<object?> read)
+        {
+            object? value = ReadMember(name, redaction, read);
+            string result = Text(value, redaction, ct, seen);
+            if (result.Length != 0) return result;
+            int remaining = VisualNodeLimit;
+            return FallbackText(owner, value, redaction, ct, seen, ref remaining);
+        }
+
+        private static object? ReadMember(string name, RedactionPolicy redaction, Func<object?> read)
+        {
+            string? rule = redaction.Match(name);
+            if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
+            return Guard(read);
+        }
+
+        private static string FallbackText(DependencyObject owner, object? value, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, ref int remaining)
+        {
+            if (value == null || value is string || value is DependencyObject || WinFormsNative.IsWinFormsObject(value)) return string.Empty;
+            MethodInfo? method = Guard(() => value.GetType().GetMethod(nameof(ToString), Type.EmptyTypes));
+            if (method != null && method.DeclaringType != typeof(object)) return string.Empty;
+            // Only the presenter that shows the value is read (and checked for protected parts); the rest of the template,
+            // such as gesture text or unrelated fields, never contributes.
+            foreach (DependencyObject node in Walk(owner, ct, ref remaining, true))
+            {
+                if (node is ContentPresenter presenter && ReferenceEquals(Guard(() => presenter.Content), value))
+                    return PresentedText(presenter, redaction, ct, seen, ref remaining);
+            }
+            return string.Empty;
+        }
+
+        private static string RowText(DataGridRow row, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen)
+        {
+            int remaining = VisualNodeLimit;
+            var cells = new System.Collections.Generic.List<DataGridCell>();
+            foreach (DependencyObject node in Walk(row, ct, ref remaining, false))
+            {
+                Protect(node);
+                if (node is DataGridCell cell && cell.Column != null && cell.Column.Visibility == System.Windows.Visibility.Visible) cells.Add(cell);
+            }
+            if (remaining <= 0) return string.Empty;
+            foreach (DataGridCell cell in cells.OrderBy(c => c.Column.DisplayIndex))
+            {
+                ct.ThrowIfCancellationRequested();
+                string text = ContentText(cell, "Content", redaction, ct, seen, () => cell.Content);
+                if (text.Length != 0) return text;
+            }
+            return string.Empty;
+        }
+
+        private static string PresentedText(ContentPresenter presenter, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, ref int remaining)
+        {
+            foreach (DependencyObject node in Walk(presenter, ct, ref remaining, false))
+            {
+                Protect(node);
+                if (node is UIElement ui && ui.Visibility != System.Windows.Visibility.Visible) continue;
+                if (node is TextBlock block)
+                {
+                    string text = Member("Text", redaction, ct, seen, () => block.Text);
+                    if (text.Length != 0) return text;
+                }
+                if (node is AccessText access)
+                {
+                    string text = Member("Text", redaction, ct, seen, () => access.Text);
+                    if (text.Length != 0) return text;
+                }
+            }
+            return string.Empty;
+        }
+
+        private static void Protect(DependencyObject node)
+        {
+            if (RedactionPolicy.IsProtectedIdentity(node)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+        }
+
+        // Snapshot a bounded pre-order walk. A nested control owns its own text; items hosts own their items.
+        private static System.Collections.Generic.List<DependencyObject> Walk(DependencyObject root, CancellationToken ct, ref int remaining, bool stopAtControls)
+        {
+            var result = new System.Collections.Generic.List<DependencyObject>();
+            var stack = new Stack<DependencyObject>();
+            stack.Push(root);
+            while (stack.Count != 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (remaining-- <= 0) { result.Clear(); return result; }
+                DependencyObject node = stack.Pop();
+                result.Add(node);
+                if (node != root && ((node is UIElement ui && ui.Visibility != System.Windows.Visibility.Visible) || (stopAtControls && (node is ItemsPresenter ||
+                    (node is Panel panel && panel.IsItemsHost) || node is Control)))) continue;
+                if (!(node is Visual || node is Visual3D)) continue;
+                int count = Guard(() => VisualTreeHelper.GetChildrenCount(node));
+                for (int i = count - 1; i >= 0; i--) { int index = i; stack.Push(Guard(() => VisualTreeHelper.GetChild(node, index))); }
+            }
+            return result;
         }
 
         private static string Member(string memberName, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, Func<object?> read)

@@ -102,8 +102,10 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
                 Assert.Equal("redacted", Read(password, "document_text").Status);
                 Assert.True(((JsonBoolNode)Read(password, "is_password").Scalar!).Value);
                 Assert.Equal("ok", Read(password, "supported_patterns").Status);
-                foreach (string name in new[] { "supported_patterns", "value", "is_read_only", "toggle_state", "is_selected", "expand_state", "range_value", "document_text", "is_password" })
+                foreach (string name in new[] { "supported_patterns", "value", "is_read_only", "toggle_state", "is_selected", "expand_state", "range_value", "document_text" })
                     Assert.Equal("unavailable", Read(new System.Windows.Controls.Border(), name).Status);
+                // A peerless element is classified rather than treated as secret: it is not a password field.
+                Assert.False(((JsonBoolNode)Read(new System.Windows.Controls.Border(), "is_password").Scalar!).Value);
             });
         }
         private static string SelectionDiagnostic(System.Windows.DependencyObject target, int index = 0)

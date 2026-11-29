@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Data;
 using System.Windows.Threading;
 using WinTestKit.Inspector.Agent.Inspection;
 using WinTestKit.Inspector.Agent.Inspection.Members;
@@ -330,6 +331,76 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                     cancelled.Cancel();
                     Assert.Throws<OperationCanceledException>(() => Value(new Button(), "Text", null, cancelled.Token));
                 }
+            });
+        }
+
+        private sealed class RowModel { public string Label { get; set; } = "Copy"; }
+
+        private static DataTemplate LabelTemplate()
+        {
+            var text = new FrameworkElementFactory(typeof(TextBlock));
+            text.SetBinding(TextBlock.TextProperty, new Binding("Label"));
+            return new DataTemplate { VisualTree = text };
+        }
+
+        [Fact]
+        public void TemplatedContentUsesOnlyItsPresenter()
+        {
+            OnSta(() =>
+            {
+                var model = new RowModel();
+                var header = new FrameworkElementFactory(typeof(ContentPresenter));
+                header.SetValue(ContentPresenter.ContentSourceProperty, "Header");
+                var gesture = new FrameworkElementFactory(typeof(TextBlock));
+                gesture.SetValue(TextBlock.TextProperty, "Ctrl+C");
+                var panel = new FrameworkElementFactory(typeof(StackPanel));
+                panel.AppendChild(gesture); panel.AppendChild(header);
+                var item = new MenuItem { Header = model, HeaderTemplate = LabelTemplate(), InputGestureText = "Ctrl+C", Template = new ControlTemplate(typeof(MenuItem)) { VisualTree = panel } };
+                Layout(item);
+                Assert.Equal("Copy", Text(item));
+                var control = new ContentControl { Content = model, ContentTemplate = LabelTemplate() };
+                Layout(control);
+                Assert.Equal("Copy", Text(control));
+                Assert.Equal("", Text(new ContentControl { Content = model }));
+                Assert.Equal("label", Text(new ContentControl { Content = new Labelled(), ContentTemplate = LabelTemplate() }));
+                Assert.Equal("redacted", Value(control, "Text", new RedactionPolicy(new[] { "Text" })).Status);
+            });
+        }
+
+        [Fact]
+        public void TemplatedContentProtectsPasswordsAndLimitsWalk()
+        {
+            OnSta(() =>
+            {
+                var factory = new FrameworkElementFactory(typeof(PasswordBox));
+                var control = new ContentControl { Content = new Bare(), ContentTemplate = new DataTemplate { VisualTree = factory } };
+                Layout(control);
+                Assert.Equal("redacted", Value(control).Status);
+                var many = new FrameworkElementFactory(typeof(StackPanel));
+                for (int i = 0; i < 2001; i++) many.AppendChild(new FrameworkElementFactory(typeof(Border)));
+                control = new ContentControl { Content = new Bare(), ContentTemplate = new DataTemplate { VisualTree = many } };
+                Layout(control);
+                Assert.Equal("", Text(control));
+            });
+        }
+
+        [Fact]
+        public void DataGridRowUsesFirstVisibleColumnText()
+        {
+            OnSta(() =>
+            {
+                var grid = new DataGrid { AutoGenerateColumns = false, EnableRowVirtualization = false, CanUserAddRows = false, Template = new ControlTemplate(typeof(DataGrid)) { VisualTree = new FrameworkElementFactory(typeof(ItemsPresenter)) } };
+                var rowStyle = new Style(typeof(DataGridRow));
+                rowStyle.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(DataGridRow)) { VisualTree = new FrameworkElementFactory(typeof(DataGridCellsPresenter)) }));
+                grid.RowStyle = rowStyle;
+                grid.Columns.Add(new DataGridTextColumn { Binding = new Binding("Label"), Visibility = System.Windows.Visibility.Collapsed });
+                grid.Columns.Add(new DataGridTextColumn { Binding = new Binding("Label") });
+                grid.ItemsSource = new[] { new RowModel { Label = "Row 2" } };
+                Layout(grid);
+                var row = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(0);
+                Assert.NotNull(row);
+                foreach (var cell in Visual(row).OfType<DataGridCell>()) cell.Content = new TextBlock { Text = "Row 2" };
+                Assert.Equal("Row 2", Text(row));
             });
         }
 

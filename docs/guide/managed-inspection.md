@@ -491,6 +491,7 @@ Element(automation_id='Save', tree='objects', depth=2, where={'wpf:Text': 'Save'
   `Content`; any other class gives `''`. A value becomes text like this: a string stays as it is, an element
   contributes its own `wpf:Text` (never its `ToString`), null is `''`, and any other object is its
   `ToString()` if its runtime type overrides it (declared on anything but `System.Object`) and `''` otherwise.
+  When a content or header value is a non-string, non-element object without a `ToString` override, the first matching content presenter in the visual subtree supplies the first non-empty visible `TextBlock` or `AccessText` text in its template. A `DataGridRow` supplies the first non-empty text from realized cells in column display order, skipping columns that are not visible. The visual walk is limited to 2,000 nodes.
 
 Reading text runs application getters and `ToString` overrides, with the same safeguards as other managed
 reads: the per-request time limit, redaction (a protected identity such as a `PasswordBox`, or a member or
