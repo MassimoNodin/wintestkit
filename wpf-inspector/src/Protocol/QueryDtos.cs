@@ -55,12 +55,13 @@ namespace WinTestKit.Inspector.Protocol
     /// <summary>Candidates whose value a search could not read; each counted as a non-match, by reason.</summary>
     public sealed class QueryUnreadable
     {
-        public static readonly string[] KnownReasons = { "unavailable", "notRead", "notReadable", "exception", "redacted", "truncated", "cycle", "timeout", "unsupported", "ambiguous", "other" };
-        public int Count { get; set; } public IReadOnlyDictionary<string, int> Reasons { get; set; } = new Dictionary<string, int>();
-        public JsonObjectNode ToJson() { var o = new JsonObjectNode(); o.Add("count",JsonNumberNode.From(Count)); var r = new JsonObjectNode(); foreach (var item in Reasons.OrderBy(x => x.Key, StringComparer.Ordinal)) r.Add(item.Key,JsonNumberNode.From(item.Value)); o.Add("reasons",r); FromJson(o); return o; }
+        public static readonly string[] KnownReasons = { "unavailable", "notRead", "notReadable", "exception", "redacted", "truncated", "cycle", "timeout", "unsupported", "ambiguous", "memberMissing", "other" };
+        public int Count { get; set; } public int? Checked { get; set; } public IReadOnlyDictionary<string, int> Reasons { get; set; } = new Dictionary<string, int>();
+        public JsonObjectNode ToJson() { var o = new JsonObjectNode(); o.Add("count",JsonNumberNode.From(Count)); var r = new JsonObjectNode(); foreach (var item in Reasons.OrderBy(x => x.Key, StringComparer.Ordinal)) r.Add(item.Key,JsonNumberNode.From(item.Value)); o.Add("reasons",r); DtoHelpers.Add(o,"checked",Checked); FromJson(o); return o; }
         public static QueryUnreadable FromJson(JsonNode n)
         {
-            var o = DtoHelpers.Object(n,"count","reasons"); var x = new QueryUnreadable { Count = (int)DtoHelpers.Integer(o.Get("count"),1,int.MaxValue) };
+            var o = DtoHelpers.Object(n,"count","reasons","checked"); var x = new QueryUnreadable { Count = (int)DtoHelpers.Integer(o.Get("count"),1,int.MaxValue) };
+            if (o.TryGet("checked", out var c)) x.Checked = (int)DtoHelpers.Integer(c,x.Count,int.MaxValue);
             if (!(o.Get("reasons") is JsonObjectNode reasons) || reasons.Members.Count == 0) throw DtoHelpers.Invalid("Invalid unreadable reasons");
             var map = new Dictionary<string, int>(StringComparer.Ordinal); long total = 0;
             foreach (var item in reasons.Members) { DtoHelpers.OneOf(item.Key,KnownReasons); int value = (int)DtoHelpers.Integer(item.Value,1,int.MaxValue); map.Add(item.Key,value); total += value; }

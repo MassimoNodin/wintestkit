@@ -74,12 +74,12 @@ namespace WinTestKit.Inspector.Agent.Query
                         (first.DeclaringType == null || first.DeclaringType == Declaration.TypeName(d.DeclaringType))).ToArray();
                     declarations.Add(type, found);
                 }
-                if (found.Length == 0 && first.Kind == "field") return false;
+                if (found.Length == 0 && first.Kind == "field") return context.NoteMemberMissing();
                 if (found.Length == 0 && first.Kind == "property")
                 {
                     if (target is System.ComponentModel.ICustomTypeDescriptor)
                     {
-                        if (System.ComponentModel.TypeDescriptor.GetProperties(target)[first.Name] == null) return false;
+                        if (System.ComponentModel.TypeDescriptor.GetProperties(target)[first.Name] == null) return context.NoteMemberMissing();
                     }
                     else
                     {
@@ -88,7 +88,7 @@ namespace WinTestKit.Inspector.Agent.Query
                             present = System.ComponentModel.TypeDescriptor.GetProperties(type)[first.Name] != null;
                             descriptorNames.Add(type, present);
                         }
-                        if (!present) return false;
+                        if (!present) return context.NoteMemberMissing();
                     }
                 }
                 if (found.Length > 1) throw new ProtocolException(ErrorCodes.MemberAmbiguous, "Member is ambiguous");
@@ -121,7 +121,7 @@ namespace WinTestKit.Inspector.Agent.Query
             {
                 ValueDto? value;
                 try { value = memo != null ? inspector.ReadPath(target, path, registry, dispatcher, context.Token, ProtectedRoot(target, context), memo) : inspector.ReadPath(target, path, registry, dispatcher, context.Token, ProtectedRoot(target, context)); }
-                catch (ProtocolException error) when (error.Code == ErrorCodes.MemberNotFound) { return false; }
+                catch (ProtocolException error) when (error.Code == ErrorCodes.MemberNotFound) { return context.NoteMemberMissing(); }
                 catch (OperationCanceledException) { throw ProtocolException.Deadline("Query deadline reached."); }
                 if (path.Count == 1 && path[0].Kind == "uia" && path[0].Name == "automation_id" &&
                     (value.Status == "unavailable" || value.Status == "ok" && value.Kind == "string" && value.Scalar is JsonStringNode id && id.Value.Length == 0) &&

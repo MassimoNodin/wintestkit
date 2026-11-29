@@ -1911,9 +1911,52 @@ def grid_visible_columns(el: TargetElement) -> list[int]:
     """Return GridPattern indexes for columns with cells, in visible order."""
     __tracebackhide__ = True
     count, columns = patterns.grid_size(el)
+    if isinstance(el, WpfElement) or wpf_capable(el):
+        try:
+            managed = el if isinstance(el, WpfElement) else to_managed(uia_of(el))
+            paths = [
+                (PathSegment("property", f"Columns[{c}]"), PathSegment("property", "Visibility"))
+                for c in range(columns)
+            ]
+            if paths:
+                values, _ = managed.client.read(
+                    managed.ref.object_id,
+                    managed.ref.generation,
+                    paths,
+                    deadline=operation_deadline(2),
+                )
+                if len(values) == columns and all(item.value.status == "ok" for item in values):
+                    return [
+                        c for c, item in enumerate(values) if str(item.value.scalar) == "Visible"
+                    ]
+        except (InspectorError, UIAError, ActionError, ValueError, TypeError):
+            pass
     if not count:
         return list(range(columns))
-    return [c for c in range(columns) if patterns.grid_item(el, 0, c) is not None]
+    try:
+        headers = patterns.column_headers(el)
+        if len(headers) >= columns and all(hasattr(header, "rect") for header in headers[:columns]):
+            visible = [
+                c
+                for c, header in enumerate(headers[:columns])
+                if not header.is_offscreen
+                and header.rect is not None
+                and not header.rect.is_empty()
+            ]
+            if len(visible) < columns:
+                return visible
+    except (ActionError, UIAError, AttributeError):
+        pass
+    available: list[int] = []
+    for c in range(columns):
+        try:
+            if patterns.grid_item(el, 0, c) is not None:
+                available.append(c)
+        except UIAError as exc:
+            if not exc.element_gone:
+                raise
+            available.append(c)
+    return available
 
 
 def grid_row_count(el: TargetElement) -> int:
@@ -1927,7 +1970,7 @@ def grid_row_count(el: TargetElement) -> int:
         count, _ = patterns.grid_size(el)
     except (ActionError, UIAError):
         count = -1
-    if wpf_capable(el):
+    if isinstance(el, WpfElement) or wpf_capable(el):
         try:
             managed = el if isinstance(el, WpfElement) else to_managed(uia_of(el))
             actual = int(str(_wpf_read(managed, "data_row_count")))
@@ -1957,8 +2000,7 @@ def grid_header_index(el: TargetElement, name: str) -> int | None:
     except (ActionError, UIAError):
         pass
     if count:
-        grid = uia_of(el)
-        available = grid_visible_columns(grid)
+        available = grid_visible_columns(el)
         if len(headers) == len(available):
             return available[index]
         if index not in available:
@@ -1980,9 +2022,9 @@ class GridRow:
     def __init__(
         self,
         raw_index: int,
-        element: UIAElement,
+        element: UIAElement | None,
         grid: UIAElement,
-        first: UIAElement,
+        first: UIAElement | None,
         first_column: int,
         columns: int,
         hidden: set[int],
@@ -1990,13 +2032,20 @@ class GridRow:
     ) -> None:
         __tracebackhide__ = True
         self.raw_index = raw_index
-        self.element = element
+        self._element = element
         self._grid = grid
         self._cells: list[UIAElement | None] = [None] * columns
         self._cells[first_column] = first
         self._texts: list[str] | None = None
         self.hidden = hidden
         self.headers = headers
+
+    @property
+    def element(self) -> UIAElement:
+        __tracebackhide__ = True
+        if self._element is None:
+            raise ActionError(f"Row {self.raw_index} is not available")
+        return self._element
 
     @property
     def column_count(self) -> int:
@@ -2008,7 +2057,14 @@ class GridRow:
         __tracebackhide__ = True
         found = self._cells[column]
         if found is None:
-            found = self._cells[column] = patterns.grid_item(self._grid, self.raw_index, column)
+            try:
+                found = self._cells[column] = patterns.grid_item(self._grid, self.raw_index, column)
+            except UIAError as exc:
+                if not exc.element_gone:
+                    raise
+                raise ActionError(
+                    f"Cell at row {self.raw_index}, column {column} is not available"
+                ) from exc
         if found is None:
             raise ActionError(f"Column {column} has no available cell")
         return found
@@ -2027,6 +2083,8 @@ class GridRow:
 
     def cell_text(self, column: int) -> str:
         __tracebackhide__ = True
+        if self._element is None:
+            raise ActionError(f"Cell at row {self.raw_index}, column {column} is not available")
         if column in self.hidden:
             return ""
         try:
@@ -2124,6 +2182,7 @@ def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]
                 managed_group = _managed_group_row(el, row) if isinstance(el, WpfElement) else None
                 if managed_group is True or (
                     managed_group is None
+                    and not isinstance(el, WpfElement)
                     and row.name
                     and not any(candidate.cell_text(c) for c in range(columns))
                 ):
@@ -2134,6 +2193,8 @@ def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]
                 if not exc.element_gone:
                     raise
                 if attempt == 1:
+                    if isinstance(el, WpfElement):
+                        result.append(GridRow(index, None, grid, None, 0, columns, hidden, headers))
                     break
         if limit is not None and len(result) >= limit:
             break

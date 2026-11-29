@@ -75,8 +75,9 @@ namespace WinTestKit.Inspector.Agent.Query
             internal string? Continuation;
             /// <summary>Candidates a predicate could not read, by reason; they are non-matches, never failures.</summary>
             internal int Unreadable;
+            internal int Checked;
             internal readonly SortedDictionary<string, int> Reasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
-            internal QueryUnreadable? Summary => Unreadable == 0 ? null : new QueryUnreadable { Count = Unreadable, Reasons = new Dictionary<string, int>(Reasons) };
+            internal QueryUnreadable? Summary => Unreadable == 0 ? null : new QueryUnreadable { Count = Unreadable, Checked = Checked, Reasons = new Dictionary<string, int>(Reasons) };
             internal void NoteUnreadable(string reason)
             {
                 Unreadable++;
@@ -270,12 +271,16 @@ namespace WinTestKit.Inspector.Agent.Query
                             // that cannot be read (never compared, so a redacted value cannot leak). The latter is counted for the result.
                             bool matches = true;
                             string? unreadable = null;
+                            bool checkedCandidate = false;
+                            context.MemberMissing = false;
                             foreach (IQueryPredicate predicate in scan.Cheap.Concat(scan.Deferred))
                             {
+                                if (scan.Deferred.Count != 0 && ReferenceEquals(predicate, scan.Deferred[0])) { result.Checked++; checkedCandidate = true; }
                                 try { if (!predicate.Matches(current, dispatcher, context)) { matches = false; break; } }
                                 catch (ProtocolException error) when (UnreadableReason(error) != null) { matches = false; unreadable = UnreadableReason(error); break; }
                             }
-                            if (unreadable != null) result.NoteUnreadable(unreadable);
+                            if (!matches && unreadable == null && context.MemberMissing) unreadable = "memberMissing";
+                            if (unreadable != null) { if (!checkedCandidate) result.Checked++; result.NoteUnreadable(unreadable); }
                             if (matches)
                             {
                                 int matchIndex = result.Count++;

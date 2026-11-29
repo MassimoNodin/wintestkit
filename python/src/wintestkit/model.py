@@ -2044,7 +2044,7 @@ class _GridControl(BoundControl):
         return BoundElement(self.page, self.definition, locator)
 
     def cell(self, row: int, column: int | str) -> BoundElement:
-        """The cell at data row ``row`` (0-based) and column index or header name."""
+        """The cell at data row ``row`` and visible-column index (both 0-based) or header name."""
         __tracebackhide__ = True
         locator = self.locator.with_item(ItemSelector("cell", row, column))
         return BoundElement(self.page, self.definition, locator)
@@ -2055,7 +2055,8 @@ class _GridControl(BoundControl):
 
     def column_count(self) -> int:
         __tracebackhide__ = True
-        return patterns.grid_size(self.resolve())[1]
+        """Number of visible columns, matching numeric cell indexes."""
+        return len(actions.grid_visible_columns(self.resolve()))
 
     def find_row(
         self, column: int | str, value: Matcher, *, timeout: float | None = None

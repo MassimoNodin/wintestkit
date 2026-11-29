@@ -1132,6 +1132,7 @@ def _apply_item(
     )
 
     data_rows = grid_data_rows(element, item.row + 1)
+    grid_target = element
     element = uia_of(element)
     rows, columns = len(data_rows), patterns.grid_size(element)[1]
     short = element.info().short()
@@ -1145,8 +1146,8 @@ def _apply_item(
 
     column = item.column
     if isinstance(column, str):
-        names = grid_headers(element)
-        column_index = grid_header_index(element, column)
+        names = grid_headers(grid_target)
+        column_index = grid_header_index(grid_target, column)
         if column_index is None:
             listed = ", ".join(names) or "none"
             raise ElementNotFoundError(
@@ -1161,7 +1162,7 @@ def _apply_item(
         column = column_index
     else:
         assert column is not None
-        visible = grid_visible_columns(element)
+        visible = grid_visible_columns(grid_target)
         column = visible[column] if 0 <= column < len(visible) else columns
     assert column is not None
     if column >= columns:

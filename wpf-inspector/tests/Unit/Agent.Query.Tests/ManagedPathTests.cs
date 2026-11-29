@@ -488,12 +488,14 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                     Assert.Empty(result.Matches);
                     Assert.Equal(2, result.Unreadable!.Count);
                     Assert.Equal(2, result.Unreadable.Reasons["exception"]);
-                    // Whole-value text of a structured value is "unsupported"; a missing member, an index out of range and a null
-                    // intermediate are plain non-matches that are not reported.
+                    // Whole-value text of a structured value is "unsupported"; a missing member is counted as "memberMissing" (against
+                    // the candidates checked); an index out of range and a null intermediate are plain non-matches that are not reported.
                     QueryFindAllResult rows = Pump(FindAll(engine, Scoped(registry, root, AsText(Path("DataContext.Rows"), "x"))));
                     Assert.Equal(2, rows.Unreadable!.Reasons["unsupported"]);
                     QueryFindAllResult absent = Pump(FindAll(engine, Scoped(registry, root, Eq(Path("DataContext.Absent"), new JsonNumberNode("1")))));
-                    Assert.Null(absent.Unreadable);
+                    Assert.Equal(2, absent.Unreadable!.Reasons["memberMissing"]);
+                    Assert.Equal(2, absent.Unreadable.Count);
+                    Assert.True(absent.Unreadable.Checked >= 3);
                     QueryFindAllResult range = Pump(FindAll(engine, Scoped(registry, root, Eq(Path("DataContext.Rows[9].Value"), new JsonStringNode("x")))));
                     Assert.Null(range.Unreadable);
                     Assert.Throws<ProtocolException>(() => Pump(engine.FindAsync(Scoped(registry, root, Eq(Path("DataContext.Thrower"), new JsonNumberNode("1"))), DateTime.UtcNow.AddSeconds(60), CancellationToken.None)));

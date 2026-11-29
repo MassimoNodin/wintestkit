@@ -457,6 +457,26 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
             }
         }
 
+        [Fact]
+        public async Task UnrealizedItemAndCellPeersHaveNoContainer()
+        {
+            using (var thread = new DispatcherThread())
+            {
+                await thread.Dispatcher.InvokeAsync(() =>
+                {
+                    var list = new ListBox();
+                    var item = new object();
+                    list.Items.Add(item);
+                    var listPeer = new ListBoxAutomationPeer(list);
+                    var itemPeer = new ListBoxItemAutomationPeer(item, listPeer);
+                    var cellPeer = new DataGridCellItemAutomationPeer(item, new DataGridTextColumn());
+                    var owner = typeof(ElementMapper).GetMethod("Owner", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+                    Assert.Null(owner.Invoke(null, new object[] { itemPeer }));
+                    Assert.Null(owner.Invoke(null, new object[] { cellPeer }));
+                }).Task;
+            }
+        }
+
         private sealed class ThrowingPeerElement : FrameworkElement
         {
             protected override AutomationPeer OnCreateAutomationPeer() => throw new InvalidOperationException("Fixture peer creation failure");

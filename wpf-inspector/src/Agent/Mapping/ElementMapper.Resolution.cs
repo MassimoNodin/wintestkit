@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Reflection;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
@@ -166,18 +168,19 @@ namespace WinTestKit.Inspector.Agent.Mapping
         {
             if (!adapter.IsAvailable || indexes.Any(index => !index.IsAvailable)) return Result(runtimeId, MappingStatus.UnsupportedPeer);
             if (indexes.Any(index => index.LimitExceeded)) return Result(runtimeId, MappingStatus.LimitExceeded);
-            if (indexes.Any(index => index.UnsupportedPeer)) return Result(runtimeId, MappingStatus.UnsupportedPeer);
             var matches = new Dictionary<DependencyObject, AutomationPeer>(ReferenceComparer.Instance);
             bool unowned = false;
+            bool unrealized = false;
             foreach (AutomationPeer peer in indexes.SelectMany(index => index.Find(runtimeId)))
             {
                 DependencyObject? owner = await executor.ExecuteAsync(peer.Dispatcher, () => Owner(peer), ct).ConfigureAwait(false);
-                if (owner == null) unowned = true;
+                if (owner == null) { if (peer is ItemAutomationPeer || peer is DataGridCellItemAutomationPeer) unrealized = true; else unowned = true; }
                 else matches[owner] = peer;
             }
             if (matches.Count > 1) return Result(runtimeId, MappingStatus.Ambiguous);
             if (unowned) return Result(runtimeId, MappingStatus.UnsupportedPeer);
-            if (matches.Count == 0) return Result(runtimeId, MappingStatus.NotFound);
+            if (unrealized) return Result(runtimeId, MappingStatus.Stale);
+            if (matches.Count == 0) return Result(runtimeId, indexes.Any(index => index.UnsupportedPeer) ? MappingStatus.UnsupportedPeer : MappingStatus.NotFound);
             var match = matches.Single();
             return await ValidateMatchAsync(runtimeId, match.Key, match.Value, scanGeneration, ct).ConfigureAwait(false);
         }
@@ -202,8 +205,28 @@ namespace WinTestKit.Inspector.Agent.Mapping
                 return result;
             }, ct);
 
-        private static DependencyObject? Owner(AutomationPeer peer) => peer is UIElementAutomationPeer ui ? ui.Owner :
-            peer is ContentElementAutomationPeer content ? content.Owner : null;
+        private static DependencyObject? Owner(AutomationPeer peer)
+        {
+            if (peer is UIElementAutomationPeer ui) return ui.Owner;
+            if (peer is ContentElementAutomationPeer content) return content.Owner;
+            if (peer is ItemAutomationPeer itemPeer && itemPeer.ItemsControlAutomationPeer?.Owner is ItemsControl items)
+                return items.ItemContainerGenerator.ContainerFromItem(itemPeer.Item);
+            if (peer is DataGridCellItemAutomationPeer cellPeer)
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
+                Type type = typeof(DataGridCellItemAutomationPeer);
+                var column = type.GetProperty("Column", flags)?.GetValue(cellPeer, null) as DataGridColumn;
+                object? item = type.GetProperty("Item", flags)?.GetValue(cellPeer, null);
+                if (column == null || item == null) return null;
+                var grid = typeof(DataGridColumn).GetProperty("DataGridOwner", flags)?.GetValue(column, null) as DataGrid;
+                if (grid == null) return null;
+                if (!(grid.ItemContainerGenerator.ContainerFromItem(item) is DataGridRow row)) return null;
+                DependencyObject? current = column.GetCellContent(row);
+                while (current != null && !(current is DataGridCell)) current = VisualTreeHelper.GetParent(current);
+                return current;
+            }
+            return null;
+        }
 
         private static bool IsLive(DependencyObject target)
         {

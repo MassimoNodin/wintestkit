@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Iterable
 from dataclasses import replace
@@ -115,20 +116,43 @@ def managed_capable(element: object) -> bool:
 def merge_unreadable(parts: Iterable[QueryUnreadable | None]) -> QueryUnreadable | None:
     """The unreadable candidates of several searches as one count by reason."""
     totals: dict[str, int] = {}
+    checked = 0
+    known = True
     for part in parts:
         if part is not None:
+            if part.checked is None:
+                known = False
+            else:
+                checked += part.checked
             for reason, number in part.reasons:
                 totals[reason] = totals.get(reason, 0) + number
     if not totals:
         return None
-    return QueryUnreadable(sum(totals.values()), tuple(sorted(totals.items())))
+    return QueryUnreadable(
+        sum(totals.values()), tuple(sorted(totals.items())), checked if known else None
+    )
 
 
 def with_unreadable(diagnostic: Diagnostic, unreadable: QueryUnreadable | None) -> Diagnostic:
     """A not-found diagnostic that also says how many candidates could not be read."""
     if unreadable is None:
         return diagnostic
-    return replace(diagnostic, message=f"{diagnostic.message}; {unreadable.describe()}")
+    message = diagnostic.message
+    missing = dict(unreadable.reasons).get("memberMissing", 0)
+    if missing:
+        # A missing member is a plain non-match, not an unreadable value; say how common it was.
+        paths = re.findall(r"(?:clr|field):([\w.\[\]]+)=", diagnostic.locator)
+        member = f"member {paths[0]}" if len(paths) == 1 else "the searched member"
+        of = f" of {unreadable.checked}" if unreadable.checked is not None else ""
+        plural = "candidate has" if missing == 1 and not of else "candidates have"
+        message = f"{message}; {missing}{of} {plural} no {member}"
+    reasons = tuple(
+        (reason, count) for reason, count in unreadable.reasons if reason != "memberMissing"
+    )
+    if reasons:
+        readable = QueryUnreadable(sum(count for _, count in reasons), reasons)
+        message = f"{message}; {readable.describe()}"
+    return replace(diagnostic, message=message)
 
 
 def winforms_form(link: Locator) -> Locator:

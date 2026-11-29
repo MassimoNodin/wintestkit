@@ -948,7 +948,7 @@ def test_grid_rows_skip_null_first_column(monkeypatch: pytest.MonkeyPatch, page:
     )
     monkeypatch.setattr(resolver, "uia_of", lambda el: el)
     assert page.grid.row_count() == 3
-    assert page.grid.column_count() == 2
+    assert page.grid.column_count() == 1
     assert page.grid.find_row(0, "value 1").locator.item.row == 1
     locator = page.grid.cell(1, 0).locator
     assert resolver._apply_item(big.grid, locator, "window", locator) is big.rows[1].children()[1]
@@ -1004,3 +1004,53 @@ def test_visible_columns_and_filler_header(monkeypatch, page):
         assert (
             resolver._apply_item(big.grid, locator, "window", locator) is big.rows[1].children()[1]
         )
+
+
+def test_managed_visibility_uses_visible_column_indexes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    grid = FakeElement("DataGrid", "OrdersGrid")
+    managed = SimpleNamespace(
+        ref=SimpleNamespace(object_id="grid", generation=1),
+        client=SimpleNamespace(
+            read=lambda *args, **kwargs: (
+                [
+                    SimpleNamespace(value=SimpleNamespace(status="ok", scalar=value))
+                    for value in ("Collapsed", "Visible", "Visible")
+                ],
+                None,
+            )
+        ),
+    )
+    monkeypatch.setattr(patterns, "grid_size", lambda el: (1, 3))
+    monkeypatch.setattr(actions, "wpf_capable", lambda el: True)
+    monkeypatch.setattr(actions, "to_managed", lambda el: managed)
+    monkeypatch.setattr(actions, "uia_of", lambda el: el)
+    assert actions.grid_visible_columns(grid) == [1, 2]
+
+
+def test_unreadable_managed_row_keeps_its_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wintestkit.backends.element import WpfElement
+    from wintestkit.errors import UIAError
+
+    grid = object.__new__(WpfElement)
+    raw = FakeElement("DataGrid", "OrdersGrid")
+    rows = [raw.add(FakeElement("DataItem", "", class_name="DataGridRow")) for _ in range(6)]
+    for row in rows:
+        row.add(FakeElement("Custom", "Label"))
+    monkeypatch.setattr(actions, "uia_of", lambda el: raw)
+    monkeypatch.setattr(actions, "grid_headers", lambda el: [])
+    monkeypatch.setattr(actions, "_managed_group_row", lambda *args: False)
+    monkeypatch.setattr(patterns, "grid_size", lambda el: (6, 1))
+
+    def item(el: Any, row: int, column: int) -> Any:
+        if row == 0:
+            raise UIAError("gone", element_gone=True)
+        return rows[row].children()[column]
+
+    monkeypatch.setattr(patterns, "grid_item", item)
+    result = actions.grid_data_rows(grid)
+    assert len(result) == 6
+    assert result[5].element is rows[5]
+    with pytest.raises(ActionError, match="row 0, column 0"):
+        result[0].cell(0)

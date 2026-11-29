@@ -219,6 +219,11 @@ def _camel(name: str) -> str:
 
 
 def _wire(value: Any) -> Any:
+    if type(value).__name__ == "QueryUnreadable":
+        result = {"count": value.count, "reasons": dict(value.reasons)}
+        if value.checked is not None:
+            result["checked"] = value.checked
+        return result
     if isinstance(value, PathSegment):
         return value.to_json()
     if type(value).__name__ == "MemberEvent":
@@ -2211,6 +2216,7 @@ UNREADABLE_REASONS = frozenset(
         "timeout",
         "unsupported",
         "ambiguous",
+        "memberMissing",
         "other",
     }
 )
@@ -2222,10 +2228,11 @@ class QueryUnreadable(WireModel):
 
     count: int
     reasons: tuple[tuple[str, int], ...]
+    checked: int | None = None
 
     @classmethod
     def from_json(cls, value: object) -> QueryUnreadable:
-        d = _obj(value, "count reasons")
+        d = _obj(value, "count reasons", "checked")
         raw = d["reasons"]
         if not isinstance(raw, dict) or not raw:
             raise ValueError("Invalid unreadable reasons")
@@ -2236,7 +2243,8 @@ class QueryUnreadable(WireModel):
         count = _int(d["count"], 1, 2**31 - 1)
         if sum(number for _, number in reasons) != count:
             raise ValueError("Unreadable reasons do not add up")
-        return cls(count, reasons)
+        checked = _optional(d, "checked", lambda x: _int(x, count, 2**31 - 1))
+        return cls(count, reasons, checked)
 
     def describe(self) -> str:
         """``3 candidates could not be read (exception: 2, redacted: 1)``."""

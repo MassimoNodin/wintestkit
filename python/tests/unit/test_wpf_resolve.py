@@ -811,3 +811,27 @@ def test_grid_helper_roots_are_searched_through_their_wpf_object_for_managed_key
     # So does a row of a window that is not WPF.
     other = SimpleNamespace(framework_id="Win32", process_id=42)
     assert resolver._match_link(scope, other, managed, managed, False) == ["uia"]
+
+
+def test_missing_member_diagnostics_and_round_trip():
+    from wintestkit.engine.diagnose import Diagnostic
+    from wintestkit.inspector.models import QueryFindAllResult, QueryUnreadable
+
+    result = QueryFindAllResult.from_json(
+        {
+            "matches": [],
+            "count": 0,
+            "complete": True,
+            "unreadable": {"count": 3, "checked": 3, "reasons": {"memberMissing": 3}},
+        }
+    )
+    assert result.to_json()["unreadable"]["reasons"] == {"memberMissing": 3}
+    diagnostic = Diagnostic("not_found", "No match", "*[clr:DataContext.Caption=x]", "window", 0)
+    assert wpf_resolve.with_unreadable(diagnostic, result.unreadable).message == (
+        "No match; 3 of 3 candidates have no member DataContext.Caption"
+    )
+    mixed = QueryUnreadable(2, (("exception", 1), ("memberMissing", 1)))
+    assert wpf_resolve.with_unreadable(diagnostic, mixed).message == (
+        "No match; 1 candidate has no member DataContext.Caption; "
+        "1 candidate could not be read (exception: 1)"
+    )

@@ -17,6 +17,12 @@ namespace WinTestKit.Inspector.Agent.Query
         internal DateTime Deadline { get; }
         internal TimeSpan Remaining => Deadline - DateTime.UtcNow;
 
+        /// <summary>Set when a predicate rejected the current candidate because its member path does not exist on it.</summary>
+        internal bool MemberMissing { get; set; }
+
+        /// <summary>Records that the member path does not exist on the candidate; a missing member is a non-match.</summary>
+        internal bool NoteMemberMissing() { MemberMissing = true; return false; }
+
         /// <summary>Sibling ordinals shared by the predicates of one traversal slice; the tree can change between slices.</summary>
         internal ObjectTreeCache Objects { get; } = new ObjectTreeCache();
 

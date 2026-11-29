@@ -3785,6 +3785,10 @@
           "type": "integer",
           "minimum": 1
         },
+        "checked": {
+          "type": "integer",
+          "minimum": 1
+        },
         "reasons": {
           "type": "object",
           "minProperties": 1,
@@ -3800,6 +3804,7 @@
               "timeout",
               "unsupported",
               "ambiguous",
+              "memberMissing",
               "other"
             ]
           },
