@@ -333,6 +333,54 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
         }
 
         [Fact]
+        public async Task HostedControlParticipatesInSpyTreesParentsAndPickPaths()
+        {
+            using (var ui = new DispatcherThread())
+            using (var service = NewService())
+            {
+                var window = await ui.Dispatcher.InvokeAsync(() => WinTestKit.Fixture.HostedWinForms.Open()).Task;
+                try
+                {
+                    var root = (await service.RootsAsync(null, null, None)).Items.Single(n => n.Identity?.AutomationId == "HostedWinFormsWindow" || n.Label == "Window");
+                    var host = (await service.FindAsync(Search(root.Object, 256, Equal(new JsonStringNode("ChartHost"), Uia("automation_id"))), Deadline, 2000, None)).Match;
+                    foreach (string tree in new[] { TreeKind.Visual, TreeKind.Logical, TreeKind.Objects })
+                    {
+                        var parent = await service.ParentAsync(host.ObjectId, host.Generation, tree, None);
+                        var siblings = await service.ChildrenAsync(parent.Handle!.ObjectId, parent.Handle.Generation, tree, null, null, None);
+                        var hostNode = siblings.Items.Single(n => n.Object.ObjectId == host.ObjectId);
+                        Assert.True(hostNode.HasVisualChildren);
+                        Assert.True(hostNode.HasLogicalChildren);
+                        var children = await service.ChildrenAsync(host.ObjectId, host.Generation, tree, 1, null, None);
+                        var all = new List<ManagedNodeDto>(children.Items);
+                        while (children.NextToken != null)
+                        {
+                            children = await service.ChildrenAsync(host.ObjectId, host.Generation, tree, 1, children.NextToken, None);
+                            all.AddRange(children.Items);
+                        }
+                        var chart = Assert.Single(all, n => n.Label == "HostedSeriesChart");
+                        Assert.Equal("hostedSeriesChart", chart.Identity!.AutomationId);
+                        Assert.Equal(host.ObjectId, (await service.ParentAsync(chart.Object.ObjectId, chart.Object.Generation, tree, None)).Handle!.ObjectId);
+                        var label = Assert.Single((await service.ChildrenAsync(chart.Object.ObjectId, chart.Object.Generation, tree, null, null, None)).Items);
+                        Assert.Equal(chart.Object.ObjectId, (await service.ParentAsync(label.Object.ObjectId, label.Object.Generation, tree, None)).Handle!.ObjectId);
+                    }
+                    var point = await ui.Dispatcher.InvokeAsync(() =>
+                    {
+                        var panel = (System.Windows.Controls.StackPanel)window.Content;
+                        var hostControl = (System.Windows.Forms.Integration.WindowsFormsHost)panel.Children[1];
+                        var label = hostControl.Child.Controls[0];
+                        var screen = label.PointToScreen(new System.Drawing.Point(2, 2));
+                        return (hostControl.Child.Handle, screen);
+                    }).Task;
+                    var hit = await service.HitTestAsync(point.Handle.ToInt64(), new PointDto { X = point.screen.X, Y = point.screen.Y }, Deadline, 2000, None, true);
+                    var labels = hit.Path!.Select(n => n.Label).ToArray();
+                    Assert.Equal("Window", labels[0]);
+                    Assert.Equal(new[] { "WindowsFormsHost", "HostedSeriesChart", "Label" }, labels.Skip(labels.Length - 3));
+                }
+                finally { await ui.Dispatcher.InvokeAsync(() => window.Close()).Task; }
+            }
+        }
+
+        [Fact]
         public void TheHostedChildIsFoundByTypeNameWithoutLoadingWinFormsForOtherObjects()
         {
             Assert.Null(WinFormsNative.HostedChild(new object()));

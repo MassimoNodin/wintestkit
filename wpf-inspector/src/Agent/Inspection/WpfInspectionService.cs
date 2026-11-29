@@ -116,7 +116,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
             if (GetWindowThreadProcessId(hwnd, out uint processId) == 0 || processId != (uint)Process.GetCurrentProcess().Id)
                 throw new ProtocolException(ErrorCodes.MappingFailed, "Invalid window handle.");
             HwndSource? source = HwndSource.FromHwnd(hwnd);
-            if (source == null) return await HitTestWinFormsAsync(hwnd, point, deadline, timeoutMs, includePath, token).ConfigureAwait(false);
+            if (source == null) return await HitTestWinFormsAsync(hwnd, point, deadline, timeoutMs, includePath, objectTree, token).ConfigureAwait(false);
             DateTime end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
             if (deadline < end) end = deadline;
             int remaining = (int)Math.Max(0, (end - DateTime.UtcNow).TotalMilliseconds);
@@ -161,24 +161,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
                         if (includePath)
                         {
                             var path = new List<ManagedNodeDto>();
-                            DependencyObject? current = target;
-                            while (current != null)
-                            {
-                                timed.Token.ThrowIfCancellationRequested();
-                                if (path.Count >= 256) throw new ProtocolException(ErrorCodes.LimitExceeded, "Hit test path limit reached.");
-                                AddNode(path, current, objectTree);
-                                var identity = new NodeIdentityDto { SiblingIndex = VisualSiblingIndex(current) };
-                                if (current is FrameworkElement || current is FrameworkContentElement)
-                                {
-                                    string declaringType = current is FrameworkElement ? "System.Windows.FrameworkElement" : "System.Windows.FrameworkContentElement";
-                                    identity.XName = ReadIdentity(current, new PathSegment { Kind = "property", Name = "Name", DeclaringType = declaringType }, source.Dispatcher, timed.Token);
-                                }
-                                identity.AutomationId = ReadIdentity(current, new PathSegment { Kind = "uia", Name = "automation_id" }, source.Dispatcher, timed.Token);
-                                path[path.Count - 1].Identity = identity;
-                                if (ReferenceEquals(current, root)) break;
-                                current = objectTree ? ObjectTree.Parent(current) : current is Visual || current is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(current) : LogicalTreeHelper.GetParent(current);
-                            }
-                            if (current == null) throw new ProtocolException(ErrorCodes.MappingFailed, "Hit is not connected to the window root.");
+                            AppendWpfPath(path, target, root, objectTree, source.Dispatcher, timed.Token);
                             path.Reverse();
                             hit.Path = path;
                         }
@@ -188,6 +171,28 @@ namespace WinTestKit.Inspector.Agent.Inspection
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { throw new ProtocolException(ErrorCodes.Timeout, "Request deadline elapsed."); }
             }
         }, ct);
+
+        private void AppendWpfPath(List<ManagedNodeDto> path, DependencyObject start, DependencyObject root, bool objectTree, Dispatcher dispatcher, CancellationToken token)
+        {
+            DependencyObject? current = start;
+            while (current != null)
+            {
+                token.ThrowIfCancellationRequested();
+                if (path.Count >= 256) throw new ProtocolException(ErrorCodes.LimitExceeded, "Hit test path limit reached.");
+                AddNode(path, current, objectTree);
+                var identity = new NodeIdentityDto { SiblingIndex = VisualSiblingIndex(current) };
+                if (current is FrameworkElement || current is FrameworkContentElement)
+                {
+                    string declaringType = current is FrameworkElement ? "System.Windows.FrameworkElement" : "System.Windows.FrameworkContentElement";
+                    identity.XName = ReadIdentity(current, new PathSegment { Kind = "property", Name = "Name", DeclaringType = declaringType }, dispatcher, token);
+                }
+                identity.AutomationId = ReadIdentity(current, new PathSegment { Kind = "uia", Name = "automation_id" }, dispatcher, token);
+                path[path.Count - 1].Identity = identity;
+                if (ReferenceEquals(current, root)) return;
+                current = objectTree ? ObjectTree.Parent(current) : current is Visual || current is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(current) : LogicalTreeHelper.GetParent(current);
+            }
+            throw new ProtocolException(ErrorCodes.MappingFailed, "Hit is not connected to the window root.");
+        }
 
         public Task<ActRealizeItemResult> RealizeItemAsync(ItemSearch search, DateTime deadline, int timeoutMs, CancellationToken ct) => RunAsync(async token =>
         {
@@ -298,8 +303,16 @@ namespace WinTestKit.Inspector.Agent.Inspection
             }
             var nodes = new List<ManagedNodeDto>();
             if (target is DependencyObject dependencyObject)
+            {
                 await CollectNodesAsync(dispatcher, () => TreeWalker.EnumerateChildren(dependencyObject, tree),
                     nodes, new HashSet<object>(ReferenceComparer.Instance), walker.NewBudget(), token, tree == TreeKind.Objects).ConfigureAwait(false);
+                await executor.ExecuteAsync(dispatcher, () =>
+                {
+                    object? child = WinFormsNative.HostedChild(dependencyObject);
+                    if (child != null) AddWinFormsNode(nodes, child, dispatcher);
+                    return true;
+                }, token).ConfigureAwait(false);
+            }
             else if (WinFormsNative.IsWinFormsObject(target))
                 await CollectWinFormsChildrenAsync(target, dispatcher, nodes, token).ConfigureAwait(false);
             page = NewPage(objectId, generation, "children", tree, nodes, Array.Empty<Diagnostic>(), size, token);
@@ -470,12 +483,13 @@ namespace WinTestKit.Inspector.Agent.Inspection
                 throw new ProtocolException(ErrorCodes.LimitExceeded, "Tree scan limit reached.");
             var peer = PeerRuntimeIdAdapter.ExistingPeer(target);
             int[]? runtimeId = peer == null || !adapter.IsAvailable ? null : adapter.GetRuntimeId(peer);
+            bool hosted = WinFormsNative.HostedChild(target) != null;
             nodes.Add(new ManagedNodeDto
             {
                 Object = registry.Register(target, target.Dispatcher, inspector.DescribeType(target.GetType())),
                 Label = target.GetType().Name,
-                HasVisualChildren = TreeWalker.EnumerateChildren(target, objectTree ? TreeKind.Objects : TreeKind.Visual).Any(),
-                HasLogicalChildren = TreeWalker.EnumerateChildren(target, objectTree ? TreeKind.Objects : TreeKind.Logical).Any(),
+                HasVisualChildren = hosted || TreeWalker.EnumerateChildren(target, objectTree ? TreeKind.Objects : TreeKind.Visual).Any(),
+                HasLogicalChildren = hosted || TreeWalker.EnumerateChildren(target, objectTree ? TreeKind.Objects : TreeKind.Logical).Any(),
                 RuntimeId = runtimeId == null ? null : (int[])runtimeId.Clone()
             });
         }

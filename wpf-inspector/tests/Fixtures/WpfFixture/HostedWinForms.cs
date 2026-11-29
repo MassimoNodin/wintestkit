@@ -21,6 +21,7 @@ public sealed class HostedSeriesChart : WinForms.UserControl
         Controls.Add(new WinForms.Label { Name = "hostedCaption", Text = "Hosted chart", AutoSize = true, Location = new System.Drawing.Point(4, 4) });
     }
 
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public int SeriesCount { get; set; } = 7;
     public HostedChartFooter Footer { get; } = new HostedChartFooter();
 }

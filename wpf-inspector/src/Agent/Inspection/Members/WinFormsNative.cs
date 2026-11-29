@@ -153,8 +153,39 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static object? ParentOf(object target)
         {
-            if (target is Control control) return control.Parent;
+            if (target is Control control)
+            {
+                Control? parent = control.Parent;
+                // A hosted control's parent is the integration's internal adapter, which holds its host privately. Its own
+                // reference fields are checked for the host whose Child is this control, instead of relying on a
+                // version-specific field name or on the host having been visited before this control.
+                if (parent != null)
+                    foreach (System.Reflection.FieldInfo field in AdapterFields(parent.GetType()))
+                    {
+                        object? candidate = field.GetValue(parent);
+                        if (candidate != null && ReferenceEquals(HostedChild(candidate), control)) return candidate;
+                    }
+                return parent;
+            }
             return target is ToolStripItem item ? item.Owner : null;
+        }
+
+        private static readonly Dictionary<Type, System.Reflection.FieldInfo[]> AdapterFieldCache = new Dictionary<Type, System.Reflection.FieldInfo[]>();
+
+        /// <summary>The reference fields an integration type declares itself; none for any other control type.</summary>
+        private static System.Reflection.FieldInfo[] AdapterFields(Type type)
+        {
+            lock (AdapterFieldCache)
+                if (AdapterFieldCache.TryGetValue(type, out var cached)) return cached!;
+            var fields = new List<System.Reflection.FieldInfo>();
+            System.Reflection.Assembly integration = type.Assembly;
+            if (integration.GetName().Name == "WindowsFormsIntegration")
+                for (Type? current = type; current != null && current.Assembly == integration; current = current.BaseType)
+                    foreach (System.Reflection.FieldInfo field in current.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
+                        if (!field.FieldType.IsValueType) fields.Add(field);
+            System.Reflection.FieldInfo[] found = fields.ToArray();
+            lock (AdapterFieldCache) AdapterFieldCache[type] = found;
+            return found;
         }
 
         /// <summary>The children of a node in natural order: a control's Controls, a strip's items, a menu item's drop-down items.</summary>
