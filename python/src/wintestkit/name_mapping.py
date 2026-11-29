@@ -358,11 +358,12 @@ def _translate(node: _Node, *, window: bool) -> _Declaration:
 _DEFAULT_KEYS = {"type:FullName": "ClrFullClassName", "type:Name": "ClrClassName"}
 
 
-def _where(form: Locator, managed: bool) -> list[tuple[str, Any]]:
-    """The ``where`` of a locator; without the inspector class names keep their migration keys."""
-    if managed:
-        return list(form.where)
-    return [(_DEFAULT_KEYS.get(key, key), value) for key, value in form.where]
+def _is_wpf(node: _Node, inherited: bool = False) -> bool:
+    properties = {name.casefold(): value for name, value in node.properties}
+    framework = properties.get("frameworkid")
+    if isinstance(framework, str):
+        return framework.casefold() == "wpf"
+    return inherited or any(name.startswith(("wpfcontrol", "rootvisual.")) for name in properties)
 
 
 class _Generator:
@@ -388,6 +389,21 @@ class _Generator:
         name, value, reason = todo
         suffix = f" ({reason})" if reason else ""
         self.todo(lines, f"{label}: {name!r} = {value!r}{suffix}")
+
+    def class_todos(
+        self, lines: list[str], label: str, where: tuple[tuple[str, Any], ...]
+    ) -> list[tuple[str, Any]]:
+        result: list[tuple[str, Any]] = []
+        for key, value in where:
+            if key in _DEFAULT_KEYS:
+                self.todo(
+                    lines,
+                    f"{label}: {_DEFAULT_KEYS[key]!r} = {value!r} "
+                    "(requires a managed class locator)",
+                )
+            else:
+                result.append((key, value))
+        return result
 
     def note(self, form: Locator, where: list[tuple[str, Any]]) -> None:
         values = [getattr(form, key) for key in ("automation_id", "name", "class_name")]
@@ -424,7 +440,7 @@ class _Generator:
         if declaration.names:
             locator = to_locator(declaration.names, declaration.values)
             form = locator.uia_form or locator
-            where = _where(form, self.managed)
+            where = list(form.where) if self.managed else self.class_todos(lines, label, form.where)
             self.note(form, where)
             for key, field_name in (
                 ("name", "title"),
@@ -461,12 +477,7 @@ class _Generator:
         blocked: bool,
         wpf: bool,
     ) -> None:
-        properties = {name.casefold(): value for name, value in node.properties}
-        framework = properties.get("frameworkid")
-        if isinstance(framework, str):
-            wpf = framework.casefold() == "wpf"
-        elif any(name.startswith(("wpfcontrol", "rootvisual.")) for name in properties):
-            wpf = True
+        wpf = _is_wpf(node, wpf)
         alias = _unique(_identifier(node.label), used)
         declaration = _translate(node, window=False)
         for todo in declaration.todos:
@@ -487,7 +498,7 @@ class _Generator:
             # wpf:Ordinal); without the inspector it keeps the UIA form (name, global index).
             managed = self.managed and wpf
             form = locator if managed else cast(Locator, locator.uia_form)
-            where = _where(form, managed)
+            where = list(form.where) if self.managed else self.class_todos(lines, alias, form.where)
             self.note(form, where)
             lines.append(f"    {alias} = Element(")
             for key in ("automation_id", "name", "class_name", "index"):
@@ -526,7 +537,7 @@ class _Generator:
             if node.children:
                 lines.append("")
             for child in node.children:
-                self.elements(lines, child, None, used, False, False)
+                self.elements(lines, child, None, used, False, _is_wpf(node))
             classes.append(lines)
         if not classes:
             raise ValueError("no NameMapping windows were found below the process nodes")
@@ -541,8 +552,7 @@ class _Generator:
             'Managed class names and the object tree (tree="objects", wpf:Text and wpf:Ordinal)'
             " require the WPF inspector."
             if self.managed
-            else "ClrFullClassName and ClrClassName require verified application-specific "
-            "UIA property aliases."
+            else "Class names require managed locators; review the TODO comments."
         )
         header.extend(['"""', ""])
         imports = ["Element"] if self.uses_element else []

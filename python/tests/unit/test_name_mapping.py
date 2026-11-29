@@ -30,10 +30,7 @@ def declared(locator: Any, managed: bool) -> Any:
     form = replace(locator.uia_form, depth=locator.depth)
     return replace(
         form,
-        where=tuple(
-            ({"type:FullName": "ClrFullClassName", "type:Name": "ClrClassName"}.get(k, k), v)
-            for k, v in form.where
-        ),
+        where=tuple((k, v) for k, v in form.where if k not in {"type:FullName", "type:Name"}),
     )
 
 
@@ -58,7 +55,7 @@ def test_sample_generates_a_page_per_window_that_compiles(tmp_path: Path, manage
     assert result.warnings == ()
     # Two windows and four elements; the grid's two identifiers have no equivalent.
     assert result.declared == 6
-    assert result.todos == 2
+    assert result.todos == (2 if managed else 4)
     assert convert(SAMPLE, managed_class_names=managed) == result.code
     target = tmp_path / "page.py"
     target.write_text(result.code, encoding="utf-8")
@@ -118,8 +115,7 @@ def test_sample_typed_and_wildcard_values(tmp_path: Path, managed: bool) -> None
     # A wildcard becomes a whole-value pattern.
     pattern = page["MainView"]._own.name
     assert isinstance(pattern, re.Pattern) and pattern.fullmatch("anything at all")
-    key = "type:Name" if managed else "ClrClassName"
-    assert dict(page["MainView"]._own.where) == {key: "MainWindow"}
+    assert dict(page["MainView"]._own.where) == ({"type:Name": "MainWindow"} if managed else {})
     ordinal = dict(page["SaveButton"]._own.where).get("wpf:Ordinal")
     assert (ordinal == 1) if managed else (page["SaveButton"]._own.index == 0)
 
@@ -138,7 +134,7 @@ def test_sample_uia_node_properties_and_todos(tmp_path: Path) -> None:
     assert "# TODO OrdersGrid: 'ObjectGroupIndex' = 1 (no equivalent; compare by hand)" in (
         result.code
     )
-    assert result.code.count("# TODO") == result.todos == 2
+    assert result.code.count("# TODO") == result.todos == 4
 
 
 def test_sample_golden_output() -> None:
@@ -146,7 +142,7 @@ def test_sample_golden_output() -> None:
 
 Processes: App. Attach or launch the application, then use these pages.
 
-ClrFullClassName and ClrClassName require verified application-specific UIA property aliases.
+Class names require managed locators; review the TODO comments.
 """
 
 import re
@@ -157,18 +153,14 @@ from wintestkit import Element, Page, Window
 class MainWindow(Page):
     window = Window(automation_id="MainWindow")
 
+    # TODO MainView: 'ClrClassName' = 'MainWindow' (requires a managed class locator)
     MainView = Element(
         name=re.compile("^.*\\\\Z", re.DOTALL),
-        where={
-            "ClrClassName": "MainWindow",
-        },
     )
+    # TODO SaveButton: 'ClrFullClassName' = 'System.Windows.Controls.Button' (requires a managed class locator)
     SaveButton = Element(
         name="Save",
         index=0,
-        where={
-            "ClrFullClassName": "System.Windows.Controls.Button",
-        },
         within=MainView,
     )
     NameBox = Element(
@@ -273,7 +265,7 @@ def test_a_wpf_window_maps_its_root_visual(tmp_path: Path, managed: bool, key: s
     assert window.automation_id == "RootShell"
     assert isinstance(window.class_name, re.Pattern)
     assert window.class_name.fullmatch("HwndWrapper[1]")
-    assert dict(window.where) == {key: "ShellWindow"}
+    assert dict(window.where) == ({key: "ShellWindow"} if managed else {})
 
 
 def test_unmappable_windows_and_parents_are_todos(tmp_path: Path) -> None:
@@ -445,7 +437,7 @@ def test_cli_reports_todos_and_warnings_and_refuses_overwrite(
     capsys.readouterr()
     assert main(["import-namemapping", str(SAMPLE), str(target), "--force"]) == 0
     out = capsys.readouterr()
-    assert "6 windows and elements, 2 TODO comments" in out.out
+    assert "6 windows and elements, 4 TODO comments" in out.out
     assert out.err == ""
     assert "class MainWindow(Page):" in target.read_text(encoding="utf-8")
     odd = export(node("Main", "{W}", ("WndCaption", "Main")), root_extra="<Extra />")
@@ -503,5 +495,29 @@ def test_a_string_class_name_and_a_typed_non_name_property_are_unchanged(tmp_pat
     )
     windows = node("Main", "{W}", ("WndCaption", "Main"), children=box)
     result = convert_detailed(write(tmp_path, export(windows)))
-    assert result.todos == 0
-    assert '"ClrClassName": "Button"' in result.code
+    assert result.todos == 1
+    assert "# TODO Box: 'ClrClassName' = 'Button'" in result.code
+
+
+def test_window_wpf_inheritance_and_non_wpf_managed_classes(tmp_path: Path) -> None:
+    grandchild = node("Inner", "{I}", ("ClrFullClassName", "Example.Inner"))
+    child = node("Outer", "{O}", ("ClrFullClassName", "Example.Outer"), children=grandchild)
+    wpf = node("Main", "{W}", ("RootVisual.ClrClassName", "MainView"), children=child)
+    other = node(
+        "Other",
+        "{X}",
+        ("WndCaption", "Other"),
+        children=node("Control", "{C}", ("ClrFullClassName", "Example.Control")),
+    )
+    pages = run(convert(write(tmp_path, export(wpf + other)), managed_class_names=True), tmp_path)
+    for name in ("Outer", "Inner"):
+        locator = elements_of(pages["Main"])[name]._own
+        assert locator.tree == "objects"
+        assert dict(locator.where) == {"type:FullName": f"Example.{name}"}
+    locator = elements_of(pages["Other"])["Control"]._own
+    assert locator.tree is None
+    assert dict(locator.where) == {"type:FullName": "Example.Control"}
+    for managed in (True, False):
+        output = convert(SAMPLE, managed_class_names=managed)
+        assert '"ClrFullClassName":' not in output
+        assert '"ClrClassName":' not in output
