@@ -497,7 +497,7 @@ class _StepElement(BoundElement):
         if self.origin is None or self.spec is None or diagnostics_are_quiet():
             return None
         try:
-            with diagnostic_query_budget():
+            with diagnostic_query_budget(), runtime.existing_sessions_only():
                 children = _children_of_parent(self.origin)
         except WtkError:
             return None

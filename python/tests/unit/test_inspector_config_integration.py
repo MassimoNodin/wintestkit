@@ -413,3 +413,36 @@ def test_caller_limited_explicit_attach_timeout_is_retried(
         with pytest.raises(InspectorUnavailableError, match=message):
             runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
         assert len(calls) == 2
+
+
+def test_diagnostics_use_existing_sessions_without_attaching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sessions, "SessionRegistry", FakeRegistry)
+    monkeypatch.setattr(probe, "current_identity", _identity)
+    cfg = load_config(tmp_path, {"inspector.enabled": True, "inspector.attach": "on-demand"})
+    with runtime.config_scope(cfg):
+        registry = runtime.inspector_sessions()
+        calls: list[int] = []
+
+        def fail(*args: Any, **kwargs: Any) -> Any:
+            calls.append(1)
+            raise InspectorUnavailableError("readiness deadline expired", code="timeout")
+
+        monkeypatch.setattr(registry, "attach", fail)
+        with (
+            runtime.existing_sessions_only(),
+            pytest.raises(InspectorUnavailableError) as error,
+        ):
+            runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
+        assert error.value.code == "notAttached" and calls == []
+        # A diagnostic spent no retry: three later lookups still try to attach.
+        for _ in range(3):
+            with pytest.raises(InspectorUnavailableError, match="readiness"):
+                runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
+        assert len(calls) == 3
+        # An attached session is still used.
+        registry.client = SimpleNamespace(session=SimpleNamespace(process=IDENTITY))
+        with runtime.existing_sessions_only():
+            client = runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)
+        assert client is registry.client

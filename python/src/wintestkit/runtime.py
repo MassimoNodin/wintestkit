@@ -145,6 +145,24 @@ StepListener = Callable[[StepRecord], None]
 _lock = threading.Lock()
 _config: WtkConfig | None = None
 _scoped_config: ContextVar[WtkConfig | None] = ContextVar("wtk_config", default=None)
+_attach_suppressed: ContextVar[bool] = ContextVar("wtk_attach_suppressed", default=False)
+
+
+@contextmanager
+def existing_sessions_only() -> Generator[None]:
+    """Let managed lookups use attached sessions but not start an attach.
+
+    For diagnostics built after a lookup failed: a scan that only explains the failure must not
+    spend another attach budget, nor use up a retry of an attach that timed out.
+    """
+    __tracebackhide__ = True
+    token = _attach_suppressed.set(True)
+    try:
+        yield
+    finally:
+        _attach_suppressed.reset(token)
+
+
 _listeners: list[StepListener] = []
 _current_test: str | None = None
 _current_app: App | None = None
@@ -358,6 +376,10 @@ def managed_client_for(pid: int, *, deadline: float, target_hwnd: int | None) ->
         raise InspectorUnavailableError(
             "Attach the inspector to this process before using managed locators",
             code="notAttached",
+        )
+    if _attach_suppressed.get():
+        raise InspectorUnavailableError(
+            "The inspector is not attached to this process", code="notAttached"
         )
     return _attach_managed(identity, deadline=deadline, target_hwnd=target_hwnd, explicit=False)
 

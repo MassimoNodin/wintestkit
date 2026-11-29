@@ -514,7 +514,7 @@ def _wpf_id_hint(
                 if not window.same_as(window_root)
             ),
         ]
-        with diagnostic_query_budget(), query_budget(deadline):
+        with diagnostic_query_budget(), query_budget(deadline), runtime.existing_sessions_only():
             seen: set[str] = set()
             for window in windows:
                 if time.monotonic() >= deadline:
