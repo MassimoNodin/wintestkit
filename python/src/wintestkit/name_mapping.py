@@ -521,6 +521,8 @@ class _Generator:
                 if native and key == "automation_id":
                     continue
                 value = getattr(form, key)
+                if key == "index" and value is None:
+                    value = 0  # NameMapping uses the first object that matches
                 if value is not None:
                     lines.append(f"        {key}={_literal(value)},")
             if where:
@@ -581,6 +583,10 @@ class _Generator:
             " require the WPF inspector."
             if self.managed
             else "Class names require managed locators; review the TODO comments."
+        )
+        header.append(
+            "Each element takes the first match (index=0 unless the mapping gives an ordinal), "
+            "as NameMapping does."
         )
         header.extend(['"""', ""])
         imports = ["Element"] if self.uses_element else []

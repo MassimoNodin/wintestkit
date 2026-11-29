@@ -104,6 +104,38 @@ _PASSWORD_CLASS = "PasswordBox"
 _RETRY_ON = (ElementNotFoundError, WindowNotFoundError, UIAError)
 
 
+def _unmet(message: str, element: TargetElement) -> ActionError:
+    """An actionability error that remembers the resolved element it is about."""
+    __tracebackhide__ = True
+    error = ActionError(message)
+    error.actionable_element = element  # type: ignore[attr-defined]
+    return error
+
+
+def reveal_unmet(
+    record: runtime.StepRecord,
+    secret: bool,
+    classifier: actions.PasswordClassifier,
+    error: BaseException,
+) -> None:
+    """Show an actionability failure (disabled, hidden) of an element classified as non-secret.
+
+    The message describes the element, never the input, so once the element is known not to be
+    a password field it need not be redacted; an unclassifiable element stays redacted.
+    """
+    __tracebackhide__ = True
+    element = getattr(error, "actionable_element", None)
+    if element is None or secret:
+        return
+    try:
+        if not classifier.is_password(element):
+            record.sensitive = False
+    except Exception:  # a classification failure keeps the step redacted
+        logging.getLogger("wintestkit").debug(
+            "Could not classify %r; its failure stays redacted", element, exc_info=True
+        )
+
+
 def _caller_source() -> tuple[str, int] | None:
     """``(file, 1-based line)`` of the first frame outside this module (the user's definition)."""
     __tracebackhide__ = True
@@ -1135,10 +1167,11 @@ class BoundControl(_BoundBase):
                     if strict:
                         unmet[0] = "to be enabled"
                         return None
-                    raise ActionError(
+                    raise _unmet(
                         f"{self._description()} is disabled; actions no longer wait for enabled "
                         "elements: wait with expect(...).to_be_enabled() or set actionability: "
-                        "strict"
+                        "strict",
+                        element,
                     )
                 if element.is_offscreen and not (
                     patterns.has_pattern(element, "ScrollItem")
@@ -1151,10 +1184,11 @@ class BoundControl(_BoundBase):
                     if strict:
                         unmet[0] = "to be visible"
                         return None
-                    raise ActionError(
+                    raise _unmet(
                         f"{self._description()} is hidden (off-screen and cannot be scrolled "
                         "into view); actions no longer wait for visible elements: wait with "
-                        "expect(...).to_be_visible() or set actionability: strict"
+                        "expect(...).to_be_visible() or set actionability: strict",
+                        element,
                     )
                 return element
             except InspectorDeadlineError as error:
@@ -1886,7 +1920,11 @@ class _TextEntry(_Valued):
                     return result
                 return actions.type_text(el, text, clear=clear, keys=keys)
 
-            rec.args["strategy"] = self.perform(timeout, enter)
+            try:
+                rec.args["strategy"] = self.perform(timeout, enter)
+            except ActionError as error:
+                reveal_unmet(rec, secret, classifier, error)
+                raise
 
     def clear(self, *, timeout: float | None = None) -> None:
         __tracebackhide__ = True
@@ -1909,7 +1947,11 @@ class _TextEntry(_Valued):
                 rec.set_arguments({"keys": keys}, secret=secret)
                 actions.press(el, keys)
 
-            self.perform(timeout, send)
+            try:
+                self.perform(timeout, send)
+            except ActionError as error:
+                reveal_unmet(rec, secret, classifier, error)
+                raise
 
 
 class _Checkable(BoundControl):

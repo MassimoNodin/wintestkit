@@ -12,6 +12,7 @@ EXPECTED = '''"""Generated from NameMapping; review locators before use.
 Processes: App. Attach or launch the application, then use these pages.
 
 Managed class names and the object tree (tree="objects", wpf:Text and wpf:Ordinal) require the WPF inspector.
+Each element takes the first match (index=0 unless the mapping gives an ordinal), as NameMapping does.
 """
 
 import re
@@ -24,12 +25,14 @@ class MainWindow(Page):
 
     MainView = Element(
         name=re.compile("^.*\\\\Z", re.DOTALL),
+        index=0,
         where={
             "type:Name": "MainWindow",
         },
         tree="objects",
     )
     SaveButton = Element(
+        index=0,
         where={
             "type:FullName": "System.Windows.Controls.Button",
             "wpf:Text": "Save",
@@ -40,6 +43,7 @@ class MainWindow(Page):
     )
     NameBox = Element(
         automation_id="NameBox",
+        index=0,
         where={
             "clr:IsVisible": True,
         },
@@ -58,6 +62,7 @@ class OrdersDialog(Page):
     # TODO OrdersGrid: 'ObjectGroupIndex' = 1 (no equivalent; compare by hand)
     OrdersGrid = Element(
         class_name="Company.Controls.OrdersGrid",
+        index=0,
         where={
             "FrameworkId": "WPF",
             "LocalizedControlType": "table",

@@ -105,3 +105,18 @@ def test_import_native_chain(tmp_path: Any) -> None:
     code = convert(write(tmp_path, export(dialog)))
     assert code.count('tree="windows"') == 3
     assert code.count("depth=1") == 3
+
+
+def test_native_text_matches_with_or_without_mnemonics(native: dict[int, Peer]) -> None:
+    from wintestkit.engine.resolve import _without_mnemonics
+
+    native_raw = win32.Win32WindowBackend().read  # the fixture's lookup
+    button = native_raw(5)
+    assert button is not None
+    object.__setattr__(button, "text", "&Open")
+    assert _window_query(native[1], Locator(name="Open", tree="windows")) == [native[5]]
+    assert _window_query(native[1], Locator(name="&Open", tree="windows")) == [native[5]]
+    assert _window_query(native[1], Locator(where=(("WndCaption", "Open"),), tree="windows")) == [
+        native[5]
+    ]
+    assert _without_mnemonics("Save && E&xit") == "Save & Exit"

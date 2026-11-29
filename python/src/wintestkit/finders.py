@@ -23,6 +23,7 @@ from wintestkit.engine.properties import AsText
 from wintestkit.engine.resolve import Scope, resolve_all, resolve_window
 from wintestkit.engine.wpf_resolve import route, wpf_capable
 from wintestkit.errors import (
+    ActionError,
     AmbiguousElementError,
     AmbiguousMatchWarning,
     AppNotRunningError,
@@ -871,7 +872,11 @@ def send_keys(
             play_keys(segments)
 
         if isinstance(target, model.BoundControl):
-            target.perform(timeout, send)
+            try:
+                target.perform(timeout, send)
+            except ActionError as error:
+                model.reveal_unmet(record, secret, classifier, error)
+                raise
         else:
             send(target.resolve(timeout))
 

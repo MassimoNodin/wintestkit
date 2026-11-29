@@ -232,6 +232,18 @@ def _query_root(root: TargetElement, link: Locator) -> TargetElement:
     return root
 
 
+def _without_mnemonics(text: str) -> str:
+    """Window text as it is shown: ``&Open`` is "Open" and ``&&`` is a literal ampersand."""
+    __tracebackhide__ = True
+    return re.sub(r"&(.)", r"\1", text, flags=re.DOTALL).rstrip("&")
+
+
+def _text_matches(text: str, compare: Callable[[str], bool]) -> bool:
+    """Native window text matches as stored (``&Open``) or as shown (``Open``)."""
+    __tracebackhide__ = True
+    return compare(text) or ("&" in text and compare(_without_mnemonics(text)))
+
+
 def _window_query(root: TargetElement, link: Locator) -> list[TargetElement]:
     """Search HWND descendants, then convert matching handles to ordinary UIA peers."""
     __tracebackhide__ = True
@@ -269,13 +281,19 @@ def _window_query(root: TargetElement, link: Locator) -> list[TargetElement]:
         raise InvalidLocatorError('tree="windows" requires a scope with a native window handle')
     backend = win32.Win32WindowBackend()
     found: list[TargetElement] = []
+    name = link.name
+
+    def name_matches(text: str) -> bool:
+        __tracebackhide__ = True
+        return name is None or match_value(name, text)
+
     for hwnd in win32.child_windows(node.native_window_handle, link.depth):
         raw = backend.read(hwnd)
         if raw is None:
             continue
         if link.class_name is not None and not match_value(link.class_name, raw.class_name):
             continue
-        if link.name is not None and not match_value(link.name, raw.text or ""):
+        if not _text_matches(raw.text or "", name_matches):
             continue
 
         def matches(key: str, expected: Any, hwnd: int = hwnd, raw: Any = raw) -> bool:
@@ -284,6 +302,8 @@ def _window_query(root: TargetElement, link: Locator) -> list[TargetElement]:
             actual = hwnd if field == "handle" else getattr(raw, field)
             if field == "control_id" and isinstance(expected, str) and expected.isdecimal():
                 expected = int(expected)
+            if field == "text" and isinstance(actual, str):
+                return _text_matches(actual, lambda t: property_matches(t, expected))
             return actual is not None and property_matches(actual, expected)
 
         if all(matches(key, value) for key, value in link.where):

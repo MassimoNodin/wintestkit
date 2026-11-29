@@ -1105,6 +1105,19 @@ def test_unclassified_resolution_failure_remains_sensitive(
         page.status.type("ordinary text")
 
 
+@pytest.mark.parametrize("password", [False, True])
+def test_disabled_target_failure_follows_its_classification(
+    page: MainPage, recorder: Recorder, monkeypatch: pytest.MonkeyPatch, password: bool
+) -> None:
+    recorder.element.is_enabled = False
+    monkeypatch.setattr(actions, "is_password", lambda el: password)
+    for act in (lambda: page.status.type("ordinary text"), lambda: page.status.press("Enter")):
+        with pytest.raises(ActionError) as failure:
+            act()
+        assert ("details redacted" in str(failure.value)) is password
+        assert ("is disabled" in str(failure.value)) is not password
+
+
 def test_mouse_checked_state_and_unchanged_dialog(monkeypatch: pytest.MonkeyPatch) -> None:
     element = FakeElement("CheckBox", "Choice")
     state = [False]

@@ -24,13 +24,17 @@ SAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "name_mapping_sample
 
 
 def declared(locator: Any, managed: bool) -> Any:
-    """What a declaration holds: the object-tree form with the inspector, else the UIA form."""
+    """What a declaration holds: the object-tree form with the inspector, else the UIA form.
+
+    Every declaration takes the first match, as NameMapping does: index 0 unless it has one.
+    """
     if managed:
-        return replace(locator, uia_form=None)
+        return replace(locator, uia_form=None, index=0 if locator.index is None else locator.index)
     form = replace(locator.uia_form, depth=locator.depth)
     return replace(
         form,
         where=tuple((k, v) for k, v in form.where if k not in {"type:FullName", "type:Name"}),
+        index=0 if form.index is None else form.index,
     )
 
 
@@ -143,6 +147,7 @@ def test_sample_golden_output() -> None:
 Processes: App. Attach or launch the application, then use these pages.
 
 Class names require managed locators; review the TODO comments.
+Each element takes the first match (index=0 unless the mapping gives an ordinal), as NameMapping does.
 """
 
 import re
@@ -156,6 +161,7 @@ class MainWindow(Page):
     # TODO MainView: 'ClrClassName' = 'MainWindow' (requires a managed class locator)
     MainView = Element(
         name=re.compile("^.*\\\\Z", re.DOTALL),
+        index=0,
     )
     # TODO SaveButton: 'ClrFullClassName' = 'System.Windows.Controls.Button' (requires a managed class locator)
     SaveButton = Element(
@@ -165,6 +171,7 @@ class MainWindow(Page):
     )
     NameBox = Element(
         automation_id="NameBox",
+        index=0,
         where={
             "clr:IsVisible": True,
         },
@@ -182,6 +189,7 @@ class OrdersDialog(Page):
     # TODO OrdersGrid: 'ObjectGroupIndex' = 1 (no equivalent; compare by hand)
     OrdersGrid = Element(
         class_name="Company.Controls.OrdersGrid",
+        index=0,
         where={
             "FrameworkId": "WPF",
             "LocalizedControlType": "table",
