@@ -32,15 +32,7 @@ from wintestkit.errors import (
     UIAError,
 )
 from wintestkit.inspector.client import FocusResult
-from wintestkit.inspector.models import (
-    ElementState,
-    ItemMatch,
-    ObjectRef,
-    QueryFindAllResult,
-    Scope,
-    Value,
-)
-from wintestkit.inspector.models import Locator as WireLocator
+from wintestkit.inspector.models import ElementState, ItemMatch
 from wintestkit.inspector.paths import PathSegment
 from wintestkit.uia import element, input, patterns, win32
 from wintestkit.uia.constants import ExpandCollapseState, ToggleState
@@ -1078,26 +1070,10 @@ def get_text(el: TargetElement) -> str:
         raise
 
 
-def _managed_cell_text(el: WpfElement) -> str:
-    __tracebackhide__ = True
-    values, _ = el.client.read(
-        el.ref.object_id,
-        el.ref.generation,
-        [(PathSegment("object", "Text"),)],
-        deadline=operation_deadline(2),
-    )
-    value = values[0].value
-    if value.status != "ok":
-        raise ActionError("Managed cell text is not available")
-    return str(value.scalar or "")
-
-
 def _get_text(el: TargetElement) -> str:
     """The element's text: its value, document text or UIA name."""
     __tracebackhide__ = True
     if isinstance(el, WpfElement):
-        if el.ref.type.name == "DataGridCell":
-            return _managed_cell_text(el)
         available = _wpf_patterns(el)
         password = is_password(el)
         if "Value" in available and not password:
@@ -2042,97 +2018,6 @@ def _is_grid(el: TargetElement) -> bool:
     return el.control_type == "DataGrid"
 
 
-def _managed_grid_cell(grid: TargetElement, index: int, column: int) -> WpfElement | None:
-    """Find a realized cell by item identity, without scrolling or assuming row order."""
-    __tracebackhide__ = True
-    from wintestkit.engine.wpf_query import predicate
-
-    try:
-        managed = grid if isinstance(grid, WpfElement) else to_managed(uia_of(grid))
-        count, _ = patterns.grid_size(uia_of(grid))
-
-        def key(value: Value) -> object:
-            __tracebackhide__ = True
-            if value.status != "ok":
-                return None
-            if value.object_ref is not None:
-                return ("object", value.object_ref.object_id, value.object_ref.generation)
-            return ("scalar", value.runtime_type, value.scalar)
-
-        # Compare all items so repeated values or object references cannot select the wrong row.
-        keys: list[object] = []
-        for start in range(0, count, 32):
-            paths = [
-                (PathSegment("property", f"Items[{i}]"),)
-                for i in range(start, min(start + 32, count))
-            ]
-            batch, _ = managed.client.read(
-                managed.ref.object_id, managed.ref.generation, paths, deadline=operation_deadline(2)
-            )
-            keys.extend(key(value.value) for value in batch)
-            del batch
-
-        if len(keys) != count or any(key is None for key in keys) or keys.count(keys[index]) != 1:
-            return None
-
-        def find(root: WpfElement, name: str) -> QueryFindAllResult:
-            __tracebackhide__ = True
-            wire = WireLocator(
-                Scope("object", root.ref),
-                "objects",
-                (predicate((PathSegment("type", "Name"),), name),),
-                256,
-                200,
-                "tree",
-            )
-            return root.client.query_find_all(wire, timeout_ms=2000, deadline=operation_deadline(2))
-
-        rows = find(managed, "DataGridRow")
-        if not rows.complete:
-            return None
-        matches: list[ObjectRef] = []
-        for ref in rows.matches:
-            values, _ = managed.client.read(
-                ref.object_id,
-                ref.generation,
-                [(PathSegment("property", "Item"),)],
-                deadline=operation_deadline(2),
-            )
-            if values and key(values[0].value) == keys[index]:
-                matches.append(ref)
-        if len(matches) != 1:
-            return None
-        row = WpfElement(managed.client, matches[0], managed.process_id)
-        cells = find(row, "DataGridCell")
-        if not cells.complete:
-            return None
-        matches = []
-        for ref in cells.matches:
-            values, _ = managed.client.read(
-                ref.object_id,
-                ref.generation,
-                [(PathSegment("property", "Column"), PathSegment("property", "DisplayIndex"))],
-                deadline=operation_deadline(2),
-            )
-            if values and values[0].value.status == "ok" and values[0].value.scalar == column:
-                matches.append(ref)
-        return (
-            WpfElement(managed.client, matches[0], managed.process_id)
-            if len(matches) == 1
-            else None
-        )
-    except (
-        InspectorError,
-        UIAError,
-        ActionError,
-        ValueError,
-        TypeError,
-        IndexError,
-        AttributeError,
-    ):
-        return None
-
-
 class GridRow:
     """A data row whose cells and display text are fetched on demand."""
 
@@ -2140,7 +2025,7 @@ class GridRow:
         self,
         raw_index: int,
         element: UIAElement | None,
-        grid: TargetElement,
+        grid: UIAElement,
         first: UIAElement | None,
         first_column: int,
         columns: int,
@@ -2151,7 +2036,7 @@ class GridRow:
         self.raw_index = raw_index
         self._element = element
         self._grid = grid
-        self._cells: list[TargetElement | None] = [None] * columns
+        self._cells: list[UIAElement | None] = [None] * columns
         self._cells[first_column] = first
         self._texts: list[str] | None = None
         self.hidden = hidden
@@ -2169,33 +2054,25 @@ class GridRow:
         __tracebackhide__ = True
         return len(self._cells)
 
-    def cell(self, column: int) -> TargetElement:
+    def cell(self, column: int) -> UIAElement:
         """One cell, fetched on first use (the other cells are not touched)."""
         __tracebackhide__ = True
         found = self._cells[column]
         if found is None:
             try:
-                found = self._cells[column] = patterns.grid_item(
-                    uia_of(self._grid), self.raw_index, column
-                )
+                found = self._cells[column] = patterns.grid_item(self._grid, self.raw_index, column)
             except UIAError as exc:
                 if not exc.element_gone:
                     raise
-                found = self._cells[column] = _managed_grid_cell(self._grid, self.raw_index, column)
-                if found is None:
-                    raise ActionError(
-                        f"Cell at row {self.raw_index}, column {column} is not available"
-                    ) from exc
-        if found is None and self._element is None:
-            found = self._cells[column] = _managed_grid_cell(self._grid, self.raw_index, column)
-            if found is None:
-                raise ActionError(f"Cell at row {self.raw_index}, column {column} is not available")
+                raise ActionError(
+                    f"Cell at row {self.raw_index}, column {column} is not available"
+                ) from exc
         if found is None:
             raise ActionError(f"Column {column} has no available cell")
         return found
 
     @property
-    def cells(self) -> list[TargetElement]:
+    def cells(self) -> list[UIAElement]:
         __tracebackhide__ = True
         return [self.cell(column) for column in range(len(self._cells))]
 
@@ -2209,9 +2086,7 @@ class GridRow:
     def cell_text(self, column: int) -> str:
         __tracebackhide__ = True
         if self._element is None:
-            cell = self.cell(column)
-            if isinstance(cell, WpfElement):
-                return _managed_cell_text(cell).strip()
+            raise ActionError(f"Cell at row {self.raw_index}, column {column} is not available")
         if column in self.hidden:
             return ""
         try:
@@ -2305,7 +2180,7 @@ def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]
                     break
                 if row.name in ("{NewItemPlaceholder}", "NewItemPlaceholder"):
                     break
-                candidate = GridRow(index, row, el, first, first_column, columns, hidden, headers)
+                candidate = GridRow(index, row, grid, first, first_column, columns, hidden, headers)
                 managed_group = _managed_group_row(el, row) if isinstance(el, WpfElement) else None
                 if managed_group is True or (
                     managed_group is None
@@ -2321,16 +2196,7 @@ def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]
                     raise
                 if attempt == 1:
                     if isinstance(el, WpfElement):
-                        result.append(GridRow(index, None, el, None, 0, columns, hidden, headers))
-                    elif wpf_capable(el):
-                        try:
-                            managed = to_managed(grid)
-                        except (InspectorError, UIAError, ActionError):
-                            pass
-                        else:
-                            result.append(
-                                GridRow(index, None, managed, None, 0, columns, hidden, headers)
-                            )
+                        result.append(GridRow(index, None, grid, None, 0, columns, hidden, headers))
                     break
         if limit is not None and len(result) >= limit:
             break
