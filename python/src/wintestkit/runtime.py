@@ -157,6 +157,10 @@ _inspector_writes_allow: tuple[str, ...] | None = None
 _inspector_failures: dict[ProcessIdentity, Exception] = {}
 _inspector_attempted: set[ProcessIdentity] = set()
 _inspector_attached: set[ProcessIdentity] = set()
+# Implicit attaches that used their whole budget and timed out, per process run. A slow cold start
+# can outlast one budget, so a timeout is retried by later lookups until this many in a row.
+_inspector_timeouts: dict[ProcessIdentity, int] = {}
+_ATTACH_TIMEOUTS_BEFORE_CACHING = 3
 _inspector_identity_locks: dict[ProcessIdentity, threading.Lock] = {}
 _inspector_epoch = 0
 _inspector_lock = threading.RLock()
@@ -195,6 +199,7 @@ def inspector_sessions() -> SessionRegistry:
             if policy_changed:
                 _inspector_failures.clear()
                 _inspector_attempted.clear()
+                _inspector_timeouts.clear()
         registry = _inspector_registry
     if old is not None:
         old.close_all()
@@ -257,6 +262,7 @@ def _attach_managed(
             if explicit:
                 _inspector_failures.pop(identity, None)
                 _inspector_attempted.discard(identity)
+                _inspector_timeouts.pop(identity, None)
         client = registry.get(identity)
         if client is not None:
             with _inspector_lock:
@@ -300,15 +306,19 @@ def _attach_managed(
         except Exception as exc:
             with _inspector_lock:
                 if epoch == _inspector_epoch:
+                    timed_out = isinstance(exc, TimeoutError) or (
+                        isinstance(exc, InspectorError)
+                        and exc.code in ("timeout", "injectionStalled")
+                    )
                     # A caller's short deadline that cut an attach (or a still-running injection)
-                    # off says nothing about the process, so the next lookup may try again.
-                    if caller_limited and (
-                        isinstance(exc, TimeoutError)
-                        or (
-                            isinstance(exc, InspectorError)
-                            and exc.code in ("timeout", "injectionStalled")
-                        )
-                    ):
+                    # off says nothing about the process, so the next lookup may try again. A
+                    # timeout of the whole budget may be a slow start: it is retried a few times
+                    # before it is taken as the process's failure.
+                    if timed_out and not caller_limited:
+                        timeouts = _inspector_timeouts.get(identity, 0) + 1
+                        _inspector_timeouts[identity] = timeouts
+                        timed_out = timeouts < _ATTACH_TIMEOUTS_BEFORE_CACHING
+                    if timed_out:
                         _inspector_attempted.discard(identity)
                     else:
                         _inspector_failures[identity] = exc
@@ -318,6 +328,7 @@ def _attach_managed(
             if valid:
                 _inspector_attached.add(identity)
                 _inspector_failures.pop(identity, None)
+                _inspector_timeouts.pop(identity, None)
         if not valid:
             client.close()
             raise InspectorUnavailableError("Inspector runtime was reset", code="cancelled")
@@ -395,6 +406,7 @@ def detach_inspector(identity: ProcessIdentity) -> None:
         registry = _inspector_registry
         _inspector_failures.pop(identity, None)
         _inspector_attempted.discard(identity)
+        _inspector_timeouts.pop(identity, None)
         _inspector_identity_locks.pop(identity, None)
     if registry is not None:
         registry.remove(identity)
@@ -460,6 +472,7 @@ def close_inspector_sessions() -> None:
         _inspector_epoch += 1
         _inspector_failures.clear()
         _inspector_attempted.clear()
+        _inspector_timeouts.clear()
         _inspector_identity_locks.clear()
     if registry is not None:
         registry.close_all()

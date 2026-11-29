@@ -352,11 +352,40 @@ def test_implicit_attach_gets_the_whole_attach_budget(
             raise InspectorUnavailableError("did not finish", code="injectionStalled")
 
         monkeypatch.setattr(registry, "attach", fail)
-        for _ in range(2):
+        for _ in range(4):
             with pytest.raises(InspectorUnavailableError, match="did not finish"):
                 runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
-        # One attempt with the whole budget; its failure is the process's, so it is not retried.
-        assert len(deadlines) == 1 and deadlines[0] > cfg.inspector.attach_timeout - 1
+        # Each attempt gets the whole budget. A slow start can outlast one, so a timeout is
+        # retried; after three in a row it is the process's failure and is no longer retried.
+        assert len(deadlines) == 3
+        assert all(deadline > cfg.inspector.attach_timeout - 1 for deadline in deadlines)
+
+
+def test_attach_timeout_retry_count_restarts_after_an_explicit_attach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sessions, "SessionRegistry", FakeRegistry)
+    monkeypatch.setattr(probe, "current_identity", _identity)
+    cfg = load_config(tmp_path, {"inspector.enabled": True, "inspector.attach": "on-demand"})
+    with runtime.config_scope(cfg):
+        registry = runtime.inspector_sessions()
+        calls: list[int] = []
+
+        def fail(*args: Any, **kwargs: Any) -> Any:
+            calls.append(1)
+            raise InspectorUnavailableError("readiness deadline expired", code="timeout")
+
+        monkeypatch.setattr(registry, "attach", fail)
+        for _ in range(2):
+            with pytest.raises(InspectorUnavailableError):
+                runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
+        with pytest.raises(InspectorUnavailableError):
+            runtime.attach_managed(_identity(42), deadline=time.monotonic() + 60)
+        # The explicit attach started a new count, so two more lookups still try again.
+        for _ in range(2):
+            with pytest.raises(InspectorUnavailableError):
+                runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
+        assert len(calls) == 5
 
 
 @pytest.mark.parametrize(
