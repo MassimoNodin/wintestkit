@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>WebView Test Page</title></head>
+<body>
+  <label>Username <input id="userName"></label>
+  <label>Password <input id="password" type="password"></label>
+  <button id="submit" type="button">Submit</button>
+  <div id="result"></div>
+  <x-card id="orderForm"></x-card>
+  <script>
+    document.querySelector('#submit').addEventListener('click', () => {
+      document.querySelector('#result').textContent = 'submitted';
+    });
+    customElements.define('x-button', class extends HTMLElement {
+      constructor() {
+        super();
+        const root = this.attachShadow({mode: 'open'});
+        root.innerHTML = '<button type="button">Continue</button>';
+      }
+    });
+    customElements.define('x-card', class extends HTMLElement {
+      constructor() {
+        super();
+        const root = this.attachShadow({mode: 'open'});
+        root.innerHTML = '<x-button type="primary"></x-button>';
+      }
+    });
+  </script>
+</body>
+</html>
