@@ -1866,9 +1866,11 @@ class _TextEntry(_Valued):
             def enter(el: TargetElement) -> str:
                 __tracebackhide__ = True
                 nonlocal secret
+                rec.sensitive = True  # fail closed until the element is classified
                 secret = secret or classifier.is_password(el)
-                rec.sensitive = secret
+                # WPF input stays hidden in the record, but errors follow the classification.
                 rec.set_arguments(args, secret=secret or isinstance(el, WpfElement))
+                rec.sensitive = secret
 
                 def mark_password() -> None:
                     __tracebackhide__ = True
@@ -1901,6 +1903,7 @@ class _TextEntry(_Valued):
             def send(el: TargetElement) -> None:
                 __tracebackhide__ = True
                 nonlocal secret
+                rec.sensitive = True
                 secret = secret or classifier.is_password(el)
                 rec.sensitive = secret
                 rec.set_arguments({"keys": keys}, secret=secret)

@@ -224,6 +224,33 @@ namespace WinTestKit.Inspector.Agent.Actions.Tests
         }
 
         [Fact]
+        public async Task FocusSearchIgnoresDisconnectedInvisibleDescendants()
+        {
+            using (var ui = new Ui())
+            {
+                await ui.Dispatcher.InvokeAsync(() =>
+                {
+                    var root = new StackPanel();
+                    var button = new Button();
+                    var nested = new StackPanel();
+                    var hidden = new TextBox { Visibility = System.Windows.Visibility.Collapsed };
+                    var disabled = new TextBox { IsEnabled = false };
+                    var text = new TextBox { IsTabStop = false };
+                    root.Children.Add(button);
+                    root.Children.Add(nested);
+                    nested.Children.Add(hidden);
+                    nested.Children.Add(disabled);
+                    nested.Children.Add(text);
+                    var method = typeof(ActionEngine).GetMethod("FindFocusDescendants", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                    object?[] args = { root, null, null };
+                    method.Invoke(null, args);
+                    Assert.Null(args[1]);
+                    Assert.Null(args[2]);
+                }).Task;
+            }
+        }
+
+        [Fact]
         public async Task FocusReportsExistingKeyboardFocus()
         {
             using (var ui = new Ui())

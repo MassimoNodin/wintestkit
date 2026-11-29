@@ -789,3 +789,23 @@ def test_delegated_password_focus_without_redaction_refuses(target, monkeypatch)
         actions.type_text(el, "hunter2")
     assert error.value.code == "focusPassword"
     assert sent == []
+
+
+def test_delegated_typing_checks_focus_before_each_input_batch(target, monkeypatch):
+    client, el = target
+    ref = ObjectRef("s", "part", 1, TypeInfo("T", "T", "A", "T, A", ()), "d")
+    events = []
+    monkeypatch.setattr(actions, "_wpf_window", lambda *args, **kwargs: None)
+
+    def focused(*args, **kwargs):
+        events.append("check")
+        return SimpleNamespace(ref=ref, within_scope=True, classified=True, is_password=False)
+
+    monkeypatch.setattr(client, "focused", focused, raising=False)
+    monkeypatch.setattr(
+        actions.input.win32, "SendInput", lambda count, *args: events.append("send") or count
+    )
+    assert actions.type_text(el, "5", keys=True) == "keys"
+    assert client.calls == [("act_focus",)]
+    assert events[:2] == ["check", "check"]
+    assert events[2:] == ["check", "send"] * 3

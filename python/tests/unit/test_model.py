@@ -448,11 +448,11 @@ def test_text_action_keeps_wpf_classification_on_later_deadline(
 
     monkeypatch.setattr(model.BoundControl, "perform", perform)
     monkeypatch.setattr(actions, "type_text" if method == "type" else "press", action)
-    expected = ActionError if password or method == "type" else InspectorDeadlineError
+    expected = ActionError if password else InspectorDeadlineError
     with pytest.raises(expected) as error:
         getattr(page.status, method)("private-value")
-    assert ("details redacted" in str(error.value)) is (password or method == "type")
-    if password or method == "type":
+    assert ("details redacted" in str(error.value)) is password
+    if password:
         assert "private-value" not in str(error.value)
         assert "private-value" not in str(runtime_setup[-1].to_dict())
     assert client.reads == 1
@@ -1194,3 +1194,76 @@ def test_delegated_typing_focus_and_report(page, monkeypatch, runtime_setup, cha
         expected = "***" if change in ("password", "later_password") else "abc"
         assert runtime_setup[-1].args["text"] == expected
         assert len(sent) == 4
+
+
+@pytest.mark.parametrize("method", ["type", "press", "send_keys"])
+@pytest.mark.parametrize("password, explicit", [(False, False), (True, False), (False, True)])
+def test_wpf_focus_failure_follows_classification(
+    page, recorder, monkeypatch, runtime_setup, method, password, explicit
+):
+    from types import SimpleNamespace
+
+    from wintestkit import finders
+    from wintestkit.backends.element import WpfElement
+
+    class Client:
+        def read(self, object_id, generation, paths, *, deadline):
+            return [SimpleNamespace(value=SimpleNamespace(status="ok", scalar=password))], "read"
+
+        def act_focus(self, *args, **kwargs):
+            raise ActionError("focus unavailable", code="actionUnsupported")
+
+        def release(self, *args, **kwargs):
+            pass
+
+    element = WpfElement(Client(), SimpleNamespace(session_id="s", object_id="o", generation=1), 1)
+    monkeypatch.setattr(model.BoundControl, "perform", lambda self, timeout, fn: fn(element))
+    monkeypatch.setattr(actions, "_wpf_window", lambda *args, **kwargs: None)
+    with pytest.raises(ActionError) as failure:
+        if method == "send_keys":
+            finders.send_keys(page.status, "5", secret=explicit)
+        else:
+            getattr(page.status, method)("5", secret=explicit)
+    if password or explicit:
+        assert "details redacted" in str(failure.value)
+        assert "focus unavailable" not in str(failure.value)
+    else:
+        assert failure.value.code == "actionUnsupported"
+        assert "focus unavailable" in str(failure.value)
+        assert runtime_setup[-1].error["code"] == "actionUnsupported"
+
+
+@pytest.mark.parametrize("method", ["type", "press", "send_keys"])
+def test_retry_classification_failure_remains_sensitive(
+    page, recorder, monkeypatch, runtime_setup, method
+):
+    from wintestkit import finders
+
+    calls = 0
+
+    def classify(self, element):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise ActionError("private classification failure")
+        return False
+
+    def perform(self, timeout, operation):
+        operation(recorder.element)
+        operation(recorder.element)
+
+    monkeypatch.setattr(actions.PasswordClassifier, "is_password", classify)
+    monkeypatch.setattr(model.BoundControl, "perform", perform)
+    monkeypatch.setattr(actions, "type_text", lambda *args, **kwargs: "keys")
+    monkeypatch.setattr(actions, "press", lambda *args, **kwargs: None)
+    monkeypatch.setattr(finders, "uia_of", lambda el: el)
+    monkeypatch.setattr(actions, "focus", lambda el: None)
+    monkeypatch.setattr(actions, "_keyboard_target", lambda el: None)
+    monkeypatch.setattr(finders, "play_keys", lambda segments: None)
+    with pytest.raises(ActionError, match="details redacted") as failure:
+        if method == "send_keys":
+            finders.send_keys(page.status, "5")
+        else:
+            getattr(page.status, method)("5")
+    assert "private classification failure" not in str(failure.value)
+    assert "private classification failure" not in str(runtime_setup[-1].to_dict())

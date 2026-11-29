@@ -6,6 +6,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Input;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
 using WinTestKit.Inspector.Agent.Inspection;
@@ -54,6 +55,22 @@ namespace WinTestKit.Inspector.Agent.Actions
             return true;
         }
 
+        private static void FindFocusDescendants(DependencyObject parent, ref UIElement? first, ref UIElement? textBox)
+        {
+            int count = VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < count; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(parent, i);
+                if (child is UIElement candidate && candidate.Focusable && candidate.IsEnabled && candidate.IsVisible &&
+                    (KeyboardNavigation.GetIsTabStop(candidate) || candidate is TextBoxBase))
+                {
+                    if (first == null) first = candidate;
+                    if (textBox == null && candidate is TextBoxBase) textBox = candidate;
+                }
+                FindFocusDescendants(child, ref first, ref textBox);
+            }
+        }
+
         private static string Perform(object target, string method, CancellationToken ct, object? parameters)
         {
             ct.ThrowIfCancellationRequested();
@@ -68,6 +85,14 @@ namespace WinTestKit.Inspector.Agent.Actions
             {
                 if (element.IsKeyboardFocusWithin) return ActionOutcome.NoChange;
                 if (!element.Focus()) Keyboard.Focus(element);
+                if (!element.IsKeyboardFocusWithin)
+                {
+                    UIElement? first = null;
+                    UIElement? textBox = null;
+                    FindFocusDescendants(element, ref first, ref textBox);
+                    UIElement? descendant = textBox ?? first;
+                    if (descendant != null && !descendant.Focus()) Keyboard.Focus(descendant);
+                }
                 if (!element.IsKeyboardFocusWithin) throw Unsupported();
                 return ActionOutcome.Performed;
             }
