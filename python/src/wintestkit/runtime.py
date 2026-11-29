@@ -295,9 +295,14 @@ def _attach_managed(
         except Exception as exc:
             with _inspector_lock:
                 if epoch == _inspector_epoch:
+                    # A caller's short deadline that cut an attach (or a still-running injection)
+                    # off says nothing about the process, so the next lookup may try again.
                     if caller_limited and (
                         isinstance(exc, TimeoutError)
-                        or (isinstance(exc, InspectorError) and exc.code == "timeout")
+                        or (
+                            isinstance(exc, InspectorError)
+                            and exc.code in ("timeout", "injectionStalled")
+                        )
                     ):
                         _inspector_attempted.discard(identity)
                     else:

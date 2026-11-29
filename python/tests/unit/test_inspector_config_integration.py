@@ -336,8 +336,12 @@ def test_concurrent_wait_respects_its_own_deadline(
     assert not thread.is_alive()
 
 
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [("timeout", "readiness deadline expired"), ("injectionStalled", "did not finish")],
+)
 def test_caller_limited_attach_timeout_is_retried(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: str, message: str
 ) -> None:
     monkeypatch.setattr(sessions, "SessionRegistry", FakeRegistry)
     monkeypatch.setattr(probe, "current_identity", _identity)
@@ -348,10 +352,10 @@ def test_caller_limited_attach_timeout_is_retried(
 
         def fail(*args: Any, **kwargs: Any) -> Any:
             calls.append(1)
-            raise InspectorUnavailableError("readiness deadline expired", code="timeout")
+            raise InspectorUnavailableError(message, code=code)
 
         monkeypatch.setattr(registry, "attach", fail)
         for _ in range(2):
-            with pytest.raises(InspectorUnavailableError, match="deadline expired"):
+            with pytest.raises(InspectorUnavailableError, match=message):
                 runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
         assert len(calls) == 2
