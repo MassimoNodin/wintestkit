@@ -21,11 +21,17 @@ def package_dir():
     return Path(sysconfig.get_path("purelib")) / "wintestkit_inspector"
 
 
+def inspector_files():
+    roots = [package_dir(), Path(sys.prefix) / "wintestkit-inspector"]
+    if os.environ.get("LOCALAPPDATA"):
+        roots.append(Path(os.environ["LOCALAPPDATA"]) / "WinTestKit" / "inspector")
+    return [str(p) for root in roots if root.is_dir() for p in root.rglob("*") if p.is_file()]
+
+
 def holders():
     if os.name != "nt":
         return []
-    root = package_dir()
-    files = [str(p) for p in root.rglob("*") if p.is_file()] if root.is_dir() else []
+    files = inspector_files()
     if not files:
         return []
     class Unique(ctypes.Structure):
