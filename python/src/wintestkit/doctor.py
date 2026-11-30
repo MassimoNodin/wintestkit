@@ -535,6 +535,16 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
             f"features={', '.join(session.features)}",
         )
     except InspectorError as error:
+        if error.code in ("timeout", "injectionStalled"):
+            return Check(
+                check_id,
+                title,
+                "warn",
+                f"the agent did not attach in time ({error.code}: {error})",
+                "This is usually temporary: another WinTestKit process may have been attaching "
+                "at the same moment, or antivirus may have been scanning newly installed files. "
+                "Run the check again.",
+            )
         return Check(
             check_id,
             title,

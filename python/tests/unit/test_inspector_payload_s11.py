@@ -124,15 +124,15 @@ def test_real_staged_payload(monkeypatch):
 def test_staging_reuses_and_detects_partial_payload(tree, tmp_path, monkeypatch):
     monkeypatch.setattr(payload.sys, "prefix", str(tmp_path / "environment"))
     original = payload.load_payload()
-    staged = payload.stage_payload(original)
+    staged = payload.stage_payload(original, "x64", "net48")
     assert staged.root != tree.root
     assert staged.agent_for("net48").read_bytes() == (tree.root / "net48.dll").read_bytes()
-    assert payload.stage_payload(original).root == staged.root
+    assert payload.stage_payload(original, "x64", "net48").root == staged.root
     staged.agent_for("net48").unlink()
     with pytest.raises(InspectorUnavailableError):
         staged.verify()
-    replacement = payload.stage_payload(original)
-    assert replacement.root != staged.root
+    replacement = payload.stage_payload(original, "x64", "net48")
+    assert replacement.root == staged.root
     replacement.verify()
 
 
@@ -141,7 +141,7 @@ def test_staging_falls_back_when_prefix_unwritable(tree, tmp_path, monkeypatch):
     prefix.write_text("not a directory")
     monkeypatch.setattr(payload.sys, "prefix", str(prefix))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    staged = payload.stage_payload(payload.load_payload())
+    staged = payload.stage_payload(payload.load_payload(), "x64", "net48")
     assert staged.root.is_relative_to(tmp_path / "local" / "WinTestKit" / "inspector")
     staged.verify()
 
@@ -151,4 +151,47 @@ def test_staging_rejects_tampered_source(tree, tmp_path, monkeypatch):
     original = payload.load_payload()
     original.agent_for("net48").write_bytes(b"changed")
     with pytest.raises(InspectorUnavailableError, match="hash mismatch"):
-        payload.stage_payload(original)
+        payload.stage_payload(original, "x64", "net48")
+
+
+def test_stage_only_selected_directories_and_reuses(tree, tmp_path, monkeypatch):
+    for key, path in list(tree.manifest["launchers"].items()):
+        new = f"launchers/{key}/{path}"
+        (tree.root / new).parent.mkdir(parents=True, exist_ok=True)
+        (tree.root / path).rename(tree.root / new)
+        tree.manifest["launchers"][key] = new
+        next(e for e in tree.manifest["files"] if e["path"] == path)["path"] = new
+    for key, path in list(tree.manifest["agents"].items()):
+        new = f"agents/{key}/{path}"
+        (tree.root / new).parent.mkdir(parents=True, exist_ok=True)
+        (tree.root / path).rename(tree.root / new)
+        tree.manifest["agents"][key] = new
+        next(e for e in tree.manifest["files"] if e["path"] == path)["path"] = new
+    tree.write()
+    monkeypatch.setattr(payload.sys, "prefix", str(tmp_path / "env"))
+    original = payload.load_payload()
+    for path in (
+        tree.manifest["launchers"]["x86"],
+        tree.manifest["agents"]["net8"],
+        tree.manifest["agents"]["net10"],
+    ):
+        (tree.root / path).unlink()
+    staged = payload.stage_payload(original, "x64", "net48")
+    original.launcher_for("x64").unlink()
+    original.agent_for("net48").unlink()
+    assert payload.stage_payload(original, "x64", "net48").root == staged.root
+    assert not (staged.root / tree.manifest["launchers"]["x86"]).exists()
+
+
+def test_replace_race_reuses_valid_destination(tree, tmp_path, monkeypatch):
+    monkeypatch.setattr(payload.sys, "prefix", str(tmp_path / "env"))
+    original = payload.load_payload()
+    real_replace = payload.os.replace
+
+    def race(source, destination):
+        real_replace(source, destination)
+        raise PermissionError("another process published the file")
+
+    monkeypatch.setattr(payload.os, "replace", race)
+    staged = payload.stage_payload(original, "x64", "net48")
+    staged.verify()

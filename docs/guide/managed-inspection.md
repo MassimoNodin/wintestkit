@@ -55,7 +55,7 @@ A visible irregular region may have no safe click point; unrooted handles may go
 Install in the Python environment used by WinTestKit: `pip install 'wintestkit[inspector]'`
 or `uv pip install 'wintestkit[inspector]'`. Run `wtk doctor` to check prerequisites.
 
-The inspector stages verified payload files outside the installed package before attaching. The VS Code installer checks for applications holding older installed inspector files and offers to close them before upgrading. If they do not close, you can choose whether to force close them.
+Before attaching, the inspector copies the launcher and agent that the target needs (its architecture and .NET runtime) outside the installed package and checks their hashes; files for other architectures and runtimes are not read. WinTestKit processes take turns: only one copies files at a time, and only one attaches to a given process at a time, so a second one waits and then reports that the inspector is already attached. The VS Code installer checks both the installed package and these copies for applications holding older inspector files and offers to close them before upgrading. If they do not close, you can choose whether to force close them.
 Configure shared defaults in `wintestkit.yaml` and machine-specific overrides in
 `wintestkit.local.yaml`:
 
@@ -80,7 +80,10 @@ Redaction names from configuration layers are additive. There are no inspector e
 variable overrides. By default, the inspector attaches after the first WPF window appears.
 An attach that a lookup starts on its own (`on-launch` or `on-demand`) always gets the whole
 `attach_timeout`, even when the lookup has less time left, so the first managed lookup of a process
-can take up to that long; an explicit attach keeps the deadline it is given. If such an attach
+can take up to that long to inject and connect; an explicit attach keeps the deadline it is given.
+Waiting for another WinTestKit process, and copying and checking the inspector files, do not count
+against either budget; together they can add up to 60 s, and each wait gives up after about 30 s.
+If such an attach
 times out, later lookups try again, since a slow start can outlast one budget; after three timeouts
 in a row, lookups report the last failure until an explicit attach. A launch whose attach times out
 still succeeds, with a warning in the log; its first managed lookup attaches again.

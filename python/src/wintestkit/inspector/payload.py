@@ -11,7 +11,7 @@ import shutil
 import stat
 import sys
 import tempfile
-import uuid
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
@@ -20,6 +20,7 @@ from typing import Any, Literal, cast
 
 from wintestkit import __version__
 from wintestkit.errors import InspectorUnavailableError
+from wintestkit.inspector.mutex import named_mutex
 
 
 def _mismatch(message: str) -> InspectorUnavailableError:
@@ -79,8 +80,10 @@ class Payload:
     def agent_for(self, runtime: Literal["net48", "net8", "net10"]) -> Path:
         return _path(self.root, self.manifest["agents"][runtime])
 
-    def verify(self) -> None:
+    def verify(self, subset: set[str] | None = None) -> None:
         for entry in self.manifest["files"]:
+            if subset is not None and entry["path"] not in subset:
+                continue
             path = _path(self.root, entry["path"])
             digest = hashlib.sha256()
             try:
@@ -93,78 +96,92 @@ class Payload:
                 raise _mismatch(f"Inspector payload hash mismatch: {path}")
 
 
-def stage_payload(payload: Payload) -> Payload:
-    """Copy verified payload files outside the package before loading them into a target."""
-    payload.verify()
+def cell_files(payload: Payload, architecture: str, runtime: str) -> set[str]:
+    directories = [
+        PurePosixPath(payload.manifest["launchers"][architecture]).parent,
+        PurePosixPath(payload.manifest["agents"][runtime]).parent,
+    ]
+    return {
+        entry["path"]
+        for entry in payload.manifest["files"]
+        if any(PurePosixPath(entry["path"]).is_relative_to(directory) for directory in directories)
+    }
+
+
+def stage_payload(
+    payload: Payload, architecture: str, runtime: str, cancel: threading.Event | None = None
+) -> Payload:
+    """Stage only the selected launcher and agent directories."""
+    cancel = cancel or threading.Event()
     manifest_bytes = _path(payload.root, "manifest.json").read_bytes()
     name = f"{payload.inspector_version}-{hashlib.sha256(manifest_bytes).hexdigest()[:12]}"
+    subset = cell_files(payload, architecture, runtime)
     parents = [Path(sys.prefix) / "wintestkit-inspector"]
     if os.environ.get("LOCALAPPDATA"):
         parents.append(Path(os.environ["LOCALAPPDATA"]) / "WinTestKit" / "inspector")
     last_error: OSError | None = None
     for parent in parents:
-        # Reuse a verified copy: most attaches find one, so they copy nothing.
-        if (parent / name).is_dir():
-            try:
-                existing = Payload(
-                    _path(parent, name), payload.manifest, payload.inspector_version, payload.signed
-                )
-                existing.verify()
-                if _path(existing.root, "manifest.json").read_bytes() == manifest_bytes:
-                    return existing
-            except (InspectorUnavailableError, OSError):
-                pass
         try:
             parent.mkdir(parents=True, exist_ok=True)
-            # Creating the temporary directory also checks that this location is writable.
-            temp = Path(tempfile.mkdtemp(prefix=".staging-", dir=parent))
-        except OSError as error:
-            last_error = error
-            continue
-        try:
-            for entry in payload.manifest["files"]:
-                source = _path(payload.root, entry["path"])
-                destination = _path(temp, entry["path"])
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, destination)
-            (temp / "manifest.json").write_bytes(manifest_bytes)
-            staged = Payload(temp, payload.manifest, payload.inspector_version, payload.signed)
-            staged.verify()
             final = _path(parent, name)
-            if final.exists():
-                existing = Payload(
-                    final, payload.manifest, payload.inspector_version, payload.signed
-                )
-                try:
-                    existing.verify()
-                    if _path(final, "manifest.json").read_bytes() != manifest_bytes:
-                        raise _mismatch("Inspector staged manifest mismatch")
-                    return existing
-                except (InspectorUnavailableError, OSError):
-                    final = _path(parent, f"{name}-{uuid.uuid4().hex}")
-            try:
-                temp.rename(final)
-            except FileExistsError:
-                # Another controller may have published the same name concurrently.
-                final = _path(parent, f"{name}-{uuid.uuid4().hex}")
-                temp.rename(final)
-            staged = Payload(final, payload.manifest, payload.inspector_version, payload.signed)
-            staged.verify()
-            for child in parent.iterdir():
-                if child != final and re.fullmatch(
-                    r".+-[0-9a-f]{12}(?:-[0-9a-f]{32})?", child.name
-                ):
+            key = hashlib.sha256(os.path.normcase(str(final.resolve())).encode()).hexdigest()
+            with named_mutex(
+                f"Local\\WinTestKit.Stage.{key}",
+                cancel,
+                "Another WinTestKit process is still staging the inspector payload",
+            ):
+                created = not final.exists()
+                final.mkdir(exist_ok=True)
+                staged = Payload(final, payload.manifest, payload.inspector_version, payload.signed)
+                for entry in payload.manifest["files"]:
+                    if entry["path"] not in subset:
+                        continue
+                    if cancel.is_set():
+                        raise InspectorUnavailableError(
+                            "Inspector attach was cancelled", code="cancelled"
+                        )
+                    destination = _path(final, entry["path"])
                     try:
-                        _path(parent, child.name)
-                        shutil.rmtree(child)
-                    except (OSError, InspectorUnavailableError):
+                        staged.verify({entry["path"]})
+                        continue
+                    except InspectorUnavailableError:
                         pass
-            return staged
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    source = _path(payload.root, entry["path"])
+                    fd, temp_name = tempfile.mkstemp(prefix=".staging-", dir=destination.parent)
+                    temp = Path(temp_name)
+                    try:
+                        digest = hashlib.sha256()
+                        with os.fdopen(fd, "wb") as output, source.open("rb") as input_stream:
+                            for chunk in iter(lambda: input_stream.read(1024 * 1024), b""):
+                                digest.update(chunk)
+                                output.write(chunk)
+                        if digest.hexdigest() != entry["sha256"]:
+                            raise _mismatch(f"Inspector payload hash mismatch: {source}")
+                        if hashlib.sha256(temp.read_bytes()).hexdigest() != entry["sha256"]:
+                            raise _mismatch(f"Inspector payload hash mismatch: {temp}")
+                        try:
+                            os.replace(temp, destination)
+                        except OSError:
+                            staged.verify({entry["path"]})
+                    finally:
+                        temp.unlink(missing_ok=True)
+                manifest = _path(final, "manifest.json")
+                if not manifest.exists() or manifest.read_bytes() != manifest_bytes:
+                    manifest.write_bytes(manifest_bytes)
+                if created:
+                    for child in parent.iterdir():
+                        if child != final and re.fullmatch(
+                            r".+-[0-9a-f]{12}(?:-[0-9a-f]{32})?", child.name
+                        ):
+                            try:
+                                _path(parent, child.name)
+                                shutil.rmtree(child)
+                            except (OSError, InspectorUnavailableError):
+                                pass
+                return staged
         except OSError as error:
             last_error = error
-            continue
-        finally:
-            shutil.rmtree(temp, ignore_errors=True)
     raise _mismatch(f"Cannot stage inspector payload: {last_error}")
 
 

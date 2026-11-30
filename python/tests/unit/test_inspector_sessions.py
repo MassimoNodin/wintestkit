@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -149,7 +152,7 @@ def test_attach_cleanup_failure_closes_authenticated_client(
             raise OSError("cleanup failed")
 
     payload = SimpleNamespace(
-        verify=lambda: None,
+        verify=lambda *args: None,
         inspector_version="1",
         launcher_for=lambda architecture: tmp_path / "launcher.exe",
         agent_for=lambda runtime: tmp_path / "agent.dll",
@@ -166,12 +169,13 @@ def test_attach_cleanup_failure_closes_authenticated_client(
     monkeypatch.setattr(probe, "agent_active", lambda pid: False)
     monkeypatch.setattr(sessions, "_validate_facts", lambda *args: None)
     staged = SimpleNamespace(
-        verify=lambda: None,
+        verify=lambda *args: None,
         inspector_version="1",
         launcher_for=lambda architecture: tmp_path / "staged" / "launcher.exe",
         agent_for=lambda runtime: tmp_path / "staged" / "agent.dll",
     )
-    monkeypatch.setattr(sessions, "_stage_payload", lambda original: staged)
+    monkeypatch.setattr("wintestkit.inspector.payload.cell_files", lambda *args: set())
+    monkeypatch.setattr(sessions, "_stage_payload", lambda original, *args: staged)
     monkeypatch.setattr(sessions, "_payload_path", lambda payload, path: path)
     monkeypatch.setattr(sessions.bootstrap, "create_bootstrap", lambda *args, **kwargs: settings)
 
@@ -203,7 +207,7 @@ def test_pipe_timeout_reports_agent_taken_by_another_session(
 ) -> None:
     """The agent exits without a pipe when another session won the race for it."""
     payload = SimpleNamespace(
-        verify=lambda: None,
+        verify=lambda *args: None,
         inspector_version="1",
         launcher_for=lambda architecture: tmp_path / "launcher.exe",
         agent_for=lambda runtime: tmp_path / "agent.dll",
@@ -229,7 +233,8 @@ def test_pipe_timeout_reports_agent_taken_by_another_session(
     monkeypatch.setattr(probe, "current_identity", lambda pid: IDENTITY)
     monkeypatch.setattr(probe, "agent_active", agent_active)
     monkeypatch.setattr(sessions, "_validate_facts", lambda *args: None)
-    monkeypatch.setattr(sessions, "_stage_payload", lambda payload: payload)
+    monkeypatch.setattr("wintestkit.inspector.payload.cell_files", lambda *args: set())
+    monkeypatch.setattr(sessions, "_stage_payload", lambda payload, *args: payload)
     monkeypatch.setattr(sessions, "_payload_path", lambda payload, path: path)
     monkeypatch.setattr(sessions.bootstrap, "create_bootstrap", lambda *args, **kwargs: settings)
     monkeypatch.setattr(sessions.launcher, "launch", lambda *args: SimpleNamespace(poll=lambda: 0))
@@ -368,7 +373,7 @@ def test_launcher_outcomes(
     directory = tmp_path / "session"
     directory.mkdir()
     payload = SimpleNamespace(
-        verify=lambda: None,
+        verify=lambda *args: None,
         inspector_version="1",
         launcher_for=lambda architecture: tmp_path / "launcher.exe",
         agent_for=lambda runtime: tmp_path / "agent.dll",
@@ -385,7 +390,8 @@ def test_launcher_outcomes(
     monkeypatch.setattr(probe, "agent_active", lambda pid: False)
     monkeypatch.setattr(sessions, "_loaded_agent_mismatch", lambda *args: False)
     monkeypatch.setattr(sessions, "_validate_facts", lambda *args: None)
-    monkeypatch.setattr(sessions, "_stage_payload", lambda payload: payload)
+    monkeypatch.setattr("wintestkit.inspector.payload.cell_files", lambda *args: set())
+    monkeypatch.setattr(sessions, "_stage_payload", lambda payload, *args: payload)
     monkeypatch.setattr(sessions, "_payload_path", lambda payload, path: path)
     monkeypatch.setattr(sessions.bootstrap, "create_bootstrap", lambda *args, **kwargs: settings)
     monkeypatch.setattr(sessions.bootstrap, "_no_reparse", lambda *args: None)
@@ -421,3 +427,97 @@ def test_launcher_log_tail(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     assert log_tail() == "last line"
     log.write_text("y" * 400)
     assert log_tail() == "y" * 300
+
+
+def test_named_mutex_serializes_processes_and_cancels() -> None:
+    from wintestkit.inspector.mutex import named_mutex
+
+    name = "Local\\WinTestKit.Test." + uuid.uuid4().hex
+    code = (
+        "import sys, threading; from wintestkit.inspector.mutex import named_mutex; "
+        "m = named_mutex(sys.argv[1], threading.Event(), 'timeout'); m.__enter__(); "
+        "print('ready', flush=True); sys.stdin.readline(); m.__exit__(None, None, None)"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", code, name], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert child.stdout is not None and child.stdout.readline().strip() == "ready"
+        cancel = threading.Event()
+        timer = threading.Timer(0.15, cancel.set)
+        timer.start()
+        with (
+            pytest.raises(InspectorUnavailableError) as error,
+            named_mutex(name, cancel, "timeout"),
+        ):
+            pytest.fail("mutex was not serialized")
+        timer.join()
+        assert error.value.code == "cancelled"
+        assert child.stdin is not None
+        child.stdin.write("\n")
+        child.stdin.flush()
+        assert child.wait(timeout=5) == 0
+        with named_mutex(name, threading.Event(), "timeout"):
+            pass
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+
+
+def test_attach_lock_wait_extends_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    from contextlib import contextmanager
+
+    @contextmanager
+    def slow_lock(*args):
+        time.sleep(0.1)
+        yield
+
+    registry = sessions.SessionRegistry()
+    observed = []
+    client = InspectorClient(
+        ScriptedTransport(lambda request: {"id": request["id"], "result": {"closed": True}}),
+        session(),
+    )
+    monkeypatch.setattr(sessions, "named_mutex", slow_lock)
+    monkeypatch.setattr(
+        registry,
+        "_attach_owned",
+        lambda identity, hwnd, deadline, entry: observed.append(deadline) or client,
+    )
+    deadline = time.monotonic() + 1
+    try:
+        registry.attach(IDENTITY, target_hwnd=None, deadline=deadline)
+        assert observed[0] >= deadline + 0.09
+    finally:
+        registry.close_all()
+
+
+def test_waiter_in_the_same_process_follows_the_owners_deadline_shift(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    registry = sessions.SessionRegistry()
+    client = InspectorClient(
+        ScriptedTransport(lambda request: {"id": request["id"], "result": {"closed": True}}),
+        session(),
+    )
+    owner_started = threading.Event()
+
+    def slow_owner(identity, hwnd, deadline, entry):
+        # Staging the payload took longer than the waiter's own budget.
+        entry.deadline_shift += 5.0
+        owner_started.set()
+        time.sleep(0.4)
+        return client
+
+    monkeypatch.setattr(registry, "_attach_owned", slow_owner)
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            owner = pool.submit(
+                registry.attach, IDENTITY, target_hwnd=None, deadline=time.monotonic() + 5
+            )
+            assert owner_started.wait(5)
+            waited = registry.attach(IDENTITY, target_hwnd=None, deadline=time.monotonic() + 0.1)
+            assert waited is client and owner.result() is client
+    finally:
+        registry.close_all()

@@ -65,7 +65,6 @@ def test_ok_and_closed(setup_agent):
         ("unsupportedTarget", "x64 Python"),
         ("agentVersionMismatch", "version"),
         ("payloadMismatch", "payload"),
-        ("timeout", "inspector request did not complete"),
         ("attachFailed", "permissions"),
     ],
 )
@@ -179,3 +178,17 @@ def test_launched_app_already_attached_fails(setup_agent, monkeypatch):
     check = doctor._check_wpf_agent(cfg, launch=True)
     assert check.status == "fail" and "alreadyAttached" in check.detail
     assert check.hint == inspector_error_hint("alreadyAttached")
+
+
+@pytest.mark.parametrize("code", ["timeout", "injectionStalled"])
+def test_attach_timeout_is_retryable(setup_agent, code):
+    cfg, _, registry = setup_agent
+
+    def fail(*args, **kwargs):
+        raise InspectorUnavailableError("failure", code=code)
+
+    registry.attach = fail
+    check = doctor._check_wpf_agent(cfg)
+    assert check.status == "warn"
+    assert check.detail == f"the agent did not attach in time ({code}: failure)"
+    assert "temporary" in check.hint and "antivirus" in check.hint and "again" in check.hint

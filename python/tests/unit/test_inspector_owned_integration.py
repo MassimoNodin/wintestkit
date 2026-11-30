@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from live_dotnet import live_dotnet_root
 
+from wintestkit import __version__
 from wintestkit.errors import InspectorUnavailableError
 from wintestkit.inspector import bootstrap, launcher
 from wintestkit.inspector.client import InspectorClient
@@ -100,7 +101,7 @@ def test_owned_net10_x64_attach_read_detach(monkeypatch: pytest.MonkeyPatch) -> 
         assert _hashes() == before
         client = registry.attach(facts.identity, target_hwnd=None, deadline=time.monotonic() + 10)
         assert client.session.state == "ready"
-        assert client.session.agent_version == "0.1.1rc2"
+        assert client.session.agent_version == __version__
         assert client.session.architecture == "x64"
         roots = client.roots(deadline=time.monotonic() + 2)
         assert roots.items
