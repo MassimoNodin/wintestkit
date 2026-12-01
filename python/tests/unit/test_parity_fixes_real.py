@@ -74,7 +74,7 @@ def test_unreadable_candidates_are_non_matches_and_counted(owned):
         # DataContext.Customer is an object, not a value: every candidate that has one is unreadable.
         missing = find_child(scope.app, "DataContext.Customer", "x", None)
         with pytest.raises(
-            ElementNotFoundError, match=r"candidates? could not be read \(unsupported"
+            ElementNotFoundError, match=r"candidates? could not be read \([^)]*unsupported: [1-9]"
         ):
             missing.resolve_once()
         # A search for a readable value is not aborted by those candidates.
