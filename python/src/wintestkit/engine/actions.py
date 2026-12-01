@@ -993,10 +993,13 @@ def type_text(
                         value = text if clear else str(_wpf_read(el, "value", "Value")) + text
                         _wpf_act(el, "set_value", "Value", value)
                         return "value"
-                    peer = WpfElement(el.client, focused.ref, el.process_id).as_uia()
-                    if _can_set_value(peer):
-                        patterns.set_value(peer, text if clear else patterns.get_value(peer) + text)
-                        return "value"
+                    if focused.ref != el.ref:
+                        peer = WpfElement(el.client, focused.ref, el.process_id).as_uia()
+                        if _can_set_value(peer):
+                            patterns.set_value(
+                                peer, text if clear else patterns.get_value(peer) + text
+                            )
+                            return "value"
                 except (NoUiaPeerError, InspectorError, UIAError):
                     log.debug("Focused element has no usable ValuePattern; falling back to keys")
             input.press("Ctrl+A Delete" if clear else "Ctrl+End")
