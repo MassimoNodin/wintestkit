@@ -1251,11 +1251,10 @@ def test_phase2_predicate_edges(owned, backend):
                 scope, Locator(automation_id="FixtureControl", where=((key, value),))
             )
         if backend == "auto":
-            with pytest.raises(InspectorError) as error:
-                resolve_all(
-                    scope, Locator(automation_id="FixtureControl", where=(("clr:Throwing", "x"),))
-                )
-            assert error.value.code == "exception"
+            throwing = Locator(automation_id="FixtureControl", where=(("clr:Throwing", "x"),))
+            assert not resolve_all(scope, throwing)
+            with pytest.raises(ElementNotFoundError, match="exception"):
+                resolve(scope, throwing)
 
 
 def _fixture_scenario(pid, name, value):
