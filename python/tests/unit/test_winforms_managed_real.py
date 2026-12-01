@@ -172,7 +172,7 @@ def test_a_hosted_control_is_read_and_found_by_managed_keys(hosted: App) -> None
     assert chart.get("clr:SeriesCount") == 7
     assert chart.get("clr:Footer.Text") == "Page 1 of 2"
     by_value = resolve(scope, Locator(where=(("clr:SeriesCount", 7),)))
-    assert by_value.get("type:Name") == "HostedSeriesChart"
+    assert read_property(by_value, "type:Name") == "HostedSeriesChart"
     by_name = finders.find_child(scope, "WinFormsControlName", "hostedSeriesChart", depth=None)
     assert by_name.get("type:Name") == "HostedSeriesChart"
 
