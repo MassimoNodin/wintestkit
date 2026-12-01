@@ -385,8 +385,9 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             if (found.Length == 1) return new StepPlan(PlanKind.Declared, found[0]);
             if (found.Length > 1) return new StepPlan(PlanKind.Slow, null);
             if (segment.Kind == "field") return new StepPlan(PlanKind.NoMember, null);
-            try { return System.ComponentModel.TypeDescriptor.GetProperties(type)[segment.Name] == null ? new StepPlan(PlanKind.NoMember, null) : new StepPlan(PlanKind.Slow, null); }
-            catch (Exception) { return new StepPlan(PlanKind.Slow, null); }
+            // Instance providers can expose properties absent from the type descriptor,
+            // including WPF attached properties. Resolve those against the instance.
+            return new StepPlan(PlanKind.Slow, null);
         }
 
         /// <summary>The element at <paramref name="index"/> of an array, list, default indexer or (bounded) sequence.</summary>

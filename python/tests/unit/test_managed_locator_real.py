@@ -15,7 +15,7 @@ from wintestkit.app import App
 from wintestkit.config import load_config
 from wintestkit.engine.locator import Locator, WindowLocator
 from wintestkit.engine.resolve import Scope, resolve, resolve_window
-from wintestkit.errors import InspectorReadError, InspectorUnavailableError
+from wintestkit.errors import ElementNotFoundError, InspectorUnavailableError
 from wintestkit.inspector.probe import identify
 from wintestkit.model import Page, Window
 from wintestkit.uia import win32
@@ -111,7 +111,9 @@ def test_owned_fixture_managed_locator(tmp_path, monkeypatch):
             assert selected.automation_id == "FixtureControl"
             assert runtime.inspector_sessions().status(facts.identity).state == "ready"
             password_before = _control(target.pid).get("Password", 0)
-            with pytest.raises(InspectorReadError, match="redacted"):
+            with pytest.raises(
+                ElementNotFoundError, match=r"candidates? could not be read \(redacted: 1\)"
+            ):
                 resolve(
                     scope, Locator(automation_id="FixtureControl", where=(("clr:Password", "x"),))
                 )

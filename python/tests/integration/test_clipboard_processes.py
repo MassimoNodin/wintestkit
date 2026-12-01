@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,7 +15,10 @@ from wintestkit.uia import win32
 
 pytestmark = pytest.mark.integration
 
-NOTEPAD = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "notepad.exe"
+FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / "wpf-inspector/tests/Fixtures/WpfFixture/bin/cells/net48-x64/WinTestKit.Fixture.exe"
+)
 
 
 @pytest.fixture
@@ -51,19 +53,19 @@ def test_process_and_wait_process_find_the_shell() -> None:
         finders.process("definitely-not-running-wtk.exe")
 
 
-@pytest.mark.skipif(not NOTEPAD.is_file(), reason="needs notepad.exe")
+@pytest.mark.skipif(not FIXTURE.is_file(), reason="publish the owned fixture first")
 def test_two_launched_apps_and_a_second_group_are_closed_at_the_end() -> None:
     with Apps(close_timeout=5) as apps:
-        first = apps.launch(NOTEPAD, startup_timeout=15)
-        second = apps.launch(NOTEPAD, startup_timeout=15)
+        first = apps.launch(FIXTURE, startup_timeout=15)
+        second = apps.launch(FIXTURE, startup_timeout=15)
         assert first.pids and second.pids and set(first.pids).isdisjoint(second.pids)
         assert first.main_window().native_window_handle != second.main_window().native_window_handle
     assert not first.is_running() and not second.is_running()
 
 
-@pytest.mark.skipif(not NOTEPAD.is_file(), reason="needs notepad.exe")
+@pytest.mark.skipif(not FIXTURE.is_file(), reason="publish the owned fixture first")
 def test_close_gracefully_and_kill_by_name() -> None:
-    app = App.launch(NOTEPAD, startup_timeout=15)
+    app = App.launch(FIXTURE, startup_timeout=15)
     assert app.close_gracefully(exit_timeout=10) in {"exited", "running"}
     if app.is_running():
         app.kill()

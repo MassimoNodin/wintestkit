@@ -784,6 +784,16 @@ def test_selecting_a_row_by_index_reads_no_text(monkeypatch: pytest.MonkeyPatch)
     assert big.texts == [] and max(big.items) == 2
 
 
+def test_selecting_a_row_by_name_stops_at_the_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    big = BigGrid(monkeypatch)
+    chosen: list[Any] = []
+    monkeypatch.setattr(actions, "_scroll_item", lambda row: None)
+    monkeypatch.setattr(actions, "select_self", chosen.append)
+    actions.select(big.grid, "name 4")
+    assert chosen == [big.rows[4]]
+    assert max(big.items) == 4
+
+
 def test_indexed_access_is_not_limited_to_500_rows(monkeypatch: pytest.MonkeyPatch) -> None:
     big = BigGrid(monkeypatch)
     monkeypatch.setattr(patterns, "grid_size", lambda el: (50_000, 2))

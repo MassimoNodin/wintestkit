@@ -53,13 +53,19 @@ def wait_until[T](
     __tracebackhide__ = True
     start = _clock()
     last_error: BaseException | None = None
+    first = True
     while True:
         wakers: list[Callable[[float], object]] = []
         operation_deadline = instant_deadline() if timeout == 0 else None
+        budget_deadline = operation_deadline or start + timeout
+        if first and operation_deadline is None:
+            # Allow the first query enough time to attach and make its request.
+            budget_deadline = max(budget_deadline, instant_deadline())
+        first = False
         token = _waker.set(wakers)
         try:
             try:
-                with query_budget(operation_deadline or start + timeout):
+                with query_budget(budget_deadline):
                     result = fn()
             finally:
                 _waker.reset(token)

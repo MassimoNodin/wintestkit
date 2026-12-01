@@ -27,6 +27,7 @@ from wintestkit.errors import (
     InspectorUnavailableError,
     InvalidLocatorError,
 )
+from wintestkit.inspector.handouts import owner_of
 from wintestkit.inspector.models import Scope as WireScope
 from wintestkit.inspector.probe import identify
 from wintestkit.uia import win32
@@ -971,7 +972,10 @@ def test_large_latency(owned):
                     result = client.query_find(wire, timeout_ms=2000, deadline=time.monotonic() + 5)
                     elapsed = (time.perf_counter() - start) * 1000
                     outcomes.append("match")
-                    client.release([result.match.object_id], deadline=time.monotonic() + 2)
+                    owner = owner_of(result.match)
+                    assert owner is not None
+                    owner.detach()
+                    client.release([(result.match.object_id, 1)], deadline=time.monotonic() + 2)
                 except InspectorError as error:
                     elapsed = (time.perf_counter() - start) * 1000
                     outcomes.append(error.code)
@@ -983,7 +987,10 @@ def test_large_latency(owned):
                 flush=True,
             )
             checks.append((median, set(outcomes), label))
-        client.release([mapping.object_ref.object_id], deadline=time.monotonic() + 2)
+        owner = owner_of(mapping.object_ref)
+        assert owner is not None
+        owner.detach()
+        client.release([(mapping.object_ref.object_id, 1)], deadline=time.monotonic() + 2)
         for median, outcomes, label in checks:
             assert outcomes == ({"match"} if label == "unique" else {"notFound"})
             assert median <= 100
@@ -1244,11 +1251,10 @@ def test_phase2_predicate_edges(owned, backend):
                 scope, Locator(automation_id="FixtureControl", where=((key, value),))
             )
         if backend == "auto":
-            with pytest.raises(InspectorError) as error:
-                resolve_all(
-                    scope, Locator(automation_id="FixtureControl", where=(("clr:Throwing", "x"),))
-                )
-            assert error.value.code == "exception"
+            throwing = Locator(automation_id="FixtureControl", where=(("clr:Throwing", "x"),))
+            assert not resolve_all(scope, throwing)
+            with pytest.raises(ElementNotFoundError, match="exception"):
+                resolve(scope, throwing)
 
 
 def _fixture_scenario(pid, name, value):

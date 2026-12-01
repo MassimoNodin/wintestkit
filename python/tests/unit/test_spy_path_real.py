@@ -41,11 +41,21 @@ def test_duplicate_path_real(owned: Any) -> None:
     pid = scope.app.main_window().process_id
     _fixture_scenario(pid, "openDuplicateItems", 0)
     try:
-        window = next(
-            node
-            for node in rpc("inspect.roots", {})
-            if node["info"]["processId"] == pid and node["info"]["name"] == "Duplicate items"
-        )
+        deadline = time.monotonic() + 10
+        while True:
+            window = next(
+                (
+                    node
+                    for node in rpc("inspect.roots", {})
+                    if node["info"]["processId"] == pid
+                    and node["info"]["name"] == "Duplicate items"
+                ),
+                None,
+            )
+            if window is not None:
+                break
+            assert time.monotonic() < deadline, "duplicate items window did not open"
+            time.sleep(0.1)
 
         def children(node: dict[str, Any]) -> list[dict[str, Any]]:
             start = time.monotonic()
@@ -87,7 +97,7 @@ def test_duplicate_path_real(owned: Any) -> None:
                             deadline=time.monotonic() + 5,
                         )
                         assert hit is not None
-                        assert [entry.object_ref.object_id for entry in hit.path[1:]] == [
+                        assert [entry.object_ref.object_id for entry in hit.path] == [
                             server.nodes[part["nodeId"]].ref.object_id for part in subchain[1:]
                         ]
                         print(

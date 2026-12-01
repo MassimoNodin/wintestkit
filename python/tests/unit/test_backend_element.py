@@ -1,4 +1,5 @@
 import gc
+import time
 import weakref
 from types import SimpleNamespace
 
@@ -6,7 +7,8 @@ import pytest
 
 from wintestkit.backends import WpfElement, uia_of
 from wintestkit.engine import actions
-from wintestkit.errors import InspectorError, NoUiaPeerError
+from wintestkit.engine.managed import query_budget
+from wintestkit.errors import InspectorDeadlineError, InspectorError, NoUiaPeerError
 from wintestkit.inspector.handouts import attach
 from wintestkit.inspector.models import ObjectRef, TypeInfo
 from wintestkit.inspector.models import Rect as AgentRect
@@ -74,6 +76,16 @@ def setup():
     return client, WpfElement(client, ref, 42)
 
 
+@pytest.mark.parametrize("read", ["state", "is_alive"])
+@pytest.mark.parametrize("remaining,expected", [(0.5, True), (5.0, False)])
+def test_state_timeout_marks_only_clipped_wait_budget(setup, remaining, expected, read):
+    client, element = setup
+    client.error = InspectorDeadlineError("timeout", code="timeout")
+    with query_budget(time.monotonic() + remaining), pytest.raises(InspectorDeadlineError) as error:
+        getattr(element, read)()
+    assert error.value.budget_exhausted is expected
+
+
 def test_identity_cache_refresh_and_state(setup):
     client, element = setup
     assert (element.automation_id, element.name, element.class_name, element.control_type) == (
@@ -106,6 +118,25 @@ def test_liveness_and_identity(setup):
     client.error = InspectorError("bad", code="internalError")
     with pytest.raises(InspectorError):
         element.is_alive()
+
+
+def test_window_identity_uses_exact_mapping_only_when_needed(setup, monkeypatch):
+    client, element = setup
+    peer = UIAElement(SimpleNamespace(GetRuntimeId=lambda: [9]))
+    monkeypatch.setattr(UIAElement, "native_window_handle", property(lambda self: 123))
+    monkeypatch.setattr("wintestkit.runtime.managed_element_identity", lambda other: ((9,), 123))
+    calls = []
+
+    def resolve(runtime_id, hwnd, *, deadline):
+        calls.append((runtime_id, hwnd))
+        return SimpleNamespace(status="exact", object_ref=element.ref)
+
+    monkeypatch.setattr(client, "resolve", resolve, raising=False)
+    assert element.same_as(peer)
+    assert calls == [((9,), 123)]
+    monkeypatch.setattr(UIAElement, "native_window_handle", property(lambda self: 456))
+    assert not element.same_as(peer)
+    assert len(calls) == 1
 
 
 def test_mapping_and_delegation(setup, monkeypatch):

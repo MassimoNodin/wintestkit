@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any, Protocol
 
 from wintestkit.backends.mapping import map_runtime_ids, map_state_at_point
-from wintestkit.engine.managed import operation_deadline
-from wintestkit.errors import InspectorError, InspectorReadError, NoUiaPeerError
+from wintestkit.engine.managed import in_query_budget, operation_deadline
+from wintestkit.errors import (
+    InspectorDeadlineError,
+    InspectorError,
+    InspectorReadError,
+    NoUiaPeerError,
+)
 from wintestkit.inspector.client import InspectorClient
 from wintestkit.inspector.handouts import owner_of
 from wintestkit.inspector.models import ElementState, ObjectRef
@@ -105,11 +111,20 @@ class WpfElement:
             self._identity = identity
         return self._identity
 
+    def _read_state(self) -> ElementState:
+        started = time.monotonic()
+        deadline = operation_deadline(2)
+        try:
+            return self.client.state_get(self.ref, timeout_ms=2000, deadline=deadline)
+        except InspectorDeadlineError as error:
+            # A clipped read can retry while the enclosing wait still has time.
+            if in_query_budget() and deadline < started + 2 and error.code == "timeout":
+                error.details.setdefault("reason", "queryBudget")
+            raise
+
     def _get_state(self) -> ElementState:
         if self._state is None:
-            self._state = self.client.state_get(
-                self.ref, timeout_ms=2000, deadline=operation_deadline(2)
-            )
+            self._state = self._read_state()
         return self._state
 
     def state(self) -> ElementState:
@@ -205,7 +220,7 @@ class WpfElement:
 
     def is_alive(self) -> bool:
         try:
-            self.client.state_get(self.ref, timeout_ms=2000, deadline=operation_deadline(2))
+            self._read_state()
         except InspectorError as error:
             if error.code in ("objectStale", "mappingFailed"):
                 return False
@@ -220,7 +235,17 @@ class WpfElement:
                 other.ref.generation,
             )
         state = self._get_state()
-        return bool(state.uia_runtime_id) and self.runtime_id == other.runtime_id
+        if state.uia_runtime_id and self.runtime_id == other.runtime_id:
+            return True
+        # A WPF window's peer can use a different runtime ID from the HWND
+        # provider. Ask the agent for the exact object behind that HWND.
+        if state.window_handle and other.native_window_handle == state.window_handle:
+            from wintestkit.runtime import managed_element_identity
+
+            rid, hwnd = managed_element_identity(other)
+            mapping = self.client.resolve(rid, hwnd, deadline=operation_deadline(2))
+            return mapping.status == "exact" and mapping.object_ref == self.ref
+        return False
 
     @property
     def cached_uia(self) -> UIAElement | None:

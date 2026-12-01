@@ -635,6 +635,7 @@ def test_agent_wait_chunks_until_satisfied(setup, monkeypatch):
     clock = SimpleNamespace(now=0.0)
     monkeypatch.setattr(resolver, "time", SimpleNamespace(monotonic=lambda: clock.now))
     monkeypatch.setattr(waits, "_clock", lambda: clock.now)
+    monkeypatch.setattr(waits, "instant_deadline", lambda: clock.now)
     monkeypatch.setattr(waits, "_sleep", lambda seconds: setattr(clock, "now", clock.now + seconds))
     chunks = []
 

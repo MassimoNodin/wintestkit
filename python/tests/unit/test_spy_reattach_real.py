@@ -68,7 +68,7 @@ def registry_size() -> int:
 
 
 def check_detach_attach(rpc: Rpc, pid: int, *, count_sessions: bool) -> None:
-    roots = result(rpc, "inspect.roots", {})
+    roots = result(rpc, "inspect.roots", {"includeOtherApps": True})
     window = next(node for node in roots if node["info"]["processId"] == pid)
     first = result(rpc, "inspect.children", {"nodeId": window["nodeId"], "tree": "visual"})
     assert first.get("attachRequired") is True
@@ -92,7 +92,7 @@ def check_detach_attach(rpc: Rpc, pid: int, *, count_sessions: bool) -> None:
         )
         assert stale["error"]["data"]["code"] == "objectStale", stale
         # A fresh tree walk gives the same object a new node.
-        roots = result(rpc, "inspect.roots", {})
+        roots = result(rpc, "inspect.roots", {"includeOtherApps": True})
         window = next(node for node in roots if node["info"]["processId"] == pid)
         selected = find(rpc, window, {"ScrollViewer"})["ScrollViewer"]
         assert members_of(rpc, session, selected["nodeId"])

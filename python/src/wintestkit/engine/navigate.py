@@ -20,7 +20,7 @@ from wintestkit.engine.diagnose import Diagnostic, quote
 from wintestkit.engine.locator import Locator
 from wintestkit.engine.query import query_all
 from wintestkit.errors import ActionError, ElementNotFoundError, UIAError
-from wintestkit.uia import input
+from wintestkit.uia import input, win32
 
 log = logging.getLogger("wintestkit.navigate")
 
@@ -299,6 +299,29 @@ def _open_submenu(item: TargetElement, mode: actions.InputMode) -> None:
         actions.expand(item, mode="pattern")
 
 
+def _await_popup_input(item: TargetElement) -> None:
+    """Wait until a popup covering this item actually receives input at its centre."""
+    rect = item.rect
+    if rect is None or rect.is_empty():
+        return
+    x, y = rect.center
+    popups = [
+        popup
+        for popup in actions._popup_roots(item)  # type: ignore[arg-type]
+        if (bounds := popup.rect) is not None
+        and bounds.left <= x < bounds.right
+        and bounds.top <= y < bounds.bottom
+    ]
+    if not popups:
+        return
+    handles = {popup.native_window_handle for popup in popups}
+    waits.wait_until(
+        lambda: win32.root_window(win32.WindowFromPoint(win32.POINT(x, y))) in handles,
+        actions._STABLE_TIMEOUT,
+        description="menu popup to receive input",
+    )
+
+
 def close_menus(levels: int) -> None:
     """Press Escape once per open menu level so that later steps are not blocked."""
     __tracebackhide__ = True
@@ -338,6 +361,8 @@ def click_menu_path(
             )
             if found is None:
                 raise _not_found("menu item", anchor, segment, segments[:index], names)
+            if mode == "mouse" and (index > 0 or base_open):
+                _await_popup_input(found)
             if index == len(segments) - 1:
                 actions.click(found, mode=mode)
                 return

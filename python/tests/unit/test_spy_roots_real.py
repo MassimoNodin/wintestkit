@@ -86,7 +86,7 @@ def test_managed_tree_survives_second_window(owned: Any) -> None:
         )
         levels = []
         parent = window
-        for expected in ("Border", "AdornerDecorator", None):
+        for expected in ("MainWindow", "Border", "AdornerDecorator", None):
             result = server.dispatch(
                 "inspect.children", {"nodeId": parent["nodeId"], "tree": "visual"}
             )
@@ -101,9 +101,9 @@ def test_managed_tree_survives_second_window(owned: Any) -> None:
             children = result["nodes"]
             levels.append([(child["nodeId"], child.get("identity")) for child in children])
             if expected:
-                parent = next(
-                    child for child in children if child["info"]["controlType"] == expected
-                )
+                matching = [child for child in children if child["info"]["controlType"] == expected]
+                assert matching, (expected, [child["info"]["controlType"] for child in children])
+                parent = matching[0]
         return levels
 
     first = fetch()

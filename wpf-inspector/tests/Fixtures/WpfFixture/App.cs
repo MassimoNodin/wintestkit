@@ -612,7 +612,7 @@ public static class Program
                         else if (cmd == "scenario")
                         {
                             string name = root.GetProperty("name").GetString() ?? ""; int value = root.TryGetProperty("value", out var v) ? v.GetInt32() : 0;
-                            if (name == "releaseHang") FixtureState.Hang.Set(); else if (name == "resetHang") FixtureState.Hang.Reset(); else if (name == "setSlowDelay") FixtureState.Delay = Math.Max(0, Math.Min(value, 60000)); else window.Dispatcher.BeginInvoke(new Action(() => window.Scenario(name, value)));
+                            if (name == "releaseHang") FixtureState.Hang.Set(); else if (name == "resetHang") FixtureState.Hang.Reset(); else if (name == "setSlowDelay") FixtureState.Delay = Math.Max(0, Math.Min(value, 60000)); else if (name == "openControls") window.Dispatcher.Invoke(new Action(() => window.Scenario(name, value))); else window.Dispatcher.BeginInvoke(new Action(() => window.Scenario(name, value)));
                         }
                         else response = new { error = "unknown command" };
                         writer.WriteLine(JsonSerializer.Serialize(response));

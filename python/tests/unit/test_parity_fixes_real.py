@@ -5,10 +5,11 @@ unit suite.
 """
 
 import os
+import time
 from dataclasses import replace
 
 import pytest
-from test_wpf_query_gate_real import config
+from test_wpf_query_gate_real import _fixture_scenario, config  # pyright: ignore[reportPrivateUsage]
 
 from wintestkit import runtime
 from wintestkit.errors import ElementNotFoundError
@@ -74,7 +75,7 @@ def test_unreadable_candidates_are_non_matches_and_counted(owned):
         # DataContext.Customer is an object, not a value: every candidate that has one is unreadable.
         missing = find_child(scope.app, "DataContext.Customer", "x", None)
         with pytest.raises(
-            ElementNotFoundError, match=r"candidates? could not be read \(unsupported"
+            ElementNotFoundError, match=r"candidates? could not be read \([^)]*unsupported: [1-9]"
         ):
             missing.resolve_once()
         # A search for a readable value is not aborted by those candidates.
@@ -98,6 +99,11 @@ def test_nested_type_reads_on_elements_rows_and_cells(owned):
 
 def test_offscreen_realized_list_item_scrolls_into_view(owned):
     scope, path = owned
+    _fixture_scenario(scope.app.main_window().process_id, "openControls", 0)
+    deadline = time.monotonic() + 10
+    while not any(w.automation_id == "ControlsWindow" for w in scope.app.top_level_windows()):
+        assert time.monotonic() < deadline
+        time.sleep(0.1)
     with auto(path):
         item = find_child(
             scope.app, ["ClrClassName", "WPFControlText"], ["ListBoxItem", "Six"], None
