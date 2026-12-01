@@ -52,7 +52,14 @@ def test_window_node_and_root_visual(app):
 def test_list_items_by_text_and_ordinal(app):
     box = find_child(main_view(app), "WPFControlName", "ParityList", 20)
     items = box.children()
-    assert [item.get("wpf:Text") for item in items] == ["Alpha", "Beta", "Gamma"]
+    # The ScrollContentPresenter creates an untemplated AdornerLayer alongside the items.
+    assert [item.label for item in items] == [
+        'WPFObject("ListBoxItem", "Alpha")',
+        'WPFObject("ListBoxItem", "Beta")',
+        'WPFObject("ListBoxItem", "Gamma")',
+        'WPFObject("AdornerLayer", "")',
+    ]
+    assert [item.get("wpf:Text") for item in items] == ["Alpha", "Beta", "Gamma", ""]
     assert items[1].label == 'WPFObject("ListBoxItem", "Beta")'
     beta = box.wpf_object("ListBoxItem", "Beta")
     assert beta.resolve().same_as(items[1].resolve())
@@ -66,7 +73,7 @@ def test_list_items_by_text_and_ordinal(app):
         assert selected.resolve().same_as(beta.resolve())
     assert not box.wpf_object("ListBoxItem", "Alpha", 2).exists()
     assert not box.wpf_object("ListBoxItem", "Delta").exists()
-    assert box.child_count == 3
+    assert box.child_count == 4
 
 
 def test_grid_row_and_cell_chain(app):
