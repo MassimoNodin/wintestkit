@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any, Protocol
 
 from wintestkit.backends.mapping import map_runtime_ids, map_state_at_point
-from wintestkit.engine.managed import operation_deadline
-from wintestkit.errors import InspectorError, InspectorReadError, NoUiaPeerError
+from wintestkit.engine.managed import in_query_budget, operation_deadline
+from wintestkit.errors import (
+    InspectorDeadlineError,
+    InspectorError,
+    InspectorReadError,
+    NoUiaPeerError,
+)
 from wintestkit.inspector.client import InspectorClient
 from wintestkit.inspector.handouts import owner_of
 from wintestkit.inspector.models import ElementState, ObjectRef
@@ -107,9 +113,15 @@ class WpfElement:
 
     def _get_state(self) -> ElementState:
         if self._state is None:
-            self._state = self.client.state_get(
-                self.ref, timeout_ms=2000, deadline=operation_deadline(2)
-            )
+            started = time.monotonic()
+            deadline = operation_deadline(2)
+            try:
+                self._state = self.client.state_get(self.ref, timeout_ms=2000, deadline=deadline)
+            except InspectorDeadlineError as error:
+                # A clipped read can retry while the enclosing wait still has time.
+                if in_query_budget() and deadline < started + 2 and error.code == "timeout":
+                    error.details.setdefault("reason", "queryBudget")
+                raise
         return self._state
 
     def state(self) -> ElementState:

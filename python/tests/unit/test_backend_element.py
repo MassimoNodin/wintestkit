@@ -1,4 +1,5 @@
 import gc
+import time
 import weakref
 from types import SimpleNamespace
 
@@ -6,7 +7,8 @@ import pytest
 
 from wintestkit.backends import WpfElement, uia_of
 from wintestkit.engine import actions
-from wintestkit.errors import InspectorError, NoUiaPeerError
+from wintestkit.engine.managed import query_budget
+from wintestkit.errors import InspectorDeadlineError, InspectorError, NoUiaPeerError
 from wintestkit.inspector.handouts import attach
 from wintestkit.inspector.models import ObjectRef, TypeInfo
 from wintestkit.inspector.models import Rect as AgentRect
@@ -72,6 +74,15 @@ def setup():
     client = Client()
     ref = ObjectRef("session", "object", 1, TypeInfo("T", "T", "A", "T, A", ()), "dispatcher")
     return client, WpfElement(client, ref, 42)
+
+
+@pytest.mark.parametrize("remaining,expected", [(0.5, True), (5.0, False)])
+def test_state_timeout_marks_only_clipped_wait_budget(setup, remaining, expected):
+    client, element = setup
+    client.error = InspectorDeadlineError("timeout", code="timeout")
+    with query_budget(time.monotonic() + remaining), pytest.raises(InspectorDeadlineError) as error:
+        element.state()
+    assert error.value.budget_exhausted is expected
 
 
 def test_identity_cache_refresh_and_state(setup):
