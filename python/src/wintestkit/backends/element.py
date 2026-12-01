@@ -220,7 +220,17 @@ class WpfElement:
                 other.ref.generation,
             )
         state = self._get_state()
-        return bool(state.uia_runtime_id) and self.runtime_id == other.runtime_id
+        if state.uia_runtime_id and self.runtime_id == other.runtime_id:
+            return True
+        # A WPF window's peer can use a different runtime ID from the HWND
+        # provider. Ask the agent for the exact object behind that HWND.
+        if state.window_handle and other.native_window_handle == state.window_handle:
+            from wintestkit.runtime import managed_element_identity
+
+            rid, hwnd = managed_element_identity(other)
+            mapping = self.client.resolve(rid, hwnd, deadline=operation_deadline(2))
+            return mapping.status == "exact" and mapping.object_ref == self.ref
+        return False
 
     @property
     def cached_uia(self) -> UIAElement | None:

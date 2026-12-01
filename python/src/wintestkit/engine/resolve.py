@@ -174,9 +174,9 @@ def _popup_matches(
     total_count = 0
     unreadable: list[Any] = []
     for window in scope.app.top_level_windows():
-        if window_root.same_as(window):
-            continue
         if window.class_name == "Popup" or window.control_type == "Menu":
+            if window_root.same_as(window):
+                continue
             if isinstance(window_root, WpfElement):
                 popup = route(window, force=True)
                 assert isinstance(popup, WpfElement)

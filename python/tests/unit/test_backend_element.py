@@ -108,6 +108,25 @@ def test_liveness_and_identity(setup):
         element.is_alive()
 
 
+def test_window_identity_uses_exact_mapping_only_when_needed(setup, monkeypatch):
+    client, element = setup
+    peer = UIAElement(SimpleNamespace(GetRuntimeId=lambda: [9]))
+    monkeypatch.setattr(UIAElement, "native_window_handle", property(lambda self: 123))
+    monkeypatch.setattr("wintestkit.runtime.managed_element_identity", lambda other: ((9,), 123))
+    calls = []
+
+    def resolve(runtime_id, hwnd, *, deadline):
+        calls.append((runtime_id, hwnd))
+        return SimpleNamespace(status="exact", object_ref=element.ref)
+
+    monkeypatch.setattr(client, "resolve", resolve, raising=False)
+    assert element.same_as(peer)
+    assert calls == [((9,), 123)]
+    monkeypatch.setattr(UIAElement, "native_window_handle", property(lambda self: 456))
+    assert not element.same_as(peer)
+    assert len(calls) == 1
+
+
 def test_mapping_and_delegation(setup, monkeypatch):
     client, element = setup
     peer = UIAElement(SimpleNamespace(GetRuntimeId=lambda: [1, 2]))
