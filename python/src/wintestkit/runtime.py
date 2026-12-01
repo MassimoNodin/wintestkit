@@ -20,7 +20,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from wintestkit.config import WtkConfig, load_config
-from wintestkit.errors import ActionError
+from wintestkit.errors import ActionError, ElementNotFoundError, WaitTimeoutError
 
 if TYPE_CHECKING:
     from wintestkit.app import App
@@ -717,6 +717,9 @@ def _failure_label(exc: BaseException) -> str:
     from), while the message, which may quote the text that was typed, is dropped.
     """
     __tracebackhide__ = True
+    # A hidden target can be absent from one backend and present but not ready in another.
+    if isinstance(exc, (ElementNotFoundError, WaitTimeoutError)):
+        return "notReady"
     current: BaseException | None = exc
     for _ in range(4):
         if current is None:

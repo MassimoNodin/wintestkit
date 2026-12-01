@@ -17,10 +17,13 @@ from fakes import FakeApp, FakeElement
 from wintestkit import effects, model, runtime
 from wintestkit.config import load_config
 from wintestkit.engine import resolve as resolver
+from wintestkit.engine.diagnose import Diagnostic
 from wintestkit.errors import (
     ActionError,
+    ElementNotFoundError,
     InspectorError,
     UIAError,
+    WaitTimeoutError,
     is_stale,
 )
 from wintestkit.inspector.client import InspectorClient
@@ -348,6 +351,22 @@ def test_a_redacted_action_failure_keeps_the_code_or_class_but_not_the_values(
     assert str(raised) == f"Sensitive action failed: {label} (details redacted)"
     assert SENTINEL not in str(raised) and SENTINEL not in str(record.to_dict())
     assert record.error is not None and label in record.error["message"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ElementNotFoundError(
+            Diagnostic(
+                kind="not_found", message="missing", locator="x", searched_in="x", match_count=0
+            )
+        ),
+        WaitTimeoutError("not visible", last_error=None, waited=1),
+    ],
+)
+def test_sensitive_unavailable_target_has_consistent_reason(error: BaseException) -> None:
+    raised, _ = fail_sensitive(error)
+    assert str(raised) == "Sensitive action failed: notReady (details redacted)"
 
 
 def test_the_code_is_found_through_the_exceptions_a_failure_was_raised_from() -> None:
