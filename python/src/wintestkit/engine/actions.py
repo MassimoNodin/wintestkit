@@ -199,7 +199,7 @@ def ensure_visible(el: TargetElement) -> None:
             try:
                 peer = el.as_uia()
                 _scroll_realized_item(peer, use_agent=False)
-                if _settled_visible(peer):
+                if _settled_visible(peer) and not el.as_live().is_offscreen:
                     return
             except (InspectorError, UIAError, ActionError):
                 if "ScrollItem" in _wpf_patterns(el):
