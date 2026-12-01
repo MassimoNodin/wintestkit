@@ -90,9 +90,12 @@ def test_password_classification_has_independent_deadline(monkeypatch):
     client.read = read
     target = WpfElement(client, ref("child"), 42)
     monkeypatch.setattr(target, "as_uia", lambda: pytest.fail("UIA mapping was attempted"))
-    with query_budget(time.monotonic() - 1):
+    started = time.monotonic()
+    with query_budget(started - 1):
         assert not actions.is_password(target)
-    assert 1.5 < deadlines[0] - time.monotonic() <= 2
+    # Windows' clock ticks every ~16 ms, so the deadline can equal the later reading plus 2 with
+    # a rounding error just above it; allow for that rather than for a longer budget.
+    assert started + 1.5 < deadlines[0] <= time.monotonic() + 2 + 1e-6
 
 
 @pytest.fixture

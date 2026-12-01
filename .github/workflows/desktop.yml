@@ -60,7 +60,7 @@ jobs:
           $files = @(Get-ChildItem python/tests/unit/*_real.py | Where-Object Name -NotIn @('test_inspector_matrix_real.py', 'test_stress_real.py') | ForEach-Object { $_.FullName })
           $files += "$env:GITHUB_WORKSPACE/python/tests/unit/test_inspector_owned_integration.py"
           $ErrorActionPreference = 'Continue'
-          uv run --directory python pytest -q -rf $files tests/integration --junitxml="$env:GITHUB_WORKSPACE/desktop-results/live.xml" 2>&1 | Tee-Object -FilePath desktop-results/live.log
+          uv run --directory python pytest -q -rf -p no:cacheprovider $files tests/integration --junitxml="$env:GITHUB_WORKSPACE/desktop-results/live.xml" 2>&1 | Tee-Object -FilePath desktop-results/live.log
           $result = $LASTEXITCODE
           $ErrorActionPreference = 'Stop'
           if ($result -ne 0) { exit $result }
@@ -75,7 +75,7 @@ jobs:
           WTK_STRESS: '1'
         run: |
           $ErrorActionPreference = 'Continue'
-          uv run --directory python pytest -q -rf tests/unit/test_stress_real.py --junitxml="$env:GITHUB_WORKSPACE/desktop-results/stress.xml" 2>&1 | Tee-Object -FilePath desktop-results/stress.log
+          uv run --directory python pytest -q -rf -p no:cacheprovider tests/unit/test_stress_real.py --junitxml="$env:GITHUB_WORKSPACE/desktop-results/stress.xml" 2>&1 | Tee-Object -FilePath desktop-results/stress.log
           $result = $LASTEXITCODE
           $ErrorActionPreference = 'Stop'
           if ($result -ne 0) { exit $result }
