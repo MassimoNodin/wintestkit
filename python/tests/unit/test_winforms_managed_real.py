@@ -183,7 +183,8 @@ def test_a_hosted_control_found_by_uia_reads_like_any_winforms_control(hosted: A
     hosted_control = next(
         element
         for element in _walk(window)
-        if element.class_name.startswith("WindowsForms") and element.automation_id
+        if element.class_name.startswith("WindowsForms")
+        and element.automation_id == "hostedSeriesChart"
     )
     assert read_property(hosted_control, "clr:SeriesCount") == 7
 
