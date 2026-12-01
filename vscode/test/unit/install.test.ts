@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   helper: vi.fn(),
   warning: vi.fn(),
   requirePip: vi.fn(async (executable: string, args: string[]) => ({ executable, args })),
-  check: vi.fn(async (): Promise<{ installed: boolean; version?: string }> => ({ installed: true, version: "0.1.1" })),
+  check: vi.fn(async (): Promise<{ installed: boolean; version?: string }> => ({ installed: true, version: "0.2.0" })),
   args: vi.fn(async (): Promise<string[] | undefined> => ["-m", "pip", "install", "--upgrade", "--force-reinstall", "wintestkit>=0.1.1,<0.2.0"]),
 }));
 vi.mock("node:child_process", () => ({ execFile: (...args: unknown[]) => {
@@ -47,10 +47,10 @@ import { compareReleaseVersions as compareVersions } from "../../src/compatibili
 describe("package versions", () => {
   it("compares numbers, not text", () => {
     expect(compareVersions("0.10.0", "0.9.9")).toBeGreaterThan(0);
-    expect(compareVersions("0.1.1", "0.1.1")).toBe(0);
+    expect(compareVersions("0.2.0", "0.2.0")).toBe(0);
     expect(compareVersions("0.1", "0.1.0")).toBe(0);
     expect(compareVersions("1.0.0", "0.99.99")).toBeGreaterThan(0);
-    expect(compareVersions("0.1.1+local", "0.1.1")).toBe(0);
+    expect(compareVersions("0.2.0+local", "0.2.0")).toBe(0);
   });
   it("finds the reason in pip's output", () => {
     expect(installFailure("Collecting x\nERROR: No matching distribution found for wintestkit\n")).toBe(
@@ -69,7 +69,7 @@ describe("installing the package", () => {
     expect(await installer.install(folder, "python.exe")).toBe(false);
     expect(installer.error).toBeTruthy();
   });
-  it.each(["0.1.0", "0.2.0", "invalid"])("does not report success if pip leaves incompatible %s installed", async (version) => {
+  it.each(["0.1.0", "0.3.0", "invalid"])("does not report success if pip leaves incompatible %s installed", async (version) => {
     finish(null);
     mocks.check.mockResolvedValue({ installed: true, version });
     const installer = new PackageInstaller(log);
@@ -85,7 +85,7 @@ describe("installing the package", () => {
     mocks.helper.mockReset().mockResolvedValue([]);
     mocks.warning.mockReset();
     mocks.requirePip.mockImplementation(async (executable, args) => ({ executable, args }));
-    mocks.check.mockResolvedValue({ installed: true, version: "0.1.1" });
+    mocks.check.mockResolvedValue({ installed: true, version: "0.2.0" });
     mocks.args.mockResolvedValue(["-m", "pip", "install", "--upgrade", "--force-reinstall", "wintestkit>=0.1.1,<0.2.0"]);
   });
   afterEach(() => vi.unstubAllGlobals());

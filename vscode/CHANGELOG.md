@@ -7,6 +7,10 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+## [0.2.0rc1] - 2026-12-01
+
+First 0.2 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.2.0rc1"`; add the `web` extra (`"wintestkit[inspector,web]==0.2.0rc1"`) for WebView2 content. The first upgrade from rc9 asks to close applications that still have the rc9 inspector loaded.
+
 - **Inspector attachment:** Two WinTestKit processes attaching to one application at the same moment (such as Spy and the extension's environment check) no longer time out: the second waits, then reports that the inspector is already attached. Copying and checking the inspector files no longer counts against `attach_timeout`, and only the files the application needs are read, so a 64-bit application never reads the x86 launcher. `wtk doctor` reports an attach timeout as a warning to run the check again instead of a failure. Before an upgrade, the extension also finds applications holding the copied inspector files.
 
 ## [0.1.1rc9] - 2026-11-29

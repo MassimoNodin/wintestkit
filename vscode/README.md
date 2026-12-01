@@ -138,7 +138,7 @@ updated Python package as well as the extension; after updating, run
 - Python 3.12 or later, selected through the
   [Python extension](https://marketplace.visualstudio.com/items?itemName=ms-python.python)
   (installed automatically as a dependency).
-- `wintestkit>=0.1.1rc3,<0.2.0` and RPC protocol 1 in that interpreter. The minimum matches the Python release shipped with the extension. If installed, `wintestkit-inspector` must match the core package.
+- `wintestkit>=0.2.0rc1,<0.3.0` and RPC protocol 1 in that interpreter. The minimum matches the Python release shipped with the extension. If installed, `wintestkit-inspector` must match the core package.
 - The application under test must run at the same elevation level as VS Code.
 
 An older or mismatched package blocks Spy and tests. Click **Upgrade wintestkit to 0.1.1rc3** to install `wintestkit[inspector]==0.1.1rc3` and restart the server. A newer backend offers **Update Extension**. Prereleases are accepted only on the prerelease channel.
