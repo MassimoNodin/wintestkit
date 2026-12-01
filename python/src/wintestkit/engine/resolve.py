@@ -224,7 +224,7 @@ def _query_root(root: TargetElement, link: Locator) -> TargetElement:
     """Map a UI Automation root when the link needs the managed object tree or properties."""
     __tracebackhide__ = True
     if managed_capable(root) and (
-        link.tree == "objects"
+        (link.tree == "objects" and not is_winforms_element(root))
         or any(
             isinstance(condition, ManagedCondition)
             for condition in resolve_where(link.where, link.describe_link(), link.taken())
