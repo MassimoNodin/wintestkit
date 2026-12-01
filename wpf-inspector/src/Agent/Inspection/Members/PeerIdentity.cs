@@ -199,11 +199,12 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     {
                         if (name == "selection_count") result = items.Count;
                         else if (int.TryParse(name.Substring("selection_name_".Length), out int index) && index >= 0 && index < items.Count)
-                            {
-                            var selectedPeer = SelectedItemPeer(itemsPeer, items[index]);
+                        {
                             var item = items[index];
+                            var selectedPeer = SelectedItemPeer(itemsPeer, item);
+                            // A grid row whose item has no ToString override is named by its cells.
                             var cellPeers = target is DataGrid && item.ToString() == item.GetType().FullName ? selectedPeer?.GetChildren() : null;
-                            var cellNames = cellPeers?.Select(child => child.GetName()).Where(name => !string.IsNullOrWhiteSpace(name)).ToArray();
+                            var cellNames = cellPeers?.Select(child => child.GetName()).Where(cell => !string.IsNullOrWhiteSpace(cell)).ToArray();
                             result = cellNames != null && cellNames.Length > 0 ? string.Join(" ", cellNames) : selectedPeer?.GetName();
                         }
                     }
