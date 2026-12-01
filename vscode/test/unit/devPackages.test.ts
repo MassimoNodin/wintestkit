@@ -23,7 +23,7 @@ function source() {
   } as unknown as vscode.Memento;
   return new DevPackages(state);
 }
-const wheel = (name = "wintestkit-0.1.2-py3-none-any.whl") => ({ scheme: "file", fsPath: "C:/Local packages/" + name });
+const wheel = (name = "wintestkit-0.2.1-py3-none-any.whl") => ({ scheme: "file", fsPath: "C:/Local packages/" + name });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -34,11 +34,11 @@ beforeEach(() => {
 describe("development package selection", () => {
   it("revalidates saved local wheel selections before invoking pip", async () => {
     const packages = new DevPackages({
-      get: () => ({ source: "local", wheel: wheel("wintestkit-0.2.0-py3-none-any.whl").fsPath }),
+      get: () => ({ source: "local", wheel: wheel("wintestkit-0.3.0-py3-none-any.whl").fsPath }),
     } as unknown as vscode.Memento);
     await expect(packages.arguments(folder)).rejects.toThrow("too new");
   });
-  it.each(["0.1.0", "0.2.0", ...(ALLOW_PRERELEASE ? [] : ["0.1.2rc1"]), "unknown"])("rejects incompatible local wheel %s", async (version) => {
+  it.each(["0.1.0", "0.3.0", ...(ALLOW_PRERELEASE ? [] : ["0.2.1rc1"]), "unknown"])("rejects incompatible local wheel %s", async (version) => {
     const packages = source();
     mocks.dialog.mockResolvedValue([wheel("wintestkit-" + version + "-py3-none-any.whl")]);
     await expect(packages.select(folder, "local")).rejects.toThrow("requires wintestkit");

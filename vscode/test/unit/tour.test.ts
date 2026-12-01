@@ -14,7 +14,7 @@ import { SetupTracker } from "../../src/setup/tracker";
 const probes = (overrides: Partial<HealthProbes> = {}): HealthProbes => ({
   interpreter: async () => "C:/py/python.exe",
   interpreterExists: () => true,
-  packageInfo: async () => ({ installed: true, version: "0.1.1" }),
+  packageInfo: async () => ({ installed: true, version: "0.2.0" }),
   doctor: async () => [],
   project: async () => ({ name: "demo", config: { "app.path": "C:/Apps/Demo.exe" } }),
   appRunning: () => true,
