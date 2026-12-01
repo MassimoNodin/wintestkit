@@ -12,7 +12,7 @@ import logging
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any, Literal
 
 from wintestkit import runtime
@@ -1295,10 +1295,6 @@ def _grid_selection(
 def selected_items(el: TargetElement) -> list[str]:
     """Names of the selected items of a list-like element."""
     __tracebackhide__ = True
-    if _is_grid(el):
-        rows = grid_data_rows(el)
-        selected = _grid_selection(el, rows)
-        return [row.text for row in rows if row.element.runtime_id in selected]
     if isinstance(el, WpfElement):
         available = _wpf_patterns(el)
         if "Selection" not in available:
@@ -1309,6 +1305,14 @@ def selected_items(el: TargetElement) -> list[str]:
         return [
             str(_wpf_read(el, f"selection_name_{index}", "Selection")) for index in range(count)
         ]
+    if _is_grid(el):
+        from wintestkit.engine.table import MAX_TABLE_ROWS
+
+        if patterns.grid_size(el)[0] > MAX_TABLE_ROWS:
+            return [item.name for item in patterns.selection(el)]
+        rows = grid_data_rows(el)
+        selected = _grid_selection(el, rows)
+        return [row.text for row in rows if row.element.runtime_id in selected]
     el = uia_of(el)
     if patterns.has_pattern(el, "Selection"):
         return [item.name for item in patterns.selection(el)]
@@ -1584,19 +1588,19 @@ def _wpf_select(el: WpfElement, item: Item, *, mode: InputMode, combo: bool) -> 
 def select(el: TargetElement, item: Item, *, mode: InputMode = "pattern") -> None:
     """Select an item of a combo box, list, grid, tree or tab control by name, regex or index."""
     __tracebackhide__ = True
-    if _is_grid(el):
-        chosen = _resolve_grid_item(el, item)
-        if mode == "mouse":
-            _click_item(el, chosen, ())
-        else:
-            _scroll_item(chosen)
-            select_self(chosen)
-        return
     if isinstance(el, WpfElement):
         kind = str(_wpf_read(el, "control_type"))
         if kind != "ComboBox" and "Selection" not in _wpf_patterns(el):
             raise ActionError(f"select() is not supported on {_short(el)}")
         _wpf_select(el, item, mode=mode, combo=kind == "ComboBox")
+        return
+    if _is_grid(el):
+        chosen = _resolve_grid_item(el, item, single=True)
+        if mode == "mouse":
+            _click_item(el, chosen, ())
+        else:
+            _scroll_item(chosen)
+            select_self(chosen)
         return
     el = uia_of(el)
     if el.control_type == "ComboBox":
@@ -2141,7 +2145,7 @@ def _managed_group_row(grid: WpfElement, row: UIAElement) -> bool | None:
         return None
 
 
-def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]:
+def _iter_grid_data_rows(el: TargetElement, limit: int | None = None) -> Iterator[GridRow]:
     """Data rows (no group headers or placeholders), stopping after ``limit`` when it is given.
 
     Named rows are checked lazily until a readable nonempty cell is found. Without a limit,
@@ -2156,11 +2160,11 @@ def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]
         raise ActionError(
             f"{_short(el)} has {count} rows; reading a table is limited to {MAX_TABLE_ROWS} rows"
         )
-    result: list[GridRow] = []
+    found = 0
     headers = grid_headers(el)
     hidden: set[int] = set()
     if not columns or limit == 0:
-        return result
+        return
     for index in range(count):
         for attempt in range(2):
             try:
@@ -2192,41 +2196,57 @@ def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]
                     and not any(candidate.cell_text(c) for c in range(columns))
                 ):
                     break
-                result.append(candidate)
+                yield candidate
+                found += 1
                 break
             except UIAError as exc:
                 if not exc.element_gone:
                     raise
                 if attempt == 1:
                     if isinstance(el, WpfElement):
-                        result.append(GridRow(index, None, grid, None, 0, columns, hidden, headers))
+                        yield GridRow(index, None, grid, None, 0, columns, hidden, headers)
+                        found += 1
                     break
-        if limit is not None and len(result) >= limit:
+        if limit is not None and found >= limit:
             break
-    return result
 
 
-def _resolve_grid_item(el: TargetElement, item: Item) -> UIAElement:
+def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]:
+    """Read data rows, excluding group headers and placeholders."""
+    return list(_iter_grid_data_rows(el, limit))
+
+
+def _resolve_grid_item(el: TargetElement, item: Item, *, single: bool = False) -> UIAElement:
     __tracebackhide__ = True
-    rows = (
-        grid_data_rows(el, item + 1 if item >= 0 else None)
-        if isinstance(item, int)
-        else grid_data_rows(el)
-    )
-    if isinstance(item, int):
-        found = rows[item] if 0 <= item < len(rows) else None
-    else:
-        found = next(
-            (
-                row
-                for row in rows
-                if _item_matches(item, row.text)
-                or any(_item_matches(item, text) for text in row.texts)
-            ),
-            None,
-        )
-    if found is not None:
-        return found.element
+    grid = uia_of(el)
+    count = patterns.grid_size(grid)[0]
+    from wintestkit.engine.table import MAX_TABLE_ROWS
+
+    # Virtualized grids can locate a named item without realizing every preceding row.
+    if (
+        count > MAX_TABLE_ROWS
+        and isinstance(item, str)
+        and patterns.has_pattern(grid, "ItemContainer")
+    ):
+        found = patterns.find_item_by_property(grid, None, "Name", item)
+        if found is not None:
+            patterns.realize(found)
+            return found
+    limit = item + 1 if isinstance(item, int) and item >= 0 else count + 1
+    rows: list[GridRow] = []
+    for row in _iter_grid_data_rows(el, limit):
+        rows.append(row)
+        if isinstance(item, int):
+            matched = len(rows) - 1 == item
+        else:
+            matched = _item_matches(item, row.text) or any(
+                _item_matches(item, text) for text in row.texts
+            )
+        if matched:
+            return row.element
+    if single:
+        available = [c for t in _ITEM_TYPES for c in query_all(grid, Locator(control_type=t))]
+        raise _item_not_found(grid, item, available)
     names = [row.text for row in rows]
     shown = ", ".join(quote(name[:120]) for name in names[:10]) or "none"
     if len(names) > 10:

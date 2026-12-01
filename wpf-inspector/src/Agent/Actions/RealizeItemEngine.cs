@@ -31,7 +31,7 @@ namespace WinTestKit.Inspector.Agent.Actions
             {
                 Kind = match.Kind, Path = match.Path, Value = match.Value, Pattern = match.Pattern, Flags = match.Flags
             }, inspector, registry);
-            int visited = 0, first = -1, matches = 0, count = 0;
+            int visited = 0, dataIndex = 0, first = -1, matches = 0, count = 0;
             bool done = false;
             while (!done)
             {
@@ -51,10 +51,15 @@ namespace WinTestKit.Inspector.Agent.Actions
                     {
                         token.ThrowIfCancellationRequested();
                         object item = control.Items[visited];
+                        if (control is DataGrid && (ReferenceEquals(item, System.Windows.Data.CollectionView.NewItemPlaceholder) || item is System.Windows.Data.CollectionViewGroup))
+                        {
+                            visited++;
+                            continue;
+                        }
                         bool found;
                         try
                         {
-                            if (predicate == null) found = visited == match.Index;
+                            if (predicate == null) found = dataIndex == match.Index;
                             else if (match.Path![0].Kind == "uia")
                             {
                                 ValueDto value = PeerIdentity.Read(control, "item_name_" + visited, registry, dispatcher);
@@ -68,6 +73,7 @@ namespace WinTestKit.Inspector.Agent.Actions
                         { throw ProtocolException.Deadline("Item search deadline reached."); }
                         if (found) { if (first < 0) first = visited; matches++; }
                         visited++;
+                        dataIndex++;
                         if (predicate == null && found) return true;
                     }
                     return visited >= count || visited >= search.MaxItems ||
