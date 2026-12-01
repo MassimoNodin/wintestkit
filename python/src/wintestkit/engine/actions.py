@@ -2213,6 +2213,7 @@ def _iter_grid_data_rows(el: TargetElement, limit: int | None = None) -> Iterato
 
 def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]:
     """Read data rows, excluding group headers and placeholders."""
+    __tracebackhide__ = True
     return list(_iter_grid_data_rows(el, limit))
 
 
