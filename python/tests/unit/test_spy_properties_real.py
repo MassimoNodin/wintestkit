@@ -158,7 +158,7 @@ def select_like_the_host(rpc: Rpc, session: dict[str, Any], node: dict[str, Any]
 
 @contextmanager
 def attached(rpc: Rpc, pid: int) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
-    roots = result(rpc, "inspect.roots", {})
+    roots = result(rpc, "inspect.roots", {"includeOtherApps": True})
     window = next(node for node in roots if node["info"]["processId"] == pid)
     first = result(rpc, "inspect.children", {"nodeId": window["nodeId"], "tree": "visual"})
     assert first.get("attachRequired") is True
@@ -194,7 +194,7 @@ def check_selection(rpc: Rpc, pid: int) -> None:
             )
             assert properties["source"] == "wpf"
             assert properties["properties"]["ClrFullClassName"].endswith(name)
-            assert properties["properties"]["Visible"] == "True"
+            assert properties["properties"]["Visible"] == "true"
             assert properties["ancestors"], "Parent needs the ancestors"
             # The Properties tab: members, then public getters read one by one after consent.
             members = pages(rpc, "inspect.managed.members", base)

@@ -211,7 +211,7 @@ def test_tree_properties_fields_and_methods_of_a_button(fixture: Any) -> None:
     assert properties["properties"]["ControlName"] == "button1"
     assert properties["properties"]["WinFormsControlText"] == "OK"
     assert properties["properties"]["ClrFullClassName"] == "System.Windows.Forms.Button"
-    assert properties["properties"]["Visible"] == "True"
+    assert properties["properties"]["Visible"] == "true"
     assert properties["uiaMapped"] is True and properties["ancestors"]
     assert properties["window"]["className"], "the Win32 Window group describes the control's HWND"
     rows = members(rpc, session, ref)
