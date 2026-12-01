@@ -76,12 +76,13 @@ def setup():
     return client, WpfElement(client, ref, 42)
 
 
+@pytest.mark.parametrize("read", ["state", "is_alive"])
 @pytest.mark.parametrize("remaining,expected", [(0.5, True), (5.0, False)])
-def test_state_timeout_marks_only_clipped_wait_budget(setup, remaining, expected):
+def test_state_timeout_marks_only_clipped_wait_budget(setup, remaining, expected, read):
     client, element = setup
     client.error = InspectorDeadlineError("timeout", code="timeout")
     with query_budget(time.monotonic() + remaining), pytest.raises(InspectorDeadlineError) as error:
-        element.state()
+        getattr(element, read)()
     assert error.value.budget_exhausted is expected
 
 

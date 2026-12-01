@@ -111,17 +111,20 @@ class WpfElement:
             self._identity = identity
         return self._identity
 
+    def _read_state(self) -> ElementState:
+        started = time.monotonic()
+        deadline = operation_deadline(2)
+        try:
+            return self.client.state_get(self.ref, timeout_ms=2000, deadline=deadline)
+        except InspectorDeadlineError as error:
+            # A clipped read can retry while the enclosing wait still has time.
+            if in_query_budget() and deadline < started + 2 and error.code == "timeout":
+                error.details.setdefault("reason", "queryBudget")
+            raise
+
     def _get_state(self) -> ElementState:
         if self._state is None:
-            started = time.monotonic()
-            deadline = operation_deadline(2)
-            try:
-                self._state = self.client.state_get(self.ref, timeout_ms=2000, deadline=deadline)
-            except InspectorDeadlineError as error:
-                # A clipped read can retry while the enclosing wait still has time.
-                if in_query_budget() and deadline < started + 2 and error.code == "timeout":
-                    error.details.setdefault("reason", "queryBudget")
-                raise
+            self._state = self._read_state()
         return self._state
 
     def state(self) -> ElementState:
@@ -217,7 +220,7 @@ class WpfElement:
 
     def is_alive(self) -> bool:
         try:
-            self.client.state_get(self.ref, timeout_ms=2000, deadline=operation_deadline(2))
+            self._read_state()
         except InspectorError as error:
             if error.code in ("objectStale", "mappingFailed"):
                 return False
