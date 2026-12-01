@@ -221,12 +221,14 @@ def _popup_matches(
 
 
 def _query_root(root: TargetElement, link: Locator) -> TargetElement:
-    """A UI Automation root (a grid row or cell) is searched through its WPF object when the link
-    holds managed conditions, which only the agent can evaluate."""
+    """Map a UI Automation root when the link needs the managed object tree or properties."""
     __tracebackhide__ = True
-    if managed_capable(root) and any(
-        isinstance(condition, ManagedCondition)
-        for condition in resolve_where(link.where, link.describe_link(), link.taken())
+    if managed_capable(root) and (
+        link.tree == "objects"
+        or any(
+            isinstance(condition, ManagedCondition)
+            for condition in resolve_where(link.where, link.describe_link(), link.taken())
+        )
     ):
         return to_managed(cast(UIAElement, root))
     return root
