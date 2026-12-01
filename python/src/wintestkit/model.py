@@ -1588,10 +1588,11 @@ class BoundControl(_BoundBase):
         __tracebackhide__ = True
         with self.step("scroll_into_view"):
             element = self.resolve(timeout)
-            if patterns.has_pattern(element, "VirtualizedItem"):
-                patterns.realize(element)
-            if patterns.has_pattern(element, "ScrollItem"):
-                patterns.scroll_into_view(element)
+            if not isinstance(element, WpfElement):
+                if patterns.has_pattern(element, "VirtualizedItem"):
+                    patterns.realize(element)
+                if patterns.has_pattern(element, "ScrollItem"):
+                    patterns.scroll_into_view(element)
             actions.ensure_visible(element)
 
     # -- reads (wait for the element to exist only) ---------------------------------------------

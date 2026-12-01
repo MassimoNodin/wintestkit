@@ -5,10 +5,11 @@ unit suite.
 """
 
 import os
+import time
 from dataclasses import replace
 
 import pytest
-from test_wpf_query_gate_real import config
+from test_wpf_query_gate_real import _fixture_scenario, config  # pyright: ignore[reportPrivateUsage]
 
 from wintestkit import runtime
 from wintestkit.errors import ElementNotFoundError
@@ -98,6 +99,11 @@ def test_nested_type_reads_on_elements_rows_and_cells(owned):
 
 def test_offscreen_realized_list_item_scrolls_into_view(owned):
     scope, path = owned
+    _fixture_scenario(scope.app.main_window().process_id, "openControls", 0)
+    deadline = time.monotonic() + 10
+    while not any(w.automation_id == "ControlsWindow" for w in scope.app.top_level_windows()):
+        assert time.monotonic() < deadline
+        time.sleep(0.1)
     with auto(path):
         item = find_child(
             scope.app, ["ClrClassName", "WPFControlText"], ["ListBoxItem", "Six"], None
