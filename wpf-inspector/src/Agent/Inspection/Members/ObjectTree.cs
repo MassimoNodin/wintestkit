@@ -26,7 +26,12 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
         internal static bool Hidden(DependencyObject value)
         {
             object? parent = (value as FrameworkElement)?.TemplatedParent ?? (value as FrameworkContentElement)?.TemplatedParent;
-            return parent is Control || parent is ItemsPresenter;
+            // PopupRoot adds a framework decorator outside the control template.
+            DependencyObject? visualParent = VisualParent(value);
+            return parent is Control || parent is ItemsPresenter ||
+                value is Decorator && visualParent != null &&
+                (visualParent.GetType().FullName == "System.Windows.Controls.Primitives.PopupRoot" ||
+                 visualParent is Decorator && Hidden(visualParent));
         }
 
         /// <summary>The object-tree children of <paramref name="parent"/> in visual order.</summary>
