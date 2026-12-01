@@ -2,6 +2,7 @@
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -373,6 +374,23 @@ def test_menu_mouse_mode_clicks_each_level(ui: Ui) -> None:
     bar = make_menu(ui)
     navigate.click_menu_path(bar, ["Edit", "Copy"], mode="mouse")
     assert ui.log == [("click mouse", "Edit"), ("click mouse", "Copy")]
+
+
+def test_menu_waits_for_popup_to_receive_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    item = SimpleNamespace(rect=Rect(10, 10, 20, 20))
+    popup = SimpleNamespace(rect=Rect(0, 0, 50, 50), native_window_handle=7)
+    monkeypatch.setattr(actions, "_popup_roots", lambda _: [popup])
+    hits = iter([3, 7])
+    monkeypatch.setattr(navigate.win32, "WindowFromPoint", lambda _: next(hits))
+    monkeypatch.setattr(navigate.win32, "root_window", lambda hwnd: hwnd)
+
+    def wait(fn, timeout, *, description):
+        assert not fn()
+        assert fn()
+        assert description == "menu popup to receive input"
+
+    monkeypatch.setattr(waits, "wait_until", wait)
+    navigate._await_popup_input(item)  # type: ignore[arg-type]
 
 
 def test_an_already_open_level_is_not_clicked_again(ui: Ui) -> None:
