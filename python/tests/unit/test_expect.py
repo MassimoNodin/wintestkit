@@ -115,6 +115,7 @@ def test_expect_inspector_deadline_at_budget_edge(page, world, steps, monkeypatc
     clock = FakeTime()
     monkeypatch.setattr(waits, "_clock", clock.clock)
     monkeypatch.setattr(waits, "_sleep", clock.sleep)
+    monkeypatch.setattr(waits, "instant_deadline", lambda: clock.now)
 
     class Client:
         calls = 0

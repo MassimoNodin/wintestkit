@@ -1,5 +1,7 @@
 """Unit tests for waits, using a fake clock."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
 
@@ -50,6 +52,42 @@ def not_found() -> ElementNotFoundError:
             match_count=0,
         )
     )
+
+
+@pytest.mark.parametrize(("timeout", "expected"), [(0.5, 2.0), (3.0, 3.0)])
+def test_first_attempt_has_at_least_instant_budget(
+    fake_time: FakeTime, monkeypatch: pytest.MonkeyPatch, timeout: float, expected: float
+) -> None:
+    deadlines: list[float | None] = []
+
+    @contextmanager
+    def capture_budget(deadline: float | None) -> Iterator[None]:
+        deadlines.append(deadline)
+        yield
+
+    monkeypatch.setattr(waits, "instant_deadline", lambda: 2.0)
+    monkeypatch.setattr(waits, "query_budget", capture_budget)
+    results = iter([None, "found"])
+    assert wait_until(lambda: next(results), timeout, description="item") == "found"
+    assert deadlines == [expected, timeout]
+
+
+def test_zero_timeout_keeps_instant_budget(
+    fake_time: FakeTime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deadlines: list[float | None] = []
+
+    @contextmanager
+    def capture_budget(deadline: float | None) -> Iterator[None]:
+        deadlines.append(deadline)
+        yield
+
+    monkeypatch.setattr(waits, "instant_deadline", lambda: 2.0)
+    monkeypatch.setattr(waits, "query_budget", capture_budget)
+    with pytest.raises(WaitTimeoutError):
+        wait_until(lambda: None, 0, description="item")
+    assert deadlines == [2.0]
+    assert fake_time.sleeps == []
 
 
 def test_immediate_success(fake_time: FakeTime) -> None:
@@ -262,8 +300,12 @@ def test_wait_for_state_visible_reraises_diagnostic(fake_time: FakeTime) -> None
         wait_for_state(get, "visible", 1, "x to appear")
 
 
-def test_wait_for_state_inspector_deadline_at_budget_edge(fake_time: FakeTime) -> None:
+def test_wait_for_state_inspector_deadline_at_budget_edge(
+    fake_time: FakeTime, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from wintestkit.backends.element import WpfElement
+
+    monkeypatch.setattr(waits, "instant_deadline", fake_time.clock)
 
     class Client:
         def state_get(self, ref, *, timeout_ms, deadline):
