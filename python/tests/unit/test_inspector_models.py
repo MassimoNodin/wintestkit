@@ -601,3 +601,21 @@ def test_python_owns_exactly_the_handles_the_agent_counts(path: Path) -> None:
     if fixture["schema"] in {"RequestEnvelope", "ResponseEnvelope"}:
         return  # envelopes are parsed in two steps; their results are covered by their own schemas
     assert wire_refs(fixture["instance"]) == owned, path.name
+
+
+def test_member_writable_roundtrip_and_validation() -> None:
+    data = {
+        "memberKey": "k",
+        "name": "N",
+        "category": "clrProperty",
+        "declaringType": "T",
+        "declaredType": "T",
+        "visibility": "public",
+        "readable": True,
+        "attributes": [],
+    }
+    assert Member.from_json({**data, "writable": True}).to_json()["writable"] is True
+    assert "writable" not in Member.from_json({**data, "writable": False}).to_json()
+    assert "writable" not in Member.from_json(data).to_json()
+    with pytest.raises(ValueError):
+        Member.from_json({**data, "writable": "yes"})

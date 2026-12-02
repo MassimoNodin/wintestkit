@@ -41,12 +41,44 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 }
                 foreach (FieldInfo field in current.GetFields(flags))
                 {
-                    if (field.Name.Contains("<") || field.IsDefined(typeof(CompilerGeneratedAttribute), false)) continue;
+                    if ((field.Name.Contains("<") || field.IsDefined(typeof(CompilerGeneratedAttribute), false)) && BackingPropertyName(field.Name) == null) continue;
                     if (field.IsStatic && (field.FieldType == typeof(DependencyProperty) || field.FieldType == typeof(DependencyPropertyKey) || field.FieldType == typeof(RoutedEvent))) continue;
                     result.Add(new Declaration(field));
                 }
             }
+            var candidates = new List<PropertyInfo>();
+            foreach (Type contract in type.GetInterfaces())
+            {
+                InterfaceMapping map;
+                try { map = type.GetInterfaceMap(contract); } catch (Exception) { continue; }
+                foreach (PropertyInfo property in contract.GetProperties())
+                {
+                    MethodInfo? getter = property.GetGetMethod();
+                    if (getter == null || getter.IsStatic || property.GetIndexParameters().Length != 0) continue;
+                    int index = Array.IndexOf(map.InterfaceMethods, getter);
+                    if (index >= 0 && !map.TargetMethods[index].IsPublic) candidates.Add(property);
+                }
+            }
+            foreach (PropertyInfo property in candidates)
+            {
+                if (result.Exists(d => d.Name == property.Name) || candidates.FindAll(p => p.Name == property.Name).Count != 1) continue;
+                result.Add(new Declaration(property));
+            }
             return result.ToArray();
+        }
+
+        internal static string? BackingPropertyName(string name)
+        {
+            const string suffix = ">k__BackingField";
+            if (!name.StartsWith("<", StringComparison.Ordinal) || !name.EndsWith(suffix, StringComparison.Ordinal)) return null;
+            string inner = name.Substring(1, name.Length - suffix.Length - 1);
+            if (inner.Length == 0 || !(char.IsLetter(inner[0]) || inner[0] == '_' || char.GetUnicodeCategory(inner[0]) == System.Globalization.UnicodeCategory.LetterNumber)) return null;
+            for (int i = 1; i < inner.Length; i++)
+            {
+                var category = char.GetUnicodeCategory(inner[i]);
+                if (!(char.IsLetterOrDigit(inner[i]) || category == System.Globalization.UnicodeCategory.LetterNumber || category == System.Globalization.UnicodeCategory.ConnectorPunctuation || category == System.Globalization.UnicodeCategory.NonSpacingMark || category == System.Globalization.UnicodeCategory.SpacingCombiningMark || category == System.Globalization.UnicodeCategory.Format)) return null;
+            }
+            return inner;
         }
     }
 

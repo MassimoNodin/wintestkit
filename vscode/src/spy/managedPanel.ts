@@ -73,7 +73,7 @@ export class ManagedPanel {
   private makeRows(items: Member[]): Row[] { return items.map((member) => ({ id: String(++this.rowSequence), member })); }
   constructor(private inspector: ManagedInspector, private send: (message: unknown) => void) { this.publish(); }
   private busyRead = false;
-  private publish(): void { const rows = (items: Row[]): unknown[] => items.map(({ page, itemPage, children, ...row }) => ({ ...row, ...(itemPage ? { itemPage: { nextToken: !!itemPage.nextPageToken } } : {}), ...(children ? { children: rows(children) } : {}), ...(page ? { page: { complete: page.complete, nextToken: !!page.nextToken } } : {}) })); this.send({ type: "managedPanel", visible: this.inspector.visible, state: this.inspector.state, failure: this.inspector.failure, install: MANAGED_INSTALL_HINT, object: this.object, rows: rows(this.rows), page: this.page && { complete: this.page.complete, nextToken: !!this.page.nextToken, diagnostics: this.page.diagnostics }, methods: { status: this.methodsStatus, items: this.methods, canInvoke: this.canInvoke && this.inspector.state === "ready", invoking: this.invoking, invocation: this.invocation, page: this.methodsPage && { complete: this.methodsPage.complete, nextToken: !!this.methodsPage.nextToken, diagnostics: this.methodsPage.diagnostics } }, bindings: this.bindings, bindingObjects: rows(this.bindingRows), styling: this.styling, stylingObjects: rows(this.stylingRows), events: this.events, busyRead: this.busyRead, readRemaining: this.rows.some((row) => this.autoEligible(row) && ((!row.value && row.autoStatus === "timed out") || row.value?.status === "timeout")), sequence: ++panelSequence }); }
+  private publish(): void { const rows = (items: Row[]): unknown[] => items.map(({ page, itemPage, children, ...row }) => ({ ...row, ...(itemPage ? { itemPage: { nextToken: !!itemPage.nextPageToken } } : {}), ...(children ? { children: rows(children) } : {}), ...(page ? { page: { complete: page.complete, nextToken: !!page.nextToken } } : {}) })); this.send({ type: "managedPanel", visible: this.inspector.visible, state: this.inspector.state, failure: this.inspector.failure, install: MANAGED_INSTALL_HINT, object: this.object, rows: rows(this.rows), page: this.page && { complete: this.page.complete, nextToken: !!this.page.nextToken, diagnostics: this.page.diagnostics }, methods: { status: this.methodsStatus, items: this.methods, canInvoke: this.canInvoke && this.inspector.state === "ready", invoking: this.invoking, invocation: this.invocation, page: this.methodsPage && { complete: this.methodsPage.complete, nextToken: !!this.methodsPage.nextToken, diagnostics: this.methodsPage.diagnostics } }, bindings: this.bindings, bindingObjects: rows(this.bindingRows), styling: this.styling, stylingObjects: rows(this.stylingRows), events: this.events, busyRead: this.busyRead, readRemaining: this.objectGroups().some(({ rows }) => rows.some((row) => this.autoEligible(row) && ((!row.value && row.autoStatus === "timed out") || row.value?.status === "timeout"))), sequence: ++panelSequence }); }
   select(node?: string, wpf = false): void { if (this.node === node && !wpf) return; this.busyRead = false; this.node = node; const epoch = ++this.epoch; this.canInvoke = false; void this.inspector.clearSpy(); this.object = undefined; this.rows = []; this.page = undefined; this.clearMethods(); this.bindings = []; this.bindingRows = []; this.clearStyling(); const selected = this.inspector.select(node); this.publish(); void Promise.resolve(selected).then(async () => { if (epoch !== this.epoch || !node) return; if (wpf) await this.inspector.reuseTreeSession(node); if (epoch !== this.epoch) return; if (!this.inspector.sessionInfo) { this.publish(); return; } const mapping = await this.inspector.resolve(node); if (epoch !== this.epoch) return; this.object = mapping?.status === "exact" ? mapping.object : undefined; if (this.object) await this.loadSelection(epoch, node, this.object); else this.publish(); }); }
   dispose(): void { this.disposed = true; this.epoch++; this.canInvoke = false; void this.inspector.clearSpy(); this.object = undefined; this.rows = []; this.clearStyling(); }
   private async loadSelection(epoch: number, node: string, object: ObjectRef): Promise<void> {
@@ -111,7 +111,8 @@ export class ManagedPanel {
   /** Stops the automatic read now: no further batch is sent and the rows keep what was read so far. */
   pauseAutoRead(): void { this.autoRun++; }
   /** Continues a paused read with the rest of the object's time budget; does nothing if there is nothing left to read. */
-  resumeAutoRead(): void { if (this.object && this.autoConsent && !this.disposed && this.rows.some((row) => this.autoPending(row))) void this.loadAutomatic(this.epoch, true); }
+  resumeAutoRead(): void { if (this.object && this.autoConsent && !this.disposed) void (async () => { const epoch = this.epoch; if (this.rows.some((row) => this.autoPending(row))) await this.loadAutomatic(epoch, true); for (const group of this.objectGroups().slice(1)) { if (epoch !== this.epoch || this.disposed) return; const parent = this.findParentRows(group.rows); if (parent && group.rows.some((row) => this.autoPending(row))) await this.readChildAutomatic(parent, epoch); } })(); }
+  private findParentRows(rows: Row[]): Row | undefined { const visit = (items: Row[]): Row | undefined => { for (const row of items) { if (row.children === rows) return row; const found = row.children && visit(row.children); if (found) return found; } return undefined; }; return visit([...this.rows, ...this.bindingRows, ...this.stylingRows]); }
   private autoPending(row: Row): boolean { return this.autoEligible(row) && !row.value && !row.autoStatus; }
   private async loadAutomatic(epoch: number, resume = false): Promise<void> {
     if (!resume) { this.autoBudget = AUTO_BUDGET_MS; const startedAt = Date.now(); await this.within(this.load(epoch, false, startedAt + this.autoBudget), startedAt + this.autoBudget); this.autoBudget -= Date.now() - startedAt; }
@@ -157,7 +158,7 @@ export class ManagedPanel {
   }
   private canRead(row: Row): boolean { const m = row.member; return !!m.pathSegment && ((m.readable && m.visibility === "public") || ((m.category === "clrField" || m.category === "staticField") && m.reason === "nonPublic" && m.pathSegment.kind === "field" && !!m.pathSegment.memberKey && !!m.pathSegment.declaringType)); }
   // Every readable value is read without a click: CLR properties, dependency and attached properties, fields, type facts.
-  // What the inspector cannot read (non-public properties, indexers, write-only ones) is never queued; the sidebar says why.
+  // What the inspector cannot read (non-public properties, indexers, write-only ones) is never queued.
   private autoEligible(row: Row): boolean {
     const { category, visibility, pathSegment } = row.member;
     if (!this.canRead(row)) return false;
@@ -268,17 +269,44 @@ export class ManagedPanel {
       visit(info, []);
     }
   }
+  private objectGroups(): { object: ObjectRef; rows: Row[] }[] {
+    const groups: { object: ObjectRef; rows: Row[] }[] = [];
+    const visit = (rows: Row[]) => { for (const row of rows) if (row.value?.object && row.children) { groups.push({ object: row.value.object, rows: row.children }); visit(row.children); } };
+    if (this.object) groups.push({ object: this.object, rows: this.rows });
+    visit(this.rows); visit(this.bindingRows); visit(this.stylingRows); return groups;
+  }
+  private async readChildAutomatic(row: Row, epoch: number): Promise<void> {
+    const object = row.value?.object, rows = row.children, run = this.autoRun; if (!object || !rows) return;
+    const live = () => epoch === this.epoch && run === this.autoRun && !this.disposed && row.value?.object === object && row.children === rows;
+    const allowed = await this.consent(); if (!live()) return;
+    if (!allowed) { rows.filter((child) => this.autoPending(child)).forEach((child) => child.autoStatus = "declined"); this.publish(); return; }
+    let budget = AUTO_BUDGET_MS;
+    for (let batch = rows.filter((child) => this.autoPending(child)).slice(0, AUTO_BATCH); batch.length; batch = rows.filter((child) => this.autoPending(child)).slice(0, AUTO_BATCH)) {
+      await this.inspector.yieldToUser(AUTO_YIELD_MS); if (!live()) return;
+      if (budget <= 0) { batch.forEach((child) => child.autoStatus = "timed out"); continue; }
+      const start = Date.now(), response = await this.within(this.inspector.spyRead({ objectId: object.objectId, generation: object.generation, paths: batch.map((child) => [child.member.pathSegment!]) as [ManagedPath, ...ManagedPath[]] }, true), start + budget);
+      budget -= Date.now() - start; if (!live()) return;
+      const values = response?.result?.values; if (!response || response.busy) this.busyRead = true;
+      batch.forEach((child, index) => { const value = values?.length === batch.length ? values[index]?.value : undefined; if (value) child.value = value; else child.autoStatus = response?.status || "timed out"; }); this.publish();
+    }
+  }
   private async loadChild(row: Row, epoch: number, append = false): Promise<void> {
-    const object = row.value?.object; if (!object) return;
-    const page = await this.inspector.members({ objectId: object.objectId, generation: object.generation, ...(append && row.page?.nextToken ? { pageToken: row.page.nextToken } : {}) });
-    if (epoch !== this.epoch || !page) return;
-    row.page = page; row.children = [...(append ? row.children || [] : []), ...this.makeRows(page.items)];
+    const object = row.value?.object, run = this.autoRun; if (!object || (!append && row.children)) return;
+    let token = append ? row.page?.nextToken : undefined;
+    if (!append) row.children = [];
+    for (let pages = 0; pages < 100; pages++) {
+      const page = await this.inspector.members({ objectId: object.objectId, generation: object.generation, ...(token ? { pageToken: token } : {}) });
+      if (epoch !== this.epoch || row.value?.object !== object || !page || this.disposed) return;
+      row.page = page; row.children!.push(...this.makeRows(page.items));
+      if (!page.nextToken || page.nextToken === token) break; token = page.nextToken;
+    }
     if (!append) await this.loadItems(row, epoch);
+    if (epoch === this.epoch && row.value?.object === object) { this.publish(); if (run === this.autoRun) await this.readChildAutomatic(row, epoch); }
   }
   private async loadItems(row: Row, epoch: number, append = false): Promise<void> {
     const object = row.value?.object; if (!object) return;
     const page = await this.inspector.items({ objectId: object.objectId, generation: object.generation, ...(append && row.itemPage?.nextPageToken ? { pageToken: row.itemPage.nextPageToken } : {}) });
-    if (epoch !== this.epoch || !page) return;
+    if (epoch !== this.epoch || row.value?.object !== object || this.disposed || !page) return;
     row.itemPage = page;
     if (page.kind === "notEnumerable") return;
     // Item rows are synthetic: they have no member of their own, so they cannot be read again, only expanded.
@@ -302,6 +330,8 @@ export class ManagedPanel {
     const available = synthetic ?? (scope ? parent?.children || [] : this.rows);
     const item = keys.length === 1 ? available.find((row) => row.member.memberKey === keys[0] && row.item) : undefined;
     if (item) { if (item.resource && !item.value) await this.loadResource(item, epoch); if (epoch !== this.epoch) return; if (expand && item.value?.object) await this.loadChild(item, epoch); this.publish(); return; }
+    const existing = expand && keys.length === 1 ? available.find((row) => row.member.memberKey === keys[0]) : undefined;
+    if (existing?.value?.object) { await this.loadChild(existing, epoch); this.publish(); return; }
     const rows = keys.map((key) => available.find((row) => row.member.memberKey === key)).filter((row): row is Row => !!row && this.canRead(row));
     if (!rows.length) return;
     for (const row of rows) {
@@ -340,7 +370,8 @@ export class ManagedPanel {
       const epoch = this.epoch, object = this.object, run = ++this.autoRun;
       if (!object || !await this.consent() || epoch !== this.epoch || run !== this.autoRun) return;
       // Type facts first: they identify the object, and a slow getter read before them could hold them up.
-      const remaining = this.rows.filter((row) => this.autoEligible(row) && ((!row.value && row.autoStatus === "timed out") || row.value?.status === "timeout"))
+      for (const { object, rows } of this.objectGroups()) {
+      const remaining = rows.filter((row) => this.autoEligible(row) && ((!row.value && row.autoStatus === "timed out") || row.value?.status === "timeout"))
         .sort((a, b) => Number(b.member.category === "typeMetadata") - Number(a.member.category === "typeMetadata"));
       for (let index = 0; index < remaining.length; index += AUTO_BATCH) {
         if (epoch !== this.epoch || run !== this.autoRun || this.disposed) return;
@@ -351,6 +382,7 @@ export class ManagedPanel {
         if (response?.busy) this.busyRead = true;
         batch.forEach((row, offset) => { const value = values?.length === batch.length ? values[offset]?.value : undefined; if (value) { row.value = value; row.autoStatus = undefined; } else row.autoStatus = response?.status || "timed out"; });
         this.publish();
+      }
       }
       return;
     }

@@ -2835,6 +2835,7 @@ export interface Member {
     "nonPublic" | "writeOnly" | "indexer" | "unsupportedType" | "ambiguous";
   wrapperKey?: Key;
   compatibilityAlias?: Identifier;
+  writable?: boolean;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

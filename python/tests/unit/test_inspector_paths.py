@@ -12,6 +12,7 @@ from wintestkit.inspector.paths import parse_managed_key
         ("type:FullName", ["type"], ["FullName"]),
         (r"clr:DataContext.A\.B", ["property", "property"], ["DataContext", "A.B"]),
         ("field:First.Next", ["field", "property"], ["First", "Next"]),
+        ("field:<Visible>k__BackingField", ["field"], ["<Visible>k__BackingField"]),
         (r"dp:Asm|Example.Owner::Property/A\/B", ["dependency", "property"], ["Property", "A/B"]),
         ("clr:Items[0]", ["property"], ["Items[0]"]),
         ("clr:Items[0].Name", ["property", "property"], ["Items[0]", "Name"]),
@@ -78,3 +79,17 @@ def test_invalid(key: str) -> None:
 def test_invalid_unicode_reports_locator_error() -> None:
     with pytest.raises(InvalidLocatorError):
         parse_managed_key("clr:\ud800")
+
+
+def test_backing_field_protocol_path() -> None:
+    from wintestkit.inspector.models import parse_path
+
+    path = [
+        {
+            "kind": "field",
+            "name": "<Visible>k__BackingField",
+            "declaringType": "Example",
+            "memberKey": "field-key",
+        }
+    ]
+    assert parse_path(path)[0].name == "<Visible>k__BackingField"

@@ -948,6 +948,9 @@
         },
         "compatibilityAlias": {
           "$ref": "#/$defs/Identifier"
+        },
+        "writable": {
+          "type": "boolean"
         }
       },
       "required": [

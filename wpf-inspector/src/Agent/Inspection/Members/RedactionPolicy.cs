@@ -36,12 +36,13 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
         }
         internal string? Match(string name)
         {
+            name = ReflectionCatalog.BackingPropertyName(name) ?? name;
             foreach (string rule in rules)
                 if (name.IndexOf(rule, StringComparison.OrdinalIgnoreCase) >= 0) return rule;
             return null;
         }
         internal static bool IsPasswordIdentity(Type declaringType, string name) =>
-            declaringType == typeof(PasswordBox) && (name == "Password" || name == "SecurePassword");
+            declaringType == typeof(PasswordBox) && ((ReflectionCatalog.BackingPropertyName(name) ?? name) == "Password" || (ReflectionCatalog.BackingPropertyName(name) ?? name) == "SecurePassword");
 
         internal static bool IsAllowedOnProtected(IReadOnlyList<PathSegment> path, Declaration? declaration)
         {

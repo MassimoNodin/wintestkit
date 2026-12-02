@@ -49,7 +49,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 var getter = d.Property?.GetGetMethod(true);
                 bool isPublic = d.Field != null ? d.Field.IsPublic : getter != null && getter.IsPublic;
                 string? reason = d.Property != null && d.Property.GetIndexParameters().Length != 0 ? "indexer" : d.Property != null && getter == null ? "writeOnly" : !isPublic ? "nonPublic" : Declaration.Unsupported(d.ValueType) ? "unsupportedType" : null;
-                var row = new MemberInfo { MemberKey = d.Key, Name = d.Name, Category = d.Property != null ? (d.IsStatic ? "staticProperty" : "clrProperty") : (d.IsStatic ? "staticField" : "clrField"), DeclaringType = Declaration.TypeName(d.DeclaringType), DeclaredType = Declaration.TypeName(d.ValueType), Visibility = VisibilityOf(d.Field, getter ?? d.Property?.GetSetMethod(true)), Readable = reason == null, Reason = reason,
+                var row = new MemberInfo { MemberKey = d.Key, Name = d.Name, Category = d.Property != null ? (d.IsStatic ? "staticProperty" : "clrProperty") : (d.IsStatic ? "staticField" : "clrField"), DeclaringType = Declaration.TypeName(d.DeclaringType), DeclaredType = Declaration.TypeName(d.ValueType), Visibility = VisibilityOf(d.Field, getter ?? d.Property?.GetSetMethod(true)), Readable = reason == null, Reason = reason, Writable = d.Property != null && d.Property.GetSetMethod(false) != null && d.Property.GetIndexParameters().Length == 0,
                     PathSegment = new PathSegment { Kind = d.Property != null ? "property" : "field", Name = d.Name, DeclaringType = Declaration.TypeName(d.DeclaringType), MemberKey = d.Key }, Attributes = Attributes(d, diagnostics) };
                 rows.Add(row);
             }
@@ -67,7 +67,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     continue;
                 }
                 string? reason = descriptor.Ambiguous ? "ambiguous" : Declaration.Unsupported(descriptor.PropertyType) ? "unsupportedType" : null;
-                rows.Add(new MemberInfo { MemberKey = descriptor.Key, Name = descriptor.Name, Category = "clrProperty", DeclaringType = Declaration.TypeName(descriptor.ComponentType), DeclaredType = Declaration.TypeName(descriptor.PropertyType), Visibility = "public", Readable = reason == null, Reason = reason, PathSegment = new PathSegment { Kind = "property", Name = descriptor.Name, DeclaringType = Declaration.TypeName(descriptor.ComponentType), MemberKey = descriptor.Key } });
+                rows.Add(new MemberInfo { MemberKey = descriptor.Key, Name = descriptor.Name, Category = "clrProperty", DeclaringType = Declaration.TypeName(descriptor.ComponentType), DeclaredType = Declaration.TypeName(descriptor.PropertyType), Visibility = "public", Readable = reason == null, Reason = reason, Writable = !descriptor.Descriptor.IsReadOnly, PathSegment = new PathSegment { Kind = "property", Name = descriptor.Name, DeclaringType = Declaration.TypeName(descriptor.ComponentType), MemberKey = descriptor.Key } });
                 diagnostics.Add(new Diagnostic { Code = "descriptorAttributesUnavailable", Message = "Descriptor-only attributes are not materialized.", Category = "attribute" });
             }
             if (target is DependencyObject dependencyObject)
@@ -80,7 +80,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     var wrapper = (entry.IsAttached || entry.Descriptor?.IsAttached == true) ? null : declarations.FirstOrDefault(d => d.Property != null && d.Name == dp.Name && d.ValueType == dp.PropertyType && (d.DeclaringType == dp.OwnerType || (entry.Descriptor != null && d.DeclaringType == entry.Descriptor.ComponentType) || d.BaseProperties.Any(property => property.DeclaringType == dp.OwnerType)));
                     if (wrapper != null) { MemberInfo? row = rows.FirstOrDefault(r => r.MemberKey == wrapper.Key); if (row != null) row.WrapperKey = entry.Key; }
                     bool unsupported = Declaration.Unsupported(dp.PropertyType);
-                    rows.Add(new MemberInfo { MemberKey = entry.Key, Name = dp.Name, Category = (entry.IsAttached || entry.Descriptor?.IsAttached == true) ? "attachedProperty" : "dependencyProperty", DeclaringType = Declaration.TypeName(dp.OwnerType), DeclaredType = Declaration.TypeName(dp.PropertyType), Visibility = "public", Readable = !unsupported, Reason = unsupported ? "unsupportedType" : null, WrapperKey = wrapper?.Key, Dependency = metadata, PathSegment = new PathSegment { Kind = "dependency", Name = dp.Name, OwnerType = Declaration.TypeName(dp.OwnerType), OwnerAssembly = Declaration.AssemblyName(dp.OwnerType) } });
+                    rows.Add(new MemberInfo { MemberKey = entry.Key, Name = dp.Name, Category = (entry.IsAttached || entry.Descriptor?.IsAttached == true) ? "attachedProperty" : "dependencyProperty", DeclaringType = Declaration.TypeName(dp.OwnerType), DeclaredType = Declaration.TypeName(dp.PropertyType), Visibility = "public", Readable = !unsupported, Writable = !dp.ReadOnly, Reason = unsupported ? "unsupportedType" : null, WrapperKey = wrapper?.Key, Dependency = metadata, PathSegment = new PathSegment { Kind = "dependency", Name = dp.Name, OwnerType = Declaration.TypeName(dp.OwnerType), OwnerAssembly = Declaration.AssemblyName(dp.OwnerType) } });
                     }
                     catch (Exception ex) { diagnostics.Add(new Diagnostic { Code = "discoveryFailed", Message = ex.GetType().FullName ?? "Exception", Category = "dependency" }); }
                 }
@@ -179,7 +179,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 foreach (PathSegment segment in path) segment.ToJson();
             }
             PathSegment first = path[0];
-            if (first.Kind == "property" && ReflectionCatalog.Get(root.GetType()).Any(declaration =>
+            if ((first.Kind == "property" || first.Kind == "field") && ReflectionCatalog.Get(root.GetType()).Any(declaration =>
                 declaration.Name == first.Name && RedactionPolicy.IsPasswordIdentity(declaration.DeclaringType, declaration.Name) &&
                 (first.MemberKey == null || first.MemberKey == declaration.Key) &&
                 (first.DeclaringType == null || first.DeclaringType == Declaration.TypeName(declaration.DeclaringType))))

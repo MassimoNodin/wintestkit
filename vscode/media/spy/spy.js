@@ -47,6 +47,7 @@
     root.tabIndex = -1; ancestors.set(data.object.objectId, root);
     const renderRow = (row, container, scope) => {
       const m = row.member, v = row.value;
+      if ((!row.item && !managedReadable(m)) || ["notReadable", "unsupported"].includes(v?.status) || (m.category === "typeMetadata" && !["Name", "FullName"].includes(m.name))) return;
       if (query && ![m.name, m.declaringType, m.declaredType].some((x) => String(x).toLowerCase().includes(query))) return;
       const box = managedNode("div", ""); box.className = "managed-row";
       const check = document.createElement("input"); check.type = "checkbox"; check.className = "managed-check"; check.dataset.key = m.memberKey; check.dataset.scope = scope || ""; check.disabled = !m.pathSegment || !m.readable || m.visibility !== "public"; box.append(check);
@@ -85,7 +86,7 @@
   element("managed-export").addEventListener("click", () => post("managedCopy", { kind: "export" }));
   element("managed-install-copy").addEventListener("click", () => post("copy", { text: 'pip install "wintestkit[inspector]"' }));
   element("managed-search").addEventListener("input", renderManaged);
-  element("managed-read-visible").addEventListener("click", () => { const checks = [...document.querySelectorAll("#sidebar-rows .managed-check:checked")].filter((check) => !check.disabled).slice(0, 32); if (checks.length) post("managedReadVisible", { memberKeys: checks.map((check) => check.dataset.key), scopes: checks.map((check) => check.dataset.scope) }); });
+  element("managed-read-visible").addEventListener("click", () => { const checks = [...document.querySelectorAll("#managed-groups .managed-check:checked")].filter((check) => !check.disabled).slice(0, 32); if (checks.length) post("managedReadVisible", { memberKeys: checks.map((check) => check.dataset.key), scopes: checks.map((check) => check.dataset.scope) }); });
   window["addEventListener"]("message", (event) => { const data = event.data; if (data?.type !== "managedPanel" || data.sequence < managedSequence) return; managedSequence = data.sequence; managedSnapshot = data; renderManaged(); renderSidebar(); });
 
   let tutorialView;
@@ -814,6 +815,7 @@
   let currentProperties;
   let selectedProperties;
   const expandedProperties = new Set();
+  const expandedManaged = new Set();
   let propertiesNodeId;
   const propertyToggles = new Map();
   const MAX_PROPERTY_DEPTH = 8;
@@ -1014,7 +1016,7 @@
         const short = text.length > 160 ? text.slice(0, 157) + "…" : text;
         return label === "Meaning" ? short : `${label}: ${short}`;
       });
-    return [item.name, ...lines].join("\n");
+    return [item.name, ...(item.writable ? ["Settable: yes"] : []), ...lines].join("\n");
   };
   // What each Standard row means, in one line.
   const STANDARD_MEANING = {
@@ -1081,28 +1083,12 @@
     }));
   };
   const redactedLabel = (name, value) => value.redactionRule === "identity" ? (name === "Password" || name === "SecurePassword" ? "Redacted: password" : "Redacted: element has no automation peer") : `Redacted (rule: ${value.redactionRule || "unknown"})`;
-  const UNREADABLE_REASONS = {
-    writeOnly: "write-only property",
-    indexer: "indexer, it needs arguments",
-
-    unsupportedType: "its type is not supported",
-    ambiguous: "the name matches more than one member",
-  };
-  /** Why the inspector will not read a member: its own reason, in words. */
-  function unreadableReason(member) {
-    const access = { protectedInternal: "protected internal", privateProtected: "private protected" }[member.visibility] || member.visibility;
-    if (member.reason === "nonPublic" || (!member.reason && access && access !== "public")) return `${access || "non-public"} member, only public members are read`;
-    return UNREADABLE_REASONS[member.reason] || (member.pathSegment ? "the inspector cannot read this member" : "the member has no read path");
-  }
   /** What a .NET row shows as its value: the value itself, or the real reason there is none. */
   function managedValueText(row) {
     const v = row.value;
     if (row.text !== undefined) return row.text;
-    if (!v && !managedReadable(row.member)) return `Not readable: ${unreadableReason(row.member)}`;
-    if (v && v.status === "notReadable") return `Not readable: ${unreadableReason(row.member)}`;
-    if (v && v.status === "unsupported") return `Not readable: ${UNREADABLE_REASONS.unsupportedType}`;
     if (!v) return row.autoStatus === "timed out" ? "(timed out)" : row.autoStatus === "unavailable" ? "(unavailable)" : row.autoStatus === "declined" ? "Not read (automatic reading is off)" : row.autoStatus ? `(${row.autoStatus})` : "Not read";
-    if (v.status === "ok") return v.scalar !== undefined ? (v.scalar === "" ? '""' : String(v.scalar)) : v.kind === "null" ? "null" : v.runtimeType || v.kind || "ok";
+    if (v.status === "ok") return v.kind === "null" ? "(Null Object)" : v.scalar !== undefined ? (v.scalar === "" ? '""' : String(v.scalar)) : ["object", "array"].includes(v.kind) ? "(Object)" : v.runtimeType || v.kind || "ok";
     if (v.status === "exception") return getterFailureText(v);
     if (v.status === "timeout") return "(timed out)";
     if (v.status === "redacted") return redactedLabel(row.member.name, v);
@@ -1312,7 +1298,6 @@
         const object = objects.find((item) => item.binding?.memberKey === info.memberKey && item.binding.field === field && item.binding.path.join("/") === path.join("/"));
         if (!object) { add(label, managedValueText({ value, member: { name: label } })); return; }
         const flat = managedRows(false, { rows: [object], scope: BINDING_SCOPE, prefix, group }).map(scrub);
-        if (!object.children && flat.length) flat[0].toggle = { expanded: false, label: "Expand " + prefix + label, run: () => post("managedExpand", flat[0].menu.address) };
         rows.push(...flat);
       };
       const relative = binding.relativeSource;
@@ -1365,7 +1350,6 @@
       const object = value?.status === "ok" && value.object ? objects.find((item) => item.styling?.slot === slot) : undefined;
       if (!object) { plain(group, name, managedValueText({ value, member: { name } }), description); return; }
       const flat = managedRows(false, { rows: [{ ...object, member: { ...object.member, name } }], scope: STYLING_SCOPE, prefix: "", group }).map(scrub);
-      if (!object.children && flat.length) flat[0].toggle = { expanded: false, label: "Expand " + name, run: () => post("managedExpand", flat[0].menu.address) };
       rows.push(...flat);
     };
     const more = (group, name, shown, total, what) => { if (total > shown) plain(group, name, `${total - shown} more ${what} not shown`); };
@@ -1420,11 +1404,10 @@
     const resourceRow = (name, slot, entry) => {
       const object = objects.find((item) => item.styling?.slot === slot), description = [["Key", entry.key], ["Key kind", entry.keyKind], ["Position", entry.index]];
       if (!object) { plain(resource, name, "(expand to read)", description); return; }
-      const flat = managedRows(false, { rows: [{ ...object, member: { ...object.member, name } }], scope: STYLING_SCOPE, prefix: "", group: resource }).map(scrub);
+      const flat = managedRows(false, { rows: [{ ...object, resource: object.resource || true, member: { ...object.member, name } }], scope: STYLING_SCOPE, prefix: "", group: resource }).map(scrub);
       if (!flat.length) return;
       flat[0].description = [...flat[0].description, ...description, ["Value type", object.valueType]];
-      if (!object.value) flat[0].toggle = { expanded: false, label: "Read the value of " + name, run: () => post("managedExpand", flat[0].menu.address) };
-      else if (object.value.status === "ok" && object.value.object && !object.children) flat[0].toggle = { expanded: false, label: "Expand " + name, run: () => post("managedExpand", flat[0].menu.address) };
+      if (!object.value && flat[0].toggle) flat[0].toggle.label = "Read the value of " + name;
       rows.push(...flat);
     };
     const resourceRows = (prefix, info, slot) => {
@@ -1541,7 +1524,7 @@
     const everything = sidebarShowAll || !!query;
     const pinnedOnly = sidebarTab === "properties" && !everything;
     const group = (name, rows) => {
-      const matched = rows.filter((row) => (!pinnedOnly || basicSet.has(name + "/" + row.name)) && matches(row.name, row.value));
+      const matched = rows.filter((row) => (!pinnedOnly || basicSet.has(name + "/" + row.name)) && (row.searchContext || matches(row.name, row.value)));
       if (!matched.length) return;
       if (body.children.length) {
         const gap = document.createElement("tr"), cell = document.createElement("td");
@@ -1552,29 +1535,41 @@
       const button = managedButton(name, () => { sidebarCollapsed[name] = !sidebarCollapsed[name]; vscode.setState?.({ ...(vscode.getState?.() || {}), sidebarCollapsed }); renderSidebar(); });
       button.setAttribute("aria-expanded", String(!sidebarCollapsed[name])); th.append(button); heading.append(th); body.append(heading);
       if (sidebarCollapsed[name]) { count += matched.length; return; }
+      const openHeights = [];
       for (const item of matched) {
-        const key = name + "/" + item.name;
+        const key = name + "/" + (item.depth > 1 ? item.rowKey || item.name : item.name);
         item.group = name; rowItems.set(key, item);
-        const row = document.createElement("tr"); row.className = "property-row sidebar-row"; row.dataset.name = item.name; row.dataset.key = key;
-        const th = document.createElement("th"); th.scope = "row"; th.textContent = item.name; th.title = rowTooltip(item); if (item.depth === 1 && item.kind) th.dataset.kind = item.kind;
+        const row = document.createElement("tr"); row.className = "property-row sidebar-row"; row.dataset.name = item.name; row.dataset.key = key; if (item.depth > 1) { row.classList.add("nested"); row.style.setProperty("--depth", item.depth - 1); } if (item.openParent) { row.classList.add("managed-open"); row.style.setProperty("--depth", item.depth - 1); }
+        const th = document.createElement("th"); th.scope = "row"; th.title = rowTooltip(item);
+        const head = document.createElement("div"); head.className = "sidebar-row-head";
+        for (let level = 0; level < (item.depth || 1) - 1; level++) { const rail = document.createElement("span"); rail.className = "nesting-rail"; rail.style.setProperty("--level", level); th.append(rail); }
+        const pinSlot = document.createElement("span"), kindSlot = document.createElement("span"), toggleSlot = document.createElement("span"), marker = document.createElement("span"), label = document.createElement("span");
+        pinSlot.className = "sidebar-pin-slot"; kindSlot.className = "sidebar-kind-slot"; toggleSlot.className = "sidebar-toggle-slot"; marker.className = "settable-marker"; label.className = "sidebar-name";
+        if (item.kind) kindSlot.dataset.kind = item.kind;
+        if (item.link) { const link = managedButton(item.name, item.link); link.className = "sidebar-link"; label.append(link); } else label.textContent = item.name;
+        head.append(pinSlot, kindSlot, toggleSlot, marker, label); th.append(head);
         const value = document.createElement("td");
         if (item.select) { const button = managedButton(String(item.value), () => nodes.has(item.select) ? choose(item.select) : post("select", { nodeId: item.select })); value.append(button); }
-        else value.textContent = displayValue(item);
+        else if (!item.link) value.textContent = displayValue(item);
         if (item.tooltip) value.title = item.tooltip;
+        if (item.countLabel) { const badge = document.createElement("span"); badge.className = "property-count"; badge.textContent = item.countLabel; value.append(badge); }
+        if (item.context) { const tag = document.createElement("span"); tag.className = "managed-context"; tag.textContent = item.context; tag.title = item.context === "property" ? "Property: shown here because it is open" : "Field: shown here because it is open"; label.append(tag); }
         const actions = document.createElement("td"); actions.className = "property-actions";
+        if (item.managedProperty && item.writable) { marker.classList.add("codicon", "codicon-edit"); marker.title = "Settable"; marker.setAttribute("aria-label", "Settable"); } else marker.setAttribute("aria-hidden", "true");
         const toggle = item.toggle || (item.menu?.expand ? { expanded: false, label: "Expand " + item.name, run: () => post("managedExpand", item.menu.address) } : undefined);
-        if (toggle) { const button = document.createElement("button"); button.type = "button"; button.className = "property-toggle codicon " + (toggle.expanded ? "codicon-chevron-down" : "codicon-chevron-right"); button.setAttribute("aria-expanded", String(toggle.expanded)); button.setAttribute("aria-label", toggle.label); button.title = toggle.label; button.addEventListener("click", (event) => { event.stopPropagation(); toggle.run(); }); th.prepend(button); }
-        if (pinnable(name, item)) { const pinned = basicSet.has(key); th.prepend(basicPin(item.name, key, pinned)); row.classList.toggle("in-basic", pinned); }
+        if (toggle) { const button = document.createElement("button"); button.type = "button"; button.className = "property-toggle codicon " + (toggle.expanded ? "codicon-chevron-down" : "codicon-chevron-right"); button.setAttribute("aria-expanded", String(toggle.expanded)); button.setAttribute("aria-label", toggle.label); button.title = toggle.label; button.addEventListener("click", (event) => { event.stopPropagation(); toggle.run(); }); toggleSlot.append(button); }
+        if (pinnable(name, item)) { const pinned = basicSet.has(key); pinSlot.append(basicPin(item.name, key, pinned)); row.classList.toggle("in-basic", pinned); }
         if (item.action) actions.append(item.action());
         else if (item.invoke || item.menu?.read) {
           const button = document.createElement("button"), icon = document.createElement("span");
           const invoke = item.invoke, label = invoke ? "Invoke\u2026" : "Read again";
           button.type = "button"; button.className = "icon-button secondary row-action-button"; button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
           button.disabled = !!invoke && !invoke.enabled; icon.className = "codicon " + (invoke ? "codicon-play" : "codicon-refresh"); icon.setAttribute("aria-hidden", "true"); button.append(icon);
-          button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else post("managedRead", item.menu.address); }); actions.append(button);
+          button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { if (item.rowKey) expandedManaged.delete(item.rowKey); post("managedRead", item.menu.address); } }); actions.append(button);
         }
         row.tabIndex = 0;
-        row.append(th, value, actions); body.append(row); count++;
+        if (item.link) { th.colSpan = 2; row.append(th, value); } else row.append(th, value, actions); body.append(row); count++;
+        if (item.managed) { const depth = Math.max(0, (item.depth || 1) - 1); openHeights.length = depth; if (item.openParent) { row.style.setProperty("--sticky-top", `${(heading.offsetHeight || th.offsetHeight || 24) + openHeights.reduce((sum, height) => sum + (height || 0), 0)}px`); openHeights[depth] = row.offsetHeight || 24; } }
         for (const extra of item.after?.() || []) body.append(extra);
       }
     };
@@ -1598,7 +1593,8 @@
       }
     }
     else if (sidebarTab === "fields") {
-      for (const [isStatic, heading] of fieldGroups) group(heading, managedRows(true).filter((row) => !!row.isStatic === isStatic)); empty.textContent = query ? "No matching fields." : "No fields loaded.";
+      const rows = [...managedRows(true), ...managedRows(true, { rows: managedSnapshot?.bindingObjects, scope: BINDING_SCOPE }), ...managedRows(true, { rows: managedSnapshot?.stylingObjects, scope: STYLING_SCOPE })];
+      for (const [isStatic, heading] of fieldGroups) group(heading, rows.filter((row) => !!row.isStatic === isStatic)); empty.textContent = query ? "No matching fields." : "No fields loaded.";
     } else if (selectedProperties) {
       const p = selectedProperties, info = p.info || {}, raw = p.properties || {}, entry = nodes.get(selected), parent = nodes.get(entry?.parentId);
       // The loaded tree is the first source; the ancestors the host sent with the selection are the fallback.
@@ -1651,7 +1647,7 @@
         if (!extended.some((row) => row.name === "AutomationId")) extended.unshift({ name: "AutomationId", value: info.automationId ?? "" });
         sections.push(["Extended", extended]);
       }
-      const managed = managedRows(false).filter((row) => row.category === "typeMetadata" || !["Name", "IsEnabled"].includes(row.name)).map((row) => row.category !== "typeMetadata" && row.name !== textKey(p.source) && represented.has(row.name) ? { ...row, name: "CLR " + row.name } : row);
+      const managed = managedRows(false).filter((row) => row.depth > 1 || row.category === "typeMetadata" || !["Name", "IsEnabled"].includes(row.name)).map((row) => row.depth === 1 && row.category !== "typeMetadata" && row.name !== textKey(p.source) && represented.has(row.name) ? { ...row, name: "CLR " + row.name } : row);
       if (isManaged(p.source) && !managed.some((row) => row.name === "ClrFullClassName")) managed.unshift({ ...rowFor("ClrFullClassName"), category: "typeMetadata", depth: 1 });
       for (const alias of aliases) if (!managed.some((row) => row.name === alias) ) managed.push({ ...rowFor(alias), category: "typeMetadata", depth: 1 });
       // Bindings, styles and events are not Basic rows: they are only read when everything is shown.
@@ -1695,27 +1691,34 @@
   }
   /** The .NET rows, flat; `root` flattens another row list (the object a binding holds) instead of the snapshot rows. */
   function managedRows(fields, root) {
-    const flatten = (rows, scope, prefix = "", segments = [], group) => (rows || []).flatMap((row) => {
-      const m = row.member, v = row.value, path = [...segments, m.pathSegment];
-      const rootGroup = group || { category: m.category, isStatic: !!m.isStatic || m.category === "staticField" };
-      // `[0]` item rows read as Items[0], not Items.[0].
-      const lead = row.item && m.name.startsWith("[") ? prefix.replace(/\.$/, "") : prefix;
-      const address = { memberKey: m.memberKey, ...(scope ? { scope } : {}) };
+    const query = sidebarSearch.value.trim().toLowerCase();
+    const isField = (row) => ["clrField", "staticField"].includes(row.member.category);
+    const visible = (row) => (row.item || managedReadable(row.member)) && !["notReadable", "unsupported"].includes(row.value?.status) && (row.member.category !== "typeMetadata" || ["Name", "FullName"].includes(row.member.name));
+    const displayName = (m) => m.category === "typeMetadata" && m.name === "Name" ? "ClrClassName" : m.category === "typeMetadata" && m.name === "FullName" ? "ClrFullClassName" : m.compatibilityAlias || m.name;
+    const sort = (rows) => [...rows.filter((r) => r.item), ...rows.filter((r) => !r.item).sort((a, b) => displayName(a.member).replace(/^</, "").localeCompare(displayName(b.member).replace(/^</, ""), undefined, { sensitivity: "base" }))];
+    const flatten = (rows, scope, names = [], keys = [], inheritedField = false, validKey = true, ancestorStatic) => sort(rows || []).flatMap((row) => {
+      if (!(root && !names.length) && !visible(row)) return [];
+      const m = row.member, v = row.value, ownField = row.item ? inheritedField : isField(row), pathNames = [...names, m.name], path = pathNames.reduce((joined, name) => joined + (joined && !name.startsWith("[") ? "." : "") + name, ""), pathKeys = [...keys, m.memberKey], openKey = JSON.stringify([root?.scope || "", ...pathKeys]), open = expandedManaged.has(openKey);
+      const address = { memberKey: m.memberKey, ...(scope ? { scope } : {}) }, text = managedValueText(row), kids = row.children || [];
+      const below = open ? flatten(kids, row.id, pathNames, pathKeys, ownField, validKey && !row.item && m.visibility === "public" && (m.pathSegment?.kind === "property" || (m.category === "dependencyProperty" && m.pathSegment?.kind === "dependency")), ancestorStatic ?? (!!m.isStatic || m.category === "staticField")) : [];
+      const match = !query || m.name.toLowerCase().includes(query) || text.toLowerCase().includes(query), descendantsMatch = below.some((item) => item.searchContext || item.name.toLowerCase().includes(query));
+      const context = ownField !== fields && open && below.length > 0;
+      if ((ownField !== fields && !context) || (query && !match && !descendantsMatch)) return [];
       const binding = (managedSnapshot?.bindings || []).find((item) => item.memberKey === m.memberKey);
-      const text = managedValueText(row);
-      const result = { depth: path.length, kind: m.category, category: rootGroup.category, isStatic: rootGroup.isStatic, name: lead + (m.category === "typeMetadata" && m.name === "Name" ? "ClrClassName" : m.category === "typeMetadata" && m.name === "FullName" ? "ClrFullClassName" : m.compatibilityAlias || m.name) + (fields && (rows || []).filter((item) => item.member.category === "clrField" && item.member.name === m.name).length > 1 ? ` (${m.declaringType})` : ""),
-        value: text,
-        description: [["Name", m.name], ["Value", text], ["Declared type", m.declaredType], ["Runtime type", v?.runtimeType], ["Declaring type", m.declaringType], ["Kind", ({ dependencyProperty: "Dependency property", attachedProperty: "Attached property", staticProperty: "Static property", clrProperty: "CLR property", typeMetadata: "Type metadata" })[m.category]], ["Category", m.category], ["Value source", v?.dependencySource?.baseValueSource], ["Binding", binding && [binding.kind, binding.status, binding.path].filter(Boolean).join("; ")]],
-        menu: { address, name: m.name, read: managedReadable(m),
-          copyValue: managedReadable(m) && v?.status === "ok" && v.scalar !== undefined && !["object", "array", "unavailable"].includes(v.kind),
-          expand: v?.status === "ok" && (v.kind === "object" || v.kind === "array") } };
-      const more = row.page?.nextToken ? [{ ...rootGroup, name: lead + m.name + ".Load more", value: "Partial list", noMenu: true, action: () => managedButton("Load more", () => post("managedLoadMore", { group: row.id })) }] : [];
-      const itemMore = row.itemPage?.nextToken ? [{ ...rootGroup, name: lead + m.name + ".Load more items", value: "Partial list", noMenu: true, action: () => managedButton("Load more", () => post("managedLoadMore", { group: "items:" + row.id })) }] : [];
-      // Count and the items come right after the parent, then its members, so they stay in the parent's sub-group.
-      const kids = row.children || [], below = (list) => flatten(list, row.id, lead + m.name + ".", path, rootGroup);
-      return (["clrField", "staticField"].includes(rootGroup.category)) === fields ? [result, ...below(kids.filter((kid) => kid.item)), ...itemMore, ...below(kids.filter((kid) => !kid.item)), ...more] : [];
+      const facts = Object.fromEntries((rows || []).filter((item) => item.member.category === "typeMetadata").map((item) => [item.member.name, item.value?.scalar]));
+      const keyOk = validKey && !row.item && m.visibility === "public" && (m.pathSegment?.kind === "property" || (m.category === "dependencyProperty" && m.pathSegment?.kind === "dependency")) && pathNames.every((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
+      const count = kids.filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) === fields).length;
+      const result = { managed: true, managedProperty: !row.item && ["clrProperty", "staticProperty", "dependencyProperty", "attachedProperty"].includes(m.category), writable: m.writable === true, rowKey: openKey, depth: pathNames.length, kind: m.category, category: root?.group?.category || (context ? (fields ? "clrField" : "clrProperty") : m.category), isStatic: ancestorStatic ?? (context ? !!below[0]?.isStatic : !!m.isStatic || m.category === "staticField"), name: (root && !names.length ? root.prefix || "" : "") + displayName(m) + (isField(row) && (rows || []).filter((item) => isField(item) && item.member.name === m.name).length > 1 ? ` (${m.declaringType})` : ""), path, value: text, tooltip: v?.runtimeType, searchContext: !!query && !match && descendantsMatch, context: context ? (ownField ? "field" : "property") : undefined, openParent: open, countLabel: open ? `${count} ${fields ? "fields" : "properties"}` : undefined,
+        description: [["Name", m.name], ["Value", text], ...(names.length ? [["Path", path], ...(keyOk ? [["Test key", "clr:" + path]] : [])] : []), ["Declared type", m.declaredType], ["Runtime type", v?.runtimeType], ["Declaring type", m.declaringType], ["Kind", row.item ? (m.name === "Count" ? "Item count" : "Collection item") : ({ dependencyProperty: "Dependency property", attachedProperty: "Attached property", staticProperty: "Static property", clrProperty: "CLR property", typeMetadata: "Type metadata" })[m.category]], ["Category", m.category], ["Value source", v?.dependencySource?.baseValueSource], ["Binding", binding && [binding.kind, binding.status, binding.path].filter(Boolean).join("; ")], ...(m.category === "typeMetadata" && m.name === "FullName" ? [["Assembly", facts.AssemblyName], ["Assembly-qualified name", facts.AssemblyQualifiedName], ["Base types", facts.BaseTypes]] : [])],
+        toggle: (v?.status === "ok" && ["object", "array"].includes(v.kind)) || (row.resource && !v) ? { expanded: open, label: (open ? "Collapse " : "Expand ") + m.name, run: () => { if (!expandedManaged.delete(openKey)) { expandedManaged.add(openKey); if (!row.children) post("managedExpand", address); } renderSidebar(); } } : undefined,
+        menu: { address, name: m.name, read: managedReadable(m), copyValue: managedReadable(m) && v?.status === "ok" && v.scalar !== undefined && !["object", "array", "unavailable"].includes(v.kind), expand: v?.status === "ok" && ["object", "array"].includes(v.kind) } };
+      const more = open && row.page?.nextToken ? [{ category: result.category, isStatic: result.isStatic, depth: pathNames.length + 1, name: "Load more", value: "Partial list", noMenu: true, action: () => managedButton("Load more", () => post("managedLoadMore", { group: row.id })) }] : [];
+      const itemMore = open && row.itemPage?.nextToken ? [{ category: result.category, isStatic: result.isStatic, depth: pathNames.length + 1, name: "Load more items", value: "Partial list", noMenu: true, action: () => managedButton("Load more", () => post("managedLoadMore", { group: "items:" + row.id })) }] : [];
+      const otherCount = open ? kids.filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) !== fields).length : 0;
+      const other = otherCount ? [{ managed: true, rowKey: openKey + ":other", depth: pathNames.length + 1, category: result.category, isStatic: result.isStatic, name: `${otherCount} ${fields ? "properties" : "fields"}: show in the ${fields ? "Properties" : "Fields"} tab`, value: "", noMenu: true, link: () => { sidebarTab = fields ? "properties" : "fields"; renderSidebar(); const target = rowByKey((fields ? ".NET/" : (result.isStatic ? "Static fields/" : "Instance fields/")) + (pathNames.length > 1 ? openKey : result.name)); if (target) { target.style.scrollMarginTop = target.style.getPropertyValue("--sticky-top") || "24px"; target.scrollIntoView?.({ block: "start" }); } } }] : [];
+      return [result, ...below, ...itemMore, ...more, ...other];
     });
-    return flatten(root ? root.rows : managedSnapshot?.rows, root?.scope, root?.prefix || "", [], root?.group);
+    return flatten(root ? root.rows : managedSnapshot?.rows, root?.scope);
   }
   sidebarTabs.forEach((button) => button.addEventListener("click", () => { const previous = sidebarTab; sidebarTab = button.dataset.sidebarTab; if (sidebarTab === "methods" && previous !== "methods") post("managedMethods", { action: "activate" }); else if (previous === "methods" && sidebarTab !== "methods") post("managedMethods", { action: "deactivate" }); renderSidebar(); requestStandardLocator(); }));
   sidebarSearch.addEventListener("input", renderSidebar);
@@ -1737,7 +1740,7 @@
     invokeForm = undefined;
     standardLocatorRequested = undefined;
     propertiesNodeId = undefined;
-    expandedProperties.clear(); expandedBindings.clear(); expandedStyling.clear();
+    expandedProperties.clear(); expandedManaged.clear(); expandedBindings.clear(); expandedStyling.clear();
     renderAllProperties();
   };
   // Whether the selected object has an on-screen rectangle to outline.
@@ -2656,7 +2659,7 @@
       if (!propertiesView || tutorialView) element("object-preview").hidden = true;
       else loadingPreview();
       // What was open belongs to the object it was opened on; picking another starts closed.
-      if (message.nodeId !== propertiesNodeId) { expandedProperties.clear(); expandedBindings.clear(); expandedStyling.clear(); }
+      if (message.nodeId !== propertiesNodeId) { expandedProperties.clear(); expandedManaged.clear(); expandedBindings.clear(); expandedStyling.clear(); }
       propertiesNodeId = message.nodeId;
       revealNote = message.revealNote || "";
       hint("");

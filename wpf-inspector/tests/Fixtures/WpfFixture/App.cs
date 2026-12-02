@@ -260,6 +260,7 @@ public sealed class MainWindow : Window
         fixture.BeginAnimation(OpacityProperty, new DoubleAnimation(0.5, 1, new Duration(TimeSpan.FromHours(1))));
         panel.Children.Add(fixture);
         panel.Children.Add(StylingButton());
+        panel.Children.Add(new Scheduling.Internal.SchedulePanel());
         var contentDock = new DockPanel { Name = "_mainWindowDockPanel" };
         contentDock.Children.Add(new TextBlock { Text = "Content" });
         panel.Children.Add(contentDock);
