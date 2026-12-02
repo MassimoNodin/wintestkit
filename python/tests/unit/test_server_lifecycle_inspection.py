@@ -262,6 +262,41 @@ def test_eof_stops_picker_before_waiting_without_cancelling_other_requests(
     assert {response["id"] for response in responses if "result" in response} == {1, 2}
 
 
+def test_picker_start_bypasses_busy_inspection_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    entered = threading.Event()
+    started = threading.Event()
+    release = threading.Event()
+    original = server.dispatch
+
+    def dispatch(method: str, params: Any, epoch: Any = None) -> Any:
+        if method == "discover":
+            entered.set()
+            assert release.wait(2)
+            return None
+        if method == "spy.start":
+            started.set()
+            return None
+        return original(method, params, epoch)
+
+    monkeypatch.setattr(server, "dispatch", dispatch)
+
+    class Input:
+        def __iter__(self) -> Any:
+            yield b'{"jsonrpc":"2.0","id":1,"method":"discover"}\n'
+            assert entered.wait(2)
+            yield b'{"jsonrpc":"2.0","id":2,"method":"spy.start"}\n'
+            try:
+                assert started.wait(2)
+            finally:
+                release.set()
+
+    assert server.serve(Input()) == 0
+
+
 def test_callback_blocked_in_registration_cannot_publish_after_stop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -45,7 +45,8 @@ import * as path from "node:path";
 class RevealSuperseded extends Error {}
 
 /** Retry only contention with earlier inspector work; the budget includes time spent in later RPCs. */
-export async function retryRevealBusy<T>(work: () => Promise<T>, live: () => boolean, phase: <V>(label: string, work: () => Promise<V>) => Promise<V>, budget = 6000, window: { deadline?: number } = {}): Promise<T> {
+export const PICK_BUSY_WAIT_MS = 10_000;
+export async function retryRevealBusy<T>(work: () => Promise<T>, live: () => boolean, phase: <V>(label: string, work: () => Promise<V>) => Promise<V>, budget = PICK_BUSY_WAIT_MS, window: { deadline?: number } = {}): Promise<T> {
   let deadline = 0, attempts = 0, last: unknown;
   while (true) {
     if (!live()) throw new RevealSuperseded();
@@ -107,6 +108,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private client?: JsonRpcClient;
   private project?: Project;
   private picking = false;
+  private pausedPickSelection?: string;
   private appRunning = false;
   private targetName?: string;
   private appName?: string;
@@ -897,7 +899,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         this.pickRevision++;
         this.picking = false;
         this.state();
-        this.managedPanel?.resumeAutoRead();
+        this.restorePickSelection();
       }),
       client.onNotification("spy.picked", (value) => {
         void this.safe(async () => {
@@ -1093,13 +1095,13 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
             "Inspecting picked object",
             2,
             async (phase) => {
-              await phase("Stopping element picker", () => this.stopPick());
+              await phase("Stopping element picker", () => this.stopPick(false));
               this.trace.rpc("inspect.properties", picked.node.nodeId);
               return phase("Reading picked control properties", async () => {
                 const read = (id: string) => client.request<InspectPropertiesResult>("inspect.properties", {
                   nodeId: id, includeAncestors: true, ...this.includeShown(),
                 });
-                return retryRevealBusy(() => announce ? this.pickedCall(client, picked.node.nodeId, read).then((result) => result.value) : read(picked.node.nodeId), () => this.sameReveal(client, treeRevision, selection), phase, 6000, busyWindow);
+                return retryRevealBusy(() => announce ? this.pickedCall(client, picked.node.nodeId, read).then((result) => result.value) : read(picked.node.nodeId), () => this.sameReveal(client, treeRevision, selection), phase, PICK_BUSY_WAIT_MS, busyWindow);
               });
             },
             picked.node.nodeId,
@@ -1116,7 +1118,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
             properties.ancestors.length + 2,
             async (phase) => {
               const roots = await phase("Reading root windows", () =>
-                retryRevealBusy(() => this.requestRoots(client, pickedScope), () => this.sameReveal(client, treeRevision, selection), phase, 6000, busyWindow),
+                retryRevealBusy(() => this.requestRoots(client, pickedScope), () => this.sameReveal(client, treeRevision, selection), phase, PICK_BUSY_WAIT_MS, busyWindow),
               );
               if (!this.sameReveal(client, treeRevision, selection))
                 return false;
@@ -1149,11 +1151,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
                 const wanted = ancestors[index + 1] ?? picked.node;
                 let complete = true;
                 const nodes = await phase("Loading " + (current.info.name || current.info.controlType), async () => {
-                  if (!mixedWpfPath) return retryRevealBusy(() => this.enumerate(client, "inspect.children", { nodeId: current!.nodeId }), () => this.sameReveal(client, treeRevision, selection), phase, 6000, busyWindow);
+                  if (!mixedWpfPath) return retryRevealBusy(() => this.enumerate(client, "inspect.children", { nodeId: current!.nodeId }), () => this.sameReveal(client, treeRevision, selection), phase, PICK_BUSY_WAIT_MS, busyWindow);
                   const children: NodeInfo[] = [];
                   let token: string | undefined;
                   for (let page = 0; page < 20; page++) {
-                    const result = await retryRevealBusy(() => this.childrenPage(client, current!.nodeId, token), () => this.sameReveal(client, treeRevision, selection), phase, 6000, busyWindow);
+                    const result = await retryRevealBusy(() => this.childrenPage(client, current!.nodeId, token), () => this.sameReveal(client, treeRevision, selection), phase, PICK_BUSY_WAIT_MS, busyWindow);
                     if (Array.isArray(result)) { children.push(...result); token = undefined; break; }
                     if (!("nodes" in result)) { complete = false; break; }
                     children.push(...result.nodes);
@@ -1483,11 +1485,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private async startPick(): Promise<void> {
     if (this.tutorialActive()) return;
     this.pickedPoint = undefined;
-    // The picker comes first: the automatic Properties read stops sending batches until the pick ends.
-    this.managedPanel?.pauseAutoRead();
+    this.pausedPickSelection ??= this.selectedNodeId;
+    this.managedPanel?.beginPick();
     const token = ++this.pickRevision;
     const view = this.view;
-    await this.loading("Starting picker", 2, async (phase) => {
+    try { await this.loading("Starting picker", 2, async (phase) => {
       const attempt = await phase("Connecting to automation server", () =>
         this.connect(),
       );
@@ -1509,13 +1511,22 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         return;
       this.picking = true;
       this.state();
-    });
+    }); } finally {
+      if (token === this.pickRevision && !this.picking) this.restorePickSelection();
+    }
   }
-  private async stopPick(): Promise<void> {
+  private restorePickSelection(): void {
+    const node = this.pausedPickSelection;
+    this.pausedPickSelection = undefined;
+    if (node && node === this.selectedNodeId) this.managedPanel?.select(node);
+  }
+  private async stopPick(restore = true): Promise<void> {
     this.pickRevision++;
     this.pickSession = undefined;
     this.picking = false;
     this.state();
+    if (restore) this.restorePickSelection();
+    else this.pausedPickSelection = undefined;
     if (this.client) {
       this.trace.rpc("spy.stop");
       await this.client.request("spy.stop");
@@ -1864,7 +1875,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     if (message.type === "refresh") return this.refresh();
     if (message.type === "pick") return this.startPick();
-    if (message.type === "stopPick") { await this.stopPick(); this.managedPanel?.resumeAutoRead(); return; }
+    if (message.type === "stopPick") { await this.stopPick(); return; }
     if (message.type === "basicProperty") {
       await this.setBasicProperty(message.key, message.pinned);
       return;

@@ -344,6 +344,10 @@ namespace WinTestKit.Inspector.Agent.Inspection
             int size = PageSize(pageSize);
             object target = GetObject(objectId, generation, out Dispatcher dispatcher);
             if (pageToken != null) return Page<MemberInfo>(objectId, generation, "members", "", size, pageToken);
+            if (target is DependencyObject)
+            {
+                await DependencyCatalog.WaitForScanAsync(token).ConfigureAwait(false);
+            }
             var diagnostics = new List<Diagnostic>();
             IReadOnlyList<MemberInfo> members = await executor.ExecuteAsync(dispatcher,
                 () => inspector.GetMembers(target, diagnostics), token).ConfigureAwait(false);

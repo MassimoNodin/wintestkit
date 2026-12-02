@@ -2747,8 +2747,8 @@ describe("Spy view bridge", () => {
   });
   it("stops the automatic Properties read when the picker starts and resumes it when the pick is cancelled", async () => {
     const { ManagedPanel } = await import("../../src/spy/managedPanel");
-    const pause = vi.spyOn(ManagedPanel.prototype, "pauseAutoRead");
-    const resume = vi.spyOn(ManagedPanel.prototype, "resumeAutoRead");
+    const pause = vi.spyOn(ManagedPanel.prototype, "beginPick");
+    const select = vi.spyOn(ManagedPanel.prototype, "select");
     mocks.request.mockImplementation((method: string) =>
       Promise.resolve(method === "inspect.refresh" ? { nodes: [], status: { running: true } } : []),
     );
@@ -2757,6 +2757,7 @@ describe("Spy view bridge", () => {
     await vi.waitFor(() =>
       expect(fixture.sent.some((message) => message.type === "roots")).toBe(true),
     );
+    (fixture.provider as unknown as { selectedNodeId: string }).selectedNodeId = "previous";
     fixture.receive({ type: "pick" });
     await vi.waitFor(() =>
       expect(mocks.request).toHaveBeenCalledWith("spy.start", expect.anything()),
@@ -2770,12 +2771,11 @@ describe("Spy view bridge", () => {
     await vi.waitFor(() =>
       expect(fixture.sent.some((message) => message.type === "state" && message.picking === true)).toBe(true),
     );
-    expect(resume).not.toHaveBeenCalled();
     fixture.receive({ type: "stopPick" });
-    await vi.waitFor(() => expect(resume).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(select).toHaveBeenCalledWith("previous"));
     fixture.provider.dispose();
     pause.mockRestore();
-    resume.mockRestore();
+    select.mockRestore();
   });
   it("refreshes roots, stops picking when hidden, and releases notifications", async () => {
     mocks.request.mockImplementation((method: string) =>
@@ -4042,6 +4042,17 @@ describe("Spy view bridge", () => {
     ]);
     fixture.provider.dispose();
   });
+});
+
+it("keeps retrying after six seconds within the ten-second pick window", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+  const window: { deadline?: number } = {};
+  const work = vi.fn().mockRejectedValueOnce({ data: { code: "busy", hint: "busy" } }).mockResolvedValueOnce("ready");
+  try {
+    await expect(retryRevealBusy(work, () => true, async (_label, action) => { clock.mockReturnValue(8_000); return action(); }, undefined, window)).resolves.toBe("ready");
+    expect(window.deadline).toBe(11_000);
+    expect(work).toHaveBeenCalledTimes(2);
+  } finally { clock.mockRestore(); }
 });
 
 it("stops retrying when the busy wait budget expires", async () => {

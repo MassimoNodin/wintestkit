@@ -43,6 +43,58 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
             Assert.Equal(code, (await Assert.ThrowsAsync<ProtocolException>(action)).Code);
 
         [Fact]
+        public async Task MembersWaitsForCatalogAndReturnsPartialWhenScanIsBlocked()
+        {
+            var ready = new TaskCompletionSource<Dispatcher>();
+            var thread = new Thread(() => { ready.SetResult(Dispatcher.CurrentDispatcher); Dispatcher.Run(); });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            Dispatcher dispatcher = await ready.Task;
+            using (var entered = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            using (var service = new WpfInspectionService("catalog-wait", new WinTestKit.Inspector.Agent.Inspection.Members.ObjectInspector()))
+            {
+                try
+                {
+                    while (WinTestKit.Inspector.Agent.Inspection.Members.DependencyCatalog.ScanIsIncomplete)
+                        await WinTestKit.Inspector.Agent.Inspection.Members.DependencyCatalog.EnsureScanStarted();
+                    var registry = (ObjectRegistry)typeof(WpfInspectionService).GetField("registry", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
+                    var inspector = new WinTestKit.Inspector.Agent.Inspection.Members.ObjectInspector();
+                    ObjectRef handle = await dispatcher.InvokeAsync(() => {
+                        var button = new Button();
+                        button.SetValue(Grid.RowProperty, 2);
+                        return registry.Register(button, dispatcher, inspector.DescribeType(button.GetType()));
+                    }).Task;
+                    WinTestKit.Inspector.Agent.Inspection.Members.DependencyCatalog.BeforeScanForTest = () => { entered.Set(); release.Wait(); };
+                    WinTestKit.Inspector.Agent.Inspection.Members.DependencyCatalog.QueueScanForTest(typeof(WpfInspectionServiceTests).Assembly);
+                    var partialTask = service.MembersAsync(handle.ObjectId, handle.Generation, 200, null, None);
+                    Assert.True(entered.Wait(TimeSpan.FromSeconds(60)));
+                    var partial = await partialTask;
+                    Assert.False(partial.Complete);
+                    Assert.Contains(partial.Diagnostics, d => d.Category == "dependency" && d.Message == typeof(TimeoutException).FullName);
+                    Assert.NotEqual(dispatcher.Thread.ManagedThreadId, WinTestKit.Inspector.Agent.Inspection.Members.DependencyCatalog.ScanThreadId);
+                    release.Set();
+                    await WinTestKit.Inspector.Agent.Inspection.Members.DependencyCatalog.EnsureScanStarted();
+                    entered.Reset(); release.Reset();
+                    WinTestKit.Inspector.Agent.Inspection.Members.DependencyCatalog.QueueScanForTest(typeof(WpfInspectionServiceTests).Assembly);
+                    var completeTask = service.MembersAsync(handle.ObjectId, handle.Generation, 200, null, None);
+                    Assert.True(entered.Wait(TimeSpan.FromSeconds(60)));
+                    release.Set();
+                    var complete = await completeTask;
+                    Assert.DoesNotContain(complete.Diagnostics, d => d.Category == "dependency" && d.Message == typeof(TimeoutException).FullName);
+                }
+                finally
+                {
+                    release.Set();
+                    await WinTestKit.Inspector.Agent.Inspection.Members.DependencyCatalog.EnsureScanStarted();
+                    WinTestKit.Inspector.Agent.Inspection.Members.DependencyCatalog.BeforeScanForTest = null;
+                    dispatcher.InvokeShutdown();
+                    thread.Join();
+                }
+            }
+        }
+
+        [Fact]
         public async Task SpyMethodCatalogUsesBoundSnapshotsAndValidHandles()
         {
             var ready = new TaskCompletionSource<Dispatcher>();

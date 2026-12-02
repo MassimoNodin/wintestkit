@@ -478,7 +478,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 DependencyEntry? entry = DependencyCatalog.Resolve(dep, key);
                 if (entry == null)
                 {
-                    if (request.Catalog == null) request.Catalog = DependencyCatalog.Discover(dep, _ => { });
+                    if (request.Catalog == null) request.Catalog = DependencyCatalog.Discover(dep, _ => { }, false);
                     entry = request.Catalog.FirstOrDefault(candidate => candidate.Key == key);
                 }
                 if (entry == null) throw new ProtocolException(ErrorCodes.MemberNotFound, "Dependency property was not found");

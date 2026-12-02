@@ -74,7 +74,7 @@
     for (const [title, categories] of groups) {
       const group = document.createElement("details"); group.open = selectedWpf || title === "Managed type"; group.append(managedNode("summary", title));
       if (title === "Managed type") { const type = data.object.type; group.append(managedNode("p", `Full name: ${type.fullName}; assembly: ${type.assemblyName}; base types: ${type.baseTypes.join(", ")}`)); }
-      if (title === "Bindings") for (const binding of data.bindings || []) group.append(managedNode("div", `${binding.memberKey}: ${binding.kind}; ${binding.status}; ${binding.path || ""}`));
+      if (title === "Bindings") { const bindings = (data.bindings || []).filter((binding) => binding.kind !== "none"); for (const binding of bindings) group.append(managedNode("div", `${binding.memberKey}: ${binding.kind}; ${binding.status}; ${binding.path || ""}`)); if (!bindings.length) { const empty = managedNode("p", "No bindings"); empty.className = "muted"; group.append(empty); } }
       else data.rows.filter((row) => categories.includes(row.member.category)).forEach((row) => renderRow(row, group));
       if (data.page && !data.page.complete) { group.append(managedNode("p", "Partial list")); if (data.page.nextToken) group.append(managedButton("Load more", () => post("managedLoadMore", { group: title }))); }
       (title === "Dependency/attached properties" ? wpfRoot : root).append(group);
@@ -1525,7 +1525,8 @@
     const pinnedOnly = sidebarTab === "properties" && !everything;
     const group = (name, rows) => {
       const matched = rows.filter((row) => (!pinnedOnly || basicSet.has(name + "/" + row.name)) && (row.searchContext || matches(row.name, row.value)));
-      if (!matched.length) return;
+      const emptyBindings = name === "Bindings" && !matched.length && !query && sidebarShowAll && managedSnapshot?.object;
+      if (!matched.length && !emptyBindings) return;
       if (body.children.length) {
         const gap = document.createElement("tr"), cell = document.createElement("td");
         gap.className = "sidebar-gap"; gap.setAttribute("aria-hidden", "true"); cell.colSpan = 3; gap.append(cell); body.append(gap);
@@ -1535,6 +1536,7 @@
       const button = managedButton(name, () => { sidebarCollapsed[name] = !sidebarCollapsed[name]; vscode.setState?.({ ...(vscode.getState?.() || {}), sidebarCollapsed }); renderSidebar(); });
       button.setAttribute("aria-expanded", String(!sidebarCollapsed[name])); th.append(button); heading.append(th); body.append(heading);
       if (sidebarCollapsed[name]) { count += matched.length; return; }
+      if (emptyBindings) { const row = document.createElement("tr"), cell = document.createElement("td"); cell.colSpan = 3; cell.className = "muted"; cell.textContent = "No bindings"; row.append(cell); body.append(row); return; }
       const openHeights = [];
       for (const item of matched) {
         const key = name + "/" + (item.depth > 1 ? item.rowKey || item.name : item.name);
@@ -1652,7 +1654,7 @@
       for (const alias of aliases) if (!managed.some((row) => row.name === alias) ) managed.push({ ...rowFor(alias), category: "typeMetadata", depth: 1 });
       // Bindings, styles and events are not Basic rows: they are only read when everything is shown.
       if (everything) {
-        for (const binding of managedSnapshot?.bindings || []) { const member = (managedSnapshot?.rows || []).find((row) => row.member.memberKey === binding.memberKey)?.member; if (member) managed.push(...bindingRows(binding, member)); }
+        for (const binding of (managedSnapshot?.bindings || []).filter((item) => item.kind !== "none")) { const member = (managedSnapshot?.rows || []).find((row) => row.member.memberKey === binding.memberKey)?.member; if (member) managed.push(...bindingRows(binding, member)); }
         if (managedSnapshot?.styling) managed.push(...stylingRows(managedSnapshot.styling));
         managed.push(...eventRows());
       }

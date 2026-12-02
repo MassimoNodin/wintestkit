@@ -3059,6 +3059,7 @@ class Server:
         finished = object()
         reads = ThreadPoolExecutor(max_workers=_READ_WORKERS, thread_name_prefix="wtk-rpc-read")
         statuses = ThreadPoolExecutor(max_workers=2, thread_name_prefix="wtk-rpc-status")
+        picker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wtk-rpc-picker")
         pending_lock = threading.Lock()
         pending: dict[str, dict[str, Any]] = {}
         queued: dict[Any, dict[str, Any]] = {}
@@ -3125,6 +3126,9 @@ class Server:
                     and self.cfg is not None
                 ):
                     statuses.submit(self.handle, request)
+                elif message is not None and message.get("method") == "spy.start":
+                    message["_spyEpoch"] = self._spy_epoch
+                    picker.submit(self.handle, request)
                 elif message is not None and message.get("method") in _APPLICATION_READS:
                     reads.submit(self.handle, request)
                 else:
@@ -3184,6 +3188,7 @@ class Server:
             self._stopping.set()
             self.stop_spy()
             requests.put(finished)
+            picker.shutdown(wait=True)
             reads.shutdown(wait=False, cancel_futures=True)
             statuses.shutdown(wait=True)
             logger.removeHandler(handler)

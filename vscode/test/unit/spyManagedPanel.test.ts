@@ -335,6 +335,15 @@ describe("binding objects", () => {
     expect(last(send).bindings).toHaveLength(1);
   });
 
+  it("omits unbound properties and their object values", async () => {
+    const { inspector, send, panel } = make();
+    inspector.bindings.mockResolvedValue({ bindings: [{ ...binding, kind: "none" }] });
+    panel.select("node");
+    await vi.waitFor(() => expect(inspector.bindings).toHaveBeenCalled());
+    await vi.waitFor(() => expect(last(send).bindings).toEqual([]));
+    expect(last(send).bindingObjects).toEqual([]);
+  });
+
   it("expands a binding object through the member and item flow in the binding scope", async () => {
     mocks.warning.mockReset().mockResolvedValue("Read automatically");
     const { inspector, send, panel } = make();

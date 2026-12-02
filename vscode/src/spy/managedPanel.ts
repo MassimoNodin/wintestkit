@@ -182,7 +182,7 @@ export class ManagedPanel {
       const request = this.inspector.bindings({ objectId: object.objectId, generation: object.generation, memberKeys: keys.slice(index, index + 32) as [string, ...string[]] });
       const result = deadline === Infinity ? await request : await this.within(request, deadline);
       if (epoch !== this.epoch || Date.now() >= deadline) return;
-      if (result) { this.bindings.push(...result.bindings); this.collectBindingRows(result.bindings); }
+      if (result) { const bound = result.bindings.filter((binding) => binding.kind !== "none"); this.bindings.push(...bound); this.collectBindingRows(bound); }
     }
     this.publish();
     // The style, templates and resources run no application getter, so they neither wait for nor spend the automatic read's budget.

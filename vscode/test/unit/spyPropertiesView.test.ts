@@ -356,7 +356,8 @@ describe("Properties sidebar acceptance", () => {
   it("3.4 groups all properties as Standard, Extended, .NET and UI Automation, with every value once", () => {
     const view = open("properties-view", { sidebarShowAll: true });
     view.send(...hostSession());
-    expect(view.headings()).toEqual(["Standard", "Extended", ".NET", "UI Automation"]);
+    expect(view.headings()).toEqual(["Standard", "Extended", ".NET", "Bindings", "UI Automation"]);
+    expect(view.doc.body.textContent).toContain("No bindings");
     const names = view.names();
     expect(new Set(names).size).toBe(names.length);
     // Name is the label (the x:Name is its argument), Enabled is IsEnabled, the rectangle rows are Bounds, and the type is shown once.

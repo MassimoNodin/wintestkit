@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Reflection;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -22,23 +24,124 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
         private static readonly Queue<Assembly> Pending = new Queue<Assembly>();
         private static readonly HashSet<Assembly> Seen = new HashSet<Assembly>();
         private static readonly Dictionary<DependencyProperty, DependencyPropertyDescriptor?> Attached = new Dictionary<DependencyProperty, DependencyPropertyDescriptor?>();
+        private static bool scanning;
+        private static Task scanTask = Task.CompletedTask;
+        internal static Action? BeforeScanForTest { get; set; }
         private static bool incomplete;
+        private static Exception? scanFailure;
+        private static Type?[]? currentTypes;
+        private static int currentIndex;
+        internal static int ScanThreadId;
+        internal static int ScanCount;
+        internal static bool ScanIsIncomplete { get { lock (Gate) return scanning || incomplete || Pending.Count > 0; } }
+        internal static void QueueScanForTest(Assembly assembly)
+        {
+            lock (Gate) { Seen.Remove(assembly); Pending.Enqueue(assembly); incomplete = true; }
+        }
 
         static DependencyCatalog()
         {
             foreach (Type owner in new[] { typeof(Grid), typeof(Canvas), typeof(DockPanel), typeof(Panel), typeof(AutomationProperties), typeof(KeyboardNavigation), typeof(ToolTipService), typeof(ContextMenuService), typeof(ScrollViewer), typeof(Validation), typeof(TextOptions), typeof(RenderOptions), typeof(VirtualizingPanel), typeof(VirtualizingStackPanel), typeof(FocusManager), typeof(InputMethod), typeof(SpellCheck), typeof(TextSearch), typeof(Selector), typeof(Stylus), typeof(NameScope), typeof(Storyboard) })
                 ScanType(owner, _ => { });
             AppDomain.CurrentDomain.AssemblyLoad += (_, args) => { lock (Gate) Pending.Enqueue(args.LoadedAssembly); };
-            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies()) Pending.Enqueue(assembly);
+            lock (Gate)
+                foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies()) Pending.Enqueue(assembly);
         }
 
-        private static bool IsFramework(Assembly assembly)
+        internal static bool CanDeclareDependencyProperties(Assembly assembly)
+        {
+            try
+            {
+                if (assembly.IsDynamic || IsFramework(assembly)) return false;
+                foreach (AssemblyName reference in assembly.GetReferencedAssemblies())
+                    if (reference.Name == "WindowsBase") return true;
+            }
+            catch (Exception) { }
+            return false;
+        }
+
+        internal static bool IsFramework(Assembly assembly)
         {
             byte[]? token = assembly.GetName().GetPublicKeyToken();
             string key = token == null ? "" : BitConverter.ToString(token).Replace("-", "");
             return key == "B77A5C561934E089" || key == "B03F5F7F11D50A3A" || key == "31BF3856AD364E35" || key == "7CEC85D7BEA7798E" || key == "CC7B13FFCD2DDD51";
         }
 
+        internal static Task EnsureScanStarted()
+        {
+            lock (Gate)
+            {
+                if (!scanning && (incomplete || Pending.Count > 0))
+                {
+                    scanning = true;
+                    scanTask = Task.Run((Action)ScanPending);
+                }
+                return scanTask;
+            }
+        }
+
+        internal static async Task WaitForScanAsync(CancellationToken token)
+        {
+            Task scan = EnsureScanStarted();
+            await Task.WhenAny(scan, Task.Delay(750, token)).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+        }
+
+        // Each background pass is bounded. Preserve the current assembly and offset when
+        // the cap is reached, so a later request can continue without losing types.
+        private static void RecordScanFailure(Exception error)
+        {
+            lock (Gate) { if (scanFailure == null) scanFailure = error; }
+        }
+
+        private static void ScanPending()
+        {
+            Interlocked.Increment(ref ScanCount);
+            ScanThreadId = Thread.CurrentThread.ManagedThreadId;
+            int remaining = ProtocolLimits.ScanTotalMaxObjects;
+            try
+            {
+                BeforeScanForTest?.Invoke();
+                while (remaining > 0)
+                {
+                    if (currentTypes == null)
+                    {
+                        Assembly? assembly = null;
+                        lock (Gate)
+                        {
+                            while (Pending.Count > 0 && assembly == null)
+                            {
+                                Assembly candidate = Pending.Dequeue();
+                                if (Seen.Add(candidate)) assembly = candidate;
+                            }
+                        }
+                        if (assembly == null) break;
+                        if (!CanDeclareDependencyProperties(assembly)) continue;
+                        try { currentTypes = assembly.GetTypes(); }
+                        catch (ReflectionTypeLoadException ex) { currentTypes = ex.Types; RecordScanFailure(ex); }
+                        catch (Exception ex) { RecordScanFailure(ex); continue; }
+                        currentIndex = 0;
+                    }
+                    while (currentIndex < currentTypes.Length && remaining > 0)
+                    {
+                        Type? type = currentTypes[currentIndex++];
+                        remaining--;
+                        if (type != null) ScanType(type, RecordScanFailure);
+                    }
+                    if (currentIndex == currentTypes.Length) currentTypes = null;
+                }
+            }
+            finally
+            {
+                lock (Gate)
+                {
+                    incomplete = currentTypes != null || Pending.Count > 0;
+                    scanning = false;
+                }
+            }
+        }
+
+        // Retained for focused error and limit tests; production scans run in ScanPending.
         internal static int ScanAssembly(Assembly assembly, Action<Exception> onFailure, int maxObjects, int maxMilliseconds)
         {
             var watch = Stopwatch.StartNew();
@@ -49,12 +152,12 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             int count = 0;
             foreach (Type? type in types)
             {
-                if (count++ >= maxObjects || watch.ElapsedMilliseconds >= maxMilliseconds)
+                if (count >= maxObjects || watch.ElapsedMilliseconds >= maxMilliseconds)
                 {
-                    incomplete = true;
                     onFailure(new TimeoutException("Attached-property discovery scan limit reached."));
-                    return count;
+                    break;
                 }
+                count++;
                 if (type != null) ScanType(type, onFailure);
             }
             return count;
@@ -76,7 +179,8 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                         string name = property.Name;
                         MethodInfo? getter = owner.GetMethod("Get" + name, BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(DependencyObject) }, null);
                         MethodInfo? setter = owner.GetMethod("Set" + name, BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(DependencyObject), property.PropertyType }, null);
-                        if (descriptor?.IsAttached == true || (getter != null && setter != null)) Attached[property] = descriptor;
+                        if (descriptor?.IsAttached == true || (getter != null && setter != null))
+                            lock (Gate) Attached[property] = descriptor;
                     }
                     catch (Exception ex) { onFailure(ex); }
                 }
@@ -98,12 +202,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 if (!(field.GetValue(null) is DependencyProperty property)) return null;
                 var entry = new DependencyEntry(property);
                 if (entry.Key != key) return null;
-                if (property.OwnerType.IsAssignableFrom(target.GetType()) ||
-                    target.ReadLocalValue(property) != DependencyProperty.UnsetValue ||
-                    DependencyPropertyHelper.GetValueSource(target, property).BaseValueSource != BaseValueSource.Default)
-                    return entry;
-                PropertyDescriptor? descriptor = TypeDescriptor.GetProperties(target)[property.Name];
-                return descriptor != null && DependencyPropertyDescriptor.FromProperty(descriptor)?.DependencyProperty == property ? entry : null;
+                return entry;
             }
             return null;
         }
@@ -141,31 +240,31 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 }
             }
             catch (Exception ex) { onFailure(ex); }
+            KeyValuePair<DependencyProperty, DependencyPropertyDescriptor?>[] attached;
+            bool partial;
+            Exception? failure;
+            if (includeNonLocalAttached) EnsureScanStarted();
             lock (Gate)
             {
-                var watch = Stopwatch.StartNew();
-                int remaining = ProtocolLimits.ScanMaxObjects;
-                while (Pending.Count > 0 && remaining > 0 && watch.ElapsedMilliseconds < ProtocolLimits.ScanMaxMs)
+                partial = includeNonLocalAttached && (scanning || incomplete || Pending.Count > 0);
+                failure = includeNonLocalAttached ? scanFailure : null;
+                attached = new List<KeyValuePair<DependencyProperty, DependencyPropertyDescriptor?>>(Attached).ToArray();
+            }
+            if (failure != null) onFailure(failure);
+            if (partial) onFailure(new TimeoutException("Attached-property discovery scan limit reached."));
+            foreach (var pair in attached)
+            {
+                try
                 {
-                    Assembly assembly = Pending.Dequeue();
-                    if (!Seen.Add(assembly) || IsFramework(assembly) || assembly.IsDynamic) continue;
-                    remaining -= ScanAssembly(assembly, onFailure, remaining, Math.Max(1, ProtocolLimits.ScanMaxMs - (int)watch.ElapsedMilliseconds));
-                }
-                if (Pending.Count > 0 || incomplete) onFailure(new TimeoutException("Attached-property discovery scan limit reached."));
-                foreach (var pair in Attached)
-                {
-                    try
+                    if (entries.TryGetValue(pair.Key, out DependencyEntry? existing))
                     {
-                        if (entries.TryGetValue(pair.Key, out DependencyEntry? existing))
-                        {
-                            existing.IsAttached = true;
-                            if (existing.Descriptor == null) existing.Descriptor = pair.Value;
-                        }
-                        else if (includeNonLocalAttached && DependencyPropertyHelper.GetValueSource(target, pair.Key).BaseValueSource != BaseValueSource.Default)
-                            entries.Add(pair.Key, new DependencyEntry(pair.Key) { Descriptor = pair.Value, IsAttached = true });
+                        existing.IsAttached = true;
+                        if (existing.Descriptor == null) existing.Descriptor = pair.Value;
                     }
-                    catch (Exception ex) { onFailure(ex); }
+                    else if (includeNonLocalAttached && DependencyPropertyHelper.GetValueSource(target, pair.Key).BaseValueSource != BaseValueSource.Default)
+                        entries.Add(pair.Key, new DependencyEntry(pair.Key) { Descriptor = pair.Value, IsAttached = true });
                 }
+                catch (Exception ex) { onFailure(ex); }
             }
             return new List<DependencyEntry>(entries.Values);
         }

@@ -11,6 +11,7 @@ using Xunit;
 using static WinTestKit.Inspector.Agent.Members.Tests.ValueTestSupport;
 namespace WinTestKit.Inspector.Agent.Members.Tests
 {
+ [Trait("Category", "Unit")]
  public sealed class BindingTests
  {
   private sealed class Counter : IValueConverter, IMultiValueConverter
@@ -36,6 +37,20 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
     Assert.Equal("binding", Read(control, Grid.RowProperty).Kind);
     BindingOperations.SetBinding(control, System.Windows.Documents.TextElement.FontSizeProperty, new Binding { Source = 14.0 });
     Assert.Equal("binding", Read(control, System.Windows.Documents.TextElement.FontSizeProperty).Kind);
+   });
+  }
+  [Fact] public void UnboundAttachedPropertiesResolveWithoutStartingCatalogScan()
+  {
+   Sta(() => {
+    var target = new Button();
+    int before = DependencyCatalog.ScanCount;
+    foreach (var property in new[] { System.Windows.Documents.Typography.AnnotationAlternatesProperty, System.Windows.Input.KeyboardNavigation.AcceptsReturnProperty })
+    {
+     string key = new DependencyEntry(property).Key;
+     Assert.Same(property, DependencyCatalog.Resolve(target, key)!.Property);
+     Assert.Equal("none", Assert.Single(new ObjectInspector().GetBindings(target, new[] { key }, new Registry(), Dispatcher.CurrentDispatcher)).Kind);
+    }
+    Assert.Equal(before, DependencyCatalog.ScanCount);
    });
   }
   [Fact] public void ElementNameResolvedSourceIsAnObjectReference()

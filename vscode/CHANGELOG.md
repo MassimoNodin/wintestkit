@@ -7,7 +7,9 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
-- Spy: Wait for earlier inspector work during pick reveal and stop loading the previous selection.
+- **Inspector:** Discover attached properties in the background and avoid catalog scans when reading bindings.
+
+- Spy: Arm picking without waiting for the previous Properties load, restore it on cancellation, and wait up to 10 seconds for busy inspector work during reveal. Bindings now show only bound properties.
 
 - **Inspector:** Binding reads yield between properties, and slow or blocked requests include improved timing diagnostics.
 - **Spy:** Picking waits for earlier inspector work and stops loading the previous selection.
