@@ -45,6 +45,7 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
                     var rows = inspector.GetMembers(target, diagnostics);
                     foreach (var property in new[] { Grid.RowProperty, AutomationProperties.NameProperty, CustomAttached.FlagProperty })
                         Assert.True(rows.Count(row => row.Category == "attachedProperty" && row.Name == property.Name && row.DeclaringType == property.OwnerType.FullName) == 1, property.OwnerType.FullName + "." + property.Name + " rows: " + string.Join(",", rows.Where(r => r.Name == property.Name).Select(r => r.Category + ":" + r.DeclaringType)));
+                    Assert.True(Assert.Single(rows, row => row.Category == "attachedProperty" && row.Name == "Row" && row.DeclaringType == typeof(Grid).FullName).Writable);
                     Assert.DoesNotContain(rows, row => row.Category == "attachedProperty" && row.Name == "Column" && row.DeclaringType == typeof(Grid).FullName);
                     target.SetValue(Grid.RowProperty, 4);
                     Assert.Single(inspector.GetMembers(target, diagnostics), row => row.Category == "attachedProperty" && row.Name == "Row" && row.DeclaringType == typeof(Grid).FullName);

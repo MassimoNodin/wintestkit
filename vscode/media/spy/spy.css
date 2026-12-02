@@ -1148,15 +1148,14 @@ body.properties-view #property-groups > section:not(#managed-panel), body.proper
   .sidebar-toggle input:checked { background: Highlight; border-color: Highlight; }
   .sidebar-toggle input:checked::before { background: HighlightText; }
 }
-.sidebar-table .sidebar-group th { text-align: left; padding: 3px 4px; font-weight: 600; background: color-mix(in srgb, var(--vscode-foreground) 14%, var(--vscode-sideBar-background, transparent)); border-top: 1px solid color-mix(in srgb, var(--vscode-foreground) 22%, transparent); }
+.sidebar-table .sidebar-group th { text-align: left; padding: 3px 4px; font-weight: 600; background: color-mix(in srgb, var(--vscode-foreground) 14%, var(--vscode-sideBar-background, #252526)); border-top: 1px solid color-mix(in srgb, var(--vscode-foreground) 22%, transparent); }
 .sidebar-table tr.sidebar-gap td { height: 14px; padding: 0; border: 0; background: transparent; }
 .sidebar-table .sidebar-group button { display: flex; justify-content: flex-start; gap: 4px; width: 100%; padding: 0; background: transparent; color: inherit; border: 0; font: inherit; cursor: pointer; }
 .sidebar-table .sidebar-group button::before { content: "\25BE"; width: 12px; text-align: center; }
 .sidebar-table .sidebar-group button[aria-expanded="false"]::before { content: "\25B8"; }
-.sidebar-table tbody th[data-kind]::before { position: absolute; left: 4px; width: 12px; text-align: center; font-size: 10px; opacity: .85; }
-.sidebar-table tbody th[data-kind="dependencyProperty"]::before { content: "\25CB"; color: var(--vscode-symbolIcon-classForeground, #ee9d28); }
-.sidebar-table tbody th[data-kind="attachedProperty"]::before { content: "\25C7"; color: var(--vscode-symbolIcon-methodForeground, #b180d7); }
-.sidebar-table tbody th[data-kind="staticProperty"]::before { content: "S"; font-weight: 700; color: var(--vscode-textLink-foreground, #4daafc); }
+ .sidebar-kind-slot[data-kind="dependencyProperty"]::before { content: "\25CB"; color: var(--vscode-symbolIcon-classForeground, #ee9d28); }
+.sidebar-kind-slot[data-kind="attachedProperty"]::before { content: "\25C7"; color: var(--vscode-symbolIcon-methodForeground, #b180d7); }
+.sidebar-kind-slot[data-kind="staticProperty"]::before, .sidebar-kind-slot[data-kind="staticField"]::before { content: "S"; font-weight: 700; color: var(--vscode-textLink-foreground, #4daafc); }
 .sidebar-table { width: 100%; }
 .sidebar-table thead th:nth-child(1) { width: 42%; }
 .sidebar-table thead th:nth-child(2) { width: auto; }
@@ -1167,12 +1166,19 @@ body.properties-view #property-groups > section:not(#managed-panel), body.proper
 body.properties-view #refresh-counts { display: none !important; }
 body.spy-view #sidebar-inspector { display: none !important; }
 .sidebar-table .row-action-button { width: 22px; height: 22px; padding: 0; }
-.sidebar-table th .property-toggle { position: absolute; left: 0; top: 0; }
-/* The Properties tab reserves a column for the pin in every row, so names line up whether or not a row has one. */
-.sidebar-table[data-pins="true"] tbody th[scope="row"] { padding-left: 42px; }
-.sidebar-table th .sidebar-pin { position: absolute; left: 4px; top: 50%; width: 18px; transform: translateY(-50%); }
-.sidebar-table[data-pins="true"] th .property-toggle { left: 22px; }
-.sidebar-table[data-pins="true"] tbody th[data-kind]::before { left: 26px; }
+/* Every row uses the same leading slots, including empty ones. */
+.sidebar-table tbody th[scope="row"], .sidebar-table[data-pins="true"] tbody th[scope="row"] { padding: 0 4px; }
+.sidebar-row-head { display: flex; align-items: center; margin-left: calc(var(--depth, 0) * 16px); min-width: 0; }
+.sidebar-pin-slot, .sidebar-kind-slot, .sidebar-toggle-slot, .settable-marker { flex: 0 0 auto; text-align: center; }
+.sidebar-pin-slot { width: 20px; }
+.sidebar-kind-slot { width: 14px; font-size: 10px; }
+.sidebar-toggle-slot { width: 20px; }
+.sidebar-table th .property-toggle { position: static; margin: 0; }
+.sidebar-table th .sidebar-pin { position: static; width: 18px; transform: none; }
+.settable-marker { width: 14px; color: var(--muted); font-size: 12px; font-weight: normal; }
+.sidebar-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-link { width: 100%; color: var(--vscode-textLink-foreground); background: none; border: 0; padding: 0; font: inherit; text-align: left; white-space: normal; cursor: pointer; }
+.nesting-rail { position: absolute; top: 0; bottom: 0; left: calc(4px + 20px + 14px + 9px + var(--level) * 16px); width: 2px; background: color-mix(in srgb, var(--accent) calc(100% - min(var(--level), 4) * 18%), transparent); pointer-events: none; }
 .sidebar-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 12px 8px; }
 .sidebar-mode-row[hidden] { display: none; }
 .sidebar-mode-row .sidebar-toggle { margin: 0; }
@@ -1222,3 +1228,10 @@ body.vscode-high-contrast-light .copy-toast { border-color: var(--vscode-contras
 .invoke-null { display: flex; align-items: center; gap: 4px; }
 .invoke-actions { display: flex; gap: 6px; }
 .invoke-result td { padding: 2px 4px 6px 12px; overflow-wrap: anywhere; }
+
+.sidebar-table .sidebar-row.nested { background: color-mix(in srgb, var(--accent) calc(9% - min(var(--depth), 4) * 1%), transparent); }
+.sidebar-table .sidebar-row.nested th, .sidebar-table .sidebar-row.managed-open th { border-left: 0; }
+.sidebar-table .sidebar-row.managed-open > * { position: sticky; top: var(--sticky-top, 24px); z-index: calc(10 - var(--depth, 0)); background: color-mix(in srgb, var(--accent) 7%, var(--vscode-sideBar-background, #252526)); }
+.managed-context { margin-left: 6px; color: var(--muted); font-size: 10px; }
+
+.sidebar-table .sidebar-group th { position: sticky; top: 0; z-index: 12; }

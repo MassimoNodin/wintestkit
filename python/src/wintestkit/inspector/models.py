@@ -248,6 +248,8 @@ def _wire(value: Any) -> Any:
             name = {"object_ref": "object", "type_info": "typeInfo"}.get(
                 item.name, _camel(item.name)
             )
+            if type(value).__name__ == "Member" and item.name == "writable" and not entry:
+                continue
             result[name] = _wire(entry)
         return result
     if isinstance(value, (tuple, list)):
@@ -654,13 +656,14 @@ class Member(WireModel):
     reason: str | None = None
     wrapper_key: str | None = None
     compatibility_alias: str | None = None
+    writable: bool | None = None
 
     @classmethod
     def from_json(cls, value: object) -> Member:
         data = _obj(
             value,
             "memberKey name category declaringType declaredType visibility readable attributes",
-            "pathSegment dependency reason wrapperKey compatibilityAlias",
+            "pathSegment dependency reason wrapperKey compatibilityAlias writable",
         )
         return cls(
             _key(data["memberKey"]),
@@ -704,6 +707,7 @@ class Member(WireModel):
             ),
             _optional(data, "wrapperKey", _key),
             _optional(data, "compatibilityAlias", _identifier),
+            _optional(data, "writable", _bool),
         )
 
 

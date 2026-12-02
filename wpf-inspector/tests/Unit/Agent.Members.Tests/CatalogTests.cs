@@ -89,7 +89,7 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
             { this.component = component; this.valueType = valueType; this.fail = fail; }
             public override Type ComponentType => component;
             public override Type PropertyType => fail ? throw new InvalidOperationException("not for diagnostics") : valueType;
-            public override bool IsReadOnly => true;
+            public override bool IsReadOnly => Name != "Dynamic";
             public override bool CanResetValue(object component) => false;
             public override object GetValue(object? component) { getterCalls++; throw new InvalidOperationException(); }
             public override void ResetValue(object component) => throw new NotSupportedException();
@@ -297,6 +297,7 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
                     IReadOnlyList<MemberInfo> members = Catalog(target, out List<Diagnostic> diagnostics);
                     ExactKeys(TypeKeys.Concat(new[] { Property(typeof(DynamicModel), "Existing"), Property(typeof(DynamicModel), "Invisible"), Descriptor(typeof(DynamicModel), "Dynamic", typeof(string)), Descriptor(typeof(DynamicModel), "Duplicate", typeof(int)), Descriptor(typeof(DynamicModel), "Duplicate", typeof(string)), Descriptor(typeof(ModelBase), "Existing", typeof(int)) }), members);
                     Assert.Equal("ambiguous", Assert.Single(members, member => member.MemberKey == Property(typeof(DynamicModel), "Existing")).Reason);
+                    Assert.True(Assert.Single(members, member => member.MemberKey == Descriptor(typeof(DynamicModel), "Dynamic", typeof(string))).Writable);
                     MemberInfo duplicate = Assert.Single(members, member => member.MemberKey == Descriptor(typeof(DynamicModel), "Duplicate", typeof(int)));
                     Assert.False(duplicate.Readable); Assert.Equal("ambiguous", duplicate.Reason);
                     Assert.True(Assert.Single(members, member => member.MemberKey == Descriptor(typeof(DynamicModel), "Duplicate", typeof(string))).Readable);

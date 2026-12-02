@@ -36,6 +36,42 @@ it("loads method pages lazily, retries, and rejects stale selection results", as
   expect(send.mock.calls.at(-1)![0].methods.items).toEqual([{ name: "New" }]);
 });
 
+it("automatically reads every page of an expanded object only once", async () => {
+  mocks.warning.mockResolvedValue("Read automatically");
+  const member = (name: string) => ({ memberKey: name, name, category: "clrProperty", declaringType: "T", declaredType: "T", visibility: "public", readable: true, attributes: [], pathSegment: { kind: "property", name } });
+  const root = { objectId: "root", generation: 1 }, child = { objectId: "child", generation: 1 };
+  const page = (items: unknown[], nextToken?: string) => ({ items, nextToken, complete: !nextToken, diagnostics: [], snapshotId: "s" });
+  const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async () => ({ object: root })), members: vi.fn(async (p: { objectId: string; pageToken?: string }) => p.objectId === "root" ? page([member("Parent")]) : p.pageToken ? page([member("Second")]) : page([member("First")], "next")), bindings: vi.fn(), spyRead: vi.fn(async (p: { objectId: string; paths: unknown[] }) => ({ result: { values: p.paths.map(() => ({ value: p.objectId === "root" ? { status: "ok", kind: "object", object: child } : { status: "ok", kind: "string", scalar: "loaded" } })) } })) };
+  const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
+  panel.select("node"); await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0].rows[0]?.value?.object).toEqual(child));
+  await panel.handle({ type: "managedExpand", memberKey: "Parent" });
+  expect(inspector.members).toHaveBeenCalledWith({ objectId: "child", generation: 1, pageToken: "next" });
+  expect(inspector.spyRead).toHaveBeenCalledWith(expect.objectContaining({ objectId: "child" }), true);
+  expect(send.mock.calls.at(-1)?.[0].rows[0].children.map((row: { value: { scalar: string } }) => row.value.scalar)).toEqual(["loaded", "loaded"]);
+  const calls = inspector.members.mock.calls.length; await panel.handle({ type: "managedExpand", memberKey: "Parent" }); expect(inspector.members).toHaveBeenCalledTimes(calls);
+  mocks.warning.mockReset();
+});
+
+it("cancels a nested read on selection change and retries nested timeouts", async () => {
+  mocks.warning.mockReset().mockResolvedValue("Read automatically");
+  const member = (name: string) => ({ memberKey: name, name, category: "clrProperty", declaringType: "T", declaredType: "T", visibility: "public", readable: true, attributes: [], pathSegment: { kind: "property", name } });
+  const child = { objectId: "child", generation: 1 }; let finish!: (value: unknown) => void; let childCalls = 0;
+  const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async (node: string) => ({ object: { objectId: node, generation: 1 } })), members: vi.fn(async (p: { objectId: string }) => ({ items: p.objectId === "child" ? [member("Leaf")] : [member("Parent")], complete: true })), bindings: vi.fn(), spyRead: vi.fn(async (p: { objectId: string }) => {
+    if (p.objectId !== "child") return { result: { values: [{ value: { status: "ok", kind: "object", object: child } }] } };
+    if (++childCalls === 1) return new Promise((resolve) => { finish = resolve; });
+    if (childCalls === 2) return { result: { values: [{ value: { status: "timeout", kind: "unavailable" } }] } };
+    return { result: { values: [{ value: { status: "ok", kind: "string", scalar: "retried" } }] } };
+  }) };
+  const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send); panel.select("first");
+  await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0].rows[0]?.value?.object).toEqual(child));
+  const pending = panel.handle({ type: "managedExpand", memberKey: "Parent" }); await vi.waitFor(() => expect(childCalls).toBe(1));
+  panel.select("second"); finish({ result: { values: [{ value: { status: "ok", kind: "string", scalar: "stale" } }] } }); await pending;
+  await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0].object?.objectId).toBe("second")); expect(JSON.stringify(send.mock.calls.at(-1))).not.toContain("stale");
+  await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0].rows[0]?.value?.object).toEqual(child)); await panel.handle({ type: "managedExpand", memberKey: "Parent" });
+  expect(send.mock.calls.at(-1)?.[0].readRemaining).toBe(true); await panel.handle({ type: "managedReadRemaining" });
+  expect(send.mock.calls.at(-1)?.[0].rows[0].children[0].value.scalar).toBe("retried"); expect(inspector.spyRead).toHaveBeenLastCalledWith(expect.objectContaining({ objectId: "child" }), true); mocks.warning.mockReset();
+});
+
 describe("managed panel host", () => {
   it("publishes capability and does not attach when selecting a node", () => {
     const inspector = { visible: false, state: "not enabled", select: vi.fn(), attach: vi.fn() };
@@ -70,8 +106,13 @@ describe("managed panel scoped operations", () => {
     const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s", process: { pid: 4, creationTimeUtc: "date" }, protocolMajor: 1, protocolMinor: 0 }, select: vi.fn(async () => {}), attach: vi.fn(async () => {}), resolve: vi.fn(async () => ({ object: root })), members: vi.fn(async (params: { objectId: string; pageToken?: string }) => params.objectId === "root" ? page([member("Parent")]) : params.pageToken ? page([member("Later")]) : page([member("Child")], "next")), read: vi.fn(async (params: { objectId: string }) => ({ values: [{ value: params.objectId === "root" ? { status: "ok", kind: "object", object: child } : { status: "redacted", kind: "unavailable", redactionRule: "secret" } }] })), bindings: vi.fn() };
     const send = vi.fn(); const panel = new ManagedPanel(withSpy(inspector), send); panel.select("node"); return { panel, inspector, send };
   }
-  it("expands and paginates the child without reading child getters", async () => {
-    const { panel, inspector, send } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); await panel.handle({ type: "managedExpand", memberKey: "Parent" }); expect(inspector.read).toHaveBeenCalledTimes(1); expect(inspector.members).toHaveBeenLastCalledWith({ objectId: "child", generation: 2 }); const row = send.mock.calls.at(-1)?.[0].rows[0]; await panel.handle({ type: "managedRead", memberKey: "Child", scope: row.id }); expect(inspector.read).toHaveBeenLastCalledWith(expect.objectContaining({ objectId: "child", generation: 2 })); await panel.handle({ type: "managedLoadMore", group: row.id }); expect(inspector.members).toHaveBeenLastCalledWith({ objectId: "child", generation: 2, pageToken: "next" }); expect(send.mock.calls.at(-1)?.[0].rows[0].children).toHaveLength(2);
+  it("loads every child page and reads members against the child", async () => {
+    const { panel, inspector, send } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled());
+    await panel.handle({ type: "managedExpand", memberKey: "Parent" });
+    expect(inspector.members).toHaveBeenCalledWith({ objectId: "child", generation: 2, pageToken: "next" });
+    const row = send.mock.calls.at(-1)?.[0].rows[0]; expect(row.children).toHaveLength(2);
+    await panel.handle({ type: "managedRead", memberKey: "Child", scope: row.id });
+    expect(inspector.read).toHaveBeenLastCalledWith(expect.objectContaining({ objectId: "child", generation: 2 }));
   });
   it("shows collection pages and expands nested item handles", async () => {
     const { panel, inspector, send } = fixture();
@@ -83,17 +124,17 @@ describe("managed panel scoped operations", () => {
     await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled());
     await panel.handle({ type: "managedExpand", memberKey: "Parent" });
     let row = send.mock.calls.at(-1)![0].rows[0];
-    expect(row.children.map((entry: { member: { name: string } }) => entry.member.name)).toEqual(["Count", "[key]", "Child"]);
+    expect(row.children.map((entry: { member: { name: string } }) => entry.member.name)).toEqual(["Count", "[key]", "Child", "Later"]);
     expect(row.itemPage.nextToken).toBe(true);
     expect(row.children[1].value.object).toEqual(nested);
     expect(row.children[0].value.scalar).toBe(2);
     const item = row.children[1];
     await panel.handle({ type: "managedExpand", memberKey: item.member.memberKey, scope: row.id });
-    expect(inspector.members).toHaveBeenLastCalledWith({ objectId: "nested", generation: 2 });
+    expect(inspector.members).toHaveBeenCalledWith({ objectId: "nested", generation: 2 });
     await panel.handle({ type: "managedLoadMore", group: "items:" + row.id });
     row = send.mock.calls.at(-1)![0].rows[0];
     // The second page and its error land after the first page's items and before the members.
-    expect(row.children.map((entry: { member: { name: string } }) => entry.member.name)).toEqual(["Count", "[key]", "[1]", "Enumeration threw Oops: bad", "Child"]);
+    expect(row.children.map((entry: { member: { name: string } }) => entry.member.name)).toEqual(["Count", "[key]", "[1]", "Enumeration threw Oops: bad", "Child", "Later"]);
     expect(row.children[3]).toMatchObject({ item: true, text: "" });
     expect(row.itemPage.nextToken).toBe(false);
     await panel.handle({ type: "managedLoadMore", group: row.id });
@@ -113,7 +154,8 @@ describe("managed panel scoped operations", () => {
     expect(row.itemPage).toEqual({ nextToken: false });
     await panel.handle({ type: "managedExpand", memberKey: "Parent" });
     row = send.mock.calls.at(-1)![0].rows[0];
-    expect(row.children.map((entry: { member: { name: string } }) => entry.member.name)).toEqual(["Count (items)", "[0]", "Count"]);
+    expect(row.children.map((entry: { member: { name: string } }) => entry.member.name)).toEqual(["Count"]);
+    expect(items).toHaveBeenCalledTimes(1);
   });
   it("requires the warning before reading visible members", async () => {
     const { panel, inspector } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); mocks.warning.mockResolvedValueOnce(undefined).mockResolvedValueOnce("Read"); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); expect(inspector.read).not.toHaveBeenCalled(); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); expect(inspector.read).toHaveBeenCalledTimes(2);
@@ -122,7 +164,7 @@ describe("managed panel scoped operations", () => {
     const { panel, inspector } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); panel.select("next"); await vi.waitFor(() => expect(inspector.resolve).toHaveBeenCalledWith("next")); expect(inspector.attach).not.toHaveBeenCalled();
   });
   it("exports only metadata and refuses redacted values", async () => {
-    const { panel, inspector, send } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); await panel.handle({ type: "managedExpand", memberKey: "Parent" }); const row = send.mock.calls.at(-1)?.[0].rows[0]; await panel.handle({ type: "managedRead", memberKey: "Child", scope: row.id }); mocks.clipboard.mockClear(); await panel.handle({ type: "managedCopy", kind: "value", memberKey: "Child", scope: row.id }); expect(mocks.clipboard).not.toHaveBeenCalled(); mocks.save.mockResolvedValue("file"); await panel.handle({ type: "managedCopy", kind: "export" }); const output = JSON.parse(mocks.write.mock.calls.at(-1)![1].toString()); expect(output).toMatchObject({ protocolVersion: { major: 1, minor: 0 }, process: { pid: 4 }, complete: false }); expect(output.timestamp).toBeTruthy(); expect(JSON.stringify(output)).not.toContain("secret");
+    const { panel, inspector, send } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); await panel.handle({ type: "managedExpand", memberKey: "Parent" }); const row = send.mock.calls.at(-1)?.[0].rows[0]; await panel.handle({ type: "managedRead", memberKey: "Child", scope: row.id }); mocks.clipboard.mockClear(); await panel.handle({ type: "managedCopy", kind: "value", memberKey: "Child", scope: row.id }); expect(mocks.clipboard).not.toHaveBeenCalled(); mocks.save.mockResolvedValue("file"); await panel.handle({ type: "managedCopy", kind: "export" }); const output = JSON.parse(mocks.write.mock.calls.at(-1)![1].toString()); expect(output).toMatchObject({ protocolVersion: { major: 1, minor: 0 }, process: { pid: 4 }, complete: true }); expect(output.timestamp).toBeTruthy(); expect(JSON.stringify(output)).not.toContain("secret");
   });
 });
 

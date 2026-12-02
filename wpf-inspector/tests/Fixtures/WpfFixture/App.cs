@@ -353,6 +353,7 @@ public sealed class MainWindow : Window
         var suggestionLeft = Id(new GroupBox { Content = new Button { Content = "Scoped suggestion" } }, "SuggestionLeft");
         var suggestionRight = Id(new GroupBox { Content = new Button { Content = "Scoped suggestion" } }, "SuggestionRight");
         panel.Children.Add(suggestionLeft); panel.Children.Add(suggestionRight);
+        panel.Children.Add(new Scheduling.Internal.SchedulePanel());
     }
     /// <summary>A button with a based-on Style (a setter that is a DynamicResource, property and data triggers), a template with a named part and local resources.</summary>
     private static Button StylingButton()
