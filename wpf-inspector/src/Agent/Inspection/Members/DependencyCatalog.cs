@@ -89,7 +89,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
 
         // Each background pass is bounded. Preserve the current assembly and offset when
         // the cap is reached, so a later request can continue without losing types.
-        private static void RecordScanFailure(Exception error)
+        internal static void RecordScanFailure(Exception error)
         {
             lock (Gate) { if (scanFailure == null) scanFailure = error; }
         }
@@ -165,6 +165,8 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
 
         private static void ScanType(Type owner, Action<Exception> onFailure)
         {
+            // Static fields on an open generic type cannot be read.
+            if (owner.ContainsGenericParameters) return;
             try
             {
                 foreach (FieldInfo field in owner.GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
@@ -248,6 +250,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             {
                 partial = includeNonLocalAttached && (scanning || incomplete || Pending.Count > 0);
                 failure = includeNonLocalAttached ? scanFailure : null;
+                if (includeNonLocalAttached) scanFailure = null;
                 attached = new List<KeyValuePair<DependencyProperty, DependencyPropertyDescriptor?>>(Attached).ToArray();
             }
             if (failure != null) onFailure(failure);

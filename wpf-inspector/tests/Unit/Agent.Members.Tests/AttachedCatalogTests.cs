@@ -144,6 +144,43 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
         }
 
         [Fact]
+        public async Task BackgroundScanFailureIsReportedOnlyOnce()
+        {
+            while (DependencyCatalog.ScanIsIncomplete)
+                await DependencyCatalog.EnsureScanStarted();
+            var recorded = new InvalidOperationException("scan failure");
+            try
+            {
+                DependencyCatalog.BeforeScanForTest = () => DependencyCatalog.RecordScanFailure(recorded);
+                DependencyCatalog.QueueScanForTest(typeof(CustomAttached).Assembly);
+                await DependencyCatalog.EnsureScanStarted();
+                DependencyCatalog.BeforeScanForTest = null;
+                while (DependencyCatalog.ScanIsIncomplete)
+                    await DependencyCatalog.EnsureScanStarted();
+
+                Exception? failure = null;
+                var thread = new Thread(() =>
+                {
+                    try
+                    {
+                        var target = new Button();
+                        var first = new List<Exception>();
+                        var second = new List<Exception>();
+                        DependencyCatalog.Discover(target, first.Add);
+                        DependencyCatalog.Discover(target, second.Add);
+                        Assert.Contains(recorded, first);
+                        Assert.DoesNotContain(recorded, second);
+                    }
+                    catch (Exception ex) { failure = ex; }
+                });
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Start(); thread.Join();
+                if (failure != null) throw failure;
+            }
+            finally { DependencyCatalog.BeforeScanForTest = null; }
+        }
+
+        [Fact]
         public void TypeLoadFailureAndScanLimitAreReported()
         {
             var failures = new List<Exception>();
