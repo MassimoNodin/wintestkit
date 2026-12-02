@@ -7,6 +7,11 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- Spy: Wait for earlier inspector work during pick reveal and stop loading the previous selection.
+
+- **Inspector:** Binding reads yield between properties, and slow or blocked requests include improved timing diagnostics.
+- **Spy:** Picking waits for earlier inspector work and stops loading the previous selection.
+
 ## [0.2.0rc2] - 2026-12-02
 
 Second 0.2 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.2.0rc2"`; add the `web` extra (`"wintestkit[inspector,web]==0.2.0rc2"`) for WebView2 content.

@@ -395,7 +395,18 @@ namespace WinTestKit.Inspector.Agent.Inspection
         {
             CheckCount(memberKeys.Count, ProtocolLimits.MaxBindingKeys, true);
             object target = GetObject(objectId, generation, out Dispatcher dispatcher);
-            return await executor.ExecuteAsync(dispatcher, () => inspector.GetBindings(target, memberKeys, registry, dispatcher), token).ConfigureAwait(false);
+            var results = new List<BindingInfoDto>();
+            if (memberKeys.Count == 0)
+                return await executor.ExecuteAsync(dispatcher, t => inspector.GetBindings(target, memberKeys, registry, dispatcher, t), token).ConfigureAwait(false);
+            var bindingRequest = new ObjectInspector.BindingRequest();
+            await executor.ExecuteSlicedAsync(dispatcher, memberKeys, (key, sliceToken) =>
+            {
+                var one = inspector is ObjectInspector objectInspector
+                    ? objectInspector.GetBindings(target, new[] { key }, registry, dispatcher, bindingRequest, sliceToken)
+                    : inspector.GetBindings(target, new[] { key }, registry, dispatcher, sliceToken);
+                results.AddRange(one);
+            }, token).ConfigureAwait(false);
+            return results;
         }, ct);
 
         public Task<ReleaseResult> ReleaseAsync(IReadOnlyList<ReleaseItem> objects, CancellationToken ct) => RunAsync(token =>

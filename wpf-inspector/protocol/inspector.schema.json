@@ -2226,6 +2226,8 @@
             "queuedMs": {"type": "integer", "minimum": 0},
             "ranMs": {"type": "integer", "minimum": 0},
             "runningForMs": {"type": "integer", "minimum": 0},
+            "runningMethod": {"type": "string"},
+            "runningObjectId": {"type": "string"},
             "escalated": {"type": "boolean"},
             "dispatcherBusy": {"type": "boolean"}
           }

@@ -551,7 +551,7 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
             {
                 ObjectRef root = await WindowHandle(service, second);
                 string[] keys = { "second", "first" };
-                Assert.Same(inspector.Bindings, await service.BindingsAsync(root.ObjectId, root.Generation, keys, None));
+                Assert.Equal(keys.Length, (await service.BindingsAsync(root.ObjectId, root.Generation, keys, None)).Count);
                 Assert.Same(second.Window, inspector.BindingTarget);
                 Assert.Equal(keys, inspector.BindingKeys);
                 await Error(ErrorCodes.ObjectStale, () => service.ReadAsync(root.ObjectId, root.Generation + 1, Paths("A"), None));
@@ -794,7 +794,7 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
             internal readonly List<string> Reads = new List<string>();
             internal readonly List<object> Targets = new List<object>();
             internal readonly IReadOnlyList<BindingInfoDto> Bindings = new[] { new BindingInfoDto() };
-            internal IReadOnlyList<string>? BindingKeys;
+            internal readonly List<string> BindingKeys = new List<string>();
             internal object? BindingTarget;
             internal bool Partial;
             internal int MemberCalls;
@@ -822,12 +822,12 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                     return new ValueDto { Status = ValueStatus.Ok, Kind = ValueKind.Object, DeclaredType = "System.Object", RuntimeType = "System.Object", Object = registry.Register(Nested, dispatcher, DescribeType(Nested.GetType())) };
                 return new ValueDto { Status = ValueStatus.Ok, Kind = ValueKind.String, DeclaredType = "System.String", RuntimeType = "System.String", Scalar = new JsonStringNode(path[0].Name!) };
             }
-            public IReadOnlyList<BindingInfoDto> GetBindings(object target, IReadOnlyList<string> memberKeys, IObjectRegistry registry, Dispatcher dispatcher)
+            public IReadOnlyList<BindingInfoDto> GetBindings(object target, IReadOnlyList<string> memberKeys, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct = default)
             {
                 ExpectedDispatcher?.VerifyAccess();
                 if (target is DispatcherObject dispatcherObject) dispatcherObject.VerifyAccess();
                 BindingTarget = target;
-                BindingKeys = memberKeys;
+                BindingKeys.AddRange(memberKeys);
                 return Bindings;
             }
         }

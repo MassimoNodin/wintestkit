@@ -132,7 +132,7 @@ vi.mock("vscode", () => ({
   },
   env: { clipboard: { writeText: mocks.clipboard } },
 }));
-import { SpyView } from "../../src/spy/spyView";
+import { SpyView, retryRevealBusy } from "../../src/spy/spyView";
 import { RpcError } from "../../src/server/jsonrpc";
 
 describe("Spy view bridge", () => {
@@ -260,6 +260,48 @@ describe("Spy view bridge", () => {
     await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "children", nodeId: "window", nodes: [child] })));
     expect(mocks.request).toHaveBeenCalledWith("inspect.children", { nodeId: "window", tree: "objects" });
     expect(mocks.warning).toHaveBeenCalledTimes(appUnderTest ? 0 : 1);
+    fixture.provider.dispose();
+  });
+  it("retries a busy picked page and clears the waiting phase", async () => {
+    const root = { nodeId: "root", hasChildren: true, info: { name: "App", controlType: "Window" } };
+    const picked = { nodeId: "picked", info: { name: "Save", controlType: "Button" }, source: "wpf" };
+    const hint = "Waiting for bindings to finish…"; let calls = 0;
+    mocks.request.mockImplementation(async (method: string) => {
+      if (method === "inspect.roots") return [root];
+      if (method === "inspect.properties") return { source: "wpf", info: picked.info, properties: {}, ancestors: [root] };
+      if (method === "inspect.children") { if (++calls === 1) throw { message: hint, data: { code: "dispatcherUnavailable", hint, details: { reason: "earlierWorkRunning" } } }; return { nodes: [picked] }; }
+      return {};
+    });
+    const fixture = await create(); fixture.receive({ type: "pick" });
+    await vi.waitFor(() => expect(latestSession()).toBeTypeOf("string"));
+    mocks.notifications.get("spy.picked")?.({ sessionId: latestSession(), node: picked });
+    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "selected", nodeId: "picked" })));
+    expect(calls).toBe(2);
+    expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "progress", phase: expect.stringContaining(hint) }));
+    expect(fixture.sent.filter((message) => message.type === "progress").at(-1)).toEqual(expect.objectContaining({ done: true, phase: "" }));
+    fixture.provider.dispose();
+  });
+  it.each([false, true])("restores the Properties selection after a failed reveal (superseded: %s)", async (superseded) => {
+    let rejectProperties: (error: Error) => void = () => {};
+    mocks.request.mockImplementation((method: string) => method === "inspect.properties"
+      ? new Promise((_resolve, reject) => { rejectProperties = reject; })
+      : Promise.resolve({}));
+    const fixture = await create();
+    const select = vi.fn();
+    const host = fixture.provider as unknown as {
+      client: typeof fixture.client; selection: number; managedPanel: unknown;
+      revealPickedPath(client: typeof fixture.client, picked: unknown, announce: boolean): Promise<void>;
+    };
+    host.client = fixture.client;
+    host.managedPanel = { beginPick: vi.fn(), select, dispose: vi.fn() };
+    const picked = { node: { nodeId: "picked", info: { name: "Save", controlType: "Button" } } };
+    const reveal = host.revealPickedPath(fixture.client, picked, false);
+    await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("inspect.properties", expect.anything()));
+    if (superseded) host.selection++;
+    rejectProperties(new Error("Inspection failed"));
+    await expect(reveal).rejects.toThrow();
+    if (superseded) expect(select).not.toHaveBeenCalled();
+    else expect(select).toHaveBeenCalledWith("picked", undefined);
     fixture.provider.dispose();
   });
   it.each([true, false])("reveals a picked WPF node across pages (found: %s)", async (found) => {
@@ -4000,4 +4042,18 @@ describe("Spy view bridge", () => {
     ]);
     fixture.provider.dispose();
   });
+});
+
+it("stops retrying when the busy wait budget expires", async () => {
+  const error = { data: { code: "timeout", hint: "busy", details: { reason: "queueWait" } } };
+  const work = vi.fn(async () => { throw error; });
+  await expect(retryRevealBusy(work, () => true, async (_label, action) => action(), 20)).rejects.toBe(error);
+  expect(work).toHaveBeenCalledTimes(1);
+});
+
+it("does not retry a superseded reveal", async () => {
+  let live = true;
+  const work = vi.fn(async () => { throw { data: { code: "busy", hint: "busy" } }; });
+  await expect(retryRevealBusy(work, () => live, async (_label, action) => { live = false; return action(); })).rejects.toThrow();
+  expect(work).toHaveBeenCalledTimes(1);
 });

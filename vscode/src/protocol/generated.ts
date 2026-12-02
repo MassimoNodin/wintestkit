@@ -3733,6 +3733,8 @@ export interface ManagedErrorInfo {
     queuedMs?: number;
     ranMs?: number;
     runningForMs?: number;
+    runningMethod?: string;
+    runningObjectId?: string;
     escalated?: boolean;
     dispatcherBusy?: boolean;
   };

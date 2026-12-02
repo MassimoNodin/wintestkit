@@ -1,7 +1,7 @@
 import { CompatibilityError, UPGRADE_LABEL } from "../compatibility";
 import { ManagedPanel } from "./managedPanel";
 import { SpyTrace } from "./trace";
-import { isManagedNodeId, isManagedSource, ManagedInspector } from "./managedSession";
+import { isManagedNodeId, isManagedSource, ManagedInspector, managedFailure } from "./managedSession";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import * as vscode from "vscode";
@@ -42,6 +42,34 @@ import { livePreviewImages } from "./objectPreviews";
 import { PreviewViewer } from "./previewViewer";
 import { bestMatch, matchManagedIdentity, describeSegment, parseSelectionPath, processSegment, segmentOf, type PathSegment } from "./selectionPath";
 import * as path from "node:path";
+class RevealSuperseded extends Error {}
+
+/** Retry only contention with earlier inspector work; the budget includes time spent in later RPCs. */
+export async function retryRevealBusy<T>(work: () => Promise<T>, live: () => boolean, phase: <V>(label: string, work: () => Promise<V>) => Promise<V>, budget = 6000, window: { deadline?: number } = {}): Promise<T> {
+  let deadline = 0, attempts = 0, last: unknown;
+  while (true) {
+    if (!live()) throw new RevealSuperseded();
+    try {
+      if (!deadline) return await work();
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw last;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try { return await Promise.race([work(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(last), remaining); })]); }
+      finally { if (timer) clearTimeout(timer); }
+    } catch (error) {
+      if (!live()) throw new RevealSuperseded();
+      const failure = managedFailure(error);
+      if (!((failure.code === "busy") || (["dispatcherUnavailable", "timeout"].includes(failure.code) && ["earlierWorkRunning", "queueWait", "busy"].includes(failure.reason ?? "")))) throw error;
+      if (!deadline) deadline = window.deadline ??= Date.now() + budget;
+      last = error;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw error;
+      const delay = Math.min([150, 300, 500][Math.min(attempts++, 2)], remaining);
+      await phase(failure.hint || "Waiting for an earlier inspector request to finish…", () => new Promise<void>((resolve) => setTimeout(resolve, delay)));
+    }
+  }
+}
+
 
 /** The only requests the Properties side panel may send; it mirrors the tree and must never drive it. */
 const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "openPreview", "retryPreview", "showProperties", "tour", "select", "openDefinition", "upgradePackage"]);
@@ -440,7 +468,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       });
     if (closing && this.view?.visible) void this.safe(() => this.refresh());
   }
-  private post(message: SpyResponse, tutorial = false): void {
+  private post(message: SpyResponse, tutorial = false, deferManagedSelection = false): void {
     if (this.tutorialActive() && !tutorial && message.type !== "tour") return;
     if (this.disposed) return;
     if (message.type === "roots" || message.type === "rootsDiff") this.rootNodes = message.nodes;
@@ -478,7 +506,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       this.propertiesHistory = this.propertiesHistory.filter((item) => !["selected", "selectionPending", "pickedObjectGone", "allProperties", "propertiesLoading", "progress", "error", "definitions", ...locatorTypes].includes(item.type));
       if (message.type === "selectionPending") {
         void this.revealProperties();
-        this.managedPanel?.select(message.nodeId);
+        if (!deferManagedSelection) this.managedPanel?.select(message.nodeId);
         this.previewRevision++;
         this.currentPreview = undefined;
         this.managedSnapshot = undefined;
@@ -1047,14 +1075,20 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           this.selectedNodeId = picked.node.nodeId;
           this.revealing++;
           try { await this.revealPickedPath(client, picked, announce); }
+          catch (error) { if (!(error instanceof RevealSuperseded)) throw error; }
           finally { this.revealing--; if (!this.revealing) this.resumeCoverage(client); }
   }
   private async revealPickedPath(client: JsonRpcClient, picked: Omit<SpyPickedNotification, "suggestion"> & { suggestion?: Suggestion }, announce: boolean): Promise<void> {
           const selection = ++this.selection;
-          this.post({ type: "selectionPending", nodeId: picked.node.nodeId });
-          void this.managedInspector?.select(picked.node.nodeId);
+          this.managedPanel?.beginPick();
+          this.post({ type: "selectionPending", nodeId: picked.node.nodeId }, false, true);
           let treeRevision = this.revision;
+          const busyWindow: { deadline?: number } = {};
           const pickedScope = this.showOtherApps;
+          let panelSelected = false;
+          let superseded = false;
+          let managedSource: boolean | undefined;
+          try {
           const properties = await this.loading(
             "Inspecting picked object",
             2,
@@ -1065,12 +1099,13 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
                 const read = (id: string) => client.request<InspectPropertiesResult>("inspect.properties", {
                   nodeId: id, includeAncestors: true, ...this.includeShown(),
                 });
-                return announce ? (await this.pickedCall(client, picked.node.nodeId, read)).value : read(picked.node.nodeId);
+                return retryRevealBusy(() => announce ? this.pickedCall(client, picked.node.nodeId, read).then((result) => result.value) : read(picked.node.nodeId), () => this.sameReveal(client, treeRevision, selection), phase, 6000, busyWindow);
               });
             },
             picked.node.nodeId,
             "details",
           );
+          managedSource = isManagedSource(properties.source);
           if (!this.sameReveal(client, treeRevision, selection)) return;
           let pickedPath: PathSegment[] | undefined;
           let treePicked = picked.node;
@@ -1081,7 +1116,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
             properties.ancestors.length + 2,
             async (phase) => {
               const roots = await phase("Reading root windows", () =>
-                this.requestRoots(client, pickedScope),
+                retryRevealBusy(() => this.requestRoots(client, pickedScope), () => this.sameReveal(client, treeRevision, selection), phase, 6000, busyWindow),
               );
               if (!this.sameReveal(client, treeRevision, selection))
                 return false;
@@ -1114,11 +1149,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
                 const wanted = ancestors[index + 1] ?? picked.node;
                 let complete = true;
                 const nodes = await phase("Loading " + (current.info.name || current.info.controlType), async () => {
-                  if (!mixedWpfPath) return this.enumerate(client, "inspect.children", { nodeId: current!.nodeId });
+                  if (!mixedWpfPath) return retryRevealBusy(() => this.enumerate(client, "inspect.children", { nodeId: current!.nodeId }), () => this.sameReveal(client, treeRevision, selection), phase, 6000, busyWindow);
                   const children: NodeInfo[] = [];
                   let token: string | undefined;
                   for (let page = 0; page < 20; page++) {
-                    const result = await this.childrenPage(client, current!.nodeId, token);
+                    const result = await retryRevealBusy(() => this.childrenPage(client, current!.nodeId, token), () => this.sameReveal(client, treeRevision, selection), phase, 6000, busyWindow);
                     if (Array.isArray(result)) { children.push(...result); token = undefined; break; }
                     if (!("nodes" in result)) { complete = false; break; }
                     children.push(...result.nodes);
@@ -1159,7 +1194,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
             return;
           this.suggestion = picked.suggestion;
           this.selectedNodeId = picked.node.nodeId;
-          this.managedPanel?.select(picked.node.nodeId, isManagedSource(properties.source));
+          this.managedPanel?.select(picked.node.nodeId, managedSource);
+          panelSelected = true;
           if (pickedPath) this.rememberSelection(pickedPath);
           this.post({
             type: "picked",
@@ -1187,6 +1223,13 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           );
           if (choice)
             await vscode.commands.executeCommand("wintestkit.spy.focus");
+          } catch (error) {
+            superseded = error instanceof RevealSuperseded;
+            throw error;
+          } finally {
+            if (!panelSelected && !superseded && this.client === client && this.selection === selection)
+              this.managedPanel?.select(picked.node.nodeId, managedSource);
+          }
   }
   private async pickedCall<T>(client: JsonRpcClient, nodeId: string, call: (id: string) => Promise<T>): Promise<{ value: T; nodeId: string }> {
     try { return { value: await call(nodeId), nodeId }; }

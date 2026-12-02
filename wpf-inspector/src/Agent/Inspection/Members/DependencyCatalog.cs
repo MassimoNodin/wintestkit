@@ -84,6 +84,30 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             catch (Exception ex) { onFailure(ex); }
         }
 
+        internal static DependencyEntry? Resolve(DependencyObject target, string key)
+        {
+            string[] parts = key.Split('|');
+            if (parts.Length != 4 || parts[0] != "dependencyProperty") return null;
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                if (assembly.GetName().Name != parts[1]) continue;
+                Type? owner = assembly.GetType(parts[2], false);
+                if (owner == null) continue;
+                FieldInfo? field = owner.GetField(parts[3] + "Property", BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly);
+                if (field?.FieldType != typeof(DependencyProperty)) return null;
+                if (!(field.GetValue(null) is DependencyProperty property)) return null;
+                var entry = new DependencyEntry(property);
+                if (entry.Key != key) return null;
+                if (property.OwnerType.IsAssignableFrom(target.GetType()) ||
+                    target.ReadLocalValue(property) != DependencyProperty.UnsetValue ||
+                    DependencyPropertyHelper.GetValueSource(target, property).BaseValueSource != BaseValueSource.Default)
+                    return entry;
+                PropertyDescriptor? descriptor = TypeDescriptor.GetProperties(target)[property.Name];
+                return descriptor != null && DependencyPropertyDescriptor.FromProperty(descriptor)?.DependencyProperty == property ? entry : null;
+            }
+            return null;
+        }
+
         internal static IReadOnlyList<DependencyEntry> Discover(DependencyObject target, Action<Exception> onFailure, bool includeNonLocalAttached = true)
         {
             var entries = new Dictionary<DependencyProperty, DependencyEntry>();

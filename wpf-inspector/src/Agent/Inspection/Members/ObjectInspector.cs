@@ -449,20 +449,38 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             }
         }
 
-        public IReadOnlyList<BindingInfoDto> GetBindings(object target, IReadOnlyList<string> memberKeys, IObjectRegistry registry, Dispatcher dispatcher)
+        internal sealed class BindingRequest
+        {
+            internal bool IdentityChecked;
+            internal IReadOnlyList<DependencyEntry>? Catalog;
+        }
+
+        public IReadOnlyList<BindingInfoDto> GetBindings(object target, IReadOnlyList<string> memberKeys, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct = default) =>
+            GetBindings(target, memberKeys, registry, dispatcher, new BindingRequest(), ct);
+
+        internal IReadOnlyList<BindingInfoDto> GetBindings(object target, IReadOnlyList<string> memberKeys, IObjectRegistry registry, Dispatcher dispatcher, BindingRequest request, CancellationToken ct)
         {
             var result = new List<BindingInfoDto>();
-            if (memberKeys.Count != 0 && RedactionPolicy.IsProtectedIdentity(target))
-                throw new ProtocolException(ErrorCodes.AccessDenied, "Binding metadata is unavailable under the redaction policy");
+            if (memberKeys.Count != 0 && !request.IdentityChecked)
+            {
+                if (RedactionPolicy.IsProtectedIdentity(target))
+                    throw new ProtocolException(ErrorCodes.AccessDenied, "Binding metadata is unavailable under the redaction policy");
+                request.IdentityChecked = true;
+            }
             if (!(target is DependencyObject dep))
             {
                 if (memberKeys.Count != 0) throw new ProtocolException(ErrorCodes.MemberNotFound, "Dependency property was not found");
                 return result;
             }
-            var entries = DependencyCatalog.Discover(dep, _ => { });
             foreach (string key in memberKeys)
             {
-                DependencyEntry? entry = entries.FirstOrDefault(x => x.Key == key);
+                ct.ThrowIfCancellationRequested();
+                DependencyEntry? entry = DependencyCatalog.Resolve(dep, key);
+                if (entry == null)
+                {
+                    if (request.Catalog == null) request.Catalog = DependencyCatalog.Discover(dep, _ => { });
+                    entry = request.Catalog.FirstOrDefault(candidate => candidate.Key == key);
+                }
                 if (entry == null) throw new ProtocolException(ErrorCodes.MemberNotFound, "Dependency property was not found");
                 if (redaction.Match(entry.Property.Name) != null)
                     throw new ProtocolException(ErrorCodes.AccessDenied, "Binding metadata is unavailable under the redaction policy");

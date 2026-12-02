@@ -40,8 +40,10 @@ def inspector_error_hint(
         )
     if reason == "earlierWorkRunning":
         duration = (details or {}).get("runningForMs", "?")
+        running_method = (details or {}).get("runningMethod")
+        label = f" ({running_method})" if isinstance(running_method, str) and running_method else ""
         return (
-            f"An earlier inspector request has been running for {duration} ms; "
+            f"An earlier inspector request{label} has been running for {duration} ms; "
             "waiting for it to finish. A dialog opened by an earlier action may be blocking it."
         )
     if code in {"timeout", "dispatcherUnavailable", "busy"} and reason != "queueWait":

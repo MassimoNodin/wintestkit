@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using WinTestKit.Inspector.Agent.Contracts;
 using WinTestKit.Inspector.Agent.Events;
 using WinTestKit.Inspector.Agent.Inspection.Members;
+using WinTestKit.Inspector.Agent.Inspection;
 using WinTestKit.Inspector.Protocol;
 
 namespace WinTestKit.Inspector.Agent.Session
@@ -58,6 +59,9 @@ namespace WinTestKit.Inspector.Agent.Session
         private async Task<ResponseEnvelope> HandleCoreAsync(RequestEnvelope request, IHandOutLedger? ledger, CancellationToken ct)
         {
             var deadline = DateTime.UtcNow.AddMilliseconds((scheduler as RequestScheduler)?.TimeoutMs ?? ProtocolLimits.RequestTimeoutMs);
+            string? objectId = null;
+            if (request.Params is JsonObjectNode input && input.TryGet("objectId", out var id) && id is JsonStringNode objectIdNode) objectId = objectIdNode.Value;
+            DispatcherExecutor.CurrentRequest.Value = new DispatcherExecutor.RequestContext { Method = request.Method, ObjectId = objectId };
             try
             {
                 if (IsWrite(request.Method) && !AdmitWriteAttempt())
@@ -149,6 +153,8 @@ namespace WinTestKit.Inspector.Agent.Session
                     (text.Value == "queueWait" || text.Value == "workTimeout" || text.Value == "earlierWorkRunning")) details.Add("reason", reason);
                 foreach (string name in new[] { "queuedMs", "ranMs", "runningForMs" })
                     if (error.Details.TryGet(name, out var value) && value is JsonNumberNode number && number.TryGetInt64(out long duration) && duration >= 0) details.Add(name, value);
+                foreach (string name in new[] { "runningMethod", "runningObjectId" })
+                    if (error.Details.TryGet(name, out var value) && value is JsonStringNode) details.Add(name, value);
                 foreach (string name in new[] { "escalated", "dispatcherBusy" })
                     if (error.Details.TryGet(name, out var value) && value is JsonBoolNode) details.Add(name, value);
                 return details;

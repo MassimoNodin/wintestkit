@@ -670,3 +670,31 @@ describe("event rows", () => {
     await vi.waitFor(() => expect(last(send).events.map((event) => event.name)).toEqual(["Click", "Changed"]));
   });
 });
+
+it("drops the old selection while a bindings batch is running", async () => {
+  let finish!: (value: unknown) => void;
+  const items = Array.from({ length: 40 }, (_, i) => ({ category: "dependencyProperty", memberKey: String(i) }));
+  const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async () => ({ object: { objectId: "old", generation: 1 } })), members: vi.fn(async () => ({ items, complete: true })), bindings: vi.fn(() => new Promise((resolve) => { finish = resolve; })), styling: vi.fn(), events: vi.fn(), spyRead: vi.fn() };
+  const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
+  panel.select("old"); await vi.waitFor(() => expect(inspector.bindings).toHaveBeenCalledTimes(1));
+  panel.beginPick(); finish({ bindings: [] });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(inspector.bindings).toHaveBeenCalledTimes(1);
+  expect(inspector.styling).not.toHaveBeenCalled(); expect(inspector.events).not.toHaveBeenCalled(); expect(inspector.spyRead).not.toHaveBeenCalled();
+  expect(send.mock.calls.at(-1)?.[0].object).toBeUndefined();
+});
+
+
+it("drops an automatic read waiting for foreground work when a pick begins", async () => {
+  mocks.warning.mockResolvedValue("Read automatically");
+  let resume!: (value: number) => void;
+  const member = { memberKey: "value", category: "clrProperty", visibility: "public", readable: true, pathSegment: { kind: "property", name: "value" } };
+  const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async () => ({ object: { objectId: "old", generation: 1 } })), members: vi.fn(async () => ({ items: [member], complete: true })), bindings: vi.fn(), styling: vi.fn(), events: vi.fn(), spyRead: vi.fn(), yieldToUser: vi.fn(() => new Promise<number>((resolve) => { resume = resolve; })) };
+  const panel = new ManagedPanel(withSpy(inspector), vi.fn());
+  panel.select("old");
+  await vi.waitFor(() => expect(inspector.yieldToUser).toHaveBeenCalled());
+  panel.beginPick(); resume(0);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(inspector.spyRead).not.toHaveBeenCalled();
+  mocks.warning.mockReset();
+});

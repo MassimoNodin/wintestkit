@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import logging
 import math
 import os
 import queue
@@ -214,6 +215,9 @@ def _response(value: object) -> tuple[int, object, InspectorError | None]:
             value = raw.get(key)
             if type(value) is int and value >= 0:
                 result.details[key] = value
+        for key in ("runningMethod", "runningObjectId"):
+            if isinstance(raw.get(key), str):
+                result.details[key] = raw[key]
         for key in ("escalated", "dispatcherBusy"):
             if isinstance(raw.get(key), bool):
                 result.details[key] = raw[key]
@@ -617,7 +621,9 @@ class InspectorClient:
                     params = {
                         **params,
                         "timeoutMs": min(
-                            _int(params["timeoutMs"], 1, 2000), max(1, remaining_ms - 300)
+                            _int(params["timeoutMs"], 1, 2000),
+                            max(1, remaining_ms - 300),
+                            max(1, int(self._request_timeout * 1000) - 300),
                         ),
                     }
                 write_frame(
@@ -676,6 +682,7 @@ class InspectorClient:
         start = time.monotonic()
         trace_path = os.environ.get("WTK_INSPECTOR_TRACE")
         outcome = "ok"
+        diagnostic_details: dict[str, object] = {}
         retries = 0
         # A request that may act on the application counts as an effect from the moment it is sent;
         # an objectStale answer proves the agent refused it before doing anything.
@@ -706,7 +713,7 @@ class InspectorClient:
             or (method.startswith("act.") and method != "act.realizeItem")
         )
         try:
-            deadline = min(deadline, start + self._request_timeout)
+            deadline = min(deadline, start + self._request_timeout + 0.25)
             while True:
                 entry = self._send(method, params, deadline)
                 if not entry.event.wait(max(0, deadline - time.monotonic())):
@@ -765,6 +772,7 @@ class InspectorClient:
                     raise entry.error
                 return entry.result
         except InspectorDeadlineError as error:
+            diagnostic_details = error.details
             outcome = error.code if error.code in ERROR_CODES else "timeout"
             wrapped = InspectorDeadlineError(
                 f"Inspector request {method} timed out "
@@ -779,6 +787,7 @@ class InspectorClient:
             wrapped.method = error.method or method
             raise wrapped from error
         except InspectorError as error:
+            diagnostic_details = error.details
             outcome = error.code if error.code in ERROR_CODES else "error"
             if side_effect and error.code == "objectStale":
                 effects.unmark()
@@ -787,6 +796,25 @@ class InspectorClient:
             outcome = "error"
             raise
         finally:
+            elapsed_ms = int((time.monotonic() - start) * 1000)
+            if elapsed_ms >= 1000 or outcome in {
+                "timeout",
+                "dispatcherUnavailable",
+                "clientDeadline",
+            }:
+                fields = {
+                    key: diagnostic_details[key]
+                    for key in ("queuedMs", "ranMs", "runningForMs", "runningMethod", "escalated")
+                    if key in diagnostic_details
+                }
+                logging.getLogger(__name__).info(
+                    "Inspector request method=%s objectId=%s elapsedMs=%d outcome=%s details=%s",
+                    method,
+                    params.get("objectId"),
+                    elapsed_ms,
+                    outcome,
+                    fields,
+                )
             if trace_path and _trace_lock.acquire(timeout=_TRACE_LOCK_WAIT):
                 # Bounded: a tracing hiccup must never stall or deadlock a request.
                 try:

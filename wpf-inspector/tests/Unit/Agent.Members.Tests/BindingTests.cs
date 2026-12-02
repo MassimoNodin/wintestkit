@@ -21,6 +21,35 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
    public object Convert(object[] values, Type type, object parameter, CultureInfo culture) { Forward++; return values[0]; }
    public object[] ConvertBack(object value, Type[] types, object parameter, CultureInfo culture) { Back++; return new[] { value }; }
   }
+  public sealed class UnusualPropertyControl : Control
+  {
+   public static readonly DependencyProperty UnusualField = DependencyProperty.Register("Special", typeof(string), typeof(UnusualPropertyControl));
+  }
+  [Fact] public void BindingsResolveCatalogKeysForUnusualAttachedAndAddedOwners()
+  {
+   Sta(() => {
+    var unusual = new UnusualPropertyControl();
+    BindingOperations.SetBinding(unusual, UnusualPropertyControl.UnusualField, new Binding("Name") { Source = new Source() });
+    Assert.Equal("binding", Read(unusual, UnusualPropertyControl.UnusualField).Kind);
+    var control = new Button();
+    BindingOperations.SetBinding(control, Grid.RowProperty, new Binding { Source = 2 });
+    Assert.Equal("binding", Read(control, Grid.RowProperty).Kind);
+    BindingOperations.SetBinding(control, System.Windows.Documents.TextElement.FontSizeProperty, new Binding { Source = 14.0 });
+    Assert.Equal("binding", Read(control, System.Windows.Documents.TextElement.FontSizeProperty).Kind);
+   });
+  }
+  [Fact] public void ElementNameResolvedSourceIsAnObjectReference()
+  {
+   Sta(() => {
+    var panel = new StackPanel(); NameScope.SetNameScope(panel, new NameScope());
+    var source = new TextBox { Name = "SourceBox", Text = "value" }; var target = new TextBox();
+    panel.Children.Add(source); panel.Children.Add(target); panel.RegisterName(source.Name, source);
+    var expression = BindingOperations.SetBinding(target, TextBox.TextProperty, new Binding("Text") { ElementName = source.Name });
+    expression.UpdateTarget();
+    var registry = new Registry(); var info = Read(target, TextBox.TextProperty, new ObjectInspector(), registry);
+    Assert.Equal(ValueKind.Object, info.ResolvedSource!.Kind); Assert.Same(source, registry.Resolve(info.ResolvedSource.Object!));
+   });
+  }
   private sealed class Source { public string Name { get; set; } = "hello"; public string Password { get; set; } = "secret"; }
   private sealed class AccountConverter : IValueConverter
   {
