@@ -7,6 +7,10 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+## [0.2.0rc2] - 2026-12-02
+
+Second 0.2 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.2.0rc2"`; add the `web` extra (`"wintestkit[inspector,web]==0.2.0rc2"`) for WebView2 content.
+
 - **Spy Properties:** Expanding an object-valued .NET property, field, collection item, binding or style object reads its members automatically using the selected object's per-getter time limit, budget and getter consent. Members appear inline under the parent with short names, indented 16 px per level and a vertical line for each parent level. The open parent row stays pinned while its children scroll and shows a count badge such as "11 properties". Collapsing and reopening does not read the members again. Non-public properties, indexers, write-only properties and unsupported types are no longer listed. Object values show `(Object)` and null values show `(Null Object)`. Only `ClrClassName` and `ClrFullClassName` remain as type rows; the `ClrFullClassName` tooltip shows the assembly and base types. Nested member tooltips show their path and, when a test can read the member, its key, such as `clr:Engine.SlotCount`.
 - **Spy Fields:** Fields of an opened object appear under their parent in the Fields tab, where the parent has a "property" tag. Each block includes static fields, and a link at its end switches between the Properties and Fields tabs and scrolls to the corresponding block. Fields with the same name on different classes show the declaring class again. Auto-property backing fields (`<Name>k__BackingField`) are listed and are hidden whenever the property itself is redacted.
 - **Settable properties:** Properties with a public setter, and dependency or attached properties that are not read-only, show a pencil marker with a "Settable" tooltip. Kind markers, the expand chevron, the pencil and the name have separate slots so they no longer overlap.
