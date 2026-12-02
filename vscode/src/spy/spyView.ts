@@ -500,7 +500,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       this.previewRevision++;
       this.currentPreview = undefined;
       this.managedSnapshot = undefined;
-      this.managedPanel?.select(undefined);
+      if (!this.revealing && !this.pickSession) this.managedPanel?.select(undefined);
       this.propertiesHistory = this.propertiesHistory.filter((item) => item.type === "state");
     }
     const locatorTypes = ["suggestion", "suggestionLoading", "suggestionUnavailable"];
@@ -1111,6 +1111,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           if (!this.sameReveal(client, treeRevision, selection)) return;
           let pickedPath: PathSegment[] | undefined;
           let treePicked = picked.node;
+          let reachedPicked = false;
           let revealNote: string | undefined;
           this.log.info(`Pick reveal: ${picked.node.info.controlType} '${picked.node.info.name}' (${picked.node.nodeId}), ${properties.ancestors.length} ancestors`);
           const revealed = await this.loading(
@@ -1184,6 +1185,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
                 if (pickedPath) pickedPath[pathIndex] = segmentOf(match.info, nodes.indexOf(match));
               }
               if (current) treePicked = current;
+              reachedPicked = !!current && reached === total;
               if (!ancestors.length && processRoot?.nodeId !== picked.node.nodeId) {
                 revealNote = `Revealed ${reached} of ${total} levels; the rest of the tree changed while loading.`;
                 this.log.error(`Pick reveal failed: ${revealNote} No ancestor path.`);
@@ -1196,7 +1198,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
             return;
           this.suggestion = picked.suggestion;
           this.selectedNodeId = picked.node.nodeId;
-          this.managedPanel?.select(picked.node.nodeId, managedSource);
+          this.managedPanel?.select(reachedPicked ? treePicked.nodeId : picked.node.nodeId, managedSource);
           panelSelected = true;
           if (pickedPath) this.rememberSelection(pickedPath);
           this.post({
@@ -1518,7 +1520,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private restorePickSelection(): void {
     const node = this.pausedPickSelection;
     this.pausedPickSelection = undefined;
-    if (node && node === this.selectedNodeId) this.managedPanel?.select(node);
+    this.managedPanel?.select(node && node === this.selectedNodeId ? node : undefined);
   }
   private async stopPick(restore = true): Promise<void> {
     this.pickRevision++;
@@ -1557,7 +1559,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   }
   /** `keepSession`: the inspector has just attached again, so only the tree and its selected handle are replaced. */
   private async recoverStale(process?: ManagedProcessIdentity, keepSession = false): Promise<void> {
-    if (this.recovering || this.disposed || !this.client) return;
+    if (this.recovering || this.disposed || !this.client || this.pickSession || this.revealing) return;
     this.recovering = true;
     this.recoveryFailures.clear();
     this.recoveryProcess = process ?? this.managedInspector?.sessionInfo?.process;
