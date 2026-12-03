@@ -288,6 +288,26 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
         }
 
         [Fact]
+        public void HiddenCreatedControlsKeepTheirHandles()
+        {
+            foreach (var control in new WinForms.Control[] { new WinForms.Panel(), new WinForms.PictureBox(), new WinForms.UserControl() })
+            {
+                using (control)
+                {
+                    control.Visible = false;
+                    var expected = control.Handle;
+                    Assert.True(control.IsHandleCreated);
+                    Assert.Equal(expected.ToInt64(), WinFormsNative.ReadState(control, new ObjectRef()).WindowHandle);
+                }
+            }
+            using (var control = new WinForms.Panel())
+            {
+                Assert.Null(WinFormsNative.ReadState(control, new ObjectRef()).WindowHandle);
+                Assert.False(control.IsHandleCreated);
+            }
+        }
+
+        [Fact]
         public void WinFormsObjectsAreRecognisedByTypeNameAlone()
         {
             Assert.True(WinFormsNative.IsWinFormsObject(new WinForms.Button()));

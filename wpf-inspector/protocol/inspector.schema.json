@@ -707,9 +707,12 @@
             "name": {
               "enum": [
                 "Text",
+                "NameText",
                 "Ordinal",
                 "OrdinalNo",
-                "AutomationId"
+                "AutomationId",
+                "ItemTexts",
+                "SelectedIndices"
               ]
             }
           },

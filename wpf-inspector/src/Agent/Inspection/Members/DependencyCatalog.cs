@@ -120,7 +120,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 try
                 {
                     DependencyPropertyDescriptor? targetDescriptor = DependencyPropertyDescriptor.FromProperty(pair.Key, target.GetType());
-                    if (targetDescriptor != null && !targetDescriptor.IsAttached)
+                    if (targetDescriptor != null && !targetDescriptor.IsAttached && (pair.Key.OwnerType.IsAssignableFrom(target.GetType()) || (!(entries.TryGetValue(pair.Key, out DependencyEntry? local) && local.HasLocalValue) && DependencyPropertyHelper.GetValueSource(target, pair.Key).BaseValueSource == BaseValueSource.Default)))
                     {
                         if (entries.TryGetValue(pair.Key, out DependencyEntry? normal)) normal.Descriptor = targetDescriptor;
                         continue;

@@ -29,7 +29,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             return !(value is UIElement) ||
                 value.GetType().FullName == "System.Windows.Controls.TextBoxView" ||
                 parent is Control || parent is ItemsPresenter ||
-                parent is ContentPresenter presenter && (presenter.Content == null || presenter.Content is string);
+                parent is ContentPresenter presenter && !(value is Control) && (presenter.Content == null || presenter.Content is string);
         }
 
         /// <summary>The object-tree children of <paramref name="parent"/> in visual order.</summary>

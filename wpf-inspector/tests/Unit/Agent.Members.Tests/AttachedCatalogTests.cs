@@ -18,6 +18,9 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
     public static class CustomAttached
     {
         public static readonly DependencyProperty FlagProperty = DependencyProperty.RegisterAttached("Flag", typeof(string), typeof(CustomAttached), new PropertyMetadata("default"));
+        public static readonly DependencyProperty InheritedProperty = DependencyProperty.RegisterAttached("Inherited", typeof(string), typeof(CustomAttached), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
+        public static string GetInherited(DependencyObject target) => (string)target.GetValue(InheritedProperty);
+        public static void SetInherited(DependencyObject target, string value) => target.SetValue(InheritedProperty, value);
         public static string GetFlag(DependencyObject target) => (string)target.GetValue(FlagProperty);
         public static void SetFlag(DependencyObject target, string value) => target.SetValue(FlagProperty, value);
     }
@@ -54,9 +57,14 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
                     parent.Style = parentStyle;
                     var border = new Border();
                     parent.Children.Add(border);
+                    CustomAttached.SetInherited(parent, "inherited");
                     var inherited = inspector.GetMembers(border, diagnostics);
                     Assert.Contains(inherited, row => row.Category == "attachedProperty" && row.Name == "Foreground" && row.DeclaringType == typeof(TextElement).FullName);
                     Assert.Equal(BaseValueSource.Inherited, DependencyPropertyHelper.GetValueSource(border, TextElement.ForegroundProperty).BaseValueSource);
+                    Assert.Contains(inherited, row => row.Category == "attachedProperty" && row.Name == "Inherited" && row.DeclaringType == typeof(CustomAttached).FullName);
+                    FocusManager.SetIsFocusScope(target, true);
+                    FocusManager.SetFocusedElement(target, new Button());
+                    Assert.Contains(inspector.GetMembers(target, diagnostics), row => row.Category == "attachedProperty" && row.Name == "FocusedElement" && row.DeclaringType == typeof(FocusManager).FullName);
                     target.SetValue(Grid.RowProperty, 4);
                     Assert.Single(inspector.GetMembers(target, diagnostics), row => row.Category == "attachedProperty" && row.Name == "Row" && row.DeclaringType == typeof(Grid).FullName);
                 }

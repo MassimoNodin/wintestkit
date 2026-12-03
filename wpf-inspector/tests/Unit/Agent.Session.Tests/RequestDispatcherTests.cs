@@ -199,6 +199,19 @@ public class RequestDispatcherTests
         Assert.Equal(method == PipeMethods.WriteCall || method == PipeMethods.WriteSetProperty ? ErrorCodes.InvalidParams : ErrorCodes.UnsupportedTarget, response.Error!.Code);
     }
 
+    [Theory]
+    [InlineData("Text")][InlineData("NameText")][InlineData("Ordinal")][InlineData("OrdinalNo")]
+    [InlineData("AutomationId")][InlineData("ItemTexts")][InlineData("SelectedIndices")]
+    public async Task ObjectValuesPassRequestValidation(string name)
+    {
+        var service = new RecordingService();
+        var dispatcher = new RequestDispatcher(Session, service);
+        var paths = new[] { new[] { new PathSegment { Kind = "object", Name = name } } };
+        var response = await Dispatch(dispatcher, PipeMethods.Read, new ReadParams { SessionId = Session, ObjectId = "object", Generation = 2, Paths = paths }.ToJson());
+        Assert.Null(response.Error);
+        Assert.Equal("read:object:2:" + name, service.Call);
+    }
+
     [Fact]
     public async Task RoutesAllMethodsAndConvertsArguments()
     {

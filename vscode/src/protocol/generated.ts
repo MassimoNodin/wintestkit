@@ -135,7 +135,14 @@ export type PathSegment =
     }
   | {
       kind: "object";
-      name: "Text" | "Ordinal" | "OrdinalNo" | "AutomationId";
+      name:
+        | "Text"
+        | "NameText"
+        | "Ordinal"
+        | "OrdinalNo"
+        | "AutomationId"
+        | "ItemTexts"
+        | "SelectedIndices";
     };
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

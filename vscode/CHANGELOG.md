@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- Fix managed object values, template visibility, and attached property discovery.
+
 - Improve Spy property safety and paging capacity.
 
 - Show process metadata in the Spy properties sidebar.

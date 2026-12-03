@@ -1,6 +1,7 @@
 """Scalar legacy helper properties computed from WPF managed members."""
 
 import base64
+from contextlib import suppress
 from typing import Any
 
 from wintestkit.inspector.paths import PathSegment
@@ -81,10 +82,6 @@ def read_helpers(node: Any, deadline: float) -> dict[str, Any]:
     if text_names:
         paths.append((PathSegment("object", "Text"),))
     collection = has("ComboBox") or has("ListBox")
-    if collection:
-        paths.append((PathSegment("object", "ItemTexts"),))
-    if has("ListBox"):
-        paths.append((PathSegment("object", "SelectedIndices"),))
     values, _ = node.client.read(node.ref.object_id, node.ref.generation, paths, deadline=deadline)
     text_allowed = not text_names or values[len(members)].value.status == "ok"
     for (name, _), item in zip(members.items(), values, strict=False):
@@ -94,9 +91,17 @@ def read_helpers(node: Any, deadline: float) -> dict[str, Any]:
         if value.kind not in ("integer", "number", "boolean", "string", "null"):
             continue
         result[name] = None if value.kind == "null" else value.scalar
-    offset = len(members) + bool(text_names)
+    collection_values = values[:0]
     if collection:
-        item_value = values[offset].value
+        collection_paths = [(PathSegment("object", "ItemTexts"),)]
+        if has("ListBox"):
+            collection_paths.append((PathSegment("object", "SelectedIndices"),))
+        with suppress(Exception):
+            collection_values, _ = node.client.read(
+                node.ref.object_id, node.ref.generation, collection_paths, deadline=deadline
+            )
+    if collection_values:
+        item_value = collection_values[0].value
         if (
             item_value.status == "ok"
             and item_value.kind == "string"
@@ -106,8 +111,8 @@ def read_helpers(node: Any, deadline: float) -> dict[str, Any]:
             if parts[0] == "0":
                 texts = [base64.b64decode(part).decode("utf-8") for part in parts[1:]]
                 result["wItemList"] = "|".join(texts)
-                if has("ListBox"):
-                    selected = values[offset + 1].value
+                if has("ListBox") and len(collection_values) > 1:
+                    selected = collection_values[1].value
                     if (
                         selected.status == "ok"
                         and selected.kind == "string"

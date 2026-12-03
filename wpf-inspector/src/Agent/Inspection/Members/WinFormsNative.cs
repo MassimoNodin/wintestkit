@@ -274,7 +274,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 && (owner == null || owner.Visible) && bounds.IntersectsWith(SystemInformation.VirtualScreen);
             bool enabled = control != null ? control.Enabled : item?.Enabled ?? false;
             int dpi = owner != null && owner.IsHandleCreated ? owner.DeviceDpi : 96;
-            IntPtr window = owner != null && owner.IsHandleCreated ? owner.Handle : IntPtr.Zero;
+            IntPtr window = owner != null ? HandleOf(owner) : IntPtr.Zero;
             var physicalBounds = State.ScreenCoordinates.Physical(window, new System.Windows.Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height));
             var physicalVisible = State.ScreenCoordinates.Physical(window, new System.Windows.Rect(visibleBounds.X, visibleBounds.Y, visibleBounds.Width, visibleBounds.Height));
             return new ElementState

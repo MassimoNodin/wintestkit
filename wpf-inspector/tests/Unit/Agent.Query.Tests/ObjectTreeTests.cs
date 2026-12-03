@@ -216,6 +216,9 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                     Layout(presenter);
                     Assert.Empty(ObjectTree.Children(presenter));
                 }
+                var controlPresenter = new ContentPresenter { Content = "hello", ContentTemplate = new DataTemplate { VisualTree = new FrameworkElementFactory(typeof(ContentControl)) } };
+                Layout(controlPresenter);
+                Assert.IsType<ContentControl>(Assert.Single(ObjectTree.Children(controlPresenter)));
                 var label = new Label { Content = "hello", Template = Chrome(typeof(Label), typeof(ContentPresenter)) };
                 Layout(label);
                 Assert.Empty(ObjectTree.Children(label));
