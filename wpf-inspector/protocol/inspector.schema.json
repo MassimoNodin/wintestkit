@@ -708,6 +708,7 @@
               "enum": [
                 "Text",
                 "Ordinal",
+                "OrdinalNo",
                 "AutomationId"
               ]
             }

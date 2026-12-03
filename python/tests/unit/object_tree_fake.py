@@ -118,7 +118,7 @@ def condition_ok(node: Node, window_node: bool, key: str, expected: Any) -> bool
     if key == "type:Name":
         actual = ("HwndSource: " if window_node else "") + node.type_name
         return _text_ok(expected, actual)
-    if key == "wpf:Ordinal":
+    if key in ("wpf:Ordinal", "wpf:OrdinalNo"):
         return node.ordinal() == expected
     if key == "wpf:Text":
         return _text_ok(expected, node.text)

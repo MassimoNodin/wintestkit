@@ -246,7 +246,7 @@ def test_names_that_depend_on_the_kind_of_element(name: str, wpf: str, other: st
         ("WndClass", "ClassName"),
         ("ClrClassName", "type:Name"),
         ("ClrFullClassName", "type:FullName"),
-        ("WPFControlOrdinalNo", "wpf:Ordinal"),
+        ("WPFControlOrdinalNo", "wpf:OrdinalNo"),
         ("Label", "clr:Label"),
         ("Count", "clr:Count"),
         ("SeriesCount", "clr:SeriesCount"),

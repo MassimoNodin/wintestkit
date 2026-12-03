@@ -108,6 +108,92 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
             });
         }
 
+        private sealed class VisualHost : FrameworkElement
+        {
+            private readonly Visual child;
+            internal VisualHost(Visual child) { this.child = child; AddVisualChild(child); }
+            protected override int VisualChildrenCount => 1;
+            protected override Visual GetVisualChild(int index) => index == 0 ? child : throw new ArgumentOutOfRangeException(nameof(index));
+        }
+
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void NonUiVisualsReparentTheirUiDescendants()
+        {
+            OnSta(() =>
+            {
+                var visual = new ContainerVisual();
+                var button = new Button();
+                visual.Children.Add(button);
+                var host = new VisualHost(visual);
+                Assert.True(ObjectTree.Hidden(visual));
+                Assert.Same(button, Assert.Single(ObjectTree.Children(host)));
+                Assert.Same(host, ObjectTree.Parent(button));
+            });
+        }
+
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void DecoratorsRemainVisibleAndTextBoxViewIsHidden()
+        {
+            OnSta(() =>
+            {
+                var popupRootType = typeof(Popup).Assembly.GetType("System.Windows.Controls.Primitives.PopupRoot", true)!;
+                var popupRoot = (DependencyObject)Activator.CreateInstance(popupRootType, true)!;
+                var wrapper = VisualTreeHelper.GetChild(popupRoot, 0);
+                Assert.IsType<Decorator>(wrapper);
+                Assert.False(ObjectTree.Hidden(wrapper));
+                Assert.Same(wrapper, Assert.Single(ObjectTree.Children(popupRoot)));
+                var inner = new Decorator { Child = new Button() };
+                var outer = new Decorator { Child = inner };
+                Assert.False(ObjectTree.Hidden(outer));
+                Assert.Same(inner, Assert.Single(ObjectTree.Children(outer)));
+                var host = new FrameworkElementFactory(typeof(ScrollViewer)) { Name = "PART_ContentHost" };
+                var textBox = new TextBox { Text = "text", Template = new ControlTemplate(typeof(TextBox)) { VisualTree = host } };
+                Layout(textBox);
+                var view = Visual(textBox).First(item => item.GetType().FullName == "System.Windows.Controls.TextBoxView");
+                Assert.True(ObjectTree.Hidden(view));
+            });
+        }
+
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void StringAndNullTemplatesAreHidden()
+        {
+            OnSta(() =>
+            {
+                foreach (var value in new object?[] { null, "hello" })
+                {
+                    var presenter = new ContentPresenter { Content = value, ContentTemplate = new DataTemplate { VisualTree = new FrameworkElementFactory(typeof(Border)) } };
+                    Layout(presenter);
+                    Assert.Empty(ObjectTree.Children(presenter));
+                }
+                var label = new Label { Content = "hello", Template = Chrome(typeof(Label), typeof(ContentPresenter)) };
+                Layout(label);
+                Assert.Empty(ObjectTree.Children(label));
+            });
+        }
+
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void GridOrdinalNoUsesDisplayOrder()
+        {
+            OnSta(() =>
+            {
+                var grid = new DataGrid();
+                var first = new DataGridTextColumn(); var second = new DataGridTextColumn();
+                grid.Columns.Add(first); grid.Columns.Add(second); second.DisplayIndex = 0;
+                var cell = new DataGridCell();
+                typeof(DataGridCell).GetProperty("Column")!.GetSetMethod(true)!.Invoke(cell, new object[] { first });
+                Assert.Equal("2", ((JsonNumberNode)Value(cell, "OrdinalNo").Scalar!).RawText);
+                var header = new DataGridColumnHeader();
+                typeof(DataGridColumnHeader).GetMethod("PrepareColumnHeader", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(header, new object?[] { "header", first });
+                Assert.Equal("2", ((JsonNumberNode)Value(header, "OrdinalNo").Scalar!).RawText);
+                Assert.Equal("1", ((JsonNumberNode)Value(cell, "Ordinal").Scalar!).RawText);
+                Assert.Equal("1", ((JsonNumberNode)Value(new DataGridColumnHeader(), "OrdinalNo").Scalar!).RawText);
+            });
+        }
+
         // ------------------------------------------------------------------ the model
 
         [Trait("Category", "Unit")]
@@ -122,10 +208,7 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                 DependencyObject presenter = VisualTreeHelper.GetChild(border, 0);
                 Assert.True(ObjectTree.Hidden(border));
                 Assert.True(ObjectTree.Hidden(presenter));
-                // The text the presenter generates belongs to the presenter (a data template), so it stays.
-                var text = Assert.IsType<TextBlock>(Assert.Single(ObjectTree.Children(button)));
-                Assert.False(ObjectTree.Hidden(text));
-                Assert.Same(button, ObjectTree.Parent(text));
+                Assert.Empty(ObjectTree.Children(button));
                 Assert.Null(ObjectTree.Parent(button));
             });
         }
@@ -160,7 +243,7 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                 {
                     Template = Chrome(typeof(ContentControl), typeof(ContentPresenter)),
                     ContentTemplate = new DataTemplate { VisualTree = content },
-                    Content = "x"
+                    Content = new Bare()
                 };
                 Layout(control);
                 var border = Assert.IsType<Border>(Assert.Single(ObjectTree.Children(control)));
@@ -205,7 +288,7 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                 var outer = new Button { Content = inner, Template = Chrome(typeof(Button), typeof(ContentPresenter)) };
                 Layout(outer);
                 Assert.Same(inner, Assert.Single(ObjectTree.Children(outer)));
-                Assert.IsType<TextBlock>(Assert.Single(ObjectTree.Children(inner)));
+                Assert.Empty(ObjectTree.Children(inner));
                 Assert.Same(outer, ObjectTree.Parent(inner));
             });
         }
@@ -520,8 +603,7 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                     var engine = new QueryEngine(executor, registry);
                     // Depth-first: a node, then everything below it, before its next sibling.
                     QueryFindAllResult all = Pump(FindAll(engine, ObjectScope(registry, tree.Root)));
-                    TextBlock headText = (TextBlock)ObjectTree.Children(tree.Header).Single(), bodyText = (TextBlock)ObjectTree.Children(tree.Content).Single();
-                    Assert.Equal(Ids(registry, tree.Root, tree.Group, tree.Header, headText, tree.Content, bodyText, tree.Caption), all.Matches.Select(match => match.ObjectId).ToArray());
+                    Assert.Equal(Ids(registry, tree.Root, tree.Group, tree.Header, tree.Content, tree.Caption), all.Matches.Select(match => match.ObjectId).ToArray());
                     Assert.True(all.Complete);
                     // Levels of the object tree: the template parts do not count.
                     Assert.Equal(Ids(registry, tree.Root), Pump(FindAll(engine, ObjectScope(registry, tree.Root, 0))).Matches.Select(match => match.ObjectId).ToArray());
@@ -574,13 +656,14 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                     Assert.Equal(Ids(registry, tree.Content), Found(OfType<Button>(), Equal("Text", new JsonStringNode("body"))));
                     Assert.Equal(Ids(registry, tree.Caption), Found(Equal("Text", new JsonStringNode("caption"))));
                     // The group box takes its header value.
-                    Assert.Equal(Ids(registry, tree.Content, (TextBlock)ObjectTree.Children(tree.Content).Single()), Found(Equal("Text", new JsonStringNode("body"))));
+                    Assert.Equal(Ids(registry, tree.Content), Found(Equal("Text", new JsonStringNode("body"))));
                     // Regular expressions use the shared grammar.
-                    Assert.Equal(Ids(registry, tree.Content, (TextBlock)ObjectTree.Children(tree.Content).Single()), Found(Regex("Text", "^body$")));
+                    Assert.Equal(Ids(registry, tree.Content), Found(Regex("Text", "^body$")));
                     Assert.Equal(Ids(registry, tree.Header, tree.Content), Found(OfType<Button>(), Regex("Text", "^(head|body)$")));
                     // The ordinal is the position among same-type siblings, whatever the text.
-                    Assert.Equal(Ids(registry, tree.Root, tree.Group, tree.Header, (TextBlock)ObjectTree.Children(tree.Header).Single(), (TextBlock)ObjectTree.Children(tree.Content).Single(), tree.Caption), Found(Equal("Ordinal", JsonNumberNode.From(1))));
+                    Assert.Equal(Ids(registry, tree.Root, tree.Group, tree.Header, tree.Caption), Found(Equal("Ordinal", JsonNumberNode.From(1))));
                     Assert.Equal(Ids(registry, tree.Content), Found(Equal("Ordinal", JsonNumberNode.From(2))));
+                    Assert.Equal(Ids(registry, tree.Content), Found(Equal("OrdinalNo", JsonNumberNode.From(2))));
                     Assert.Equal(Ids(registry, tree.Content), Found(Equal("Ordinal", new JsonStringNode("2"), "equalsText")));
                     Assert.Equal(Ids(registry, tree.Content), Found(OfType<Button>(), Equal("Ordinal", JsonNumberNode.From(2)), Equal("Text", new JsonStringNode("body"))));
                     Assert.Empty(Found(OfType<Button>(), Equal("Ordinal", JsonNumberNode.From(3))));

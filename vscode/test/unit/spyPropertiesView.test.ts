@@ -241,7 +241,7 @@ describe("Properties sidebar acceptance", () => {
   it("shows aliases and computes ordinals only for loaded WPF siblings", () => {
     const view = open("properties-view");
     const twin = { ...presenterNode, nodeId: "twin" };
-    view.send(...hostSession(), { type: "children", nodeId: "border", nodes: [twin, presenterNode], expanded: true }, { type: "selected", nodeId: "presenter", properties: presenterProperties });
+    view.send(...hostSession(), { type: "children", nodeId: "border", nodes: [twin, presenterNode], expanded: true }, { type: "selected", nodeId: "presenter", properties: { ...presenterProperties, properties: { ...presenterProperties.properties, WPFControlOrdinalNo: 2 } } });
     expect(view.names().slice(-5)).toEqual(["ClrClassName", "ClrFullClassName", "WPFControlName", "WPFControlOrdinalNo", "WPFControlText"]);
     expect(view.value("ClrClassName")).toBe("ContentPresenter");
     expect(view.value("WPFControlName")).toBe("contentSite");

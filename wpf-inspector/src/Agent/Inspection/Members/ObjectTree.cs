@@ -18,20 +18,18 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
     /// <summary>
     /// The object tree of the migration model: the WPF visual tree without the elements a control's templates and its items panel
     /// create. An element is hidden when its TemplatedParent is a Control (ControlTemplate parts) or an ItemsPresenter (ItemsPanel
-    /// instances); content created by a DataTemplate (TemplatedParent is a ContentPresenter) and elements without a TemplatedParent
-    /// stay. The visible descendants of a hidden element belong to its nearest visible ancestor, in visual order.
+    /// instances), or a ContentPresenter for string or null content. Non-UI visuals are hidden too.
+    /// Visible descendants of a hidden element belong to its nearest visible ancestor, in visual order.
     /// </summary>
     internal static class ObjectTree
     {
         internal static bool Hidden(DependencyObject value)
         {
             object? parent = (value as FrameworkElement)?.TemplatedParent ?? (value as FrameworkContentElement)?.TemplatedParent;
-            // PopupRoot adds a framework decorator outside the control template.
-            DependencyObject? visualParent = VisualParent(value);
-            return parent is Control || parent is ItemsPresenter ||
-                value is Decorator && visualParent != null &&
-                (visualParent.GetType().FullName == "System.Windows.Controls.Primitives.PopupRoot" ||
-                 visualParent is Decorator && Hidden(visualParent));
+            return !(value is UIElement) ||
+                value.GetType().FullName == "System.Windows.Controls.TextBoxView" ||
+                parent is Control || parent is ItemsPresenter ||
+                parent is ContentPresenter presenter && (presenter.Content == null || presenter.Content is string);
         }
 
         /// <summary>The object-tree children of <paramref name="parent"/> in visual order.</summary>
@@ -132,11 +130,13 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             ct.ThrowIfCancellationRequested();
             try
             {
-                if (name == "Ordinal")
+                if (name == "Ordinal" || name == "OrdinalNo")
                 {
                     if (WinFormsNative.IsWinFormsObject(root)) return ValueSerializer.Serialize(WinFormsNative.Ordinal(root), typeof(int), registry, dispatcher);
                     if (!(root is DependencyObject element)) return new ValueDto { Status = "unavailable", Kind = "unavailable" };
-                    int ordinal = cache != null ? cache.Ordinal(element) : ObjectTree.Ordinal(element);
+                    int ordinal = name == "OrdinalNo" && element is DataGridCell cell && cell.Column != null ? cell.Column.DisplayIndex + 1 :
+                        name == "OrdinalNo" && element is DataGridColumnHeader header && header.Column != null ? header.Column.DisplayIndex + 1 :
+                        cache != null ? cache.Ordinal(element) : ObjectTree.Ordinal(element);
                     return ValueSerializer.Serialize(ordinal, typeof(int), registry, dispatcher);
                 }
                 if (name == "AutomationId")

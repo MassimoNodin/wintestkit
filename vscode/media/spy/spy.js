@@ -1036,7 +1036,7 @@
     Width: "Width of the bounding rectangle, in pixels.",
     ClrFullClassName: "The full .NET type name of the object.", ClrClassName: "The .NET type name of the object, without its namespace.",
     WPFControlName: "The x:Name (FrameworkElement.Name). find(..., \"WPFControlName\", ...) matches this value.", WinFormsControlName: "The control's Name property.",
-    WPFControlOrdinalNo: "The control's position, counting from 1, among sibling objects of the same type with the same text.",
+    WPFControlOrdinalNo: "The column display position for grid cells and column headers; otherwise the position among siblings of the same type.",
     WPFControlText: "The text the control shows.", WinFormsControlText: "The text the control shows.",
   };
   const standardDescription = (name, value) => [["Name", name], ["Value", value === undefined || value === null ? "Unknown" : value === "" ? '""' : String(value)], ["Group", "Standard"], ["Meaning", STANDARD_MEANING[name]]];
@@ -1619,8 +1619,6 @@
       const windowRect = route[0]?.node?.info?.rect;
       const offset = (own, origin) => typeof own !== "number" ? undefined : typeof origin === "number" ? own - origin : own;
       const nameAlias = p.source === "winforms" ? "WinFormsControlName" : "WPFControlName";
-      const lookAlikes = entry ? [...nodes.values()].filter((other) => other.parentId === entry.parentId && other.node.source === entry.node.source && (other.node.identity?.type || "") === (entry.node.identity?.type || "") && (other.node.info.name || "") === (entry.node.info.name || "")).sort((a, b) => a.index - b.index) : [];
-      const ordinal = Number.isInteger(entry?.node.wpfOrdinal) ? entry.node.wpfOrdinal : lookAlikes.includes(entry) ? lookAlikes.indexOf(entry) + 1 : undefined;
       const aliases = isManaged(p.source) ? ["ClrClassName", "ClrFullClassName", nameAlias, ...(p.source === "wpf" ? ["WPFControlAutomationId", "WPFControlOrdinalNo"] : []), textKey(p.source)] : [];
       // An object whose children were never listed (a picked leaf's sibling branches, a collapsed row) has them loaded
       // in the background, without opening its row, so ChildCount shows a number instead of Unknown.
@@ -1633,7 +1631,7 @@
         Name: WtkTreeLabels.pasteable(ownNode) ? ownLabel : (isManaged(p.source) && raw[nameKey(p.source)]) || info.name, Parent: actualParent?.label, ScreenLeft: info.rect?.left, ScreenTop: info.rect?.top,
         Top: offset(info.rect?.top, windowRect?.top), Visible: isManaged(p.source) ? raw.Visible : undefined, VisibleOnScreen: info.isOffscreen === undefined ? undefined : !info.isOffscreen, Width: info.rect?.width,
         ClrFullClassName: raw.ClrFullClassName, [textKey(p.source)]: raw[textKey(p.source)],
-        ClrClassName: raw.ClrFullClassName ? String(raw.ClrFullClassName).split(/[.+]/).pop() : undefined, [nameAlias]: raw[nameKey(p.source)] || "", WPFControlAutomationId: raw.WPFControlAutomationId, WPFControlOrdinalNo: ordinal,
+        ClrClassName: raw.ClrFullClassName ? String(raw.ClrFullClassName).split(/[.+]/).pop() : undefined, [nameAlias]: raw[nameKey(p.source)] || "", WPFControlAutomationId: raw.WPFControlAutomationId, WPFControlOrdinalNo: raw.WPFControlOrdinalNo,
       };
       const rowFor = (name) => ({ name, value: standard[name], description: [...standardDescription(name, standard[name]), ...(templateParts && labelChain && (name === "Name" || name === "FullName") ? [["Not pasteable", "Template parts are shown, so this label is read in the full visual tree. Turn Show template parts off to copy a label the Python library can resolve."]] : [])], ...(name === "Parent" && actualParent ? { select: actualParent.nodeId } : {}) });
       const names = ["ChildCount", "Enabled", "Exists", "FullName", "Height", "Left", "Name", "Parent", "ScreenLeft", "ScreenTop", "Top", "Visible", "VisibleOnScreen", "Width"];

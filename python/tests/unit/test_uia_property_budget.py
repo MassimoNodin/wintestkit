@@ -273,7 +273,7 @@ def test_wpf_managed_values_survive_peer_stall(tmp_path, monkeypatch):
             return (
                 [
                     NS(value=NS(status="ok", scalar=x))
-                    for x in ("named", "attached", "aid", "caption", "Button")
+                    for x in ("named", "attached", 1, "aid", "caption", "Button")
                 ],
                 None,
             )

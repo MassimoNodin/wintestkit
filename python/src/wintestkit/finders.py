@@ -68,7 +68,7 @@ PROPERTY_MAP = {
     "localizedcontroltype": "LocalizedControlType",
     "visibleonscreen": "VisibleOnScreen",
     "wpfcontroltext": "wpf:Text",
-    "wpfcontrolordinalno": "wpf:Ordinal",
+    "wpfcontrolordinalno": "wpf:OrdinalNo",
     "visible": "clr:IsVisible",
     "enabled": "clr:IsEnabled",
 }
@@ -107,8 +107,9 @@ def to_locator(props: str | Sequence[str], values: Any, *, depth: int | None = N
     elements. Depth counts its levels (1 means direct children; from an application,
     1 is the window nodes), the first match is the pre-order one, WPFControlText
     matches ``wpf:Text`` (the element's text, which is not the peer name) and
-    WPFControlOrdinalNo matches ``wpf:Ordinal`` (1-based among siblings of the same
-    runtime type). Windows that are not WPF windows keep the UIA tree: there WPFControlText
+    WPFControlOrdinalNo matches ``wpf:OrdinalNo`` (1-based column display position
+    for grid cells and headers, otherwise the position among siblings of the same type).
+    Windows that are not WPF windows keep the UIA tree: there WPFControlText
     is the UIA Name and ordinals become zero-based indexes into all results in
     tree order. None leaves the library default depth in place.
 
@@ -348,7 +349,8 @@ def find_child(
     levels, and from an application depth 1 is the window nodes and depth 2 the root visuals.
     From a window or a page without a root element, depth 1 is the window's root visual itself.
     By default the first match in pre-order wins; strict requires one match. An explicit
-    WPFControlOrdinalNo is a same-type position among siblings, not a global index; matches that
+    WPFControlOrdinalNo is a grid column display position or same-type sibling position;
+    matches that
     share it are still ordered, so the first of them wins.
     """
     locator = to_locator(props, values, depth=depth)
@@ -906,7 +908,7 @@ _PROPERTY_NAMES = {
     "localizedcontroltype": "LocalizedControlType",
     "clrclassname": "type:Name",
     "clrfullclassname": "type:FullName",
-    "wpfcontrolordinalno": "wpf:Ordinal",
+    "wpfcontrolordinalno": "wpf:OrdinalNo",
 }
 
 # The old names that mean a managed property on a WPF element and a UIA reading on any other.

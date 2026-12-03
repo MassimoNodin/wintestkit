@@ -1103,7 +1103,11 @@ class Server:
         )
         paths = [
             (PathSegment("property", "Name", declaring_type=name_owner),),
-            *([(PathSegment("object", "AutomationId"),)] if not winforms else []),
+            *(
+                [(PathSegment("object", "AutomationId"),), (PathSegment("object", "OrdinalNo"),)]
+                if not winforms
+                else []
+            ),
             *((PathSegment("uia", name),) for name in ("automation_id", "name", "control_type")),
         ]
         values, _ = node.client.read(
@@ -1112,6 +1116,9 @@ class Server:
             paths,
             deadline=time.monotonic() + self.cfg.inspector.request_timeout,
         )
+        ordinal_value = values[2].value if not winforms else None
+        if not winforms:
+            values = values[:2] + values[3:]
         identity = [
             item.value.scalar
             if item.value.status == "ok" and isinstance(item.value.scalar, str)
@@ -1155,6 +1162,8 @@ class Server:
         }
         if not winforms:
             properties["WPFControlAutomationId"] = attached_id
+            if ordinal_value is not None and ordinal_value.status == "ok":
+                properties["WPFControlOrdinalNo"] = ordinal_value.scalar
         with self._node_lock:
             text_cached = params["nodeId"] in self._wpf_text
             text = self._wpf_text.get(params["nodeId"])

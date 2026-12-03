@@ -120,7 +120,7 @@ def test_sample_typed_and_wildcard_values(tmp_path: Path, managed: bool) -> None
     pattern = page["MainView"]._own.name
     assert isinstance(pattern, re.Pattern) and pattern.fullmatch("anything at all")
     assert dict(page["MainView"]._own.where) == ({"type:Name": "MainWindow"} if managed else {})
-    ordinal = dict(page["SaveButton"]._own.where).get("wpf:Ordinal")
+    ordinal = dict(page["SaveButton"]._own.where).get("wpf:OrdinalNo")
     assert (ordinal == 1) if managed else (page["SaveButton"]._own.index == 0)
 
 
@@ -200,7 +200,7 @@ class OrdersDialog(Page):
     assert convert(SAMPLE) == expected
     managed = convert(SAMPLE, managed_class_names=True)
     assert 'tree="objects"' in managed and '"wpf:Text": "Save"' in managed
-    assert '"wpf:Ordinal": 1,' in managed and '"type:FullName"' in managed
+    assert '"wpf:OrdinalNo": 1,' in managed and '"type:FullName"' in managed
     assert "require the WPF inspector" in managed
 
 

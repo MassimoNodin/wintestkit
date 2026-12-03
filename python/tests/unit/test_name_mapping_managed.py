@@ -36,7 +36,7 @@ class MainWindow(Page):
         where={
             "type:FullName": "System.Windows.Controls.Button",
             "wpf:Text": "Save",
-            "wpf:Ordinal": 1,
+            "wpf:OrdinalNo": 1,
         },
         tree="objects",
         within=MainView,

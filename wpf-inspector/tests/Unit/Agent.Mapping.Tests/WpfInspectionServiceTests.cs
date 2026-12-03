@@ -254,14 +254,9 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                 var visual = await service.ChildrenAsync(button.ObjectId, button.Generation, TreeKind.Visual, null, null, None);
                 var objects = await service.ChildrenAsync(button.ObjectId, button.Generation, TreeKind.Objects, null, null, None);
                 Assert.NotEqual("TextBlock", Assert.Single(visual.Items).Label);
-                ManagedNodeDto content = Assert.Single(objects.Items);
-                Assert.Equal("TextBlock", content.Label);
-                Assert.False(content.HasVisualChildren);
-                Assert.False(content.HasLogicalChildren);
-                Assert.True(registry.TryGet(content.Object.ObjectId, content.Object.Generation, out object contentTarget, out _));
-                Assert.IsType<TextBlock>(contentTarget);
+                Assert.Empty(objects.Items);
                 ObjectRef panel = await PanelHandle(service, window);
-                Assert.True(Assert.Single((await service.ChildrenAsync(panel.ObjectId, panel.Generation, TreeKind.Objects, null, null, None)).Items).HasVisualChildren);
+                Assert.False(Assert.Single((await service.ChildrenAsync(panel.ObjectId, panel.Generation, TreeKind.Objects, null, null, None)).Items).HasVisualChildren);
                 // A hit on the chrome is a hit on the button in the object tree, and the path leaves the template out.
                 await window.Thread.Dispatcher.InvokeAsync(() => window.Window.UpdateLayout()).Task;
                 Point screen = await window.Thread.Dispatcher.InvokeAsync(() => window.Buttons[0].PointToScreen(new Point(3, 11))).Task;

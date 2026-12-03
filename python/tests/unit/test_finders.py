@@ -35,7 +35,7 @@ def test_mapped_properties():
         "type:FullName": "Example.Button",
         "type:Name": "Button",
         "wpf:Text": "Save",
-        "wpf:Ordinal": 2,
+        "wpf:OrdinalNo": 2,
         "clr:IsVisible": True,
         "clr:IsEnabled": False,
     }
@@ -89,7 +89,7 @@ def test_invalid_boolean_and_ordinal():
         with pytest.raises(ValueError, match="positive integer"):
             to_locator("WPFControlOrdinalNo", value)
     ordinal = to_locator("WPFControlOrdinalNo", 1)
-    assert dict(ordinal.where) == {"wpf:Ordinal": 1}
+    assert dict(ordinal.where) == {"wpf:OrdinalNo": 1}
     assert ordinal.index is None
     assert ordinal.uia_form is not None and ordinal.uia_form.index == 0
 
@@ -311,7 +311,7 @@ def test_migration_edges():
         "clr:DataContext.Caption": AsText("Pending")
     }
     assert dict(to_locator("IsChecked.olevalue", True).where) == {"clr:IsChecked": True}
-    assert dict(to_locator("WPFControlOrdinalNo", "6").where) == {"wpf:Ordinal": 6}
+    assert dict(to_locator("WPFControlOrdinalNo", "6").where) == {"wpf:OrdinalNo": 6}
     assert to_locator("WPFControlOrdinalNo", "6").uia_form.index == 5
     assert not to_locator("Exists", True).where
     for prop, value in [
