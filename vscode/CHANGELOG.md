@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- Fix hosted WinForms adapter label navigation and round trips.
+
 - Fix automatic reads and hosted control handles and paths.
 
 - Fix Spy property visibility, duplicate rows, process details, and hosted control parent labels.

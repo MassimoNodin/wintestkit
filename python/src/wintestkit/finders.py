@@ -47,6 +47,7 @@ from wintestkit.model import (
     PageObject,
 )
 from wintestkit.uia import input as keyboard  # noqa: F401  # pyright: ignore[reportUnusedImport]
+from wintestkit.uia import win32
 from wintestkit.uia.constants import PROPERTY_IDS
 
 # property (lowercase) -> locator field or qualified where key.
@@ -678,8 +679,44 @@ def _apply(parent: Parent, step: labels.Step) -> Any:
 
 def _chain(parent: Parent, steps: Sequence[labels.Step]) -> Any:
     result: Any = parent
-    for step in steps:
-        result = _apply(result, step)
+    pos = 0
+    while pos < len(steps):
+        step = steps[pos]
+        if (
+            step.kind == labels.WINFORMS_OBJECT
+            and len(step.args) == 3
+            and isinstance(step.args[0], str)
+            and step.args[0].casefold() == "winformsadapter"
+        ):
+            if pos + 1 == len(steps) or steps[pos + 1].kind != labels.WINFORMS_OBJECT:
+                raise ValueError(
+                    f"{step}: adapter step must be followed by a WinForms control step"
+                )
+            adapter = labels.step_spec(step)
+            spec = labels.step_spec(steps[pos + 1])
+            assert isinstance(adapter, labels.ObjectSpec) and isinstance(spec, labels.ObjectSpec)
+            locator = replace(_object_locator(spec, strict=True), depth=None)
+            matches = _search(_origin(result), locator)
+            candidates = matches.resolve_all()
+            indexes = [
+                win32.hosted_adapter_index(candidate.managed_window_handle)
+                if isinstance(candidate, WpfElement) and candidate.ref.is_winforms
+                else None
+                for candidate in candidates
+            ]
+            selected = [
+                i for i, index in enumerate(indexes) if index is not None and index == adapter.index
+            ]
+            if len(selected) != 1:
+                raise ValueError(
+                    f"{step}: adapter index {adapter.index}; found indexes {indexes}; "
+                    f"expected exactly one match, found {len(selected)}"
+                )
+            result = matches.nth(selected[0])
+            pos += 2
+        else:
+            result = _apply(result, step)
+            pos += 1
     return result
 
 
@@ -798,6 +835,12 @@ def label_of(bound: BoundControl) -> str:
     step = objects.own_step(app, element, window_node=node)
     if isinstance(element, WpfElement) and element.ref.is_winforms:
         step = labels.Step(labels.WINFORMS_OBJECT, step.args)
+        parent = objects.parent_of(app, element)
+        if not (isinstance(parent, WpfElement) and parent.ref.is_winforms):
+            index = win32.hosted_adapter_index(element.managed_window_handle)
+            if index is not None:
+                adapter = labels.Step(labels.WINFORMS_OBJECT, ("WinFormsAdapter", "", index))
+                return f"{labels.format_step(adapter)}.{labels.format_step(step)}"
     return labels.format_step(step)
 
 
@@ -806,6 +849,24 @@ def full_name_of(bound: BoundControl) -> str:
     __tracebackhide__ = True
     app, element, node = _anchor(bound)
     steps = objects.label_chain(app, element, window_node=node)
+    if not node:
+        current = element
+        position = len(steps) - 1
+        while position >= 0:
+            parent = objects.parent_of(app, current)
+            if isinstance(current, WpfElement) and current.ref.is_winforms:
+                steps[position] = labels.Step(labels.WINFORMS_OBJECT, steps[position].args)
+                if not (isinstance(parent, WpfElement) and parent.ref.is_winforms):
+                    index = win32.hosted_adapter_index(current.managed_window_handle)
+                    if index is not None:
+                        steps.insert(
+                            position,
+                            labels.Step(labels.WINFORMS_OBJECT, ("WinFormsAdapter", "", index)),
+                        )
+            if parent is None:
+                break
+            current = parent
+            position -= 1
     return labels.format_label(labels.Label(app.process_name, tuple(steps)))
 
 
