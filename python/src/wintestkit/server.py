@@ -911,6 +911,8 @@ class Server:
                 )
             else:
                 hwnd = int(node.native_window_handle or 0)
+            if not hwnd and isinstance(node, WpfElement) and _ref_source(node.ref) == "winforms":
+                hwnd = node.managed_window_handle
             if hwnd:
                 if self.window_reader is None:
                     from wintestkit.uia.native_window import default_reader
@@ -1172,6 +1174,8 @@ class Server:
         else:
             x_name, attached_id, automation_id, peer_name, control_type = identity
         state = node.state()
+        if winforms and not state.window_handle:
+            state = node.state()
         info = ElementInfo(
             automation_id,
             peer_name,
@@ -1205,11 +1209,11 @@ class Server:
                     if self._is_hwnd_host(node.ref)
                     else state.window_handle
                 )
-                or 0
+                or ""
             ),
         }
         if self._is_hwnd_host(node.ref):
-            properties["TopLevelWindowHandle"] = str(state.window_handle or 0)
+            properties["TopLevelWindowHandle"] = str(state.window_handle or "")
         if not winforms:
             properties["WPFControlAutomationId"] = attached_id
             if ordinal_value is not None and ordinal_value.status == "ok":

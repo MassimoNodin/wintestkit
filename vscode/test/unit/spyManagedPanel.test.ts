@@ -238,6 +238,20 @@ describe("automatic reading reaches every public value", () => {
     expect(send.mock.calls.at(-1)?.[0].readRemaining).toBe(false);
   });
 
+  it("reads and retries the public dependency half of a non-public wrapper", async () => {
+    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    let calls = 0;
+    const clr = row("Shared", "clrProperty", { visibility: "private", readable: false });
+    const dp = row("Shared", "dependencyProperty");
+    const { inspector, send, panel } = make([clr, dp], async (p) => ++calls === 1 ? { result: { values: p.paths.map(() => ({ value: { status: "timeout", kind: "unavailable" } })) } } : ok(p));
+    panel.select("node");
+    await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0].readRemaining).toBe(true));
+    await panel.handle({ type: "managedReadRemaining" });
+    expect(inspector.spyRead.mock.calls).toHaveLength(2);
+    for (const [request] of inspector.spyRead.mock.calls) expect(request.paths).toEqual([[dp.pathSegment]]);
+    expect(send.mock.calls.at(-1)?.[0].readRemaining).toBe(false);
+  });
+
   it("requests all binding keys in batches of 32", async () => {
     mocks.warning.mockReset().mockResolvedValue("Read automatically");
     const items = Array.from({ length: 70 }, (_, index) => row(`Dep${index}`, "dependencyProperty"));

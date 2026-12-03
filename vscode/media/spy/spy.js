@@ -1722,7 +1722,7 @@
         const dp = list.find((item) => matches(row, item));
         if (!dp) return row;
         const value = row.value?.status === "ok" || dp.value?.status !== "ok" ? row.value || dp.value : dp.value;
-        return { ...row, member: managedReadable(row.member) ? row.member : { ...dp.member, name: row.member.name, category: "dependencyProperty" }, dependencyRow: dp, value: value && { ...value, dependencySource: dp.value?.dependencySource || value.dependencySource } };
+        return { ...row, autoStatus: managedReadable(row.member) ? row.autoStatus : dp.autoStatus, member: managedReadable(row.member) ? row.member : { ...dp.member, name: row.member.name, category: "dependencyProperty" }, dependencyRow: dp, value: value && { ...value, dependencySource: dp.value?.dependencySource || value.dependencySource } };
       });
     };
     const flatten = (rows, scope, names = [], keys = [], inheritedField = false, validKey = true, ancestorStatic) => sort(mergeRows(rows)).flatMap((row) => {

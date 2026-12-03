@@ -123,7 +123,7 @@ class WpfElement:
             raise
 
     def _get_state(self) -> ElementState:
-        if self._state is None:
+        if self._state is None or (self.ref.is_winforms and not self._state.window_handle):
             self._state = self._read_state()
         return self._state
 

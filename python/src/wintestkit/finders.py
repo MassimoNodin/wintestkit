@@ -795,7 +795,10 @@ def label_of(bound: BoundControl) -> str:
     """The element's own label: the arguments that tell it apart from its siblings."""
     __tracebackhide__ = True
     app, element, node = _anchor(bound)
-    return labels.format_step(objects.own_step(app, element, window_node=node))
+    step = objects.own_step(app, element, window_node=node)
+    if isinstance(element, WpfElement) and element.ref.is_winforms:
+        step = labels.Step(labels.WINFORMS_OBJECT, step.args)
+    return labels.format_step(step)
 
 
 def full_name_of(bound: BoundControl) -> str:

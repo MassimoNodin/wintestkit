@@ -349,3 +349,30 @@ def test_managed_window_section_uses_state_handle_for_hidden_control_and_host(
     server = Server(__import__("io").BytesIO())
     server.window_reader = SimpleNamespace(read=lambda hwnd: {"handle": hwnd})
     assert server._with_window({}, element)["window"]["handle"] == (123 if is_winforms else 456)
+
+
+def test_missing_hosted_handle_is_retried_and_then_cached():
+    client = Client()
+    ref = SimpleNamespace(is_winforms=True)
+    element = WpfElement(client, ref, 42)
+    client.state.window_handle = None
+    assert element.managed_window_handle == 0
+    client.state = SimpleNamespace(**{**vars(client.state), "window_handle": 123})
+    assert element.managed_window_handle == 123
+    assert element.managed_window_handle == 123
+    assert client.states == 2
+
+
+def test_window_section_retries_missing_hosted_handle(monkeypatch):
+    from wintestkit.server import Server
+
+    client = Client()
+    client.state.window_handle = None
+    later = SimpleNamespace(**{**vars(client.state), "window_handle": 123})
+    states = iter((client.state, later))
+    monkeypatch.setattr(client, "state_get", lambda ref, **kwargs: next(states))
+    element = WpfElement(client, SimpleNamespace(is_winforms=True), 42)
+    monkeypatch.setattr(Server, "_is_hwnd_host", staticmethod(lambda ref: False))
+    server = Server(__import__("io").BytesIO())
+    server.window_reader = SimpleNamespace(read=lambda hwnd: {"handle": hwnd})
+    assert server._with_window({}, element)["window"]["handle"] == 123

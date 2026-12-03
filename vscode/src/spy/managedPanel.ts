@@ -189,7 +189,7 @@ export class ManagedPanel {
   private autoEligible(row: Row): boolean {
     const { category, visibility, pathSegment } = row.member;
     if (!this.canRead(row)) return false;
-    if (category === "dependencyProperty" && this.objectGroups().some(({ rows }) => rows.includes(row) && rows.some((item) => item.member.category === "clrProperty" && item.member.name === row.member.name && item.member.declaringType === row.member.declaringType))) return false;
+    if (category === "dependencyProperty" && this.objectGroups().some(({ rows }) => rows.includes(row) && rows.some((item) => item.member.category === "clrProperty" && item.member.name === row.member.name && item.member.declaringType === row.member.declaringType && this.canRead(item)))) return false;
     return category === "clrField" || category === "staticField" || (category === "typeMetadata" && pathSegment?.kind === "type") || (visibility === "public" && (((category === "clrProperty" || category === "staticProperty") && pathSegment?.kind === "property") || ((category === "dependencyProperty" || category === "attachedProperty") && pathSegment?.kind === "dependency")));
   }
   private async load(epoch: number, append = false, deadline = Infinity): Promise<void> {
