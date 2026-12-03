@@ -1142,11 +1142,12 @@ class Server:
             ),
             *((PathSegment("uia", name),) for name in ("automation_id", "name", "control_type")),
         ]
+        deadline = time.monotonic() + self.cfg.inspector.request_timeout
         values, _ = node.client.read(
             node.ref.object_id,
             node.ref.generation,
             paths,
-            deadline=time.monotonic() + self.cfg.inspector.request_timeout,
+            deadline=deadline,
         )
         ordinal_value = values[2].value if not winforms else None
         if not winforms:
@@ -1219,6 +1220,14 @@ class Server:
                 self._wpf_text[params["nodeId"]] = text
         if text is not None:
             properties["WinFormsControlText" if winforms else "WPFControlText"] = text
+        if not winforms:
+            from wintestkit.engine.legacy_helpers import read_helpers
+            from wintestkit.errors import InspectorError
+
+            try:
+                properties.update(read_helpers(node, deadline))
+            except InspectorError:
+                log.debug("Legacy helper properties unavailable", exc_info=True)
         inspection = [inspection_property(name, value) for name, value in properties.items()]
         result: dict[str, Any] = {
             "info": info.to_dict(),

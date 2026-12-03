@@ -1629,6 +1629,8 @@
       const offset = (own, origin) => typeof own !== "number" ? undefined : typeof origin === "number" ? own - origin : own;
       const nameAlias = p.source === "winforms" ? "WinFormsControlName" : "WPFControlName";
       const aliases = isManaged(p.source) ? ["ClrClassName", "ClrFullClassName", nameAlias, ...(p.source === "wpf" ? ["WPFControlAutomationId", "WPFControlOrdinalNo"] : []), textKey(p.source)] : [];
+      const helperNames = Object.keys(raw).filter((name) => /^w[A-Z]/.test(name));
+      aliases.push(...helperNames);
       // An object whose children were never listed (a picked leaf's sibling branches, a collapsed row) has them loaded
       // in the background, without opening its row, so ChildCount shows a number instead of Unknown.
       if (entry && entry.node.hasChildren && !entry.loaded && !entry.loading && !entry.wpfBlocked) { entry.loading = true; entry.row.setAttribute("aria-busy", "true"); post("expand", { nodeId: selected }); }
@@ -1642,14 +1644,16 @@
         ClrFullClassName: raw.ClrFullClassName, [textKey(p.source)]: raw[textKey(p.source)],
         ClrClassName: raw.ClrFullClassName ? String(raw.ClrFullClassName).split(/[.+]/).pop() : undefined, [nameAlias]: raw[nameKey(p.source)] || "", WPFControlAutomationId: raw.WPFControlAutomationId, WPFControlOrdinalNo: raw.WPFControlOrdinalNo,
       };
-      const rowFor = (name) => ({ name, value: standard[name], description: [...standardDescription(name, standard[name]), ...(templateParts && labelChain && (name === "Name" || name === "FullName") ? [["Not pasteable", "Template parts are shown, so this label is read in the full visual tree. Turn Show template parts off to copy a label the Python library can resolve."]] : [])], ...(name === "Parent" && actualParent ? { select: actualParent.nodeId } : {}) });
+      Object.assign(standard, Object.fromEntries(helperNames.map((name) => [name, raw[name]])));
+      const helperDescription = { wItemCount: "Number of items.", wItemList: "Item text separated by |.", wListSeparator: "Separator used between item texts.", wSelectedItem: "Selected item index.", wText: "Control text.", wIsDropDownOpened: "Whether the drop-down is open.", wSelectedItems: "Selected item texts.", wFocus: "Focused item index.", wTabCount: "Number of tabs.", wFocusedTab: "Selected tab index.", wRowCount: "Number of rows.", wColumnCount: "Number of columns.", wSelection: "Selected text.", wSelectionStart: "Selection start offset.", wSelectionEnd: "Selection end offset.", wLimit: "Maximum text length.", wExpanded: "Whether the control is expanded.", wState: "Toggle state: 0, 1, or 2 for indeterminate.", wChecked: "Whether the radio button is checked.", wMin: "Minimum value.", wMax: "Maximum value.", wPosition: "Current value." };
+      const rowFor = (name) => ({ name, value: standard[name], description: [...(helperDescription[name] ? [["Meaning", helperDescription[name]]] : standardDescription(name, standard[name])), ...(templateParts && labelChain && (name === "Name" || name === "FullName") ? [["Not pasteable", "Template parts are shown, so this label is read in the full visual tree. Turn Show template parts off to copy a label the Python library can resolve."]] : [])], ...(name === "Parent" && actualParent ? { select: actualParent.nodeId } : {}) });
       const names = ["ChildCount", "Enabled", "Exists", "FullName", "Height", "Left", "Name", "Parent", "ScreenLeft", "ScreenTop", "Top", "Visible", "VisibleOnScreen", "Width"];
       const sections = [["Standard", names.map(rowFor)]];
       if (p.window) sections.push(["Win32 Window", windowRows(p.window, false)]);
       // The Win32 Window group already says these; each value appears once.
       const windowCovered = new Set(p.window ? ["ClassName", "NativeWindowHandle", "ProcessId"] : []);
       // Each value appears once: x:Name is Name, IsEnabled is Enabled, Bounds is the rectangle rows above.
-      const represented = new Set([...names, "MappedName", "x:Name", "ControlName", "IsEnabled", "Bounds", "ClrFullClassName", "WPFControlAutomationId", textKey(p.source)]);
+      const represented = new Set([...helperNames, ...names, "MappedName", "x:Name", "ControlName", "IsEnabled", "Bounds", "ClrFullClassName", "WPFControlAutomationId", textKey(p.source)]);
       if (isManaged(p.source)) {
         // AutomationId is the UIA peer id, which can fall back to x:Name.
         const extended = Object.entries(raw).filter(([name]) => !represented.has(name)).map(([name, value]) => ({ name, value: name === "AutomationId" ? (value ?? info.automationId ?? "") : value }));

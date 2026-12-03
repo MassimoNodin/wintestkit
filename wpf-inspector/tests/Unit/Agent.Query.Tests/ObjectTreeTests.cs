@@ -85,6 +85,23 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
 
         [Trait("Category", "Unit")]
         [Fact]
+        public void ItemTextsAndSelectedIndicesAreBoundedAndRedacted()
+        {
+            OnSta(() =>
+            {
+                var list = new ListBox { SelectionMode = SelectionMode.Multiple };
+                list.Items.Add("plain"); list.Items.Add(new Labelled()); list.Items.Add(new Bare());
+                list.SelectedItems.Add(list.Items[1]);
+                Assert.Equal("0\ncGxhaW4=\nbGFiZWw=\n", ((JsonStringNode)Value(list, "ItemTexts").Scalar!).Value);
+                Assert.Equal("1", ((JsonStringNode)Value(list, "SelectedIndices").Scalar!).Value);
+                Assert.Equal("redacted", Value(list, "ItemTexts", new RedactionPolicy(new[] { "Text" })).Status);
+                for (int i = 0; i < 998; i++) list.Items.Add("x");
+                Assert.StartsWith("1\n", ((JsonStringNode)Value(list, "ItemTexts").Scalar!).Value);
+            });
+        }
+
+        [Trait("Category", "Unit")]
+        [Fact]
         public void NameTextExcludesRenderedValues()
         {
             OnSta(() =>

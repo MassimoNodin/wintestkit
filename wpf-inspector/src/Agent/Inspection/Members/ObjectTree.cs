@@ -145,6 +145,28 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     if (RedactionPolicy.IsProtectedIdentity(element)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
                     return ValueSerializer.Serialize(Guard(() => System.Windows.Automation.AutomationProperties.GetAutomationId(element)) ?? string.Empty, typeof(string), registry, dispatcher);
                 }
+                if (name == "ItemTexts" || name == "SelectedIndices")
+                {
+                    if (!(root is ItemsControl items)) return new ValueDto { Status = "unavailable", Kind = "unavailable" };
+                    if (RedactionPolicy.IsProtectedIdentity(items)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+                    if (name == "SelectedIndices")
+                    {
+                        if (!(items is ListBox list)) return new ValueDto { Status = "unavailable", Kind = "unavailable" };
+                        string indices = string.Join(",", list.SelectedItems.Cast<object>().Select(item => list.Items.IndexOf(item).ToString()).ToArray());
+                        return ValueSerializer.Serialize(indices, typeof(string), registry, dispatcher);
+                    }
+                    var texts = new List<string>();
+                    int count = Math.Min(items.Items.Count, 1000);
+                    for (int i = 0; i < count; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        object item = items.Items[i];
+                        string value = Member("Text", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => item, false);
+                        texts.Add(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value)));
+                    }
+                    string encoded = (items.Items.Count > count ? "1" : "0") + "\n" + string.Join("\n", texts);
+                    return ValueSerializer.Serialize(encoded, typeof(string), registry, dispatcher);
+                }
                 if (name != "Text" && name != "NameText") throw new ProtocolException(ErrorCodes.MemberNotFound, "Member was not found");
                 string text = Text(root, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), name == "NameText");
                 return ValueSerializer.Serialize(text, typeof(string), registry, dispatcher);

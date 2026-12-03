@@ -1,0 +1,105 @@
+"""Tests for managed legacy helper derivations."""
+
+from types import SimpleNamespace
+
+from wintestkit.engine.legacy_helpers import read_helpers
+
+
+def node(type_name, values, *bases):
+    class Client:
+        def read(self, object_id, generation, paths, *, deadline):
+            result = []
+            for path in paths:
+                key = ".".join(segment.name for segment in path)
+                value = values.get(key)
+                status = "redacted" if value == "REDACTED" else "ok"
+                kind = (
+                    "null"
+                    if value is None
+                    else "boolean"
+                    if isinstance(value, bool)
+                    else "integer"
+                    if isinstance(value, int)
+                    else "string"
+                )
+                result.append(
+                    SimpleNamespace(value=SimpleNamespace(status=status, kind=kind, scalar=value))
+                )
+            return result, ""
+
+    ref = SimpleNamespace(
+        object_id="1",
+        generation=1,
+        type=SimpleNamespace(full_name="System.Windows.Controls." + type_name, base_types=bases),
+    )
+    return SimpleNamespace(ref=ref, client=Client())
+
+
+def test_combo_helpers_and_redaction():
+    combo = node(
+        "ComboBox", {"Items.Count": 3, "SelectedIndex": 1, "Text": "value", "IsDropDownOpen": True}
+    )
+    assert read_helpers(combo, 1) == {
+        "wItemCount": 3,
+        "wListSeparator": "|",
+        "wSelectedItem": 1,
+        "wText": "value",
+        "wIsDropDownOpened": True,
+    }
+    combo = node("ComboBox", {"Items.Count": 1, "Text": "REDACTED"})
+    assert "wText" not in read_helpers(combo, 1)
+
+
+def test_selection_and_nullable_state():
+    text = node(
+        "TextBox",
+        {
+            "Text": "abc",
+            "SelectedText": "b",
+            "SelectionStart": 1,
+            "SelectionLength": 1,
+            "MaxLength": 5,
+        },
+    )
+    assert read_helpers(text, 1)["wSelectionEnd"] == 2
+    toggle = node(
+        "CheckBox", {"IsChecked": None}, "System.Windows.Controls.Primitives.ToggleButton"
+    )
+    assert read_helpers(toggle, 1)["wState"] == 2
+
+
+def test_list_helpers():
+    values = {
+        "Items.Count": 2,
+        "ItemTexts": "0\nYWxwaGE=\nYmV0YQ==",
+        "SelectedIndices": "1",
+        "SelectedIndex": 1,
+        "IsKeyboardFocusWithin": True,
+    }
+    helpers = read_helpers(node("ListBox", values), 1)
+    assert helpers["wItemList"] == "alpha|beta"
+    assert helpers["wSelectedItems"] == "beta"
+    assert helpers["wFocus"] == 1
+    values["IsKeyboardFocusWithin"] = False
+    assert read_helpers(node("ListBox", values), 1)["wFocus"] == -1
+    values["ItemTexts"] = "1\nYWxwaGE="
+    assert "wItemList" not in read_helpers(node("ListBox", values), 1)
+
+
+def test_other_scalar_helpers():
+    assert read_helpers(node("TabControl", {"Items.Count": 3, "SelectedIndex": 2}), 1) == {
+        "wTabCount": 3,
+        "wFocusedTab": 2,
+    }
+    assert read_helpers(node("DataGrid", {"Items.Count": 4, "Columns.Count": 2}), 1) == {
+        "wRowCount": 4,
+        "wColumnCount": 2,
+    }
+    assert read_helpers(node("Expander", {"IsExpanded": True}), 1) == {"wExpanded": True}
+    assert read_helpers(node("RadioButton", {"IsChecked": False}), 1) == {"wChecked": False}
+    base = "System.Windows.Controls.Primitives.RangeBase"
+    assert read_helpers(node("Slider", {"Minimum": 0, "Maximum": 10, "Value": 5}, base), 1) == {
+        "wMin": 0,
+        "wMax": 10,
+        "wPosition": 5,
+    }

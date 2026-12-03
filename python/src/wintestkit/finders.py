@@ -946,6 +946,11 @@ def map_property(name: str, *, wpf: bool = True) -> str:
     if text.casefold().endswith(".olevalue"):
         text = text[: -len(".OleValue")]
     key = text.casefold()
+    from wintestkit.engine.legacy_helpers import HELPER_NAMES
+
+    helper = next((name for name in HELPER_NAMES if name.casefold() == key), None)
+    if helper is not None and wpf and key not in {"wtext", "witemlist", "witemcount"}:
+        return helper
     if key in _PROPERTY_NAMES:
         return _PROPERTY_NAMES[key]
     if key in _PROPERTY_BY_KIND:
@@ -964,6 +969,10 @@ def _legacy_reader(prop: str) -> Callable[[Any, TargetElement | None], Any]:
         __tracebackhide__ = True
         wpf = element is None or isinstance(element, WpfElement) or wpf_capable(element)
         key = map_property(prop, wpf=wpf)
+        if isinstance(element, WpfElement):
+            from wintestkit.engine.legacy_helpers import HELPER_NAMES
+
+            key = next((name for name in HELPER_NAMES if name.casefold() == prop.casefold()), key)
         if not wpf and key.startswith("clr:") and key[4:] in PROPERTY_IDS:
             key = key[4:]  # a UIA property of a window that is not WPF, by its own name
         return pseudo.read_any(target, element, key)

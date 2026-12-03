@@ -11,7 +11,7 @@ from wintestkit.errors import InvalidLocatorError
 MANAGED_PREFIXES = ("type:", "clr:", "field:", "dp:", "wpf:")
 
 #: The names ``wpf:`` reads: the migration text of an element and its same-type ordinal.
-OBJECT_NAMES = ("Text", "Ordinal", "OrdinalNo", "AutomationId")
+OBJECT_NAMES = ("Text", "Ordinal", "OrdinalNo", "AutomationId", "ItemTexts", "SelectedIndices")
 
 
 @dataclass(frozen=True)
