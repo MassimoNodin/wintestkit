@@ -1524,7 +1524,7 @@
     const everything = sidebarShowAll || !!query;
     const pinnedOnly = sidebarTab === "properties" && !everything;
     const group = (name, rows) => {
-      const matched = rows.filter((row) => (name === "Process" || !pinnedOnly || basicSet.has(name + "/" + row.name)) && (row.searchContext || matches(row.name, row.value)));
+      const matched = rows.filter((row) => (name === "Process" || (name === "Standard" && selectedProperties?.process) || !pinnedOnly || basicSet.has(name + "/" + row.name)) && (row.searchContext || matches(row.name, row.value)));
       const emptyBindings = name === "Bindings" && !matched.length && !query && sidebarShowAll && managedSnapshot?.object;
       if (!matched.length && !emptyBindings) return;
       if (body.children.length) {
@@ -1598,7 +1598,10 @@
       const rows = [...managedRows(true), ...managedRows(true, { rows: managedSnapshot?.bindingObjects, scope: BINDING_SCOPE }), ...managedRows(true, { rows: managedSnapshot?.stylingObjects, scope: STYLING_SCOPE })];
       for (const [isStatic, heading] of fieldGroups) group(heading, rows.filter((row) => !!row.isStatic === isStatic)); empty.textContent = query ? "No matching fields." : "No fields loaded.";
     } else if (selectedProperties?.process) {
-      group("Process", Object.entries(selectedProperties.process).map(([name, field]) => ({ name, value: field.value ?? "Unknown", tooltip: field.reason })));
+      const process = selectedProperties.process, entry = nodes.get(selected), exe = entry?.node.info.processName || entry?.node.info.name || process.ProcessName?.value || "";
+      const name = WtkTreeLabels.legacyProcessLabel(exe);
+      group("Standard", Object.entries({ Name: name, FullName: `Sys.${name}`, Parent: "Sys", Exists: true, ChildCount: entry?.loaded ? entry.children.querySelectorAll(":scope > li > .node").length : undefined, Index: process.Index?.value }).map(([name, value]) => ({ name, value: value ?? "Unknown" })));
+      group("Process", Object.entries(process).filter(([name]) => name !== "Index").map(([name, field]) => ({ name, value: field.value ?? "Unknown", tooltip: field.reason })));
     } else if (selectedProperties) {
       const p = selectedProperties, info = p.info || {}, raw = p.properties || {}, entry = nodes.get(selected), parent = nodes.get(entry?.parentId);
       // The loaded tree is the first source; the ancestors the host sent with the selection are the fallback.
@@ -1625,7 +1628,7 @@
         if (windowEnd >= 0) legacyRoute.splice(windowEnd + 1, legacyRoute.length, WtkTreeLabels.formatAdapter(ownNode.adapterIndex), ...(formsStart >= 0 ? route.slice(formsStart).map((item) => WtkTreeLabels.legacyLabel(item.node)) : []));
       }
       const legacyFullName = exe ? ["Sys", WtkTreeLabels.legacyProcessLabel(exe), ...legacyRoute, legacyOwn].join(".") : locatorPath;
-      const legacyParent = actualParent?.node?.info.controlType === "Process" ? WtkTreeLabels.legacyProcessLabel(exe) : actualParent?.node ? WtkTreeLabels.legacyLabel(actualParent.node) : exe ? WtkTreeLabels.legacyProcessLabel(exe) : undefined;
+      const legacyParent = p.source === "winforms" && ownNode.adapterIndex && actualParent?.node?.source !== "winforms" ? WtkTreeLabels.formatAdapter(ownNode.adapterIndex) : actualParent?.node?.info.controlType === "Process" ? WtkTreeLabels.legacyProcessLabel(exe) : actualParent?.node ? WtkTreeLabels.legacyLabel(actualParent.node) : exe ? WtkTreeLabels.legacyProcessLabel(exe) : undefined;
       // Left and Top are measured from the containing window; a window reports its place on the screen.
       const windowRect = route[0]?.node?.info?.rect;
       const offset = (own, origin) => typeof own !== "number" ? undefined : typeof origin === "number" ? own - origin : own;
@@ -1713,12 +1716,13 @@
     const sort = (rows) => [...rows.filter((r) => r.item), ...rows.filter((r) => !r.item).sort((a, b) => displayName(a.member).replace(/^</, "").localeCompare(displayName(b.member).replace(/^</, ""), undefined, { sensitivity: "base" }))];
     const mergeRows = (rows) => {
       const list = rows || [];
-      return list.filter((row) => row.member.category !== "dependencyProperty" || !list.some((item) => item.member.category === "clrProperty" && item.member.name === row.member.name && item.member.declaringType === row.member.declaringType)).map((row) => {
+      const matches = (clr, dp) => clr.member.category === "clrProperty" && ["dependencyProperty", "attachedProperty"].includes(dp.member.category) && ((clr.member.wrapperKey && clr.member.wrapperKey === dp.member.memberKey) || (dp.member.wrapperKey && dp.member.wrapperKey === clr.member.memberKey) || (clr.member.name === dp.member.name && (dp.member.category === "dependencyProperty" && clr.member.declaringType === dp.member.declaringType)));
+      return list.filter((row) => !(["dependencyProperty", "attachedProperty"].includes(row.member.category) && list.some((item) => matches(item, row))) && !(row.member.category === "clrProperty" && list.some((item) => item.member.category === "attachedProperty" && displayName(item.member) === row.member.name))).map((row) => {
         if (row.member.category !== "clrProperty") return row;
-        const dp = list.find((item) => item.member.category === "dependencyProperty" && item.member.name === row.member.name && item.member.declaringType === row.member.declaringType);
+        const dp = list.find((item) => matches(row, item));
         if (!dp) return row;
         const value = row.value?.status === "ok" || dp.value?.status !== "ok" ? row.value || dp.value : dp.value;
-        return { ...row, dependencyRow: dp, value: value && { ...value, dependencySource: dp.value?.dependencySource || value.dependencySource } };
+        return { ...row, member: managedReadable(row.member) ? row.member : { ...dp.member, name: row.member.name, category: "dependencyProperty" }, dependencyRow: dp, value: value && { ...value, dependencySource: dp.value?.dependencySource || value.dependencySource } };
       });
     };
     const flatten = (rows, scope, names = [], keys = [], inheritedField = false, validKey = true, ancestorStatic) => sort(mergeRows(rows)).flatMap((row) => {

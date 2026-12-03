@@ -28,7 +28,7 @@ function argumentsFor(method: MethodMetadata, input: { kind: string; text: strin
 
 // The automatic read: rows per request, the reading time one object may take, how long it waits for a user action.
 export const AUTO_BATCH = 25;
-export const AUTO_BUDGET_MS = 5000;
+export const AUTO_BUDGET_MS = 8000;
 export const AUTO_YIELD_MS = 2000;
 let panelSequence = 0;
 type Row = { id: string; member: Member; autoStatus?: string; value?: Value; children?: Row[]; page?: InspectManagedMembersResult; itemPage?: InspectManagedItemsResult; item?: boolean; text?: string; binding?: { memberKey: string; path: number[]; field: BindingValueField }; styling?: { slot: string }; resource?: { scope: "local" | "application"; key: string; keyKind: "string" | "type" | "componentResourceKey" | "other"; index: number }; valueType?: string; reading?: boolean };

@@ -34,8 +34,13 @@ def test_process_properties_rpc(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) 
     server, output, _ = make_server(tmp_path, monkeypatch)
     request(server, output, "initialize", {"root": str(tmp_path)})
     monkeypatch.setattr(info, "read_process", lambda pid: {"Id": {"value": pid}})
+    from wintestkit.uia import win32
+
+    monkeypatch.setattr(win32, "list_processes", lambda: [(42, "demo.exe"), (7, "DEMO.EXE")])
+    monkeypatch.setattr(win32, "process_creation_time", lambda pid: {42: 20.0, 7: 10.0}[pid])
     result = request(server, output, "inspect.properties", {"nodeId": "process:42"})["result"]
-    assert result["process"] == {"Id": {"value": 42}}
+    assert result["process"]["Id"] == {"value": 42}
+    assert result["process"]["Index"] == {"value": 2}
     assert result["info"]["controlType"] == "Process"
 
 

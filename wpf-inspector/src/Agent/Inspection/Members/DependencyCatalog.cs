@@ -105,7 +105,10 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                             entry = new DependencyEntry(dpd.DependencyProperty);
                             entries.Add(dpd.DependencyProperty, entry);
                         }
-                        entry.Descriptor = dpd;
+                        DependencyPropertyDescriptor? targetDescriptor = DependencyPropertyDescriptor.FromProperty(dpd.DependencyProperty, target.GetType());
+                        bool normal = targetDescriptor != null && !targetDescriptor.IsAttached;
+                        if (normal) { entry.Descriptor = targetDescriptor; entry.IsAttached = false; }
+                        else if (entry.Descriptor == null || entry.Descriptor.IsAttached) entry.Descriptor = dpd;
                         entry.PropertyDescriptor = descriptor;
                     }
                     catch (Exception ex) { onFailure(ex); }
@@ -120,7 +123,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 try
                 {
                     DependencyPropertyDescriptor? targetDescriptor = DependencyPropertyDescriptor.FromProperty(pair.Key, target.GetType());
-                    if (targetDescriptor != null && !targetDescriptor.IsAttached && (pair.Key.OwnerType.IsAssignableFrom(target.GetType()) || (!(entries.TryGetValue(pair.Key, out DependencyEntry? local) && local.HasLocalValue) && DependencyPropertyHelper.GetValueSource(target, pair.Key).BaseValueSource == BaseValueSource.Default)))
+                    if (targetDescriptor != null && !targetDescriptor.IsAttached)
                     {
                         if (entries.TryGetValue(pair.Key, out DependencyEntry? normal)) normal.Descriptor = targetDescriptor;
                         continue;

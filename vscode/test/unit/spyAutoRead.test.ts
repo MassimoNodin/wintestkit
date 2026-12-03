@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({ warning: vi.fn() }));
 vi.mock("vscode", () => ({ window: { showWarningMessage: mocks.warning }, env: { clipboard: { writeText: vi.fn() } }, workspace: { getConfiguration: () => ({ get: () => false, update: vi.fn() }) }, Uri: { file: (path: string) => path } }));
 import { AUTO_BATCH, AUTO_BUDGET_MS, ManagedPanel } from "../../src/spy/managedPanel";
 
+it("allows eight seconds for automatic reads", () => { expect(AUTO_BUDGET_MS).toBe(8000); });
+
 type Paths = { objectId: string; paths: { name: string }[][] };
 type Sent = { rows: { value?: { status: string; scalar?: string }; autoStatus?: string }[] };
 const member = (name: string) => ({ memberKey: name, name, category: "clrProperty", declaringType: "T", declaredType: "T", visibility: "public", readable: true, attributes: [], pathSegment: { kind: "property", name } });
@@ -101,9 +103,9 @@ describe("automatic read yields and cancels", () => {
 });
 
 describe("automatic read time budget", () => {
-  it("gives one object 5 s of reading and marks every row it did not reach as timed out", async () => {
+  it("gives one object 8 s of reading and marks every row it did not reach as timed out", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    const { panel, spyRead, last } = make(100, { spyRead: (p) => new Promise((resolve) => setTimeout(() => resolve(values(p)), 2000)) });
+    const { panel, spyRead, last } = make(100, { spyRead: (p) => new Promise((resolve) => setTimeout(() => resolve(values(p)), 3000)) });
     panel.select("node");
     await vi.advanceTimersByTimeAsync(AUTO_BUDGET_MS + 200);
     expect(spyRead).toHaveBeenCalledTimes(3);

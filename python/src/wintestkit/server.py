@@ -3213,6 +3213,19 @@ class Server:
                     raise ValueError
             except ValueError as exc:
                 raise RpcError(-32602, "Invalid process id") from exc
+            from wintestkit.uia import win32
+
+            processes = win32.list_processes()
+            image_name = dict(processes).get(pid, "")
+            peers = [
+                (win32.process_creation_time(other), other)
+                for other, name in processes
+                if name.lower() == image_name.lower()
+            ]
+            peers = sorted((started, other) for started, other in peers if started is not None)
+            index = next((i for i, (_, other) in enumerate(peers, 1) if other == pid), None)
+            process = read_process(pid)
+            process["Index"] = {"value": index}
             return {
                 "info": {
                     "controlType": "Process",
@@ -3229,7 +3242,7 @@ class Server:
                 },
                 "properties": {},
                 "ancestors": [],
-                "process": read_process(pid),
+                "process": process,
             }
         if method == "inspect.preview" and params["nodeId"].startswith("process:"):
             from wintestkit.live_preview import capture_process_preview

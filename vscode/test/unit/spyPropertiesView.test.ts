@@ -582,6 +582,32 @@ const key = (view: ReturnType<typeof open>, target: Element, init: KeyboardEvent
 };
 
 describe("managed dependency display", () => {
+  it("keeps unrelated attached properties separate and merges linked wrappers", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession());
+    const value = { status: "ok", kind: "string", scalar: "value" };
+    view.send(managed({ sequence: 2, rows: [
+      { member: member("ContextMenu", { memberKey: "clr:ContextMenu", wrapperKey: "dp:ContextMenu" }), value },
+      { member: member("ContextMenu", { memberKey: "dp:ContextMenu", category: "attachedProperty", declaringType: "ContextMenuService" }), value },
+      { member: member("Row", { memberKey: "clr:Row", declaringType: "Example" }), value },
+      { member: member("Row", { memberKey: "dp:Row", category: "attachedProperty", declaringType: "Grid" }), value },
+    ] }));
+    expect(view.names().filter((name) => name === "ContextMenu")).toHaveLength(1);
+    expect(view.names()).not.toContain("ContextMenuService.ContextMenu");
+    expect(view.names()).toContain("Row");
+    expect(view.names()).toContain("Grid.Row");
+  });
+  it("uses a public dependency row when its wrapper is non-public", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession());
+    view.send(managed({ sequence: 2, rows: [
+      { member: member("Example", { memberKey: "clr:Example", visibility: "private", readable: false }) },
+      { member: member("Example", { memberKey: "dp:Example", category: "dependencyProperty", pathSegment: { kind: "dependency", name: "Example", ownerType: "T", ownerAssembly: "A" } }), value: { status: "ok", kind: "string", scalar: "dp value" } },
+    ] }));
+    expect(view.value("Example")).toBe("dp value");
+    view.doc.querySelector<HTMLButtonElement>('[data-name="Example"] [aria-label="Read again"]')!.click();
+    expect(view.posts).toContainEqual({ type: "managedRead", memberKey: "dp:Example" });
+  });
   it("merges matching properties, preserves CLR reads and hides default attached values", () => {
     const view = open("properties-view", { sidebarShowAll: true });
     view.send(...hostSession());
@@ -1266,6 +1292,17 @@ describe("Properties sidebar for a WinForms object", () => {
       ],
     },
   ];
+
+  it("uses the adapter as the parent of the hosted root", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    const host = { ...formNode, source: "wpf", windowNode: true };
+    const hosted = { ...buttonNode, adapterIndex: 2 };
+    view.send(...session().slice(0, 2), { type: "roots", nodes: [host] },
+      { type: "children", nodeId: "form", nodes: [hosted], expanded: true },
+      { type: "selected", nodeId: hosted.nodeId, properties: buttonProperties });
+    expect(view.value("Parent")).toBe('WinFormsObject("WinFormsAdapter", "", 2)');
+    expect(view.value("FullName")).toContain('WinFormsObject("WinFormsAdapter", "", 2)');
+  });
 
   it("labels the row WinFormsObject with the control name and shows the WinForms badge", () => {
     const view = open("spy-view");
@@ -2478,7 +2515,11 @@ describe("Process properties", () => {
       info: { controlType: "Process", name: "demo", processId: 42 }, properties: {}, ancestors: [],
       process: { ProcessName: { value: "demo" }, Id: { value: 42 }, UserName: { reason: "Access denied" } },
     } });
-    expect(view.headings()).toEqual(["Process"]);
+    expect(view.headings()).toEqual(["Standard", "Process"]);
+    expect(view.value("Name")).toBe('Process("Fixture")');
+    expect(view.value("FullName")).toBe('Sys.Process("Fixture")');
+    expect(view.value("Parent")).toBe("Sys");
+    expect(view.value("Exists")).toBe("true");
     expect(view.value("ProcessName")).toBe("demo");
     expect(view.value("UserName")).toBe("Unknown");
     expect(view.doc.querySelector<HTMLElement>('#sidebar-rows [data-name="UserName"] td')?.title).toBe("Access denied");

@@ -253,7 +253,7 @@ describe("automatic reading reaches every public value", () => {
       mocks.warning.mockReset().mockResolvedValue("Read automatically");
       let calls = 0;
       const { send, panel } = make([row("Stuck", "clrProperty")], async (params) => ++calls === 1 ? new Promise(() => {}) : ok(params));
-      panel.select("node"); await vi.advanceTimersByTimeAsync(5100);
+      panel.select("node"); await vi.advanceTimersByTimeAsync(8100);
       expect(send.mock.calls.at(-1)![0].readRemaining).toBe(true);
       await panel.handle({ type: "managedReadRemaining" });
       expect(send.mock.calls.at(-1)![0].rows[0].value.scalar).toBe("Stuck");
@@ -267,7 +267,7 @@ describe("automatic reading reaches every public value", () => {
       mocks.warning.mockReset().mockResolvedValue("Read automatically");
       const { send, panel } = make([row("Stuck", "clrProperty"), row("After", "dependencyProperty"), row("Last", "attachedProperty")], () => new Promise(() => {}));
       panel.select("node");
-      await vi.advanceTimersByTimeAsync(5100);
+      await vi.advanceTimersByTimeAsync(8100);
       const rows = send.mock.calls.at(-1)![0].rows as { value?: unknown; autoStatus?: string }[];
       expect(rows.map((r) => r.value ? "value" : r.autoStatus)).toEqual(["timed out", "timed out", "timed out"]);
     } finally { vi.useRealTimers(); }

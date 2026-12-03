@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- Fix Spy property visibility, duplicate rows, process details, and hosted control parent labels.
+
 - Fix managed object values, template visibility, and attached property discovery.
 
 - Improve Spy property safety and paging capacity.

@@ -25,6 +25,8 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
         public static void SetFlag(DependencyObject target, string value) => target.SetValue(FlagProperty, value);
     }
 
+    public sealed class RowElement : FrameworkElement { public int Row { get; set; } }
+
     [Trait("Category", "Unit")]
     public sealed class AttachedCatalogTests
     {
@@ -73,6 +75,30 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start(); thread.Join();
             if (failure != null) throw failure;
+        }
+
+        [Fact]
+        public void NormalAndUnrelatedAttachedPropertiesRemainDistinct()
+        {
+            Exception? failure = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    var target = new RowElement { ContextMenu = new ContextMenu(), Row = 7 };
+                    Grid.SetRow(target, 3);
+                    var rows = new ObjectInspector().GetMembers(target, new List<WinTestKit.Inspector.Protocol.Diagnostic>());
+                    var context = Assert.Single(rows, row => row.Category == "dependencyProperty" && row.Name == "ContextMenu");
+                    Assert.DoesNotContain(rows, row => row.Category == "attachedProperty" && row.Name == "ContextMenu");
+                    Assert.Single(rows, row => row.Category == "clrProperty" && row.MemberKey == context.WrapperKey);
+                    Assert.Single(rows, row => row.Category == "clrProperty" && row.Name == "Row");
+                    Assert.Single(rows, row => row.Category == "attachedProperty" && row.Name == "Row" && row.DeclaringType == typeof(Grid).FullName);
+                }
+                catch (Exception ex) { failure = ex; }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start(); thread.Join();
+            if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
         }
 
         [Fact]
