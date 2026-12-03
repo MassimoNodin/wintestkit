@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- Show process metadata in the Spy properties sidebar.
+
 - Show available legacy helper properties in the Spy.
 
 - Show native window index and Unicode status, and improve hosted control window details.

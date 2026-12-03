@@ -3196,6 +3196,33 @@ class Server:
                 return self._coverage().definitions_of(
                     self._app(False), peer.runtime_id, peer.info()
                 )
+        if method == "inspect.properties" and params["nodeId"].startswith("process:"):
+            from wintestkit.uia.process_info import read_process
+
+            try:
+                pid = int(params["nodeId"].removeprefix("process:"))
+                if pid < 0:
+                    raise ValueError
+            except ValueError as exc:
+                raise RpcError(-32602, "Invalid process id") from exc
+            return {
+                "info": {
+                    "controlType": "Process",
+                    "name": "",
+                    "processId": pid,
+                    "automationId": "",
+                    "className": "",
+                    "frameworkId": "",
+                    "rect": None,
+                    "isEnabled": True,
+                    "isOffscreen": False,
+                    "hasKeyboardFocus": False,
+                    "runtimeId": "",
+                },
+                "properties": {},
+                "ancestors": [],
+                "process": read_process(pid),
+            }
         if method == "inspect.preview" and params["nodeId"].startswith("process:"):
             from wintestkit.live_preview import capture_process_preview
 

@@ -3523,6 +3523,12 @@ export interface InspectPropertiesParams {
  * via the `definition` "InspectPropertiesResult".
  */
 export interface InspectPropertiesResult {
+  process?: {
+    [k: string]: {
+      value?: string | number;
+      reason?: string;
+    };
+  };
   source?: "wpf" | "winforms";
   window?: NativeWindowInfo;
   uiaMapped?: boolean;

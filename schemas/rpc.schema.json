@@ -607,6 +607,7 @@
     "InspectPropertiesResult": {
       "type": "object",
       "properties": {
+        "process": {"type":"object","additionalProperties":{"type":"object","properties":{"value":{"anyOf":[{"type":"string"},{"type":"integer"}]},"reason":{"type":"string"}},"additionalProperties":false}},
         "source": {"enum": ["wpf", "winforms"]},
         "window": {"$ref": "rpc.schema.json#/$defs/NativeWindowInfo"},
         "uiaMapped": {"type": "boolean"},

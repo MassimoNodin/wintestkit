@@ -2470,3 +2470,21 @@ describe("managed sidebar layout regressions", () => {
     expect(view.doc.querySelector('[data-name="Static"] .sidebar-kind-slot')?.getAttribute('data-kind')).toBe('staticField');
   });
 });
+
+describe("Process properties", () => {
+  it("shows process values and reasons, then restores element properties", () => {
+    const view = open("properties-view");
+    view.send(...hostSession(), { type: "selected", nodeId: "process:42", properties: {
+      info: { controlType: "Process", name: "demo", processId: 42 }, properties: {}, ancestors: [],
+      process: { ProcessName: { value: "demo" }, Id: { value: 42 }, UserName: { reason: "Access denied" } },
+    } });
+    expect(view.headings()).toEqual(["Process"]);
+    expect(view.value("ProcessName")).toBe("demo");
+    expect(view.value("UserName")).toBe("Unknown");
+    expect(view.doc.querySelector<HTMLElement>('#sidebar-rows [data-name="UserName"] td')?.title).toBe("Access denied");
+    view.send({ type: "selected", nodeId: "presenter", properties: presenterProperties });
+    expect(view.headings()).toContain("Standard");
+    expect(view.headings()).not.toContain("Process");
+    expect(view.errors).toEqual([]);
+  });
+});

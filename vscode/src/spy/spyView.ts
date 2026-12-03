@@ -1955,7 +1955,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         if (message.type === "select") void this.managedInspector?.select(nodeId);
         if (message.type === "select" && selection !== this.selection) return;
         if (message.type === "select" && nodeId.startsWith("process:")) {
-          void this.loadPreview(client, nodeId, selection);
+          const properties = await client.request<InspectPropertiesResult>("inspect.properties", { nodeId });
+          if (!this.disposed && selection === this.selection && client === this.client) {
+            this.post({ type: "selected", nodeId, properties });
+            void this.loadPreview(client, nodeId, selection);
+          }
         } else if (message.type === "expand") {
           await phase("Reading child controls", () => this.showChildren(client, nodeId));
         } else if (message.type === "highlight") {

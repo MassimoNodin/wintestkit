@@ -1524,7 +1524,7 @@
     const everything = sidebarShowAll || !!query;
     const pinnedOnly = sidebarTab === "properties" && !everything;
     const group = (name, rows) => {
-      const matched = rows.filter((row) => (!pinnedOnly || basicSet.has(name + "/" + row.name)) && (row.searchContext || matches(row.name, row.value)));
+      const matched = rows.filter((row) => (name === "Process" || !pinnedOnly || basicSet.has(name + "/" + row.name)) && (row.searchContext || matches(row.name, row.value)));
       const emptyBindings = name === "Bindings" && !matched.length && !query && sidebarShowAll && managedSnapshot?.object;
       if (!matched.length && !emptyBindings) return;
       if (body.children.length) {
@@ -1597,6 +1597,8 @@
     else if (sidebarTab === "fields") {
       const rows = [...managedRows(true), ...managedRows(true, { rows: managedSnapshot?.bindingObjects, scope: BINDING_SCOPE }), ...managedRows(true, { rows: managedSnapshot?.stylingObjects, scope: STYLING_SCOPE })];
       for (const [isStatic, heading] of fieldGroups) group(heading, rows.filter((row) => !!row.isStatic === isStatic)); empty.textContent = query ? "No matching fields." : "No fields loaded.";
+    } else if (selectedProperties?.process) {
+      group("Process", Object.entries(selectedProperties.process).map(([name, field]) => ({ name, value: field.value ?? "Unknown", tooltip: field.reason })));
     } else if (selectedProperties) {
       const p = selectedProperties, info = p.info || {}, raw = p.properties || {}, entry = nodes.get(selected), parent = nodes.get(entry?.parentId);
       // The loaded tree is the first source; the ancestors the host sent with the selection are the fallback.
