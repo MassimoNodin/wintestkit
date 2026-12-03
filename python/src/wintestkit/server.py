@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
@@ -108,6 +108,157 @@ MAX_INCLUDED_PROPERTIES = 64
 # The automatic Properties read: each getter gets 250 ms, one request gets 2 s.
 SPY_GETTER_LIMIT = 0.25
 SPY_READ_BUDGET = 2.0
+UIA_PROPERTIES_BUDGET = 2.0
+_UIA_TOO_SLOW = "Not read: UI Automation was too slow"
+_UIA_RELATIONSHIPS = frozenset(
+    {
+        "LabeledBy",
+        "SelectionSelection",
+        "GridItemContainingGrid",
+        "SelectionItemSelectionContainer",
+        "TableRowHeaders",
+        "TableColumnHeaders",
+        "TableItemRowHeaderItems",
+        "TableItemColumnHeaderItems",
+        "LegacyIAccessibleSelection",
+        "ControllerFor",
+        "DescribedBy",
+        "FlowsTo",
+    }
+)
+_uia_reads_lock = threading.Condition()
+_uia_reads: set[int] = set()
+
+
+def _full_uia_properties(
+    process_id: int,
+    get_peer: Callable[[], Any],
+    names: list[str],
+    *,
+    protect_password: bool = False,
+    password_type: bool = False,
+    patterns: list[str] | None = None,
+) -> tuple[dict[str, str], list[dict[str, Any]], bool]:
+    """Read on an MTA worker; a stalled provider cannot hold the caller or spawn more workers."""
+    import comtypes  # type: ignore[import-untyped]
+
+    from wintestkit.uia.constants import PATTERN_IDS, PROPERTY_IDS
+    from wintestkit.uia.element import inspection_property
+
+    names = list(dict.fromkeys(name for name in names if name in PROPERTY_IDS))
+    lock = threading.Lock()
+    done = threading.Event()
+    descriptions: dict[str, dict[str, Any]] = {}
+    password = [protect_password]
+    peer_missing = [False]
+    successful: set[str] = set()
+    pattern_results: list[str] = []
+    patterns_complete = [patterns is None]
+    deadline = time.monotonic() + UIA_PROPERTIES_BUDGET
+
+    def sensitive(name: str) -> bool:
+        return "value" in name.lower() or name in ("Name", "HelpText")
+
+    def read_patterns(peer: Any) -> None:
+        for name, ident in PATTERN_IDS.items():
+            if time.monotonic() >= deadline:
+                return
+            try:
+                pattern = peer.raw.GetCurrentPattern(ident)
+            except comtypes.COMError:
+                continue
+            if pattern:
+                with lock:
+                    pattern_results.append(name)
+        with lock:
+            patterns_complete[0] = True
+
+    def work() -> None:
+        try:
+            from wintestkit.uia.com import ensure_com_initialized
+            from wintestkit.uia.element import inspection_deadline
+
+            ensure_com_initialized()
+            inspection_deadline.value = deadline
+            try:
+                peer = get_peer()
+            except Exception:
+                peer_missing[0] = True
+                return
+            if time.monotonic() >= deadline:
+                return
+            if protect_password:
+                try:
+                    password[0] = bool(peer.get_property("IsPassword")) or password_type
+                except Exception:
+                    password[0] = True
+            for name in sorted(names, key=lambda n: n in _UIA_RELATIONSHIPS):
+                if name in _UIA_RELATIONSHIPS and patterns is not None and not patterns_complete[0]:
+                    read_patterns(peer)
+                if time.monotonic() >= deadline:
+                    break
+                if password[0] and sensitive(name):
+                    continue
+                succeeded = False
+                try:
+                    description = inspection_property(name, peer.get_property(name))
+                    succeeded = True
+                except Exception as exc:
+                    description = {
+                        "name": name,
+                        "typeName": "UIA",
+                        "kind": "unavailable",
+                        "status": str(exc)[:512],
+                    }
+                with lock:
+                    descriptions[name] = description
+                    if succeeded:
+                        successful.add(name)
+            if patterns is not None and not patterns_complete[0] and time.monotonic() < deadline:
+                read_patterns(peer)
+        except Exception:
+            log.debug("UIA properties worker failed", exc_info=True)
+        finally:
+            with _uia_reads_lock:
+                _uia_reads.discard(process_id)
+                _uia_reads_lock.notify_all()
+            done.set()
+
+    with _uia_reads_lock:
+        while process_id in _uia_reads:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            _uia_reads_lock.wait(remaining)
+        start = process_id not in _uia_reads and time.monotonic() < deadline
+        if start:
+            _uia_reads.add(process_id)
+    if start:
+        threading.Thread(target=work, name="wtk-uia-properties", daemon=True).start()
+        done.wait(max(0.0, deadline - time.monotonic()))
+    with lock:
+        snapshot = dict(descriptions)
+        hidden = password[0]
+        completed = set(successful)
+        if patterns is not None:
+            patterns.extend(pattern_results)
+        patterns_read = patterns_complete[0]
+    inspection = [
+        snapshot.get(
+            name, {"name": name, "typeName": "UIA", "kind": "unavailable", "status": _UIA_TOO_SLOW}
+        )
+        for name in names
+        if not (hidden and sensitive(name))
+    ]
+    properties = {
+        item["name"]: _summarize(item) for item in inspection if item["name"] in completed
+    }
+    if not patterns_read:
+        inspection.append(
+            {"name": "Patterns", "typeName": "UIA", "kind": "unavailable", "status": _UIA_TOO_SLOW}
+        )
+    return properties, inspection, peer_missing[0]
+
 
 # Requests that wait on the inspected application's UI thread. They run on a small worker pool so
 # that a long read never holds up the short requests (picker, roots, coverage, keepalive) the
@@ -509,6 +660,10 @@ class Server:
             if self.cfg is None and method not in ("initialize", "shutdown"):
                 raise RpcError(-32600, "not initialized")
             params = self._params(method, request.get("params", {}))
+            if method == "inspect.properties" and params.get("full", False):
+                from wintestkit.uia.com import ensure_com_initialized
+
+                ensure_com_initialized()
             result = self.dispatch(method, params, request.get("_spyEpoch"))
             if not notification and (not self._stopping.is_set() or method == "shutdown"):
                 for response_id in ids:
@@ -1018,6 +1173,22 @@ class Server:
         }
         if params.get("includeAncestors", False):
             result["ancestors"] = self._wpf_ancestors(node, params["nodeId"], state.window_handle)
+        if params.get("full", False) and (peer is not None or state.uia_runtime_id):
+            result["uiaMapped"] = True
+            names = list(PROPERTY_IDS)
+            names.extend(params.get("include", ()))
+            uia_properties, uia_inspection, peer_missing = _full_uia_properties(
+                node.process_id,
+                lambda: peer if peer is not None else node.as_uia(),
+                names,
+                protect_password=True,
+                password_type=node.ref.type.name == "PasswordBox",
+            )
+            if peer_missing:
+                result["uiaMapped"] = False
+            else:
+                result["uia"] = {"properties": uia_properties, "inspection": uia_inspection}
+            return result
         if peer is None and state.uia_runtime_id:
             try:
                 peer = node.as_uia()
@@ -3004,8 +3175,15 @@ class Server:
                         }
                     )
 
-            for name in PROPERTY_IDS if full else ():
-                read_property(name)
+            patterns: list[str] = []
+            if full:
+                properties, inspection, _ = _full_uia_properties(
+                    self._known_process_id(params["nodeId"], node),
+                    lambda: node,
+                    list(PROPERTY_IDS),
+                    protect_password=True,
+                    patterns=patterns,
+                )
             if not full:
                 values = inspection_values(node, self.cfg.property_aliases, base=())
                 inspection.extend(inspection_property(key, value) for key, value in values.items())
@@ -3040,7 +3218,9 @@ class Server:
                 seen.add(registered["nodeId"])
                 ancestors.append(registered)
                 parent = parent.parent()
-            info = node.info(with_patterns=full)
+            info = node.info(with_patterns=False)
+            if full:
+                info = dataclasses.replace(info, patterns=tuple(patterns))
             if not info.runtime_id:
                 info = dataclasses.replace(info, runtime_id=params["nodeId"])
             return self._with_window(

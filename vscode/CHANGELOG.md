@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Python:** Bound full UI Automation property reads when providers are slow.
+
 - **Spy:** Keep managed properties loading during picks and use the refreshed tree node for inspection.
 
 - **Inspector:** Discover attached properties in the background and avoid catalog scans when reading bindings.

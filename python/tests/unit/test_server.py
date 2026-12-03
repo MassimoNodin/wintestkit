@@ -425,6 +425,12 @@ def test_inspection_expensive_reads_are_opt_in(
     property_reads: list[str] = []
     pattern_reads: list[bool] = []
     parent_reads: list[bool] = []
+    monkeypatch.setattr(
+        button,
+        "raw",
+        type("Raw", (), {"GetCurrentPattern": lambda self, ident: None})(),
+        raising=False,
+    )
     original_info = button.info
     original_parent = button.parent
 
@@ -436,7 +442,11 @@ def test_inspection_expensive_reads_are_opt_in(
         parent_reads.append(True)
         return original_parent()
 
-    monkeypatch.setattr(button, "get_property", lambda name: property_reads.append(name) or "value")
+    monkeypatch.setattr(
+        button,
+        "get_property",
+        lambda name: property_reads.append(name) or (False if name == "IsPassword" else "value"),
+    )
     monkeypatch.setattr(button, "info", info)
     monkeypatch.setattr(button, "parent", parent)
     params = {"nodeId": node["nodeId"]}
@@ -445,8 +455,11 @@ def test_inspection_expensive_reads_are_opt_in(
     if ancestors:
         params["includeAncestors"] = True
     result = request(server, output, "inspect.properties", params)["result"]
-    assert property_reads == (list(PROPERTY_IDS) if full else [])
-    assert pattern_reads == [full]
+    from wintestkit.server import _UIA_RELATIONSHIPS
+
+    expected_reads = sorted(PROPERTY_IDS, key=lambda name: name in _UIA_RELATIONSHIPS)
+    assert property_reads == (["IsPassword", *expected_reads] if full else [])
+    assert pattern_reads == [False]
     assert bool(parent_reads) is ancestors
     assert bool(result["ancestors"]) is ancestors
     assert result["info"]["name"] == "OK"
