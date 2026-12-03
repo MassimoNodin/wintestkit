@@ -29,7 +29,7 @@ scripts or test routines. Output: pages, components, flows, tests.
 | `Content`, `Caption` | `name` |
 | Conditional mapping (OR groups) | `any_of=[...]` |
 | Required child objects | `has=Element(...)` |
-| `WPFControlOrdinalNo` | `where={"wpf:Ordinal": n}` with `tree="objects"`: 1-based position among same-type siblings (not a global `index`) |
+| `WPFControlOrdinalNo` | `where={"wpf:OrdinalNo": n}` with `tree="objects"`: 1-based column display position for grid cells and headers, otherwise among same-type siblings (not a global `index`) |
 | mapped parent chain | the component root; never a `within=` chain |
 | script routine / reusable test routine | an intent method on the page or component, or a flow |
 | test or test routine | a pytest function using intent + `expect` |
@@ -126,7 +126,7 @@ Use `find_child(parent, props, values, depth=1)` for a lazy first match,
 `find_child` when ambiguity should fail. Property names use the shared existing mapping;
 `*` and `?` are whole-value wildcards. On WPF windows the helpers search the object tree (`tree="objects"`): depth
 counts its levels (from an `App`, 1 is window nodes and 2 root visuals; from a window, 1 is its root visual), the
-first match is the pre-order one, `WPFControlText` is `wpf:Text` and `WPFControlOrdinalNo` is `wpf:Ordinal`. Other
+first match is the pre-order one, `WPFControlText` is `wpf:Text` and `WPFControlOrdinalNo` is `wpf:OrdinalNo`. Other
 windows keep UIA (`name`, zero-based global `index`, peer levels). Verify AutomationId and text in Spy.
 
 The importer does not yet convert OR groups; add `any_of` manually. Actions default to
