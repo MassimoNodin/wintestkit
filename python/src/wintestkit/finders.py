@@ -16,7 +16,7 @@ from wintestkit import labels, log, model, runtime
 from wintestkit.app import App
 from wintestkit.backends.element import TargetElement, WpfElement, uia_of
 from wintestkit.engine import actions, conditions, objects, pseudo, waits
-from wintestkit.engine.diagnose import diagnostics_are_quiet
+from wintestkit.engine.diagnose import Diagnostic, diagnostics_are_quiet
 from wintestkit.engine.locator import Locator, is_window_node
 from wintestkit.engine.managed import diagnostic_query_budget
 from wintestkit.engine.properties import AsText
@@ -708,9 +708,12 @@ def _chain(parent: Parent, steps: Sequence[labels.Step]) -> Any:
                 i for i, index in enumerate(indexes) if index is not None and index == adapter.index
             ]
             if len(selected) != 1:
-                raise ValueError(
+                message = (
                     f"{step}: adapter index {adapter.index}; found indexes {indexes}; "
                     f"expected exactly one match, found {len(selected)}"
+                )
+                raise ElementNotFoundError(
+                    Diagnostic("not_found", message, str(step), str(result), len(selected))
                 )
             result = matches.nth(selected[0])
             pos += 2

@@ -99,7 +99,9 @@ def test_hosted_adapter_navigation_and_round_trip(fake, hosted):
 
 def test_hosted_adapter_errors(fake, hosted):
     prefix = 'WPFObject("HwndSource: MainView", "Main title")'
-    with pytest.raises(ValueError, match=r"index 3.*\[1, 2\]"):
+    from wintestkit.errors import ElementNotFoundError
+
+    with pytest.raises(ElementNotFoundError, match=r"index 3.*\[1, 2\]"):
         from_label(
             fake.app, prefix + '.WinFormsObject("WinFormsAdapter", "", 3).WinFormsObject("plot")'
         )

@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- Avoid creating native windows when reading uncreated control handles; report missing adapter indexes as not found.
+
 - Fix hosted WinForms adapter label navigation and round trips.
 
 - Fix automatic reads and hosted control handles and paths.

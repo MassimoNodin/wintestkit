@@ -288,6 +288,30 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
         }
 
         [Fact]
+        public void ReadingUncreatedControlHandleDoesNotCreateWindow()
+        {
+            using (var control = new WinForms.Panel())
+            using (var registry = new ObjectRegistry("test", new DispatcherExecutor()))
+            {
+                var inspector = new ObjectInspector();
+                var members = inspector.GetMembers(control, new List<Diagnostic>());
+                var handle = members.Single(m => m.Name == "Handle" && m.Category == "clrProperty");
+                Assert.False(control.IsHandleCreated);
+                var path = new[] { handle.PathSegment! };
+                var dispatcher = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+                var value = inspector.ReadPath(control, path, registry, dispatcher, None);
+                Assert.Equal("notCreated", value.Status);
+                Assert.False(control.IsHandleCreated);
+                Assert.Null(WinFormsNative.ReadState(control, new ObjectRef()).WindowHandle);
+                Assert.False(control.IsHandleCreated);
+                long expected = control.Handle.ToInt64();
+                value = inspector.ReadPath(control, path, registry, dispatcher, None);
+                Assert.Equal("ok", value.Status);
+                Assert.Equal(expected.ToString(), ((JsonNumberNode)value.Scalar!).RawText);
+            }
+        }
+
+        [Fact]
         public void HiddenCreatedControlsKeepTheirHandles()
         {
             foreach (var control in new WinForms.Control[] { new WinForms.Panel(), new WinForms.PictureBox(), new WinForms.UserControl() })

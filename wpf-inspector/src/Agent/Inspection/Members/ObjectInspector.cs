@@ -297,6 +297,9 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 try
                 {
                     object? next;
+                    bool? handleCreated = segment.Kind == "property" && segment.Name == "Handle" && WinFormsNative.IsWinFormsObject(current) ? WinFormsNative.ControlHandleCreated(current!) : null;
+                    if (handleCreated == false)
+                        return new ValueDto { Status = "notCreated", Kind = "unavailable", Message = "The window has not been created yet", FailedSegment = i };
                     if (segment.Kind == "dependency" && current is DependencyObject dep)
                     {
                         DependencyEntry entry = DependencyCatalog.Discover(dep, _ => { }).First(x => x.Key == selected!.MemberKey);
@@ -314,6 +317,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                         DescriptorEntry descriptor = DescriptorCatalog.Discover(current!, ReflectionCatalog.Get(current!.GetType()), _ => { }).First(x => x.Key == selected!.MemberKey);
                         declared = descriptor.Descriptor.PropertyType; next = descriptor.Descriptor.GetValue(current);
                     }
+                    if (handleCreated.HasValue && next is IntPtr handleValue) { next = handleValue.ToInt64(); declared = typeof(long); }
                     if (index.HasValue)
                     {
                         // An indexer applies to the member's value: null cannot be indexed, however the path ends.
