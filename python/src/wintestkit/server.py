@@ -1032,6 +1032,27 @@ class Server:
                 text = text_value.scalar
         return text, ordinal
 
+    def _wpf_name_text(
+        self, client: Any, ref: Any, names: tuple[str | None, ...], deadline: float
+    ) -> str | None:
+        """Read label text without invoking an object value's ToString override."""
+        from wintestkit.inspector.paths import PathSegment
+
+        if ref.is_winforms or self._sensitive_names(names) or deadline <= time.monotonic():
+            return None
+        try:
+            values, _ = client.read(
+                ref.object_id,
+                ref.generation,
+                [(PathSegment("object", "NameText"),)],
+                deadline=min(deadline, time.monotonic() + 0.5),
+            )
+            value = values[0].value
+            return value.scalar if value.status == "ok" and isinstance(value.scalar, str) else None
+        except Exception:
+            log.debug("Unable to read WPF name text", exc_info=True)
+            return None
+
     def _wpf_control_text(
         self, client: Any, ref: Any, names: tuple[str | None, ...], deadline: float
     ) -> str | None:
@@ -1592,6 +1613,18 @@ class Server:
                         description["wpfText"] = text
                     if ordinal is not None:
                         description["wpfOrdinal"] = ordinal
+                    name_text = self._wpf_name_text(
+                        client,
+                        ref,
+                        (
+                            ref.type.full_name,
+                            identity_data.get("xName"),
+                            identity_data.get("automationId"),
+                        ),
+                        deadline,
+                    )
+                    if name_text is not None:
+                        description["wpfNameText"] = name_text
                     with self._node_lock:
                         self._wpf_text[node_id] = text
                         self.nodes[node_id] = target
@@ -1827,6 +1860,18 @@ class Server:
             description["wpfText"] = text
         if ordinal is not None:
             description["wpfOrdinal"] = ordinal
+        name_text = self._wpf_name_text(
+            client,
+            ref,
+            (
+                ref.type.full_name,
+                identity_data.get("xName", ""),
+                identity_data.get("automationId", ""),
+            ),
+            deadline,
+        )
+        if name_text is not None:
+            description["wpfNameText"] = name_text
         with self._node_lock:
             self._wpf_parents[node_id] = parent_id
             self._wpf_descriptions[node_id] = description

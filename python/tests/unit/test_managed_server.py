@@ -862,11 +862,11 @@ def test_spy_wpf_pages(managed_server: Any, monkeypatch: pytest.MonkeyPatch) -> 
     server.nodes["window"] = WpfElement(client, REF, 42)
     params = {"nodeId": "window", "tree": "visual", "pageSize": 2}
     first = request(server, output, "inspect.children", params)["result"]
-    assert len(first["nodes"]) == 2 and reads == ["0", "1"]
+    assert len(first["nodes"]) == 2 and reads == ["0", "0", "1", "1"]
     assert first["nextPageToken"] == "next"
     last = request(server, output, "inspect.children", {**params, "pageToken": "next"})["result"]
     assert len(last["nodes"]) == 1 and "nextPageToken" not in last
-    assert reads == ["0", "1", "2"] and calls == [(None, 2), ("next", 2)]
+    assert reads == ["0", "0", "1", "1", "2", "2"] and calls == [(None, 2), ("next", 2)]
     error = request(server, output, "inspect.children", {**params, "pageToken": "bad"})["error"]
     assert error["data"]["code"] == "invalidPageToken"
     server._release_managed_objects()
@@ -2125,7 +2125,9 @@ def _label_reads(client: FakeClient, monkeypatch: pytest.MonkeyPatch, **values: 
         out = []
         for path in paths:
             segment = path[0]
-            key = {"Name": "name", "Text": "text", "Ordinal": "ordinal"}[segment.name]
+            key = {"Name": "name", "Text": "text", "NameText": "name_text", "Ordinal": "ordinal"}[
+                segment.name
+            ]
             if key not in found:
                 out.append(PathValue(path, Value("redacted", "unavailable", "", "", None)))
             elif key == "ordinal":
@@ -2186,7 +2188,7 @@ def test_objects_children_carry_wpf_text_and_ordinal_and_unreadable_text_is_abse
     _label_reads(
         client,
         monkeypatch,
-        readable={"text": "", "ordinal": 2},
+        readable={"text": "rendered", "name_text": "", "ordinal": 2},
         hidden={"ordinal": 1},  # a redacted text has no value
     )
     server.nodes["parent"] = WpfElement(client, replace(REF, object_id="parent"), 42)
@@ -2194,9 +2196,10 @@ def test_objects_children_carry_wpf_text_and_ordinal_and_unreadable_text_is_abse
         "result"
     ]["nodes"]
     assert seen == ["objects"]
-    assert nodes[0]["wpfText"] == "" and nodes[0]["wpfOrdinal"] == 2 and nodes[0]["hasChildren"]
+    assert nodes[0]["wpfText"] == "rendered" and nodes[0]["wpfNameText"] == ""
+    assert nodes[0]["wpfOrdinal"] == 2 and nodes[0]["hasChildren"]
     assert "wpfText" not in nodes[1] and nodes[1]["wpfOrdinal"] == 1
-    assert [node["info"]["name"] for node in nodes] == ["", ""]
+    assert [node["info"]["name"] for node in nodes] == ["rendered", ""]
     server._release_managed_objects()
 
 

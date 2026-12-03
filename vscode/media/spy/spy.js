@@ -1604,7 +1604,7 @@
       for (let up = entry; up && ancestry.length < 64; up = nodes.get(up.parentId)) ancestry.unshift({ nodeId: up.node.nodeId, label: up.name, node: up.node });
       const fromHost = (p.ancestors || []).map((ancestor) => ({ nodeId: ancestor.nodeId, node: ancestor, label: WtkTreeLabels.labelsFor([ancestor])[0] }));
       const route = (entry && ancestry.length > 1 ? ancestry.slice(0, -1) : fromHost).filter((item) => item.node.info.controlType !== "Process");
-      const actualParent = parent ? { nodeId: parent.node.nodeId, label: parent.name } : route.at(-1);
+      const actualParent = parent ? { nodeId: parent.node.nodeId, label: parent.name, node: parent.node } : route.at(-1);
       const ownNode = entry?.node ?? { nodeId: selected, source: p.source, info, identity: { type: raw.ClrFullClassName, xName: raw[nameKey(p.source)] } };
       const ownLabel = entry?.name || WtkTreeLabels.labelsFor([ownNode])[0];
       // The chain is read by finders.from_label when every level is a WPFObject or Window step, below the process.
@@ -1615,6 +1615,10 @@
       // Labels read in the full visual tree name objects the Python library cannot find by that label.
       if (labelChain && !templateParts) labelCopy = { chain: labelChain, code: WtkTreeLabels.copyAsCode(labelChain) };
       const locatorPath = labelChain || (suggestion?.unique && suggestion.window ? [suggestion.window.code, ...suggestion.helpers.map((helper) => helper.attributeName + " = " + helper.code), suggestion.code].join("\n") : [...route.map((item) => item.label), ownLabel].join("."));
+      const legacyOwn = WtkTreeLabels.legacyLabel(ownNode);
+      const legacyRoute = route.map((item) => WtkTreeLabels.legacyLabel(item.node));
+      const legacyFullName = exe ? ["Sys", WtkTreeLabels.legacyProcessLabel(exe), ...legacyRoute, legacyOwn].join(".") : locatorPath;
+      const legacyParent = actualParent?.node?.info.controlType === "Process" ? WtkTreeLabels.legacyProcessLabel(exe) : actualParent?.node ? WtkTreeLabels.legacyLabel(actualParent.node) : exe ? WtkTreeLabels.legacyProcessLabel(exe) : undefined;
       // Left and Top are measured from the containing window; a window reports its place on the screen.
       const windowRect = route[0]?.node?.info?.rect;
       const offset = (own, origin) => typeof own !== "number" ? undefined : typeof origin === "number" ? own - origin : own;
@@ -1626,9 +1630,9 @@
       const listed = entry?.loaded ? entry.children.querySelectorAll(":scope > li > .node").length : 0;
       const standard = {
         ChildCount: entry?.node.hasChildren === false ? 0 : entry?.loaded ? (entry.children.querySelector(":scope > .tree-message button") ? `${listed}+` : listed) : undefined,
-        Enabled: info.isEnabled, Exists: true, FullName: locatorPath,
+        Enabled: info.isEnabled, Exists: true, FullName: p.source === "wpf" ? legacyFullName : locatorPath,
         Height: info.rect?.height, Left: offset(info.rect?.left, windowRect?.left),
-        Name: WtkTreeLabels.pasteable(ownNode) ? ownLabel : (isManaged(p.source) && raw[nameKey(p.source)]) || info.name, Parent: actualParent?.label, ScreenLeft: info.rect?.left, ScreenTop: info.rect?.top,
+        Name: p.source === "wpf" ? legacyOwn : (WtkTreeLabels.pasteable(ownNode) ? ownLabel : (isManaged(p.source) && raw[nameKey(p.source)]) || info.name), Parent: p.source === "wpf" ? legacyParent : actualParent?.label, ScreenLeft: info.rect?.left, ScreenTop: info.rect?.top,
         Top: offset(info.rect?.top, windowRect?.top), Visible: isManaged(p.source) ? raw.Visible : undefined, VisibleOnScreen: info.isOffscreen === undefined ? undefined : !info.isOffscreen, Width: info.rect?.width,
         ClrFullClassName: raw.ClrFullClassName, [textKey(p.source)]: raw[textKey(p.source)],
         ClrClassName: raw.ClrFullClassName ? String(raw.ClrFullClassName).split(/[.+]/).pop() : undefined, [nameAlias]: raw[nameKey(p.source)] || "", WPFControlAutomationId: raw.WPFControlAutomationId, WPFControlOrdinalNo: raw.WPFControlOrdinalNo,

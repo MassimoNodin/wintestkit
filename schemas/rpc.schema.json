@@ -92,6 +92,7 @@
           "required": ["type"],
           "additionalProperties": false
         },
+        "wpfNameText": {"type": "string", "description": "WPF label text excluding values rendered with ToString."},
         "wpfText": {"type": "string", "description": "The wpf:Text of a WPF object, the text a label step selects by; absent when it cannot be read. For a window node it is the window title."},
         "wpfOrdinal": {"type": "integer", "minimum": 1, "description": "The wpf:Ordinal of a WPF object: its 1-based place among the object-tree siblings of the same type."},
         "windowNode": {"const": true, "description": "A WPF window row: a window node whose only child is the root visual. identity describes that root visual (its type and x:Name), wpfText is the window title."}

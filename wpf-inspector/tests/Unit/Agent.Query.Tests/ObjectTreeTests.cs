@@ -83,6 +83,22 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
             return ((JsonStringNode)value.Scalar!).Value;
         }
 
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void NameTextExcludesRenderedValues()
+        {
+            OnSta(() =>
+            {
+                var button = new Button { Content = new Labelled() };
+                Assert.Equal("label", Text(button));
+                Assert.Equal("", ((JsonStringNode)Value(button, "NameText").Scalar!).Value);
+                button.Content = "plain";
+                Assert.Equal("plain", ((JsonStringNode)Value(button, "NameText").Scalar!).Value);
+                button.Content = new TextBlock { Text = "nested" };
+                Assert.Equal("nested", ((JsonStringNode)Value(button, "NameText").Scalar!).Value);
+            });
+        }
+
         private sealed class NumericSpinner : Control { }
 
         [Trait("Category", "Unit")]

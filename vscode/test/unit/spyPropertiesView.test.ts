@@ -453,9 +453,9 @@ describe("Properties sidebar acceptance", () => {
     (view.doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
     expect(view.posts).toContainEqual({ type: "generateLocator", nodeId: "presenter" });
     // The chain is built from the tree, from the process down, and parses back with from_label.
-    const chain = 'Process("Fixture.exe").Window("FixtureWindow").WPFObject("Border", "").WPFObject("contentSite")';
+    const chain = 'Sys.Process("Fixture").Window("FixtureWindow").WPFObject("Border", "", 1).WPFObject("contentSite")';
     expect(view.value("FullName")).toBe(chain);
-    expect(view.value("Parent")).toBe('WPFObject("Border", "")');
+    expect(view.value("Parent")).toBe('WPFObject("Border", "", 1)');
     // A suggested locator is a different thing: it does not replace the label chain.
     view.send({ type: "suggestion", nodeId: "presenter", suggestion: { unique: true, strategy: "automationId", helpers: [], window: { code: "Window(title='Fixture')" }, code: "WPFObject('contentSite')" } });
     expect(view.value("FullName")).toBe(chain);
@@ -468,9 +468,9 @@ describe("Properties sidebar acceptance", () => {
     const view = open("properties-view");
     // The host sent no tree, only the selection and the ancestors it read with it.
     view.send(basicState, { type: "selected", nodeId: "presenter", properties: presenterProperties });
-    expect(view.value("Parent")).toBe('WPFObject("Border", "")');
+    expect(view.value("Parent")).toBe('WPFObject("Border", "", 1)');
     (view.doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
-    expect(view.value("FullName")).toBe('Process("Fixture.exe").Window("FixtureWindow").WPFObject("Border", "").WPFObject("contentSite")');
+    expect(view.value("FullName")).toBe('Sys.Process("Fixture").Window("FixtureWindow").WPFObject("Border", "", 1).WPFObject("contentSite")');
     (view.doc.querySelector('[data-name="Parent"] td button') as HTMLButtonElement).click();
     expect(view.posts).toContainEqual({ type: "select", nodeId: "border" });
     expect(view.errors).toEqual([]);

@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- Show legacy WPF names and paths in Spy Standard rows.
+
 - Align the WPF object tree and grid ordinal values with existing suites.
 
 - Correct WPF text, name, and attached automation ID identification values.

@@ -145,14 +145,14 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     if (RedactionPolicy.IsProtectedIdentity(element)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
                     return ValueSerializer.Serialize(Guard(() => System.Windows.Automation.AutomationProperties.GetAutomationId(element)) ?? string.Empty, typeof(string), registry, dispatcher);
                 }
-                if (name != "Text") throw new ProtocolException(ErrorCodes.MemberNotFound, "Member was not found");
-                string text = Text(root, redaction, ct, new HashSet<object>(ReferenceComparer.Instance));
+                if (name != "Text" && name != "NameText") throw new ProtocolException(ErrorCodes.MemberNotFound, "Member was not found");
+                string text = Text(root, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), name == "NameText");
                 return ValueSerializer.Serialize(text, typeof(string), registry, dispatcher);
             }
             catch (Unreadable unreadable) { return unreadable.Value; }
         }
 
-        private static string Text(object? value, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen)
+        private static string Text(object? value, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, bool nameText)
         {
             ct.ThrowIfCancellationRequested();
             if (value == null) return string.Empty;
@@ -160,34 +160,34 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             {
                 if (RedactionPolicy.IsProtectedIdentity(value)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
                 if (!seen.Add(value)) return string.Empty;
-                return Member("Text", redaction, ct, seen, () => WinFormsNative.Text(value));
+                return Member("Text", redaction, ct, seen, () => WinFormsNative.Text(value), nameText);
             }
             if (value is UIElement || value is ContentElement)
             {
                 var element = (DependencyObject)value;
                 if (RedactionPolicy.IsProtectedIdentity(element)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
                 if (!seen.Add(element)) return string.Empty;
-                return ElementText(element, redaction, ct, seen);
+                return ElementText(element, redaction, ct, seen, nameText);
             }
             return string.Empty;
         }
 
-        private static string ElementText(DependencyObject element, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen)
+        private static string ElementText(DependencyObject element, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, bool nameText)
         {
-            if (element is TextBlock block) return Member("Text", redaction, ct, seen, () => block.Text);
-            if (element is Window window) return Member("Title", redaction, ct, seen, () => window.Title);
+            if (element is TextBlock block) return Member("Text", redaction, ct, seen, () => block.Text, nameText);
+            if (element is Window window) return Member("Title", redaction, ct, seen, () => window.Title, nameText);
             if (element is HeaderedContentControl headeredContent)
             {
-                string header = Member("Header", redaction, ct, seen, () => headeredContent.Header);
-                return header.Length != 0 ? header : Member("Content", redaction, ct, seen, () => headeredContent.Content);
+                string header = Member("Header", redaction, ct, seen, () => headeredContent.Header, nameText);
+                return header.Length != 0 ? header : Member("Content", redaction, ct, seen, () => headeredContent.Content, nameText);
             }
-            if (element is HeaderedItemsControl headeredItems) return Member("Header", redaction, ct, seen, () => headeredItems.Header);
-            if (element is ContentControl control) return Member("Content", redaction, ct, seen, () => control.Content);
-            if (element is ContentPresenter presenter) return Member("Content", redaction, ct, seen, () => presenter.Content);
+            if (element is HeaderedItemsControl headeredItems) return Member("Header", redaction, ct, seen, () => headeredItems.Header, nameText);
+            if (element is ContentControl control) return Member("Content", redaction, ct, seen, () => control.Content, nameText);
+            if (element is ContentPresenter presenter) return Member("Content", redaction, ct, seen, () => presenter.Content, nameText);
             return string.Empty;
         }
 
-        private static string Member(string memberName, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, Func<object?> read)
+        private static string Member(string memberName, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, Func<object?> read, bool nameText)
         {
             string? rule = redaction.Match(memberName);
             if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
@@ -196,8 +196,8 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             if (value == null) return string.Empty;
             if (value is string text) return text;
             if (RedactionPolicy.IsProtectedIdentity(value)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
-            if (value is TextBlock block) return Member("Text", redaction, ct, seen, () => block.Text);
-            return Rendered(value, redaction);
+            if (value is TextBlock block) return Member("Text", redaction, ct, seen, () => block.Text, nameText);
+            return nameText ? string.Empty : Rendered(value, redaction);
         }
 
         /// <summary>ToString() of a value whose runtime type overrides it (declared anywhere but System.Object); empty otherwise.</summary>

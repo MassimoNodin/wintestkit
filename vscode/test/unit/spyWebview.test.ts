@@ -391,7 +391,7 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
   const doc = dom.window.document;
   const win = { nodeId: "win", source: "wpf", hasChildren: true, info: { controlType: "Window", name: "Fixture", processId: 1 } };
-  const child = { nodeId: "child", source: "wpf", hasChildren: false, wpfText: "Save", info: { controlType: "Button", name: "Save", isEnabled: true, rect: { left: 10, top: 20, width: 30, height: 40 } } };
+  const child = { nodeId: "child", source: "wpf", hasChildren: false, wpfText: "Save", wpfNameText: "Save", info: { controlType: "Button", name: "Save", isEnabled: true, rect: { left: 10, top: 20, width: 30, height: 40 } } };
   send({ type: "state", basicProperties: [...DEFAULT_BASIC_PROPERTIES], basicDefaults: [...DEFAULT_BASIC_PROPERTIES] });
   send({ type: "roots", nodes: [win] });
   send({ type: "children", nodeId: "win", nodes: [child], expanded: true });
@@ -407,7 +407,7 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   (doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
   expect(state.sidebarShowAll).toBe(true);
   // The label chain starts at the process and is built from the tree.
-  const chain = 'Process("Fixture").Window("").WPFObject("Button", "Save")';
+  const chain = 'Sys.Process("Fixture").Window("").WPFObject("Button", "Save", 1)';
   expect(doc.querySelector('[data-name="FullName"] td')?.textContent).toBe(chain);
   expect(posts).toContainEqual({ type: "generateLocator", nodeId: "child" });
   const locator = { unique: true, strategy: "automationId", helpers: [], window: { code: "Window(title='Fixture')" }, code: "Button(automation_id='save')" };
@@ -417,7 +417,7 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   send({ type: "selectionPending", nodeId: "win" });
   send({ type: "suggestion", nodeId: "child", suggestion: locator });
   send({ type: "selected", nodeId: "win", properties: { source: "wpf", info: win.info, properties: { WPFControlText: "" }, uiaMapped: false } });
-  expect(doc.querySelector('[data-name="FullName"] td')?.textContent).toBe('Process("Fixture").Window("")');
+  expect(doc.querySelector('[data-name="FullName"] td')?.textContent).toBe('Sys.Process("Fixture").Window("")');
   (doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
   expect(doc.querySelector('[data-name="WPFControlText"] td')?.textContent).toBe("(empty)");
   (doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
@@ -505,7 +505,7 @@ const spyDom = (viewClass: "spy-view" | "properties-view") => {
 };
 // A WPF window row as the host describes it once the agent knows its root visual, and nodes below it.
 const windowRow = (nodeId: string, rootType: string, xName: string, title: string, extra: Record<string, unknown> = {}) => ({ nodeId, source: "wpf", windowNode: true, hasChildren: true, info: { controlType: "Window", name: title, className: "HwndWrapper[App;;1]", processId: 42, processName: "App.exe" }, identity: { type: "Fixture." + rootType, ...(xName ? { xName } : {}) }, wpfText: title, ...extra });
-const wpfNode = (nodeId: string, type: string, text: string | undefined, wpfOrdinal: number, xName = "", hasChildren = true) => ({ nodeId, source: "wpf", hasChildren, info: { controlType: type, name: text ?? "", processId: 42 }, identity: { type: "System.Windows.Controls." + type, ...(xName ? { xName } : {}) }, ...(text === undefined ? {} : { wpfText: text }), wpfOrdinal });
+const wpfNode = (nodeId: string, type: string, text: string | undefined, wpfOrdinal: number, xName = "", hasChildren = true) => ({ nodeId, source: "wpf", hasChildren, info: { controlType: type, name: text ?? "", processId: 42 }, identity: { type: "System.Windows.Controls." + type, ...(xName ? { xName } : {}) }, ...(text === undefined ? {} : { wpfText: text, wpfNameText: text }), wpfOrdinal });
 
 it("labels WPF windows as window nodes below the process and their root visual as the only child", () => {
   const { doc, send } = spyDom("spy-view");
@@ -556,7 +556,7 @@ it("copies the label chain and a from_label snippet of the selected object", () 
   send({ type: "selected", nodeId: "save", properties: { source: "wpf", info: button.info, properties: { ClrFullClassName: "System.Windows.Controls.Button" }, uiaMapped: false } });
   (doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
   const chain = 'Process("App.exe").WPFObject("HwndSource: MainWindow", "Say \\"hi\\"").WPFObject("MainWindow").WPFObject("Button", "it\'s", 2)';
-  expect(doc.querySelector('[data-name="FullName"] td')?.textContent).toBe(chain);
+  expect(doc.querySelector('[data-name="FullName"] td')?.textContent).toBe('Sys.Process("App").WPFObject("HwndSource: MainWindow").WPFObject("MainWindow").WPFObject("Button", "it\'s", 2)');
   expect(doc.querySelector('[data-name="Name"] td')?.textContent).toBe('WPFObject("Button", "it\'s", 2)');
   expect(doc.querySelector('[data-name="Parent"] td')?.textContent).toBe('WPFObject("MainWindow")');
   const chainItem = doc.querySelector<HTMLButtonElement>("#sidebar-copy-chain")!, codeItem = doc.querySelector<HTMLButtonElement>("#sidebar-copy-code")!;
@@ -570,7 +570,7 @@ it("copies the label chain and a from_label snippet of the selected object", () 
   send({ type: "state", showTemplateParts: true });
   send({ type: "selected", nodeId: "save", properties: { source: "wpf", info: button.info, properties: { ClrFullClassName: "System.Windows.Controls.Button" }, uiaMapped: false } });
   expect([chainItem.disabled, codeItem.disabled]).toEqual([true, true]);
-  expect(doc.querySelector('[data-name="FullName"] td')?.textContent).toBe(chain);
+  expect(doc.querySelector('[data-name="FullName"] td')?.textContent).toBe('Sys.Process("App").WPFObject("HwndSource: MainWindow").WPFObject("MainWindow").WPFObject("Button", "it\'s", 2)');
 });
 
 it("offers no copy actions for UI Automation objects", () => {

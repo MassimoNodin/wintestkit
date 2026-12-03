@@ -2531,6 +2531,10 @@ export interface NodeInfo {
     siblingIndex?: number;
   };
   /**
+   * WPF label text excluding values rendered with ToString.
+   */
+  wpfNameText?: string;
+  /**
    * The wpf:Text of a WPF object, the text a label step selects by; absent when it cannot be read. For a window node it is the window title.
    */
   wpfText?: string;

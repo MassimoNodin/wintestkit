@@ -52,6 +52,17 @@ def test_labels_and_full_names_of_objects(fake):
     )
 
 
+def test_legacy_full_name_round_trips(fake):
+    text = (
+        'Sys.Process("dEmO").WPFObject("HwndSource: MainView", "Main title")'
+        '.WPFObject("MainView", "Main title", 1).WPFObject("Grid", "", 1)'
+    )
+    parsed = parse_label(text)
+    assert parsed.process == "dEmO"
+    assert str(parsed.steps[-1]) == 'WPFObject("Grid", "", 1)'
+    assert fake.resolve(from_label(fake.app, text)) is fake.tree["main"].children[0]
+
+
 def test_every_element_round_trips_through_its_full_name(fake):
     root = main_view(fake)
     seen = 0
