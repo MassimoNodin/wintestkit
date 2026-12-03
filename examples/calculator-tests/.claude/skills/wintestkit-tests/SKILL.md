@@ -97,7 +97,7 @@ Managed keys fail under `backend: uia`; keep secrets out of `where`. Reads run a
 
 | Existing concept | WinTestKit |
 |---|---|
-| `WPFControlName` | `automation_id`: peer or peerless attached ID, or `x:Name` when empty with `backend: auto` |
+| `WPFControlName` | `where={"clr:Name": value}`: the WPF x:Name |
 | `ClrFullClassName` | `where={"type:FullName": "My.App.Views.AddressBox"}`; use `type:Is` to include derived types. `class_name` is only the short peer class name. |
 | `WPFControlText` | `where={"wpf:Text": ...}` with `tree="objects"` (the shown text, not the peer Name); `Content` / `Caption` map to `name` |
 | `WPFControlOrdinalNo` | `where={"wpf:Ordinal": n}` (1-based among same-type siblings); other index properties use `index` (0-based; check the base) |

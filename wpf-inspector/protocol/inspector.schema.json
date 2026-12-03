@@ -707,7 +707,8 @@
             "name": {
               "enum": [
                 "Text",
-                "Ordinal"
+                "Ordinal",
+                "AutomationId"
               ]
             }
           },

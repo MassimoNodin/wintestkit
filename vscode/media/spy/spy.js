@@ -1035,7 +1035,7 @@
     VisibleOnScreen: "Whether the object is inside the visible part of the screen.",
     Width: "Width of the bounding rectangle, in pixels.",
     ClrFullClassName: "The full .NET type name of the object.", ClrClassName: "The .NET type name of the object, without its namespace.",
-    WPFControlName: "The control's AutomationId, or its x:Name when it has none. find(..., \"WPFControlName\", ...) matches this value.", WinFormsControlName: "The control's Name property.",
+    WPFControlName: "The x:Name (FrameworkElement.Name). find(..., \"WPFControlName\", ...) matches this value.", WinFormsControlName: "The control's Name property.",
     WPFControlOrdinalNo: "The control's position, counting from 1, among sibling objects of the same type with the same text.",
     WPFControlText: "The text the control shows.", WinFormsControlText: "The text the control shows.",
   };
@@ -1621,7 +1621,7 @@
       const nameAlias = p.source === "winforms" ? "WinFormsControlName" : "WPFControlName";
       const lookAlikes = entry ? [...nodes.values()].filter((other) => other.parentId === entry.parentId && other.node.source === entry.node.source && (other.node.identity?.type || "") === (entry.node.identity?.type || "") && (other.node.info.name || "") === (entry.node.info.name || "")).sort((a, b) => a.index - b.index) : [];
       const ordinal = Number.isInteger(entry?.node.wpfOrdinal) ? entry.node.wpfOrdinal : lookAlikes.includes(entry) ? lookAlikes.indexOf(entry) + 1 : undefined;
-      const aliases = isManaged(p.source) ? ["ClrClassName", "ClrFullClassName", nameAlias, ...(p.source === "wpf" ? ["WPFControlOrdinalNo"] : []), textKey(p.source)] : [];
+      const aliases = isManaged(p.source) ? ["ClrClassName", "ClrFullClassName", nameAlias, ...(p.source === "wpf" ? ["WPFControlAutomationId", "WPFControlOrdinalNo"] : []), textKey(p.source)] : [];
       // An object whose children were never listed (a picked leaf's sibling branches, a collapsed row) has them loaded
       // in the background, without opening its row, so ChildCount shows a number instead of Unknown.
       if (entry && entry.node.hasChildren && !entry.loaded && !entry.loading && !entry.wpfBlocked) { entry.loading = true; entry.row.setAttribute("aria-busy", "true"); post("expand", { nodeId: selected }); }
@@ -1633,7 +1633,7 @@
         Name: WtkTreeLabels.pasteable(ownNode) ? ownLabel : (isManaged(p.source) && raw[nameKey(p.source)]) || info.name, Parent: actualParent?.label, ScreenLeft: info.rect?.left, ScreenTop: info.rect?.top,
         Top: offset(info.rect?.top, windowRect?.top), Visible: isManaged(p.source) ? raw.Visible : undefined, VisibleOnScreen: info.isOffscreen === undefined ? undefined : !info.isOffscreen, Width: info.rect?.width,
         ClrFullClassName: raw.ClrFullClassName, [textKey(p.source)]: raw[textKey(p.source)],
-        ClrClassName: raw.ClrFullClassName ? String(raw.ClrFullClassName).split(/[.+]/).pop() : undefined, [nameAlias]: raw.AutomationId || info.automationId || raw[nameKey(p.source)] || "", WPFControlOrdinalNo: ordinal,
+        ClrClassName: raw.ClrFullClassName ? String(raw.ClrFullClassName).split(/[.+]/).pop() : undefined, [nameAlias]: raw[nameKey(p.source)] || "", WPFControlAutomationId: raw.WPFControlAutomationId, WPFControlOrdinalNo: ordinal,
       };
       const rowFor = (name) => ({ name, value: standard[name], description: [...standardDescription(name, standard[name]), ...(templateParts && labelChain && (name === "Name" || name === "FullName") ? [["Not pasteable", "Template parts are shown, so this label is read in the full visual tree. Turn Show template parts off to copy a label the Python library can resolve."]] : [])], ...(name === "Parent" && actualParent ? { select: actualParent.nodeId } : {}) });
       const names = ["ChildCount", "Enabled", "Exists", "FullName", "Height", "Left", "Name", "Parent", "ScreenLeft", "ScreenTop", "Top", "Visible", "VisibleOnScreen", "Width"];
@@ -1642,9 +1642,9 @@
       // The Win32 Window group already says these; each value appears once.
       const windowCovered = new Set(p.window ? ["ClassName", "NativeWindowHandle", "ProcessId"] : []);
       // Each value appears once: x:Name is Name, IsEnabled is Enabled, Bounds is the rectangle rows above.
-      const represented = new Set([...names, "MappedName", "x:Name", "ControlName", "IsEnabled", "Bounds", "ClrFullClassName", textKey(p.source)]);
+      const represented = new Set([...names, "MappedName", "x:Name", "ControlName", "IsEnabled", "Bounds", "ClrFullClassName", "WPFControlAutomationId", textKey(p.source)]);
       if (isManaged(p.source)) {
-        // AutomationId is the attached AutomationProperties.AutomationId, or empty.
+        // AutomationId is the UIA peer id, which can fall back to x:Name.
         const extended = Object.entries(raw).filter(([name]) => !represented.has(name)).map(([name, value]) => ({ name, value: name === "AutomationId" ? (value ?? info.automationId ?? "") : value }));
         if (!extended.some((row) => row.name === "AutomationId")) extended.unshift({ name: "AutomationId", value: info.automationId ?? "" });
         sections.push(["Extended", extended]);

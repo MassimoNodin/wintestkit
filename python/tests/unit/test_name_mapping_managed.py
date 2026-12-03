@@ -17,7 +17,7 @@ Each element takes the first match (index=0 unless the mapping gives an ordinal)
 
 import re
 
-from wintestkit import Element, Page, Window
+from wintestkit import AsText, Element, Page, Window
 
 
 class MainWindow(Page):
@@ -42,9 +42,9 @@ class MainWindow(Page):
         within=MainView,
     )
     NameBox = Element(
-        automation_id="NameBox",
         index=0,
         where={
+            "clr:Name": AsText("NameBox"),
             "clr:IsVisible": True,
         },
         tree="objects",

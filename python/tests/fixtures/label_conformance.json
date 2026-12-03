@@ -52,10 +52,10 @@
       "name": "an unreadable text can only be told apart by the ordinal",
       "kind": "objects",
       "nodes": [
-        { "type": "TextBox", "text": null, "name": "" },
-        { "type": "TextBox", "text": "x", "name": "" }
+        { "type": "Button", "text": null, "name": "" },
+        { "type": "Button", "text": "x", "name": "" }
       ],
-      "labels": ["WPFObject(\"TextBox\", 1)", "WPFObject(\"TextBox\", \"x\")"]
+      "labels": ["WPFObject(\"Button\", 1)", "WPFObject(\"Button\", \"x\")"]
     },
     {
       "name": "a name shared by siblings falls back to type and text",

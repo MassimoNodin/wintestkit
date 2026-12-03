@@ -241,7 +241,7 @@ def test_names_that_depend_on_the_kind_of_element(name: str, wpf: str, other: st
         ("wItemCount", "item_count"),
         ("ChildCount", "child_count"),
         ("WndCaption", "name"),
-        ("WPFControlName", "AutomationId"),
+        ("WPFControlName", "clr:Name"),
         ("ControlId", "AutomationId"),
         ("WndClass", "ClassName"),
         ("ClrClassName", "type:Name"),

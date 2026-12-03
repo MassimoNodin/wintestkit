@@ -257,6 +257,15 @@ describe("Properties sidebar acceptance", () => {
     expect(forms.names()).not.toContain("WPFControlOrdinalNo");
   });
 
+  it("distinguishes the WPF name, attached id, and peer id", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession(), { type: "selected", nodeId: "presenter", properties: { ...presenterProperties, properties: { ...presenterProperties.properties, "x:Name": "LocalName", AutomationId: "PeerId", WPFControlAutomationId: "AttachedId" } } });
+    expect(view.value("WPFControlName")).toBe("LocalName");
+    expect(view.value("WPFControlAutomationId")).toBe("AttachedId");
+    expect(view.value("AutomationId")).toBe("PeerId");
+    expect(view.names().filter((name) => name === "WPFControlAutomationId")).toHaveLength(1);
+  });
+
   it("orders window and managed sections and keeps control text out of Extended", () => {
     const view = open("properties-view", { sidebarShowAll: true });
     view.send(...hostSession(), { type: "selected", nodeId: "presenter", properties: { ...presenterProperties, window: { className: "Window" }, properties: { ...presenterProperties.properties, WPFControlText: "Hello" } } });
@@ -1053,7 +1062,7 @@ describe("Not read rows", () => {
     view.send(dotnet([...unreadable, ...readable, ...outcomes, typeFact]));
     const cells = [...view.doc.querySelectorAll<HTMLTableRowElement>("#sidebar-rows tr.sidebar-row")].filter((row) => row.dataset.key?.startsWith(".NET/")).map((row) => row.children[1]?.textContent);
     // The type fact supplies the class name without a duplicate row.
-    expect(cells.length).toBe(27);
+    expect(cells.length).toBe(28);
     expect(cells.filter((text) => text === "Not read")).toEqual([]);
     expect(cells.filter((text) => text?.startsWith("Not readable: "))).toHaveLength(0);
     // Declined consent changes nothing for rows that could never be read; the readable ones say reading is off.

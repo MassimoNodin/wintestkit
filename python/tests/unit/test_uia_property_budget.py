@@ -273,7 +273,7 @@ def test_wpf_managed_values_survive_peer_stall(tmp_path, monkeypatch):
             return (
                 [
                     NS(value=NS(status="ok", scalar=x))
-                    for x in ("named", "aid", "caption", "Button")
+                    for x in ("named", "attached", "aid", "caption", "Button")
                 ],
                 None,
             )
@@ -307,6 +307,8 @@ def test_wpf_managed_values_survive_peer_stall(tmp_path, monkeypatch):
         assert time.monotonic() - start < 0.5
         assert result["properties"]["ClrFullClassName"] == "Example.Button"
         assert result["properties"]["x:Name"] == "named"
+        assert result["properties"]["WPFControlAutomationId"] == "attached"
+        assert result["properties"]["AutomationId"] == "aid"
         assert result["properties"]["WPFControlText"] == "managed text"
         assert result["uiaMapped"]
     finally:

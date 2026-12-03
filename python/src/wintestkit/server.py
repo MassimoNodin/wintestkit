@@ -1103,6 +1103,7 @@ class Server:
         )
         paths = [
             (PathSegment("property", "Name", declaring_type=name_owner),),
+            *([(PathSegment("object", "AutomationId"),)] if not winforms else []),
             *((PathSegment("uia", name),) for name in ("automation_id", "name", "control_type")),
         ]
         values, _ = node.client.read(
@@ -1117,7 +1118,11 @@ class Server:
             else ""
             for item in values
         ]
-        x_name, automation_id, peer_name, control_type = identity
+        if winforms:
+            x_name, automation_id, peer_name, control_type = identity
+            attached_id = ""
+        else:
+            x_name, attached_id, automation_id, peer_name, control_type = identity
         state = node.state()
         info = ElementInfo(
             automation_id,
@@ -1148,6 +1153,8 @@ class Server:
             "ProcessId": str(node.process_id),
             "WindowHandle": str(state.window_handle or 0),
         }
+        if not winforms:
+            properties["WPFControlAutomationId"] = attached_id
         with self._node_lock:
             text_cached = params["nodeId"] in self._wpf_text
             text = self._wpf_text.get(params["nodeId"])

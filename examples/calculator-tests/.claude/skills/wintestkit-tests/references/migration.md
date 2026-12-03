@@ -23,7 +23,7 @@ scripts or test routines. Output: pages, components, flows, tests.
 | A user control / group / region node, or a box used in several windows | one component (`Page` with `root`), mounted per use |
 | A leaf (button, edit, ...) | a typed element on the page or component |
 | Alias | the attribute name (`customer.address.street`) |
-| `WPFControlName` | `automation_id` (peer or peerless attached ID, or `x:Name` when empty with `backend: auto`) |
+| `WPFControlName` | `where={"clr:Name": value}` (the WPF x:Name) |
 | `ClrFullClassName` | `where={"type:FullName": ...}`; `type:Is` includes derived types |
 | `WPFControlText` | `where={"wpf:Text": ...}` with `tree="objects"`: the text the element shows (not the peer Name) |
 | `Content`, `Caption` | `name` |

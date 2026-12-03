@@ -55,7 +55,8 @@ from wintestkit.uia.constants import PROPERTY_IDS
 # WPF window they have no object tree to read, so the same properties map to the UIA name and a
 # global index there (``_UIA_MAP``).
 PROPERTY_MAP = {
-    "wpfcontrolname": "automation_id",
+    "wpfcontrolname": "clr:Name",
+    "wpfcontrolautomationid": "wpf:AutomationId",
     "clrfullclassname": "type:FullName",
     "clrclassname": "type:Name",
     "wndclass": "class_name",
@@ -97,10 +98,9 @@ def to_locator(props: str | Sequence[str], values: Any, *, depth: int | None = N
 
     Property names are case-insensitive; values are case-sensitive. Wildcards
     ``*`` and ``?`` match any run and one character, respectively. A plain
-    string remains exact. WPFControlName uses AutomationId, whose WPF peer
-    normally falls back to x:Name; an explicitly assigned AutomationId can
-    differ. ClrClassName is the managed short type name. ClassName is the peer's
-    short class name. Visible and Enabled read managed WPF properties.
+    string remains exact. WPFControlName uses x:Name. WPFControlAutomationId
+    uses the effective attached AutomationId. ClrClassName is the managed short type name.
+    ClassName is the peer's short class name. Visible and Enabled read managed WPF properties.
 
     On a WPF window the locator searches the object tree of the migration model
     (``tree="objects"``): the visual tree without template parts and items-panel
@@ -896,7 +896,8 @@ _PROPERTY_NAMES = {
     "witemcount": "item_count",
     "childcount": "child_count",
     "wndcaption": "name",
-    "wpfcontrolname": "AutomationId",
+    "wpfcontrolname": "clr:Name",
+    "wpfcontrolautomationid": "wpf:AutomationId",
     "winformscontrolname": "AutomationId",
     "controlid": "AutomationId",
     "wndclass": "ClassName",

@@ -11,7 +11,7 @@ from wintestkit.errors import InvalidLocatorError
 MANAGED_PREFIXES = ("type:", "clr:", "field:", "dp:", "wpf:")
 
 #: The names ``wpf:`` reads: the migration text of an element and its same-type ordinal.
-OBJECT_NAMES = ("Text", "Ordinal")
+OBJECT_NAMES = ("Text", "Ordinal", "AutomationId")
 
 
 @dataclass(frozen=True)
@@ -184,7 +184,8 @@ def parse_managed_key(key: str) -> ManagedPath:
     elif prefix == "wpf":
         if body not in OBJECT_NAMES:
             raise InvalidLocatorError(
-                f"Invalid wpf: name {body!r} at position {offset}; use wpf:Text or wpf:Ordinal"
+                f"Invalid wpf: name {body!r} at position {offset}; "
+                "use wpf:Text, wpf:Ordinal or wpf:AutomationId"
             )
         segments = [PathSegment("object", body)]
     elif prefix == "dp":
