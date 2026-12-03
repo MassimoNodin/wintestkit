@@ -39,18 +39,16 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
     Assert.Equal("binding", Read(control, System.Windows.Documents.TextElement.FontSizeProperty).Kind);
    });
   }
-  [Fact] public void UnboundAttachedPropertiesResolveWithoutStartingCatalogScan()
+  [Fact] public void UnboundAttachedPropertiesResolveFromRegistry()
   {
    Sta(() => {
     var target = new Button();
-    int before = DependencyCatalog.ScanCount;
     foreach (var property in new[] { System.Windows.Documents.Typography.AnnotationAlternatesProperty, System.Windows.Input.KeyboardNavigation.AcceptsReturnProperty })
     {
      string key = new DependencyEntry(property).Key;
      Assert.Same(property, DependencyCatalog.Resolve(target, key)!.Property);
      Assert.Equal("none", Assert.Single(new ObjectInspector().GetBindings(target, new[] { key }, new Registry(), Dispatcher.CurrentDispatcher)).Kind);
     }
-    Assert.Equal(before, DependencyCatalog.ScanCount);
    });
   }
   [Fact] public void ElementNameResolvedSourceIsAnObjectReference()

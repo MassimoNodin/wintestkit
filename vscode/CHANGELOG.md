@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- Clarified attached properties, combined duplicate managed property rows, and read each merged row once; discover registered properties without initializing unrelated types.
+
 - Show legacy WPF names and paths in Spy Standard rows.
 
 - Align the WPF object tree and grid ordinal values with existing suites.

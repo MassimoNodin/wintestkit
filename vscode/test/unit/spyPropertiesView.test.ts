@@ -289,8 +289,9 @@ describe("Properties sidebar acceptance", () => {
     view.send(managed({ sequence: 2, rows }));
     (view.doc.querySelector('[data-name="DataContext"] .property-toggle') as HTMLButtonElement).click();
     const names = view.names();
-    expect(names.slice(names.indexOf("DataContext"), names.indexOf("DataContext") + 3)).toEqual(["DataContext", "Zed", "DataContextMiddle"]);
-    for (const [name, kind] of [["DataContext", "dependencyProperty"], ["DataContextMiddle", "attachedProperty"], ["Zoo", "staticProperty"]]) {
+    expect(names.indexOf("ContentPresenter.DataContextMiddle")).toBeLessThan(names.indexOf("DataContext"));
+    expect(names.slice(names.indexOf("DataContext"), names.indexOf("DataContext") + 2)).toEqual(["DataContext", "Zed"]);
+    for (const [name, kind] of [["DataContext", "dependencyProperty"], ["ContentPresenter.DataContextMiddle", "attachedProperty"], ["Zoo", "staticProperty"]]) {
       expect(view.doc.querySelector(`#sidebar-rows tr[data-name="${name}"] .sidebar-kind-slot`)?.getAttribute("data-kind")).toBe(kind);
     }
     expect(tooltip(view, "DataContext")).toContain("Kind: Dependency property");
@@ -580,6 +581,31 @@ const key = (view: ReturnType<typeof open>, target: Element, init: KeyboardEvent
   return event;
 };
 
+describe("managed dependency display", () => {
+  it("merges matching properties, preserves CLR reads and hides default attached values", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession());
+    const val = (source: string) => ({ status: "ok", kind: "string", scalar: "value", dependencySource: { baseValueSource: source } });
+    view.send(managed({ sequence: 2, rows: [
+      { member: member("Example", { memberKey: "clr:Example" }), value: val("Local") },
+      { member: member("Example", { memberKey: "dp:Example", category: "dependencyProperty", dependency: { isAttached: "false" } }), value: val("Style") },
+      { member: member("Row", { memberKey: "ap:Row", category: "attachedProperty", declaringType: "System.Windows.Controls.Grid" }), value: val("Default") },
+      { member: member("Column", { memberKey: "ap:Column", category: "attachedProperty", declaringType: "System.Windows.Controls.Grid" }), value: val("Local") },
+    ] }));
+    expect(view.doc.querySelectorAll('[data-name="Example"]')).toHaveLength(1);
+    expect(tooltip(view, "Example")).toContain("Value source: Style");
+    view.doc.querySelector<HTMLButtonElement>('[data-name="Example"] [aria-label="Read again"]')!.click();
+    expect(view.posts).toContainEqual({ type: "managedRead", memberKey: "clr:Example" });
+    expect(view.value("Grid.Row")).toBe("value");
+    view.send({ ...basicState, basicProperties: [".NET/Grid.Row", ".NET/Grid.Column"] });
+    (view.doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
+    expect(view.doc.querySelector('[data-name="Grid.Row"]')).toBeNull();
+    expect(view.value("Grid.Column")).toBe("value");
+    (view.doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
+    expect(view.value("Grid.Row")).toBe("value");
+  });
+});
+
 describe("Properties sidebar review fixes", () => {
   it("copies UI Automation values and names, with keyboard and interactive children", () => {
     const view = open("properties-view", { sidebarShowAll: true });
@@ -618,7 +644,7 @@ describe("Properties sidebar review fixes", () => {
       ],
     }));
     expect(view.value("AcceptsReturn")).toBe("false");
-    expect(view.value("Row")).toBe("3");
+    expect(view.value("TextBox.Row")).toBe("3");
     expect(view.value("Slow")).toBe("(timed out)");
     expect(view.value("SlowToo")).toBe("(timed out)");
     expect(view.value("Throws")).toBe("Getter threw InvalidOperationException");
@@ -1840,7 +1866,7 @@ describe("Basic view pins", () => {
     const rows = ["typeMetadata", "clrProperty", "dependencyProperty", "attachedProperty", "staticProperty", "event", "style", "resource"].map((category, index) => ({ member: member(index === 0 ? "Name" : `Member${index}`, { category, memberKey: `key${index}` }), value: { status: "ok", kind: "string", scalar: `value${index}` } }));
     view.send(managed({ sequence: 2, rows, bindings: [{ memberKey: "key2", kind: "Binding", status: "active", path: "Title" }] }));
     // Standard, Extended, .NET members and UI Automation properties have keys.
-    for (const [name, key] of [["Height", "Standard/Height"], ["AutomationId", "Extended/AutomationId"], ["Member1", ".NET/Member1"], ["Member3", ".NET/Member3"], ["ClassName", "UI Automation/ClassName"]] as const) {
+    for (const [name, key] of [["Height", "Standard/Height"], ["AutomationId", "Extended/AutomationId"], ["Member1", ".NET/Member1"], ["ContentPresenter.Member3", ".NET/ContentPresenter.Member3"], ["ClassName", "UI Automation/ClassName"]] as const) {
       expect(pinOf(view, name)?.dataset.key, name).toBe(key);
       expect(view.doc.querySelector(`#sidebar-rows tr[data-name="${name}"]`)?.getAttribute("data-key")).toBe(key);
     }
@@ -2333,7 +2359,7 @@ describe("inline managed paths", () => {
       { id: "attached", member: member("Attached", { category: "attachedProperty", pathSegment: { kind: "dependency", name: "Attached", ownerType: "T", ownerAssembly: "A" } }), value: obj("attached"), children: [leaf("Child")] },
     ];
     view.send(managed({ sequence: 2, rows }));
-    for (const name of ["Lanes", "[0]", "DataContext", "Attached"]) (view.doc.querySelector(`[data-name="${name}"] .property-toggle`) as HTMLButtonElement).click();
+    for (const name of ["Lanes", "[0]", "DataContext", "ContentPresenter.Attached"]) (view.doc.querySelector(`[data-name="${name}"] .property-toggle`) as HTMLButtonElement).click();
     const widthTip = view.doc.querySelector<HTMLElement>('[data-name="Width"].nested th')!.title;
     expect(widthTip).toContain("Path: Lanes[0].Width");
     expect(widthTip).not.toContain("Test key");

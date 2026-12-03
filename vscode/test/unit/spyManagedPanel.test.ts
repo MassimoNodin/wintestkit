@@ -224,6 +224,20 @@ describe("automatic reading reaches every public value", () => {
     expect(rows.find((r) => r.member.name === "Hidden")?.value).toBeUndefined();
   });
 
+  it("reads a merged row once through the CLR key, including retries", async () => {
+    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    let calls = 0;
+    const clr = row("Shared", "clrProperty", { pathSegment: { kind: "property", name: "Shared", memberKey: "clr:Shared" } });
+    const dp = row("Shared", "dependencyProperty", { pathSegment: { kind: "dependency", name: "Shared", memberKey: "dp:Shared", ownerType: "T", ownerAssembly: "A" } });
+    const { inspector, send, panel } = make([clr, dp], async (p) => ++calls === 1 ? { result: { values: p.paths.map(() => ({ value: { status: "timeout", kind: "unavailable" } })) } } : ok(p));
+    panel.select("node");
+    await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0].readRemaining).toBe(true));
+    await panel.handle({ type: "managedReadRemaining" });
+    expect(inspector.spyRead.mock.calls).toHaveLength(2);
+    for (const [request] of inspector.spyRead.mock.calls) expect(request.paths).toEqual([[clr.pathSegment]]);
+    expect(send.mock.calls.at(-1)?.[0].readRemaining).toBe(false);
+  });
+
   it("requests all binding keys in batches of 32", async () => {
     mocks.warning.mockReset().mockResolvedValue("Read automatically");
     const items = Array.from({ length: 70 }, (_, index) => row(`Dep${index}`, "dependencyProperty"));
