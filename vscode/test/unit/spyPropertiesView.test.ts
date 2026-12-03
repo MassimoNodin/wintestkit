@@ -1106,7 +1106,7 @@ describe("Win32 window rows", () => {
     styles: [{ name: "WS_CHILD", value: 0x40000000 }, { name: "WS_VISIBLE", value: 0x10000000 }, { name: "ES_LEFT", value: 0 }, { name: "ES_MULTILINE", value: 4 }],
     rawStyle: 0x50000004, unknownStyle: 0x100,
     exStyles: [{ name: "WS_EX_CLIENTEDGE", value: 0x200 }], rawExStyle: 0x200,
-    controlId: 15, processId: 7, threadId: 9, owner: 0, parent: 66000,
+    controlId: 15, index: 2, unicode: true, processId: 7, threadId: 9, owner: 0, parent: 66000,
     rect: { left: 10, top: 20, width: 300, height: 200 }, clientRect: { left: 0, top: 0, width: 296, height: 196 },
     visible: true, enabled: true, topmost: false, dpi: 96,
   };
@@ -1147,6 +1147,8 @@ describe("Win32 window rows", () => {
     expect(view.value("Raw Style")).toBe("0x50000004");
     expect(view.value("Extended Styles")).toBe("WS_EX_CLIENTEDGE");
     expect(view.value("Raw Extended Style")).toBe("0x00000200");
+    expect(view.value("Index")).toBe("2");
+    expect(view.value("Unicode")).toBe("true");
     expect(view.value("Process ID")).toBe("7");
     expect(view.value("Thread ID")).toBe("9");
     expect(view.value("Owner Window")).toBe("None");
@@ -1279,7 +1281,7 @@ describe("Properties sidebar for a WinForms object", () => {
     const view = open("properties-view");
     view.send(...session());
     for (const selector of ["#sidebar-tab-properties", "#sidebar-tab-fields", "#sidebar-tab-methods", "#sidebar-search", "#sidebar-mode"]) expect(view.hiddenReason(selector), selector).toBeUndefined();
-    expect(view.value("Name")).toBe("button1");
+    expect(view.value("Name")).toBe('WinFormsObject("button1")');
     expect(view.value("ClrFullClassName")).toBe("System.Windows.Forms.Button");
     expect(view.value("WinFormsControlText")).toBe("OK");
     (view.doc.querySelector('[data-sidebar-tab="fields"]') as HTMLButtonElement).click();

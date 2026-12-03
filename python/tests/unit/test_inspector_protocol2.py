@@ -96,7 +96,10 @@ def test_state_runtime_id_round_trip() -> None:
     fixture = json.loads((FIXTURES / "valid/p2-state-runtime-id.json").read_text(encoding="utf-8"))[
         "instance"
     ]
+    fixture["hostedWindowHandle"] = 456
     state = models.ElementState.from_json(fixture)
+    assert state.hosted_window_handle == 456
+    assert state.to_json()["hostedWindowHandle"] == 456
     assert state.uia_runtime_id == (42, 1)
     assert state.to_json()["uiaRuntimeId"] == [42, 1]
 

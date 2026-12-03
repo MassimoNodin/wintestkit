@@ -294,7 +294,7 @@ def test_wpf_managed_values_survive_peer_stall(tmp_path, monkeypatch):
     ref = NS(
         source="wpf",
         is_winforms_item=False,
-        type=NS(name="Button", full_name="Example.Button"),
+        type=NS(name="Button", full_name="Example.Button", base_types=()),
         object_id=1,
         generation=1,
     )

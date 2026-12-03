@@ -444,3 +444,13 @@ def test_window_node_types():
     assert labels.window_node_type("SettingsView", "") == "HwndSource: SettingsView"
     assert labels.window_node_types("View", "Named") == ("HwndSource: Named", "HwndSource: View")
     assert labels.window_node_types("View", "") == ("HwndSource: View",)
+
+
+def test_legacy_winforms_path_parses():
+    parsed = parse_label(
+        'Sys.Process("example").WPFObject("HwndSource: Main").'
+        'WinFormsObject("WinFormsAdapter", "", 2).WinFormsObject("field")'
+    )
+    assert parsed.steps[-2].kind == "WinFormsObject"
+    assert parsed.steps[-2].args == ("WinFormsAdapter", "", 2)
+    assert parsed.steps[-1].args == ("field",)

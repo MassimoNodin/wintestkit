@@ -890,8 +890,19 @@ class Server:
 
     def _with_window(self, result: dict[str, Any], node: Any) -> dict[str, Any]:
         """Adds the native window facts when ``node`` owns an HWND (never fails the request)."""
+        from wintestkit.backends.element import WpfElement
+
         try:
-            hwnd = int(node.native_window_handle or 0)
+            if isinstance(node, WpfElement) and (
+                _ref_source(node.ref) == "winforms" or self._is_hwnd_host(node.ref)
+            ):
+                hwnd = (
+                    int(node.state().hosted_window_handle or 0)
+                    if self._is_hwnd_host(node.ref)
+                    else node.managed_window_handle
+                )
+            else:
+                hwnd = int(node.native_window_handle or 0)
             if hwnd:
                 if self.window_reader is None:
                     from wintestkit.uia.native_window import default_reader
@@ -1179,8 +1190,17 @@ class Server:
             "IsEnabled": _property_text(state.enabled),
             "HasKeyboardFocus": _property_text(state.focused),
             "ProcessId": str(node.process_id),
-            "WindowHandle": str(state.window_handle or 0),
+            "WindowHandle": str(
+                (
+                    state.hosted_window_handle
+                    if self._is_hwnd_host(node.ref)
+                    else state.window_handle
+                )
+                or 0
+            ),
         }
+        if self._is_hwnd_host(node.ref):
+            properties["TopLevelWindowHandle"] = str(state.window_handle or 0)
         if not winforms:
             properties["WPFControlAutomationId"] = attached_id
             if ordinal_value is not None and ordinal_value.status == "ok":
@@ -1856,6 +1876,15 @@ class Server:
             "source": _ref_source(ref),
             "identity": identity_data,
         }
+        if ref.is_winforms:
+            try:
+                from wintestkit.uia.win32 import hosted_adapter_index
+
+                adapter_index = hosted_adapter_index(element.managed_window_handle)
+                if adapter_index is not None:
+                    description["adapterIndex"] = adapter_index
+            except Exception:
+                log.debug("Unable to identify hosted adapter", exc_info=True)
         if text is not None:
             description["wpfText"] = text
         if ordinal is not None:

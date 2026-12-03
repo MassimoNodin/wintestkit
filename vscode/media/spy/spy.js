@@ -1073,7 +1073,7 @@
     const table = {
       "Window Class": w.className, "Control ID": controlId, Text: w.text, Handle: handleText(w.handle), Styles: styleText(w.styles, w.unknownStyle),
       "Raw Style": hexText(w.rawStyle), "Extended Styles": styleText(w.exStyles, w.unknownExStyle), "Raw Extended Style": hexText(w.rawExStyle),
-      "Process ID": w.processId, "Thread ID": w.threadId, "Owner Window": handleText(w.owner), "Parent Window": handleText(w.parent),
+      Index: w.index, Unicode: w.unicode, "Process ID": w.processId, "Thread ID": w.threadId, "Owner Window": handleText(w.owner), "Parent Window": handleText(w.parent),
       "Window Rect": rectText(w.rect), "Client Rect": rectText(w.clientRect), "Window Visible": w.visible, "Window Enabled": w.enabled, Topmost: w.topmost, DPI: w.dpi,
     };
     const names = basic ? ["Window Class", "Control ID", "Text", "Handle", "Styles"] : Object.keys(table);
@@ -1617,6 +1617,11 @@
       const locatorPath = labelChain || (suggestion?.unique && suggestion.window ? [suggestion.window.code, ...suggestion.helpers.map((helper) => helper.attributeName + " = " + helper.code), suggestion.code].join("\n") : [...route.map((item) => item.label), ownLabel].join("."));
       const legacyOwn = WtkTreeLabels.legacyLabel(ownNode);
       const legacyRoute = route.map((item) => WtkTreeLabels.legacyLabel(item.node));
+      if (p.source === "winforms" && ownNode.adapterIndex) {
+        const windowEnd = route.findIndex((item) => item.node.windowNode);
+        const formsStart = route.findIndex((item) => item.node.source === "winforms");
+        if (windowEnd >= 0) legacyRoute.splice(windowEnd + 1, legacyRoute.length, WtkTreeLabels.formatAdapter(ownNode.adapterIndex), ...(formsStart >= 0 ? route.slice(formsStart).map((item) => WtkTreeLabels.legacyLabel(item.node)) : []));
+      }
       const legacyFullName = exe ? ["Sys", WtkTreeLabels.legacyProcessLabel(exe), ...legacyRoute, legacyOwn].join(".") : locatorPath;
       const legacyParent = actualParent?.node?.info.controlType === "Process" ? WtkTreeLabels.legacyProcessLabel(exe) : actualParent?.node ? WtkTreeLabels.legacyLabel(actualParent.node) : exe ? WtkTreeLabels.legacyProcessLabel(exe) : undefined;
       // Left and Top are measured from the containing window; a window reports its place on the screen.
@@ -1630,9 +1635,9 @@
       const listed = entry?.loaded ? entry.children.querySelectorAll(":scope > li > .node").length : 0;
       const standard = {
         ChildCount: entry?.node.hasChildren === false ? 0 : entry?.loaded ? (entry.children.querySelector(":scope > .tree-message button") ? `${listed}+` : listed) : undefined,
-        Enabled: info.isEnabled, Exists: true, FullName: p.source === "wpf" ? legacyFullName : locatorPath,
+        Enabled: info.isEnabled, Exists: true, FullName: isManaged(p.source) ? legacyFullName : locatorPath,
         Height: info.rect?.height, Left: offset(info.rect?.left, windowRect?.left),
-        Name: p.source === "wpf" ? legacyOwn : (WtkTreeLabels.pasteable(ownNode) ? ownLabel : (isManaged(p.source) && raw[nameKey(p.source)]) || info.name), Parent: p.source === "wpf" ? legacyParent : actualParent?.label, ScreenLeft: info.rect?.left, ScreenTop: info.rect?.top,
+        Name: isManaged(p.source) ? legacyOwn : (WtkTreeLabels.pasteable(ownNode) ? ownLabel : (isManaged(p.source) && raw[nameKey(p.source)]) || info.name), Parent: isManaged(p.source) ? legacyParent : actualParent?.label, ScreenLeft: info.rect?.left, ScreenTop: info.rect?.top,
         Top: offset(info.rect?.top, windowRect?.top), Visible: isManaged(p.source) ? raw.Visible : undefined, VisibleOnScreen: info.isOffscreen === undefined ? undefined : !info.isOffscreen, Width: info.rect?.width,
         ClrFullClassName: raw.ClrFullClassName, [textKey(p.source)]: raw[textKey(p.source)],
         ClrClassName: raw.ClrFullClassName ? String(raw.ClrFullClassName).split(/[.+]/).pop() : undefined, [nameAlias]: raw[nameKey(p.source)] || "", WPFControlAutomationId: raw.WPFControlAutomationId, WPFControlOrdinalNo: raw.WPFControlOrdinalNo,

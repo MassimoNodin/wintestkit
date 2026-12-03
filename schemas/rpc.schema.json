@@ -92,6 +92,7 @@
           "required": ["type"],
           "additionalProperties": false
         },
+        "adapterIndex": {"type": "integer", "minimum": 1, "description": "Hosted adapter position among same-class sibling windows."},
         "wpfNameText": {"type": "string", "description": "WPF label text excluding values rendered with ToString."},
         "wpfText": {"type": "string", "description": "The wpf:Text of a WPF object, the text a label step selects by; absent when it cannot be read. For a window node it is the window title."},
         "wpfOrdinal": {"type": "integer", "minimum": 1, "description": "The wpf:Ordinal of a WPF object: its 1-based place among the object-tree siblings of the same type."},
@@ -586,6 +587,8 @@
         "exStyles": {"type": "array", "items": {"$ref": "rpc.schema.json#/$defs/NativeWindowStyle"}},
         "rawExStyle": {"type": "integer", "minimum": 0},
         "unknownExStyle": {"type": "integer", "minimum": 1},
+        "index": {"type": "integer", "minimum": 1},
+        "unicode": {"type": "boolean"},
         "controlId": {"type": "integer", "description": "Dialog control ID; only for child windows."},
         "processId": {"type": "integer", "minimum": 0},
         "threadId": {"type": "integer", "minimum": 0},

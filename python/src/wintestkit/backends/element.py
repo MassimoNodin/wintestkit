@@ -202,6 +202,11 @@ class WpfElement:
         )
 
     @property
+    def managed_window_handle(self) -> int:
+        """The HWND reported by the managed state, including hosted child windows."""
+        return int(self._get_state().window_handle or 0)
+
+    @property
     def native_window_handle(self) -> int:
         """Only the HWND's UIA root owns the HWND, not its descendants."""
         from wintestkit.uia.element import from_handle

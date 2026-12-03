@@ -3130,6 +3130,12 @@
             "null"
           ]
         },
+        "hostedWindowHandle": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "bounds": {
           "anyOf": [
             {

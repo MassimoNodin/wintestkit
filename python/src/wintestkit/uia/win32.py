@@ -73,6 +73,7 @@ SM_YVIRTUALSCREEN = 77
 SM_CXVIRTUALSCREEN = 78
 SM_CYVIRTUALSCREEN = 79
 
+GW_HWNDPREV = 3
 GW_HWNDNEXT = 2
 GW_CHILD = 5
 GW_OWNER = 4
@@ -311,6 +312,7 @@ SetForegroundWindow = _declare(user32, "SetForegroundWindow", _B, HWND)
 AllowSetForegroundWindow = _declare(user32, "AllowSetForegroundWindow", _B, _D)
 ShowWindow = _declare(user32, "ShowWindow", _B, HWND, _I)
 IsWindow = _declare(user32, "IsWindow", _B, HWND)
+IsWindowUnicode = _declare(user32, "IsWindowUnicode", _B, HWND)
 IsWindowVisible = _declare(user32, "IsWindowVisible", _B, HWND)
 GetAncestor = _declare(user32, "GetAncestor", HWND, HWND, _U)
 GetWindow = _declare(user32, "GetWindow", HWND, HWND, _U)
@@ -638,6 +640,27 @@ def window_owner(hwnd: int) -> int:
     return int(GetWindow(hwnd, GW_OWNER) or 0)
 
 
+def hosted_adapter_index(hwnd: int) -> int | None:
+    """Find the hosted adapter directly below the root, in sibling Z-order."""
+    root = int(GetAncestor(hwnd, GA_ROOT) or 0)
+    child = hwnd
+    while child and child != root:
+        parent = int(GetAncestor(child, GA_PARENT) or 0)
+        if parent == root:
+            class_name = window_class_name(child)
+            if not class_name:
+                return None
+            index = 1
+            sibling = int(GetWindow(child, GW_HWNDPREV) or 0)
+            while sibling:
+                if window_class_name(sibling) == class_name:
+                    index += 1
+                sibling = int(GetWindow(sibling, GW_HWNDPREV) or 0)
+            return index
+        child = parent
+    return None
+
+
 def window_class_name(hwnd: int) -> str:
     buffer = ctypes.create_unicode_buffer(256)
     GetClassNameW(hwnd, buffer, len(buffer))
@@ -734,8 +757,17 @@ class Win32WindowBackend:
             dpi = int(GetDpiForWindow(hwnd))
         except (AttributeError, OSError):  # Windows older than 10 1607
             log.debug("GetDpiForWindow unavailable", exc_info=True)
+        class_name = window_class_name(hwnd)
+        index = 1
+        sibling = int(GetWindow(hwnd, GW_HWNDPREV) or 0)
+        while sibling:
+            if window_class_name(sibling) == class_name:
+                index += 1
+            sibling = int(GetWindow(sibling, GW_HWNDPREV) or 0)
         return RawWindow(
-            class_name=window_class_name(hwnd),
+            class_name=class_name,
+            index=index,
+            unicode=bool(IsWindowUnicode(hwnd)),
             style=style,
             ex_style=int(GetWindowLongW(hwnd, GWL_EXSTYLE)) & 0xFFFFFFFF,
             text=window_text_with_fallback(hwnd),

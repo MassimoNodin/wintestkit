@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- Show native window index and Unicode status, and improve hosted control window details.
+
 - Clarified attached properties, combined duplicate managed property rows, and read each merged row once; discover registered properties without initializing unrelated types.
 
 - Show legacy WPF names and paths in Spy Standard rows.

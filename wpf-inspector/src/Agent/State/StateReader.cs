@@ -59,6 +59,7 @@ namespace WinTestKit.Inspector.Agent.State
             {
                 Handle = handle,
                 WindowHandle = source == null || source.Handle == IntPtr.Zero ? (long?)null : source.Handle.ToInt64(),
+                HostedWindowHandle = target is HwndHost host && host.Handle != IntPtr.Zero ? host.Handle.ToInt64() : (long?)null,
                 Bounds = bounds.HasValue ? Dto(ScreenCoordinates.Physical(source?.Handle ?? IntPtr.Zero, bounds.Value)) : null,
                 VisibleBounds = visible ? Dto(ScreenCoordinates.Physical(source?.Handle ?? IntPtr.Zero, intersection)) : null,
                 ClickPoint = visible && visual != null ? ClickPoint(visual, source, intersection) : null,

@@ -2147,6 +2147,7 @@ class ElementState(WireModel):
     uia_runtime_id: tuple[int, ...] | None = None
     click_point: Point | None = None
     visible_bounds: Rect | None = None
+    hosted_window_handle: int | None = None
 
     @classmethod
     def from_json(cls, value: object) -> ElementState:
@@ -2154,7 +2155,7 @@ class ElementState(WireModel):
             value,
             "handle windowHandle bounds visibleBounds clickPoint dpi visible clipped offscreen "
             "enabled focused isKeyboardFocusable parts",
-            "uiaRuntimeId",
+            "uiaRuntimeId hostedWindowHandle",
         )
         hwnd = d["windowHandle"]
         if hwnd is not None and type(hwnd) is not int:
@@ -2174,6 +2175,9 @@ class ElementState(WireModel):
             _optional(d, "uiaRuntimeId", _runtime_id),
             None if d["clickPoint"] is None else Point.from_json(d["clickPoint"]),
             None if d["visibleBounds"] is None else Rect.from_json(d["visibleBounds"]),
+            None
+            if d.get("hostedWindowHandle") is None
+            else _int(d["hostedWindowHandle"], -9_223_372_036_854_775_808),
         )
 
     def to_json(self) -> dict[str, Any]:

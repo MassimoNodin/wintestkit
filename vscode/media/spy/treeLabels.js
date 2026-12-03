@@ -111,6 +111,10 @@
       if (!xName(node)) args.push(wpfText(node) ?? "");
       return formatStep("WPFObject", args);
     }
+    if (node.source === "winforms") {
+      const name = node.identity?.xName || node.info.automationId || "";
+      return formatStep("WinFormsObject", name ? [name] : [shortType(node), node.info.name || "", node.wpfOrdinal ?? 1]);
+    }
     if (kind(node) !== "WPFObject") return labelsFor([node])[0];
     return formatStep("WPFObject", xName(node) ? [xName(node)] : [shortType(node), node.wpfNameText ?? "", node.wpfOrdinal ?? 1]);
   };
@@ -131,7 +135,8 @@
     const widestStart = Math.min(...rows.filter((row) => row.offsetLeft + row.width === right).map((row) => row.offsetLeft));
     return Math.max(scrollLeft, Math.min(right - clientWidth, widestStart));
   };
-  const api = { labelsFor, legacyLabel, legacyProcessLabel, kind, pasteable, processLabel, copyAsCode, pythonString, iconFor, badgeFor, scrollForLabels };
+  const formatAdapter = (index) => formatStep("WinFormsObject", ["WinFormsAdapter", "", index]);
+  const api = { formatAdapter, labelsFor, legacyLabel, legacyProcessLabel, kind, pasteable, processLabel, copyAsCode, pythonString, iconFor, badgeFor, scrollForLabels };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.WtkTreeLabels = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

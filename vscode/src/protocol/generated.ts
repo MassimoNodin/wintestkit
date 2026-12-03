@@ -2251,6 +2251,7 @@ export interface ElementResult {
 export interface ElementState {
   handle: ObjectRef;
   windowHandle: number | null;
+  hostedWindowHandle?: number | null;
   bounds: ManagedRect | null;
   clickPoint: {
     x: number;
@@ -2530,6 +2531,10 @@ export interface NodeInfo {
     automationId?: string;
     siblingIndex?: number;
   };
+  /**
+   * Hosted adapter position among same-class sibling windows.
+   */
+  adapterIndex?: number;
   /**
    * WPF label text excluding values rendered with ToString.
    */
@@ -3556,6 +3561,8 @@ export interface NativeWindowInfo {
   exStyles: NativeWindowStyle[];
   rawExStyle: number;
   unknownExStyle?: number;
+  index?: number;
+  unicode?: boolean;
   /**
    * Dialog control ID; only for child windows.
    */
