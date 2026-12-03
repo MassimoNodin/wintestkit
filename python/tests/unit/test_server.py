@@ -457,7 +457,10 @@ def test_inspection_expensive_reads_are_opt_in(
     result = request(server, output, "inspect.properties", params)["result"]
     from wintestkit.server import _UIA_RELATIONSHIPS
 
-    expected_reads = sorted(PROPERTY_IDS, key=lambda name: name in _UIA_RELATIONSHIPS)
+    expected_reads = sorted(
+        (name for name in PROPERTY_IDS if name != "LegacyIAccessibleSelection"),
+        key=lambda name: name in _UIA_RELATIONSHIPS,
+    )
     assert property_reads == (["IsPassword", *expected_reads] if full else [])
     assert pattern_reads == [False]
     assert bool(parent_reads) is ancestors

@@ -230,7 +230,8 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             if (method == null || method.DeclaringType == typeof(object)) return string.Empty;
             string? rule = redaction.Match(type.Name);
             if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
-            return Guard(() => value.ToString()) ?? string.Empty;
+            string rendered = Guard(() => value.ToString()) ?? string.Empty;
+            return rendered == type.FullName || rendered == type.Name ? string.Empty : rendered;
         }
 
         /// <summary>Runs application code; a failure becomes an unreadable result that carries the sanitized error.</summary>

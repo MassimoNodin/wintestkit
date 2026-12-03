@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- Improve Spy property safety and paging capacity.
+
 - Show process metadata in the Spy properties sidebar.
 
 - Show available legacy helper properties in the Spy.

@@ -116,6 +116,21 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
             });
         }
 
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void TypeNameRenderingIsEmptyButUsefulOverridesRemain()
+        {
+            OnSta(() =>
+            {
+                var button = new Button { Content = new Control() };
+                Assert.Equal("", Text(button));
+                button.Content = true;
+                Assert.Equal("True", Text(button));
+                button.Content = new Labelled();
+                Assert.Equal("label", Text(button));
+            });
+        }
+
         private sealed class NumericSpinner : Control { }
 
         [Trait("Category", "Unit")]

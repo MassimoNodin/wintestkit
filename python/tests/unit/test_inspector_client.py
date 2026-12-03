@@ -39,6 +39,23 @@ FACTS = ProcessFacts(IDENTITY, "app.exe", "x64", "net10", True, 1, "S-1-1", "med
 TOKEN = "A" * 43 + "="
 
 
+def test_limit_exceeded_retries_only_once() -> None:
+    count = 0
+
+    def handler(request: dict[str, Any]) -> object:
+        nonlocal count
+        count += 1
+        return {"id": request["id"], "error": {"code": "limitExceeded", "message": "limit"}}
+
+    client = InspectorClient(ScriptedTransport(handler), session())
+    try:
+        with pytest.raises(InspectorLimitError):
+            client._request("members", {}, time.monotonic() + 1)
+        assert count == 2
+    finally:
+        client.close()
+
+
 @pytest.mark.parametrize("method", ["state.get", "act.invoke"])
 def test_dispatcher_busy_retries_until_success(method: str) -> None:
     count = 0

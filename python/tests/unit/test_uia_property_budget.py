@@ -313,3 +313,20 @@ def test_wpf_managed_values_survive_peer_stall(tmp_path, monkeypatch):
         assert result["uiaMapped"]
     finally:
         release.set()
+
+
+def test_legacy_selection_is_never_read_and_relationships_are_last():
+    calls = []
+
+    class Peer:
+        def get_property(self, name):
+            calls.append(name)
+            return "value"
+
+    _, inspection, _ = server._full_uia_properties(
+        987699, Peer, ["LabeledBy", "LegacyIAccessibleSelection", "Name"]
+    )
+    assert calls == ["Name", "LabeledBy"]
+    skipped = next(item for item in inspection if item["name"] == "LegacyIAccessibleSelection")
+    assert skipped["status"] == "Not read: this property can block the application"
+    assert skipped["kind"] == "unavailable"

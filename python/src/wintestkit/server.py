@@ -193,6 +193,8 @@ def _full_uia_properties(
                 except Exception:
                     password[0] = True
             for name in sorted(names, key=lambda n: n in _UIA_RELATIONSHIPS):
+                if name == "LegacyIAccessibleSelection":
+                    continue
                 if name in _UIA_RELATIONSHIPS and patterns is not None and not patterns_complete[0]:
                     read_patterns(peer)
                 if time.monotonic() >= deadline:
@@ -243,6 +245,12 @@ def _full_uia_properties(
         if patterns is not None:
             patterns.extend(pattern_results)
         patterns_read = patterns_complete[0]
+    snapshot["LegacyIAccessibleSelection"] = {
+        "name": "LegacyIAccessibleSelection",
+        "typeName": "UIA",
+        "kind": "unavailable",
+        "status": "Not read: this property can block the application",
+    }
     inspection = [
         snapshot.get(
             name, {"name": name, "typeName": "UIA", "kind": "unavailable", "status": _UIA_TOO_SLOW}

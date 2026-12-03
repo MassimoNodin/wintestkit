@@ -684,6 +684,7 @@ class InspectorClient:
         outcome = "ok"
         diagnostic_details: dict[str, object] = {}
         retries = 0
+        limit_retried = False
         # A request that may act on the application counts as an effect from the moment it is sent;
         # an objectStale answer proves the agent refused it before doing anything.
         side_effect = method.startswith(("act.", "write.")) or method == "spy.invoke"
@@ -768,6 +769,17 @@ class InspectorClient:
                 ):
                     entry.error.busy = False
                     raise entry.error
+                if (
+                    isinstance(entry.error, InspectorLimitError)
+                    and entry.error.code == "limitExceeded"
+                    and retryable
+                    and not side_effect
+                    and not limit_retried
+                    and deadline - time.monotonic() > 0.05
+                ):
+                    limit_retried = True
+                    time.sleep(0.05)
+                    continue
                 if entry.error is not None:
                     raise entry.error
                 return entry.result
