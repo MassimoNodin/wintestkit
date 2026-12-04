@@ -68,7 +68,7 @@ def test_parse(key: str, kinds: list[str], names: list[str]) -> None:
         "wpf:Items[0]",
         "dp:Asm|Owner::Prop/",
         "clr:" + ".".join(["a"] * 9),
-        "clr:" + "x" * 1021,
+        pytest.param("clr:" + "x" * 32765, id="oversized-path"),
     ],
 )
 def test_invalid(key: str) -> None:

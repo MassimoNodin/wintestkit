@@ -65,6 +65,22 @@ namespace WinTestKit.Inspector.Tests
         }
 
         [Fact]
+        public async Task SpyRefusesProtectedFrameworkMethod()
+        {
+            using (var ui = new Ui())
+            using (var registry = new ObjectRegistry("test", new DispatcherExecutor()))
+            {
+                var target = await ui.Dispatcher.InvokeAsync(() => new System.Windows.Controls.Button());
+                var method = MethodCatalog.Get(target.GetType()).First(m => m.Name == "OnClick" && m.SpyRefusalReason != null && m.UnsupportedReason == null && m.Parameters.Count == 0);
+                var invoker = new MethodInvocationExecutor(new DispatcherExecutor(), Array.Empty<string>());
+                var error = await Assert.ThrowsAsync<ProtocolException>(() => invoker.ExecuteAsync(target, ui.Dispatcher, method.Key, Array.Empty<JsonNode>(), DateTime.UtcNow.AddSeconds(10), CancellationToken.None, registry));
+                Assert.Equal(ErrorCodes.WriteDenied, error.Code);
+                Assert.Equal(method.SpyRefusalReason, ((JsonStringNode)error.Details!.Get("invocationMessage")).Value);
+                var publicMethod = MethodCatalog.Get(target.GetType()).First(m => m.Name == "UpdateLayout" && m.Method.IsPublic && m.Parameters.Count == 0);
+                Assert.Equal("performed", (await invoker.ExecuteAsync(target, ui.Dispatcher, publicMethod.Key, Array.Empty<JsonNode>(), DateTime.UtcNow.AddSeconds(10), CancellationToken.None, registry)).Audit.Outcome);
+            }
+        }
+        [Fact]
         public async Task ExactCallsAndDenialsStaySeparateFromWritePolicy()
         {
             using (var ui = new Ui())

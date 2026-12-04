@@ -655,9 +655,11 @@ class Server:
                         1 <= len(cast("list[Any]", value)) <= maximum
                     ):
                         raise ValueError("invalid managed array")
+                    if key == "paths" and len(json.dumps(value, ensure_ascii=False).encode("utf-8", errors="surrogatepass")) > 1_048_576:
+                        raise ValueError("managed paths request too large")
                     for item in cast("list[Any]", value):
                         if key == "paths":
-                            parse_path(item)
+                            continue  # Read handlers validate paths independently.
                         elif key == "memberKeys":
                             key_value(item)
                         else:
@@ -2415,22 +2417,37 @@ class Server:
                         page_token=params.get("pageToken"),
                         deadline=deadline,
                     ).to_json()
-                elif method == "inspect.managed.spyRead":
-                    result = self._spy_read(
-                        client,
-                        object_id,
-                        params["generation"],
-                        [parse_path(path) for path in params["paths"]],
-                        deadline,
-                    )
-                elif method == "inspect.managed.read":
-                    values, read_id = client.read(
-                        object_id,
-                        params["generation"],
-                        [parse_path(path) for path in params["paths"]],
-                        deadline=deadline,
-                    )
-                    result = {"values": [value.to_json() for value in values], "readId": read_id}
+                elif method in {"inspect.managed.spyRead", "inspect.managed.read"}:
+                    valid = []
+                    indices = []
+                    merged: list[Any] = [None] * len(params["paths"])
+                    for index, path in enumerate(params["paths"]):
+                        try:
+                            valid.append(parse_path(path))
+                            indices.append(index)
+                        except (ValueError, TypeError, OverflowError, UnicodeError):
+                            merged[index] = {
+                                "path": path,
+                                "value": {"status": "error", "kind": "unavailable",
+                                          "declaredType": "", "runtimeType": "",
+                                          "errorMessage": "This path is invalid or too long to read."},
+                            }
+                    if valid:
+                        if method == "inspect.managed.spyRead":
+                            read_result = self._spy_read(
+                                client, object_id, params["generation"], valid, deadline
+                            )
+                        else:
+                            values, read_id = client.read(
+                                object_id, params["generation"], valid, deadline=deadline
+                            )
+                            read_result = {"values": [value.to_json() for value in values], "readId": read_id}
+                        for index, value in zip(indices, read_result["values"], strict=True):
+                            merged[index] = value
+                        read_id = read_result["readId"]
+                    else:
+                        read_id = secrets.token_hex(16)
+                    result = {"values": merged, "readId": read_id}
                 elif method == "inspect.managed.bindings":
                     bindings = client.bindings(
                         object_id, params["generation"], params["memberKeys"], deadline=deadline

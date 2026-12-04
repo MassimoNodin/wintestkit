@@ -49,7 +49,7 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
         {
             var methods = MethodCatalog.Get(typeof(TextBlock));
             var internalMethod = Assert.Single(methods, method => method.Name == "GetLineIndexFromDcp");
-            Assert.Equal("Internal framework methods can end the application, so the Spy does not call them.", internalMethod.UnsupportedReason);
+            Assert.Equal("Internal framework methods can end the application, so the Spy does not call them.", internalMethod.SpyRefusalReason);
             var publicMethod = new MethodMetadata(typeof(System.Windows.UIElement).GetMethod("Focus", Type.EmptyTypes)!);
             Assert.Null(publicMethod.UnsupportedReason);
             Assert.Null(Assert.Single(MethodCatalog.Get(typeof(Base)), method => method.Name == "Hidden").UnsupportedReason);

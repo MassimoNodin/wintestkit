@@ -141,7 +141,7 @@ namespace WinTestKit.Inspector.Agent.Writes
             var matches = target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Where(m => MethodKey(m) == key).ToArray();
             if (matches.Length != 1) throw Denied();
             var method = matches[0]; var parameters = method.GetParameters();
-            if (!method.IsPublic || method.IsStatic || method.IsGenericMethod || parameters.Any(p => p.ParameterType.IsByRef || p.IsOut || p.IsDefined(typeof(ParamArrayAttribute), false))) throw Denied();
+            if (method.IsStatic || method.IsGenericMethod || parameters.Any(p => p.ParameterType.IsByRef || p.IsOut || p.IsDefined(typeof(ParamArrayAttribute), false))) throw Denied();
             if (parameters.Length != values.Count || values.Count > 16) throw Invalid();
             var args = new object[values.Count];
             for (int i = 0; i < args.Length; i++) args[i] = InvokeScalarConverter.CallScalar(values[i], parameters[i].ParameterType)!;

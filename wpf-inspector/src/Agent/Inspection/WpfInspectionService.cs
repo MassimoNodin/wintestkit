@@ -364,7 +364,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
                 Key = method.Key, Name = method.Name, DeclaringType = method.DeclaringType.FullName ?? method.DeclaringType.ToString(),
                 ReturnType = method.ReturnType.FullName ?? method.ReturnType.ToString(), Visibility = method.Visibility == "protected internal" ? "protectedInternal" : method.Visibility == "private protected" ? "privateProtected" : method.Visibility, IsStatic = method.IsStatic,
                 Parameters = method.Parameters.Select(parameter => new MethodParameterDto { Name = parameter.Name, Type = parameter.ParameterType.FullName ?? parameter.ParameterType.ToString(), IsOut = parameter.IsOut }).ToArray(),
-                UnsupportedReason = method.UnsupportedReason
+                UnsupportedReason = method.UnsupportedReason ?? method.SpyRefusalReason
             }).ToArray(), token).ConfigureAwait(false);
             return NewPage(objectId, generation, "spy.methods", "", methods, Array.Empty<Diagnostic>(), size, token);
         }, ct);

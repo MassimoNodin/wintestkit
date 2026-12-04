@@ -56,7 +56,7 @@ class PathSegment:
         if not required <= data.keys() or not data.keys() <= allowed:
             raise ValueError("Invalid path segment fields")
         for key in allowed - {"kind", "arguments"}:
-            if key in data and (not isinstance(data[key], str) or not 1 <= len(data[key]) <= 1024):
+            if key in data and (not isinstance(data[key], str) or not 1 <= len(data[key]) <= (8192 if key in {"declaringType", "memberKey", "ownerType"} else 1024)):
                 raise ValueError("Invalid path segment string")
         if kind == "type" and data["name"] not in {
             "Name",
@@ -185,8 +185,8 @@ def parse_managed_key(key: str) -> ManagedPath:
         encoded = key.encode("utf-8")
     except UnicodeEncodeError as error:
         raise InvalidLocatorError("Managed path contains invalid Unicode") from error
-    if len(encoded) > 1024:
-        raise InvalidLocatorError("Managed path exceeds 1024 UTF-8 bytes")
+    if len(encoded) > 32768:
+        raise InvalidLocatorError("Managed path exceeds 32768 UTF-8 bytes")
     if not is_managed_key(key):
         raise InvalidLocatorError("Unknown managed path prefix at position 0")
     prefix, body = key.split(":", 1)

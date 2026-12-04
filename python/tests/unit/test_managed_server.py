@@ -377,15 +377,6 @@ def test_every_managed_rpc_returns_its_declared_schema(
         ("items", {"sessionId": "s", "objectId": "o"}),
         ("items", {"sessionId": "s", "objectId": "o", "generation": 1, "tree": "visual"}),
         ("read", {"sessionId": "s", "objectId": "o", "generation": 1, "paths": []}),
-        (
-            "read",
-            {
-                "sessionId": "s",
-                "objectId": "o",
-                "generation": 1,
-                "paths": [[{"kind": "type", "name": "bad"}]],
-            },
-        ),
         ("bindings", {"sessionId": "s", "objectId": "o", "generation": 1, "memberKeys": []}),
         ("release", {"sessionId": "s", "objectIds": ["o"] * 257}),
     ],

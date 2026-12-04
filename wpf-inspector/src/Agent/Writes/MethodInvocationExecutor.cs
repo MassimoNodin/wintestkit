@@ -49,6 +49,7 @@ namespace WinTestKit.Inspector.Agent.Writes
                         using (var hash = System.Security.Cryptography.SHA256.Create())
                             auditKey = "sha256:" + BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(key))).Replace("-", "").ToLowerInvariant();
                         if (method.UnsupportedReason != null) throw Error(ErrorCodes.WriteDenied, "denied", "unsupported", method.UnsupportedReason);
+                        if (method.SpyRefusalReason != null) throw Error(ErrorCodes.WriteDenied, "denied", "unsupported", method.SpyRefusalReason);
                         if (values.Count != method.Parameters.Count) throw Error(ErrorCodes.InvalidParams, "failed", "invalidParams");
                         var arguments = new object?[values.Count];
                         for (int index = 0; index < arguments.Length; index++)

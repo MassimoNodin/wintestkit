@@ -37,7 +37,7 @@ export type ItemMatch =
       flags: RegexFlags;
     };
 /**
- * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 1024 UTF-8 bytes.
+ * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 32768 UTF-8 bytes.
  *
  * @minItems 1
  * @maxItems 8
@@ -87,8 +87,8 @@ export type PathSegment =
   | {
       kind: "property";
       name: Key;
-      declaringType?: Key;
-      memberKey?: Key;
+      declaringType?: string;
+      memberKey?: string;
       /**
        * @maxItems 16
        */
@@ -97,12 +97,12 @@ export type PathSegment =
   | {
       kind: "field";
       name: Key;
-      declaringType?: Key;
-      memberKey?: Key;
+      declaringType?: string;
+      memberKey?: string;
     }
   | {
       kind: "dependency";
-      ownerType: Key;
+      ownerType: string;
       ownerAssembly: Key;
       name: Key;
     }
@@ -492,7 +492,7 @@ export type InspectManagedMembersResult = {
   nextToken?: Identifier;
 };
 /**
- * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 1024 UTF-8 bytes.
+ * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 32768 UTF-8 bytes.
  *
  * @minItems 1
  * @maxItems 8
@@ -909,7 +909,7 @@ export type MemberPage2 = ManagedMemberPage1;
  */
 export type MethodPage2 = ManagedMethodPage1;
 /**
- * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 1024 UTF-8 bytes.
+ * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 32768 UTF-8 bytes.
  *
  * @minItems 1
  * @maxItems 8

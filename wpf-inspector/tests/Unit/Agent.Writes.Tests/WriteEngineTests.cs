@@ -76,6 +76,18 @@ namespace WinTestKit.Inspector.Agent.Writes.Tests
         private static WriteAudit Audit(ProtocolException error) => WriteAudit.FromJson(error.Details!.Get("audit"));
 
         [Fact]
+        public async Task LibraryCanCallAllowlistedProtectedAndPublicFrameworkMethods()
+        {
+            using (var ui = new Ui())
+            {
+                var button = await ui.Dispatcher.InvokeAsync(() => new Button());
+                var allowlist = new WriteAllowlist(Array.Empty<PropertyAllowEntry>(), new[] { new AllowEntry(typeof(Button).FullName!, "OnClick()"), new AllowEntry(typeof(Button).FullName!, "UpdateLayout()") });
+                var engine = new WriteEngine(new DispatcherExecutor(), allowlist, Array.Empty<string>());
+                foreach (string key in new[] { "OnClick()", "UpdateLayout()" })
+                    Assert.Equal("performed", (await engine.ExecuteAsync(ui.Dispatcher, button, "call", key, Array.Empty<JsonNode>(), DateTime.UtcNow.AddSeconds(10), 2000, CancellationToken.None)).Outcome);
+            }
+        }
+        [Fact]
         public async Task PureCallsRequireNoAllowlist()
         {
             using (var ui = new Ui())

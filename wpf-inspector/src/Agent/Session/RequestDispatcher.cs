@@ -142,7 +142,7 @@ namespace WinTestKit.Inspector.Agent.Session
         {
             if (IsWrite(method) && error.Details != null && error.Details.TryGet("audit", out var audit))
             {
-                try { var safe = new JsonObjectNode(); safe.Add("audit", WriteAudit.FromJson(audit).ToJson()); return safe; }
+                try { var safe = new JsonObjectNode(); safe.Add("audit", WriteAudit.FromJson(audit).ToJson()); if (method == SpyPipeMethods.Invoke && error.Details.TryGet("invocationMessage", out var message) && message is JsonStringNode text) safe.Add("invocationMessage", text); return safe; }
                 catch (ProtocolException) { return null; }
             }
             if (error.Code == ErrorCodes.ValueUnreadable) return error.Details;

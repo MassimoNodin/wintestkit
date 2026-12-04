@@ -943,9 +943,9 @@ def parse_path(value: object) -> tuple[PathSegment, ...]:
                 [segment.to_json() for segment in path], ensure_ascii=False, separators=(",", ":")
             ).encode("utf-8")
         )
-        > 1024
+        > 32768
     ):
-        raise ValueError("Serialized path exceeds 1024 bytes")
+        raise ValueError("Serialized path exceeds 32768 bytes")
     return path
 
 

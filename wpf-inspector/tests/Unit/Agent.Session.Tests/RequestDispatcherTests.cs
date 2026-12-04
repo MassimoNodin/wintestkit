@@ -55,12 +55,22 @@ public class RequestDispatcherTests
         Assert.Equal("admission", WriteAudit.FromJson(busy.Error.Details!.Get("audit")).Reason);
     }
 
+    [Fact]
+    public async Task SpyInvocationErrorRetainsSanitizedMessage()
+    {
+        string capability = Convert.ToBase64String(new byte[32]);
+        var dispatcher = new RequestDispatcher(Session, new InvokeService { Fail = true }, new PassThroughRequestScheduler(), invokeCapability: capability);
+        var response = await Dispatch(dispatcher, SpyPipeMethods.Invoke, InvokeParams(capability, StateService.Handle));
+        Assert.Equal("System.InvalidOperationException: example", ((JsonStringNode)response.Error!.Details!.Get("invocationMessage")).Value);
+    }
     private sealed class InvokeService : RecordingService, ISpyInvokeInspectionService
     {
         public int Calls { get; private set; }
+        public bool Fail { get; set; }
         public Task<WriteCallResult> InvokeAsync(ObjectRef handle, string memberKey, IReadOnlyList<JsonNode> values, DateTime deadline, CancellationToken ct)
         {
             Calls++;
+            if (Fail) { var details = new JsonObjectNode(); details.Add("audit", new WriteAudit { Operation = "call", TypeFullName = "Example", MemberKey = "identity", Outcome = "failed", TimestampUtc = DateTime.UtcNow.ToString("O"), Reason = "invocationFailed" }.ToJson()); details.Add("invocationMessage", new JsonStringNode("System.InvalidOperationException: example")); throw new ProtocolException(ErrorCodes.WriteDenied, "Invocation failed.", details); }
             return Task.FromResult(new WriteCallResult { Audit = new WriteAudit { Operation = "call", TypeFullName = "Example", MemberKey = "identity", Outcome = "performed", TimestampUtc = DateTime.UtcNow.ToString("O") }, Result = new ValueDto { Status = "ok", Kind = "null", Scalar = JsonNullNode.Instance } });
         }
     }
@@ -573,6 +583,7 @@ public class RequestDispatcherTests
     {
         public string? Tree { get; private set; }
         public int Calls { get; private set; }
+        public bool Fail { get; set; }
         public Task<ParentResult> ParentAsync(string objectId, long generation, string? tree, CancellationToken ct)
         {
             Calls++; Tree = tree;

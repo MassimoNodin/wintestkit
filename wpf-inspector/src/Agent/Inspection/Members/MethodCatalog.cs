@@ -70,8 +70,8 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             }
             Parameters = Array.AsReadOnly(metadata);
             Key = "method|" + MethodCatalog.TypeKey(DeclaringType) + "|" + Name + "`" + method.GetGenericArguments().Length + "(" + string.Join(",", parameterKeys) + ")->" + MethodCatalog.TypeKey(ReturnType);
-            if ((!method.IsPublic || !DeclaringType.IsVisible) && MethodCatalog.IsFrameworkAssembly(DeclaringType.Assembly.GetName().Name ?? string.Empty)) UnsupportedReason = "Internal framework methods can end the application, so the Spy does not call them.";
-            else if (method.ContainsGenericParameters) UnsupportedReason = "Open generic methods or declaring types are not supported.";
+            if ((!method.IsPublic || !DeclaringType.IsVisible) && MethodCatalog.IsFrameworkAssembly(DeclaringType.Assembly.GetName().Name ?? string.Empty)) SpyRefusalReason = "Internal framework methods can end the application, so the Spy does not call them.";
+            if (method.ContainsGenericParameters) UnsupportedReason = "Open generic methods or declaring types are not supported.";
             else if (Declaration.Unsupported(ReturnType) || ReturnType.IsGenericParameter) UnsupportedReason = "The return type is not supported.";
             else if ((method.CallingConvention & CallingConventions.VarArgs) != 0 || parameters.Length > 16) UnsupportedReason = "The method signature is not supported.";
             else if (targetType != null && DispatchesElsewhere(method, targetType)) UnsupportedReason = "The virtual declaration dispatches to another method.";
@@ -106,6 +106,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
         internal bool IsStatic { get; }
         internal IReadOnlyList<MethodParameterMetadata> Parameters { get; }
         internal string? UnsupportedReason { get; }
+        internal string? SpyRefusalReason { get; }
     }
 
     internal sealed class MethodParameterMetadata
