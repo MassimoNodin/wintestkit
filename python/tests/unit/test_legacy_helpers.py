@@ -2,7 +2,9 @@
 
 from types import SimpleNamespace
 
-from wintestkit.engine.legacy_helpers import read_helpers
+import pytest
+
+from wintestkit.engine.legacy_helpers import indexed_helpers, read_helpers, read_indexed_helper
 
 
 def node(type_name, values, *bases):
@@ -84,6 +86,77 @@ def test_list_helpers():
     assert read_helpers(node("ListBox", values), 1)["wFocus"] == -1
     values["ItemTexts"] = "1\nYWxwaGE="
     assert "wItemList" not in read_helpers(node("ListBox", values), 1)
+
+
+@pytest.mark.parametrize(
+    "control,names",
+    [
+        ("ComboBox", ["wItem"]),
+        ("ListBox", ["wItem", "wSelected"]),
+        ("TabControl", ["wTabCaption"]),
+        ("DataGrid", ["wColumn", "wValue"]),
+        ("TextBox", []),
+    ],
+)
+def test_indexed_helper_catalog(control, names):
+    entries = indexed_helpers(node(control, {}))
+    assert [entry["name"] for entry in entries] == names
+    for entry in entries:
+        parameters = ["Row", "Column"] if entry["name"] == "wValue" else ["Index"]
+        assert entry["parameters"] == [{"name": name, "type": "int"} for name in parameters]
+
+
+@pytest.mark.parametrize(
+    "control,name,args,key,result",
+    [
+        ("ComboBox", "wItem", [1], "ItemText", "hello"),
+        ("ListBox", "wSelected", [0], "ItemSelected", True),
+        ("TabControl", "wTabCaption", [2], "TabCaption", "tab"),
+        ("DataGrid", "wColumn", [3], "ColumnHeader", "header"),
+        ("DataGrid", "wValue", [0, 1], "CellText", "cell"),
+    ],
+)
+def test_indexed_helper_reads(control, name, args, key, result):
+    target = node(control, {})
+
+    def read(object_id, generation, paths, *, deadline):
+        assert object_id == "1" and generation == 1 and deadline == 123
+        assert [segment.to_json() for segment in paths[0]] == [
+            {
+                "kind": "object",
+                "name": key,
+                "arguments": [{"kind": "value", "text": str(arg)} for arg in args],
+            }
+        ]
+        return [SimpleNamespace(value=SimpleNamespace(status="ok", scalar=result))], ""
+
+    target.client.read = read
+    assert read_indexed_helper(target, name, args, 123) == {"value": result}
+
+
+def test_indexed_helper_errors_and_validation():
+    target = node("ListBox", {})
+    for status, message, expected in [
+        ("error", "Index 5 is out of range (0?3).", "Index 5 is out of range (0?3)."),
+        ("redacted", None, "Redacted"),
+    ]:
+        target.client.read = lambda *a, status=status, message=message, **k: (
+            [SimpleNamespace(value=SimpleNamespace(status=status, message=message))],
+            "",
+        )
+        assert read_indexed_helper(target, "wItem", [5], 1) == {"error": expected}
+    from wintestkit.server import RpcError
+
+    for name, args in [
+        ("unknown", [1]),
+        ("wValue", [1, 2]),
+        ("wItem", []),
+        ("wItem", [True]),
+        ("wItem", ["1"]),
+    ]:
+        with pytest.raises(RpcError) as exc:
+            read_indexed_helper(target, name, args, 1)
+        assert exc.value.code == -32602
 
 
 def test_other_scalar_helpers():

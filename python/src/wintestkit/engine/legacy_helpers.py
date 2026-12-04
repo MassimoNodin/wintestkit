@@ -33,6 +33,53 @@ HELPER_NAMES = frozenset(
     }
 )
 
+# Managed base types, parameter names, and the corresponding agent object key.
+INDEXED_HELPERS = {
+    "wItem": (("ComboBox", "ListBox"), ("Index",), "ItemText"),
+    "wSelected": (("ListBox",), ("Index",), "ItemSelected"),
+    "wTabCaption": (("TabControl",), ("Index",), "TabCaption"),
+    "wColumn": (("DataGrid",), ("Index",), "ColumnHeader"),
+    "wValue": (("DataGrid",), ("Row", "Column"), "CellText"),
+}
+
+
+def indexed_helpers(node: Any) -> list[dict[str, Any]]:
+    types = {node.ref.type.full_name, *node.ref.type.base_types}
+    return [
+        {"name": name, "parameters": [{"name": arg, "type": "int"} for arg in args]}
+        for name, (bases, args, _) in INDEXED_HELPERS.items()
+        if any("System.Windows.Controls." + base in types for base in bases)
+    ]
+
+
+def read_indexed_helper(
+    node: Any, name: str, arguments: list[int], deadline: float
+) -> dict[str, Any]:
+    """Read a supported indexed helper through the agent."""
+    from wintestkit.server import RpcError
+
+    if name not in INDEXED_HELPERS:
+        raise RpcError(-32602, f"Unknown helper: {name}")
+    if name not in {item["name"] for item in indexed_helpers(node)}:
+        raise RpcError(-32602, f"{name} does not apply to {node.ref.type.full_name}")
+    _, parameters, key = INDEXED_HELPERS[name]
+    if not isinstance(arguments, list) or len(arguments) != len(parameters):
+        raise RpcError(-32602, f"{name} needs {len(parameters)} argument(s): {', '.join(parameters)}")
+    if any(type(arg) is not int for arg in arguments):
+        raise RpcError(-32602, f"{name} arguments must be integers")
+    segment = PathSegment(
+        "object", key, arguments=tuple({"kind": "value", "text": str(arg)} for arg in arguments)
+    )
+    values, _ = node.client.read(
+        node.ref.object_id, node.ref.generation, [(segment,)], deadline=deadline
+    )
+    value = values[0].value
+    if value.status != "ok":
+        return {
+            "error": "Redacted" if value.status == "redacted" else value.message
+        }
+    return {"value": value.scalar}
+
 
 def read_helpers(node: Any, deadline: float) -> dict[str, Any]:
     """Read only helpers supported by the object's managed base types."""

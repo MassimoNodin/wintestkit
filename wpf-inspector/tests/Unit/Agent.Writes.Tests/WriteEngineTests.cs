@@ -229,6 +229,15 @@ namespace WinTestKit.Inspector.Agent.Writes.Tests
             }
         }
         [Fact]
+        public void TypedCharacterArgumentsRequireOneCharacter()
+        {
+            JsonObjectNode Arg(string type, string field, JsonNode value) { var result = new JsonObjectNode(); result.Add("type", new JsonStringNode(type)); result.Add(field, value); return result; }
+            Assert.Equal('x', WriteEngine.CallScalar(Arg("System.Char", "value", new JsonStringNode("x")), typeof(char)));
+            Assert.Throws<ProtocolException>(() => WriteEngine.CallScalar(Arg("System.Char", "value", new JsonStringNode("")), typeof(char)));
+            Assert.Throws<ProtocolException>(() => WriteEngine.CallScalar(Arg("System.Char", "value", new JsonStringNode("xy")), typeof(char)));
+        }
+
+        [Fact]
         public async Task TypedCallsValidateDeclaredTypesAndValues()
         {
             using (var ui = new Ui())

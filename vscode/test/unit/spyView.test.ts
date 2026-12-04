@@ -547,6 +547,21 @@ describe("Spy view bridge", () => {
       },
     };
   };
+  it("routes helper reads and discards responses after selection changes", async () => {
+    const fixture = await create();
+    const host = fixture.provider as unknown as { client: typeof fixture.client; selectedNodeId: string; selection: number; handle(message: unknown): Promise<void> };
+    host.client = fixture.client; host.selectedNodeId = "node";
+    mocks.request.mockResolvedValueOnce({ value: "item" });
+    await host.handle({ type: "helperRead", name: "wItem", arguments: [2] });
+    expect(mocks.request).toHaveBeenCalledWith("inspect.helper", { nodeId: "node", name: "wItem", arguments: [2] });
+    expect(fixture.sent).toContainEqual({ type: "helperReadResult", nodeId: "node", name: "wItem", value: "item" });
+    let finish!: (value: unknown) => void;
+    mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const pending = host.handle({ type: "helperRead", name: "wItem", arguments: [3] });
+    host.selection++; host.selectedNodeId = "other"; finish({ value: "stale" }); await pending;
+    expect(fixture.sent).not.toContainEqual(expect.objectContaining({ type: "helperReadResult", value: "stale" }));
+    fixture.provider.dispose();
+  });
   describe("automatic Spy maintenance", () => {
     it("backs off busy details, keeps one request in flight, and stops after success", async () => {
       const fixture = await create();

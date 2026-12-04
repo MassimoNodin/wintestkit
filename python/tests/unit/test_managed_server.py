@@ -1024,6 +1024,10 @@ def test_wpf_properties_and_managed_resolve(
     monkeypatch.setattr(WpfElement, "state", lambda self: state)
     monkeypatch.setattr(WpfElement, "_get_state", lambda self: state)
     calls: list[str] = []
+    monkeypatch.setattr(
+        "wintestkit.engine.legacy_helpers.indexed_helpers",
+        lambda node: [{"name": "wItem", "parameters": []}],
+    )
 
     def get_property(name: str) -> Any:
         calls.append(name)
@@ -1049,6 +1053,7 @@ def test_wpf_properties_and_managed_resolve(
     else:
         result = properties["result"]
         assert result["source"] == "wpf"
+        assert result["indexedHelpers"] == [{"name": "wItem", "parameters": []}]
         assert result["properties"]["ClrFullClassName"] == "Test.Window"
         mapped = case not in ("peerless", "unreachable")
         assert result["uiaMapped"] == mapped
@@ -1056,7 +1061,7 @@ def test_wpf_properties_and_managed_resolve(
         assert resolve["result"]["object"] == REF.to_json()
         assert not any(call[0] == "resolve" for call in client.calls)
         for name, value in (
-            ("InspectPropertiesResult", result),
+            ("InspectPropertiesResult", {k: v for k, v in result.items() if k != "indexedHelpers"}),
             ("InspectManagedResolveResult", resolve["result"]),
         ):
             validator = Draft202012Validator(
@@ -2262,3 +2267,47 @@ def test_the_object_tree_reaches_the_agent_through_the_pick(
     server._spy_resolve(SimpleNamespace(), 1, 1, True, "objects")
     server._spy_resolve(SimpleNamespace(), 1, 1, True, "visual")
     assert trees == ["objects", None]
+
+
+def test_helper_rpc_and_validation(managed_server: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    server, output, client = managed_server
+    target = WpfElement(client, REF, 42)
+    server.nodes["helper"] = target
+    monkeypatch.setattr(WpfElement, "is_alive", lambda self: True)
+    monkeypatch.setattr(WpfElement, "as_live", lambda self: self)
+    monkeypatch.setattr(
+        "wintestkit.engine.legacy_helpers.read_indexed_helper",
+        lambda node, name, args, deadline: {"value": "ok"},
+    )
+    assert request(
+        server, output, "inspect.helper", {"nodeId": "helper", "name": "wItem", "arguments": [1]}
+    )["result"] == {"value": "ok"}
+    for params in (
+        {"nodeId": "helper", "name": "wItem"},
+        {"nodeId": "helper", "name": "wItem", "arguments": [True]},
+    ):
+        assert request(server, output, "inspect.helper", params)["error"]["code"] == -32602
+    server.nodes["other"] = object()
+    assert (
+        request(
+            server, output, "inspect.helper", {"nodeId": "other", "name": "wItem", "arguments": [1]}
+        )["error"]["code"]
+        == -32602
+    )
+
+
+@pytest.mark.parametrize("method", ["inspect.managed.read", "inspect.managed.spyRead"])
+def test_managed_read_passes_indexer_arguments(managed_server: Any, method: str) -> None:
+    server, output, client = managed_server
+    server._managed_clients["session"] = client
+    server._managed_objects["session"] = {"object": 1}
+    segment = {"kind": "property", "name": "Item", "arguments": [{"kind": "value", "text": "1"}]}
+    response = request(
+        server,
+        output,
+        method,
+        {"sessionId": "session", "objectId": "object", "generation": 1, "paths": [[segment]]},
+    )
+    assert "result" in response
+    calls = [call for call in client.calls if call[0] == "read"]
+    assert calls[-1][1][2][0][0].to_json() == segment

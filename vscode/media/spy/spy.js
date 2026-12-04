@@ -1139,6 +1139,7 @@
     const row = rowOf(event), item = row && rowItems.get(row.dataset.key);
     if (!item) return;
     if (event.target.closest("button, a, input, select, textarea")) return;
+    if (item.input && item.invoke?.enabled) { item.invoke.open(); return; }
     const cell = event.target.closest("th, td"), anchor = { x: event.clientX, y: event.clientY };
     if (cell === row.cells[0]) copyCell(item, cell, true, anchor);
     else if (cell === row.cells[1]) copyCell(item, cell, false, anchor);
@@ -1190,10 +1191,26 @@
   const sidebarTabs = ["properties", "fields", "methods"].map((name) => element("sidebar-tab-" + name));
   // The method whose argument form is open, with what was typed; it survives the redraws that follow every snapshot.
   let invokeForm;
+  let inputSelection;
+  const inputDrafts = new Map(), inputResults = new Map();
   const INVOKE_NUMBERS = ["System.Int32", "System.Int64", "System.Single", "System.Double", "System.Decimal"];
-  const invokeKind = (type) => type === "System.String" ? "string" : type === "System.Boolean" ? "boolean" : INVOKE_NUMBERS.includes(type) ? "number" : "enum";
+  const invokeKind = (type) => type === "int" ? "int" : type === "System.String" ? "string" : type === "System.Boolean" ? "boolean" : INVOKE_NUMBERS.includes(type) ? "number" : "enum";
   const invokeDefaults = (method) => (method.parameters || []).map((parameter) => ({ kind: invokeKind(parameter.type) === "enum" ? "enum" : "value", text: invokeKind(parameter.type) === "boolean" ? "false" : "" }));
   const methodLabel = (method) => method.name + "(" + (method.parameters || []).map((parameter) => (parameter.isOut ? "out " : "") + parameter.type + " " + parameter.name).join(", ") + ")";
+  function inputRow(method, label, helper, reason) {
+    const key = (helper ? "helper:" + method.name : "index:" + method.memberKey);
+    method = { ...method, key };
+    const result = inputResults.get(key), enabled = !reason;
+    const open = () => {
+      let draft = inputDrafts.get(key);
+      if (!draft) { draft = invokeDefaults(method); inputDrafts.set(key, draft); }
+      invokeForm = { key, rowKey: (helper ? "Standard/" : ".NET/") + label, draft, read: true };
+      renderSidebar();
+    };
+    return { name: label, input: true, value: result?.reading ? "reading…" : result?.error || result?.value,
+      error: !!result?.error, tooltip: reason, invoke: { enabled, reason, open },
+      after: () => invokeForm?.key === key ? [invokeFormRow(method, {}, { helper, label })] : [] };
+  }
   /** Whether a method can be called, or the reason it cannot. */
   function invokeAvailability(method, methods) {
     const parameters = method.parameters || [];
@@ -1207,10 +1224,10 @@
     if (rowKey) rowByKey(rowKey)?.focus();
   }
   /** The typed argument inputs of one method, in a row of their own under it. */
-  function invokeFormRow(method, methods) {
+  function invokeFormRow(method, methods, read) {
     const form = invokeForm, row = document.createElement("tr"), cell = document.createElement("td"), box = document.createElement("div");
     row.className = "invoke-row"; row.dataset.for = method.key; cell.colSpan = 3;
-    box.className = "invoke-form"; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Invoke " + methodLabel(method));
+    box.className = "invoke-form"; box.setAttribute("role", "group"); box.setAttribute("aria-label", (read ? "Enter " + read.label : "Invoke " + methodLabel(method)));
     (method.parameters || []).forEach((parameter, index) => {
       const kind = invokeKind(parameter.type), draft = form.draft[index], field = document.createElement("div"), label = document.createElement("label");
       field.className = "invoke-field"; label.htmlFor = "invoke-arg-" + index; label.textContent = `${parameter.name || "argument"} (${parameter.type})`;
@@ -1222,6 +1239,7 @@
       } else {
         input = document.createElement("input"); input.type = "text"; input.maxLength = 4096; input.autocomplete = "off"; input.spellcheck = false; input.value = draft.text;
         if (kind === "number") input.inputMode = "decimal";
+        if (kind === "int") { input.type = "number"; input.step = "1"; input.inputMode = "numeric"; }
         if (kind === "enum") input.placeholder = "Enum name or flags";
         input.disabled = draft.kind === "null";
         input.addEventListener("input", () => { draft.text = input.value; });
@@ -1239,8 +1257,14 @@
     });
     const actions = document.createElement("div"), submit = document.createElement("button");
     actions.className = "invoke-actions";
-    submit.id = "invoke-submit"; submit.type = "button"; submit.textContent = "Invoke"; submit.disabled = !!methods.invoking;
-    submit.addEventListener("click", () => post("managedInvoke", { memberKey: method.key, arguments: form.draft.map((item) => ({ kind: item.kind, text: item.kind === "null" ? "" : item.text })) }));
+    submit.id = "invoke-submit"; submit.type = "button"; submit.textContent = read ? "Read" : "Invoke"; submit.disabled = !!methods.invoking;
+    submit.addEventListener("click", () => {
+      const args = form.draft.map((item) => ({ kind: item.kind, text: item.kind === "null" ? "" : item.text }));
+      if (!read) { post("managedInvoke", { memberKey: method.key, arguments: args }); return; }
+      if (read.helper && args.some((arg) => !/^-?\d+$/.test(arg.text) || !Number.isSafeInteger(Number(arg.text)) || Number(arg.text) < -2147483648 || Number(arg.text) > 2147483647)) { inputResults.set(method.key, { error: "Enter a valid integer." }); renderSidebar(); return; }
+      inputResults.set(method.key, { reading: true });
+      post(read.helper ? "helperRead" : "managedIndexRead", read.helper ? { name: method.name, arguments: args.map((arg) => Number(arg.text)) } : { memberKey: method.memberKey, arguments: args }); renderSidebar();
+    });
     const cancel = managedButton("Cancel", closeInvokeForm); cancel.id = "invoke-cancel";
     actions.append(submit, cancel);
     box.append(actions);
@@ -1554,6 +1578,7 @@
         if (item.select) { const button = managedButton(String(item.value), () => nodes.has(item.select) ? choose(item.select) : post("select", { nodeId: item.select })); value.append(button); }
         else if (!item.link) value.textContent = displayValue(item);
         if (item.tooltip) value.title = item.tooltip;
+        if (item.error) value.classList.add("error");
         if (item.countLabel) { const badge = document.createElement("span"); badge.className = "property-count"; badge.textContent = item.countLabel; value.append(badge); }
         if (item.context) { const tag = document.createElement("span"); tag.className = "managed-context"; tag.textContent = item.context; tag.title = item.context === "property" ? "Property: shown here because it is open" : "Field: shown here because it is open"; label.append(tag); }
         const actions = document.createElement("td"); actions.className = "property-actions";
@@ -1564,7 +1589,7 @@
         if (item.action) actions.append(item.action());
         else if (item.invoke || item.menu?.read) {
           const button = document.createElement("button"), icon = document.createElement("span");
-          const invoke = item.invoke, label = invoke ? "Invoke\u2026" : "Read again";
+          const invoke = item.invoke, label = invoke ? (item.input ? "Enter\u2026" : "Invoke\u2026") : "Read again";
           button.type = "button"; button.className = "icon-button secondary row-action-button"; button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
           button.disabled = !!invoke && !invoke.enabled; icon.className = "codicon " + (invoke ? "codicon-play" : "codicon-refresh"); icon.setAttribute("aria-hidden", "true"); button.append(icon);
           button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { if (item.rowKey) expandedManaged.delete(item.rowKey); post("managedRead", item.menu.address); } }); actions.append(button);
@@ -1577,7 +1602,7 @@
     };
     if (sidebarTab === "methods") {
       const methods = managedSnapshot?.methods;
-      if (invokeForm && !(methods?.items || []).some((method) => method.key === invokeForm.key)) invokeForm = undefined;
+      if (invokeForm && !invokeForm.read && !(methods?.items || []).some((method) => method.key === invokeForm.key)) invokeForm = undefined;
       const items = (methods?.items || []).map((method) => methodItem(method, methods));
       for (const [isStatic, heading] of [[false, "Instance methods"], [true, "Static methods"]]) group(heading, items.filter((_, index) => !!methods.items[index].isStatic === isStatic));
       if (!managedSnapshot?.object) empty.textContent = "Methods unavailable for this selection.";
@@ -1653,7 +1678,13 @@
       const helperDescription = { wItemCount: "Number of items.", wItemList: "Item text separated by |.", wListSeparator: "Separator used between item texts.", wSelectedItem: "Selected item index.", wText: "Control text.", wIsDropDownOpened: "Whether the drop-down is open.", wSelectedItems: "Selected item texts.", wFocus: "Focused item index.", wTabCount: "Number of tabs.", wFocusedTab: "Selected tab index.", wRowCount: "Number of rows.", wColumnCount: "Number of columns.", wSelection: "Selected text.", wSelectionStart: "Selection start offset.", wSelectionEnd: "Selection end offset.", wLimit: "Maximum text length.", wExpanded: "Whether the control is expanded.", wState: "Toggle state: 0, 1, or 2 for indeterminate.", wChecked: "Whether the radio button is checked.", wMin: "Minimum value.", wMax: "Maximum value.", wPosition: "Current value." };
       const rowFor = (name) => ({ name, value: standard[name], description: [...(helperDescription[name] ? [["Meaning", helperDescription[name]]] : standardDescription(name, standard[name])), ...(templateParts && labelChain && (name === "Name" || name === "FullName") ? [["Not pasteable", "Template parts are shown, so this label is read in the full visual tree. Turn Show template parts off to copy a label the Python library can resolve."]] : [])], ...(name === "Parent" && actualParent ? { select: actualParent.nodeId } : {}) });
       const names = ["ChildCount", "Enabled", "Exists", "FullName", "Height", "Left", "Name", "Parent", "ScreenLeft", "ScreenTop", "Top", "Visible", "VisibleOnScreen", "Width"];
-      const sections = [["Standard", names.map(rowFor)]];
+      const indexed = (p.indexedHelpers || []).map((helper) => {
+        const label = helper.name + "(" + (helper.parameters || []).map((parameter) => parameter.name).join(", ") + ")";
+        const row = inputRow(helper, label, true);
+        row.tooltip = ({ wItem: "Text of the item at Index.", wSelected: "Whether the item at Index is selected.", wTabCaption: "Caption of the tab at Index.", wColumn: "Header of the column at Index.", wValue: "Text of the cell at Row and Column." })[helper.name] + " Indexes start at 0.";
+        return row;
+      });
+      const sections = [["Standard", [...names.map(rowFor), ...helperNames.map(rowFor), ...indexed]]];
       if (p.window) sections.push(["Win32 Window", windowRows(p.window, false)]);
       // The Win32 Window group already says these; each value appears once.
       const windowCovered = new Set(p.window ? ["ClassName", "NativeWindowHandle", "ProcessId"] : []);
@@ -1667,7 +1698,7 @@
       }
       const managed = managedRows(false).filter((row) => row.depth > 1 || row.category === "typeMetadata" || !["Name", "IsEnabled"].includes(row.name)).map((row) => row.depth === 1 && row.category !== "typeMetadata" && row.name !== textKey(p.source) && represented.has(row.name) ? { ...row, name: "CLR " + row.name } : row);
       if (isManaged(p.source) && !managed.some((row) => row.name === "ClrFullClassName")) managed.unshift({ ...rowFor("ClrFullClassName"), category: "typeMetadata", depth: 1 });
-      for (const alias of aliases) if (!managed.some((row) => row.name === alias) ) managed.push({ ...rowFor(alias), category: "typeMetadata", depth: 1 });
+      for (const alias of aliases.filter((name) => !helperNames.includes(name))) if (!managed.some((row) => row.name === alias) ) managed.push({ ...rowFor(alias), category: "typeMetadata", depth: 1 });
       // Bindings, styles and events are not Basic rows: they are only read when everything is shown.
       if (everything) {
         for (const binding of (managedSnapshot?.bindings || []).filter((item) => item.kind !== "none")) { const member = (managedSnapshot?.rows || []).find((row) => row.member.memberKey === binding.memberKey)?.member; if (member) managed.push(...bindingRows(binding, member)); }
@@ -1711,7 +1742,7 @@
   function managedRows(fields, root) {
     const query = sidebarSearch.value.trim().toLowerCase();
     const isField = (row) => ["clrField", "staticField"].includes(row.member.category);
-    const visible = (row) => (sidebarShowAll || row.member.category !== "attachedProperty" || row.value?.dependencySource?.baseValueSource !== "Default") && (row.item || managedReadable(row.member)) && !["notReadable", "unsupported"].includes(row.value?.status) && (row.member.category !== "typeMetadata" || ["Name", "FullName"].includes(row.member.name));
+    const visible = (row) => (sidebarShowAll || row.member.category !== "attachedProperty" || row.value?.dependencySource?.baseValueSource !== "Default") && (row.item || row.member.parameters?.length || managedReadable(row.member)) && !["notReadable", "unsupported"].includes(row.value?.status) && (row.member.category !== "typeMetadata" || ["Name", "FullName"].includes(row.member.name));
     const displayName = (m) => m.category === "typeMetadata" && m.name === "Name" ? "ClrClassName" : m.category === "typeMetadata" && m.name === "FullName" ? "ClrFullClassName" : m.category === "attachedProperty" ? `${(m.declaringType || "").split(/[.+]/).pop()}.${m.name}` : m.compatibilityAlias || m.name;
     const sort = (rows) => [...rows.filter((r) => r.item), ...rows.filter((r) => !r.item).sort((a, b) => displayName(a.member).replace(/^</, "").localeCompare(displayName(b.member).replace(/^</, ""), undefined, { sensitivity: "base" }))];
     const mergeRows = (rows) => {
@@ -1741,6 +1772,11 @@
         description: [["Name", m.name], ["Value", text], ...(names.length ? [["Path", path], ...(keyOk ? [["Test key", "clr:" + path]] : [])] : []), ["Declared type", m.declaredType], ["Runtime type", v?.runtimeType], ["Declaring type", m.declaringType], ["Kind", row.item ? (m.name === "Count" ? "Item count" : "Collection item") : ({ dependencyProperty: "Dependency property", attachedProperty: "Attached property", staticProperty: "Static property", clrProperty: "CLR property", typeMetadata: "Type metadata" })[m.category]], ["Category", m.category], ...(row.dependencyRow ? [["Dependency property", "Yes"], ...Object.entries(row.dependencyRow.member.dependency || {}).map(([key, value]) => [key, String(value)])] : []), ["Value source", v?.dependencySource?.baseValueSource], ["Binding", binding && [binding.kind, binding.status, binding.path].filter(Boolean).join("; ")], ...(m.category === "typeMetadata" && m.name === "FullName" ? [["Assembly", facts.AssemblyName], ["Assembly-qualified name", facts.AssemblyQualifiedName], ["Base types", facts.BaseTypes]] : [])],
         toggle: (v?.status === "ok" && ["object", "array"].includes(v.kind)) || (row.resource && !v) ? { expanded: open, label: (open ? "Collapse " : "Expand ") + m.name, run: () => { if (!expandedManaged.delete(openKey)) { expandedManaged.add(openKey); if (!row.children) post("managedExpand", address); } renderSidebar(); } } : undefined,
         menu: { address, name: m.name, read: managedReadable(m), copyValue: managedReadable(m) && v?.status === "ok" && v.scalar !== undefined && !["object", "array", "unavailable"].includes(v.kind), expand: v?.status === "ok" && ["object", "array"].includes(v.kind) } };
+      if (!row.item && m.parameters?.length) {
+        const label = m.name + "[" + m.parameters.map((parameter) => parameter.type.split(".").pop() + " " + parameter.name).join(", ") + "]";
+        Object.assign(result, inputRow(m, label, false, m.unsupportedReason));
+        result.menu = undefined;
+      }
       const more = open && row.page?.nextToken ? [{ category: result.category, isStatic: result.isStatic, depth: pathNames.length + 1, name: "Load more", value: "Partial list", noMenu: true, action: () => managedButton("Load more", () => post("managedLoadMore", { group: row.id })) }] : [];
       const itemMore = open && row.itemPage?.nextToken ? [{ category: result.category, isStatic: result.isStatic, depth: pathNames.length + 1, name: "Load more items", value: "Partial list", noMenu: true, action: () => managedButton("Load more", () => post("managedLoadMore", { group: "items:" + row.id })) }] : [];
       const otherCount = open ? mergeRows(kids).filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) !== fields).length : 0;
@@ -1766,7 +1802,7 @@
   const clearProperties = () => {
     currentProperties = undefined;
     selectedProperties = undefined;
-    invokeForm = undefined;
+    invokeForm = undefined; inputSelection = undefined; inputDrafts.clear(); inputResults.clear();
     standardLocatorRequested = undefined;
     propertiesNodeId = undefined;
     expandedProperties.clear(); expandedManaged.clear(); expandedBindings.clear(); expandedStyling.clear();
@@ -2661,6 +2697,13 @@
         applyMarker(nodes.get(id));
       }
       if (tutorialView) refreshTutorial();
+    } else if (message.type === "helperReadResult" || message.type === "managedIndexReadResult") {
+      if (message.type === "helperReadResult" && message.nodeId !== selected) return;
+      const key = message.type === "helperReadResult" ? "helper:" + message.name : "index:" + message.memberKey;
+      if (!inputResults.has(key)) return;
+      const value = message.type === "managedIndexReadResult" && message.value ? managedValueText({ value: message.value, member: { name: "" } }) : message.value;
+      const error = message.error || (message.value?.status && message.value.status !== "ok" ? managedValueText({ value: message.value, member: { name: "" } }) : undefined);
+      inputResults.set(key, { value, error }); renderSidebar();
     } else if (message.type === "propertiesLoading") {
       if (message.nodeId !== selected) return;
       // The list below is already usable; this only says the rest is still being read.
@@ -2689,6 +2732,7 @@
       else loadingPreview();
       // What was open belongs to the object it was opened on; picking another starts closed.
       if (message.nodeId !== propertiesNodeId) { expandedProperties.clear(); expandedManaged.clear(); expandedBindings.clear(); expandedStyling.clear(); }
+      if (inputSelection !== message.nodeId) { inputSelection = message.nodeId; inputDrafts.clear(); inputResults.clear(); invokeForm = undefined; }
       propertiesNodeId = message.nodeId;
       revealNote = message.revealNote || "";
       hint("");

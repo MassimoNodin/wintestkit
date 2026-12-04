@@ -253,7 +253,7 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
                 Check(typeof(ModelBase), "Internal", "internal", "nonPublic");
                 Check(typeof(ModelBase), "ProtectedInternal", "protectedInternal", "nonPublic");
                 Check(typeof(ModelBase), "PrivateProtected", "privateProtected", "nonPublic");
-                Assert.All(members.Where(member => member.Name == "Item"), member => { Assert.False(member.Readable); Assert.Equal("indexer", member.Reason); });
+                Assert.All(members.Where(member => member.Name == "Item"), member => { Assert.True(member.Readable); Assert.Null(member.Reason); Assert.Single(member.Parameters!); });
                 Assert.Equal("nonPublic", Assert.Single(members, member => member.MemberKey == Field(typeof(ModelBase), "privateField")).Reason);
             });
         }

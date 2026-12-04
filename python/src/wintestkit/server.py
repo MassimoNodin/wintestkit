@@ -91,6 +91,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "inspect.managed.release": ({"sessionId", "objectIds"}, set()),
     "inspect.children": ({"nodeId"}, {"tree", "pageSize", "pageToken"}),
     "inspect.properties": ({"nodeId"}, {"full", "includeAncestors", "include"}),
+    "inspect.helper": ({"nodeId", "name", "arguments"}, set()),
     "inspect.highlight": ({"nodeId"}, {"durationMs", "bringToFront"}),
     "inspect.preview": ({"nodeId"}, set()),
     "suggest.locator": ({"nodeId"}, set()),
@@ -559,6 +560,10 @@ class Server:
                         f"include must list at most {MAX_INCLUDED_PROPERTIES} property names",
                     )
             elif key == "arguments":
+                if method == "inspect.helper":
+                    if not isinstance(value, list) or any(type(arg) is not int for arg in value):
+                        raise RpcError(-32602, "invalid params")
+                    continue
                 if not isinstance(value, dict):
                     raise RpcError(-32602, "flow arguments must be an object")
             elif key == "overrides":
@@ -1118,6 +1123,19 @@ class Server:
                 log.debug("Unable to read WPF tree text", exc_info=True)
         return text
 
+    def _read_indexed_helper(self, node: Any, params: dict[str, Any]) -> dict[str, Any]:
+        from wintestkit.engine.legacy_helpers import read_indexed_helper
+
+        if node.ref.is_winforms:
+            raise RpcError(-32602, "This helper needs a WPF object.")
+        assert self.cfg is not None
+        return read_indexed_helper(
+            node,
+            params["name"],
+            params["arguments"],
+            time.monotonic() + self.cfg.inspector.request_timeout,
+        )
+
     def _wpf_properties(
         self, node: Any, params: dict[str, Any], peer: UIAElement | None = None
     ) -> dict[str, Any]:
@@ -1233,7 +1251,7 @@ class Server:
         if text is not None:
             properties["WinFormsControlText" if winforms else "WPFControlText"] = text
         if not winforms:
-            from wintestkit.engine.legacy_helpers import read_helpers
+            from wintestkit.engine.legacy_helpers import indexed_helpers, read_helpers
             from wintestkit.errors import InspectorError
 
             try:
@@ -1249,6 +1267,8 @@ class Server:
             "source": source,
             "uiaMapped": False,
         }
+        if not winforms and (helpers := indexed_helpers(node)):
+            result["indexedHelpers"] = helpers
         if params.get("includeAncestors", False):
             result["ancestors"] = self._wpf_ancestors(node, params["nodeId"], state.window_handle)
         if params.get("full", False) and (peer is not None or state.uia_runtime_id):
@@ -3118,7 +3138,7 @@ class Server:
         with self._node_lock:
             selected = self.nodes.get(params["nodeId"])
         if (
-            method == "inspect.properties"
+            method in ("inspect.properties", "inspect.helper")
             and selected is not None
             and params["nodeId"] in self._wpf_windows
         ):
@@ -3141,6 +3161,10 @@ class Server:
                         )
                         if mapping.status == "exact" and mapping.object_ref is not None:
                             ref = mapping.object_ref
+                            if method == "inspect.helper":
+                                return self._read_indexed_helper(
+                                    WpfElement(client, ref, selected.process_id), params
+                                )
                             return self._with_window(
                                 self._wpf_properties(
                                     WpfElement(client, ref, selected.process_id),
@@ -3155,12 +3179,15 @@ class Server:
             "inspect.highlight",
             "inspect.preview",
             "inspect.properties",
+            "inspect.helper",
         ):
             if not selected.is_alive():
                 raise RpcError(-32005, "unknown node id")
             wpf_node = selected.as_live()
             if method == "inspect.properties":
                 return self._with_window(self._wpf_properties(wpf_node, params), wpf_node)
+            if method == "inspect.helper":
+                return self._read_indexed_helper(wpf_node, params)
             if method == "inspect.preview":
                 from wintestkit.live_preview import capture_live_preview
 
@@ -3208,6 +3235,10 @@ class Server:
                 return self._coverage().definitions_of(
                     self._app(False), peer.runtime_id, peer.info()
                 )
+        if method == "inspect.helper":
+            if selected is None:
+                raise RpcError(-32005, "unknown node id")
+            raise RpcError(-32602, "This helper needs a WPF object.")
         if method == "inspect.properties" and params["nodeId"].startswith("process:"):
             from wintestkit.uia.process_info import read_process
 

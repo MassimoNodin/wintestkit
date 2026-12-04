@@ -89,6 +89,10 @@ export type PathSegment =
       name: Key;
       declaringType?: Key;
       memberKey?: Key;
+      /**
+       * @maxItems 16
+       */
+      arguments?: {kind: "value" | "null" | "enum"; text: string}[];
     }
   | {
       kind: "field";
@@ -142,7 +146,16 @@ export type PathSegment =
         | "OrdinalNo"
         | "AutomationId"
         | "ItemTexts"
-        | "SelectedIndices";
+        | "SelectedIndices"
+        | "ItemText"
+        | "ItemSelected"
+        | "TabCaption"
+        | "ColumnHeader"
+        | "CellText";
+      /**
+       * @maxItems 16
+       */
+      arguments?: {kind: "value" | "null" | "enum"; text: string}[];
     };
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -1601,6 +1614,7 @@ export interface Value1 {
     | "ok"
     | "notRead"
     | "notReadable"
+    | "error"
     | "nullIntermediate"
     | "exception"
     | "stale"
@@ -2842,6 +2856,11 @@ export interface Member {
     | "privateProtected";
   readable: boolean;
   /**
+   * @maxItems 128
+   */
+  parameters?: MethodParameter[];
+  unsupportedReason?: string;
+  /**
    * @maxItems 32
    */
   attributes: AttributeInfo[];
@@ -2852,6 +2871,15 @@ export interface Member {
   wrapperKey?: Key;
   compatibilityAlias?: Identifier;
   writable?: boolean;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "MethodParameter".
+ */
+export interface MethodParameter {
+  name: string;
+  type: TypeName;
+  isOut: boolean;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2991,15 +3019,6 @@ export interface MethodMetadata {
    */
   parameters: MethodParameter[];
   unsupportedReason?: string;
-}
-/**
- * This interface was referenced by `ProtocolContracts`'s JSON-Schema
- * via the `definition` "MethodParameter".
- */
-export interface MethodParameter {
-  name: string;
-  type: TypeName;
-  isOut: boolean;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

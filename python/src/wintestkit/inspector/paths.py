@@ -19,6 +19,7 @@ OBJECT_NAMES = (
     "AutomationId",
     "ItemTexts",
     "SelectedIndices",
+    "ItemText", "ItemSelected", "TabCaption", "ColumnHeader", "CellText",
 )
 
 
@@ -30,6 +31,7 @@ class PathSegment:
     member_key: str | None = None
     owner_type: str | None = None
     owner_assembly: str | None = None
+    arguments: tuple[dict[str, str], ...] | None = None
 
     @classmethod
     def from_json(cls, value: object) -> PathSegment:
@@ -39,15 +41,21 @@ class PathSegment:
         kind = data.get("kind")
         if kind in ("property", "field"):
             required, allowed = {"kind", "name"}, {"kind", "name", "declaringType", "memberKey"}
+            if kind == "property":
+                allowed.add("arguments")
         elif kind == "dependency":
             required = allowed = {"kind", "name", "ownerType", "ownerAssembly"}
         elif kind in ("type", "uia", "object"):
             required = allowed = {"kind", "name"}
         else:
             raise ValueError("Invalid path segment kind")
+        if kind == "object" and data.get("name") in {
+            "ItemText", "ItemSelected", "TabCaption", "ColumnHeader", "CellText"
+        }:
+            allowed = allowed | {"arguments"}
         if not required <= data.keys() or not data.keys() <= allowed:
             raise ValueError("Invalid path segment fields")
-        for key in allowed - {"kind"}:
+        for key in allowed - {"kind", "arguments"}:
             if key in data and (not isinstance(data[key], str) or not 1 <= len(data[key]) <= 1024):
                 raise ValueError("Invalid path segment string")
         if kind == "type" and data["name"] not in {
@@ -84,6 +92,18 @@ class PathSegment:
             }
         ):
             raise ValueError("Invalid UIA name")
+        arguments = data.get("arguments")
+        if arguments is not None:
+            if not isinstance(arguments, list) or len(arguments) > 16 or any(
+                not isinstance(a, dict) or set(a) != {"kind", "text"}
+                or a["kind"] not in ("value", "null", "enum")
+                or not isinstance(a["text"], str) or len(a["text"]) > 4096
+                for a in arguments
+            ):
+                raise ValueError("Invalid path arguments")
+            arguments = tuple(arguments)
+        elif "arguments" in data:
+            raise ValueError("Invalid path arguments")
         return cls(
             kind,
             data["name"],
@@ -91,6 +111,7 @@ class PathSegment:
             data.get("memberKey"),
             data.get("ownerType"),
             data.get("ownerAssembly"),
+            arguments,
         )
 
     def to_json(self) -> dict[str, object]:
@@ -103,6 +124,8 @@ class PathSegment:
         ):
             if value is not None:
                 result[key] = value
+        if self.arguments is not None:
+            result["arguments"] = list(self.arguments)
         return result
 
 

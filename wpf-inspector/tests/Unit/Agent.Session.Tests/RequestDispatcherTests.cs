@@ -202,11 +202,12 @@ public class RequestDispatcherTests
     [Theory]
     [InlineData("Text")][InlineData("NameText")][InlineData("Ordinal")][InlineData("OrdinalNo")]
     [InlineData("AutomationId")][InlineData("ItemTexts")][InlineData("SelectedIndices")]
+    [InlineData("ItemText")][InlineData("ItemSelected")][InlineData("TabCaption")][InlineData("ColumnHeader")][InlineData("CellText")]
     public async Task ObjectValuesPassRequestValidation(string name)
     {
         var service = new RecordingService();
         var dispatcher = new RequestDispatcher(Session, service);
-        var paths = new[] { new[] { new PathSegment { Kind = "object", Name = name } } };
+        var paths = new[] { new[] { new PathSegment { Kind = "object", Name = name, Arguments = name == "CellText" ? new[] { new PathArgument { Kind = "value", Text = "0" }, new PathArgument { Kind = "value", Text = "1" } } : new[] { "ItemText", "ItemSelected", "TabCaption", "ColumnHeader" }.Contains(name) ? new[] { new PathArgument { Kind = "value", Text = "0" } } : null } } };
         var response = await Dispatch(dispatcher, PipeMethods.Read, new ReadParams { SessionId = Session, ObjectId = "object", Generation = 2, Paths = paths }.ToJson());
         Assert.Null(response.Error);
         Assert.Equal("read:object:2:" + name, service.Call);

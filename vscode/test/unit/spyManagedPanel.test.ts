@@ -766,3 +766,18 @@ it("shows a real attach failure after a pick selection settles", async () => {
   panel.beginPick(); panel.select("new", true);
   await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: false, state: "attach failed", failure: { code: "attachFailed", hint: "Attachment failed" } })));
 });
+
+it("leaves indexers out of automatic reads and reads them only with arguments", async () => {
+  mocks.warning.mockReset().mockResolvedValue("Read automatically");
+  const member = { memberKey: "idx", name: "Item", category: "clrProperty", visibility: "public", readable: true, pathSegment: { kind: "property", name: "Item" }, parameters: [{ name: "index", type: "System.Int32" }] };
+  const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async () => ({ object: { objectId: "root", generation: 1 } })), members: vi.fn(async () => ({ items: [member], complete: true })), bindings: vi.fn(), spyRead: vi.fn(async () => ({ result: { values: [{ value: { status: "ok", kind: "string", scalar: "found" } }] } })) };
+  const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
+  panel.select("node");
+  await vi.waitFor(() => expect(send.mock.calls.some(([message]) => message.rows?.some((row: { member: { memberKey: string } }) => row.member.memberKey === "idx"))).toBe(true));
+  await panel.handle({ type: "managedReadRemaining" });
+  expect(inspector.spyRead).not.toHaveBeenCalled();
+  await panel.handle({ type: "managedIndexRead", memberKey: "idx", arguments: [{ kind: "value", text: "2" }] });
+  expect(inspector.spyRead).toHaveBeenCalledWith(expect.objectContaining({ paths: [[{ ...member.pathSegment, arguments: [{ kind: "value", text: "2" }] }]] }));
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "managedIndexReadResult", memberKey: "idx", value: expect.objectContaining({ scalar: "found" }) }));
+  panel.dispose();
+});

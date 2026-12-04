@@ -188,7 +188,7 @@ export class ManagedPanel {
   // What the inspector cannot read (non-public properties, indexers, write-only ones) is never queued.
   private autoEligible(row: Row): boolean {
     const { category, visibility, pathSegment } = row.member;
-    if (!this.canRead(row)) return false;
+    if (!this.canRead(row) || row.member.parameters?.length) return false;
     if (category === "dependencyProperty" && this.objectGroups().some(({ rows }) => rows.includes(row) && rows.some((item) => item.member.category === "clrProperty" && item.member.name === row.member.name && item.member.declaringType === row.member.declaringType && this.canRead(item)))) return false;
     return category === "clrField" || category === "staticField" || (category === "typeMetadata" && pathSegment?.kind === "type") || (visibility === "public" && (((category === "clrProperty" || category === "staticProperty") && pathSegment?.kind === "property") || ((category === "dependencyProperty" || category === "attachedProperty") && pathSegment?.kind === "dependency")));
   }
@@ -360,7 +360,7 @@ export class ManagedPanel {
     if (item) { if (item.resource && !item.value) await this.loadResource(item, epoch); if (epoch !== this.epoch) return; if (expand && item.value?.object) await this.loadChild(item, epoch); this.publish(); return; }
     const existing = expand && keys.length === 1 ? available.find((row) => row.member.memberKey === keys[0]) : undefined;
     if (existing?.value?.object) { await this.loadChild(existing, epoch); this.publish(); return; }
-    const rows = keys.map((key) => available.find((row) => row.member.memberKey === key)).filter((row): row is Row => !!row && this.canRead(row));
+    const rows = keys.map((key) => available.find((row) => row.member.memberKey === key)).filter((row): row is Row => !!row && this.canRead(row) && !row.member.parameters?.length);
     if (!rows.length) return;
     for (const row of rows) {
       const path = [row.member.pathSegment!] as [NonNullable<Member["pathSegment"]>];
@@ -414,6 +414,18 @@ export class ManagedPanel {
       }
       return;
     }
+    if (message.type === "managedIndexRead") {
+      const epoch = this.epoch;
+      const matches = this.objectGroups().flatMap(({ object, rows }) => rows.filter((row) => row.member.memberKey === message.memberKey && row.member.parameters?.length).map((row) => ({ object, row })));
+      if (matches.length !== 1) return;
+      const { object, row } = matches[0], member = row.member, segment = member.pathSegment;
+      if (!segment || segment.kind !== "property" || member.unsupportedReason || !this.canRead(row) || message.arguments.length !== member.parameters?.length || message.arguments.some((arg) => !["value", "null", "enum"].includes(arg.kind))) return;
+      try {
+        const response = await this.inspector.spyRead({ objectId: object.objectId, generation: object.generation, paths: [[{ ...segment, arguments: message.arguments as NonNullable<typeof segment.arguments> }]] });
+        if (epoch === this.epoch && !this.disposed) this.send({ type: "managedIndexReadResult", memberKey: message.memberKey, value: response.result?.values[0]?.value, error: response.status });
+      } catch (error) { if (epoch === this.epoch && !this.disposed) this.send({ type: "managedIndexReadResult", memberKey: message.memberKey, error: error instanceof Error ? error.message : String(error) }); }
+      return;
+    }
     if (message.type === "managedInvoke") { await this.invoke(message); return; }
     if (message.type === "managedDetach") { this.epoch++; this.canInvoke = false; this.object = undefined; this.rows = []; this.page = undefined; this.clearMethods(); this.clearStyling(); this.warned = false; await this.inspector.detach(); this.publish(); return; }
     if (message.type === "managedAttach") { const epoch = ++this.epoch; this.canInvoke = false; void this.inspector.clearSpy(); this.clearMethods(); this.clearStyling(); await this.inspector.attach(); if (epoch !== this.epoch) return; if (this.inspector.state === "ready" && this.node) { const node = this.node; const mapping = await this.inspector.resolve(node); if (epoch !== this.epoch) return; this.object = mapping?.status === "exact" ? mapping.object : undefined; if (this.object) await this.loadSelection(epoch, node, this.object); } if (epoch === this.epoch) this.publish(); return; }
@@ -437,7 +449,7 @@ export class ManagedPanel {
       }
     }
   }
-  private async invoke(message: Extract<ManagedRequest, { type: "managedInvoke" }>): Promise<void> {
+  private async invoke(message: Extract<ManagedRequest, { type: "managedInvoke" | "managedIndexRead" }>): Promise<void> {
     const object = this.object, session = this.inspector.sessionInfo, epoch = this.epoch;
     const matches = this.methods.filter((item) => item.key === message.memberKey);
     const method = matches.length === 1 ? matches[0] : undefined;

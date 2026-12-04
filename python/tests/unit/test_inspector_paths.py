@@ -93,3 +93,12 @@ def test_backing_field_protocol_path() -> None:
         }
     ]
     assert parse_path(path)[0].name == "<Visible>k__BackingField"
+
+
+def test_property_argument_round_trip():
+    from wintestkit.inspector.paths import PathSegment
+
+    wire = {"kind": "property", "name": "Item", "arguments": [{"kind": "value", "text": "42"}]}
+    assert PathSegment.from_json(wire).to_json() == wire
+    with pytest.raises(ValueError):
+        PathSegment.from_json({"kind": "field", "name": "Item", "arguments": []})

@@ -1751,6 +1751,17 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
   }
   private async handle(message: SpyRequest, restoringPick = false): Promise<void> {
+    if (message.type === "helperRead") {
+      const client = this.client, nodeId = this.selectedNodeId, selection = this.selection;
+      if (!client || !nodeId) return;
+      try {
+        const result = await client.request<{ value?: string | boolean | null; error?: string }>("inspect.helper", { nodeId, name: message.name, arguments: message.arguments });
+        if (client === this.client && selection === this.selection && nodeId === this.selectedNodeId) this.post({ type: "helperReadResult", nodeId, name: message.name, ...result });
+      } catch (error) {
+        if (client === this.client && selection === this.selection && nodeId === this.selectedNodeId) this.post({ type: "helperReadResult", nodeId, name: message.name, error: error instanceof Error ? error.message : String(error) });
+      }
+      return;
+    }
     if (message.type === "upgradePackage") {
       const project = this.currentProject();
       if (project) {

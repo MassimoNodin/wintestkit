@@ -100,6 +100,38 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
             });
         }
 
+        private sealed class GridItem { public string Title { get; set; } = "bound"; }
+        private static ValueDto Indexed(object root, string name, params string[] indices)
+        {
+            using (var registry = new ObjectRegistry("indexed", new DispatcherExecutor()))
+                return new ObjectInspector().ReadPath(root, new[] { new PathSegment { Kind = "object", Name = name, Arguments = indices.Select(i => new PathArgument { Kind = "value", Text = i }).ToArray() } }, registry, Dispatcher.CurrentDispatcher, CancellationToken.None);
+        }
+        private static string IndexedText(object root, string name, params string[] indices) => ((JsonStringNode)Indexed(root, name, indices).Scalar!).Value;
+
+        [Fact]
+        public void IndexedObjectValuesReadControls()
+        {
+            OnSta(() =>
+            {
+                var list = new ListBox(); list.Items.Add("plain"); list.Items.Add(new Bare()); list.SelectedIndex = 0;
+                Assert.Equal("plain", IndexedText(list, "ItemText", "0")); Assert.Equal("", IndexedText(list, "ItemText", "1"));
+                Assert.True(((JsonBoolNode)Indexed(list, "ItemSelected", "0").Scalar!).Value);
+                list.SelectionMode = SelectionMode.Multiple; list.SelectedItems.Add(list.Items[1]);
+                Assert.True(((JsonBoolNode)Indexed(list, "ItemSelected", "1").Scalar!).Value);
+                var tabs = new TabControl(); tabs.Items.Add(new TabItem { Header = "first" }); tabs.Items.Add("second");
+                Assert.Equal("first", IndexedText(tabs, "TabCaption", "0")); Assert.Equal("second", IndexedText(tabs, "TabCaption", "1"));
+                var grid = new DataGrid { AutoGenerateColumns = false }; grid.Columns.Add(new DataGridTextColumn { Header = "heading", Binding = new Binding("Title") }); grid.Items.Add(new GridItem());
+                Assert.Equal("heading", IndexedText(grid, "ColumnHeader", "0")); Assert.Equal("bound", IndexedText(grid, "CellText", "0", "0"));
+                var window = new Window { Content = grid, Width = 400, Height = 400 };
+                try { window.Show(); Layout(grid); Assert.IsType<DataGridRow>(grid.ItemContainerGenerator.ContainerFromIndex(0)); Assert.Equal("bound", IndexedText(grid, "CellText", "0", "0")); }
+                finally { window.Close(); }
+                Assert.Equal("Index 3 is out of range (0?1).", Indexed(list, "ItemText", "3").Message);
+                Assert.Equal("ItemText applies to ItemsControl only.", Indexed(new Button(), "ItemText", "0").Message);
+                Assert.Equal("CellText needs 2 arguments.", Indexed(grid, "CellText", "0").Message);
+                Assert.Equal("Argument 1 must be an integer.", Indexed(list, "ItemText", "x").Message);
+            });
+        }
+
         [Trait("Category", "Unit")]
         [Fact]
         public void NameTextExcludesRenderedValues()

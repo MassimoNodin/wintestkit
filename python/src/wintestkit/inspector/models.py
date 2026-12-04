@@ -657,13 +657,16 @@ class Member(WireModel):
     wrapper_key: str | None = None
     compatibility_alias: str | None = None
     writable: bool | None = None
+    parameters: tuple[MethodParameter, ...] | None = None
+    unsupported_reason: str | None = None
 
     @classmethod
     def from_json(cls, value: object) -> Member:
         data = _obj(
             value,
             "memberKey name category declaringType declaredType visibility readable attributes",
-            "pathSegment dependency reason wrapperKey compatibilityAlias writable",
+            "pathSegment dependency reason wrapperKey compatibilityAlias writable "
+            "parameters unsupportedReason",
         )
         return cls(
             _key(data["memberKey"]),
@@ -708,6 +711,8 @@ class Member(WireModel):
             _optional(data, "wrapperKey", _key),
             _optional(data, "compatibilityAlias", _identifier),
             _optional(data, "writable", _bool),
+            _optional(data, "parameters", lambda x: _array(x, MethodParameter.from_json, 128)),
+            _optional(data, "unsupportedReason", lambda x: _str(x, 1024)),
         )
 
 
@@ -793,6 +798,7 @@ class Value(WireModel):
                 "unavailable",
                 "notRead",
                 "notReadable",
+                "error",
                 "nullIntermediate",
                 "exception",
                 "stale",

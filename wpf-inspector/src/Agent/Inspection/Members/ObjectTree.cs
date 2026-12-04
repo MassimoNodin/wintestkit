@@ -9,6 +9,8 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using System.Windows.Threading;
+using System.Windows.Data;
+using System.Globalization;
 using WinTestKit.Inspector.Agent.Contracts;
 using WinTestKit.Inspector.Agent.Mapping;
 using WinTestKit.Inspector.Protocol;
@@ -125,11 +127,13 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
     /// </summary>
     internal static class ObjectTreeValues
     {
-        internal static ValueDto Read(object root, string name, RedactionPolicy redaction, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct, ObjectTreeCache? cache)
+        internal static ValueDto Read(object root, string name, RedactionPolicy redaction, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct, ObjectTreeCache? cache, IReadOnlyList<PathArgument>? arguments = null)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
+                if (name == "ItemText" || name == "ItemSelected" || name == "TabCaption" || name == "ColumnHeader" || name == "CellText")
+                    return ReadIndexed(root, name, arguments, redaction, registry, dispatcher, ct);
                 if (name == "Ordinal" || name == "OrdinalNo")
                 {
                     if (WinFormsNative.IsWinFormsObject(root)) return ValueSerializer.Serialize(WinFormsNative.Ordinal(root), typeof(int), registry, dispatcher);
@@ -161,7 +165,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     {
                         ct.ThrowIfCancellationRequested();
                         object item = items.Items[i];
-                        string value = Member("Text", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => item, false);
+                        string value = ItemText(item, redaction, ct);
                         texts.Add(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value)));
                     }
                     string encoded = (items.Items.Count > count ? "1" : "0") + "\n" + string.Join("\n", texts);
@@ -172,6 +176,80 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 return ValueSerializer.Serialize(text, typeof(string), registry, dispatcher);
             }
             catch (Unreadable unreadable) { return unreadable.Value; }
+        }
+
+        private static string ItemText(object? item, RedactionPolicy redaction, CancellationToken ct) =>
+            Member("Text", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => item, false);
+
+        private static ValueDto Error(string message) => new ValueDto { Status = "error", Kind = "unavailable", Message = message };
+
+        private static ValueDto ReadIndexed(object root, string name, IReadOnlyList<PathArgument>? args, RedactionPolicy redaction, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct)
+        {
+            int required = name == "CellText" ? 2 : 1;
+            if ((args?.Count ?? 0) != required) return Error(name + " needs " + required + " arguments.");
+            var indices = new int[required];
+            for (int i = 0; i < required; i++)
+                if (args![i].Kind != "value" || !int.TryParse(args[i].Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out indices[i]))
+                    return Error("Argument " + (i + 1) + " must be an integer.");
+            string type = name == "ItemText" ? "ItemsControl" : name == "ItemSelected" ? "Selector" : name == "TabCaption" ? "TabControl" : "DataGrid";
+            if (!(root is ItemsControl items) || (name == "ItemSelected" && !(root is Selector)) || (name == "TabCaption" && !(root is TabControl)) || ((name == "ColumnHeader" || name == "CellText") && !(root is DataGrid)))
+                return Error(name + " applies to " + type + " only.");
+            if (RedactionPolicy.IsProtectedIdentity(root)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+            int count = name == "ColumnHeader" ? ((DataGrid)root).Columns.Count : items.Items.Count;
+            string? problem = Range(indices[0], count, name == "CellText" ? "Row" : "Index");
+            if (problem != null) return Error(problem);
+            if (name == "CellText") { problem = Range(indices[1], ((DataGrid)root).Columns.Count, "Column"); if (problem != null) return Error(problem); }
+            object? result;
+            if (name == "ItemSelected")
+            {
+                var selector = (Selector)root;
+                result = selector is ListBox list && list.SelectionMode != SelectionMode.Single ? list.SelectedItems.Contains(items.Items[indices[0]]) : selector.SelectedIndex == indices[0];
+            }
+            else if (name == "ItemText") result = ItemText(items.Items[indices[0]], redaction, ct);
+            else if (name == "TabCaption")
+            {
+                object item = items.Items[indices[0]];
+                object? container = items.ItemContainerGenerator.ContainerFromIndex(indices[0]);
+                result = container is TabItem ? Text(container, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false) : item is HeaderedContentControl ? Text(item, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false) : ItemText(item, redaction, ct);
+            }
+            else if (name == "ColumnHeader")
+            {
+                string? headerRule = redaction.Match("Header");
+                if (headerRule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = headerRule });
+                object? header = Guard(() => ((DataGrid)root).Columns[indices[0]].Header);
+                result = header is UIElement ? Text(header, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false) : Member("Header", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => header, false);
+            }
+            else
+            {
+                var grid = (DataGrid)root; var column = grid.Columns[indices[1]]; object item = grid.Items[indices[0]];
+                if (grid.ItemContainerGenerator.ContainerFromIndex(indices[0]) is DataGridRow row)
+                {
+                    var content = column.GetCellContent(row);
+                    if (content != null && RedactionPolicy.IsProtectedIdentity(content)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+                    result = content is TextBox box ? Member("Text", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => box.Text, false) : Text(content, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false);
+                }
+                else
+                {
+                    var binding = (column as DataGridBoundColumn)?.Binding as Binding;
+                    if (binding?.Path == null) binding = column.ClipboardContentBinding as Binding;
+                    if (RedactionPolicy.IsProtectedIdentity(item)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+                    result = binding?.Path == null ? "" : Member("Text", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => BoundText(item, binding), false);
+                }
+            }
+            return ValueSerializer.Serialize(result, result is bool ? typeof(bool) : typeof(string), registry, dispatcher);
+        }
+
+        private static string? Range(int index, int count, string label) => count == 0 ? "There are no items." : index < 0 || index >= count ? label + " " + index + " is out of range (0?" + (count - 1) + ")." : null;
+
+        private static string BoundText(object item, Binding binding)
+        {
+            // A detached target evaluates the binding without realizing a row container.
+            var target = new TextBlock();
+            var copy = new Binding { Source = item, Path = binding.Path, Converter = binding.Converter, ConverterParameter = binding.ConverterParameter, ConverterCulture = binding.ConverterCulture, StringFormat = binding.StringFormat, Mode = BindingMode.OneWay };
+            BindingOperations.SetBinding(target, TextBlock.TextProperty, copy);
+            string result = target.Text ?? "";
+            BindingOperations.ClearBinding(target, TextBlock.TextProperty);
+            return result;
         }
 
         private static string Text(object? value, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, bool nameText)
