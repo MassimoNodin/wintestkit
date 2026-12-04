@@ -13,7 +13,10 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
     {
         internal static string? ErrorMessage(Exception exception)
         {
-            if (exception is SecurityException || exception.GetType().GetProperty(nameof(Exception.Message))?.GetMethod?.DeclaringType != typeof(Exception)) return null;
+            if (exception is SecurityException) return null;
+            // An application's own Message override is arbitrary code; the framework's (e.g. ArgumentException adding the parameter name) is trusted.
+            Type? owner = exception.GetType().GetProperty(nameof(Exception.Message))?.GetMethod?.DeclaringType;
+            if (owner == null || (owner != typeof(Exception) && !MethodCatalog.IsFrameworkAssembly(owner.Assembly.GetName().Name ?? string.Empty))) return null;
             string text;
             try { text = exception.Message; }
             catch (Exception) { return null; }
