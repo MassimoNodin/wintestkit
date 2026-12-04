@@ -43,13 +43,15 @@ class Child:
 
 
 def read_node(element: WpfElement, type_name: str | None = None) -> labels.ObjectNode:
-    """The type, text and x:Name of an object. An unreadable text (redacted, a throwing getter)
-    is ``None``: such an object can only be addressed by its ordinal."""
+    """The type, NameText and x:Name of an object.
+
+    An unreadable NameText (redacted, a throwing getter) is ``None``: such an object can only
+    be addressed by its ordinal."""
     __tracebackhide__ = True
     values, _ = element.client.read(
         element.ref.object_id,
         element.ref.generation,
-        [(PathSegment("object", "Text"),), (PathSegment("property", "Name"),)],
+        [(PathSegment("object", "NameText"),), (PathSegment("property", "Name"),)],
         deadline=operation_deadline(5),
     )
     text, name = values[0].value, values[1].value

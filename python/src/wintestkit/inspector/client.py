@@ -770,7 +770,8 @@ class InspectorClient:
                     entry.error.busy = False
                     raise entry.error
                 if (
-                    isinstance(entry.error, InspectorLimitError)
+                    type(entry.error) is InspectorLimitError
+                    and "continuation" not in params
                     and entry.error.code == "limitExceeded"
                     and retryable
                     and not side_effect

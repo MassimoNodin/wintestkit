@@ -1699,15 +1699,18 @@ def test_finders_find_helpers(owned, backend):
     page = FixturePage(scope.app)
     with runtime.config_scope(replace(config(path, "agent"), backend=backend)):
         resolve(scope, Locator(automation_id="FancyAutomationId"))
-        assert find_child(page, "WPFControlName", "FancyAutomationId", 20).exists(timeout=5)
+        assert find_child(page, "WPFControlAutomationId", "FancyAutomationId", 20).exists(timeout=5)
         if backend == "auto":
             assert find_child(
-                page, ["WPFControlName", "ClrFullClassName"], ["FancyAutomationId", "*Button"], 20
+                page,
+                ["WPFControlAutomationId", "ClrFullClassName"],
+                ["FancyAutomationId", "*Button"],
+                20,
             ).exists(timeout=5)
-        assert not find_child(page, "WPFControlName", "NestedButton", 1).exists(timeout=5)
-        assert find_child(page, "WPFControlName", "NestedButton", 20).exists(timeout=5)
-        assert len(find_all_children(page, "WPFControlName", "Duplicate", 20)) == 2
-        find_child(page, "WPFControlName", "FancyAutomationId", 20).click()
+        assert not find_child(page, "WPFControlAutomationId", "NestedButton", 1).exists(timeout=5)
+        assert find_child(page, "WPFControlAutomationId", "NestedButton", 20).exists(timeout=5)
+        assert len(find_all_children(page, "WPFControlAutomationId", "Duplicate", 20)) == 2
+        find_child(page, "WPFControlAutomationId", "FancyAutomationId", 20).click()
         expect(page.effect, timeout=5).to_have_text("Clicked 1")
 
 

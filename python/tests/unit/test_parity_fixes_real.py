@@ -44,14 +44,14 @@ def test_app_level_result_is_a_parent_in_its_own_window(owned):
         window = find_child(scope.app, "WndCaption", main.name, 1)
         assert window.resolve_once().same_as(main)
         # The panel is a descendant of the found window: found through it, then through the panel.
-        panel = find_child(window, "WPFControlName", "MainPanel", 20)
-        button = find_child(panel, "WPFControlName", "FancyAutomationId", 20)
+        panel = find_child(window, "WPFControlAutomationId", "MainPanel", 20)
+        button = find_child(panel, "WPFControlAutomationId", "FancyAutomationId", 20)
         assert button.resolve_once().same_as(
-            find_child(scope.app, "WPFControlName", "FancyAutomationId", 20).resolve_once()
+            find_child(scope.app, "WPFControlAutomationId", "FancyAutomationId", 20).resolve_once()
         )
         assert [
             item.resolve_once()
-            for item in find_all_children(window, "WPFControlName", "Duplicate", 20)
+            for item in find_all_children(window, "WPFControlAutomationId", "Duplicate", 20)
         ]
 
 

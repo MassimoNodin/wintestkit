@@ -27,10 +27,10 @@ class FixturePage(Page):
     group = Element(automation_id="ParityGroup")
 
 
-def _node(name, key, value, children="", *, extended=True):
+def _node(name, key, value, children="", *, extended=True, prop="WPFControlAutomationId"):
     flag = ' ExtendedFind="True"' if extended else ""
     return (
-        f'<Child Name="{name}" Key="{key}"{flag}><Properties><Property Name="WPFControlName">'
+        f'<Child Name="{name}" Key="{key}"{flag}><Properties><Property Name="{prop}">'
         f'<Value Value="{value}" /></Property></Properties>'
         + (f"<Children>{children}</Children>" if children else "")
         + "</Child>"
@@ -43,7 +43,7 @@ def export_for(title):
         f'<Child Name="Main" Key="{{W}}"><Properties><Property Name="WndCaption">'
         f'<Value Value="{escape(title, {chr(34): "&quot;"})}" /></Property></Properties><Children>'
         + _node("group", "{G}", "ParityGroup", _node("nested", "{N}", "NestedButto?"))
-        + _node("fancy", "{F}", "FancyAutomationId")
+        + _node("fancy", "{F}", "FancyXName", prop="WPFControlName")
         + _node("missing", "{M}", "NestedButton", extended=False)
         + "</Children></Child>"
     )
@@ -61,8 +61,13 @@ def export_for(title):
 
 SAMPLES = [
     (
-        'p.FindChild("WPFControlName", "FancyAutomationId", 20)',
-        'find_child(page, "WPFControlName", "FancyAutomationId", 20)',
+        'p.FindChild("WPFControlAutomationId", "FancyAutomationId", 20)',
+        'find_child(page, "WPFControlAutomationId", "FancyAutomationId", 20)',
+        "fancy",
+    ),
+    (
+        'p.FindChild("WPFControlName", "FancyXName", 20)',
+        'find_child(page, "WPFControlName", "FancyXName", 20)',
         "fancy",
     ),
     (
@@ -71,38 +76,38 @@ SAMPLES = [
         "nested",
     ),
     (
-        'p.FindChild(["WPFControlName", "ClrFullClassName"], ["FancyAutomationId", "*FancyButton"], 20)',
-        'find_child(page, ["WPFControlName", "ClrFullClassName"], ["FancyAutomationId", "*FancyButton"], 20)',
+        'p.FindChild(["WPFControlName", "ClrFullClassName"], ["FancyXName", "*FancyButton"], 20)',
+        'find_child(page, ["WPFControlName", "ClrFullClassName"], ["FancyXName", "*FancyButton"], 20)',
         "fancy",
     ),
     (
-        'p.FindChild("WPFControlName", "Fancy*Id", 20)',
-        'find_child(page, "WPFControlName", "Fancy*Id", 20)',
+        'p.FindChild("WPFControlName", "FancyX*", 20)',
+        'find_child(page, "WPFControlName", "FancyX*", 20)',
         "fancy",
     ),
     (
-        'p.FindChild("WPFControlName", "FancyAutomationI?", 20)',
-        'find_child(page, "WPFControlName", "FancyAutomationI?", 20)',
+        'p.FindChild("WPFControlName", "FancyXNam?", 20)',
+        'find_child(page, "WPFControlName", "FancyXNam?", 20)',
         "fancy",
     ),
     (
-        'p.FindChild("WPFControlName", "NestedButton", 1)',
-        'find_child(page, "WPFControlName", "NestedButton", 1)',
+        'p.FindChild("WPFControlAutomationId", "NestedButton", 1)',
+        'find_child(page, "WPFControlAutomationId", "NestedButton", 1)',
         "missing",
     ),
     (
-        'p.FindChild("WPFControlName", "NestedButton", 20)',
-        'find_child(page, "WPFControlName", "NestedButton", 20)',
+        'p.FindChild("WPFControlAutomationId", "NestedButton", 20)',
+        'find_child(page, "WPFControlAutomationId", "NestedButton", 20)',
         "nested",
     ),
     (
-        'p.FindAllChildren("WPFControlName", "Duplicate", 20).length',
-        'find_all_children(page, "WPFControlName", "Duplicate", 20)',
+        'p.FindAllChildren("WPFControlAutomationId", "Duplicate", 20).length',
+        'find_all_children(page, "WPFControlAutomationId", "Duplicate", 20)',
         "duplicates",
     ),
     (
-        'group.Find("WPFControlName", "ParityGroup", 1)',
-        'find(page.group, "WPFControlName", "ParityGroup", 1)',
+        'group.Find("WPFControlAutomationId", "ParityGroup", 1)',
+        'find(page.group, "WPFControlAutomationId", "ParityGroup", 1)',
         "group",
     ),
     (
@@ -111,18 +116,18 @@ SAMPLES = [
         "fancy",
     ),
     (
-        'p.FindChild(["WPFControlName", "WPFControlOrdinalNo"], ["Duplicate", 2], 20)',
-        'find_child(page, ["WPFControlName", "WPFControlOrdinalNo"], ["Duplicate", 2], 20)',
+        'p.FindChild(["WPFControlAutomationId", "WPFControlOrdinalNo"], ["Duplicate", 2], 20)',
+        'find_child(page, ["WPFControlAutomationId", "WPFControlOrdinalNo"], ["Duplicate", 2], 20)',
         "second",
     ),
     (
-        'p.FindChild(["WPFControlName", "Visible", "Enabled"], ["FancyAutomationId", true, true], 20)',
-        'find_child(page, ["WPFControlName", "Visible", "Enabled"], ["FancyAutomationId", True, True], 20)',
+        'p.FindChild(["WPFControlAutomationId", "Visible", "Enabled"], ["FancyAutomationId", true, true], 20)',
+        'find_child(page, ["WPFControlAutomationId", "Visible", "Enabled"], ["FancyAutomationId", True, True], 20)',
         "fancy",
     ),
     (
-        'p.FindChild(["WPFControlName", "DataContext.Label"], ["FancyAutomationId", "fixture"], 20)',
-        'find_child(page, ["WPFControlName", "DataContext.Label"], ["FancyAutomationId", "fixture"], 20)',
+        'p.FindChild(["WPFControlAutomationId", "DataContext.Label"], ["FancyAutomationId", "fixture"], 20)',
+        'find_child(page, ["WPFControlAutomationId", "DataContext.Label"], ["FancyAutomationId", "fixture"], 20)',
         "fancy",
     ),
     (
@@ -177,7 +182,11 @@ def test_migration_samples(owned, backend, record_property):
                     "page": page,
                 },
             )
-            if target == "missing":
+            # The peer exposes the explicit AutomationId instead of x:Name.
+            if backend == "uia" and "WPFControlName" in expression:
+                assert not result.exists(timeout=1)
+                record_property(original, "expected not found on UIA")
+            elif target == "missing":
                 assert not result.exists(timeout=1)
                 record_property(original, "pass")
             elif target == "duplicates":
@@ -236,7 +245,7 @@ def test_object_tree_depth_text_and_ordinal(owned):
         main = scope.app.main_window()
         nested = resolve(scope, Locator(automation_id="NestedButton"))
         # The group box's template parts are hidden: its content is a direct child.
-        direct = find_child(page.group, "WPFControlName", "NestedButton", 1)
+        direct = find_child(page.group, "WPFControlAutomationId", "NestedButton", 1)
         assert direct.resolve_once().same_as(nested)
         # The text is the T3 text (the button's content), not the peer name.
         by_text = find_child(page.group, "WPFControlText", "Nested", 1)
@@ -245,7 +254,10 @@ def test_object_tree_depth_text_and_ordinal(owned):
         # Ordinals are same-type positions among siblings, not global indexes.
         duplicates = [
             find_child(
-                page, ["WPFControlName", "WPFControlOrdinalNo"], ["Duplicate", ordinal], None
+                page,
+                ["WPFControlAutomationId", "WPFControlOrdinalNo"],
+                ["Duplicate", ordinal],
+                None,
             )
             for ordinal in (1, 2)
         ]
@@ -255,15 +267,17 @@ def test_object_tree_depth_text_and_ordinal(owned):
         assert [item.get("wpf:Ordinal") for item in duplicates] == [1, 2]
         # From an application: depth 1 is the window node, depth 2 its root visual, then children.
         assert find_child(scope.app, "WPFControlText", main.name, 1).resolve_once().same_as(main)
-        assert not find_child(scope.app, "WPFControlName", "ParityGroup", 2).exists(timeout=1)
+        assert not find_child(scope.app, "WPFControlAutomationId", "ParityGroup", 2).exists(
+            timeout=1
+        )
         assert (
-            find_child(scope.app, "WPFControlName", "ParityGroup", None)
+            find_child(scope.app, "WPFControlAutomationId", "ParityGroup", None)
             .resolve_once()
             .same_as(resolve(scope, Locator(automation_id="ParityGroup")))
         )
         # From a window the root visual itself is depth 1.
         assert find_child(scope, "WPFControlText", main.name, 1).resolve_once().same_as(main)
-        assert not find_child(scope, "WPFControlName", "NestedButton", 1).exists(timeout=1)
+        assert not find_child(scope, "WPFControlAutomationId", "NestedButton", 1).exists(timeout=1)
 
 
 def test_object_tree_keys_as_locator_options(owned):
