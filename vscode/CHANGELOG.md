@@ -7,42 +7,16 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
-- Avoid creating native windows when reading uncreated control handles; report missing adapter indexes as not found.
+## [0.3.0rc1] - 2026-12-05
 
-- Fix hosted WinForms adapter label navigation and round trips.
+First 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc1"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc1"`) for WebView2 content.
 
-- Fix automatic reads and hosted control handles and paths.
-
-- Fix Spy property visibility, duplicate rows, process details, and hosted control parent labels.
-
-- Fix managed object values, template visibility, and attached property discovery.
-
-- Improve Spy property safety and paging capacity.
-
-- Show process metadata in the Spy properties sidebar.
-
-- Show available legacy helper properties in the Spy.
-
-- Show native window index and Unicode status, and improve hosted control window details.
-
-- Clarified attached properties, combined duplicate managed property rows, and read each merged row once; discover registered properties without initializing unrelated types.
-
-- Show legacy WPF names and paths in Spy Standard rows.
-
-- Align the WPF object tree and grid ordinal values with existing suites.
-
-- Correct WPF text, name, and attached automation ID identification values.
-
-- **Python:** Bound full UI Automation property reads when providers are slow.
-
-- **Spy:** Keep managed properties loading during picks and use the refreshed tree node for inspection.
-
-- **Inspector:** Discover attached properties in the background and avoid catalog scans when reading bindings.
-
-- Spy: Arm picking without waiting for the previous Properties load, restore it on cancellation, and wait up to 10 seconds for busy inspector work during reveal. Bindings now show only bound properties.
-
-- **Inspector:** Binding reads yield between properties, and slow or blocked requests include improved timing diagnostics.
-- **Spy:** Picking waits for earlier inspector work and stops loading the previous selection.
+- **Legacy object model:** WPFControlText, WPFControlName and automation ID values, the object tree (popups, generated text, template parts) and grid ordinals follow the legacy rules. Spy Standard rows show legacy `Name`, `FullName` and `Parent` labels, Win32 window facts (index, Unicode), process details for the process row, and legacy helper properties such as `wItemCount`, `wItemList`, `wText`, `wState` and `wTabCount`.
+- **Members that take arguments:** the indexed helpers `wItem(Index)`, `wSelected(Index)`, `wTabCaption(Index)`, `wColumn(Index)`, `wValue(Row, Column)` and `wItemInformation(Index)` appear as Spy rows with an argument input. .NET indexers such as `Item[Int32 index]` are listed with their parameters and read with the arguments you enter; they are never read automatically.
+- **Label paths:** `WPFObject(Class, text, index)` steps match the text the Spy writes into labels, so content rendered through `ToString` no longer breaks a path. Legacy WinForms adapter steps resolve, and a wrong adapter index reports the element as not found.
+- **Values:** `Type` values show the type they name, bit-set enums without `[Flags]` show member names, each dependency property is listed once, and attached properties come from the WPF property registry without initializing unrelated types.
+- **Method calls:** a failed call shows the exception type and message. A result object that overrides `ToString` shows its text. The Spy refuses non-public framework methods, because some end the application; test code can still call them when they are listed under `inspector.writes.allow`.
+- **Reliability:** picking waits for earlier inspector work, arms quickly and keeps the previous selection from loading over the new one. Full UI Automation property reads are capped at two seconds and skip the selection property that can block a provider. Long generic paths can be read, and an invalid path in a read batch fails only its own row. Inspecting a WinForms control never creates its window.
 
 ## [0.2.0rc2] - 2026-12-02
 

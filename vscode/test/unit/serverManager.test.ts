@@ -48,7 +48,7 @@ class Child extends EventEmitter {
     return true;
   });
   requests: Record<string, unknown>[] = [];
-  constructor(initializationError?: { code: number; message: string }, initialized: unknown = { protocolVersion: 1, wintestkitVersion: "0.2.0" }) {
+  constructor(initializationError?: { code: number; message: string }, initialized: unknown = { protocolVersion: 1, wintestkitVersion: "0.3.0" }) {
     super();
     this.stdin.on("data", (chunk) => {
       const request = JSON.parse(String(chunk));
@@ -82,7 +82,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.trusted = true;
   mocks.interpreter.mockResolvedValue("python.exe");
-  mocks.installed.mockResolvedValue({ installed: true, version: "0.2.0" });
+  mocks.installed.mockResolvedValue({ installed: true, version: "0.3.0" });
   mocks.spawn.mockImplementation(() => new Child());
   manager = new ServerManager(log);
 });
@@ -122,7 +122,7 @@ describe("server manager", () => {
       if (old === undefined) delete process.env.WINTESTKIT_SPY_HOST_CAPABILITY; else process.env.WINTESTKIT_SPY_HOST_CAPABILITY = old;
     }
   });
-  it.each(["0.1.0", "0.3.0", "1.0.0", ...(ALLOW_PRERELEASE ? [] : ["0.2.1rc1"]), "bad", undefined])("blocks incompatible probed package %s without retrying", async (version) => {
+  it.each(["0.1.0", "0.4.0", "1.0.0", ...(ALLOW_PRERELEASE ? [] : ["0.3.1rc1"]), "bad", undefined])("blocks incompatible probed package %s without retrying", async (version) => {
     vi.useFakeTimers();
     mocks.installed.mockResolvedValue({ installed: true, version });
     await expect(manager.get(project)).rejects.toThrow("requires " + PYTHON_REQUIREMENT);
@@ -135,10 +135,10 @@ describe("server manager", () => {
   it.each([
     null,
     {},
-    { wintestkitVersion: "0.2.0", protocolVersion: 2 },
-    { wintestkitVersion: "0.2.0", protocolVersion: "1" },
+    { wintestkitVersion: "0.3.0", protocolVersion: 2 },
+    { wintestkitVersion: "0.3.0", protocolVersion: "1" },
     { wintestkitVersion: "0.1.0", protocolVersion: 1 },
-    { wintestkitVersion: "0.3.0", protocolVersion: 1 },
+    { wintestkitVersion: "0.4.0", protocolVersion: 1 },
   ])("blocks incompatible initialize response %j without crash recovery", async (initialized) => {
     vi.useFakeTimers();
     mocks.spawn.mockImplementation(() => new Child(undefined, initialized));
@@ -154,10 +154,10 @@ describe("server manager", () => {
   });
   it.each([
     ["Update Extension", "wintestkit.updateExtension"],
-    ["Upgrade wintestkit to 0.2.0rc2", "wintestkit.installCompatiblePackage"],
+    ["Upgrade wintestkit to 0.3.0rc1", "wintestkit.installCompatiblePackage"],
     ["Choose Interpreter", "wintestkit.selectInterpreter"],
   ])("routes the %s recovery action", async (choice, command) => {
-    mocks.installed.mockResolvedValue({ installed: true, version: "0.3.0" });
+    mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
     mocks.showError.mockResolvedValueOnce(choice);
     await expect(manager.get(project)).rejects.toThrow("too new");
     await vi.waitFor(() => expect(commands.executeCommand).toHaveBeenCalledWith(
@@ -167,12 +167,12 @@ describe("server manager", () => {
   it("recovers after repairing the package in the selected interpreter", async () => {
     mocks.installed.mockResolvedValue({ installed: true, version: "0.1.0" });
     await expect(manager.get(project)).rejects.toThrow("too old");
-    mocks.installed.mockResolvedValue({ installed: true, version: "0.2.0" });
+    mocks.installed.mockResolvedValue({ installed: true, version: "0.3.0" });
     await manager.restartUsingInterpreter("python.exe");
     expect(manager.state(project)).toBe("ready");
   });
   it("recovers from incompatibility after changing interpreters", async () => {
-    mocks.installed.mockResolvedValueOnce({ installed: true, version: "0.3.0" });
+    mocks.installed.mockResolvedValueOnce({ installed: true, version: "0.4.0" });
     await expect(manager.get(project)).rejects.toThrow("too new");
     mocks.interpreter.mockResolvedValue("compatible-python.exe");
     await manager.restartIfInterpreterChanged(project);
