@@ -195,7 +195,11 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             if (!(root is ItemsControl items) || (name == "ItemSelected" && !(root is Selector)) || (name == "TabCaption" && !(root is TabControl)) || (name == "ItemInformation" && !SupportsItemInformation(root.GetType())) || ((name == "ColumnHeader" || name == "CellText") && !(root is DataGrid)))
                 return Error(name + " applies to " + type + " only.");
             if (RedactionPolicy.IsProtectedIdentity(root)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
-            int count = name == "ColumnHeader" ? ((DataGrid)root).Columns.Count : items.Items.Count;
+            bool ribbon = name == "ItemInformation" && HasType(root.GetType(), "System.Windows.Controls.Ribbon.Ribbon");
+            object? applicationMenu = ribbon ? Guard(() => root.GetType().GetProperty("ApplicationMenu")?.GetValue(root, null)) : null;
+            object? quickAccess = ribbon ? Guard(() => root.GetType().GetProperty("QuickAccessToolBar")?.GetValue(root, null)) : null;
+            var ribbonItems = ribbon ? RibbonItems(items, applicationMenu, quickAccess) : null;
+            int count = name == "ColumnHeader" ? ((DataGrid)root).Columns.Count : ribbonItems?.Count ?? items.Items.Count;
             string? problem = Range(indices[0], count, name == "CellText" ? "Row" : "Index");
             if (problem != null) return Error(problem);
             if (name == "CellText") { problem = Range(indices[1], ((DataGrid)root).Columns.Count, "Column"); if (problem != null) return Error(problem); }
@@ -214,8 +218,19 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             }
             else if (name == "ItemInformation")
             {
-                object item = items.ItemContainerGenerator.ContainerFromIndex(indices[0]) ?? items.Items[indices[0]];
-                result = (item.GetType().FullName ?? item.GetType().Name) + " : " + HeaderCaption(item, redaction, ct);
+                object item = ribbonItems != null ? ribbonItems[indices[0]] : items.ItemContainerGenerator.ContainerFromIndex(indices[0]) ?? items.Items[indices[0]];
+                string caption;
+                if (ribbon && ReferenceEquals(item, applicationMenu))
+                {
+                    string? rule = redaction.Match("Label");
+                    if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
+                    caption = Guard(() => item.GetType().GetProperty("Label")?.GetValue(item, null)) as string ?? "";
+                    if (caption.Length == 0) caption = HeaderCaption(item, redaction, ct);
+                    if (caption.Length == 0) caption = "Application Button";
+                }
+                else caption = HeaderCaption(item, redaction, ct);
+                if (ribbon && caption.Length == 0) caption = "[" + indices[0].ToString(CultureInfo.InvariantCulture) + "]";
+                result = (item.GetType().FullName ?? item.GetType().Name) + " : " + caption;
             }
             else if (name == "ColumnHeader")
             {
@@ -246,12 +261,24 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
 
         private static string? Range(int index, int count, string label) => count == 0 ? "There are no items." : index < 0 || index >= count ? label + " " + index + " is out of range (0?" + (count - 1) + ")." : null;
 
-        private static bool SupportsItemInformation(Type type)
+        private static List<object> RibbonItems(ItemsControl items, object? applicationMenu, object? quickAccess)
+        {
+            var result = new List<object>();
+            if (applicationMenu != null) result.Add(applicationMenu);
+            for (int i = 0; i < items.Items.Count; i++)
+                result.Add(items.ItemContainerGenerator.ContainerFromIndex(i) ?? items.Items[i]);
+            if (quickAccess != null) result.Add(quickAccess);
+            return result;
+        }
+
+        private static bool HasType(Type type, string fullName)
         {
             for (Type? current = type; current != null; current = current.BaseType)
-                if (current.FullName == "System.Windows.Controls.Primitives.MenuBase" || current.FullName == "System.Windows.Controls.Ribbon.Ribbon") return true;
+                if (current.FullName == fullName) return true;
             return false;
         }
+
+        private static bool SupportsItemInformation(Type type) => HasType(type, "System.Windows.Controls.Primitives.MenuBase") || HasType(type, "System.Windows.Controls.Ribbon.Ribbon");
 
         private static string HeaderCaption(object item, RedactionPolicy redaction, CancellationToken ct)
         {

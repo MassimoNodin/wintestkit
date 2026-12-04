@@ -1,3 +1,6 @@
+#if !NET48
+#pragma warning disable CS0436
+#endif
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -141,6 +144,25 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                 Assert.Equal("System.Windows.Controls.Separator : ", IndexedText(menu, "ItemInformation", "1"));
                 Assert.Equal("System.Windows.Controls.MenuItem : Edit", IndexedText(menu, "ItemInformation", "2"));
                 Assert.Equal("Index 3 is out of range (0?2).", Indexed(menu, "ItemInformation", "3").Message);
+            });
+        }
+
+        [Fact]
+        public void RibbonItemInformationIncludesMenuTabsAndQuickAccess()
+        {
+            OnSta(() =>
+            {
+                var menu = new System.Windows.Controls.Ribbon.RibbonApplicationMenu();
+                var ribbon = new System.Windows.Controls.Ribbon.Ribbon { ApplicationMenu = menu, QuickAccessToolBar = new System.Windows.Controls.Ribbon.RibbonQuickAccessToolBar() };
+                ribbon.Items.Add(new System.Windows.Controls.Ribbon.RibbonTab { Header = "Home" });
+                Assert.Equal("System.Windows.Controls.Ribbon.RibbonApplicationMenu : Application Button", IndexedText(ribbon, "ItemInformation", "0"));
+                Assert.Equal("System.Windows.Controls.Ribbon.RibbonTab : Home", IndexedText(ribbon, "ItemInformation", "1"));
+                Assert.Equal("System.Windows.Controls.Ribbon.RibbonQuickAccessToolBar : [2]", IndexedText(ribbon, "ItemInformation", "2"));
+                Assert.Equal("Index 3 is out of range (0?2).", Indexed(ribbon, "ItemInformation", "3").Message);
+                menu.Label = "File";
+                Assert.Equal("System.Windows.Controls.Ribbon.RibbonApplicationMenu : File", IndexedText(ribbon, "ItemInformation", "0"));
+                ribbon.ApplicationMenu = null; ribbon.QuickAccessToolBar = null;
+                Assert.Equal("System.Windows.Controls.Ribbon.RibbonTab : Home", IndexedText(ribbon, "ItemInformation", "0"));
             });
         }
 
@@ -863,3 +885,18 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
         }
     }
 }
+
+
+#if !NET48
+namespace System.Windows.Controls.Ribbon
+{
+    public class Ribbon : ItemsControl
+    {
+        public object? ApplicationMenu { get; set; }
+        public object? QuickAccessToolBar { get; set; }
+    }
+    public class RibbonApplicationMenu : HeaderedItemsControl { public string? Label { get; set; } }
+    public class RibbonTab : HeaderedItemsControl { }
+    public class RibbonQuickAccessToolBar : ItemsControl { }
+}
+#endif
