@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING, Any
 
-__version__ = "0.2.0rc2"
+__version__ = "0.3.0rc1"
 
 if TYPE_CHECKING:
     from wintestkit import clipboard as clipboard

@@ -24,7 +24,7 @@ const check = (id: string, status: DoctorCheck["status"], detail = "detail", hin
 const probes = (overrides: Partial<HealthProbes> = {}): HealthProbes => ({
   interpreter: async () => "C:/py/python.exe",
   interpreterExists: () => true,
-  packageInfo: async () => ({ installed: true, version: "0.2.0" }),
+  packageInfo: async () => ({ installed: true, version: "0.3.0" }),
   doctor: async () => [check("platform", "ok"), check("uia", "ok")],
   project: async () => ({ name: "demo", config: { "app.path": "C:/Apps/Demo.exe" } }),
   appRunning: () => true,
@@ -73,7 +73,7 @@ describe("doctor output", () => {
 });
 
 describe("gathering health", () => {
-  it.each(["0.1.0", "0.3.0", ...(ALLOW_PRERELEASE ? [] : ["0.2.1rc1"]), undefined])("blocks unsupported package %s before doctor runs", async (version) => {
+  it.each(["0.1.0", "0.4.0", ...(ALLOW_PRERELEASE ? [] : ["0.3.1rc1"]), undefined])("blocks unsupported package %s before doctor runs", async (version) => {
     let doctorCalled = false;
     const health = await gatherHealth(probes({
       packageInfo: async () => ({ installed: true, version }),
@@ -89,7 +89,7 @@ describe("gathering health", () => {
     const health = await gatherHealth(probes());
     expect(Object.keys(health)).toEqual([...STEP_IDS]);
     expect(Object.values(health).map((result) => result.state)).toEqual(Array(STEP_IDS.length).fill("ok"));
-    expect(health.package.version).toBe("0.2.0");
+    expect(health.package.version).toBe("0.3.0");
   });
   it("waits on earlier steps instead of failing the later ones", async () => {
     const health = await gatherHealth(probes({ interpreter: async () => undefined, project: async () => undefined }));
@@ -218,7 +218,7 @@ describe("setup tracker", () => {
 });
 
 it("blocks an installed inspector that differs from the core package", async () => {
-  const health = await gatherHealth(probes({ packageInfo: async () => ({ installed: true, version: "0.2.0rc3", inspectorVersion: "0.2.0rc1" }) }));
+  const health = await gatherHealth(probes({ packageInfo: async () => ({ installed: true, version: "0.3.0rc3", inspectorVersion: "0.3.0rc1" }) }));
   expect(health.package.state).toBe("broken");
   expect(health.package.issue?.kind).toBe("older");
 });

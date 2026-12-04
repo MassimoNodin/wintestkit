@@ -18,7 +18,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-inspector = ["wintestkit-inspector==0.2.0rc2"]
+inspector = ["wintestkit-inspector==0.3.0rc1"]
 # Optional WebView2 content support; it attaches to the running WebView2, no browser download.
 web = ["playwright==1.65.1"]
 

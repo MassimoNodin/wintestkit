@@ -39,11 +39,11 @@ def test_version_bump_updates_compatibility_bounds(tmp_path: Path) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(root / name, target)
     helpers = runpy.run_path(str(tmp_path / "scripts/bump_version.py"))
-    helpers["bump"]("0.2.0")
-    assert set(helpers["current"]().values()) == {"0.2.0"}
+    helpers["bump"]("0.3.0")
+    assert set(helpers["current"]().values()) == {"0.3.0"}
     changed = json.loads((tmp_path / "vscode/src/compatibility.json").read_text(encoding="utf-8"))
-    assert changed["python"] == {"minimum": "0.2.0", "maximumExclusive": "0.3.0"}
-    RELEASE["validate_compatibility"](changed, "0.2.0", "0.2.0", 1, 1)
+    assert changed["python"] == {"minimum": "0.3.0", "maximumExclusive": "0.4.0"}
+    RELEASE["validate_compatibility"](changed, "0.3.0", "0.3.0", 1, 1)
 
 
 @pytest.mark.parametrize(
@@ -179,10 +179,10 @@ def version_workspace(tmp_path: Path) -> Path:
     return tmp_path
 
 
-@pytest.mark.parametrize("version", ["0.2.0rc1", "0.2.0", "0.3.1", "1.0.0"])
+@pytest.mark.parametrize("version", ["0.3.0rc2", "0.3.0", "0.3.1", "1.0.0"])
 def test_bump_expands_upper_bound(version_workspace: Path, version: str) -> None:
     helpers = runpy.run_path(str(version_workspace / "scripts/bump_version.py"))
-    helpers["bump"](version, "0.2.0" if "rc" in version else None)
+    helpers["bump"](version, "0.3.2" if "rc" in version else None)
     bounds = json.loads((version_workspace / "vscode/src/compatibility.json").read_text())["python"]
     major, minor, _ = RELEASE["VERSIONS"]["release_version"](version)[0]
     assert bounds == {"minimum": version, "maximumExclusive": f"{major}.{minor + 1}.0"}
