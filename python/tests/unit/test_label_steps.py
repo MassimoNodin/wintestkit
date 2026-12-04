@@ -11,6 +11,7 @@ from wintestkit import runtime
 from wintestkit.app import App
 from wintestkit.engine import query
 from wintestkit.engine.locator import is_window_node
+from wintestkit.engine.properties import AsText
 from wintestkit.errors import AmbiguousElementError, ElementNotFoundError
 from wintestkit.finders import find_child, from_label, to_locator, window, wpf_object
 from wintestkit.labels import LabelSyntaxError
@@ -247,16 +248,19 @@ def test_name_combines_with_other_properties_and_reports_conflicts():
     )
     where = dict(locator.where)
     assert where["type:Name"] == "Button" and where["wpf:Ordinal"] == 2
-    assert where["wpf:Text"] == "OK" and where["clr:IsVisible"] is True
-    assert locator.automation_id == "ident"
+    assert where["wpf:NameText"] == "OK" and where["clr:IsVisible"] is True
+    assert where["clr:Name"] == AsText("ident")
     # The UIA form: the type, and the text and zero-based index as UIA fields.
     uia = locator.uia_form
     assert uia is not None and uia.index == 1 and uia.name == "OK"
     assert dict(uia.where)["type:Name"] == "Button"
-    with pytest.raises(ValueError, match="Name and WPFControlText both set wpf:Text"):
+    with pytest.raises(ValueError, match="Name and WPFControlText both set name"):
         to_locator(["Name", "WPFControlText"], ['WPFObject("Button", "OK")', "x"])
     named = to_locator(["Name", "WPFControlName"], ['WPFObject("A", "t")', "ident"])
-    assert named.automation_id == "ident" and dict(named.where)["wpf:Text"] == "t"
+    assert (
+        dict(named.where)["clr:Name"] == AsText("ident")
+        and dict(named.where)["wpf:NameText"] == "t"
+    )
     assert dict(to_locator("Name", 'WPFObject("save")').where) == {"clr:Name": "save"}
     for bad in ("WPFObject(", "Button", 'Window("Edit")', 7, 'WPFObject("A").WPFObject("B")'):
         with pytest.raises(ValueError):
@@ -408,3 +412,20 @@ def test_single_argument_window_node_round_trip(fake):
     assert fake.resolve(from_label(fake.app, text)) is fake.tree["main"]
     assert labels.parse_step(labels.format_step(labels.parse_step(text))) == labels.parse_step(text)
     assert labels.object_spec("MainView").name == "MainView"
+
+
+def test_label_uses_name_text_and_explicit_finder_uses_full_text(fake):
+    scroll = Node("ScrollViewer", "System.Windows.Controls.ItemsControl Items.Count:11")
+    scroll.name_text = ""
+    panel = fake.tree["main"].children[0]
+    panel.children.append(scroll)
+    scroll.parent = panel
+    assert (
+        fake.resolve(root_of(fake).wpf_object("Grid", "").wpf_object("ScrollViewer", "", 1))
+        is scroll
+    )
+    assert (
+        fake.resolve(find_child(fake.app, "Name", 'WPFObject("ScrollViewer", "", 1)', None))
+        is scroll
+    )
+    assert fake.resolve(find_child(root_of(fake), "WPFControlText", scroll.text, None)) is scroll

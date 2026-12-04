@@ -364,7 +364,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
                 Key = method.Key, Name = method.Name, DeclaringType = method.DeclaringType.FullName ?? method.DeclaringType.ToString(),
                 ReturnType = method.ReturnType.FullName ?? method.ReturnType.ToString(), Visibility = method.Visibility == "protected internal" ? "protectedInternal" : method.Visibility == "private protected" ? "privateProtected" : method.Visibility, IsStatic = method.IsStatic,
                 Parameters = method.Parameters.Select(parameter => new MethodParameterDto { Name = parameter.Name, Type = parameter.ParameterType.FullName ?? parameter.ParameterType.ToString(), IsOut = parameter.IsOut }).ToArray(),
-                UnsupportedReason = method.UnsupportedReason
+                UnsupportedReason = method.UnsupportedReason ?? method.SpyRefusalReason
             }).ToArray(), token).ConfigureAwait(false);
             return NewPage(objectId, generation, "spy.methods", "", methods, Array.Empty<Diagnostic>(), size, token);
         }, ct);
@@ -395,7 +395,18 @@ namespace WinTestKit.Inspector.Agent.Inspection
         {
             CheckCount(memberKeys.Count, ProtocolLimits.MaxBindingKeys, true);
             object target = GetObject(objectId, generation, out Dispatcher dispatcher);
-            return await executor.ExecuteAsync(dispatcher, () => inspector.GetBindings(target, memberKeys, registry, dispatcher), token).ConfigureAwait(false);
+            var results = new List<BindingInfoDto>();
+            if (memberKeys.Count == 0)
+                return await executor.ExecuteAsync(dispatcher, t => inspector.GetBindings(target, memberKeys, registry, dispatcher, t), token).ConfigureAwait(false);
+            var bindingRequest = new ObjectInspector.BindingRequest();
+            await executor.ExecuteSlicedAsync(dispatcher, memberKeys, (key, sliceToken) =>
+            {
+                var one = inspector is ObjectInspector objectInspector
+                    ? objectInspector.GetBindings(target, new[] { key }, registry, dispatcher, bindingRequest, sliceToken)
+                    : inspector.GetBindings(target, new[] { key }, registry, dispatcher, sliceToken);
+                results.AddRange(one);
+            }, token).ConfigureAwait(false);
+            return results;
         }, ct);
 
         public Task<ReleaseResult> ReleaseAsync(IReadOnlyList<ReleaseItem> objects, CancellationToken ct) => RunAsync(token =>

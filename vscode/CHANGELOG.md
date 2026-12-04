@@ -7,6 +7,43 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- Avoid creating native windows when reading uncreated control handles; report missing adapter indexes as not found.
+
+- Fix hosted WinForms adapter label navigation and round trips.
+
+- Fix automatic reads and hosted control handles and paths.
+
+- Fix Spy property visibility, duplicate rows, process details, and hosted control parent labels.
+
+- Fix managed object values, template visibility, and attached property discovery.
+
+- Improve Spy property safety and paging capacity.
+
+- Show process metadata in the Spy properties sidebar.
+
+- Show available legacy helper properties in the Spy.
+
+- Show native window index and Unicode status, and improve hosted control window details.
+
+- Clarified attached properties, combined duplicate managed property rows, and read each merged row once; discover registered properties without initializing unrelated types.
+
+- Show legacy WPF names and paths in Spy Standard rows.
+
+- Align the WPF object tree and grid ordinal values with existing suites.
+
+- Correct WPF text, name, and attached automation ID identification values.
+
+- **Python:** Bound full UI Automation property reads when providers are slow.
+
+- **Spy:** Keep managed properties loading during picks and use the refreshed tree node for inspection.
+
+- **Inspector:** Discover attached properties in the background and avoid catalog scans when reading bindings.
+
+- Spy: Arm picking without waiting for the previous Properties load, restore it on cancellation, and wait up to 10 seconds for busy inspector work during reveal. Bindings now show only bound properties.
+
+- **Inspector:** Binding reads yield between properties, and slow or blocked requests include improved timing diagnostics.
+- **Spy:** Picking waits for earlier inspector work and stops loading the previous selection.
+
 ## [0.2.0rc2] - 2026-12-02
 
 Second 0.2 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.2.0rc2"`; add the `web` extra (`"wintestkit[inspector,web]==0.2.0rc2"`) for WebView2 content.

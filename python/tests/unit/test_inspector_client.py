@@ -39,6 +39,23 @@ FACTS = ProcessFacts(IDENTITY, "app.exe", "x64", "net10", True, 1, "S-1-1", "med
 TOKEN = "A" * 43 + "="
 
 
+def test_limit_exceeded_retries_only_once() -> None:
+    count = 0
+
+    def handler(request: dict[str, Any]) -> object:
+        nonlocal count
+        count += 1
+        return {"id": request["id"], "error": {"code": "limitExceeded", "message": "limit"}}
+
+    client = InspectorClient(ScriptedTransport(handler), session())
+    try:
+        with pytest.raises(InspectorLimitError):
+            client._request("members", {}, time.monotonic() + 1)
+        assert count == 2
+    finally:
+        client.close()
+
+
 @pytest.mark.parametrize("method", ["state.get", "act.invoke"])
 def test_dispatcher_busy_retries_until_success(method: str) -> None:
     count = 0
@@ -1445,6 +1462,8 @@ def test_dispatcher_diagnostics_are_preserved_and_whitelisted(reason: str) -> No
                     "queuedMs": 10,
                     "ranMs": 2000,
                     "runningForMs": 2500,
+                    "runningMethod": "bindings",
+                    "runningObjectId": "object-1",
                     "escalated": True,
                     "secret": "hidden",
                     "dispatcherBusy": "invalid",
@@ -1460,7 +1479,48 @@ def test_dispatcher_diagnostics_are_preserved_and_whitelisted(reason: str) -> No
     elif reason == "workTimeout":
         assert "request read ran 2000 ms" in hint and "UI thread is busy" not in hint
     else:
-        assert "running for 2500 ms" in hint and "UI thread is busy" not in hint
+        assert "request (bindings) has been running for 2500 ms" in hint
+        assert error.details["runningObjectId"] == "object-1"
+
+
+def test_client_waits_for_agent_timeout_and_logs_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import logging
+
+    records: list[str] = []
+    monkeypatch.setattr(
+        logging.getLogger("wintestkit.inspector.client"),
+        "info",
+        lambda fmt, *args: records.append(fmt % args),
+    )
+
+    def handler(request: dict[str, Any]) -> object | None:
+        if request["method"] != "bindings":
+            return {"id": request["id"], "result": {"closed": True}}
+        response = {
+            "id": request["id"],
+            "error": {
+                "code": "dispatcherUnavailable",
+                "message": "late",
+                "details": {"reason": "workTimeout", "ranMs": 120},
+            },
+        }
+        threading.Timer(0.13, transport.feed, args=(response,)).start()
+        return None
+
+    transport = ScriptedTransport(handler)
+    client = InspectorClient(transport, session(), request_timeout=0.1)
+    try:
+        with pytest.raises(InspectorError) as error:
+            client._request(
+                "bindings", {"objectId": "object-1", "private": "do-not-log"}, time.monotonic() + 1
+            )
+        assert error.value.details["ranMs"] == 120
+        assert "object-1" in records[0] and "ranMs" in records[0]
+        assert "do-not-log" not in records[0]
+    finally:
+        client.close()
 
 
 def test_wire_timeout_has_headroom_and_preserves_server_details() -> None:

@@ -74,7 +74,7 @@
     for (const [title, categories] of groups) {
       const group = document.createElement("details"); group.open = selectedWpf || title === "Managed type"; group.append(managedNode("summary", title));
       if (title === "Managed type") { const type = data.object.type; group.append(managedNode("p", `Full name: ${type.fullName}; assembly: ${type.assemblyName}; base types: ${type.baseTypes.join(", ")}`)); }
-      if (title === "Bindings") for (const binding of data.bindings || []) group.append(managedNode("div", `${binding.memberKey}: ${binding.kind}; ${binding.status}; ${binding.path || ""}`));
+      if (title === "Bindings") { const bindings = (data.bindings || []).filter((binding) => binding.kind !== "none"); for (const binding of bindings) group.append(managedNode("div", `${binding.memberKey}: ${binding.kind}; ${binding.status}; ${binding.path || ""}`)); if (!bindings.length) { const empty = managedNode("p", "No bindings"); empty.className = "muted"; group.append(empty); } }
       else data.rows.filter((row) => categories.includes(row.member.category)).forEach((row) => renderRow(row, group));
       if (data.page && !data.page.complete) { group.append(managedNode("p", "Partial list")); if (data.page.nextToken) group.append(managedButton("Load more", () => post("managedLoadMore", { group: title }))); }
       (title === "Dependency/attached properties" ? wpfRoot : root).append(group);
@@ -1035,8 +1035,8 @@
     VisibleOnScreen: "Whether the object is inside the visible part of the screen.",
     Width: "Width of the bounding rectangle, in pixels.",
     ClrFullClassName: "The full .NET type name of the object.", ClrClassName: "The .NET type name of the object, without its namespace.",
-    WPFControlName: "The control's AutomationId, or its x:Name when it has none. find(..., \"WPFControlName\", ...) matches this value.", WinFormsControlName: "The control's Name property.",
-    WPFControlOrdinalNo: "The control's position, counting from 1, among sibling objects of the same type with the same text.",
+    WPFControlName: "The x:Name (FrameworkElement.Name). find(..., \"WPFControlName\", ...) matches this value.", WinFormsControlName: "The control's Name property.",
+    WPFControlOrdinalNo: "The column display position for grid cells and column headers; otherwise the position among siblings of the same type.",
     WPFControlText: "The text the control shows.", WinFormsControlText: "The text the control shows.",
   };
   const standardDescription = (name, value) => [["Name", name], ["Value", value === undefined || value === null ? "Unknown" : value === "" ? '""' : String(value)], ["Group", "Standard"], ["Meaning", STANDARD_MEANING[name]]];
@@ -1073,7 +1073,7 @@
     const table = {
       "Window Class": w.className, "Control ID": controlId, Text: w.text, Handle: handleText(w.handle), Styles: styleText(w.styles, w.unknownStyle),
       "Raw Style": hexText(w.rawStyle), "Extended Styles": styleText(w.exStyles, w.unknownExStyle), "Raw Extended Style": hexText(w.rawExStyle),
-      "Process ID": w.processId, "Thread ID": w.threadId, "Owner Window": handleText(w.owner), "Parent Window": handleText(w.parent),
+      Index: w.index, Unicode: w.unicode, "Process ID": w.processId, "Thread ID": w.threadId, "Owner Window": handleText(w.owner), "Parent Window": handleText(w.parent),
       "Window Rect": rectText(w.rect), "Client Rect": rectText(w.clientRect), "Window Visible": w.visible, "Window Enabled": w.enabled, Topmost: w.topmost, DPI: w.dpi,
     };
     const names = basic ? ["Window Class", "Control ID", "Text", "Handle", "Styles"] : Object.keys(table);
@@ -1139,6 +1139,7 @@
     const row = rowOf(event), item = row && rowItems.get(row.dataset.key);
     if (!item) return;
     if (event.target.closest("button, a, input, select, textarea")) return;
+    if (item.input && item.invoke?.enabled) { item.invoke.open(); return; }
     const cell = event.target.closest("th, td"), anchor = { x: event.clientX, y: event.clientY };
     if (cell === row.cells[0]) copyCell(item, cell, true, anchor);
     else if (cell === row.cells[1]) copyCell(item, cell, false, anchor);
@@ -1190,10 +1191,26 @@
   const sidebarTabs = ["properties", "fields", "methods"].map((name) => element("sidebar-tab-" + name));
   // The method whose argument form is open, with what was typed; it survives the redraws that follow every snapshot.
   let invokeForm;
+  let inputSelection;
+  const inputDrafts = new Map(), inputResults = new Map();
   const INVOKE_NUMBERS = ["System.Int32", "System.Int64", "System.Single", "System.Double", "System.Decimal"];
-  const invokeKind = (type) => type === "System.String" ? "string" : type === "System.Boolean" ? "boolean" : INVOKE_NUMBERS.includes(type) ? "number" : "enum";
+  const invokeKind = (type) => type === "int" ? "int" : type === "System.String" ? "string" : type === "System.Boolean" ? "boolean" : INVOKE_NUMBERS.includes(type) ? "number" : "enum";
   const invokeDefaults = (method) => (method.parameters || []).map((parameter) => ({ kind: invokeKind(parameter.type) === "enum" ? "enum" : "value", text: invokeKind(parameter.type) === "boolean" ? "false" : "" }));
   const methodLabel = (method) => method.name + "(" + (method.parameters || []).map((parameter) => (parameter.isOut ? "out " : "") + parameter.type + " " + parameter.name).join(", ") + ")";
+  function inputRow(method, label, helper, reason) {
+    const key = (helper ? "helper:" + method.name : "index:" + method.memberKey);
+    method = { ...method, key };
+    const result = inputResults.get(key), enabled = !reason;
+    const open = () => {
+      let draft = inputDrafts.get(key);
+      if (!draft) { draft = invokeDefaults(method); inputDrafts.set(key, draft); }
+      invokeForm = { key, rowKey: (helper ? "Standard/" : ".NET/") + label, draft, read: true };
+      renderSidebar();
+    };
+    return { name: label, input: true, value: result?.reading ? "reading…" : result?.error || result?.value,
+      error: !!result?.error, tooltip: reason, invoke: { enabled, reason, open },
+      after: () => invokeForm?.key === key ? [invokeFormRow(method, {}, { helper, label })] : [] };
+  }
   /** Whether a method can be called, or the reason it cannot. */
   function invokeAvailability(method, methods) {
     const parameters = method.parameters || [];
@@ -1207,10 +1224,10 @@
     if (rowKey) rowByKey(rowKey)?.focus();
   }
   /** The typed argument inputs of one method, in a row of their own under it. */
-  function invokeFormRow(method, methods) {
+  function invokeFormRow(method, methods, read) {
     const form = invokeForm, row = document.createElement("tr"), cell = document.createElement("td"), box = document.createElement("div");
     row.className = "invoke-row"; row.dataset.for = method.key; cell.colSpan = 3;
-    box.className = "invoke-form"; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Invoke " + methodLabel(method));
+    box.className = "invoke-form"; box.setAttribute("role", "group"); box.setAttribute("aria-label", (read ? "Enter " + read.label : "Invoke " + methodLabel(method)));
     (method.parameters || []).forEach((parameter, index) => {
       const kind = invokeKind(parameter.type), draft = form.draft[index], field = document.createElement("div"), label = document.createElement("label");
       field.className = "invoke-field"; label.htmlFor = "invoke-arg-" + index; label.textContent = `${parameter.name || "argument"} (${parameter.type})`;
@@ -1222,6 +1239,7 @@
       } else {
         input = document.createElement("input"); input.type = "text"; input.maxLength = 4096; input.autocomplete = "off"; input.spellcheck = false; input.value = draft.text;
         if (kind === "number") input.inputMode = "decimal";
+        if (kind === "int") { input.type = "number"; input.step = "1"; input.inputMode = "numeric"; }
         if (kind === "enum") input.placeholder = "Enum name or flags";
         input.disabled = draft.kind === "null";
         input.addEventListener("input", () => { draft.text = input.value; });
@@ -1239,8 +1257,14 @@
     });
     const actions = document.createElement("div"), submit = document.createElement("button");
     actions.className = "invoke-actions";
-    submit.id = "invoke-submit"; submit.type = "button"; submit.textContent = "Invoke"; submit.disabled = !!methods.invoking;
-    submit.addEventListener("click", () => post("managedInvoke", { memberKey: method.key, arguments: form.draft.map((item) => ({ kind: item.kind, text: item.kind === "null" ? "" : item.text })) }));
+    submit.id = "invoke-submit"; submit.type = "button"; submit.textContent = read ? "Read" : "Invoke"; submit.disabled = !!methods.invoking;
+    submit.addEventListener("click", () => {
+      const args = form.draft.map((item) => ({ kind: item.kind, text: item.kind === "null" ? "" : item.text }));
+      if (!read) { post("managedInvoke", { memberKey: method.key, arguments: args }); return; }
+      if (read.helper && args.some((arg) => !/^-?\d+$/.test(arg.text) || !Number.isSafeInteger(Number(arg.text)) || Number(arg.text) < -2147483648 || Number(arg.text) > 2147483647)) { inputResults.set(method.key, { error: "Enter a valid integer." }); renderSidebar(); return; }
+      inputResults.set(method.key, { reading: true });
+      post(read.helper ? "helperRead" : "managedIndexRead", read.helper ? { name: method.name, arguments: args.map((arg) => Number(arg.text)) } : { memberKey: method.memberKey, arguments: args }); renderSidebar();
+    });
     const cancel = managedButton("Cancel", closeInvokeForm); cancel.id = "invoke-cancel";
     actions.append(submit, cancel);
     box.append(actions);
@@ -1510,7 +1534,7 @@
     const status = element("wpf-details-note");
     // Values that timed out one by one mean the UI thread is busy even when the request itself answered.
     const busyRead = selectedWpf && !!managedSnapshot?.busyRead && !entry?.wpfBlocked && !managedSnapshot?.failure;
-    status.hidden = !busyRead && (!selectedWpf || (managedSnapshot?.state === "ready" && !isBusy(entry?.wpfBlocked || managedSnapshot?.failure)) || !(entry?.wpfMissing || entry?.wpfBlocked || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
+    status.hidden = !!managedSnapshot?.loading || !busyRead && (!selectedWpf || (managedSnapshot?.state === "ready" && !isBusy(entry?.wpfBlocked || managedSnapshot?.failure)) || !(entry?.wpfMissing || entry?.wpfBlocked || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
     element("sidebar-attach-status").textContent = busyRead ? BUSY_READ_NOTE : entry?.wpfBlocked ? attachHeader(entry.wpfBlocked) : managedSnapshot?.failure ? attachHeader(managedSnapshot.failure) : (managedSnapshot?.state ? `${managedSnapshot.state}: ${managedMessages[managedSnapshot.state] || ""}` : "WPF details not loaded");
     element("wpf-details-attach").hidden = busyRead || isBusy(entry?.wpfBlocked || managedSnapshot?.failure);
     sidebarActions.hidden = !selectedWpf || managedSnapshot?.state !== "ready";
@@ -1524,8 +1548,9 @@
     const everything = sidebarShowAll || !!query;
     const pinnedOnly = sidebarTab === "properties" && !everything;
     const group = (name, rows) => {
-      const matched = rows.filter((row) => (!pinnedOnly || basicSet.has(name + "/" + row.name)) && (row.searchContext || matches(row.name, row.value)));
-      if (!matched.length) return;
+      const matched = rows.filter((row) => (name === "Process" || (name === "Standard" && selectedProperties?.process) || !pinnedOnly || basicSet.has(name + "/" + row.name)) && (row.searchContext || matches(row.name, row.value)));
+      const emptyBindings = name === "Bindings" && !matched.length && !query && sidebarShowAll && managedSnapshot?.object;
+      if (!matched.length && !emptyBindings) return;
       if (body.children.length) {
         const gap = document.createElement("tr"), cell = document.createElement("td");
         gap.className = "sidebar-gap"; gap.setAttribute("aria-hidden", "true"); cell.colSpan = 3; gap.append(cell); body.append(gap);
@@ -1535,6 +1560,7 @@
       const button = managedButton(name, () => { sidebarCollapsed[name] = !sidebarCollapsed[name]; vscode.setState?.({ ...(vscode.getState?.() || {}), sidebarCollapsed }); renderSidebar(); });
       button.setAttribute("aria-expanded", String(!sidebarCollapsed[name])); th.append(button); heading.append(th); body.append(heading);
       if (sidebarCollapsed[name]) { count += matched.length; return; }
+      if (emptyBindings) { const row = document.createElement("tr"), cell = document.createElement("td"); cell.colSpan = 3; cell.className = "muted"; cell.textContent = "No bindings"; row.append(cell); body.append(row); return; }
       const openHeights = [];
       for (const item of matched) {
         const key = name + "/" + (item.depth > 1 ? item.rowKey || item.name : item.name);
@@ -1552,6 +1578,7 @@
         if (item.select) { const button = managedButton(String(item.value), () => nodes.has(item.select) ? choose(item.select) : post("select", { nodeId: item.select })); value.append(button); }
         else if (!item.link) value.textContent = displayValue(item);
         if (item.tooltip) value.title = item.tooltip;
+        if (item.error) value.classList.add("error");
         if (item.countLabel) { const badge = document.createElement("span"); badge.className = "property-count"; badge.textContent = item.countLabel; value.append(badge); }
         if (item.context) { const tag = document.createElement("span"); tag.className = "managed-context"; tag.textContent = item.context; tag.title = item.context === "property" ? "Property: shown here because it is open" : "Field: shown here because it is open"; label.append(tag); }
         const actions = document.createElement("td"); actions.className = "property-actions";
@@ -1562,7 +1589,7 @@
         if (item.action) actions.append(item.action());
         else if (item.invoke || item.menu?.read) {
           const button = document.createElement("button"), icon = document.createElement("span");
-          const invoke = item.invoke, label = invoke ? "Invoke\u2026" : "Read again";
+          const invoke = item.invoke, label = invoke ? (item.input ? "Enter\u2026" : "Invoke\u2026") : "Read again";
           button.type = "button"; button.className = "icon-button secondary row-action-button"; button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
           button.disabled = !!invoke && !invoke.enabled; icon.className = "codicon " + (invoke ? "codicon-play" : "codicon-refresh"); icon.setAttribute("aria-hidden", "true"); button.append(icon);
           button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { if (item.rowKey) expandedManaged.delete(item.rowKey); post("managedRead", item.menu.address); } }); actions.append(button);
@@ -1575,7 +1602,7 @@
     };
     if (sidebarTab === "methods") {
       const methods = managedSnapshot?.methods;
-      if (invokeForm && !(methods?.items || []).some((method) => method.key === invokeForm.key)) invokeForm = undefined;
+      if (invokeForm && !invokeForm.read && !(methods?.items || []).some((method) => method.key === invokeForm.key)) invokeForm = undefined;
       const items = (methods?.items || []).map((method) => methodItem(method, methods));
       for (const [isStatic, heading] of [[false, "Instance methods"], [true, "Static methods"]]) group(heading, items.filter((_, index) => !!methods.items[index].isStatic === isStatic));
       if (!managedSnapshot?.object) empty.textContent = "Methods unavailable for this selection.";
@@ -1595,6 +1622,11 @@
     else if (sidebarTab === "fields") {
       const rows = [...managedRows(true), ...managedRows(true, { rows: managedSnapshot?.bindingObjects, scope: BINDING_SCOPE }), ...managedRows(true, { rows: managedSnapshot?.stylingObjects, scope: STYLING_SCOPE })];
       for (const [isStatic, heading] of fieldGroups) group(heading, rows.filter((row) => !!row.isStatic === isStatic)); empty.textContent = query ? "No matching fields." : "No fields loaded.";
+    } else if (selectedProperties?.process) {
+      const process = selectedProperties.process, entry = nodes.get(selected), exe = entry?.node.info.processName || entry?.node.info.name || process.ProcessName?.value || "";
+      const name = WtkTreeLabels.legacyProcessLabel(exe);
+      group("Standard", Object.entries({ Name: name, FullName: `Sys.${name}`, Parent: "Sys", Exists: true, ChildCount: entry?.loaded ? entry.children.querySelectorAll(":scope > li > .node").length : undefined, Index: process.Index?.value }).map(([name, value]) => ({ name, value: value ?? "Unknown" })));
+      group("Process", Object.entries(process).filter(([name]) => name !== "Index").map(([name, field]) => ({ name, value: field.value ?? "Unknown", tooltip: field.reason })));
     } else if (selectedProperties) {
       const p = selectedProperties, info = p.info || {}, raw = p.properties || {}, entry = nodes.get(selected), parent = nodes.get(entry?.parentId);
       // The loaded tree is the first source; the ancestors the host sent with the selection are the fallback.
@@ -1602,7 +1634,7 @@
       for (let up = entry; up && ancestry.length < 64; up = nodes.get(up.parentId)) ancestry.unshift({ nodeId: up.node.nodeId, label: up.name, node: up.node });
       const fromHost = (p.ancestors || []).map((ancestor) => ({ nodeId: ancestor.nodeId, node: ancestor, label: WtkTreeLabels.labelsFor([ancestor])[0] }));
       const route = (entry && ancestry.length > 1 ? ancestry.slice(0, -1) : fromHost).filter((item) => item.node.info.controlType !== "Process");
-      const actualParent = parent ? { nodeId: parent.node.nodeId, label: parent.name } : route.at(-1);
+      const actualParent = parent ? { nodeId: parent.node.nodeId, label: parent.name, node: parent.node } : route.at(-1);
       const ownNode = entry?.node ?? { nodeId: selected, source: p.source, info, identity: { type: raw.ClrFullClassName, xName: raw[nameKey(p.source)] } };
       const ownLabel = entry?.name || WtkTreeLabels.labelsFor([ownNode])[0];
       // The chain is read by finders.from_label when every level is a WPFObject or Window step, below the process.
@@ -1613,46 +1645,63 @@
       // Labels read in the full visual tree name objects the Python library cannot find by that label.
       if (labelChain && !templateParts) labelCopy = { chain: labelChain, code: WtkTreeLabels.copyAsCode(labelChain) };
       const locatorPath = labelChain || (suggestion?.unique && suggestion.window ? [suggestion.window.code, ...suggestion.helpers.map((helper) => helper.attributeName + " = " + helper.code), suggestion.code].join("\n") : [...route.map((item) => item.label), ownLabel].join("."));
+      const legacyOwn = WtkTreeLabels.legacyLabel(ownNode);
+      const legacyRoute = route.map((item) => WtkTreeLabels.legacyLabel(item.node));
+      if (p.source === "winforms" && ownNode.adapterIndex) {
+        const windowEnd = route.findIndex((item) => item.node.windowNode);
+        const formsStart = route.findIndex((item) => item.node.source === "winforms");
+        if (windowEnd >= 0) legacyRoute.splice(windowEnd + 1, legacyRoute.length, WtkTreeLabels.formatAdapter(ownNode.adapterIndex), ...(formsStart >= 0 ? route.slice(formsStart).map((item) => WtkTreeLabels.legacyLabel(item.node)) : []));
+      }
+      const legacyFullName = exe ? ["Sys", WtkTreeLabels.legacyProcessLabel(exe), ...legacyRoute, legacyOwn].join(".") : locatorPath;
+      const legacyParent = p.source === "winforms" && ownNode.adapterIndex && actualParent?.node?.source !== "winforms" ? WtkTreeLabels.formatAdapter(ownNode.adapterIndex) : actualParent?.node?.info.controlType === "Process" ? WtkTreeLabels.legacyProcessLabel(exe) : actualParent?.node ? WtkTreeLabels.legacyLabel(actualParent.node) : exe ? WtkTreeLabels.legacyProcessLabel(exe) : undefined;
       // Left and Top are measured from the containing window; a window reports its place on the screen.
       const windowRect = route[0]?.node?.info?.rect;
       const offset = (own, origin) => typeof own !== "number" ? undefined : typeof origin === "number" ? own - origin : own;
       const nameAlias = p.source === "winforms" ? "WinFormsControlName" : "WPFControlName";
-      const lookAlikes = entry ? [...nodes.values()].filter((other) => other.parentId === entry.parentId && other.node.source === entry.node.source && (other.node.identity?.type || "") === (entry.node.identity?.type || "") && (other.node.info.name || "") === (entry.node.info.name || "")).sort((a, b) => a.index - b.index) : [];
-      const ordinal = Number.isInteger(entry?.node.wpfOrdinal) ? entry.node.wpfOrdinal : lookAlikes.includes(entry) ? lookAlikes.indexOf(entry) + 1 : undefined;
-      const aliases = isManaged(p.source) ? ["ClrClassName", "ClrFullClassName", nameAlias, ...(p.source === "wpf" ? ["WPFControlOrdinalNo"] : []), textKey(p.source)] : [];
+      const aliases = isManaged(p.source) ? ["ClrClassName", "ClrFullClassName", nameAlias, ...(p.source === "wpf" ? ["WPFControlAutomationId", "WPFControlOrdinalNo"] : []), textKey(p.source)] : [];
+      const helperNames = Object.keys(raw).filter((name) => /^w[A-Z]/.test(name));
+      aliases.push(...helperNames);
       // An object whose children were never listed (a picked leaf's sibling branches, a collapsed row) has them loaded
       // in the background, without opening its row, so ChildCount shows a number instead of Unknown.
       if (entry && entry.node.hasChildren && !entry.loaded && !entry.loading && !entry.wpfBlocked) { entry.loading = true; entry.row.setAttribute("aria-busy", "true"); post("expand", { nodeId: selected }); }
       const listed = entry?.loaded ? entry.children.querySelectorAll(":scope > li > .node").length : 0;
       const standard = {
         ChildCount: entry?.node.hasChildren === false ? 0 : entry?.loaded ? (entry.children.querySelector(":scope > .tree-message button") ? `${listed}+` : listed) : undefined,
-        Enabled: info.isEnabled, Exists: true, FullName: locatorPath,
+        Enabled: info.isEnabled, Exists: true, FullName: isManaged(p.source) ? legacyFullName : locatorPath,
         Height: info.rect?.height, Left: offset(info.rect?.left, windowRect?.left),
-        Name: WtkTreeLabels.pasteable(ownNode) ? ownLabel : (isManaged(p.source) && raw[nameKey(p.source)]) || info.name, Parent: actualParent?.label, ScreenLeft: info.rect?.left, ScreenTop: info.rect?.top,
+        Name: isManaged(p.source) ? legacyOwn : (WtkTreeLabels.pasteable(ownNode) ? ownLabel : (isManaged(p.source) && raw[nameKey(p.source)]) || info.name), Parent: isManaged(p.source) ? legacyParent : actualParent?.label, ScreenLeft: info.rect?.left, ScreenTop: info.rect?.top,
         Top: offset(info.rect?.top, windowRect?.top), Visible: isManaged(p.source) ? raw.Visible : undefined, VisibleOnScreen: info.isOffscreen === undefined ? undefined : !info.isOffscreen, Width: info.rect?.width,
         ClrFullClassName: raw.ClrFullClassName, [textKey(p.source)]: raw[textKey(p.source)],
-        ClrClassName: raw.ClrFullClassName ? String(raw.ClrFullClassName).split(/[.+]/).pop() : undefined, [nameAlias]: raw.AutomationId || info.automationId || raw[nameKey(p.source)] || "", WPFControlOrdinalNo: ordinal,
+        ClrClassName: raw.ClrFullClassName ? String(raw.ClrFullClassName).split(/[.+]/).pop() : undefined, [nameAlias]: raw[nameKey(p.source)] || "", WPFControlAutomationId: raw.WPFControlAutomationId, WPFControlOrdinalNo: raw.WPFControlOrdinalNo,
       };
-      const rowFor = (name) => ({ name, value: standard[name], description: [...standardDescription(name, standard[name]), ...(templateParts && labelChain && (name === "Name" || name === "FullName") ? [["Not pasteable", "Template parts are shown, so this label is read in the full visual tree. Turn Show template parts off to copy a label the Python library can resolve."]] : [])], ...(name === "Parent" && actualParent ? { select: actualParent.nodeId } : {}) });
+      Object.assign(standard, Object.fromEntries(helperNames.map((name) => [name, raw[name]])));
+      const helperDescription = { wItemCount: "Number of items.", wItemList: "Item text separated by |.", wListSeparator: "Separator used between item texts.", wSelectedItem: "Selected item index.", wText: "Control text.", wIsDropDownOpened: "Whether the drop-down is open.", wSelectedItems: "Selected item texts.", wFocus: "Focused item index.", wTabCount: "Number of tabs.", wFocusedTab: "Selected tab index.", wRowCount: "Number of rows.", wColumnCount: "Number of columns.", wSelection: "Selected text.", wSelectionStart: "Selection start offset.", wSelectionEnd: "Selection end offset.", wLimit: "Maximum text length.", wExpanded: "Whether the control is expanded.", wState: "Toggle state: 0, 1, or 2 for indeterminate.", wChecked: "Whether the radio button is checked.", wMin: "Minimum value.", wMax: "Maximum value.", wPosition: "Current value." };
+      const rowFor = (name) => ({ name, value: standard[name], description: [...(helperDescription[name] ? [["Meaning", helperDescription[name]]] : standardDescription(name, standard[name])), ...(templateParts && labelChain && (name === "Name" || name === "FullName") ? [["Not pasteable", "Template parts are shown, so this label is read in the full visual tree. Turn Show template parts off to copy a label the Python library can resolve."]] : [])], ...(name === "Parent" && actualParent ? { select: actualParent.nodeId } : {}) });
       const names = ["ChildCount", "Enabled", "Exists", "FullName", "Height", "Left", "Name", "Parent", "ScreenLeft", "ScreenTop", "Top", "Visible", "VisibleOnScreen", "Width"];
-      const sections = [["Standard", names.map(rowFor)]];
+      const indexed = (p.indexedHelpers || []).map((helper) => {
+        const label = helper.name + "(" + (helper.parameters || []).map((parameter) => parameter.name).join(", ") + ")";
+        const row = inputRow(helper, label, true);
+        row.tooltip = ({ wItem: "Text of the item at Index.", wSelected: "Whether the item at Index is selected.", wTabCaption: "Caption of the tab at Index.", wItemInformation: "Type and caption of the item at Index.", wColumn: "Header of the column at Index.", wValue: "Text of the cell at Row and Column." })[helper.name] + " Indexes start at 0.";
+        return row;
+      });
+      const sections = [["Standard", [...names.map(rowFor), ...helperNames.map(rowFor), ...indexed]]];
       if (p.window) sections.push(["Win32 Window", windowRows(p.window, false)]);
       // The Win32 Window group already says these; each value appears once.
       const windowCovered = new Set(p.window ? ["ClassName", "NativeWindowHandle", "ProcessId"] : []);
       // Each value appears once: x:Name is Name, IsEnabled is Enabled, Bounds is the rectangle rows above.
-      const represented = new Set([...names, "MappedName", "x:Name", "ControlName", "IsEnabled", "Bounds", "ClrFullClassName", textKey(p.source)]);
+      const represented = new Set([...helperNames, ...names, "MappedName", "x:Name", "ControlName", "IsEnabled", "Bounds", "ClrFullClassName", "WPFControlAutomationId", textKey(p.source)]);
       if (isManaged(p.source)) {
-        // AutomationId is the attached AutomationProperties.AutomationId, or empty.
+        // AutomationId is the UIA peer id, which can fall back to x:Name.
         const extended = Object.entries(raw).filter(([name]) => !represented.has(name)).map(([name, value]) => ({ name, value: name === "AutomationId" ? (value ?? info.automationId ?? "") : value }));
         if (!extended.some((row) => row.name === "AutomationId")) extended.unshift({ name: "AutomationId", value: info.automationId ?? "" });
         sections.push(["Extended", extended]);
       }
       const managed = managedRows(false).filter((row) => row.depth > 1 || row.category === "typeMetadata" || !["Name", "IsEnabled"].includes(row.name)).map((row) => row.depth === 1 && row.category !== "typeMetadata" && row.name !== textKey(p.source) && represented.has(row.name) ? { ...row, name: "CLR " + row.name } : row);
       if (isManaged(p.source) && !managed.some((row) => row.name === "ClrFullClassName")) managed.unshift({ ...rowFor("ClrFullClassName"), category: "typeMetadata", depth: 1 });
-      for (const alias of aliases) if (!managed.some((row) => row.name === alias) ) managed.push({ ...rowFor(alias), category: "typeMetadata", depth: 1 });
+      for (const alias of aliases.filter((name) => !helperNames.includes(name))) if (!managed.some((row) => row.name === alias) ) managed.push({ ...rowFor(alias), category: "typeMetadata", depth: 1 });
       // Bindings, styles and events are not Basic rows: they are only read when everything is shown.
       if (everything) {
-        for (const binding of managedSnapshot?.bindings || []) { const member = (managedSnapshot?.rows || []).find((row) => row.member.memberKey === binding.memberKey)?.member; if (member) managed.push(...bindingRows(binding, member)); }
+        for (const binding of (managedSnapshot?.bindings || []).filter((item) => item.kind !== "none")) { const member = (managedSnapshot?.rows || []).find((row) => row.member.memberKey === binding.memberKey)?.member; if (member) managed.push(...bindingRows(binding, member)); }
         if (managedSnapshot?.styling) managed.push(...stylingRows(managedSnapshot.styling));
         managed.push(...eventRows());
       }
@@ -1693,10 +1742,21 @@
   function managedRows(fields, root) {
     const query = sidebarSearch.value.trim().toLowerCase();
     const isField = (row) => ["clrField", "staticField"].includes(row.member.category);
-    const visible = (row) => (row.item || managedReadable(row.member)) && !["notReadable", "unsupported"].includes(row.value?.status) && (row.member.category !== "typeMetadata" || ["Name", "FullName"].includes(row.member.name));
-    const displayName = (m) => m.category === "typeMetadata" && m.name === "Name" ? "ClrClassName" : m.category === "typeMetadata" && m.name === "FullName" ? "ClrFullClassName" : m.compatibilityAlias || m.name;
+    const visible = (row) => (sidebarShowAll || row.member.category !== "attachedProperty" || row.value?.dependencySource?.baseValueSource !== "Default") && (row.item || row.member.parameters?.length || managedReadable(row.member)) && !["notReadable", "unsupported"].includes(row.value?.status) && (row.member.category !== "typeMetadata" || ["Name", "FullName"].includes(row.member.name));
+    const displayName = (m) => m.category === "typeMetadata" && m.name === "Name" ? "ClrClassName" : m.category === "typeMetadata" && m.name === "FullName" ? "ClrFullClassName" : m.category === "attachedProperty" ? `${(m.declaringType || "").split(/[.+]/).pop()}.${m.name}` : m.compatibilityAlias || m.name;
     const sort = (rows) => [...rows.filter((r) => r.item), ...rows.filter((r) => !r.item).sort((a, b) => displayName(a.member).replace(/^</, "").localeCompare(displayName(b.member).replace(/^</, ""), undefined, { sensitivity: "base" }))];
-    const flatten = (rows, scope, names = [], keys = [], inheritedField = false, validKey = true, ancestorStatic) => sort(rows || []).flatMap((row) => {
+    const mergeRows = (rows) => {
+      const list = rows || [];
+      const matches = (clr, dp) => clr.member.category === "clrProperty" && ["dependencyProperty", "attachedProperty"].includes(dp.member.category) && ((clr.member.wrapperKey && clr.member.wrapperKey === dp.member.memberKey) || (dp.member.wrapperKey && dp.member.wrapperKey === clr.member.memberKey) || (clr.member.name === dp.member.name && (dp.member.category === "dependencyProperty" && clr.member.declaringType === dp.member.declaringType)));
+      return list.filter((row) => !(["dependencyProperty", "attachedProperty"].includes(row.member.category) && list.some((item) => matches(item, row))) && !(row.member.category === "clrProperty" && list.some((item) => item.member.category === "attachedProperty" && displayName(item.member) === row.member.name))).map((row) => {
+        if (row.member.category !== "clrProperty") return row;
+        const dp = list.find((item) => matches(row, item));
+        if (!dp) return row;
+        const value = row.value?.status === "ok" || dp.value?.status !== "ok" ? row.value || dp.value : dp.value;
+        return { ...row, autoStatus: managedReadable(row.member) ? row.autoStatus : dp.autoStatus, member: managedReadable(row.member) ? row.member : { ...dp.member, name: row.member.name, category: "dependencyProperty" }, dependencyRow: dp, value: value && { ...value, dependencySource: dp.value?.dependencySource || value.dependencySource } };
+      });
+    };
+    const flatten = (rows, scope, names = [], keys = [], inheritedField = false, validKey = true, ancestorStatic) => sort(mergeRows(rows)).flatMap((row) => {
       if (!(root && !names.length) && !visible(row)) return [];
       const m = row.member, v = row.value, ownField = row.item ? inheritedField : isField(row), pathNames = [...names, m.name], path = pathNames.reduce((joined, name) => joined + (joined && !name.startsWith("[") ? "." : "") + name, ""), pathKeys = [...keys, m.memberKey], openKey = JSON.stringify([root?.scope || "", ...pathKeys]), open = expandedManaged.has(openKey);
       const address = { memberKey: m.memberKey, ...(scope ? { scope } : {}) }, text = managedValueText(row), kids = row.children || [];
@@ -1704,17 +1764,22 @@
       const match = !query || m.name.toLowerCase().includes(query) || text.toLowerCase().includes(query), descendantsMatch = below.some((item) => item.searchContext || item.name.toLowerCase().includes(query));
       const context = ownField !== fields && open && below.length > 0;
       if ((ownField !== fields && !context) || (query && !match && !descendantsMatch)) return [];
-      const binding = (managedSnapshot?.bindings || []).find((item) => item.memberKey === m.memberKey);
+      const binding = (managedSnapshot?.bindings || []).find((item) => item.memberKey === m.memberKey || item.memberKey === row.dependencyRow?.member.memberKey);
       const facts = Object.fromEntries((rows || []).filter((item) => item.member.category === "typeMetadata").map((item) => [item.member.name, item.value?.scalar]));
       const keyOk = validKey && !row.item && m.visibility === "public" && (m.pathSegment?.kind === "property" || (m.category === "dependencyProperty" && m.pathSegment?.kind === "dependency")) && pathNames.every((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
-      const count = kids.filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) === fields).length;
+      const count = mergeRows(kids).filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) === fields).length;
       const result = { managed: true, managedProperty: !row.item && ["clrProperty", "staticProperty", "dependencyProperty", "attachedProperty"].includes(m.category), writable: m.writable === true, rowKey: openKey, depth: pathNames.length, kind: m.category, category: root?.group?.category || (context ? (fields ? "clrField" : "clrProperty") : m.category), isStatic: ancestorStatic ?? (context ? !!below[0]?.isStatic : !!m.isStatic || m.category === "staticField"), name: (root && !names.length ? root.prefix || "" : "") + displayName(m) + (isField(row) && (rows || []).filter((item) => isField(item) && item.member.name === m.name).length > 1 ? ` (${m.declaringType})` : ""), path, value: text, tooltip: v?.runtimeType, searchContext: !!query && !match && descendantsMatch, context: context ? (ownField ? "field" : "property") : undefined, openParent: open, countLabel: open ? `${count} ${fields ? "fields" : "properties"}` : undefined,
-        description: [["Name", m.name], ["Value", text], ...(names.length ? [["Path", path], ...(keyOk ? [["Test key", "clr:" + path]] : [])] : []), ["Declared type", m.declaredType], ["Runtime type", v?.runtimeType], ["Declaring type", m.declaringType], ["Kind", row.item ? (m.name === "Count" ? "Item count" : "Collection item") : ({ dependencyProperty: "Dependency property", attachedProperty: "Attached property", staticProperty: "Static property", clrProperty: "CLR property", typeMetadata: "Type metadata" })[m.category]], ["Category", m.category], ["Value source", v?.dependencySource?.baseValueSource], ["Binding", binding && [binding.kind, binding.status, binding.path].filter(Boolean).join("; ")], ...(m.category === "typeMetadata" && m.name === "FullName" ? [["Assembly", facts.AssemblyName], ["Assembly-qualified name", facts.AssemblyQualifiedName], ["Base types", facts.BaseTypes]] : [])],
+        description: [["Name", m.name], ["Value", text], ...(names.length ? [["Path", path], ...(keyOk ? [["Test key", "clr:" + path]] : [])] : []), ["Declared type", m.declaredType], ["Runtime type", v?.runtimeType], ["Declaring type", m.declaringType], ["Kind", row.item ? (m.name === "Count" ? "Item count" : "Collection item") : ({ dependencyProperty: "Dependency property", attachedProperty: "Attached property", staticProperty: "Static property", clrProperty: "CLR property", typeMetadata: "Type metadata" })[m.category]], ["Category", m.category], ...(row.dependencyRow ? [["Dependency property", "Yes"], ...Object.entries(row.dependencyRow.member.dependency || {}).map(([key, value]) => [key, String(value)])] : []), ["Value source", v?.dependencySource?.baseValueSource], ["Binding", binding && [binding.kind, binding.status, binding.path].filter(Boolean).join("; ")], ...(m.category === "typeMetadata" && m.name === "FullName" ? [["Assembly", facts.AssemblyName], ["Assembly-qualified name", facts.AssemblyQualifiedName], ["Base types", facts.BaseTypes]] : [])],
         toggle: (v?.status === "ok" && ["object", "array"].includes(v.kind)) || (row.resource && !v) ? { expanded: open, label: (open ? "Collapse " : "Expand ") + m.name, run: () => { if (!expandedManaged.delete(openKey)) { expandedManaged.add(openKey); if (!row.children) post("managedExpand", address); } renderSidebar(); } } : undefined,
         menu: { address, name: m.name, read: managedReadable(m), copyValue: managedReadable(m) && v?.status === "ok" && v.scalar !== undefined && !["object", "array", "unavailable"].includes(v.kind), expand: v?.status === "ok" && ["object", "array"].includes(v.kind) } };
+      if (!row.item && m.parameters?.length) {
+        const label = m.name + "[" + m.parameters.map((parameter) => parameter.type.split(".").pop() + " " + parameter.name).join(", ") + "]";
+        Object.assign(result, inputRow(m, label, false, m.unsupportedReason));
+        result.menu = undefined;
+      }
       const more = open && row.page?.nextToken ? [{ category: result.category, isStatic: result.isStatic, depth: pathNames.length + 1, name: "Load more", value: "Partial list", noMenu: true, action: () => managedButton("Load more", () => post("managedLoadMore", { group: row.id })) }] : [];
       const itemMore = open && row.itemPage?.nextToken ? [{ category: result.category, isStatic: result.isStatic, depth: pathNames.length + 1, name: "Load more items", value: "Partial list", noMenu: true, action: () => managedButton("Load more", () => post("managedLoadMore", { group: "items:" + row.id })) }] : [];
-      const otherCount = open ? kids.filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) !== fields).length : 0;
+      const otherCount = open ? mergeRows(kids).filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) !== fields).length : 0;
       const other = otherCount ? [{ managed: true, rowKey: openKey + ":other", depth: pathNames.length + 1, category: result.category, isStatic: result.isStatic, name: `${otherCount} ${fields ? "properties" : "fields"}: show in the ${fields ? "Properties" : "Fields"} tab`, value: "", noMenu: true, link: () => { sidebarTab = fields ? "properties" : "fields"; renderSidebar(); const target = rowByKey((fields ? ".NET/" : (result.isStatic ? "Static fields/" : "Instance fields/")) + (pathNames.length > 1 ? openKey : result.name)); if (target) { target.style.scrollMarginTop = target.style.getPropertyValue("--sticky-top") || "24px"; target.scrollIntoView?.({ block: "start" }); } } }] : [];
       return [result, ...below, ...itemMore, ...more, ...other];
     });
@@ -1737,7 +1802,7 @@
   const clearProperties = () => {
     currentProperties = undefined;
     selectedProperties = undefined;
-    invokeForm = undefined;
+    invokeForm = undefined; inputSelection = undefined; inputDrafts.clear(); inputResults.clear();
     standardLocatorRequested = undefined;
     propertiesNodeId = undefined;
     expandedProperties.clear(); expandedManaged.clear(); expandedBindings.clear(); expandedStyling.clear();
@@ -2632,6 +2697,13 @@
         applyMarker(nodes.get(id));
       }
       if (tutorialView) refreshTutorial();
+    } else if (message.type === "helperReadResult" || message.type === "managedIndexReadResult") {
+      if (message.type === "helperReadResult" && message.nodeId !== selected) return;
+      const key = message.type === "helperReadResult" ? "helper:" + message.name : "index:" + message.memberKey;
+      if (!inputResults.has(key)) return;
+      const value = message.type === "managedIndexReadResult" && message.value ? managedValueText({ value: message.value, member: { name: "" } }) : message.value;
+      const error = message.error || (message.value?.status && message.value.status !== "ok" ? managedValueText({ value: message.value, member: { name: "" } }) : undefined);
+      inputResults.set(key, { value, error }); renderSidebar();
     } else if (message.type === "propertiesLoading") {
       if (message.nodeId !== selected) return;
       // The list below is already usable; this only says the rest is still being read.
@@ -2660,6 +2732,7 @@
       else loadingPreview();
       // What was open belongs to the object it was opened on; picking another starts closed.
       if (message.nodeId !== propertiesNodeId) { expandedProperties.clear(); expandedManaged.clear(); expandedBindings.clear(); expandedStyling.clear(); }
+      if (inputSelection !== message.nodeId) { inputSelection = message.nodeId; inputDrafts.clear(); inputResults.clear(); invokeForm = undefined; }
       propertiesNodeId = message.nodeId;
       revealNote = message.revealNote || "";
       hint("");

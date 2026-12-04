@@ -747,10 +747,10 @@ def _window_node_matches(
                 return False
             ordinal = ordinals.by_type
     for condition in managed:
-        if condition.key == "wpf:Ordinal":
+        if condition.key in ("wpf:Ordinal", "wpf:OrdinalNo"):
             if not property_matches(ordinal, condition.value):
                 return False
-        elif condition.key == "wpf:Text":
+        elif condition.key in ("wpf:Text", "wpf:NameText"):
             rest.append(condition)
         elif condition.key != "type:Name":
             return False

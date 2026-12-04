@@ -578,10 +578,18 @@
               "$ref": "#/$defs/Key"
             },
             "declaringType": {
-              "$ref": "#/$defs/Key"
+              "type": "string", "minLength": 1, "maxLength": 8192
             },
             "memberKey": {
-              "$ref": "#/$defs/Key"
+              "type": "string", "minLength": 1, "maxLength": 8192
+            },
+            "arguments": {
+              "type": "array", "maxItems": 16, "tsType": "{ kind: \"value\" | \"null\" | \"enum\"; text: string }[]",
+              "items": {
+                "type": "object",
+                "properties": {"kind": {"enum": ["value", "null", "enum"]}, "text": {"type": "string", "maxLength": 4096}},
+                "required": ["kind", "text"], "additionalProperties": false
+              }
             }
           },
           "required": [
@@ -600,10 +608,10 @@
               "$ref": "#/$defs/Key"
             },
             "declaringType": {
-              "$ref": "#/$defs/Key"
+              "type": "string", "minLength": 1, "maxLength": 8192
             },
             "memberKey": {
-              "$ref": "#/$defs/Key"
+              "type": "string", "minLength": 1, "maxLength": 8192
             }
           },
           "required": [
@@ -619,7 +627,7 @@
               "const": "dependency"
             },
             "ownerType": {
-              "$ref": "#/$defs/Key"
+              "type": "string", "minLength": 1, "maxLength": 8192
             },
             "ownerAssembly": {
               "$ref": "#/$defs/Key"
@@ -707,10 +715,21 @@
             "name": {
               "enum": [
                 "Text",
-                "Ordinal"
+                "NameText",
+                "Ordinal",
+                "OrdinalNo",
+                "AutomationId",
+                "ItemTexts",
+                "SelectedIndices",
+                "ItemText", "ItemSelected", "TabCaption", "ItemInformation", "ColumnHeader", "CellText"
               ]
+            },
+            "arguments": {
+              "type": "array", "maxItems": 16, "tsType": "{ kind: \"value\" | \"null\" | \"enum\"; text: string }[]",
+              "items": { "type": "object", "properties": { "kind": { "enum": ["value", "null", "enum"] }, "text": { "type": "string", "maxLength": 4096 } }, "required": ["kind", "text"], "additionalProperties": false }
             }
           },
+          "allOf": [{ "if": { "properties": { "name": { "enum": ["Text", "NameText", "Ordinal", "OrdinalNo", "AutomationId", "ItemTexts", "SelectedIndices"] } } }, "then": { "not": { "required": ["arguments"] } } }],
           "required": [
             "kind",
             "name"
@@ -720,7 +739,7 @@
       ]
     },
     "Path": {
-      "description": "A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 1024 UTF-8 bytes.",
+      "description": "A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 32768 UTF-8 bytes.",
       "type": "array",
       "minItems": 1,
       "maxItems": 8,
@@ -921,6 +940,8 @@
         "readable": {
           "type": "boolean"
         },
+        "parameters": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/MethodParameter"}},
+        "unsupportedReason": {"type": "string", "maxLength": 1024},
         "attributes": {
           "type": "array",
           "maxItems": 32,
@@ -1014,6 +1035,7 @@
             "ok",
             "notRead",
             "notReadable",
+            "error",
             "nullIntermediate",
             "exception",
             "stale",
@@ -2226,6 +2248,8 @@
             "queuedMs": {"type": "integer", "minimum": 0},
             "ranMs": {"type": "integer", "minimum": 0},
             "runningForMs": {"type": "integer", "minimum": 0},
+            "runningMethod": {"type": "string"},
+            "runningObjectId": {"type": "string"},
             "escalated": {"type": "boolean"},
             "dispatcherBusy": {"type": "boolean"}
           }
@@ -3121,6 +3145,12 @@
           "$ref": "#/$defs/ObjectRef"
         },
         "windowHandle": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "hostedWindowHandle": {
           "type": [
             "integer",
             "null"
@@ -4325,6 +4355,7 @@
     "WriteCallResult": {
       "type": "object",
       "properties": {
+        "text": { "type": "string", "maxLength": 4096 },
         "audit": {
           "$ref": "#/$defs/WriteAudit"
         },

@@ -22,7 +22,7 @@
     "InspectManagedSpyPrepareInvokeParams": {"type":"object","properties":{"hostCapability":{"$ref":"#/$defs/SpyHostCapability"},"sessionId":{"type":"string","minLength":1,"maxLength":128},"objectId":{"type":"string","minLength":1,"maxLength":128},"generation":{"type":"integer","minimum":1},"memberKey":{"type":"string","minLength":1,"maxLength":8192},"arguments":{"type":"array","maxItems":16,"items":{"$ref":"#/$defs/SpyInvokeArgument"}}},"required":["hostCapability","sessionId","objectId","generation","memberKey","arguments"],"additionalProperties":false},
     "InspectManagedSpyPrepareInvokeResult": {"type":"object","properties":{"ticket":{"type":"string","minLength":1,"maxLength":128}},"required":["ticket"],"additionalProperties":false},
     "InspectManagedSpyInvokeParams": {"type":"object","properties":{"hostCapability":{"$ref":"#/$defs/SpyHostCapability"},"ticket":{"type":"string","minLength":1,"maxLength":128}},"required":["hostCapability","ticket"],"additionalProperties":false},
-    "InspectManagedSpyInvokeResult": {"type":"object","properties":{"audit":{"$ref":"../wpf-inspector/protocol/inspector.schema.json#/$defs/WriteAudit"},"result":{"$ref":"../wpf-inspector/protocol/inspector.schema.json#/$defs/Value"}},"required":["audit","result"],"additionalProperties":false},
+    "InspectManagedSpyInvokeResult": {"type":"object","properties":{"text":{"type":"string","maxLength":4096},"audit":{"$ref":"../wpf-inspector/protocol/inspector.schema.json#/$defs/WriteAudit"},"result":{"$ref":"../wpf-inspector/protocol/inspector.schema.json#/$defs/Value"}},"required":["audit","result"],"additionalProperties":false},
     "InspectManagedRootsParams": {"type":"object","properties":{"sessionId":{"type":"string","minLength":1,"maxLength":128},"pageSize":{"type":"integer","minimum":1,"maximum":200},"pageToken":{"type":"string","minLength":1,"maxLength":128}},"required":["sessionId"],"additionalProperties":false},
     "InspectManagedRootsResult": {"$ref":"common.schema.json#/$defs/ManagedInspectorNodePage"},
     "InspectManagedChildrenParams": {"type":"object","properties":{"sessionId":{"type":"string","minLength":1,"maxLength":128},"objectId":{"type":"string","minLength":1,"maxLength":128},"generation":{"type":"integer","minimum":1},"tree":{"enum":["visual","logical","objects"]},"pageSize":{"type":"integer","minimum":1,"maximum":200},"pageToken":{"type":"string","minLength":1,"maxLength":128}},"required":["sessionId","objectId","generation","tree"],"additionalProperties":false},
@@ -92,6 +92,8 @@
           "required": ["type"],
           "additionalProperties": false
         },
+        "adapterIndex": {"type": "integer", "minimum": 1, "description": "Hosted adapter position among same-class sibling windows."},
+        "wpfNameText": {"type": "string", "description": "WPF label text excluding values rendered with ToString."},
         "wpfText": {"type": "string", "description": "The wpf:Text of a WPF object, the text a label step selects by; absent when it cannot be read. For a window node it is the window title."},
         "wpfOrdinal": {"type": "integer", "minimum": 1, "description": "The wpf:Ordinal of a WPF object: its 1-based place among the object-tree siblings of the same type."},
         "windowNode": {"const": true, "description": "A WPF window row: a window node whose only child is the root visual. identity describes that root visual (its type and x:Name), wpfText is the window title."}
@@ -585,6 +587,8 @@
         "exStyles": {"type": "array", "items": {"$ref": "rpc.schema.json#/$defs/NativeWindowStyle"}},
         "rawExStyle": {"type": "integer", "minimum": 0},
         "unknownExStyle": {"type": "integer", "minimum": 1},
+        "index": {"type": "integer", "minimum": 1},
+        "unicode": {"type": "boolean"},
         "controlId": {"type": "integer", "description": "Dialog control ID; only for child windows."},
         "processId": {"type": "integer", "minimum": 0},
         "threadId": {"type": "integer", "minimum": 0},
@@ -603,6 +607,7 @@
     "InspectPropertiesResult": {
       "type": "object",
       "properties": {
+        "process": {"type":"object","additionalProperties":{"type":"object","properties":{"value":{"anyOf":[{"type":"string"},{"type":"integer"}]},"reason":{"type":"string"}},"additionalProperties":false}},
         "source": {"enum": ["wpf", "winforms"]},
         "window": {"$ref": "rpc.schema.json#/$defs/NativeWindowInfo"},
         "uiaMapped": {"type": "boolean"},

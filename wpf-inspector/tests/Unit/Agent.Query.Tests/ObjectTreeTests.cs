@@ -1,3 +1,6 @@
+#if !NET48
+#pragma warning disable CS0436
+#endif
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -83,6 +86,144 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
             return ((JsonStringNode)value.Scalar!).Value;
         }
 
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void ItemTextsAndSelectedIndicesAreBoundedAndRedacted()
+        {
+            OnSta(() =>
+            {
+                var list = new ListBox { SelectionMode = SelectionMode.Multiple };
+                list.Items.Add("plain"); list.Items.Add(new Labelled()); list.Items.Add(new Bare());
+                list.SelectedItems.Add(list.Items[1]);
+                Assert.Equal("0\ncGxhaW4=\nbGFiZWw=\n", ((JsonStringNode)Value(list, "ItemTexts").Scalar!).Value);
+                Assert.Equal("1", ((JsonStringNode)Value(list, "SelectedIndices").Scalar!).Value);
+                Assert.Equal("redacted", Value(list, "ItemTexts", new RedactionPolicy(new[] { "Text" })).Status);
+                for (int i = 0; i < 998; i++) list.Items.Add("x");
+                Assert.StartsWith("1\n", ((JsonStringNode)Value(list, "ItemTexts").Scalar!).Value);
+            });
+        }
+
+        private sealed class GridItem { public string Title { get; set; } = "bound"; }
+        private static ValueDto Indexed(object root, string name, params string[] indices)
+        {
+            using (var registry = new ObjectRegistry("indexed", new DispatcherExecutor()))
+                return new ObjectInspector().ReadPath(root, new[] { new PathSegment { Kind = "object", Name = name, Arguments = indices.Select(i => new PathArgument { Kind = "value", Text = i }).ToArray() } }, registry, Dispatcher.CurrentDispatcher, CancellationToken.None);
+        }
+        private static string IndexedText(object root, string name, params string[] indices) => ((JsonStringNode)Indexed(root, name, indices).Scalar!).Value;
+
+        [Fact]
+        public void IndexedCaptionsUseOnlyHeaders()
+        {
+            OnSta(() =>
+            {
+                var tabs = new TabControl();
+                tabs.Items.Add(new TabItem { Header = "plain", Content = "content" });
+                tabs.Items.Add(new TabItem { Header = new TextBlock { Text = "text" }, Content = "content" });
+                var panel = new StackPanel(); panel.Children.Add(new Image());
+                tabs.Items.Add(new TabItem { Header = panel, Content = "content" });
+                tabs.Items.Add(new TabItem { Header = null, Content = "content" });
+                tabs.Items.Add(new TabItem { Header = new AccessText { Text = "access" }, Content = "content" });
+                Assert.Equal("plain", IndexedText(tabs, "TabCaption", "0"));
+                Assert.Equal("text", IndexedText(tabs, "TabCaption", "1"));
+                Assert.Equal("", IndexedText(tabs, "TabCaption", "2"));
+                Assert.Equal("", IndexedText(tabs, "TabCaption", "3"));
+                Assert.Equal("access", IndexedText(tabs, "TabCaption", "4"));
+            });
+        }
+
+        [Fact]
+        public void IndexedItemInformationUsesContainerAndHeader()
+        {
+            OnSta(() =>
+            {
+                var menu = new Menu();
+                menu.Items.Add(new MenuItem { Header = "File" });
+                menu.Items.Add(new Separator());
+                menu.Items.Add(new MenuItem { Header = new TextBlock { Text = "Edit" } });
+                Assert.Equal("System.Windows.Controls.MenuItem : File", IndexedText(menu, "ItemInformation", "0"));
+                Assert.Equal("System.Windows.Controls.Separator : ", IndexedText(menu, "ItemInformation", "1"));
+                Assert.Equal("System.Windows.Controls.MenuItem : Edit", IndexedText(menu, "ItemInformation", "2"));
+                Assert.Equal("Index 3 is out of range (0?2).", Indexed(menu, "ItemInformation", "3").Message);
+            });
+        }
+
+        [Fact]
+        public void RibbonItemInformationIncludesMenuTabsAndQuickAccess()
+        {
+            OnSta(() =>
+            {
+                var menu = new System.Windows.Controls.Ribbon.RibbonApplicationMenu();
+                var ribbon = new System.Windows.Controls.Ribbon.Ribbon { ApplicationMenu = menu, QuickAccessToolBar = new System.Windows.Controls.Ribbon.RibbonQuickAccessToolBar() };
+                ribbon.Items.Add(new System.Windows.Controls.Ribbon.RibbonTab { Header = "Home" });
+                Assert.Equal("System.Windows.Controls.Ribbon.RibbonApplicationMenu : Application Button", IndexedText(ribbon, "ItemInformation", "0"));
+                Assert.Equal("System.Windows.Controls.Ribbon.RibbonTab : Home", IndexedText(ribbon, "ItemInformation", "1"));
+                Assert.Equal("System.Windows.Controls.Ribbon.RibbonQuickAccessToolBar : [2]", IndexedText(ribbon, "ItemInformation", "2"));
+                Assert.Equal("Index 3 is out of range (0?2).", Indexed(ribbon, "ItemInformation", "3").Message);
+                menu.Label = "File";
+                Assert.Equal("System.Windows.Controls.Ribbon.RibbonApplicationMenu : File", IndexedText(ribbon, "ItemInformation", "0"));
+                ribbon.ApplicationMenu = null; ribbon.QuickAccessToolBar = null;
+                Assert.Equal("System.Windows.Controls.Ribbon.RibbonTab : Home", IndexedText(ribbon, "ItemInformation", "0"));
+            });
+        }
+
+        [Fact]
+        public void IndexedObjectValuesReadControls()
+        {
+            OnSta(() =>
+            {
+                var list = new ListBox(); list.Items.Add("plain"); list.Items.Add(new Bare()); list.SelectedIndex = 0;
+                Assert.Equal("plain", IndexedText(list, "ItemText", "0")); Assert.Equal("", IndexedText(list, "ItemText", "1"));
+                Assert.True(((JsonBoolNode)Indexed(list, "ItemSelected", "0").Scalar!).Value);
+                list.SelectionMode = SelectionMode.Multiple; list.SelectedItems.Add(list.Items[1]);
+                Assert.True(((JsonBoolNode)Indexed(list, "ItemSelected", "1").Scalar!).Value);
+                var tabs = new TabControl(); tabs.Items.Add(new TabItem { Header = "first" }); tabs.Items.Add("second");
+                Assert.Equal("first", IndexedText(tabs, "TabCaption", "0")); Assert.Equal("second", IndexedText(tabs, "TabCaption", "1"));
+                var grid = new DataGrid { AutoGenerateColumns = false }; grid.Columns.Add(new DataGridTextColumn { Header = "heading", Binding = new Binding("Title") }); grid.Items.Add(new GridItem());
+                Assert.Equal("heading", IndexedText(grid, "ColumnHeader", "0")); Assert.Equal("bound", IndexedText(grid, "CellText", "0", "0"));
+                var window = new Window { Content = grid, Width = 400, Height = 400 };
+                try { window.Show(); Layout(grid); Assert.IsType<DataGridRow>(grid.ItemContainerGenerator.ContainerFromIndex(0)); Assert.Equal("bound", IndexedText(grid, "CellText", "0", "0")); }
+                finally { window.Close(); }
+                Assert.Equal("Index 3 is out of range (0?1).", Indexed(list, "ItemText", "3").Message);
+                Assert.Equal("ItemText applies to ItemsControl only.", Indexed(new Button(), "ItemText", "0").Message);
+                Assert.Equal("CellText needs 2 arguments.", Indexed(grid, "CellText", "0").Message);
+                Assert.Equal("Argument 1 must be an integer.", Indexed(list, "ItemText", "x").Message);
+            });
+        }
+
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void NameTextExcludesRenderedValues()
+        {
+            OnSta(() =>
+            {
+                var button = new Button { Content = new Labelled() };
+                Assert.Equal("label", Text(button));
+                var presenter = new ContentPresenter { Content = "Autosampler" };
+                Assert.Equal("Autosampler", ((JsonStringNode)Value(presenter, "Text").Scalar!).Value);
+                Assert.Equal("", ((JsonStringNode)Value(presenter, "NameText").Scalar!).Value);
+                Assert.Equal("", ((JsonStringNode)Value(button, "NameText").Scalar!).Value);
+                button.Content = "plain";
+                Assert.Equal("plain", ((JsonStringNode)Value(button, "NameText").Scalar!).Value);
+                button.Content = new TextBlock { Text = "nested" };
+                Assert.Equal("nested", ((JsonStringNode)Value(button, "NameText").Scalar!).Value);
+            });
+        }
+
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void TypeNameRenderingIsEmptyButUsefulOverridesRemain()
+        {
+            OnSta(() =>
+            {
+                var button = new Button { Content = new Control() };
+                Assert.Equal("", Text(button));
+                button.Content = true;
+                Assert.Equal("True", Text(button));
+                button.Content = new Labelled();
+                Assert.Equal("label", Text(button));
+            });
+        }
+
         private sealed class NumericSpinner : Control { }
 
         [Trait("Category", "Unit")]
@@ -108,6 +249,95 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
             });
         }
 
+        private sealed class VisualHost : FrameworkElement
+        {
+            private readonly Visual child;
+            internal VisualHost(Visual child) { this.child = child; AddVisualChild(child); }
+            protected override int VisualChildrenCount => 1;
+            protected override Visual GetVisualChild(int index) => index == 0 ? child : throw new ArgumentOutOfRangeException(nameof(index));
+        }
+
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void NonUiVisualsReparentTheirUiDescendants()
+        {
+            OnSta(() =>
+            {
+                var visual = new ContainerVisual();
+                var button = new Button();
+                visual.Children.Add(button);
+                var host = new VisualHost(visual);
+                Assert.True(ObjectTree.Hidden(visual));
+                Assert.Same(button, Assert.Single(ObjectTree.Children(host)));
+                Assert.Same(host, ObjectTree.Parent(button));
+            });
+        }
+
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void DecoratorsRemainVisibleAndTextBoxViewIsHidden()
+        {
+            OnSta(() =>
+            {
+                var popupRootType = typeof(Popup).Assembly.GetType("System.Windows.Controls.Primitives.PopupRoot", true)!;
+                var popupRoot = (DependencyObject)Activator.CreateInstance(popupRootType, true)!;
+                var wrapper = VisualTreeHelper.GetChild(popupRoot, 0);
+                Assert.IsType<Decorator>(wrapper);
+                Assert.False(ObjectTree.Hidden(wrapper));
+                Assert.Same(wrapper, Assert.Single(ObjectTree.Children(popupRoot)));
+                var inner = new Decorator { Child = new Button() };
+                var outer = new Decorator { Child = inner };
+                Assert.False(ObjectTree.Hidden(outer));
+                Assert.Same(inner, Assert.Single(ObjectTree.Children(outer)));
+                var host = new FrameworkElementFactory(typeof(ScrollViewer)) { Name = "PART_ContentHost" };
+                var textBox = new TextBox { Text = "text", Template = new ControlTemplate(typeof(TextBox)) { VisualTree = host } };
+                Layout(textBox);
+                var view = Visual(textBox).First(item => item.GetType().FullName == "System.Windows.Controls.TextBoxView");
+                Assert.True(ObjectTree.Hidden(view));
+            });
+        }
+
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void StringAndNullTemplatesAreHidden()
+        {
+            OnSta(() =>
+            {
+                foreach (var value in new object?[] { null, "hello" })
+                {
+                    var presenter = new ContentPresenter { Content = value, ContentTemplate = new DataTemplate { VisualTree = new FrameworkElementFactory(typeof(Border)) } };
+                    Layout(presenter);
+                    Assert.Empty(ObjectTree.Children(presenter));
+                }
+                var controlPresenter = new ContentPresenter { Content = "hello", ContentTemplate = new DataTemplate { VisualTree = new FrameworkElementFactory(typeof(ContentControl)) } };
+                Layout(controlPresenter);
+                Assert.IsType<ContentControl>(Assert.Single(ObjectTree.Children(controlPresenter)));
+                var label = new Label { Content = "hello", Template = Chrome(typeof(Label), typeof(ContentPresenter)) };
+                Layout(label);
+                Assert.Empty(ObjectTree.Children(label));
+            });
+        }
+
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void GridOrdinalNoUsesDisplayOrder()
+        {
+            OnSta(() =>
+            {
+                var grid = new DataGrid();
+                var first = new DataGridTextColumn(); var second = new DataGridTextColumn();
+                grid.Columns.Add(first); grid.Columns.Add(second); second.DisplayIndex = 0;
+                var cell = new DataGridCell();
+                typeof(DataGridCell).GetProperty("Column")!.GetSetMethod(true)!.Invoke(cell, new object[] { first });
+                Assert.Equal("2", ((JsonNumberNode)Value(cell, "OrdinalNo").Scalar!).RawText);
+                var header = new DataGridColumnHeader();
+                typeof(DataGridColumnHeader).GetMethod("PrepareColumnHeader", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(header, new object?[] { "header", first });
+                Assert.Equal("2", ((JsonNumberNode)Value(header, "OrdinalNo").Scalar!).RawText);
+                Assert.Equal("1", ((JsonNumberNode)Value(cell, "Ordinal").Scalar!).RawText);
+                Assert.Equal("1", ((JsonNumberNode)Value(new DataGridColumnHeader(), "OrdinalNo").Scalar!).RawText);
+            });
+        }
+
         // ------------------------------------------------------------------ the model
 
         [Trait("Category", "Unit")]
@@ -122,10 +352,7 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                 DependencyObject presenter = VisualTreeHelper.GetChild(border, 0);
                 Assert.True(ObjectTree.Hidden(border));
                 Assert.True(ObjectTree.Hidden(presenter));
-                // The text the presenter generates belongs to the presenter (a data template), so it stays.
-                var text = Assert.IsType<TextBlock>(Assert.Single(ObjectTree.Children(button)));
-                Assert.False(ObjectTree.Hidden(text));
-                Assert.Same(button, ObjectTree.Parent(text));
+                Assert.Empty(ObjectTree.Children(button));
                 Assert.Null(ObjectTree.Parent(button));
             });
         }
@@ -160,7 +387,7 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                 {
                     Template = Chrome(typeof(ContentControl), typeof(ContentPresenter)),
                     ContentTemplate = new DataTemplate { VisualTree = content },
-                    Content = "x"
+                    Content = new Bare()
                 };
                 Layout(control);
                 var border = Assert.IsType<Border>(Assert.Single(ObjectTree.Children(control)));
@@ -205,7 +432,7 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                 var outer = new Button { Content = inner, Template = Chrome(typeof(Button), typeof(ContentPresenter)) };
                 Layout(outer);
                 Assert.Same(inner, Assert.Single(ObjectTree.Children(outer)));
-                Assert.IsType<TextBlock>(Assert.Single(ObjectTree.Children(inner)));
+                Assert.Empty(ObjectTree.Children(inner));
                 Assert.Same(outer, ObjectTree.Parent(inner));
             });
         }
@@ -252,11 +479,12 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
             OnSta(() =>
             {
                 Assert.Equal("text", Text(new TextBlock { Text = "text" }));
-                Assert.Equal("edit", Text(new TextBox { Text = "edit" }));
+                Assert.Equal("", Text(new TextBox { Text = "edit" }));
                 Assert.Equal("", Text(new RichTextBox()));
                 Assert.Equal("title", Text(new Window { Title = "title", Content = "ignored" }));
-                // HeaderedContentControl: the first non-empty of Content and Header.
-                Assert.Equal("content", Text(new GroupBox { Content = "content", Header = "header" }));
+                // Header takes precedence over Content.
+                Assert.Equal("header", Text(new GroupBox { Content = "content", Header = "header" }));
+                Assert.Equal("content", Text(new GroupBox { Content = "content", Header = "" }));
                 Assert.Equal("header", Text(new GroupBox { Header = "header" }));
                 Assert.Equal("header", Text(new Expander { Content = "", Header = "header" }));
                 Assert.Equal("", Text(new TabItem()));
@@ -279,20 +507,22 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
         {
             OnSta(() =>
             {
-                // An element is read as an element (recursively), never by its ToString.
+                // Only TextBlock elements are read as text; other values use an override.
                 Assert.Equal("nested", Text(new Button { Content = new TextBlock { Text = "nested" } }));
-                Assert.Equal("deep", Text(new Button { Content = new Button { Content = new Button { Content = new TextBlock { Text = "deep" } } } }));
-                Assert.Equal("", Text(new Button { Content = new Border() }));
+                var nested = new Button { Content = "deep" };
+                Assert.Equal(nested.ToString(), Text(new Button { Content = nested }));
+                var border = new Border();
+                Assert.Equal("", Text(new Button { Content = border }));
                 Assert.Equal("", Text(new Button { Content = null }));
                 // Other objects: ToString only when the runtime type overrides it.
                 Assert.Equal("label", Text(new Button { Content = new Labelled() }));
                 Assert.Equal("", Text(new Button { Content = new Bare() }));
                 Assert.Equal("42", Text(new Button { Content = 42 }));
                 Assert.Equal("Monday", Text(new Button { Content = DayOfWeek.Monday }));
-                // The root can be a plain value too (an item of an items control).
-                Assert.Equal("label", Text(new Labelled()));
+                // A root that is not an element has no control text.
+                Assert.Equal("", Text(new Labelled()));
                 Assert.Equal("", Text(new Bare()));
-                Assert.Equal("raw", Text("raw"));
+                Assert.Equal("", Text("raw"));
             });
         }
 
@@ -357,13 +587,13 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                 panel.AppendChild(gesture); panel.AppendChild(header);
                 var item = new MenuItem { Header = model, HeaderTemplate = LabelTemplate(), InputGestureText = "Ctrl+C", Template = new ControlTemplate(typeof(MenuItem)) { VisualTree = panel } };
                 Layout(item);
-                Assert.Equal("Copy", Text(item));
+                Assert.Equal("", Text(item));
                 var control = new ContentControl { Content = model, ContentTemplate = LabelTemplate() };
                 Layout(control);
-                Assert.Equal("Copy", Text(control));
+                Assert.Equal("", Text(control));
                 Assert.Equal("", Text(new ContentControl { Content = model }));
                 Assert.Equal("label", Text(new ContentControl { Content = new Labelled(), ContentTemplate = LabelTemplate() }));
-                Assert.Equal("redacted", Value(control, "Text", new RedactionPolicy(new[] { "Text" })).Status);
+                Assert.Equal("ok", Value(control, "Text", new RedactionPolicy(new[] { "Text" })).Status);
             });
         }
 
@@ -375,7 +605,7 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                 var factory = new FrameworkElementFactory(typeof(PasswordBox));
                 var control = new ContentControl { Content = new Bare(), ContentTemplate = new DataTemplate { VisualTree = factory } };
                 Layout(control);
-                Assert.Equal("redacted", Value(control).Status);
+                Assert.Equal("ok", Value(control).Status);
                 var many = new FrameworkElementFactory(typeof(StackPanel));
                 for (int i = 0; i < 2001; i++) many.AppendChild(new FrameworkElementFactory(typeof(Border)));
                 control = new ContentControl { Content = new Bare(), ContentTemplate = new DataTemplate { VisualTree = many } };
@@ -400,7 +630,24 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                 var row = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(0);
                 Assert.NotNull(row);
                 foreach (var cell in Visual(row).OfType<DataGridCell>()) cell.Content = new TextBlock { Text = "Row 2" };
-                Assert.Equal("Row 2", Text(row));
+                Assert.Equal("", Text(row));
+            });
+        }
+
+        [Fact]
+        public void AutomationIdIsTheEffectiveAttachedValue()
+        {
+            OnSta(() =>
+            {
+                var button = new Button { Name = "Named" };
+                Assert.Equal("", ((JsonStringNode)Value(button, "AutomationId").Scalar!).Value);
+                var style = new Style(typeof(Button));
+                style.Setters.Add(new Setter(System.Windows.Automation.AutomationProperties.AutomationIdProperty, "Styled"));
+                button.Style = style;
+                Assert.Equal("Styled", ((JsonStringNode)Value(button, "AutomationId").Scalar!).Value);
+                System.Windows.Automation.AutomationProperties.SetAutomationId(button, "Local");
+                Assert.Equal("Local", ((JsonStringNode)Value(button, "AutomationId").Scalar!).Value);
+                Assert.Equal("Named", button.Name);
             });
         }
 
@@ -420,6 +667,11 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                     var inspector = new ObjectInspector();
                     ValueDto Read(object target, string name) =>
                         inspector.ReadPath(target, new[] { new PathSegment { Kind = "object", Name = name } }, registry, Dispatcher.CurrentDispatcher, CancellationToken.None);
+                    second.Name = "Named";
+                    System.Windows.Automation.AutomationProperties.SetAutomationId(second, "Attached");
+                    ValueDto name = inspector.ReadPath(second, new[] { new PathSegment { Kind = "property", Name = "Name", DeclaringType = "System.Windows.FrameworkElement" } }, registry, Dispatcher.CurrentDispatcher, CancellationToken.None);
+                    Assert.Equal("Named", ((JsonStringNode)name.Scalar!).Value);
+                    Assert.Equal("Attached", ((JsonStringNode)Read(second, "AutomationId").Scalar!).Value);
                     ValueDto text = Read(second, "Text");
                     Assert.Equal("ok", text.Status);
                     Assert.Equal("two", ((JsonStringNode)text.Scalar!).Value);
@@ -495,8 +747,7 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                     var engine = new QueryEngine(executor, registry);
                     // Depth-first: a node, then everything below it, before its next sibling.
                     QueryFindAllResult all = Pump(FindAll(engine, ObjectScope(registry, tree.Root)));
-                    TextBlock headText = (TextBlock)ObjectTree.Children(tree.Header).Single(), bodyText = (TextBlock)ObjectTree.Children(tree.Content).Single();
-                    Assert.Equal(Ids(registry, tree.Root, tree.Group, tree.Header, headText, tree.Content, bodyText, tree.Caption), all.Matches.Select(match => match.ObjectId).ToArray());
+                    Assert.Equal(Ids(registry, tree.Root, tree.Group, tree.Header, tree.Content, tree.Caption), all.Matches.Select(match => match.ObjectId).ToArray());
                     Assert.True(all.Complete);
                     // Levels of the object tree: the template parts do not count.
                     Assert.Equal(Ids(registry, tree.Root), Pump(FindAll(engine, ObjectScope(registry, tree.Root, 0))).Matches.Select(match => match.ObjectId).ToArray());
@@ -548,14 +799,15 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                     string[] Found(params Predicate[] predicates) => Pump(FindAll(engine, ObjectScope(registry, tree.Root, 256, predicates))).Matches.Select(match => match.ObjectId).ToArray();
                     Assert.Equal(Ids(registry, tree.Content), Found(OfType<Button>(), Equal("Text", new JsonStringNode("body"))));
                     Assert.Equal(Ids(registry, tree.Caption), Found(Equal("Text", new JsonStringNode("caption"))));
-                    // The group box takes its content's text (the content is an element, read as an element).
-                    Assert.Equal(Ids(registry, tree.Group, tree.Content, (TextBlock)ObjectTree.Children(tree.Content).Single()), Found(Equal("Text", new JsonStringNode("body"))));
+                    // The group box takes its header value.
+                    Assert.Equal(Ids(registry, tree.Content), Found(Equal("Text", new JsonStringNode("body"))));
                     // Regular expressions use the shared grammar.
-                    Assert.Equal(Ids(registry, tree.Group, tree.Content, (TextBlock)ObjectTree.Children(tree.Content).Single()), Found(Regex("Text", "^body$")));
+                    Assert.Equal(Ids(registry, tree.Content), Found(Regex("Text", "^body$")));
                     Assert.Equal(Ids(registry, tree.Header, tree.Content), Found(OfType<Button>(), Regex("Text", "^(head|body)$")));
                     // The ordinal is the position among same-type siblings, whatever the text.
-                    Assert.Equal(Ids(registry, tree.Root, tree.Group, tree.Header, (TextBlock)ObjectTree.Children(tree.Header).Single(), (TextBlock)ObjectTree.Children(tree.Content).Single(), tree.Caption), Found(Equal("Ordinal", JsonNumberNode.From(1))));
+                    Assert.Equal(Ids(registry, tree.Root, tree.Group, tree.Header, tree.Caption), Found(Equal("Ordinal", JsonNumberNode.From(1))));
                     Assert.Equal(Ids(registry, tree.Content), Found(Equal("Ordinal", JsonNumberNode.From(2))));
+                    Assert.Equal(Ids(registry, tree.Content), Found(Equal("OrdinalNo", JsonNumberNode.From(2))));
                     Assert.Equal(Ids(registry, tree.Content), Found(Equal("Ordinal", new JsonStringNode("2"), "equalsText")));
                     Assert.Equal(Ids(registry, tree.Content), Found(OfType<Button>(), Equal("Ordinal", JsonNumberNode.From(2)), Equal("Text", new JsonStringNode("body"))));
                     Assert.Empty(Found(OfType<Button>(), Equal("Ordinal", JsonNumberNode.From(3))));
@@ -633,3 +885,18 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
         }
     }
 }
+
+
+#if !NET48
+namespace System.Windows.Controls.Ribbon
+{
+    public class Ribbon : ItemsControl
+    {
+        public object? ApplicationMenu { get; set; }
+        public object? QuickAccessToolBar { get; set; }
+    }
+    public class RibbonApplicationMenu : HeaderedItemsControl { public string? Label { get; set; } }
+    public class RibbonTab : HeaderedItemsControl { }
+    public class RibbonQuickAccessToolBar : ItemsControl { }
+}
+#endif

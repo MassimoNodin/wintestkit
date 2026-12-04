@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import math
 import threading
+import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -27,6 +28,14 @@ log = logging.getLogger("wintestkit.uia.element")
 # Nesting shown for a property: a list of elements, each element, and the arrays inside it.
 MAX_INSPECTION_DEPTH = 4
 _MAX_INSPECTION_ITEMS = 32
+inspection_deadline = threading.local()
+
+
+def check_inspection_deadline() -> None:
+    __tracebackhide__ = True
+    deadline = getattr(inspection_deadline, "value", None)
+    if deadline is not None and time.monotonic() >= deadline:
+        raise TimeoutError("UI Automation inspection deadline exceeded")
 
 
 def _uia_interfaces(value: Any) -> tuple[Any, Any] | None:
@@ -37,12 +46,14 @@ def _uia_interfaces(value: Any) -> tuple[Any, Any] | None:
     __tracebackhide__ = True
     if not isinstance(value, comtypes.IUnknown):
         return None
+    check_inspection_deadline()
     module = com.uia_module()
     for interface, is_array in (
         (module.IUIAutomationElementArray, True),
         (module.IUIAutomationElement, False),
     ):
         try:
+            check_inspection_deadline()
             return value.QueryInterface(interface), is_array
         except (comtypes.COMError, ValueError, TypeError):
             continue
@@ -56,17 +67,21 @@ def _describe_element(name: str, raw: Any, depth: int) -> dict[str, Any]:
     element = UIAElement(raw)
     values: dict[str, Any] = {}
     try:
+        check_inspection_deadline()
         rect = element.rect
-        values.update(
-            AutomationId=element.automation_id,
-            BoundingRectangle=None
-            if rect is None
-            else [rect.left, rect.top, rect.width, rect.height],
-            ClassName=element.class_name,
-            ControlType=element.control_type,
-            Name=element.name,
-            RuntimeId=[int(part) for part in raw.GetRuntimeId()],
+        check_inspection_deadline()
+        values["AutomationId"] = element.automation_id
+        values["BoundingRectangle"] = (
+            None if rect is None else [rect.left, rect.top, rect.width, rect.height]
         )
+        check_inspection_deadline()
+        values["ClassName"] = element.class_name
+        check_inspection_deadline()
+        values["ControlType"] = element.control_type
+        check_inspection_deadline()
+        values["Name"] = element.name
+        check_inspection_deadline()
+        values["RuntimeId"] = [int(part) for part in raw.GetRuntimeId()]
     except (comtypes.COMError, UIAError):
         result["status"] = "The element is no longer available"
         return result
@@ -86,6 +101,7 @@ def _describe_uia_value(name: str, value: Any, depth: int) -> dict[str, Any] | N
     if not is_array:
         return _describe_element(name, interface, depth)
     result: dict[str, Any] = {"name": name, "typeName": "UIAElementArray", "kind": "array"}
+    check_inspection_deadline()
     count = int(interface.Length)
     if count == 0:
         result["status"] = "Empty"
@@ -93,12 +109,18 @@ def _describe_uia_value(name: str, value: Any, depth: int) -> dict[str, Any] | N
         result["status"] = "Depth limit reached"
     else:
         result["children"] = [
-            _describe_element(str(index), interface.GetElement(index), depth + 1)
+            _describe_element(str(index), _inspection_array_element(interface, index), depth + 1)
             for index in range(min(count, _MAX_INSPECTION_ITEMS))
         ]
         if count > _MAX_INSPECTION_ITEMS:
             result["status"] = f"Truncated to {_MAX_INSPECTION_ITEMS} items"
     return result
+
+
+def _inspection_array_element(interface: Any, index: int) -> Any:
+    __tracebackhide__ = True
+    check_inspection_deadline()
+    return interface.GetElement(index)
 
 
 def inspection_property(name: str, value: Any, depth: int = 0) -> dict[str, Any]:

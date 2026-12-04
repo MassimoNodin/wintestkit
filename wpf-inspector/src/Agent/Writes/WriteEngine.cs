@@ -128,7 +128,7 @@ namespace WinTestKit.Inspector.Agent.Writes
                     if (dp != null)
                     {
                         if (dp.Property.ReadOnly) throw Denied();
-                        dependency.SetCurrentValue(dp.Property, Scalar(values[0], dp.Property.PropertyType)); return null;
+                        dependency.SetCurrentValue(dp.Property, InvokeScalarConverter.Scalar(values[0], dp.Property.PropertyType)); return null;
                     }
                 }
                 var declaration = ReflectionCatalog.Get(target.GetType()).FirstOrDefault(d => d.Key == key && d.Property != null);
@@ -136,65 +136,19 @@ namespace WinTestKit.Inspector.Agent.Writes
                 var setter = property?.GetSetMethod(true);
                 if (property == null || setter == null || !setter.IsPublic || setter.IsStatic || property.GetIndexParameters().Length != 0) throw Denied();
                 if (RedactionPolicy.IsPasswordIdentity(declaration!.DeclaringType, declaration.Name)) throw Denied();
-                property.SetValue(target, Scalar(values[0], property.PropertyType), null); return null;
+                property.SetValue(target, InvokeScalarConverter.Scalar(values[0], property.PropertyType), null); return null;
             }
             var matches = target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Where(m => MethodKey(m) == key).ToArray();
             if (matches.Length != 1) throw Denied();
             var method = matches[0]; var parameters = method.GetParameters();
-            if (!method.IsPublic || method.IsStatic || method.IsGenericMethod || parameters.Any(p => p.ParameterType.IsByRef || p.IsOut || p.IsDefined(typeof(ParamArrayAttribute), false))) throw Denied();
+            if (method.IsStatic || method.IsGenericMethod || parameters.Any(p => p.ParameterType.IsByRef || p.IsOut || p.IsDefined(typeof(ParamArrayAttribute), false))) throw Denied();
             if (parameters.Length != values.Count || values.Count > 16) throw Invalid();
             var args = new object[values.Count];
-            for (int i = 0; i < args.Length; i++) args[i] = CallScalar(values[i], parameters[i].ParameterType)!;
+            for (int i = 0; i < args.Length; i++) args[i] = InvokeScalarConverter.CallScalar(values[i], parameters[i].ParameterType)!;
             declared = method.ReturnType;
             return method.Invoke(target, args);
         }
-        internal static object? CallScalar(JsonNode node, Type expected)
-        {
-            if (!(node is JsonObjectNode arg)) return Scalar(node, expected);
-            if (arg.Members.Count != 2 || arg.Members.Any(item => item.Key != "type" && item.Key != "value" && item.Key != "enum" && item.Key != "null")) throw Invalid();
-            if (!(arg.Get("type") is JsonStringNode type) || type.Value != TypeName(expected)) throw Invalid();
-            if (arg.TryGet("null", out var nullNode))
-            {
-                if (!(nullNode is JsonBoolNode nil) || !nil.Value || (expected.IsValueType && Nullable.GetUnderlyingType(expected) == null)) throw Invalid();
-                return null;
-            }
-            if (arg.TryGet("enum", out var enumNode))
-            {
-                if (!expected.IsEnum) throw Invalid();
-                try
-                {
-                    object result;
-                    if (enumNode is JsonStringNode name) result = System.Enum.Parse(expected, name.Value, false);
-                    else if (enumNode is JsonNumberNode number && number.TryGetInt64(out long integer)) result = System.Enum.ToObject(expected, Convert.ChangeType(integer, System.Enum.GetUnderlyingType(expected), CultureInfo.InvariantCulture));
-                    else throw Invalid();
-                    if (!expected.IsDefined(typeof(FlagsAttribute), false) && !System.Enum.IsDefined(expected, result)) throw Invalid();
-                    return result;
-                }
-                catch (ArgumentException) { throw Invalid(); }
-                catch (OverflowException) { throw Invalid(); }
-            }
-            if (!arg.TryGet("value", out var value)) throw Invalid();
-            if (expected == typeof(string) || expected == typeof(bool) || expected == typeof(long) || expected == typeof(double))
-            {
-                if (expected == typeof(double) && value is JsonNumberNode doubleNode && double.TryParse(doubleNode.RawText, NumberStyles.Float, CultureInfo.InvariantCulture, out double dbl) && !double.IsNaN(dbl) && !double.IsInfinity(dbl)) return dbl;
-                return Scalar(value, expected);
-            }
-            if (expected == typeof(int) && value is JsonNumberNode intNode && intNode.TryGetInt64(out long whole) && whole >= int.MinValue && whole <= int.MaxValue) return (int)whole;
-            if (expected == typeof(float) && value is JsonNumberNode floatNode && float.TryParse(floatNode.RawText, NumberStyles.Float, CultureInfo.InvariantCulture, out float single) && !float.IsNaN(single) && !float.IsInfinity(single)) return single;
-            if (expected == typeof(decimal) && value is JsonStringNode text && decimal.TryParse(text.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal dec)) return dec;
-            throw Invalid();
-        }
-        private static object Scalar(JsonNode node, Type expected)
-        {
-            object value;
-            if (node is JsonStringNode s) value = s.Value;
-            else if (node is JsonBoolNode b) value = b.Value;
-            else if (node is JsonNumberNode n && n.RawText.IndexOfAny(new[] { '.', 'e', 'E' }) < 0 && n.TryGetInt64(out long integer)) value = integer;
-            else if (node is JsonNumberNode d && d.RawText.IndexOfAny(new[] { '.', 'e', 'E' }) >= 0 && double.TryParse(d.RawText, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && !double.IsNaN(number) && !double.IsInfinity(number)) value = number;
-            else throw Invalid();
-            if (value.GetType() != expected) throw Invalid();
-            return value;
-        }
+        internal static object? CallScalar(JsonNode node, Type expected) => InvokeScalarConverter.CallScalar(node, expected);
         private static ProtocolException Denied() => new ProtocolException(ErrorCodes.WriteDenied, "Write denied.");
         private static ProtocolException Invalid() => new ProtocolException(ErrorCodes.InvalidParams, "Invalid scalar.");
         private static ProtocolException Error(string code, WriteAudit audit) { var details = new JsonObjectNode(); details.Add("audit", audit.ToJson()); return new ProtocolException(code, "Write failed.", details); }

@@ -31,6 +31,7 @@ class Client:
         self.values = ["id", "name", "ButtonClass", "Button"]
         self.state = SimpleNamespace(
             window_handle=123,
+            hosted_window_handle=456,
             uia_runtime_id=(1, 2),
             bounds=AgentRect(1.2, 2.7, 10.4, 4.4),
             visible_bounds=AgentRect(1.2, 2.7, 10.4, 4.4),
@@ -137,6 +138,20 @@ def test_window_identity_uses_exact_mapping_only_when_needed(setup, monkeypatch)
     monkeypatch.setattr(UIAElement, "native_window_handle", property(lambda self: 456))
     assert not element.same_as(peer)
     assert len(calls) == 1
+
+
+def test_host_uses_top_level_for_actions_and_mapping(setup, monkeypatch):
+    _client, element = setup
+    calls = []
+    peer = UIAElement(SimpleNamespace(GetRuntimeId=lambda: [1, 2]))
+    monkeypatch.setattr(actions, "_window_guard", lambda hwnd, *args, **kwargs: calls.append(hwnd))
+    monkeypatch.setattr(
+        "wintestkit.backends.element.map_runtime_ids",
+        lambda groups: calls.append(groups) or {(123, (1, 2)): peer},
+    )
+    assert actions._wpf_window(element) == 123
+    assert element.as_uia() is peer
+    assert calls == [123, {123: [(1, 2)]}]
 
 
 def test_mapping_and_delegation(setup, monkeypatch):
@@ -315,3 +330,49 @@ def test_mapping_43_ids_uses_two_uia_queries(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("wintestkit.uia.com.create_runtime_ids_condition", lambda ids: ids)
     assert map_runtime_ids({123: [(1, i) for i in range(43)]}) == {}
     assert [len(batch) for batch in batches] == [25, 18]
+
+
+@pytest.mark.parametrize("is_winforms", [True, False])
+def test_managed_window_section_uses_state_handle_for_hidden_control_and_host(
+    setup, monkeypatch, is_winforms
+):
+    from wintestkit.server import Server
+
+    client, element = setup
+    client.state.offscreen = True
+    client.state.visible = False
+    monkeypatch.setattr(
+        "wintestkit.server._ref_source", lambda ref: "winforms" if is_winforms else "wpf"
+    )
+    monkeypatch.setattr(Server, "_is_hwnd_host", staticmethod(lambda ref: not is_winforms))
+    monkeypatch.setattr(WpfElement, "native_window_handle", property(lambda self: 0))
+    server = Server(__import__("io").BytesIO())
+    server.window_reader = SimpleNamespace(read=lambda hwnd: {"handle": hwnd})
+    assert server._with_window({}, element)["window"]["handle"] == (123 if is_winforms else 456)
+
+
+def test_missing_hosted_handle_is_retried_and_then_cached():
+    client = Client()
+    ref = SimpleNamespace(is_winforms=True)
+    element = WpfElement(client, ref, 42)
+    client.state.window_handle = None
+    assert element.managed_window_handle == 0
+    client.state = SimpleNamespace(**{**vars(client.state), "window_handle": 123})
+    assert element.managed_window_handle == 123
+    assert element.managed_window_handle == 123
+    assert client.states == 2
+
+
+def test_window_section_retries_missing_hosted_handle(monkeypatch):
+    from wintestkit.server import Server
+
+    client = Client()
+    client.state.window_handle = None
+    later = SimpleNamespace(**{**vars(client.state), "window_handle": 123})
+    states = iter((client.state, later))
+    monkeypatch.setattr(client, "state_get", lambda ref, **kwargs: next(states))
+    element = WpfElement(client, SimpleNamespace(is_winforms=True), 42)
+    monkeypatch.setattr(Server, "_is_hwnd_host", staticmethod(lambda ref: False))
+    server = Server(__import__("io").BytesIO())
+    server.window_reader = SimpleNamespace(read=lambda hwnd: {"handle": hwnd})
+    assert server._with_window({}, element)["window"]["handle"] == 123

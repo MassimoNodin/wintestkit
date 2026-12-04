@@ -202,14 +202,9 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                 var visual = await service.ChildrenAsync(button.ObjectId, button.Generation, TreeKind.Visual, null, null, None);
                 var objects = await service.ChildrenAsync(button.ObjectId, button.Generation, TreeKind.Objects, null, null, None);
                 Assert.NotEqual("TextBlock", Assert.Single(visual.Items).Label);
-                ManagedNodeDto content = Assert.Single(objects.Items);
-                Assert.Equal("TextBlock", content.Label);
-                Assert.False(content.HasVisualChildren);
-                Assert.False(content.HasLogicalChildren);
-                Assert.True(registry.TryGet(content.Object.ObjectId, content.Object.Generation, out object contentTarget, out _));
-                Assert.IsType<TextBlock>(contentTarget);
+                Assert.Empty(objects.Items);
                 ObjectRef panel = await PanelHandle(service, window);
-                Assert.True(Assert.Single((await service.ChildrenAsync(panel.ObjectId, panel.Generation, TreeKind.Objects, null, null, None)).Items).HasVisualChildren);
+                Assert.False(Assert.Single((await service.ChildrenAsync(panel.ObjectId, panel.Generation, TreeKind.Objects, null, null, None)).Items).HasVisualChildren);
                 // A hit on the chrome is a hit on the button in the object tree, and the path leaves the template out.
                 await window.Thread.Dispatcher.InvokeAsync(() => window.Window.UpdateLayout()).Task;
                 Point screen = await window.Thread.Dispatcher.InvokeAsync(() => window.Buttons[0].PointToScreen(new Point(3, 11))).Task;
@@ -551,7 +546,7 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
             {
                 ObjectRef root = await WindowHandle(service, second);
                 string[] keys = { "second", "first" };
-                Assert.Same(inspector.Bindings, await service.BindingsAsync(root.ObjectId, root.Generation, keys, None));
+                Assert.Equal(keys.Length, (await service.BindingsAsync(root.ObjectId, root.Generation, keys, None)).Count);
                 Assert.Same(second.Window, inspector.BindingTarget);
                 Assert.Equal(keys, inspector.BindingKeys);
                 await Error(ErrorCodes.ObjectStale, () => service.ReadAsync(root.ObjectId, root.Generation + 1, Paths("A"), None));
@@ -794,7 +789,7 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
             internal readonly List<string> Reads = new List<string>();
             internal readonly List<object> Targets = new List<object>();
             internal readonly IReadOnlyList<BindingInfoDto> Bindings = new[] { new BindingInfoDto() };
-            internal IReadOnlyList<string>? BindingKeys;
+            internal readonly List<string> BindingKeys = new List<string>();
             internal object? BindingTarget;
             internal bool Partial;
             internal int MemberCalls;
@@ -822,12 +817,12 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                     return new ValueDto { Status = ValueStatus.Ok, Kind = ValueKind.Object, DeclaredType = "System.Object", RuntimeType = "System.Object", Object = registry.Register(Nested, dispatcher, DescribeType(Nested.GetType())) };
                 return new ValueDto { Status = ValueStatus.Ok, Kind = ValueKind.String, DeclaredType = "System.String", RuntimeType = "System.String", Scalar = new JsonStringNode(path[0].Name!) };
             }
-            public IReadOnlyList<BindingInfoDto> GetBindings(object target, IReadOnlyList<string> memberKeys, IObjectRegistry registry, Dispatcher dispatcher)
+            public IReadOnlyList<BindingInfoDto> GetBindings(object target, IReadOnlyList<string> memberKeys, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct = default)
             {
                 ExpectedDispatcher?.VerifyAccess();
                 if (target is DispatcherObject dispatcherObject) dispatcherObject.VerifyAccess();
                 BindingTarget = target;
-                BindingKeys = memberKeys;
+                BindingKeys.AddRange(memberKeys);
                 return Bindings;
             }
         }

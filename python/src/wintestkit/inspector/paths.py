@@ -11,7 +11,21 @@ from wintestkit.errors import InvalidLocatorError
 MANAGED_PREFIXES = ("type:", "clr:", "field:", "dp:", "wpf:")
 
 #: The names ``wpf:`` reads: the migration text of an element and its same-type ordinal.
-OBJECT_NAMES = ("Text", "Ordinal")
+OBJECT_NAMES = (
+    "Text",
+    "NameText",
+    "Ordinal",
+    "OrdinalNo",
+    "AutomationId",
+    "ItemTexts",
+    "SelectedIndices",
+    "ItemText",
+    "ItemSelected",
+    "TabCaption",
+    "ItemInformation",
+    "ColumnHeader",
+    "CellText",
+)
 
 
 @dataclass(frozen=True)
@@ -22,6 +36,7 @@ class PathSegment:
     member_key: str | None = None
     owner_type: str | None = None
     owner_assembly: str | None = None
+    arguments: tuple[dict[str, str], ...] | None = None
 
     @classmethod
     def from_json(cls, value: object) -> PathSegment:
@@ -31,16 +46,32 @@ class PathSegment:
         kind = data.get("kind")
         if kind in ("property", "field"):
             required, allowed = {"kind", "name"}, {"kind", "name", "declaringType", "memberKey"}
+            if kind == "property":
+                allowed.add("arguments")
         elif kind == "dependency":
             required = allowed = {"kind", "name", "ownerType", "ownerAssembly"}
         elif kind in ("type", "uia", "object"):
             required = allowed = {"kind", "name"}
         else:
             raise ValueError("Invalid path segment kind")
+        if kind == "object" and data.get("name") in {
+            "ItemText",
+            "ItemSelected",
+            "TabCaption",
+            "ItemInformation",
+            "ColumnHeader",
+            "CellText",
+        }:
+            allowed = allowed | {"arguments"}
         if not required <= data.keys() or not data.keys() <= allowed:
             raise ValueError("Invalid path segment fields")
-        for key in allowed - {"kind"}:
-            if key in data and (not isinstance(data[key], str) or not 1 <= len(data[key]) <= 1024):
+        for key in allowed - {"kind", "arguments"}:
+            if key in data and (
+                not isinstance(data[key], str)
+                or not 1
+                <= len(data[key])
+                <= (8192 if key in {"declaringType", "memberKey", "ownerType"} else 1024)
+            ):
                 raise ValueError("Invalid path segment string")
         if kind == "type" and data["name"] not in {
             "Name",
@@ -76,6 +107,28 @@ class PathSegment:
             }
         ):
             raise ValueError("Invalid UIA name")
+        raw_arguments: object = data.get("arguments")
+        arguments: tuple[dict[str, str], ...] | None = None
+        if raw_arguments is not None:
+            items = cast("list[object]", raw_arguments) if isinstance(raw_arguments, list) else None
+            if items is None or len(items) > 16:
+                raise ValueError("Invalid path arguments")
+            checked: list[dict[str, str]] = []
+            for item in items:
+                entry = cast("dict[str, object]", item) if isinstance(item, dict) else None
+                text = entry.get("text") if entry is not None else None
+                if (
+                    entry is None
+                    or set(entry) != {"kind", "text"}
+                    or entry["kind"] not in ("value", "null", "enum")
+                    or not isinstance(text, str)
+                    or len(text) > 4096
+                ):
+                    raise ValueError("Invalid path arguments")
+                checked.append({"kind": str(entry["kind"]), "text": text})
+            arguments = tuple(checked)
+        elif "arguments" in data:
+            raise ValueError("Invalid path arguments")
         return cls(
             kind,
             data["name"],
@@ -83,6 +136,7 @@ class PathSegment:
             data.get("memberKey"),
             data.get("ownerType"),
             data.get("ownerAssembly"),
+            arguments,
         )
 
     def to_json(self) -> dict[str, object]:
@@ -95,6 +149,8 @@ class PathSegment:
         ):
             if value is not None:
                 result[key] = value
+        if self.arguments is not None:
+            result["arguments"] = list(self.arguments)
         return result
 
 
@@ -154,8 +210,8 @@ def parse_managed_key(key: str) -> ManagedPath:
         encoded = key.encode("utf-8")
     except UnicodeEncodeError as error:
         raise InvalidLocatorError("Managed path contains invalid Unicode") from error
-    if len(encoded) > 1024:
-        raise InvalidLocatorError("Managed path exceeds 1024 UTF-8 bytes")
+    if len(encoded) > 32768:
+        raise InvalidLocatorError("Managed path exceeds 32768 UTF-8 bytes")
     if not is_managed_key(key):
         raise InvalidLocatorError("Unknown managed path prefix at position 0")
     prefix, body = key.split(":", 1)
@@ -184,7 +240,8 @@ def parse_managed_key(key: str) -> ManagedPath:
     elif prefix == "wpf":
         if body not in OBJECT_NAMES:
             raise InvalidLocatorError(
-                f"Invalid wpf: name {body!r} at position {offset}; use wpf:Text or wpf:Ordinal"
+                f"Invalid wpf: name {body!r} at position {offset}; "
+                "use wpf:Text, wpf:NameText, wpf:Ordinal, wpf:OrdinalNo or wpf:AutomationId"
             )
         segments = [PathSegment("object", body)]
     elif prefix == "dp":

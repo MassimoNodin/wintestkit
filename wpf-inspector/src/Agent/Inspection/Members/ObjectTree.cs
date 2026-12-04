@@ -9,6 +9,8 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 using System.Windows.Threading;
+using System.Windows.Data;
+using System.Globalization;
 using WinTestKit.Inspector.Agent.Contracts;
 using WinTestKit.Inspector.Agent.Mapping;
 using WinTestKit.Inspector.Protocol;
@@ -18,20 +20,18 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
     /// <summary>
     /// The object tree of the migration model: the WPF visual tree without the elements a control's templates and its items panel
     /// create. An element is hidden when its TemplatedParent is a Control (ControlTemplate parts) or an ItemsPresenter (ItemsPanel
-    /// instances); content created by a DataTemplate (TemplatedParent is a ContentPresenter) and elements without a TemplatedParent
-    /// stay. The visible descendants of a hidden element belong to its nearest visible ancestor, in visual order.
+    /// instances), or a ContentPresenter for string or null content. Non-UI visuals are hidden too.
+    /// Visible descendants of a hidden element belong to its nearest visible ancestor, in visual order.
     /// </summary>
     internal static class ObjectTree
     {
         internal static bool Hidden(DependencyObject value)
         {
             object? parent = (value as FrameworkElement)?.TemplatedParent ?? (value as FrameworkContentElement)?.TemplatedParent;
-            // PopupRoot adds a framework decorator outside the control template.
-            DependencyObject? visualParent = VisualParent(value);
-            return parent is Control || parent is ItemsPresenter ||
-                value is Decorator && visualParent != null &&
-                (visualParent.GetType().FullName == "System.Windows.Controls.Primitives.PopupRoot" ||
-                 visualParent is Decorator && Hidden(visualParent));
+            return !(value is UIElement) ||
+                value.GetType().FullName == "System.Windows.Controls.TextBoxView" ||
+                parent is Control || parent is ItemsPresenter ||
+                parent is ContentPresenter presenter && !(value is Control) && (presenter.Content == null || presenter.Content is string);
         }
 
         /// <summary>The object-tree children of <paramref name="parent"/> in visual order.</summary>
@@ -127,180 +127,235 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
     /// </summary>
     internal static class ObjectTreeValues
     {
-        internal static ValueDto Read(object root, string name, RedactionPolicy redaction, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct, ObjectTreeCache? cache)
+        internal static ValueDto Read(object root, string name, RedactionPolicy redaction, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct, ObjectTreeCache? cache, IReadOnlyList<PathArgument>? arguments = null)
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                if (name == "Ordinal")
+                if (name == "ItemText" || name == "ItemSelected" || name == "TabCaption" || name == "ItemInformation" || name == "ColumnHeader" || name == "CellText")
+                    return ReadIndexed(root, name, arguments, redaction, registry, dispatcher, ct);
+                if (name == "Ordinal" || name == "OrdinalNo")
                 {
                     if (WinFormsNative.IsWinFormsObject(root)) return ValueSerializer.Serialize(WinFormsNative.Ordinal(root), typeof(int), registry, dispatcher);
                     if (!(root is DependencyObject element)) return new ValueDto { Status = "unavailable", Kind = "unavailable" };
-                    int ordinal = cache != null ? cache.Ordinal(element) : ObjectTree.Ordinal(element);
+                    int ordinal = name == "OrdinalNo" && element is DataGridCell cell && cell.Column != null ? cell.Column.DisplayIndex + 1 :
+                        name == "OrdinalNo" && element is DataGridColumnHeader header && header.Column != null ? header.Column.DisplayIndex + 1 :
+                        cache != null ? cache.Ordinal(element) : ObjectTree.Ordinal(element);
                     return ValueSerializer.Serialize(ordinal, typeof(int), registry, dispatcher);
                 }
-                if (name != "Text") throw new ProtocolException(ErrorCodes.MemberNotFound, "Member was not found");
-                string text = Text(root, redaction, ct, new HashSet<object>(ReferenceComparer.Instance));
+                if (name == "AutomationId")
+                {
+                    if (!(root is DependencyObject element)) return new ValueDto { Status = "unavailable", Kind = "unavailable" };
+                    if (RedactionPolicy.IsProtectedIdentity(element)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+                    return ValueSerializer.Serialize(Guard(() => System.Windows.Automation.AutomationProperties.GetAutomationId(element)) ?? string.Empty, typeof(string), registry, dispatcher);
+                }
+                if (name == "ItemTexts" || name == "SelectedIndices")
+                {
+                    if (!(root is ItemsControl items)) return new ValueDto { Status = "unavailable", Kind = "unavailable" };
+                    if (RedactionPolicy.IsProtectedIdentity(items)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+                    if (name == "SelectedIndices")
+                    {
+                        if (!(items is ListBox list)) return new ValueDto { Status = "unavailable", Kind = "unavailable" };
+                        string indices = string.Join(",", list.SelectedItems.Cast<object>().Select(item => list.Items.IndexOf(item).ToString()).ToArray());
+                        return ValueSerializer.Serialize(indices, typeof(string), registry, dispatcher);
+                    }
+                    var texts = new List<string>();
+                    int count = Math.Min(items.Items.Count, 1000);
+                    for (int i = 0; i < count; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        object item = items.Items[i];
+                        string value = ItemText(item, redaction, ct);
+                        texts.Add(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(value)));
+                    }
+                    string encoded = (items.Items.Count > count ? "1" : "0") + "\n" + string.Join("\n", texts);
+                    return ValueSerializer.Serialize(encoded, typeof(string), registry, dispatcher);
+                }
+                if (name != "Text" && name != "NameText") throw new ProtocolException(ErrorCodes.MemberNotFound, "Member was not found");
+                string text = Text(root, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), name == "NameText");
                 return ValueSerializer.Serialize(text, typeof(string), registry, dispatcher);
             }
             catch (Unreadable unreadable) { return unreadable.Value; }
         }
 
-        private static string Text(object? value, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen)
+        private static string ItemText(object? item, RedactionPolicy redaction, CancellationToken ct) =>
+            Member("Text", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => item, false);
+
+        private static ValueDto Error(string message) => new ValueDto { Status = "error", Kind = "unavailable", Message = message };
+
+        private static ValueDto ReadIndexed(object root, string name, IReadOnlyList<PathArgument>? args, RedactionPolicy redaction, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct)
+        {
+            int required = name == "CellText" ? 2 : 1;
+            if ((args?.Count ?? 0) != required) return Error(name + " needs " + required + " arguments.");
+            var indices = new int[required];
+            for (int i = 0; i < required; i++)
+                if (args![i].Kind != "value" || !int.TryParse(args[i].Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out indices[i]))
+                    return Error("Argument " + (i + 1) + " must be an integer.");
+            string type = name == "ItemText" ? "ItemsControl" : name == "ItemSelected" ? "Selector" : name == "TabCaption" ? "TabControl" : name == "ItemInformation" ? "MenuBase or Ribbon" : "DataGrid";
+            if (!(root is ItemsControl items) || (name == "ItemSelected" && !(root is Selector)) || (name == "TabCaption" && !(root is TabControl)) || (name == "ItemInformation" && !SupportsItemInformation(root.GetType())) || ((name == "ColumnHeader" || name == "CellText") && !(root is DataGrid)))
+                return Error(name + " applies to " + type + " only.");
+            if (RedactionPolicy.IsProtectedIdentity(root)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+            bool ribbon = name == "ItemInformation" && HasType(root.GetType(), "System.Windows.Controls.Ribbon.Ribbon");
+            object? applicationMenu = ribbon ? Guard(() => root.GetType().GetProperty("ApplicationMenu")?.GetValue(root, null)) : null;
+            object? quickAccess = ribbon ? Guard(() => root.GetType().GetProperty("QuickAccessToolBar")?.GetValue(root, null)) : null;
+            var ribbonItems = ribbon ? RibbonItems(items, applicationMenu, quickAccess) : null;
+            int count = name == "ColumnHeader" ? ((DataGrid)root).Columns.Count : ribbonItems?.Count ?? items.Items.Count;
+            string? problem = Range(indices[0], count, name == "CellText" ? "Row" : "Index");
+            if (problem != null) return Error(problem);
+            if (name == "CellText") { problem = Range(indices[1], ((DataGrid)root).Columns.Count, "Column"); if (problem != null) return Error(problem); }
+            object? result;
+            if (name == "ItemSelected")
+            {
+                var selector = (Selector)root;
+                result = selector is ListBox list && list.SelectionMode != SelectionMode.Single ? list.SelectedItems.Contains(items.Items[indices[0]]) : selector.SelectedIndex == indices[0];
+            }
+            else if (name == "ItemText") result = ItemText(items.Items[indices[0]], redaction, ct);
+            else if (name == "TabCaption")
+            {
+                object item = items.Items[indices[0]];
+                object? container = items.ItemContainerGenerator.ContainerFromIndex(indices[0]);
+                result = HeaderCaption(container is TabItem ? container : item, redaction, ct);
+            }
+            else if (name == "ItemInformation")
+            {
+                object item = ribbonItems != null ? ribbonItems[indices[0]] : items.ItemContainerGenerator.ContainerFromIndex(indices[0]) ?? items.Items[indices[0]];
+                string caption;
+                if (ribbon && ReferenceEquals(item, applicationMenu))
+                {
+                    string? rule = redaction.Match("Label");
+                    if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
+                    caption = Guard(() => item.GetType().GetProperty("Label")?.GetValue(item, null)) as string ?? "";
+                    if (caption.Length == 0) caption = HeaderCaption(item, redaction, ct);
+                    if (caption.Length == 0) caption = "Application Button";
+                }
+                else caption = HeaderCaption(item, redaction, ct);
+                if (ribbon && caption.Length == 0) caption = "[" + indices[0].ToString(CultureInfo.InvariantCulture) + "]";
+                result = (item.GetType().FullName ?? item.GetType().Name) + " : " + caption;
+            }
+            else if (name == "ColumnHeader")
+            {
+                string? headerRule = redaction.Match("Header");
+                if (headerRule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = headerRule });
+                object? header = Guard(() => ((DataGrid)root).Columns[indices[0]].Header);
+                result = header is UIElement ? Text(header, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false) : Member("Header", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => header, false);
+            }
+            else
+            {
+                var grid = (DataGrid)root; var column = grid.Columns[indices[1]]; object item = grid.Items[indices[0]];
+                if (grid.ItemContainerGenerator.ContainerFromIndex(indices[0]) is DataGridRow row)
+                {
+                    var content = column.GetCellContent(row);
+                    if (content != null && RedactionPolicy.IsProtectedIdentity(content)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+                    result = content is TextBox box ? Member("Text", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => box.Text, false) : Text(content, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false);
+                }
+                else
+                {
+                    var binding = (column as DataGridBoundColumn)?.Binding as Binding;
+                    if (binding?.Path == null) binding = column.ClipboardContentBinding as Binding;
+                    if (RedactionPolicy.IsProtectedIdentity(item)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+                    result = binding?.Path == null ? "" : Member("Text", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => BoundText(item, binding), false);
+                }
+            }
+            return ValueSerializer.Serialize(result, result is bool ? typeof(bool) : typeof(string), registry, dispatcher);
+        }
+
+        private static string? Range(int index, int count, string label) => count == 0 ? "There are no items." : index < 0 || index >= count ? label + " " + index + " is out of range (0?" + (count - 1) + ")." : null;
+
+        private static List<object> RibbonItems(ItemsControl items, object? applicationMenu, object? quickAccess)
+        {
+            var result = new List<object>();
+            if (applicationMenu != null) result.Add(applicationMenu);
+            for (int i = 0; i < items.Items.Count; i++)
+                result.Add(items.ItemContainerGenerator.ContainerFromIndex(i) ?? items.Items[i]);
+            if (quickAccess != null) result.Add(quickAccess);
+            return result;
+        }
+
+        private static bool HasType(Type type, string fullName)
+        {
+            for (Type? current = type; current != null; current = current.BaseType)
+                if (current.FullName == fullName) return true;
+            return false;
+        }
+
+        private static bool SupportsItemInformation(Type type) => HasType(type, "System.Windows.Controls.Primitives.MenuBase") || HasType(type, "System.Windows.Controls.Ribbon.Ribbon");
+
+        private static string HeaderCaption(object item, RedactionPolicy redaction, CancellationToken ct)
+        {
+            string? rule = redaction.Match("Header");
+            if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
+            object? header = item is HeaderedContentControl content ? Guard(() => content.Header) : item is HeaderedItemsControl items ? Guard(() => items.Header) : item;
+            ct.ThrowIfCancellationRequested();
+            if (header == null) return string.Empty;
+            if (header is string text) return text;
+            if (RedactionPolicy.IsProtectedIdentity(header)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+            if (header is UIElement) return Text(header, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false);
+            Type type = header.GetType();
+            MethodInfo? method = Guard(() => type.GetMethod(nameof(ToString), Type.EmptyTypes));
+            if (method == null || method.DeclaringType == typeof(object)) return string.Empty;
+            rule = redaction.Match(type.Name);
+            if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
+            return Guard(() => header.ToString()) ?? string.Empty;
+        }
+
+        private static string BoundText(object item, Binding binding)
+        {
+            // A detached target evaluates the binding without realizing a row container.
+            var target = new TextBlock();
+            var copy = new Binding { Source = item, Path = binding.Path, Converter = binding.Converter, ConverterParameter = binding.ConverterParameter, ConverterCulture = binding.ConverterCulture, StringFormat = binding.StringFormat, Mode = BindingMode.OneWay };
+            BindingOperations.SetBinding(target, TextBlock.TextProperty, copy);
+            string result = target.Text ?? "";
+            BindingOperations.ClearBinding(target, TextBlock.TextProperty);
+            return result;
+        }
+
+        private static string Text(object? value, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, bool nameText)
         {
             ct.ThrowIfCancellationRequested();
             if (value == null) return string.Empty;
-            if (value is string text) return text;
             if (WinFormsNative.IsWinFormsObject(value))
             {
                 if (RedactionPolicy.IsProtectedIdentity(value)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
                 if (!seen.Add(value)) return string.Empty;
-                return Member("Text", redaction, ct, seen, () => WinFormsNative.Text(value));
+                return Member("Text", redaction, ct, seen, () => WinFormsNative.Text(value), nameText);
             }
             if (value is UIElement || value is ContentElement)
             {
                 var element = (DependencyObject)value;
                 if (RedactionPolicy.IsProtectedIdentity(element)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
                 if (!seen.Add(element)) return string.Empty;
-                return ElementText(element, redaction, ct, seen);
+                return ElementText(element, redaction, ct, seen, nameText);
             }
-            return Rendered(value, redaction);
+            return string.Empty;
         }
 
-        private static string ElementText(DependencyObject element, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen)
+        private static string ElementText(DependencyObject element, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, bool nameText)
         {
-            if (element is TextBlock block) return Member("Text", redaction, ct, seen, () => block.Text);
-            if (element is TextBoxBase)
-            {
-                if (element is TextBox box) return Member("Text", redaction, ct, seen, () => box.Text);
-                PropertyInfo? property = Guard(() => element.GetType().GetProperty("Text", BindingFlags.Public | BindingFlags.Instance, null, typeof(string), Type.EmptyTypes, null));
-                return property == null ? string.Empty : Member("Text", redaction, ct, seen, () => property.GetValue(element, null));
-            }
-            if (element is Window window) return Member("Title", redaction, ct, seen, () => window.Title);
-            if (element is DataGridRow row) return RowText(row, redaction, ct, seen);
+            if (element is TextBlock block) return Member("Text", redaction, ct, seen, () => block.Text, nameText);
+            if (element is AccessText accessText) return Member("Text", redaction, ct, seen, () => accessText.Text, nameText);
+            if (element is Window window) return Member("Title", redaction, ct, seen, () => window.Title, nameText);
             if (element is HeaderedContentControl headeredContent)
             {
-                object? contentValue = ReadMember("Content", redaction, () => headeredContent.Content);
-                string content = Text(contentValue, redaction, ct, seen);
-                if (content.Length != 0) return content;
-                object? headerValue = ReadMember("Header", redaction, () => headeredContent.Header);
-                string header = Text(headerValue, redaction, ct, seen);
-                if (header.Length != 0) return header;
-                int remaining = VisualNodeLimit;
-                content = FallbackText(element, contentValue, redaction, ct, seen, ref remaining);
-                return content.Length != 0 ? content : FallbackText(element, headerValue, redaction, ct, seen, ref remaining);
+                string header = Member("Header", redaction, ct, seen, () => headeredContent.Header, nameText);
+                return header.Length != 0 ? header : Member("Content", redaction, ct, seen, () => headeredContent.Content, nameText);
             }
-            if (element is HeaderedItemsControl headeredItems) return ContentText(element, "Header", redaction, ct, seen, () => headeredItems.Header);
-            if (element is ContentControl control) return ContentText(element, "Content", redaction, ct, seen, () => control.Content);
-            if (element is ContentPresenter presenter) return ContentText(element, "Content", redaction, ct, seen, () => presenter.Content);
+            if (element is HeaderedItemsControl headeredItems) return Member("Header", redaction, ct, seen, () => headeredItems.Header, nameText);
+            if (element is ContentControl control) return Member("Content", redaction, ct, seen, () => control.Content, nameText);
+            if (element is ContentPresenter presenter) return nameText ? string.Empty : Member("Content", redaction, ct, seen, () => presenter.Content, false);
             return string.Empty;
         }
 
-        private const int VisualNodeLimit = 2000;
-
-        private static string ContentText(DependencyObject owner, string name, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, Func<object?> read)
-        {
-            object? value = ReadMember(name, redaction, read);
-            string result = Text(value, redaction, ct, seen);
-            if (result.Length != 0) return result;
-            int remaining = VisualNodeLimit;
-            return FallbackText(owner, value, redaction, ct, seen, ref remaining);
-        }
-
-        private static object? ReadMember(string name, RedactionPolicy redaction, Func<object?> read)
-        {
-            string? rule = redaction.Match(name);
-            if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
-            return Guard(read);
-        }
-
-        private static string FallbackText(DependencyObject owner, object? value, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, ref int remaining)
-        {
-            if (value == null || value is string || value is DependencyObject || WinFormsNative.IsWinFormsObject(value)) return string.Empty;
-            MethodInfo? method = Guard(() => value.GetType().GetMethod(nameof(ToString), Type.EmptyTypes));
-            if (method != null && method.DeclaringType != typeof(object)) return string.Empty;
-            // Only the presenter that shows the value is read (and checked for protected parts); the rest of the template,
-            // such as gesture text or unrelated fields, never contributes.
-            foreach (DependencyObject node in Walk(owner, ct, ref remaining, true))
-            {
-                if (node is ContentPresenter presenter && ReferenceEquals(Guard(() => presenter.Content), value))
-                    return PresentedText(presenter, redaction, ct, seen, ref remaining);
-            }
-            return string.Empty;
-        }
-
-        private static string RowText(DataGridRow row, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen)
-        {
-            int remaining = VisualNodeLimit;
-            var cells = new System.Collections.Generic.List<DataGridCell>();
-            foreach (DependencyObject node in Walk(row, ct, ref remaining, false))
-            {
-                Protect(node);
-                if (node is DataGridCell cell && cell.Column != null && cell.Column.Visibility == System.Windows.Visibility.Visible) cells.Add(cell);
-            }
-            if (remaining <= 0) return string.Empty;
-            foreach (DataGridCell cell in cells.OrderBy(c => c.Column.DisplayIndex))
-            {
-                ct.ThrowIfCancellationRequested();
-                string text = ContentText(cell, "Content", redaction, ct, seen, () => cell.Content);
-                if (text.Length != 0) return text;
-            }
-            return string.Empty;
-        }
-
-        private static string PresentedText(ContentPresenter presenter, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, ref int remaining)
-        {
-            foreach (DependencyObject node in Walk(presenter, ct, ref remaining, false))
-            {
-                Protect(node);
-                if (node is UIElement ui && ui.Visibility != System.Windows.Visibility.Visible) continue;
-                if (node is TextBlock block)
-                {
-                    string text = Member("Text", redaction, ct, seen, () => block.Text);
-                    if (text.Length != 0) return text;
-                }
-                if (node is AccessText access)
-                {
-                    string text = Member("Text", redaction, ct, seen, () => access.Text);
-                    if (text.Length != 0) return text;
-                }
-            }
-            return string.Empty;
-        }
-
-        private static void Protect(DependencyObject node)
-        {
-            if (RedactionPolicy.IsProtectedIdentity(node)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
-        }
-
-        // Snapshot a bounded pre-order walk. A nested control owns its own text; items hosts own their items.
-        private static System.Collections.Generic.List<DependencyObject> Walk(DependencyObject root, CancellationToken ct, ref int remaining, bool stopAtControls)
-        {
-            var result = new System.Collections.Generic.List<DependencyObject>();
-            var stack = new Stack<DependencyObject>();
-            stack.Push(root);
-            while (stack.Count != 0)
-            {
-                ct.ThrowIfCancellationRequested();
-                if (remaining-- <= 0) { result.Clear(); return result; }
-                DependencyObject node = stack.Pop();
-                result.Add(node);
-                if (node != root && ((node is UIElement ui && ui.Visibility != System.Windows.Visibility.Visible) || (stopAtControls && (node is ItemsPresenter ||
-                    (node is Panel panel && panel.IsItemsHost) || node is Control)))) continue;
-                if (!(node is Visual || node is Visual3D)) continue;
-                int count = Guard(() => VisualTreeHelper.GetChildrenCount(node));
-                for (int i = count - 1; i >= 0; i--) { int index = i; stack.Push(Guard(() => VisualTreeHelper.GetChild(node, index))); }
-            }
-            return result;
-        }
-
-        private static string Member(string memberName, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, Func<object?> read)
+        private static string Member(string memberName, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, Func<object?> read, bool nameText)
         {
             string? rule = redaction.Match(memberName);
             if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
             object? value = Guard(read);
             ct.ThrowIfCancellationRequested();
-            return Text(value, redaction, ct, seen);
+            if (value == null) return string.Empty;
+            if (value is string text) return text;
+            if (RedactionPolicy.IsProtectedIdentity(value)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+            if (value is TextBlock block) return Member("Text", redaction, ct, seen, () => block.Text, nameText);
+            return nameText ? string.Empty : Rendered(value, redaction);
         }
 
         /// <summary>ToString() of a value whose runtime type overrides it (declared anywhere but System.Object); empty otherwise.</summary>
@@ -311,7 +366,8 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             if (method == null || method.DeclaringType == typeof(object)) return string.Empty;
             string? rule = redaction.Match(type.Name);
             if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
-            return Guard(() => value.ToString()) ?? string.Empty;
+            string rendered = Guard(() => value.ToString()) ?? string.Empty;
+            return rendered == type.FullName || rendered == type.Name ? string.Empty : rendered;
         }
 
         /// <summary>Runs application code; a failure becomes an unreadable result that carries the sanitized error.</summary>

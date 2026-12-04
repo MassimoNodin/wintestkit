@@ -224,6 +224,34 @@ describe("automatic reading reaches every public value", () => {
     expect(rows.find((r) => r.member.name === "Hidden")?.value).toBeUndefined();
   });
 
+  it("reads a merged row once through the CLR key, including retries", async () => {
+    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    let calls = 0;
+    const clr = row("Shared", "clrProperty", { pathSegment: { kind: "property", name: "Shared", memberKey: "clr:Shared" } });
+    const dp = row("Shared", "dependencyProperty", { pathSegment: { kind: "dependency", name: "Shared", memberKey: "dp:Shared", ownerType: "T", ownerAssembly: "A" } });
+    const { inspector, send, panel } = make([clr, dp], async (p) => ++calls === 1 ? { result: { values: p.paths.map(() => ({ value: { status: "timeout", kind: "unavailable" } })) } } : ok(p));
+    panel.select("node");
+    await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0].readRemaining).toBe(true));
+    await panel.handle({ type: "managedReadRemaining" });
+    expect(inspector.spyRead.mock.calls).toHaveLength(2);
+    for (const [request] of inspector.spyRead.mock.calls) expect(request.paths).toEqual([[clr.pathSegment]]);
+    expect(send.mock.calls.at(-1)?.[0].readRemaining).toBe(false);
+  });
+
+  it("reads and retries the public dependency half of a non-public wrapper", async () => {
+    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    let calls = 0;
+    const clr = row("Shared", "clrProperty", { visibility: "private", readable: false });
+    const dp = row("Shared", "dependencyProperty");
+    const { inspector, send, panel } = make([clr, dp], async (p) => ++calls === 1 ? { result: { values: p.paths.map(() => ({ value: { status: "timeout", kind: "unavailable" } })) } } : ok(p));
+    panel.select("node");
+    await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0].readRemaining).toBe(true));
+    await panel.handle({ type: "managedReadRemaining" });
+    expect(inspector.spyRead.mock.calls).toHaveLength(2);
+    for (const [request] of inspector.spyRead.mock.calls) expect(request.paths).toEqual([[dp.pathSegment]]);
+    expect(send.mock.calls.at(-1)?.[0].readRemaining).toBe(false);
+  });
+
   it("requests all binding keys in batches of 32", async () => {
     mocks.warning.mockReset().mockResolvedValue("Read automatically");
     const items = Array.from({ length: 70 }, (_, index) => row(`Dep${index}`, "dependencyProperty"));
@@ -239,7 +267,7 @@ describe("automatic reading reaches every public value", () => {
       mocks.warning.mockReset().mockResolvedValue("Read automatically");
       let calls = 0;
       const { send, panel } = make([row("Stuck", "clrProperty")], async (params) => ++calls === 1 ? new Promise(() => {}) : ok(params));
-      panel.select("node"); await vi.advanceTimersByTimeAsync(5100);
+      panel.select("node"); await vi.advanceTimersByTimeAsync(8100);
       expect(send.mock.calls.at(-1)![0].readRemaining).toBe(true);
       await panel.handle({ type: "managedReadRemaining" });
       expect(send.mock.calls.at(-1)![0].rows[0].value.scalar).toBe("Stuck");
@@ -253,7 +281,7 @@ describe("automatic reading reaches every public value", () => {
       mocks.warning.mockReset().mockResolvedValue("Read automatically");
       const { send, panel } = make([row("Stuck", "clrProperty"), row("After", "dependencyProperty"), row("Last", "attachedProperty")], () => new Promise(() => {}));
       panel.select("node");
-      await vi.advanceTimersByTimeAsync(5100);
+      await vi.advanceTimersByTimeAsync(8100);
       const rows = send.mock.calls.at(-1)![0].rows as { value?: unknown; autoStatus?: string }[];
       expect(rows.map((r) => r.value ? "value" : r.autoStatus)).toEqual(["timed out", "timed out", "timed out"]);
     } finally { vi.useRealTimers(); }
@@ -333,6 +361,15 @@ describe("binding objects", () => {
     expect(rows.map((row) => [row.binding.path.join("/"), row.binding.field, row.member.name])).toEqual([["", "converterParameter", "ConverterParameter"], ["0", "dataItem", "DataItem"], ["0", "resolvedSource", "ResolvedSource"]]);
     expect(rows.every((row) => row.item && row.binding.memberKey === "dp:Text" && row.member.memberKey === `binding:${row.id}`)).toBe(true);
     expect(last(send).bindings).toHaveLength(1);
+  });
+
+  it("omits unbound properties and their object values", async () => {
+    const { inspector, send, panel } = make();
+    inspector.bindings.mockResolvedValue({ bindings: [{ ...binding, kind: "none" }] });
+    panel.select("node");
+    await vi.waitFor(() => expect(inspector.bindings).toHaveBeenCalled());
+    await vi.waitFor(() => expect(last(send).bindings).toEqual([]));
+    expect(last(send).bindingObjects).toEqual([]);
   });
 
   it("expands a binding object through the member and item flow in the binding scope", async () => {
@@ -669,4 +706,78 @@ describe("event rows", () => {
     await Promise.resolve();
     await vi.waitFor(() => expect(last(send).events.map((event) => event.name)).toEqual(["Click", "Changed"]));
   });
+});
+
+it("drops the old selection while a bindings batch is running", async () => {
+  let finish!: (value: unknown) => void;
+  const items = Array.from({ length: 40 }, (_, i) => ({ category: "dependencyProperty", memberKey: String(i) }));
+  const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async () => ({ object: { objectId: "old", generation: 1 } })), members: vi.fn(async () => ({ items, complete: true })), bindings: vi.fn(() => new Promise((resolve) => { finish = resolve; })), styling: vi.fn(), events: vi.fn(), spyRead: vi.fn() };
+  const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
+  panel.select("old"); await vi.waitFor(() => expect(inspector.bindings).toHaveBeenCalledTimes(1));
+  panel.beginPick(); finish({ bindings: [] });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(inspector.bindings).toHaveBeenCalledTimes(1);
+  expect(inspector.styling).not.toHaveBeenCalled(); expect(inspector.events).not.toHaveBeenCalled(); expect(inspector.spyRead).not.toHaveBeenCalled();
+  expect(send.mock.calls.at(-1)?.[0].object).toBeUndefined();
+});
+
+
+it("drops an automatic read waiting for foreground work when a pick begins", async () => {
+  mocks.warning.mockResolvedValue("Read automatically");
+  let resume!: (value: number) => void;
+  const member = { memberKey: "value", category: "clrProperty", visibility: "public", readable: true, pathSegment: { kind: "property", name: "value" } };
+  const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async () => ({ object: { objectId: "old", generation: 1 } })), members: vi.fn(async () => ({ items: [member], complete: true })), bindings: vi.fn(), styling: vi.fn(), events: vi.fn(), spyRead: vi.fn(), yieldToUser: vi.fn(() => new Promise<number>((resolve) => { resume = resolve; })) };
+  const panel = new ManagedPanel(withSpy(inspector), vi.fn());
+  panel.select("old");
+  await vi.waitFor(() => expect(inspector.yieldToUser).toHaveBeenCalled());
+  panel.beginPick(); resume(0);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(inspector.spyRead).not.toHaveBeenCalled();
+  mocks.warning.mockReset();
+});
+
+it("hides a superseded identify failure throughout a pick reveal", async () => {
+  let finish!: () => void;
+  const inspector = { visible: true, state: "ready", failure: undefined as { code: string; hint: string } | undefined, sessionInfo: undefined, select: vi.fn(), reuseTreeSession: vi.fn(async (node: string) => {
+    if (node === "old") { await new Promise<void>((resolve) => { finish = resolve; }); inspector.state = "attach failed"; inspector.failure = { code: "attachFailed", hint: "unknown node id" }; }
+    else { inspector.state = "ready"; inspector.failure = undefined; }
+  }) };
+  const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
+  panel.select("old", true); await vi.waitFor(() => expect(finish).toBeDefined());
+  panel.beginPick(); finish(); await Promise.resolve();
+  expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: true, failure: undefined, state: "" }));
+  panel.select("new", true); await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: false, state: "ready" })));
+  expect(send.mock.calls.some(([snapshot]) => snapshot.failure?.hint === "unknown node id")).toBe(false);
+});
+
+it("hides the old detached state while a new pick selection is pending", async () => {
+  let finish!: () => void;
+  const inspector = { visible: true, state: "ready", sessionInfo: undefined, select: vi.fn(), reuseTreeSession: vi.fn(async () => { await new Promise<void>((resolve) => { finish = resolve; }); inspector.state = "ready"; }) };
+  const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
+  panel.beginPick(); inspector.state = "detached (idle)"; panel.select("new", true);
+  await vi.waitFor(() => expect(finish).toBeDefined());
+  expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: true, state: "", failure: undefined }));
+  finish(); await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: false, state: "ready" })));
+});
+
+it("shows a real attach failure after a pick selection settles", async () => {
+  const inspector = { visible: true, state: "ready", failure: undefined as { code: string; hint: string } | undefined, sessionInfo: undefined, select: vi.fn(), reuseTreeSession: vi.fn(async () => { inspector.state = "attach failed"; inspector.failure = { code: "attachFailed", hint: "Attachment failed" }; }) };
+  const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
+  panel.beginPick(); panel.select("new", true);
+  await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: false, state: "attach failed", failure: { code: "attachFailed", hint: "Attachment failed" } })));
+});
+
+it("leaves indexers out of automatic reads and reads them only with arguments", async () => {
+  mocks.warning.mockReset().mockResolvedValue("Read automatically");
+  const member = { memberKey: "idx", name: "Item", category: "clrProperty", visibility: "public", readable: true, pathSegment: { kind: "property", name: "Item" }, parameters: [{ name: "index", type: "System.Int32" }] };
+  const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async () => ({ object: { objectId: "root", generation: 1 } })), members: vi.fn(async () => ({ items: [member], complete: true })), bindings: vi.fn(), spyRead: vi.fn(async () => ({ result: { values: [{ value: { status: "ok", kind: "string", scalar: "found" } }] } })) };
+  const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
+  panel.select("node");
+  await vi.waitFor(() => expect(send.mock.calls.some(([message]) => message.rows?.some((row: { member: { memberKey: string } }) => row.member.memberKey === "idx"))).toBe(true));
+  await panel.handle({ type: "managedReadRemaining" });
+  expect(inspector.spyRead).not.toHaveBeenCalled();
+  await panel.handle({ type: "managedIndexRead", memberKey: "idx", arguments: [{ kind: "value", text: "2" }] });
+  expect(inspector.spyRead).toHaveBeenCalledWith(expect.objectContaining({ paths: [[{ ...member.pathSegment, arguments: [{ kind: "value", text: "2" }] }]] }));
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "managedIndexReadResult", memberKey: "idx", value: expect.objectContaining({ scalar: "found" }) }));
+  panel.dispose();
 });

@@ -29,27 +29,31 @@ def test_mapped_properties():
         locator.index,
         locator.depth,
         locator.tree,
-    ) == ("save", None, None, None, 1, "objects")
+    ) == (None, None, None, None, 1, "objects")
     assert dict(locator.where) == {
+        "clr:Name": AsText("save"),
         "type:FullName": "Example.Button",
         "type:Name": "Button",
         "wpf:Text": "Save",
-        "wpf:Ordinal": 2,
+        "wpf:OrdinalNo": 2,
         "clr:IsVisible": True,
         "clr:IsEnabled": False,
     }
     # Any other window keeps the UIA tree: the peer name and a zero-based global index.
     uia = locator.uia_form
     assert uia is not None
-    assert (uia.automation_id, uia.name, uia.index, uia.tree) == ("save", "Save", 1, None)
+    assert (uia.automation_id, uia.name, uia.index, uia.tree) == (None, "Save", 1, None)
     assert "wpf:Text" not in dict(uia.where)
     assert dict(uia.where)["type:Name"] == "Button"
 
 
 def test_names_and_paths():
     locator = to_locator(["wPfCoNtRoLnAmE", "DataContext.Status", "Custom"], ["x", "Ready", 3])
-    assert locator.automation_id == "x"
-    assert dict(locator.where) == {"clr:DataContext.Status": AsText("Ready"), "clr:Custom": 3}
+    assert dict(locator.where) == {
+        "clr:Name": AsText("x"),
+        "clr:DataContext.Status": AsText("Ready"),
+        "clr:Custom": 3,
+    }
     assert dict(to_locator("CLrClAsSnAmE", "Button").where) == {"type:Name": "Button"}
 
 
@@ -85,7 +89,7 @@ def test_invalid_boolean_and_ordinal():
         with pytest.raises(ValueError, match="positive integer"):
             to_locator("WPFControlOrdinalNo", value)
     ordinal = to_locator("WPFControlOrdinalNo", 1)
-    assert dict(ordinal.where) == {"wpf:Ordinal": 1}
+    assert dict(ordinal.where) == {"wpf:OrdinalNo": 1}
     assert ordinal.index is None
     assert ordinal.uia_form is not None and ordinal.uia_form.index == 0
 
@@ -151,19 +155,19 @@ def test_find_helpers_lazy_depth_and_order(helper_tree):
     from wintestkit.finders import find, find_all_children, find_child
 
     page, group, first, second = helper_tree
-    assert find_child(page.container, "WPFControlName", "Match*", 1).resolve_once() is first
+    assert find_child(page.container, "WinFormsControlName", "Match*", 1).resolve_once() is first
     assert [
         item.resolve_once() for item in find_all_children(page.container, "ClassName", "Button")
     ] == [first, second]
-    missing = find_child(page, "WPFControlName", "Match1", 1)
+    missing = find_child(page, "WinFormsControlName", "Match1", 1)
     assert not missing.exists()
     with pytest.raises(ElementNotFoundError, match="out of range"):
         missing.resolve_once()
-    assert find_child(page, "WPFControlName", "Match1", 2).resolve_once() is first
+    assert find_child(page, "WinFormsControlName", "Match1", 2).resolve_once() is first
     with pytest.raises(AmbiguousElementError):
         find_child(page.container, "ClassName", "Button", strict=True).resolve_once()
-    assert find(page.container, "WPFControlName", "Group").resolve_once() is group
-    assert find(page.container, "WPFControlName", "Match2").resolve_once() is second
+    assert find(page.container, "WinFormsControlName", "Group").resolve_once() is group
+    assert find(page.container, "WinFormsControlName", "Match2").resolve_once() is second
 
 
 def test_first_match_warning_channels_and_once(helper_tree, monkeypatch):
@@ -179,7 +183,7 @@ def test_first_match_warning_channels_and_once(helper_tree, monkeypatch):
         assert lookup.resolve_once() is first
     lookup.resolve_once()
     assert len(reports) == 1
-    find_child(page.container, "WPFControlName", "Match1").resolve_once()
+    find_child(page.container, "WinFormsControlName", "Match1").resolve_once()
     find_child(page.container, ["ClassName", "WPFControlOrdinalNo"], ["Button", 1]).resolve_once()
     assert len(reports) == 1
 
@@ -307,7 +311,7 @@ def test_migration_edges():
         "clr:DataContext.Caption": AsText("Pending")
     }
     assert dict(to_locator("IsChecked.olevalue", True).where) == {"clr:IsChecked": True}
-    assert dict(to_locator("WPFControlOrdinalNo", "6").where) == {"wpf:Ordinal": 6}
+    assert dict(to_locator("WPFControlOrdinalNo", "6").where) == {"wpf:OrdinalNo": 6}
     assert to_locator("WPFControlOrdinalNo", "6").uia_form.index == 5
     assert not to_locator("Exists", True).where
     for prop, value in [
@@ -510,3 +514,12 @@ def test_app_wait_reenumerates_late_popup(monkeypatch):
     )
     assert len(calls) >= 2
     runtime.reset()
+
+
+def test_wpf_identification_keys_use_managed_values():
+    from wintestkit.finders import map_property
+
+    assert dict(to_locator("WPFControlName", "name").where) == {"clr:Name": AsText("name")}
+    assert dict(to_locator("WPFControlAutomationId", "id").where) == {"wpf:AutomationId": "id"}
+    assert map_property("WPFControlName") == "clr:Name"
+    assert map_property("WPFControlAutomationId") == "wpf:AutomationId"

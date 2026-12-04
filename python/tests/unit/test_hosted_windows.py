@@ -43,3 +43,19 @@ def test_desktop_windows_leave_out_cloaked_shell_windows(monkeypatch: pytest.Mon
     monkeypatch.setattr(win32, "top_level_windows", lambda: [1, 2, 3])
     monkeypatch.setattr(win32, "is_cloaked", lambda handle: handle == 2)
     assert win32.desktop_windows() == [1, 3]
+
+
+def test_hosted_adapter_index_counts_hidden_same_class_siblings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parents = {11: 10, 12: 10, 13: 10, 21: 13}
+    previous = {11: 0, 12: 11, 13: 12}
+    classes = {11: "host", 12: "other", 13: "host"}
+    monkeypatch.setattr(
+        win32, "GetAncestor", lambda hwnd, kind: 10 if kind == win32.GA_ROOT else parents[hwnd]
+    )
+    monkeypatch.setattr(win32, "GetWindow", lambda hwnd, _kind: previous[hwnd])
+    monkeypatch.setattr(win32, "window_class_name", classes.__getitem__)
+    monkeypatch.setattr(win32, "IsWindowVisible", lambda hwnd: hwnd != 11)
+    assert win32.hosted_adapter_index(21) == 2
+    assert win32.hosted_adapter_index(11) == 1

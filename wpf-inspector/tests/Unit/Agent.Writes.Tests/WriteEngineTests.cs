@@ -76,6 +76,18 @@ namespace WinTestKit.Inspector.Agent.Writes.Tests
         private static WriteAudit Audit(ProtocolException error) => WriteAudit.FromJson(error.Details!.Get("audit"));
 
         [Fact]
+        public async Task LibraryCanCallAllowlistedProtectedAndPublicFrameworkMethods()
+        {
+            using (var ui = new Ui())
+            {
+                var button = await ui.Dispatcher.InvokeAsync(() => new Button());
+                var allowlist = new WriteAllowlist(Array.Empty<PropertyAllowEntry>(), new[] { new AllowEntry(typeof(Button).FullName!, "OnClick()"), new AllowEntry(typeof(Button).FullName!, "UpdateLayout()") });
+                var engine = new WriteEngine(new DispatcherExecutor(), allowlist, Array.Empty<string>());
+                foreach (string key in new[] { "OnClick()", "UpdateLayout()" })
+                    Assert.Equal("performed", (await engine.ExecuteAsync(ui.Dispatcher, button, "call", key, Array.Empty<JsonNode>(), DateTime.UtcNow.AddSeconds(10), 2000, CancellationToken.None)).Outcome);
+            }
+        }
+        [Fact]
         public async Task PureCallsRequireNoAllowlist()
         {
             using (var ui = new Ui())
@@ -228,6 +240,15 @@ namespace WinTestKit.Inspector.Agent.Writes.Tests
                 Assert.Equal("notFound", Audit(missing).Reason);
             }
         }
+        [Fact]
+        public void TypedCharacterArgumentsRequireOneCharacter()
+        {
+            JsonObjectNode Arg(string type, string field, JsonNode value) { var result = new JsonObjectNode(); result.Add("type", new JsonStringNode(type)); result.Add(field, value); return result; }
+            Assert.Equal('x', WriteEngine.CallScalar(Arg("System.Char", "value", new JsonStringNode("x")), typeof(char)));
+            Assert.Throws<ProtocolException>(() => WriteEngine.CallScalar(Arg("System.Char", "value", new JsonStringNode("")), typeof(char)));
+            Assert.Throws<ProtocolException>(() => WriteEngine.CallScalar(Arg("System.Char", "value", new JsonStringNode("xy")), typeof(char)));
+        }
+
         [Fact]
         public async Task TypedCallsValidateDeclaredTypesAndValues()
         {

@@ -240,6 +240,13 @@ def test_reader_shapes_the_payload() -> None:
     assert "unknownExStyle" not in window
 
 
+def test_reader_reports_index_and_unicode() -> None:
+    window = NativeWindowReader(StubBackend(RawWindow(index=2, unicode=False))).read(1)
+    assert window is not None
+    assert window["index"] == 2
+    assert window["unicode"] is False
+
+
 def test_reader_reports_remainders_and_topmost() -> None:
     raw = RawWindow(class_name="Custom", style=WS_CHILD | 0x40, ex_style=0x8 | 0x2)
     window = NativeWindowReader(StubBackend(raw)).read(5)

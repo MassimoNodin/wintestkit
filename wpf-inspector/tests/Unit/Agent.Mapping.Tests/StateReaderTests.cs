@@ -15,6 +15,28 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
     public sealed class StateReaderTests
     {
         [Fact]
+        public async Task HwndHostReportsItsOwnChildHandle()
+        {
+            using (var ui = new DispatcherThread())
+            {
+                await ui.Dispatcher.InvokeAsync(() =>
+                {
+                    var host = new NestedHwndHost { Width = 150, Height = 50 };
+                    var window = new Window { Content = host, ShowInTaskbar = false };
+                    try
+                    {
+                        window.Show(); window.UpdateLayout();
+                        Assert.NotEqual(IntPtr.Zero, host.Handle);
+                        var state = StateReader.Read(host, new ObjectRef(), new PeerRuntimeIdAdapter());
+                        Assert.Equal(new System.Windows.Interop.WindowInteropHelper(window).Handle.ToInt64(), state.WindowHandle);
+                        Assert.Equal(host.Handle.ToInt64(), state.HostedWindowHandle);
+                    }
+                    finally { window.Close(); }
+                }).Task;
+            }
+        }
+
+        [Fact]
         public async Task ShownButtonGeometryAndRuntimeIdFollowWpf()
         {
             using (var ui = new DispatcherThread())

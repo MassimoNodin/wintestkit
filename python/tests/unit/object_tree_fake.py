@@ -26,6 +26,7 @@ class Node:
     ) -> None:
         self.type_name = type_name
         self.text = text
+        self.name_text = text
         self.name = name
         self.children = list(children)
         self.parent: Node | None = None
@@ -118,10 +119,12 @@ def condition_ok(node: Node, window_node: bool, key: str, expected: Any) -> bool
     if key == "type:Name":
         actual = ("HwndSource: " if window_node else "") + node.type_name
         return _text_ok(expected, actual)
-    if key == "wpf:Ordinal":
+    if key in ("wpf:Ordinal", "wpf:OrdinalNo"):
         return node.ordinal() == expected
     if key == "wpf:Text":
         return _text_ok(expected, node.text)
+    if key == "wpf:NameText":
+        return _text_ok(expected, node.name_text)
     if key == "clr:Name":
         return not window_node and _text_ok(expected, node.name)
     raise AssertionError(f"the fake agent does not know {key}")

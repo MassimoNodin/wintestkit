@@ -353,6 +353,8 @@ class RawWindow:
     visible: bool | None = None
     enabled: bool | None = None
     dpi: int | None = None
+    index: int | None = None
+    unicode: bool | None = None
 
 
 class NativeWindowBackend(Protocol):
@@ -414,6 +416,10 @@ class NativeWindowReader:
             result["processId"] = raw.process_id
         if raw.thread_id is not None:
             result["threadId"] = raw.thread_id
+        if raw.index is not None:
+            result["index"] = raw.index
+        if raw.unicode is not None:
+            result["unicode"] = raw.unicode
         if raw.visible is not None:
             result["visible"] = raw.visible
         if raw.dpi:

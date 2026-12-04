@@ -45,6 +45,9 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             return false;
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool? ControlHandleCreated(object target) => target is Control control ? control.IsHandleCreated : (bool?)null;
+
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder text, int count);
 
@@ -259,22 +262,23 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             bool hasBounds = false;
             if (control != null)
             {
-                bounds = control.Parent != null ? control.Parent.RectangleToScreen(control.Bounds) : control.Bounds;
-                hasBounds = control.IsHandleCreated || control.Parent != null;
+                bounds = control.Parent != null && control.Parent.IsHandleCreated ? control.Parent.RectangleToScreen(control.Bounds) : control.Bounds;
+                hasBounds = control.IsHandleCreated || (control.Parent != null && control.Parent.IsHandleCreated);
             }
-            else if (item != null && item.Owner != null)
+            else if (item != null && item.Owner != null && item.Owner.IsHandleCreated)
             {
                 bounds = item.Owner.RectangleToScreen(item.Bounds);
                 hasBounds = item.Available && item.Owner.IsHandleCreated;
             }
             var visibleBounds = bounds;
             for (Control? ancestor = control?.Parent ?? item?.Owner; ancestor != null; ancestor = ancestor.Parent)
-                visibleBounds = System.Drawing.Rectangle.Intersect(visibleBounds, ancestor.RectangleToScreen(ancestor.ClientRectangle));
+                if (ancestor.IsHandleCreated) visibleBounds = System.Drawing.Rectangle.Intersect(visibleBounds, ancestor.RectangleToScreen(ancestor.ClientRectangle));
+                else { hasBounds = false; break; }
             bool visible = hasBounds && !visibleBounds.IsEmpty && (control?.Visible ?? item?.Visible ?? false)
                 && (owner == null || owner.Visible) && bounds.IntersectsWith(SystemInformation.VirtualScreen);
             bool enabled = control != null ? control.Enabled : item?.Enabled ?? false;
             int dpi = owner != null && owner.IsHandleCreated ? owner.DeviceDpi : 96;
-            IntPtr window = owner != null && owner.IsHandleCreated ? owner.Handle : IntPtr.Zero;
+            IntPtr window = owner != null ? HandleOf(owner) : IntPtr.Zero;
             var physicalBounds = State.ScreenCoordinates.Physical(window, new System.Windows.Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height));
             var physicalVisible = State.ScreenCoordinates.Physical(window, new System.Windows.Rect(visibleBounds.X, visibleBounds.Y, visibleBounds.Width, visibleBounds.Height));
             return new ElementState

@@ -17,6 +17,15 @@ from wintestkit.uia.element import UIAElement
 def read_property(element: TargetElement, name: str) -> Any:
     config = runtime.get_config()
     target = config.property_aliases.get(name, name)
+    from wintestkit.engine.legacy_helpers import HELPER_NAMES, read_helpers
+
+    if target in HELPER_NAMES and managed_capable(element) and not isinstance(element, WpfElement):
+        element = to_managed(cast(UIAElement, element))
+    if target in HELPER_NAMES and isinstance(element, WpfElement):
+        helpers = read_helpers(element, operation_deadline(config.inspector.request_timeout))
+        if target in helpers:
+            return helpers[target]
+        raise ActionError(f"Legacy helper {target!r} is unavailable")
     if not is_managed_key(target):
         return element.get_property(target)
     if managed_capable(element):

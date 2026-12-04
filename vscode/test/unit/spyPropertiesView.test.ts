@@ -241,7 +241,7 @@ describe("Properties sidebar acceptance", () => {
   it("shows aliases and computes ordinals only for loaded WPF siblings", () => {
     const view = open("properties-view");
     const twin = { ...presenterNode, nodeId: "twin" };
-    view.send(...hostSession(), { type: "children", nodeId: "border", nodes: [twin, presenterNode], expanded: true }, { type: "selected", nodeId: "presenter", properties: presenterProperties });
+    view.send(...hostSession(), { type: "children", nodeId: "border", nodes: [twin, presenterNode], expanded: true }, { type: "selected", nodeId: "presenter", properties: { ...presenterProperties, properties: { ...presenterProperties.properties, WPFControlOrdinalNo: 2 } } });
     expect(view.names().slice(-5)).toEqual(["ClrClassName", "ClrFullClassName", "WPFControlName", "WPFControlOrdinalNo", "WPFControlText"]);
     expect(view.value("ClrClassName")).toBe("ContentPresenter");
     expect(view.value("WPFControlName")).toBe("contentSite");
@@ -255,6 +255,15 @@ describe("Properties sidebar acceptance", () => {
     expect(forms.value("WinFormsControlName")).toBe("button1");
     expect(forms.value("WinFormsControlText")).toBe("Go");
     expect(forms.names()).not.toContain("WPFControlOrdinalNo");
+  });
+
+  it("distinguishes the WPF name, attached id, and peer id", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession(), { type: "selected", nodeId: "presenter", properties: { ...presenterProperties, properties: { ...presenterProperties.properties, "x:Name": "LocalName", AutomationId: "PeerId", WPFControlAutomationId: "AttachedId" } } });
+    expect(view.value("WPFControlName")).toBe("LocalName");
+    expect(view.value("WPFControlAutomationId")).toBe("AttachedId");
+    expect(view.value("AutomationId")).toBe("PeerId");
+    expect(view.names().filter((name) => name === "WPFControlAutomationId")).toHaveLength(1);
   });
 
   it("orders window and managed sections and keeps control text out of Extended", () => {
@@ -280,8 +289,9 @@ describe("Properties sidebar acceptance", () => {
     view.send(managed({ sequence: 2, rows }));
     (view.doc.querySelector('[data-name="DataContext"] .property-toggle') as HTMLButtonElement).click();
     const names = view.names();
-    expect(names.slice(names.indexOf("DataContext"), names.indexOf("DataContext") + 3)).toEqual(["DataContext", "Zed", "DataContextMiddle"]);
-    for (const [name, kind] of [["DataContext", "dependencyProperty"], ["DataContextMiddle", "attachedProperty"], ["Zoo", "staticProperty"]]) {
+    expect(names.indexOf("ContentPresenter.DataContextMiddle")).toBeLessThan(names.indexOf("DataContext"));
+    expect(names.slice(names.indexOf("DataContext"), names.indexOf("DataContext") + 2)).toEqual(["DataContext", "Zed"]);
+    for (const [name, kind] of [["DataContext", "dependencyProperty"], ["ContentPresenter.DataContextMiddle", "attachedProperty"], ["Zoo", "staticProperty"]]) {
       expect(view.doc.querySelector(`#sidebar-rows tr[data-name="${name}"] .sidebar-kind-slot`)?.getAttribute("data-kind")).toBe(kind);
     }
     expect(tooltip(view, "DataContext")).toContain("Kind: Dependency property");
@@ -356,7 +366,8 @@ describe("Properties sidebar acceptance", () => {
   it("3.4 groups all properties as Standard, Extended, .NET and UI Automation, with every value once", () => {
     const view = open("properties-view", { sidebarShowAll: true });
     view.send(...hostSession());
-    expect(view.headings()).toEqual(["Standard", "Extended", ".NET", "UI Automation"]);
+    expect(view.headings()).toEqual(["Standard", "Extended", ".NET", "Bindings", "UI Automation"]);
+    expect(view.doc.body.textContent).toContain("No bindings");
     const names = view.names();
     expect(new Set(names).size).toBe(names.length);
     // Name is the label (the x:Name is its argument), Enabled is IsEnabled, the rectangle rows are Bounds, and the type is shown once.
@@ -443,9 +454,9 @@ describe("Properties sidebar acceptance", () => {
     (view.doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
     expect(view.posts).toContainEqual({ type: "generateLocator", nodeId: "presenter" });
     // The chain is built from the tree, from the process down, and parses back with from_label.
-    const chain = 'Process("Fixture.exe").Window("FixtureWindow").WPFObject("Border", "").WPFObject("contentSite")';
+    const chain = 'Sys.Process("Fixture").Window("FixtureWindow").WPFObject("Border", "", 1).WPFObject("contentSite")';
     expect(view.value("FullName")).toBe(chain);
-    expect(view.value("Parent")).toBe('WPFObject("Border", "")');
+    expect(view.value("Parent")).toBe('WPFObject("Border", "", 1)');
     // A suggested locator is a different thing: it does not replace the label chain.
     view.send({ type: "suggestion", nodeId: "presenter", suggestion: { unique: true, strategy: "automationId", helpers: [], window: { code: "Window(title='Fixture')" }, code: "WPFObject('contentSite')" } });
     expect(view.value("FullName")).toBe(chain);
@@ -458,9 +469,9 @@ describe("Properties sidebar acceptance", () => {
     const view = open("properties-view");
     // The host sent no tree, only the selection and the ancestors it read with it.
     view.send(basicState, { type: "selected", nodeId: "presenter", properties: presenterProperties });
-    expect(view.value("Parent")).toBe('WPFObject("Border", "")');
+    expect(view.value("Parent")).toBe('WPFObject("Border", "", 1)');
     (view.doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
-    expect(view.value("FullName")).toBe('Process("Fixture.exe").Window("FixtureWindow").WPFObject("Border", "").WPFObject("contentSite")');
+    expect(view.value("FullName")).toBe('Sys.Process("Fixture").Window("FixtureWindow").WPFObject("Border", "", 1).WPFObject("contentSite")');
     (view.doc.querySelector('[data-name="Parent"] td button') as HTMLButtonElement).click();
     expect(view.posts).toContainEqual({ type: "select", nodeId: "border" });
     expect(view.errors).toEqual([]);
@@ -570,6 +581,57 @@ const key = (view: ReturnType<typeof open>, target: Element, init: KeyboardEvent
   return event;
 };
 
+describe("managed dependency display", () => {
+  it("keeps unrelated attached properties separate and merges linked wrappers", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession());
+    const value = { status: "ok", kind: "string", scalar: "value" };
+    view.send(managed({ sequence: 2, rows: [
+      { member: member("ContextMenu", { memberKey: "clr:ContextMenu", wrapperKey: "dp:ContextMenu" }), value },
+      { member: member("ContextMenu", { memberKey: "dp:ContextMenu", category: "attachedProperty", declaringType: "ContextMenuService" }), value },
+      { member: member("Row", { memberKey: "clr:Row", declaringType: "Example" }), value },
+      { member: member("Row", { memberKey: "dp:Row", category: "attachedProperty", declaringType: "Grid" }), value },
+    ] }));
+    expect(view.names().filter((name) => name === "ContextMenu")).toHaveLength(1);
+    expect(view.names()).not.toContain("ContextMenuService.ContextMenu");
+    expect(view.names()).toContain("Row");
+    expect(view.names()).toContain("Grid.Row");
+  });
+  it("uses a public dependency row when its wrapper is non-public", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession());
+    view.send(managed({ sequence: 2, rows: [
+      { member: member("Example", { memberKey: "clr:Example", visibility: "private", readable: false }) },
+      { member: member("Example", { memberKey: "dp:Example", category: "dependencyProperty", pathSegment: { kind: "dependency", name: "Example", ownerType: "T", ownerAssembly: "A" } }), value: { status: "ok", kind: "string", scalar: "dp value" } },
+    ] }));
+    expect(view.value("Example")).toBe("dp value");
+    view.doc.querySelector<HTMLButtonElement>('[data-name="Example"] [aria-label="Read again"]')!.click();
+    expect(view.posts).toContainEqual({ type: "managedRead", memberKey: "dp:Example" });
+  });
+  it("merges matching properties, preserves CLR reads and hides default attached values", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession());
+    const val = (source: string) => ({ status: "ok", kind: "string", scalar: "value", dependencySource: { baseValueSource: source } });
+    view.send(managed({ sequence: 2, rows: [
+      { member: member("Example", { memberKey: "clr:Example" }), value: val("Local") },
+      { member: member("Example", { memberKey: "dp:Example", category: "dependencyProperty", dependency: { isAttached: "false" } }), value: val("Style") },
+      { member: member("Row", { memberKey: "ap:Row", category: "attachedProperty", declaringType: "System.Windows.Controls.Grid" }), value: val("Default") },
+      { member: member("Column", { memberKey: "ap:Column", category: "attachedProperty", declaringType: "System.Windows.Controls.Grid" }), value: val("Local") },
+    ] }));
+    expect(view.doc.querySelectorAll('[data-name="Example"]')).toHaveLength(1);
+    expect(tooltip(view, "Example")).toContain("Value source: Style");
+    view.doc.querySelector<HTMLButtonElement>('[data-name="Example"] [aria-label="Read again"]')!.click();
+    expect(view.posts).toContainEqual({ type: "managedRead", memberKey: "clr:Example" });
+    expect(view.value("Grid.Row")).toBe("value");
+    view.send({ ...basicState, basicProperties: [".NET/Grid.Row", ".NET/Grid.Column"] });
+    (view.doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
+    expect(view.doc.querySelector('[data-name="Grid.Row"]')).toBeNull();
+    expect(view.value("Grid.Column")).toBe("value");
+    (view.doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
+    expect(view.value("Grid.Row")).toBe("value");
+  });
+});
+
 describe("Properties sidebar review fixes", () => {
   it("copies UI Automation values and names, with keyboard and interactive children", () => {
     const view = open("properties-view", { sidebarShowAll: true });
@@ -608,7 +670,7 @@ describe("Properties sidebar review fixes", () => {
       ],
     }));
     expect(view.value("AcceptsReturn")).toBe("false");
-    expect(view.value("Row")).toBe("3");
+    expect(view.value("TextBox.Row")).toBe("3");
     expect(view.value("Slow")).toBe("(timed out)");
     expect(view.value("SlowToo")).toBe("(timed out)");
     expect(view.value("Throws")).toBe("Getter threw InvalidOperationException");
@@ -844,6 +906,11 @@ describe("Methods tab invocation", () => {
   const forms = (view: ReturnType<typeof open>) => view.doc.querySelectorAll("#sidebar-rows tr.invoke-row");
   const invocations = (view: ReturnType<typeof open>) => view.posts.filter((post) => post.type === "managedInvoke");
 
+  it("renders invocation result text", () => {
+    const view = methodsView([method()], { invocation: { key: "k1", text: "Result: rendered" } });
+    expect(view.doc.querySelector("tr.invoke-result")?.textContent).toContain("Result: rendered");
+  });
+
   it("offers Invoke\u2026 first in the row menu, enabled when the session can call, the list is ready and the method is supported", () => {
     const view = methodsView();
     const item = invokeItem(view);
@@ -1052,7 +1119,7 @@ describe("Not read rows", () => {
     view.send(dotnet([...unreadable, ...readable, ...outcomes, typeFact]));
     const cells = [...view.doc.querySelectorAll<HTMLTableRowElement>("#sidebar-rows tr.sidebar-row")].filter((row) => row.dataset.key?.startsWith(".NET/")).map((row) => row.children[1]?.textContent);
     // The type fact supplies the class name without a duplicate row.
-    expect(cells.length).toBe(27);
+    expect(cells.length).toBe(28);
     expect(cells.filter((text) => text === "Not read")).toEqual([]);
     expect(cells.filter((text) => text?.startsWith("Not readable: "))).toHaveLength(0);
     // Declined consent changes nothing for rows that could never be read; the readable ones say reading is off.
@@ -1070,7 +1137,7 @@ describe("Win32 window rows", () => {
     styles: [{ name: "WS_CHILD", value: 0x40000000 }, { name: "WS_VISIBLE", value: 0x10000000 }, { name: "ES_LEFT", value: 0 }, { name: "ES_MULTILINE", value: 4 }],
     rawStyle: 0x50000004, unknownStyle: 0x100,
     exStyles: [{ name: "WS_EX_CLIENTEDGE", value: 0x200 }], rawExStyle: 0x200,
-    controlId: 15, processId: 7, threadId: 9, owner: 0, parent: 66000,
+    controlId: 15, index: 2, unicode: true, processId: 7, threadId: 9, owner: 0, parent: 66000,
     rect: { left: 10, top: 20, width: 300, height: 200 }, clientRect: { left: 0, top: 0, width: 296, height: 196 },
     visible: true, enabled: true, topmost: false, dpi: 96,
   };
@@ -1111,6 +1178,8 @@ describe("Win32 window rows", () => {
     expect(view.value("Raw Style")).toBe("0x50000004");
     expect(view.value("Extended Styles")).toBe("WS_EX_CLIENTEDGE");
     expect(view.value("Raw Extended Style")).toBe("0x00000200");
+    expect(view.value("Index")).toBe("2");
+    expect(view.value("Unicode")).toBe("true");
     expect(view.value("Process ID")).toBe("7");
     expect(view.value("Thread ID")).toBe("9");
     expect(view.value("Owner Window")).toBe("None");
@@ -1229,6 +1298,17 @@ describe("Properties sidebar for a WinForms object", () => {
     },
   ];
 
+  it("uses the adapter as the parent of the hosted root", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    const host = { ...formNode, source: "wpf", windowNode: true };
+    const hosted = { ...buttonNode, adapterIndex: 2 };
+    view.send(...session().slice(0, 2), { type: "roots", nodes: [host] },
+      { type: "children", nodeId: "form", nodes: [hosted], expanded: true },
+      { type: "selected", nodeId: hosted.nodeId, properties: buttonProperties });
+    expect(view.value("Parent")).toBe('WinFormsObject("WinFormsAdapter", "", 2)');
+    expect(view.value("FullName")).toContain('WinFormsObject("WinFormsAdapter", "", 2)');
+  });
+
   it("labels the row WinFormsObject with the control name and shows the WinForms badge", () => {
     const view = open("spy-view");
     view.send(...session());
@@ -1243,7 +1323,7 @@ describe("Properties sidebar for a WinForms object", () => {
     const view = open("properties-view");
     view.send(...session());
     for (const selector of ["#sidebar-tab-properties", "#sidebar-tab-fields", "#sidebar-tab-methods", "#sidebar-search", "#sidebar-mode"]) expect(view.hiddenReason(selector), selector).toBeUndefined();
-    expect(view.value("Name")).toBe("button1");
+    expect(view.value("Name")).toBe('WinFormsObject("button1")');
     expect(view.value("ClrFullClassName")).toBe("System.Windows.Forms.Button");
     expect(view.value("WinFormsControlText")).toBe("OK");
     (view.doc.querySelector('[data-sidebar-tab="fields"]') as HTMLButtonElement).click();
@@ -1830,7 +1910,7 @@ describe("Basic view pins", () => {
     const rows = ["typeMetadata", "clrProperty", "dependencyProperty", "attachedProperty", "staticProperty", "event", "style", "resource"].map((category, index) => ({ member: member(index === 0 ? "Name" : `Member${index}`, { category, memberKey: `key${index}` }), value: { status: "ok", kind: "string", scalar: `value${index}` } }));
     view.send(managed({ sequence: 2, rows, bindings: [{ memberKey: "key2", kind: "Binding", status: "active", path: "Title" }] }));
     // Standard, Extended, .NET members and UI Automation properties have keys.
-    for (const [name, key] of [["Height", "Standard/Height"], ["AutomationId", "Extended/AutomationId"], ["Member1", ".NET/Member1"], ["Member3", ".NET/Member3"], ["ClassName", "UI Automation/ClassName"]] as const) {
+    for (const [name, key] of [["Height", "Standard/Height"], ["AutomationId", "Extended/AutomationId"], ["Member1", ".NET/Member1"], ["ContentPresenter.Member3", ".NET/ContentPresenter.Member3"], ["ClassName", "UI Automation/ClassName"]] as const) {
       expect(pinOf(view, name)?.dataset.key, name).toBe(key);
       expect(view.doc.querySelector(`#sidebar-rows tr[data-name="${name}"]`)?.getAttribute("data-key")).toBe(key);
     }
@@ -2323,7 +2403,7 @@ describe("inline managed paths", () => {
       { id: "attached", member: member("Attached", { category: "attachedProperty", pathSegment: { kind: "dependency", name: "Attached", ownerType: "T", ownerAssembly: "A" } }), value: obj("attached"), children: [leaf("Child")] },
     ];
     view.send(managed({ sequence: 2, rows }));
-    for (const name of ["Lanes", "[0]", "DataContext", "Attached"]) (view.doc.querySelector(`[data-name="${name}"] .property-toggle`) as HTMLButtonElement).click();
+    for (const name of ["Lanes", "[0]", "DataContext", "ContentPresenter.Attached"]) (view.doc.querySelector(`[data-name="${name}"] .property-toggle`) as HTMLButtonElement).click();
     const widthTip = view.doc.querySelector<HTMLElement>('[data-name="Width"].nested th')!.title;
     expect(widthTip).toContain("Path: Lanes[0].Width");
     expect(widthTip).not.toContain("Test key");
@@ -2430,5 +2510,27 @@ describe("managed sidebar layout regressions", () => {
     expect(parent.textContent).toContain('3 fields'); expect(view.headings()).not.toContain('Static fields');
     for (const name of ['_same (A)', '_same (B)', '_top (A)', '_top (B)', 'Static']) expect(view.names()).toContain(name);
     expect(view.doc.querySelector('[data-name="Static"] .sidebar-kind-slot')?.getAttribute('data-kind')).toBe('staticField');
+  });
+});
+
+describe("Process properties", () => {
+  it("shows process values and reasons, then restores element properties", () => {
+    const view = open("properties-view");
+    view.send(...hostSession(), { type: "selected", nodeId: "process:42", properties: {
+      info: { controlType: "Process", name: "demo", processId: 42 }, properties: {}, ancestors: [],
+      process: { ProcessName: { value: "demo" }, Id: { value: 42 }, UserName: { reason: "Access denied" } },
+    } });
+    expect(view.headings()).toEqual(["Standard", "Process"]);
+    expect(view.value("Name")).toBe('Process("Fixture")');
+    expect(view.value("FullName")).toBe('Sys.Process("Fixture")');
+    expect(view.value("Parent")).toBe("Sys");
+    expect(view.value("Exists")).toBe("true");
+    expect(view.value("ProcessName")).toBe("demo");
+    expect(view.value("UserName")).toBe("Unknown");
+    expect(view.doc.querySelector<HTMLElement>('#sidebar-rows [data-name="UserName"] td')?.title).toBe("Access denied");
+    view.send({ type: "selected", nodeId: "presenter", properties: presenterProperties });
+    expect(view.headings()).toContain("Standard");
+    expect(view.headings()).not.toContain("Process");
+    expect(view.errors).toEqual([]);
   });
 });

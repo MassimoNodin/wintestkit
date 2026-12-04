@@ -104,6 +104,20 @@
   // Whether a label is part of the grammar that finders.from_label reads (UIA and WinForms labels are not).
   const pasteable = (node) => ["WPFObject", "WindowNode", "Window"].includes(kind(node));
   const processLabel = (exe) => formatStep("Process", [exe]);
+  const legacyProcessLabel = (exe) => formatStep("Process", [exe.replace(/\.exe$/i, "")]);
+  const legacyLabel = (node) => {
+    if (node.windowNode) {
+      const args = [WINDOW_NODE_PREFIX + (xName(node) || shortType(node))];
+      if (!xName(node)) args.push(wpfText(node) ?? "");
+      return formatStep("WPFObject", args);
+    }
+    if (node.source === "winforms") {
+      const name = node.identity?.xName || node.info.automationId || "";
+      return formatStep("WinFormsObject", name ? [name] : [shortType(node), node.info.name || "", node.wpfOrdinal ?? 1]);
+    }
+    if (kind(node) !== "WPFObject") return labelsFor([node])[0];
+    return formatStep("WPFObject", xName(node) ? [xName(node)] : [shortType(node), node.wpfNameText ?? "", node.wpfOrdinal ?? 1]);
+  };
   // The text of a Python string literal that reads back as ``value``.
   const pythonString = (value) => "'" + [...value].map((char) => char === "\\" ? "\\\\" : char === "'" ? "\\'" : char === "\n" ? "\\n" : char === "\r" ? "\\r" : char === "\t" ? "\\t" : char.charCodeAt(0) < 32 ? "\\x" + char.charCodeAt(0).toString(16).padStart(2, "0") : char).join("") + "'";
   const copyAsCode = (chain) => "from_label(app, " + pythonString(chain) + ")";
@@ -121,7 +135,8 @@
     const widestStart = Math.min(...rows.filter((row) => row.offsetLeft + row.width === right).map((row) => row.offsetLeft));
     return Math.max(scrollLeft, Math.min(right - clientWidth, widestStart));
   };
-  const api = { labelsFor, kind, pasteable, processLabel, copyAsCode, pythonString, iconFor, badgeFor, scrollForLabels };
+  const formatAdapter = (index) => formatStep("WinFormsObject", ["WinFormsAdapter", "", index]);
+  const api = { formatAdapter, labelsFor, legacyLabel, legacyProcessLabel, kind, pasteable, processLabel, copyAsCode, pythonString, iconFor, badgeFor, scrollForLabels };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.WtkTreeLabels = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

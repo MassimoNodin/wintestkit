@@ -18,7 +18,7 @@ export const MAX_TREE_WIDTH = 10000;
 export const SPY_TOUR_ACTIONS = ["back", "next", "close", "disable", "skip", "finish"] as const;
 
 export type ManagedRequest =
-  | { type: "managedInvoke"; memberKey: string; arguments: { kind: string; text: string }[] }
+  | { type: "managedInvoke" | "managedIndexRead"; memberKey: string; arguments: { kind: string; text: string }[] }
   | { type: "managedAttach" | "managedDetach" | "managedRefresh" | "managedReadRemaining" }
   | { type: "managedRead" | "managedExpand"; memberKey: string; scope?: string }
   | { type: "managedLoadMore"; group: string }
@@ -28,6 +28,7 @@ export type ManagedRequest =
 
 export type SpyRequest =
   | ManagedRequest
+  | { type: "helperRead"; name: string; arguments: number[] }
   | { type: "showProperties" | "propertiesReady" | "upgradePackage" | "selectionRemoved" | "retryPreview" | "resetBasicProperties" }
   | { type: "expandedPaths"; paths: PathSegment[][] }
   | { type: "refreshChildren"; nodeId: string; revision: number }
@@ -61,6 +62,7 @@ export type SpyRequest =
   | { type: "openPreview"; view: "element" | "window"; dataUrl: string }
   | { type: "openDefinition"; id: string };
 export type SpyResponse =
+  | { type: "helperReadResult"; nodeId: string; name: string; value?: string | boolean | null; error?: string }
   | { type: "compatibilityBlocked"; message: string; label: string }
   | { type: "propertiesVisibility"; visible: boolean }
   | { type: "pickedObjectGone"; nodeId: string }
@@ -165,6 +167,7 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
     if (message.type === "treeAttach") return { type: "treeAttach", nodeId: message.nodeId };
     if (typeof message.pageToken === "string" && message.pageToken.length > 0 && message.pageToken.length <= 128) return { type: "treeMore", nodeId: message.nodeId, pageToken: message.pageToken };
   }
+  if (message.type === "helperRead" && Object.keys(message).length === 3 && typeof message.name === "string" && /^[A-Za-z][A-Za-z0-9]*$/.test(message.name) && message.name.length <= 128 && Array.isArray(message.arguments) && message.arguments.length <= 16 && message.arguments.every((n) => Number.isSafeInteger(n) && n >= -2147483648 && n <= 2147483647)) return { type: "helperRead", name: message.name, arguments: message.arguments as number[] };
   if (typeof message.type === "string" && message.type.startsWith("managed")) return parseManagedRequest(message);
   if (message.type === "tour")
     return SPY_TOUR_ACTIONS.includes(message.action as (typeof SPY_TOUR_ACTIONS)[number])
@@ -237,7 +240,7 @@ export function parseManagedRequest(message: Record<string, unknown>): ManagedRe
   const keys = Object.keys(message);
   const exact = (...allowed: string[]) => keys.length === allowed.length && keys.every((key) => allowed.includes(key));
   const key = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 1024;
-  if (message.type === "managedInvoke" && exact("type", "memberKey", "arguments") && typeof message.memberKey === "string" && message.memberKey.length > 0 && message.memberKey.length <= 8192 && Array.isArray(message.arguments) && message.arguments.length <= 16 && message.arguments.every((arg) => arg && typeof arg === "object" && !Array.isArray(arg) && Object.keys(arg).length === 2 && typeof arg.kind === "string" && typeof arg.text === "string" && arg.text.length <= 4096)) return { type: "managedInvoke", memberKey: message.memberKey, arguments: message.arguments as { kind: string; text: string }[] };
+  if ((message.type === "managedInvoke" || message.type === "managedIndexRead") && exact("type", "memberKey", "arguments") && typeof message.memberKey === "string" && message.memberKey.length > 0 && message.memberKey.length <= 8192 && Array.isArray(message.arguments) && message.arguments.length <= 16 && message.arguments.every((arg) => arg && typeof arg === "object" && !Array.isArray(arg) && Object.keys(arg).length === 2 && typeof arg.kind === "string" && typeof arg.text === "string" && arg.text.length <= 4096)) return { type: message.type, memberKey: message.memberKey, arguments: message.arguments as { kind: string; text: string }[] };
   if ((message.type === "managedAttach" || message.type === "managedDetach" || message.type === "managedRefresh" || message.type === "managedReadRemaining") && exact("type")) return { type: message.type };
   if ((message.type === "managedRead" || message.type === "managedExpand") && (exact("type", "memberKey") || (exact("type", "memberKey", "scope") && key(message.scope))) && key(message.memberKey)) return { type: message.type, memberKey: message.memberKey, ...(typeof message.scope === "string" ? { scope: message.scope } : {}) };
   if (message.type === "managedLoadMore" && exact("type", "group") && key(message.group)) return { type: message.type, group: message.group };

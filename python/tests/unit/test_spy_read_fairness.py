@@ -324,3 +324,27 @@ def test_stalled_batch_does_not_retry(reader: Any, reason: str) -> None:
         "timeout",
         "timeout",
     ]
+
+
+@pytest.mark.parametrize("method", ["inspect.managed.read", "inspect.managed.spyRead"])
+def test_invalid_path_does_not_fail_batch(reader: Any, method: str) -> None:
+    server, output, client = reader
+    paths = [[prop(f"P{index}")] for index in range(25)]
+    paths[12][0]["declaringType"] = "T" * 8193
+    response = request(
+        server,
+        output,
+        method,
+        {
+            "sessionId": "session",
+            "objectId": "object",
+            "generation": 1,
+            "paths": paths,
+        },
+    )
+    values = response["result"]["values"]
+    assert len(values) == 25
+    assert values[12]["value"]["status"] == "error"
+    assert "too long" in values[12]["value"]["errorMessage"]
+    assert all(value["value"]["status"] == "ok" for i, value in enumerate(values) if i != 12)
+    assert client.calls == [("read", [f"P{i}" for i in range(25) if i != 12])]

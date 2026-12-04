@@ -48,9 +48,15 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             {
                 var getter = d.Property?.GetGetMethod(true);
                 bool isPublic = d.Field != null ? d.Field.IsPublic : getter != null && getter.IsPublic;
-                string? reason = d.Property != null && d.Property.GetIndexParameters().Length != 0 ? "indexer" : d.Property != null && getter == null ? "writeOnly" : !isPublic ? "nonPublic" : Declaration.Unsupported(d.ValueType) ? "unsupportedType" : null;
+                string? reason = d.Property != null && getter == null ? "writeOnly" : !isPublic ? "nonPublic" : Declaration.Unsupported(d.ValueType) ? "unsupportedType" : null;
                 var row = new MemberInfo { MemberKey = d.Key, Name = d.Name, Category = d.Property != null ? (d.IsStatic ? "staticProperty" : "clrProperty") : (d.IsStatic ? "staticField" : "clrField"), DeclaringType = Declaration.TypeName(d.DeclaringType), DeclaredType = Declaration.TypeName(d.ValueType), Visibility = VisibilityOf(d.Field, getter ?? d.Property?.GetSetMethod(true)), Readable = reason == null, Reason = reason, Writable = d.Property != null && d.Property.GetSetMethod(false) != null && d.Property.GetIndexParameters().Length == 0,
                     PathSegment = new PathSegment { Kind = d.Property != null ? "property" : "field", Name = d.Name, DeclaringType = Declaration.TypeName(d.DeclaringType), MemberKey = d.Key }, Attributes = Attributes(d, diagnostics) };
+                if (d.Property != null && d.Property.GetIndexParameters().Length != 0)
+                {
+                    ParameterInfo[] parameters = d.Property.GetIndexParameters();
+                    row.Parameters = parameters.Select(p => new MethodParameterDto { Name = p.Name ?? "", Type = p.ParameterType.FullName ?? p.ParameterType.ToString(), IsOut = p.IsOut }).ToArray();
+                    if (parameters.Any(p => !MethodMetadata.SupportsArgument(p.ParameterType) && p.ParameterType != typeof(char))) row.UnsupportedReason = "A parameter type is not supported.";
+                }
                 rows.Add(row);
             }
             Action<Exception> failure = ex => diagnostics.Add(new Diagnostic { Code = "discoveryFailed", Message = ex.GetType().FullName ?? "Exception", Category = "descriptor" });
@@ -66,6 +72,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     }
                     continue;
                 }
+                if (target is DependencyObject && System.ComponentModel.DependencyPropertyDescriptor.FromProperty(descriptor.Descriptor) != null) continue;
                 string? reason = descriptor.Ambiguous ? "ambiguous" : Declaration.Unsupported(descriptor.PropertyType) ? "unsupportedType" : null;
                 rows.Add(new MemberInfo { MemberKey = descriptor.Key, Name = descriptor.Name, Category = "clrProperty", DeclaringType = Declaration.TypeName(descriptor.ComponentType), DeclaredType = Declaration.TypeName(descriptor.PropertyType), Visibility = "public", Readable = reason == null, Reason = reason, Writable = !descriptor.Descriptor.IsReadOnly, PathSegment = new PathSegment { Kind = "property", Name = descriptor.Name, DeclaringType = Declaration.TypeName(descriptor.ComponentType), MemberKey = descriptor.Key } });
                 diagnostics.Add(new Diagnostic { Code = "descriptorAttributesUnavailable", Message = "Descriptor-only attributes are not materialized.", Category = "attribute" });
@@ -77,10 +84,10 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     {
                     DependencyProperty dp = entry.Property;
                     JsonObjectNode metadata = entry.Metadata(dependencyObject.GetType());
-                    var wrapper = (entry.IsAttached || entry.Descriptor?.IsAttached == true) ? null : declarations.FirstOrDefault(d => d.Property != null && d.Name == dp.Name && d.ValueType == dp.PropertyType && (d.DeclaringType == dp.OwnerType || (entry.Descriptor != null && d.DeclaringType == entry.Descriptor.ComponentType) || d.BaseProperties.Any(property => property.DeclaringType == dp.OwnerType)));
+                    var wrapper = (entry.IsAttached || entry.Descriptor?.IsAttached == true) ? null : declarations.FirstOrDefault(d => d.Property != null && d.Name == dp.Name && d.ValueType == dp.PropertyType && (d.DeclaringType == dp.OwnerType || (entry.Descriptor != null && d.DeclaringType == entry.Descriptor.ComponentType) || d.BaseProperties.Any(property => property.DeclaringType == dp.OwnerType) || (System.ComponentModel.TypeDescriptor.GetProperties(d.DeclaringType)[d.Name] is System.ComponentModel.PropertyDescriptor propertyDescriptor && System.ComponentModel.DependencyPropertyDescriptor.FromProperty(propertyDescriptor) is System.ComponentModel.DependencyPropertyDescriptor wrapperDescriptor && !wrapperDescriptor.IsAttached && wrapperDescriptor.DependencyProperty == dp)));
                     if (wrapper != null) { MemberInfo? row = rows.FirstOrDefault(r => r.MemberKey == wrapper.Key); if (row != null) row.WrapperKey = entry.Key; }
                     bool unsupported = Declaration.Unsupported(dp.PropertyType);
-                    rows.Add(new MemberInfo { MemberKey = entry.Key, Name = dp.Name, Category = (entry.IsAttached || entry.Descriptor?.IsAttached == true) ? "attachedProperty" : "dependencyProperty", DeclaringType = Declaration.TypeName(dp.OwnerType), DeclaredType = Declaration.TypeName(dp.PropertyType), Visibility = "public", Readable = !unsupported, Writable = !dp.ReadOnly, Reason = unsupported ? "unsupportedType" : null, WrapperKey = wrapper?.Key, Dependency = metadata, PathSegment = new PathSegment { Kind = "dependency", Name = dp.Name, OwnerType = Declaration.TypeName(dp.OwnerType), OwnerAssembly = Declaration.AssemblyName(dp.OwnerType) } });
+                    rows.Add(new MemberInfo { MemberKey = entry.Key, Name = dp.Name, Category = (entry.IsAttached || entry.Descriptor?.IsAttached == true) ? "attachedProperty" : "dependencyProperty", DeclaringType = Declaration.TypeName(wrapper?.DeclaringType ?? dp.OwnerType), DeclaredType = Declaration.TypeName(dp.PropertyType), Visibility = "public", Readable = !unsupported, Writable = !dp.ReadOnly, Reason = unsupported ? "unsupportedType" : null, WrapperKey = wrapper?.Key, Dependency = metadata, PathSegment = new PathSegment { Kind = "dependency", Name = dp.Name, OwnerType = Declaration.TypeName(dp.OwnerType), OwnerAssembly = Declaration.AssemblyName(dp.OwnerType) } });
                     }
                     catch (Exception ex) { diagnostics.Add(new Diagnostic { Code = "discoveryFailed", Message = ex.GetType().FullName ?? "Exception", Category = "dependency" }); }
                 }
@@ -138,7 +145,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
 
         /// <summary>Reads <c>wpf:Text</c> or <c>wpf:Ordinal</c>; the cache lets a traversal share sibling ordinals.</summary>
         internal ValueDto ReadObjectKey(object root, PathSegment segment, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct, ObjectTreeCache? cache)
-            => ObjectTreeValues.Read(root, segment.Name, redaction, registry, dispatcher, ct, cache);
+            => ObjectTreeValues.Read(root, segment.Name, redaction, registry, dispatcher, ct, cache, segment.Arguments);
 
         /// <summary>Largest sequence position reachable by enumerating a collection that has no indexer.</summary>
         internal const int MaxEnumeratedIndex = 10000;
@@ -281,6 +288,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     var diagnostics = new List<Diagnostic>();
                     IReadOnlyList<MemberInfo> catalog = GetMembers(current!, diagnostics);
                     IEnumerable<MemberInfo> matches = catalog.Where(row => row.Name == segment.Name && ((segment.Kind == "property" && (row.Category == "clrProperty" || row.Category == "staticProperty")) || (segment.Kind == "field" && (row.Category == "clrField" || row.Category == "staticField")) || (segment.Kind == "dependency" && (row.Category == "dependencyProperty" || row.Category == "attachedProperty"))));
+                    if (segment.Arguments != null) matches = matches.Where(row => row.Parameters?.Count == segment.Arguments.Count);
                     if (segment.MemberKey != null) matches = matches.Where(row => row.MemberKey == segment.MemberKey);
                     if (segment.DeclaringType != null) matches = matches.Where(row => row.DeclaringType == segment.DeclaringType);
                     if (segment.Kind == "dependency") matches = matches.Where(row => row.PathSegment?.OwnerType == segment.OwnerType && row.PathSegment?.OwnerAssembly == segment.OwnerAssembly);
@@ -296,6 +304,9 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 try
                 {
                     object? next;
+                    bool? handleCreated = segment.Kind == "property" && segment.Name == "Handle" && WinFormsNative.IsWinFormsObject(current) ? WinFormsNative.ControlHandleCreated(current!) : null;
+                    if (handleCreated == false)
+                        return new ValueDto { Status = "notCreated", Kind = "unavailable", Message = "The window has not been created yet", FailedSegment = i };
                     if (segment.Kind == "dependency" && current is DependencyObject dep)
                     {
                         DependencyEntry entry = DependencyCatalog.Discover(dep, _ => { }).First(x => x.Key == selected!.MemberKey);
@@ -306,13 +317,22 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     else if (declaration != null)
                     {
                         declared = declaration.ValueType;
-                        next = declaration.Property != null ? declaration.Property.GetValue(current, null) : declaration.Field!.GetValue(current);
+                        if (declaration.Property != null)
+                        {
+                            ParameterInfo[] parameters = declaration.Property.GetIndexParameters();
+                            if (parameters.Length > 0 && segment.Arguments == null) return new ValueDto { Status = "error", Kind = "unavailable", DeclaredType = Declaration.TypeName(declared), Message = "This property needs arguments." };
+                            object?[]? args = segment.Arguments == null ? null : new object?[parameters.Length];
+                            if (args != null) for (int j = 0; j < args.Length; j++) args[j] = IndexArgument(segment.Arguments![j], parameters[j].ParameterType);
+                            next = declaration.Property.GetValue(current, args);
+                        }
+                        else next = declaration.Field!.GetValue(current);
                     }
                     else
                     {
                         DescriptorEntry descriptor = DescriptorCatalog.Discover(current!, ReflectionCatalog.Get(current!.GetType()), _ => { }).First(x => x.Key == selected!.MemberKey);
                         declared = descriptor.Descriptor.PropertyType; next = descriptor.Descriptor.GetValue(current);
                     }
+                    if (handleCreated.HasValue && next is IntPtr handleValue) { next = handleValue.ToInt64(); declared = typeof(long); }
                     if (index.HasValue)
                     {
                         // An indexer applies to the member's value: null cannot be indexed, however the path ends.
@@ -337,6 +357,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 catch (Exception ex)
                 {
                     Exception actual = ex is TargetInvocationException invocation && invocation.InnerException != null ? invocation.InnerException : ex;
+                    if (segment.Arguments != null) return new ValueDto { Status = "error", Kind = "unavailable", DeclaredType = Declaration.TypeName(declared), Message = protectedIdentity ? null : actual is ProtocolException ? actual.Message : actual.GetType().Name + ": " + actual.Message };
                     return new ValueDto { Status = "exception", Kind = "unavailable", DeclaredType = Declaration.TypeName(declared), Message = actual.GetType().FullName, ErrorMessage = protectedIdentity ? null : ValueSerializer.ErrorMessage(actual), FailedSegment = i };
                 }
             }
@@ -345,12 +366,24 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             return result;
         }
 
+        private static object? IndexArgument(PathArgument argument, Type type)
+        {
+            var node = new JsonObjectNode();
+            node.Add("type", new JsonStringNode(type.FullName ?? type.Name));
+            if (argument.Kind == "null") node.Add("null", new JsonBoolNode(true));
+            else if (argument.Kind == "enum") node.Add("enum", new JsonStringNode(argument.Text));
+            else if (type == typeof(string) || type == typeof(char) || type == typeof(decimal)) node.Add("value", new JsonStringNode(argument.Text));
+            else if (type == typeof(bool) && bool.TryParse(argument.Text, out bool flag)) node.Add("value", new JsonBoolNode(flag));
+            else node.Add("value", new JsonNumberNode(argument.Text));
+            return InvokeScalarConverter.CallScalar(node, type);
+        }
+
         /// <summary>Why a declaration cannot be read, or null when it can.</summary>
         private static string? ReadabilityReason(Declaration d)
         {
             MethodInfo? getter = d.Property?.GetGetMethod(true);
             bool isPublic = d.Field != null ? d.Field.IsPublic : getter != null && getter.IsPublic;
-            return d.Property != null && d.Property.GetIndexParameters().Length != 0 ? "indexer" : d.Property != null && getter == null ? "writeOnly" : !isPublic ? "nonPublic" : Declaration.Unsupported(d.ValueType) ? "unsupportedType" : null;
+            return d.Property != null && getter == null ? "writeOnly" : !isPublic ? "nonPublic" : Declaration.Unsupported(d.ValueType) ? "unsupportedType" : null;
         }
 
         private enum PlanKind { Slow, NoMember, Declared }
@@ -360,12 +393,12 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             internal PlanKind Kind { get; }
             internal Declaration? Declaration { get; }
         }
-        private readonly Dictionary<Tuple<Type, string, string, string?, string?>, StepPlan> plans = new Dictionary<Tuple<Type, string, string, string?, string?>, StepPlan>();
+        private readonly Dictionary<Tuple<Type, string, string, string?, string?, int?>, StepPlan> plans = new Dictionary<Tuple<Type, string, string, string?, string?, int?>, StepPlan>();
 
         /// <summary>How one property or field segment resolves on a type; cached so repeated reads skip member discovery.</summary>
         private StepPlan PlanFor(Type type, PathSegment segment)
         {
-            var key = Tuple.Create(type, segment.Kind, segment.Name, segment.MemberKey, segment.DeclaringType);
+            var key = Tuple.Create(type, segment.Kind, segment.Name, segment.MemberKey, segment.DeclaringType, segment.Arguments?.Count);
             lock (plans) { if (plans.TryGetValue(key, out StepPlan? cached)) return cached; }
             StepPlan plan = BuildPlan(type, segment);
             lock (plans)
@@ -381,7 +414,9 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             Declaration[] found = ReflectionCatalog.Get(type).Where(d => d.Name == segment.Name &&
                 (segment.Kind == "property" ? d.Property != null : d.Field != null) &&
                 (segment.MemberKey == null || segment.MemberKey == d.Key) &&
-                (segment.DeclaringType == null || segment.DeclaringType == Declaration.TypeName(d.DeclaringType))).ToArray();
+                (segment.DeclaringType == null || segment.DeclaringType == Declaration.TypeName(d.DeclaringType)) &&
+                (segment.Arguments == null || d.Property?.GetIndexParameters().Length == segment.Arguments.Count)).ToArray();
+            if (segment.Arguments == null && found.Length > 1 && found.All(d => d.Property != null && d.Property.GetIndexParameters().Length > 0)) return new StepPlan(PlanKind.Declared, found[0]);
             if (found.Length == 1) return new StepPlan(PlanKind.Declared, found[0]);
             if (found.Length > 1) return new StepPlan(PlanKind.Slow, null);
             if (segment.Kind == "field") return new StepPlan(PlanKind.NoMember, null);
@@ -449,20 +484,38 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             }
         }
 
-        public IReadOnlyList<BindingInfoDto> GetBindings(object target, IReadOnlyList<string> memberKeys, IObjectRegistry registry, Dispatcher dispatcher)
+        internal sealed class BindingRequest
+        {
+            internal bool IdentityChecked;
+            internal IReadOnlyList<DependencyEntry>? Catalog;
+        }
+
+        public IReadOnlyList<BindingInfoDto> GetBindings(object target, IReadOnlyList<string> memberKeys, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct = default) =>
+            GetBindings(target, memberKeys, registry, dispatcher, new BindingRequest(), ct);
+
+        internal IReadOnlyList<BindingInfoDto> GetBindings(object target, IReadOnlyList<string> memberKeys, IObjectRegistry registry, Dispatcher dispatcher, BindingRequest request, CancellationToken ct)
         {
             var result = new List<BindingInfoDto>();
-            if (memberKeys.Count != 0 && RedactionPolicy.IsProtectedIdentity(target))
-                throw new ProtocolException(ErrorCodes.AccessDenied, "Binding metadata is unavailable under the redaction policy");
+            if (memberKeys.Count != 0 && !request.IdentityChecked)
+            {
+                if (RedactionPolicy.IsProtectedIdentity(target))
+                    throw new ProtocolException(ErrorCodes.AccessDenied, "Binding metadata is unavailable under the redaction policy");
+                request.IdentityChecked = true;
+            }
             if (!(target is DependencyObject dep))
             {
                 if (memberKeys.Count != 0) throw new ProtocolException(ErrorCodes.MemberNotFound, "Dependency property was not found");
                 return result;
             }
-            var entries = DependencyCatalog.Discover(dep, _ => { });
             foreach (string key in memberKeys)
             {
-                DependencyEntry? entry = entries.FirstOrDefault(x => x.Key == key);
+                ct.ThrowIfCancellationRequested();
+                DependencyEntry? entry = DependencyCatalog.Resolve(dep, key);
+                if (entry == null)
+                {
+                    if (request.Catalog == null) request.Catalog = DependencyCatalog.Discover(dep, _ => { }, false);
+                    entry = request.Catalog.FirstOrDefault(candidate => candidate.Key == key);
+                }
                 if (entry == null) throw new ProtocolException(ErrorCodes.MemberNotFound, "Dependency property was not found");
                 if (redaction.Match(entry.Property.Name) != null)
                     throw new ProtocolException(ErrorCodes.AccessDenied, "Binding metadata is unavailable under the redaction policy");

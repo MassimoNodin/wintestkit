@@ -68,7 +68,7 @@ def test_parse(key: str, kinds: list[str], names: list[str]) -> None:
         "wpf:Items[0]",
         "dp:Asm|Owner::Prop/",
         "clr:" + ".".join(["a"] * 9),
-        "clr:" + "x" * 1021,
+        pytest.param("clr:" + "x" * 32765, id="oversized-path"),
     ],
 )
 def test_invalid(key: str) -> None:
@@ -93,3 +93,12 @@ def test_backing_field_protocol_path() -> None:
         }
     ]
     assert parse_path(path)[0].name == "<Visible>k__BackingField"
+
+
+def test_property_argument_round_trip():
+    from wintestkit.inspector.paths import PathSegment
+
+    wire = {"kind": "property", "name": "Item", "arguments": [{"kind": "value", "text": "42"}]}
+    assert PathSegment.from_json(wire).to_json() == wire
+    with pytest.raises(ValueError):
+        PathSegment.from_json({"kind": "field", "name": "Item", "arguments": []})

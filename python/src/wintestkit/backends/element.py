@@ -123,7 +123,7 @@ class WpfElement:
             raise
 
     def _get_state(self) -> ElementState:
-        if self._state is None:
+        if self._state is None or (self.ref.is_winforms and not self._state.window_handle):
             self._state = self._read_state()
         return self._state
 
@@ -200,6 +200,11 @@ class WpfElement:
             if rid
             else f"wpf:{self.ref.session_id}:{self.ref.object_id}:{self.ref.generation}"
         )
+
+    @property
+    def managed_window_handle(self) -> int:
+        """The HWND reported by the managed state, including hosted child windows."""
+        return int(self._get_state().window_handle or 0)
 
     @property
     def native_window_handle(self) -> int:

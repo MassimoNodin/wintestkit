@@ -67,7 +67,7 @@ namespace WinTestKit.Inspector.Agent.Session
         {
             using (var registration = ct.Register(() => Finish(work.Id, ErrorCodes.Cancelled)))
             {
-                var delay = Task.Delay(timeout + (work.IsWait || work.IsWrite ? 50 : 0));
+                var delay = Task.Delay(timeout + (work.IsWait || work.IsWrite ? 50 : 100));
                 if (await Task.WhenAny(work.Completion.Task, delay).ConfigureAwait(false) == delay)
                     Finish(work.Id, ErrorCodes.Timeout);
             }

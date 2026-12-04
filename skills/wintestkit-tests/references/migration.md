@@ -23,13 +23,13 @@ scripts or test routines. Output: pages, components, flows, tests.
 | A user control / group / region node, or a box used in several windows | one component (`Page` with `root`), mounted per use |
 | A leaf (button, edit, ...) | a typed element on the page or component |
 | Alias | the attribute name (`customer.address.street`) |
-| `WPFControlName` | `automation_id` (peer or peerless attached ID, or `x:Name` when empty with `backend: auto`) |
+| `WPFControlName` | `where={"clr:Name": value}` (the WPF x:Name) |
 | `ClrFullClassName` | `where={"type:FullName": ...}`; `type:Is` includes derived types |
 | `WPFControlText` | `where={"wpf:Text": ...}` with `tree="objects"`: the text the element shows (not the peer Name) |
 | `Content`, `Caption` | `name` |
 | Conditional mapping (OR groups) | `any_of=[...]` |
 | Required child objects | `has=Element(...)` |
-| `WPFControlOrdinalNo` | `where={"wpf:Ordinal": n}` with `tree="objects"`: 1-based position among same-type siblings (not a global `index`) |
+| `WPFControlOrdinalNo` | `where={"wpf:OrdinalNo": n}` with `tree="objects"`: 1-based column display position for grid cells and headers, otherwise among same-type siblings (not a global `index`) |
 | mapped parent chain | the component root; never a `within=` chain |
 | script routine / reusable test routine | an intent method on the page or component, or a flow |
 | test or test routine | a pytest function using intent + `expect` |
@@ -126,7 +126,7 @@ Use `find_child(parent, props, values, depth=1)` for a lazy first match,
 `find_child` when ambiguity should fail. Property names use the shared existing mapping;
 `*` and `?` are whole-value wildcards. On WPF windows the helpers search the object tree (`tree="objects"`): depth
 counts its levels (from an `App`, 1 is window nodes and 2 root visuals; from a window, 1 is its root visual), the
-first match is the pre-order one, `WPFControlText` is `wpf:Text` and `WPFControlOrdinalNo` is `wpf:Ordinal`. Other
+first match is the pre-order one, `WPFControlText` is `wpf:Text` and `WPFControlOrdinalNo` is `wpf:OrdinalNo`. Other
 windows keep UIA (`name`, zero-based global `index`, peer levels). Verify AutomationId and text in Spy.
 
 The importer does not yet convert OR groups; add `any_of` manually. Actions default to
@@ -149,3 +149,14 @@ are emitted as qualified keys with `--managed-class-names`, which also emits `tr
 - There is no recorder: use the Spy and write Python.
 
 First-match finders warn on ambiguity; add identifying properties, narrow the scope, or use `strict=True`. Explicit ordinals suppress the warning. Use `wintestkit.finders.send_keys(target, text)` for mixed key strings and `to_keys(text)` to convert key-only strings to `press()` syntax.
+
+Legacy helper properties include `wItemCount`, `wItemList`, `wSelectedItems`, `wFocus`, `wSelectedItem`, `wIsDropDownOpened`, `wListSeparator`, `wTabCount`, `wFocusedTab`, `wRowCount`, `wColumnCount`, `wText`, `wSelection`, `wSelectionStart`, `wSelectionEnd`, `wLimit`, `wExpanded`, `wState`, `wChecked`, `wMin`, `wMax`, and `wPosition`.
+
+| Indexed legacy helper | Availability |
+| --- | --- |
+| `wItem(Index)` | Spy only |
+| `wSelected(Index)` | Spy only |
+| `wTabCaption(Index)` | Spy only |
+| `wItemInformation(Index)` | Spy only |
+| `wColumn(Index)` | Spy only |
+| `wValue(Row, Column)` | Spy only |

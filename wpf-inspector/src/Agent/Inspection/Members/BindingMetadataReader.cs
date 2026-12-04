@@ -180,12 +180,15 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             if (sensitive) return;
             try
             {
-                result.DataItem = Capture(expression.DataItem, true, redaction, registry, dispatcher);
-                result.ResolvedSource = Capture(expression.ResolvedSource, true, redaction, registry, dispatcher);
+                result.DataItem = CaptureResolved(expression.DataItem, redaction, registry, dispatcher);
+                result.ResolvedSource = CaptureResolved(expression.ResolvedSource, redaction, registry, dispatcher);
                 result.ResolvedSourcePropertyName = Text(expression.ResolvedSourcePropertyName, redaction);
             }
             catch (Exception) { result.DataItem = null; result.ResolvedSource = null; result.ResolvedSourcePropertyName = null; }
         }
+
+        private static ValueDto? CaptureResolved(object? value, RedactionPolicy redaction, IObjectRegistry registry, Dispatcher dispatcher) =>
+            Capture(value, true, redaction, registry, dispatcher);
 
         // True when the binding, or any nested binding, reads through a redacted path or element name.
         private static bool AnySensitive(BindingBase binding, RedactionPolicy redaction, int depth)

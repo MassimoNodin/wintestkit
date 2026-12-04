@@ -1,10 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Reflection;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
 using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -14,74 +14,68 @@ using WinTestKit.Inspector.Protocol;
 
 namespace WinTestKit.Inspector.Agent.Inspection.Members
 {
-    // Snapshots use public static dependency-property fields and descriptors; the private
-    // global dependency-property registry is never accessed.
     internal static class DependencyCatalog
     {
         private static readonly object Gate = new object();
-        private static readonly Queue<Assembly> Pending = new Queue<Assembly>();
-        private static readonly HashSet<Assembly> Seen = new HashSet<Assembly>();
         private static readonly Dictionary<DependencyProperty, DependencyPropertyDescriptor?> Attached = new Dictionary<DependencyProperty, DependencyPropertyDescriptor?>();
-        private static bool incomplete;
+        private static readonly HashSet<DependencyProperty> Known = new HashSet<DependencyProperty>();
+        private static readonly FieldInfo? RegistryField = typeof(DependencyProperty).GetField("PropertyFromName", BindingFlags.Static | BindingFlags.NonPublic);
+        private static readonly FieldInfo? RegistryLockField = typeof(DependencyProperty).GetField("Synchronized", BindingFlags.Static | BindingFlags.NonPublic);
+        private static int registryCount = -1;
+        private static long lastCheck;
 
-        static DependencyCatalog()
-        {
-            foreach (Type owner in new[] { typeof(Grid), typeof(Canvas), typeof(DockPanel), typeof(Panel), typeof(AutomationProperties), typeof(KeyboardNavigation), typeof(ToolTipService), typeof(ContextMenuService), typeof(ScrollViewer), typeof(Validation), typeof(TextOptions), typeof(RenderOptions), typeof(VirtualizingPanel), typeof(VirtualizingStackPanel), typeof(FocusManager), typeof(InputMethod), typeof(SpellCheck), typeof(TextSearch), typeof(Selector), typeof(Stylus), typeof(NameScope), typeof(Storyboard) })
-                ScanType(owner, _ => { });
-            AppDomain.CurrentDomain.AssemblyLoad += (_, args) => { lock (Gate) Pending.Enqueue(args.LoadedAssembly); };
-            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies()) Pending.Enqueue(assembly);
-        }
-
-        private static bool IsFramework(Assembly assembly)
-        {
-            byte[]? token = assembly.GetName().GetPublicKeyToken();
-            string key = token == null ? "" : BitConverter.ToString(token).Replace("-", "");
-            return key == "B77A5C561934E089" || key == "B03F5F7F11D50A3A" || key == "31BF3856AD364E35" || key == "7CEC85D7BEA7798E" || key == "CC7B13FFCD2DDD51";
-        }
-
-        internal static int ScanAssembly(Assembly assembly, Action<Exception> onFailure, int maxObjects, int maxMilliseconds)
-        {
-            var watch = Stopwatch.StartNew();
-            Type?[] types;
-            try { types = assembly.GetTypes(); }
-            catch (ReflectionTypeLoadException ex) { types = ex.Types; onFailure(ex); }
-            catch (Exception ex) { onFailure(ex); return 0; }
-            int count = 0;
-            foreach (Type? type in types)
-            {
-                if (count++ >= maxObjects || watch.ElapsedMilliseconds >= maxMilliseconds)
-                {
-                    incomplete = true;
-                    onFailure(new TimeoutException("Attached-property discovery scan limit reached."));
-                    return count;
-                }
-                if (type != null) ScanType(type, onFailure);
-            }
-            return count;
-        }
-
-        private static void ScanType(Type owner, Action<Exception> onFailure)
+        // The registry contains only already registered properties. Never inspect owner fields.
+        private static void Refresh(Action<Exception> onFailure, bool force = false)
         {
             try
             {
-                foreach (FieldInfo field in owner.GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                lock (Gate)
                 {
-                    if (field.FieldType != typeof(DependencyProperty)) continue;
-                    try
+                    long now = DateTime.UtcNow.Ticks;
+                    var sync = RegistryLockField?.GetValue(null);
+                    var registry = RegistryField?.GetValue(null) as System.Collections.IDictionary;
+                    if (sync == null || registry == null) return;
+                    var properties = new List<DependencyProperty>();
+                    lock (sync)
                     {
-                        if (!(field.GetValue(null) is DependencyProperty property)) continue;
-                        DependencyPropertyDescriptor? descriptor = null;
-                        try { descriptor = DependencyPropertyDescriptor.FromProperty(property, owner); }
-                        catch (ArgumentException) { }
-                        string name = property.Name;
-                        MethodInfo? getter = owner.GetMethod("Get" + name, BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(DependencyObject) }, null);
-                        MethodInfo? setter = owner.GetMethod("Set" + name, BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(DependencyObject), property.PropertyType }, null);
-                        if (descriptor?.IsAttached == true || (getter != null && setter != null)) Attached[property] = descriptor;
+                        if (!force && registry.Count == registryCount && now - lastCheck < TimeSpan.TicksPerSecond) return;
+                        if (!force && registry.Count == registryCount) { lastCheck = now; return; }
+                        lastCheck = now;
+                        registryCount = registry.Count;
+                        foreach (object value in registry.Values)
+                            if (value is DependencyProperty property && Known.Add(property)) properties.Add(property);
                     }
-                    catch (Exception ex) { onFailure(ex); }
+                    foreach (DependencyProperty property in properties)
+                    {
+                        try
+                        {
+                            Type owner = property.OwnerType;
+                            if (owner == typeof(Stylus) || (owner.Name == "XmlAttributeProperties" && property.Name == "XmlNamespaceMaps")) continue;
+                            DependencyPropertyDescriptor? descriptor = null;
+                            try { descriptor = DependencyPropertyDescriptor.FromProperty(property, owner); }
+                            catch (ArgumentException) { }
+                            MethodInfo? getter = owner.GetMethod("Get" + property.Name, BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(DependencyObject) }, null);
+                            MethodInfo? setter = owner.GetMethod("Set" + property.Name, BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(DependencyObject), property.PropertyType }, null);
+                            if (descriptor?.IsAttached == true || (getter != null && setter != null)) Attached[property] = descriptor;
+                        }
+                        catch (Exception ex) { onFailure(ex); }
+                    }
                 }
             }
             catch (Exception ex) { onFailure(ex); }
+        }
+
+        internal static DependencyEntry? Resolve(DependencyObject target, string key)
+        {
+            foreach (DependencyEntry entry in Discover(target, _ => { })) if (entry.Key == key) return entry;
+            Refresh(_ => { }, true);
+            lock (Gate)
+                foreach (DependencyProperty property in Known)
+                {
+                    var entry = new DependencyEntry(property);
+                    if (entry.Key == key) return entry;
+                }
+            return null;
         }
 
         internal static IReadOnlyList<DependencyEntry> Discover(DependencyObject target, Action<Exception> onFailure, bool includeNonLocalAttached = true)
@@ -93,7 +87,8 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 while (local.MoveNext())
                 {
                     DependencyProperty property = local.Current.Property;
-                    entries[property] = new DependencyEntry(property) { HasLocalValue = true };
+                    if (property.OwnerType != typeof(Stylus) && !(property.OwnerType.Name == "XmlAttributeProperties" && property.Name == "XmlNamespaceMaps"))
+                        entries[property] = new DependencyEntry(property) { HasLocalValue = true };
                 }
             }
             catch (Exception ex) { onFailure(ex); }
@@ -104,44 +99,44 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     try
                     {
                         DependencyPropertyDescriptor? dpd = DependencyPropertyDescriptor.FromProperty(descriptor);
-                        if (dpd == null) continue;
+                        if (dpd == null || dpd.DependencyProperty.OwnerType == typeof(Stylus) || (dpd.DependencyProperty.OwnerType.Name == "XmlAttributeProperties" && dpd.DependencyProperty.Name == "XmlNamespaceMaps")) continue;
                         if (!entries.TryGetValue(dpd.DependencyProperty, out DependencyEntry? entry))
                         {
                             entry = new DependencyEntry(dpd.DependencyProperty);
                             entries.Add(dpd.DependencyProperty, entry);
                         }
-                        entry.Descriptor = dpd;
+                        DependencyPropertyDescriptor? targetDescriptor = DependencyPropertyDescriptor.FromProperty(dpd.DependencyProperty, target.GetType());
+                        bool normal = targetDescriptor != null && !targetDescriptor.IsAttached;
+                        if (normal) { entry.Descriptor = targetDescriptor; entry.IsAttached = false; }
+                        else if (entry.Descriptor == null || entry.Descriptor.IsAttached) entry.Descriptor = dpd;
                         entry.PropertyDescriptor = descriptor;
                     }
                     catch (Exception ex) { onFailure(ex); }
                 }
             }
             catch (Exception ex) { onFailure(ex); }
-            lock (Gate)
+            if (includeNonLocalAttached) Refresh(onFailure);
+            KeyValuePair<DependencyProperty, DependencyPropertyDescriptor?>[] attached;
+            lock (Gate) attached = new List<KeyValuePair<DependencyProperty, DependencyPropertyDescriptor?>>(Attached).ToArray();
+            foreach (var pair in attached)
             {
-                var watch = Stopwatch.StartNew();
-                int remaining = ProtocolLimits.ScanMaxObjects;
-                while (Pending.Count > 0 && remaining > 0 && watch.ElapsedMilliseconds < ProtocolLimits.ScanMaxMs)
+                try
                 {
-                    Assembly assembly = Pending.Dequeue();
-                    if (!Seen.Add(assembly) || IsFramework(assembly) || assembly.IsDynamic) continue;
-                    remaining -= ScanAssembly(assembly, onFailure, remaining, Math.Max(1, ProtocolLimits.ScanMaxMs - (int)watch.ElapsedMilliseconds));
-                }
-                if (Pending.Count > 0 || incomplete) onFailure(new TimeoutException("Attached-property discovery scan limit reached."));
-                foreach (var pair in Attached)
-                {
-                    try
+                    DependencyPropertyDescriptor? targetDescriptor = DependencyPropertyDescriptor.FromProperty(pair.Key, target.GetType());
+                    if (targetDescriptor != null && !targetDescriptor.IsAttached)
                     {
-                        if (entries.TryGetValue(pair.Key, out DependencyEntry? existing))
-                        {
-                            existing.IsAttached = true;
-                            if (existing.Descriptor == null) existing.Descriptor = pair.Value;
-                        }
-                        else if (includeNonLocalAttached && DependencyPropertyHelper.GetValueSource(target, pair.Key).BaseValueSource != BaseValueSource.Default)
-                            entries.Add(pair.Key, new DependencyEntry(pair.Key) { Descriptor = pair.Value, IsAttached = true });
+                        if (entries.TryGetValue(pair.Key, out DependencyEntry? normal)) normal.Descriptor = targetDescriptor;
+                        continue;
                     }
-                    catch (Exception ex) { onFailure(ex); }
+                    if (entries.TryGetValue(pair.Key, out DependencyEntry? existing))
+                    {
+                        existing.IsAttached = true;
+                        if (existing.Descriptor == null) existing.Descriptor = pair.Value;
+                    }
+                    else if (includeNonLocalAttached && DependencyPropertyHelper.GetValueSource(target, pair.Key).BaseValueSource != BaseValueSource.Default)
+                        entries.Add(pair.Key, new DependencyEntry(pair.Key) { Descriptor = pair.Value, IsAttached = true });
                 }
+                catch (Exception ex) { onFailure(ex); }
             }
             return new List<DependencyEntry>(entries.Values);
         }

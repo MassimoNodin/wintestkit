@@ -13,6 +13,12 @@ namespace WinTestKit.Inspector.Agent.Inspection
     public sealed class DispatcherExecutor
     {
         internal const int TraversalItemLimitMs = 50;
+        internal sealed class RequestContext
+        {
+            internal string Method = "";
+            internal string? ObjectId { get; set; }
+        }
+        internal static readonly AsyncLocal<RequestContext?> CurrentRequest = new AsyncLocal<RequestContext?>();
         private sealed class State
         {
             internal readonly SemaphoreSlim Admission = new SemaphoreSlim(1, 1);
@@ -20,6 +26,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
             internal CancellationTokenSource Unavailable = new CancellationTokenSource();
             internal bool Unresponsive;
             internal long WorkStarted;
+            internal RequestContext? RunningRequest;
         }
         private readonly object gate = new object();
         private readonly Dictionary<Dispatcher, State> states = new Dictionary<Dispatcher, State>();
@@ -65,11 +72,13 @@ namespace WinTestKit.Inspector.Agent.Inspection
                 ct.ThrowIfCancellationRequested();
                 if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished) throw Unavailable(state);
                 int escalated = 0;
+                RequestContext? requestContext = CurrentRequest.Value;
                 DispatcherOperation<T> operation = dispatcher.InvokeAsync(() =>
                 {
                     ct.ThrowIfCancellationRequested();
                     if (elapsed.ElapsedMilliseconds >= ProtocolLimits.DispatcherQueueWaitMs) throw QueueTimeout(elapsed.ElapsedMilliseconds, Volatile.Read(ref escalated) != 0);
                     Interlocked.Exchange(ref queuedMs, elapsed.ElapsedMilliseconds);
+                    state.RunningRequest = requestContext;
                     Interlocked.Exchange(ref state.WorkStarted, Stopwatch.GetTimestamp());
                     return action(workCancellation.Token);
                 }, DispatcherPriority.Background);
@@ -98,7 +107,15 @@ namespace WinTestKit.Inspector.Agent.Inspection
                 completed = await Task.WhenAny(operation.Task, deadline).ConfigureAwait(false);
                 if (completed != operation.Task && !operation.Task.IsCompleted)
                 {
-                    MarkUnresponsive(state);
+                    if (!ct.IsCancellationRequested || IsAction(requestContext)) MarkUnresponsive(state);
+                    else
+                    {
+                        _ = Task.Delay(Remaining(ProtocolLimits.RequestTimeoutMs, elapsed)).ContinueWith(_ =>
+                        {
+                            lock (gate)
+                                if (!operation.Task.IsCompleted) MarkUnresponsive(state);
+                        }, TaskScheduler.Default);
+                    }
                     try { workCancellation.Cancel(); }
                     catch (AggregateException) { }
                     release = false;
@@ -110,6 +127,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
                         {
                             state.Unavailable = new CancellationTokenSource();
                             state.Unresponsive = false;
+                            state.RunningRequest = null;
                             state.Admission.Release();
                         }
                     }, CancellationToken.None,
@@ -195,6 +213,9 @@ namespace WinTestKit.Inspector.Agent.Inspection
             }
         }
 
+        private static bool IsAction(RequestContext? request) => request != null &&
+            (request.Method.StartsWith("act.", StringComparison.Ordinal) || request.Method.StartsWith("write.", StringComparison.Ordinal) || request.Method == "spy.invoke");
+
         private static int Remaining(int limit, Stopwatch elapsed) => (int)Math.Max(0, limit - elapsed.ElapsedMilliseconds);
         private void MarkUnresponsive(State state)
         {
@@ -228,6 +249,11 @@ namespace WinTestKit.Inspector.Agent.Inspection
             {
                 details.Add("reason", new JsonStringNode("earlierWorkRunning"));
                 details.Add("runningForMs", JsonNumberNode.From(Math.Max(0, (Stopwatch.GetTimestamp() - started) * 1000 / Stopwatch.Frequency)));
+                if (state.RunningRequest != null)
+                {
+                    details.Add("runningMethod", new JsonStringNode(state.RunningRequest.Method));
+                    if (state.RunningRequest.ObjectId != null) details.Add("runningObjectId", new JsonStringNode(state.RunningRequest.ObjectId));
+                }
             }
             return new ProtocolException(ErrorCodes.DispatcherUnavailable, message, details);
         }

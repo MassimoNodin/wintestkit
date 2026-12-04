@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from wintestkit.engine.spy import SpySession
     from wintestkit.inspector.client import InspectorClient
     from wintestkit.inspector.models import ObjectRef, ProcessFacts, ProcessIdentity
+    from wintestkit.inspector.paths import PathSegment
     from wintestkit.targets import ModuleLoader
     from wintestkit.uia.element import ElementInfo, Rect, UIAElement
     from wintestkit.uia.native_window import NativeWindowReader
@@ -91,6 +92,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "inspect.managed.release": ({"sessionId", "objectIds"}, set()),
     "inspect.children": ({"nodeId"}, {"tree", "pageSize", "pageToken"}),
     "inspect.properties": ({"nodeId"}, {"full", "includeAncestors", "include"}),
+    "inspect.helper": ({"nodeId", "name", "arguments"}, set()),
     "inspect.highlight": ({"nodeId"}, {"durationMs", "bringToFront"}),
     "inspect.preview": ({"nodeId"}, set()),
     "suggest.locator": ({"nodeId"}, set()),
@@ -108,6 +110,165 @@ MAX_INCLUDED_PROPERTIES = 64
 # The automatic Properties read: each getter gets 250 ms, one request gets 2 s.
 SPY_GETTER_LIMIT = 0.25
 SPY_READ_BUDGET = 2.0
+UIA_PROPERTIES_BUDGET = 2.0
+_UIA_TOO_SLOW = "Not read: UI Automation was too slow"
+_UIA_RELATIONSHIPS = frozenset(
+    {
+        "LabeledBy",
+        "SelectionSelection",
+        "GridItemContainingGrid",
+        "SelectionItemSelectionContainer",
+        "TableRowHeaders",
+        "TableColumnHeaders",
+        "TableItemRowHeaderItems",
+        "TableItemColumnHeaderItems",
+        "LegacyIAccessibleSelection",
+        "ControllerFor",
+        "DescribedBy",
+        "FlowsTo",
+    }
+)
+_uia_reads_lock = threading.Condition()
+_uia_reads: set[int] = set()
+
+
+def _full_uia_properties(
+    process_id: int,
+    get_peer: Callable[[], Any],
+    names: list[str],
+    *,
+    protect_password: bool = False,
+    password_type: bool = False,
+    patterns: list[str] | None = None,
+) -> tuple[dict[str, str], list[dict[str, Any]], bool]:
+    """Read on an MTA worker; a stalled provider cannot hold the caller or spawn more workers."""
+    import comtypes  # type: ignore[import-untyped]
+
+    from wintestkit.uia.constants import PATTERN_IDS, PROPERTY_IDS
+    from wintestkit.uia.element import inspection_property
+
+    names = list(dict.fromkeys(name for name in names if name in PROPERTY_IDS))
+    lock = threading.Lock()
+    done = threading.Event()
+    descriptions: dict[str, dict[str, Any]] = {}
+    password = [protect_password]
+    peer_missing = [False]
+    successful: set[str] = set()
+    pattern_results: list[str] = []
+    patterns_complete = [patterns is None]
+    deadline = time.monotonic() + UIA_PROPERTIES_BUDGET
+
+    def sensitive(name: str) -> bool:
+        return "value" in name.lower() or name in ("Name", "HelpText")
+
+    def read_patterns(peer: Any) -> None:
+        for name, ident in PATTERN_IDS.items():
+            if time.monotonic() >= deadline:
+                return
+            try:
+                pattern = peer.raw.GetCurrentPattern(ident)
+            except comtypes.COMError:
+                continue
+            if pattern:
+                with lock:
+                    pattern_results.append(name)
+        with lock:
+            patterns_complete[0] = True
+
+    def work() -> None:
+        try:
+            from wintestkit.uia.com import ensure_com_initialized
+            from wintestkit.uia.element import inspection_deadline
+
+            ensure_com_initialized()
+            inspection_deadline.value = deadline
+            try:
+                peer = get_peer()
+            except Exception:
+                peer_missing[0] = True
+                return
+            if time.monotonic() >= deadline:
+                return
+            if protect_password:
+                try:
+                    password[0] = bool(peer.get_property("IsPassword")) or password_type
+                except Exception:
+                    password[0] = True
+            for name in sorted(names, key=lambda n: n in _UIA_RELATIONSHIPS):
+                if name == "LegacyIAccessibleSelection":
+                    continue
+                if name in _UIA_RELATIONSHIPS and patterns is not None and not patterns_complete[0]:
+                    read_patterns(peer)
+                if time.monotonic() >= deadline:
+                    break
+                if password[0] and sensitive(name):
+                    continue
+                succeeded = False
+                try:
+                    description = inspection_property(name, peer.get_property(name))
+                    succeeded = True
+                except Exception as exc:
+                    description = {
+                        "name": name,
+                        "typeName": "UIA",
+                        "kind": "unavailable",
+                        "status": str(exc)[:512],
+                    }
+                with lock:
+                    descriptions[name] = description
+                    if succeeded:
+                        successful.add(name)
+            if patterns is not None and not patterns_complete[0] and time.monotonic() < deadline:
+                read_patterns(peer)
+        except Exception:
+            log.debug("UIA properties worker failed", exc_info=True)
+        finally:
+            with _uia_reads_lock:
+                _uia_reads.discard(process_id)
+                _uia_reads_lock.notify_all()
+            done.set()
+
+    with _uia_reads_lock:
+        while process_id in _uia_reads:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            _uia_reads_lock.wait(remaining)
+        start = process_id not in _uia_reads and time.monotonic() < deadline
+        if start:
+            _uia_reads.add(process_id)
+    if start:
+        threading.Thread(target=work, name="wtk-uia-properties", daemon=True).start()
+        done.wait(max(0.0, deadline - time.monotonic()))
+    with lock:
+        snapshot = dict(descriptions)
+        hidden = password[0]
+        completed = set(successful)
+        if patterns is not None:
+            patterns.extend(pattern_results)
+        patterns_read = patterns_complete[0]
+    snapshot["LegacyIAccessibleSelection"] = {
+        "name": "LegacyIAccessibleSelection",
+        "typeName": "UIA",
+        "kind": "unavailable",
+        "status": "Not read: this property can block the application",
+    }
+    inspection = [
+        snapshot.get(
+            name, {"name": name, "typeName": "UIA", "kind": "unavailable", "status": _UIA_TOO_SLOW}
+        )
+        for name in names
+        if not (hidden and sensitive(name))
+    ]
+    properties = {
+        item["name"]: _summarize(item) for item in inspection if item["name"] in completed
+    }
+    if not patterns_read:
+        inspection.append(
+            {"name": "Patterns", "typeName": "UIA", "kind": "unavailable", "status": _UIA_TOO_SLOW}
+        )
+    return properties, inspection, peer_missing[0]
+
 
 # Requests that wait on the inspected application's UI thread. They run on a small worker pool so
 # that a long read never holds up the short requests (picker, roots, coverage, keepalive) the
@@ -187,6 +348,28 @@ def _is_popup_surface(window: UIAElement) -> bool:
         return window.class_name in POPUP_SURFACE_CLASSES
     except Exception:
         return False  # the window closed while reading it; registering it reports the failure
+
+
+def _spy_invocation_error(exc: WtkError) -> str:
+    from wintestkit.errors import InspectorError
+
+    if isinstance(exc, InspectorError):
+        audit: object = exc.details.get("audit")
+        reason = cast("dict[str, object]", audit).get("reason") if isinstance(audit, dict) else None
+        message = exc.details.get("invocationMessage")
+        if reason in {"invocationFailed", "unsupported"} and isinstance(message, str) and message:
+            return message[:1024]
+        if exc.code == "writeRateExceeded":
+            return "Too many calls; wait a moment."
+        if exc.code == "timeout" or reason == "timeout":
+            return "The call did not finish in time."
+        return {
+            "writeDenied": "The call was denied.",
+            "invalidParams": "The call arguments are invalid.",
+            "busy": "The inspector is busy; try again.",
+            "sessionStale": "The inspection session has ended.",
+        }.get(exc.code, "The inspector could not complete the call.")
+    return "The inspector could not complete the call."
 
 
 class RpcError(Exception):
@@ -400,6 +583,12 @@ class Server:
                         f"include must list at most {MAX_INCLUDED_PROPERTIES} property names",
                     )
             elif key == "arguments":
+                if method == "inspect.helper":
+                    if not isinstance(value, list) or any(
+                        type(arg) is not int for arg in cast("list[object]", value)
+                    ):
+                        raise RpcError(-32602, "invalid params")
+                    continue
                 if not isinstance(value, dict):
                     raise RpcError(-32602, "flow arguments must be an object")
             elif key == "overrides":
@@ -422,7 +611,6 @@ class Server:
             identifier_value,
             integer_value,
             key_value,
-            parse_path,
         )
 
         try:
@@ -469,9 +657,19 @@ class Server:
                         1 <= len(cast("list[Any]", value)) <= maximum
                     ):
                         raise ValueError("invalid managed array")
+                    if (
+                        key == "paths"
+                        and len(
+                            json.dumps(value, ensure_ascii=False).encode(
+                                "utf-8", errors="surrogatepass"
+                            )
+                        )
+                        > 1_048_576
+                    ):
+                        raise ValueError("managed paths request too large")
                     for item in cast("list[Any]", value):
                         if key == "paths":
-                            parse_path(item)
+                            continue  # Read handlers validate paths independently.
                         elif key == "memberKeys":
                             key_value(item)
                         else:
@@ -509,6 +707,10 @@ class Server:
             if self.cfg is None and method not in ("initialize", "shutdown"):
                 raise RpcError(-32600, "not initialized")
             params = self._params(method, request.get("params", {}))
+            if method == "inspect.properties" and params.get("full", False):
+                from wintestkit.uia.com import ensure_com_initialized
+
+                ensure_com_initialized()
             result = self.dispatch(method, params, request.get("_spyEpoch"))
             if not notification and (not self._stopping.is_set() or method == "shutdown"):
                 for response_id in ids:
@@ -517,7 +719,7 @@ class Server:
             if notification or self._stopping.is_set():
                 return
             if method == "inspect.managed.spyInvoke" and isinstance(exc, WtkError):
-                error(request_id, -32000, "Spy invocation failed")
+                error(request_id, -32000, _spy_invocation_error(exc))
                 return
             if isinstance(exc, RpcError):
                 error(request_id, exc.code, exc.message, exc.data)
@@ -735,8 +937,21 @@ class Server:
 
     def _with_window(self, result: dict[str, Any], node: Any) -> dict[str, Any]:
         """Adds the native window facts when ``node`` owns an HWND (never fails the request)."""
+        from wintestkit.backends.element import WpfElement
+
         try:
-            hwnd = int(node.native_window_handle or 0)
+            if isinstance(node, WpfElement) and (
+                _ref_source(node.ref) == "winforms" or self._is_hwnd_host(node.ref)
+            ):
+                hwnd = (
+                    int(node.state().hosted_window_handle or 0)
+                    if self._is_hwnd_host(node.ref)
+                    else node.managed_window_handle
+                )
+            else:
+                hwnd = int(node.native_window_handle or 0)
+            if not hwnd and isinstance(node, WpfElement) and _ref_source(node.ref) == "winforms":
+                hwnd = node.managed_window_handle
             if hwnd:
                 if self.window_reader is None:
                     from wintestkit.uia.native_window import default_reader
@@ -877,6 +1092,27 @@ class Server:
                 text = text_value.scalar
         return text, ordinal
 
+    def _wpf_name_text(
+        self, client: Any, ref: Any, names: tuple[str | None, ...], deadline: float
+    ) -> str | None:
+        """Read label text without invoking an object value's ToString override."""
+        from wintestkit.inspector.paths import PathSegment
+
+        if ref.is_winforms or self._sensitive_names(names) or deadline <= time.monotonic():
+            return None
+        try:
+            values, _ = client.read(
+                ref.object_id,
+                ref.generation,
+                [(PathSegment("object", "NameText"),)],
+                deadline=min(deadline, time.monotonic() + 0.5),
+            )
+            value = values[0].value
+            return value.scalar if value.status == "ok" and isinstance(value.scalar, str) else None
+        except Exception:
+            log.debug("Unable to read WPF name text", exc_info=True)
+            return None
+
     def _wpf_control_text(
         self, client: Any, ref: Any, names: tuple[str | None, ...], deadline: float
     ) -> str | None:
@@ -921,6 +1157,19 @@ class Server:
                 log.debug("Unable to read WPF tree text", exc_info=True)
         return text
 
+    def _read_indexed_helper(self, node: Any, params: dict[str, Any]) -> dict[str, Any]:
+        from wintestkit.engine.legacy_helpers import read_indexed_helper
+
+        if node.ref.is_winforms:
+            raise RpcError(-32602, "This helper needs a WPF object.")
+        assert self.cfg is not None
+        return read_indexed_helper(
+            node,
+            params["name"],
+            params["arguments"],
+            time.monotonic() + self.cfg.inspector.request_timeout,
+        )
+
     def _wpf_properties(
         self, node: Any, params: dict[str, Any], peer: UIAElement | None = None
     ) -> dict[str, Any]:
@@ -948,22 +1197,37 @@ class Server:
         )
         paths = [
             (PathSegment("property", "Name", declaring_type=name_owner),),
+            *(
+                [(PathSegment("object", "AutomationId"),), (PathSegment("object", "OrdinalNo"),)]
+                if not winforms
+                else []
+            ),
             *((PathSegment("uia", name),) for name in ("automation_id", "name", "control_type")),
         ]
+        deadline = time.monotonic() + self.cfg.inspector.request_timeout
         values, _ = node.client.read(
             node.ref.object_id,
             node.ref.generation,
             paths,
-            deadline=time.monotonic() + self.cfg.inspector.request_timeout,
+            deadline=deadline,
         )
+        ordinal_value = values[2].value if not winforms else None
+        if not winforms:
+            values = values[:2] + values[3:]
         identity = [
             item.value.scalar
             if item.value.status == "ok" and isinstance(item.value.scalar, str)
             else ""
             for item in values
         ]
-        x_name, automation_id, peer_name, control_type = identity
+        if winforms:
+            x_name, automation_id, peer_name, control_type = identity
+            attached_id = ""
+        else:
+            x_name, attached_id, automation_id, peer_name, control_type = identity
         state = node.state()
+        if winforms and not state.window_handle:
+            state = node.state()
         info = ElementInfo(
             automation_id,
             peer_name,
@@ -991,8 +1255,21 @@ class Server:
             "IsEnabled": _property_text(state.enabled),
             "HasKeyboardFocus": _property_text(state.focused),
             "ProcessId": str(node.process_id),
-            "WindowHandle": str(state.window_handle or 0),
+            "WindowHandle": str(
+                (
+                    state.hosted_window_handle
+                    if self._is_hwnd_host(node.ref)
+                    else state.window_handle
+                )
+                or ""
+            ),
         }
+        if self._is_hwnd_host(node.ref):
+            properties["TopLevelWindowHandle"] = str(state.window_handle or "")
+        if not winforms:
+            properties["WPFControlAutomationId"] = attached_id
+            if ordinal_value is not None and ordinal_value.status == "ok":
+                properties["WPFControlOrdinalNo"] = ordinal_value.scalar
         with self._node_lock:
             text_cached = params["nodeId"] in self._wpf_text
             text = self._wpf_text.get(params["nodeId"])
@@ -1007,6 +1284,16 @@ class Server:
                 self._wpf_text[params["nodeId"]] = text
         if text is not None:
             properties["WinFormsControlText" if winforms else "WPFControlText"] = text
+        from wintestkit.engine.legacy_helpers import indexed_helpers
+
+        if not winforms:
+            from wintestkit.engine.legacy_helpers import read_helpers
+            from wintestkit.errors import InspectorError
+
+            try:
+                properties.update(read_helpers(node, deadline))
+            except InspectorError:
+                log.debug("Legacy helper properties unavailable", exc_info=True)
         inspection = [inspection_property(name, value) for name, value in properties.items()]
         result: dict[str, Any] = {
             "info": info.to_dict(),
@@ -1016,8 +1303,26 @@ class Server:
             "source": source,
             "uiaMapped": False,
         }
+        if not winforms and (helpers := indexed_helpers(node)):
+            result["indexedHelpers"] = helpers
         if params.get("includeAncestors", False):
             result["ancestors"] = self._wpf_ancestors(node, params["nodeId"], state.window_handle)
+        if params.get("full", False) and (peer is not None or state.uia_runtime_id):
+            result["uiaMapped"] = True
+            names = list(PROPERTY_IDS)
+            names.extend(params.get("include", ()))
+            uia_properties, uia_inspection, peer_missing = _full_uia_properties(
+                node.process_id,
+                lambda: peer if peer is not None else node.as_uia(),
+                names,
+                protect_password=True,
+                password_type=node.ref.type.name == "PasswordBox",
+            )
+            if peer_missing:
+                result["uiaMapped"] = False
+            else:
+                result["uia"] = {"properties": uia_properties, "inspection": uia_inspection}
+            return result
         if peer is None and state.uia_runtime_id:
             try:
                 peer = node.as_uia()
@@ -1405,6 +1710,18 @@ class Server:
                         description["wpfText"] = text
                     if ordinal is not None:
                         description["wpfOrdinal"] = ordinal
+                    name_text = self._wpf_name_text(
+                        client,
+                        ref,
+                        (
+                            ref.type.full_name,
+                            identity_data.get("xName"),
+                            identity_data.get("automationId"),
+                        ),
+                        deadline,
+                    )
+                    if name_text is not None:
+                        description["wpfNameText"] = name_text
                     with self._node_lock:
                         self._wpf_text[node_id] = text
                         self.nodes[node_id] = target
@@ -1636,10 +1953,31 @@ class Server:
             "source": _ref_source(ref),
             "identity": identity_data,
         }
+        if ref.is_winforms:
+            try:
+                from wintestkit.uia.win32 import hosted_adapter_index
+
+                adapter_index = hosted_adapter_index(element.managed_window_handle)
+                if adapter_index is not None:
+                    description["adapterIndex"] = adapter_index
+            except Exception:
+                log.debug("Unable to identify hosted adapter", exc_info=True)
         if text is not None:
             description["wpfText"] = text
         if ordinal is not None:
             description["wpfOrdinal"] = ordinal
+        name_text = self._wpf_name_text(
+            client,
+            ref,
+            (
+                ref.type.full_name,
+                identity_data.get("xName", ""),
+                identity_data.get("automationId", ""),
+            ),
+            deadline,
+        )
+        if name_text is not None:
+            description["wpfNameText"] = name_text
         with self._node_lock:
             self._wpf_parents[node_id] = parent_id
             self._wpf_descriptions[node_id] = description
@@ -2091,22 +2429,44 @@ class Server:
                         page_token=params.get("pageToken"),
                         deadline=deadline,
                     ).to_json()
-                elif method == "inspect.managed.spyRead":
-                    result = self._spy_read(
-                        client,
-                        object_id,
-                        params["generation"],
-                        [parse_path(path) for path in params["paths"]],
-                        deadline,
-                    )
-                elif method == "inspect.managed.read":
-                    values, read_id = client.read(
-                        object_id,
-                        params["generation"],
-                        [parse_path(path) for path in params["paths"]],
-                        deadline=deadline,
-                    )
-                    result = {"values": [value.to_json() for value in values], "readId": read_id}
+                elif method in {"inspect.managed.spyRead", "inspect.managed.read"}:
+                    valid: list[tuple[PathSegment, ...]] = []
+                    indices: list[int] = []
+                    merged: list[Any] = [None] * len(params["paths"])
+                    for index, path in enumerate(params["paths"]):
+                        try:
+                            valid.append(parse_path(path))
+                            indices.append(index)
+                        except (ValueError, TypeError, OverflowError, UnicodeError):
+                            merged[index] = {
+                                "path": path,
+                                "value": {
+                                    "status": "error",
+                                    "kind": "unavailable",
+                                    "declaredType": "",
+                                    "runtimeType": "",
+                                    "errorMessage": "This path is invalid or too long to read.",
+                                },
+                            }
+                    if valid:
+                        if method == "inspect.managed.spyRead":
+                            read_result = self._spy_read(
+                                client, object_id, params["generation"], valid, deadline
+                            )
+                        else:
+                            values, read_id = client.read(
+                                object_id, params["generation"], valid, deadline=deadline
+                            )
+                            read_result = {
+                                "values": [value.to_json() for value in values],
+                                "readId": read_id,
+                            }
+                        for index, value in zip(indices, read_result["values"], strict=True):
+                            merged[index] = value
+                        read_id = read_result["readId"]
+                    else:
+                        read_id = secrets.token_hex(16)
+                    result = {"values": merged, "readId": read_id}
                 elif method == "inspect.managed.bindings":
                     bindings = client.bindings(
                         object_id, params["generation"], params["memberKeys"], deadline=deadline
@@ -2293,7 +2653,7 @@ class Server:
             raise RpcError(-32000, "Spy ticket unavailable")
         deadline = time.monotonic() + self.cfg.inspector.request_timeout
         invoke_method = "_spy_invoke"
-        audit, result = getattr(client, invoke_method)(
+        audit, result, text = getattr(client, invoke_method)(
             ref,
             ticket_state[4],
             ticket_state[5],
@@ -2301,6 +2661,8 @@ class Server:
             deadline=deadline,
         )
         response = {"audit": audit.to_json(), "result": result.to_json()}
+        if text is not None:
+            response["text"] = text
         self._remember_managed(ref.session_id, response)
         return response
 
@@ -2836,7 +3198,7 @@ class Server:
         with self._node_lock:
             selected = self.nodes.get(params["nodeId"])
         if (
-            method == "inspect.properties"
+            method in ("inspect.properties", "inspect.helper")
             and selected is not None
             and params["nodeId"] in self._wpf_windows
         ):
@@ -2859,6 +3221,10 @@ class Server:
                         )
                         if mapping.status == "exact" and mapping.object_ref is not None:
                             ref = mapping.object_ref
+                            if method == "inspect.helper":
+                                return self._read_indexed_helper(
+                                    WpfElement(client, ref, selected.process_id), params
+                                )
                             return self._with_window(
                                 self._wpf_properties(
                                     WpfElement(client, ref, selected.process_id),
@@ -2873,12 +3239,15 @@ class Server:
             "inspect.highlight",
             "inspect.preview",
             "inspect.properties",
+            "inspect.helper",
         ):
             if not selected.is_alive():
                 raise RpcError(-32005, "unknown node id")
             wpf_node = selected.as_live()
             if method == "inspect.properties":
                 return self._with_window(self._wpf_properties(wpf_node, params), wpf_node)
+            if method == "inspect.helper":
+                return self._read_indexed_helper(wpf_node, params)
             if method == "inspect.preview":
                 from wintestkit.live_preview import capture_live_preview
 
@@ -2926,6 +3295,50 @@ class Server:
                 return self._coverage().definitions_of(
                     self._app(False), peer.runtime_id, peer.info()
                 )
+        if method == "inspect.helper":
+            if selected is None:
+                raise RpcError(-32005, "unknown node id")
+            raise RpcError(-32602, "This helper needs a WPF object.")
+        if method == "inspect.properties" and params["nodeId"].startswith("process:"):
+            from wintestkit.uia.process_info import read_process
+
+            try:
+                pid = int(params["nodeId"].removeprefix("process:"))
+                if pid < 0:
+                    raise ValueError
+            except ValueError as exc:
+                raise RpcError(-32602, "Invalid process id") from exc
+            from wintestkit.uia import win32
+
+            processes = win32.list_processes()
+            image_name = dict(processes).get(pid, "")
+            peers = [
+                (win32.process_creation_time(other), other)
+                for other, name in processes
+                if name.lower() == image_name.lower()
+            ]
+            peers = sorted((started, other) for started, other in peers if started is not None)
+            index = next((i for i, (_, other) in enumerate(peers, 1) if other == pid), None)
+            process = read_process(pid)
+            process["Index"] = {"value": index}
+            return {
+                "info": {
+                    "controlType": "Process",
+                    "name": "",
+                    "processId": pid,
+                    "automationId": "",
+                    "className": "",
+                    "frameworkId": "",
+                    "rect": None,
+                    "isEnabled": True,
+                    "isOffscreen": False,
+                    "hasKeyboardFocus": False,
+                    "runtimeId": "",
+                },
+                "properties": {},
+                "ancestors": [],
+                "process": process,
+            }
         if method == "inspect.preview" and params["nodeId"].startswith("process:"):
             from wintestkit.live_preview import capture_process_preview
 
@@ -3004,8 +3417,15 @@ class Server:
                         }
                     )
 
-            for name in PROPERTY_IDS if full else ():
-                read_property(name)
+            patterns: list[str] = []
+            if full:
+                properties, inspection, _ = _full_uia_properties(
+                    self._known_process_id(params["nodeId"], node),
+                    lambda: node,
+                    list(PROPERTY_IDS),
+                    protect_password=True,
+                    patterns=patterns,
+                )
             if not full:
                 values = inspection_values(node, self.cfg.property_aliases, base=())
                 inspection.extend(inspection_property(key, value) for key, value in values.items())
@@ -3040,7 +3460,9 @@ class Server:
                 seen.add(registered["nodeId"])
                 ancestors.append(registered)
                 parent = parent.parent()
-            info = node.info(with_patterns=full)
+            info = node.info(with_patterns=False)
+            if full:
+                info = dataclasses.replace(info, patterns=tuple(patterns))
             if not info.runtime_id:
                 info = dataclasses.replace(info, runtime_id=params["nodeId"])
             return self._with_window(
@@ -3059,6 +3481,7 @@ class Server:
         finished = object()
         reads = ThreadPoolExecutor(max_workers=_READ_WORKERS, thread_name_prefix="wtk-rpc-read")
         statuses = ThreadPoolExecutor(max_workers=2, thread_name_prefix="wtk-rpc-status")
+        picker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wtk-rpc-picker")
         pending_lock = threading.Lock()
         pending: dict[str, dict[str, Any]] = {}
         queued: dict[Any, dict[str, Any]] = {}
@@ -3125,6 +3548,9 @@ class Server:
                     and self.cfg is not None
                 ):
                     statuses.submit(self.handle, request)
+                elif message is not None and message.get("method") == "spy.start":
+                    message["_spyEpoch"] = self._spy_epoch
+                    picker.submit(self.handle, request)
                 elif message is not None and message.get("method") in _APPLICATION_READS:
                     reads.submit(self.handle, request)
                 else:
@@ -3184,6 +3610,7 @@ class Server:
             self._stopping.set()
             self.stop_spy()
             requests.put(finished)
+            picker.shutdown(wait=True)
             reads.shutdown(wait=False, cancel_futures=True)
             statuses.shutdown(wait=True)
             logger.removeHandler(handler)

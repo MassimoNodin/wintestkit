@@ -20,7 +20,7 @@ class RpcElement(FakeElement):
         return matches[0] if matches else None
 
     def get_property(self, name: str) -> Any:
-        return self.name if name == "Name" else [1, 2]
+        return False if name == "IsPassword" else self.name if name == "Name" else [1, 2]
 
 
 class FakeWindowBackend:

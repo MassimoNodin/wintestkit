@@ -657,13 +657,16 @@ class Member(WireModel):
     wrapper_key: str | None = None
     compatibility_alias: str | None = None
     writable: bool | None = None
+    parameters: tuple[MethodParameter, ...] | None = None
+    unsupported_reason: str | None = None
 
     @classmethod
     def from_json(cls, value: object) -> Member:
         data = _obj(
             value,
             "memberKey name category declaringType declaredType visibility readable attributes",
-            "pathSegment dependency reason wrapperKey compatibilityAlias writable",
+            "pathSegment dependency reason wrapperKey compatibilityAlias writable "
+            "parameters unsupportedReason",
         )
         return cls(
             _key(data["memberKey"]),
@@ -708,6 +711,8 @@ class Member(WireModel):
             _optional(data, "wrapperKey", _key),
             _optional(data, "compatibilityAlias", _identifier),
             _optional(data, "writable", _bool),
+            _optional(data, "parameters", lambda x: _array(x, MethodParameter.from_json, 128)),
+            _optional(data, "unsupportedReason", lambda x: _str(x, 1024)),
         )
 
 
@@ -793,6 +798,7 @@ class Value(WireModel):
                 "unavailable",
                 "notRead",
                 "notReadable",
+                "error",
                 "nullIntermediate",
                 "exception",
                 "stale",
@@ -937,9 +943,9 @@ def parse_path(value: object) -> tuple[PathSegment, ...]:
                 [segment.to_json() for segment in path], ensure_ascii=False, separators=(",", ":")
             ).encode("utf-8")
         )
-        > 1024
+        > 32768
     ):
-        raise ValueError("Serialized path exceeds 1024 bytes")
+        raise ValueError("Serialized path exceeds 32768 bytes")
     return path
 
 
@@ -2147,6 +2153,7 @@ class ElementState(WireModel):
     uia_runtime_id: tuple[int, ...] | None = None
     click_point: Point | None = None
     visible_bounds: Rect | None = None
+    hosted_window_handle: int | None = None
 
     @classmethod
     def from_json(cls, value: object) -> ElementState:
@@ -2154,7 +2161,7 @@ class ElementState(WireModel):
             value,
             "handle windowHandle bounds visibleBounds clickPoint dpi visible clipped offscreen "
             "enabled focused isKeyboardFocusable parts",
-            "uiaRuntimeId",
+            "uiaRuntimeId hostedWindowHandle",
         )
         hwnd = d["windowHandle"]
         if hwnd is not None and type(hwnd) is not int:
@@ -2174,6 +2181,9 @@ class ElementState(WireModel):
             _optional(d, "uiaRuntimeId", _runtime_id),
             None if d["clickPoint"] is None else Point.from_json(d["clickPoint"]),
             None if d["visibleBounds"] is None else Rect.from_json(d["visibleBounds"]),
+            None
+            if d.get("hostedWindowHandle") is None
+            else _int(d["hostedWindowHandle"], -9_223_372_036_854_775_808),
         )
 
     def to_json(self) -> dict[str, Any]:

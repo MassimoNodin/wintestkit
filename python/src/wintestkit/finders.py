@@ -16,7 +16,7 @@ from wintestkit import labels, log, model, runtime
 from wintestkit.app import App
 from wintestkit.backends.element import TargetElement, WpfElement, uia_of
 from wintestkit.engine import actions, conditions, objects, pseudo, waits
-from wintestkit.engine.diagnose import diagnostics_are_quiet
+from wintestkit.engine.diagnose import Diagnostic, diagnostics_are_quiet
 from wintestkit.engine.locator import Locator, is_window_node
 from wintestkit.engine.managed import diagnostic_query_budget
 from wintestkit.engine.properties import AsText
@@ -47,6 +47,7 @@ from wintestkit.model import (
     PageObject,
 )
 from wintestkit.uia import input as keyboard  # noqa: F401  # pyright: ignore[reportUnusedImport]
+from wintestkit.uia import win32
 from wintestkit.uia.constants import PROPERTY_IDS
 
 # property (lowercase) -> locator field or qualified where key.
@@ -55,7 +56,8 @@ from wintestkit.uia.constants import PROPERTY_IDS
 # WPF window they have no object tree to read, so the same properties map to the UIA name and a
 # global index there (``_UIA_MAP``).
 PROPERTY_MAP = {
-    "wpfcontrolname": "automation_id",
+    "wpfcontrolname": "clr:Name",
+    "wpfcontrolautomationid": "wpf:AutomationId",
     "clrfullclassname": "type:FullName",
     "clrclassname": "type:Name",
     "wndclass": "class_name",
@@ -67,7 +69,7 @@ PROPERTY_MAP = {
     "localizedcontroltype": "LocalizedControlType",
     "visibleonscreen": "VisibleOnScreen",
     "wpfcontroltext": "wpf:Text",
-    "wpfcontrolordinalno": "wpf:Ordinal",
+    "wpfcontrolordinalno": "wpf:OrdinalNo",
     "visible": "clr:IsVisible",
     "enabled": "clr:IsEnabled",
 }
@@ -97,18 +99,18 @@ def to_locator(props: str | Sequence[str], values: Any, *, depth: int | None = N
 
     Property names are case-insensitive; values are case-sensitive. Wildcards
     ``*`` and ``?`` match any run and one character, respectively. A plain
-    string remains exact. WPFControlName uses AutomationId, whose WPF peer
-    normally falls back to x:Name; an explicitly assigned AutomationId can
-    differ. ClrClassName is the managed short type name. ClassName is the peer's
-    short class name. Visible and Enabled read managed WPF properties.
+    string remains exact. WPFControlName uses x:Name. WPFControlAutomationId
+    uses the effective attached AutomationId. ClrClassName is the managed short type name.
+    ClassName is the peer's short class name. Visible and Enabled read managed WPF properties.
 
     On a WPF window the locator searches the object tree of the migration model
     (``tree="objects"``): the visual tree without template parts and items-panel
     elements. Depth counts its levels (1 means direct children; from an application,
     1 is the window nodes), the first match is the pre-order one, WPFControlText
     matches ``wpf:Text`` (the element's text, which is not the peer name) and
-    WPFControlOrdinalNo matches ``wpf:Ordinal`` (1-based among siblings of the same
-    runtime type). Windows that are not WPF windows keep the UIA tree: there WPFControlText
+    WPFControlOrdinalNo matches ``wpf:OrdinalNo`` (1-based column display position
+    for grid cells and headers, otherwise the position among siblings of the same type).
+    Windows that are not WPF windows keep the UIA tree: there WPFControlText
     is the UIA Name and ordinals become zero-based indexes into all results in
     tree order. None leaves the library default depth in place.
 
@@ -247,7 +249,7 @@ def _name_conditions(value: Any) -> tuple[dict[str, Any], dict[str, Any], dict[s
         where["wpf:Ordinal"] = spec.index
         uia_fields["index"] = spec.index - 1  # a zero-based index into all UIA results
     if spec.text is not None:
-        where["wpf:Text"] = _matcher(spec.text)
+        where["wpf:NameText"] = _matcher(spec.text)
         uia_fields["name"] = _matcher(spec.text)
     return where, {"type:Name": spec.cls}, uia_fields
 
@@ -348,7 +350,8 @@ def find_child(
     levels, and from an application depth 1 is the window nodes and depth 2 the root visuals.
     From a window or a page without a root element, depth 1 is the window's root visual itself.
     By default the first match in pre-order wins; strict requires one match. An explicit
-    WPFControlOrdinalNo is a same-type position among siblings, not a global index; matches that
+    WPFControlOrdinalNo is a grid column display position or same-type sibling position;
+    matches that
     share it are still ordered, so the first of them wins.
     """
     locator = to_locator(props, values, depth=depth)
@@ -573,7 +576,7 @@ def _object_locator(spec: labels.ObjectSpec, *, strict: bool) -> Locator:
         if spec.index is not None:
             where.append(("wpf:Ordinal", spec.index))
         if spec.text is not None:
-            where.append(("wpf:Text", _matcher(spec.text)))
+            where.append(("wpf:NameText", _matcher(spec.text)))
     # An ordinal already picks one child; otherwise the first match, in object-tree order, wins.
     index = 0 if spec.index is None and not strict else None
     return Locator(where=tuple(where), tree="objects", depth=1, index=index)
@@ -676,8 +679,47 @@ def _apply(parent: Parent, step: labels.Step) -> Any:
 
 def _chain(parent: Parent, steps: Sequence[labels.Step]) -> Any:
     result: Any = parent
-    for step in steps:
-        result = _apply(result, step)
+    pos = 0
+    while pos < len(steps):
+        step = steps[pos]
+        if (
+            step.kind == labels.WINFORMS_OBJECT
+            and len(step.args) == 3
+            and isinstance(step.args[0], str)
+            and step.args[0].casefold() == "winformsadapter"
+        ):
+            if pos + 1 == len(steps) or steps[pos + 1].kind != labels.WINFORMS_OBJECT:
+                raise ValueError(
+                    f"{step}: adapter step must be followed by a WinForms control step"
+                )
+            adapter = labels.step_spec(step)
+            spec = labels.step_spec(steps[pos + 1])
+            assert isinstance(adapter, labels.ObjectSpec) and isinstance(spec, labels.ObjectSpec)
+            locator = replace(_object_locator(spec, strict=True), depth=None)
+            matches = _search(_origin(result), locator)
+            candidates = matches.resolve_all()
+            indexes = [
+                win32.hosted_adapter_index(candidate.managed_window_handle)
+                if isinstance(candidate, WpfElement) and candidate.ref.is_winforms
+                else None
+                for candidate in candidates
+            ]
+            selected = [
+                i for i, index in enumerate(indexes) if index is not None and index == adapter.index
+            ]
+            if len(selected) != 1:
+                message = (
+                    f"{step}: adapter index {adapter.index}; found indexes {indexes}; "
+                    f"expected exactly one match, found {len(selected)}"
+                )
+                raise ElementNotFoundError(
+                    Diagnostic("not_found", message, str(step), str(result), len(selected))
+                )
+            result = matches.nth(selected[0])
+            pos += 2
+        else:
+            result = _apply(result, step)
+            pos += 1
     return result
 
 
@@ -793,7 +835,16 @@ def label_of(bound: BoundControl) -> str:
     """The element's own label: the arguments that tell it apart from its siblings."""
     __tracebackhide__ = True
     app, element, node = _anchor(bound)
-    return labels.format_step(objects.own_step(app, element, window_node=node))
+    step = objects.own_step(app, element, window_node=node)
+    if isinstance(element, WpfElement) and element.ref.is_winforms:
+        step = labels.Step(labels.WINFORMS_OBJECT, step.args)
+        parent = objects.parent_of(app, element)
+        if not (isinstance(parent, WpfElement) and parent.ref.is_winforms):
+            index = win32.hosted_adapter_index(element.managed_window_handle)
+            if index is not None:
+                adapter = labels.Step(labels.WINFORMS_OBJECT, ("WinFormsAdapter", "", index))
+                return f"{labels.format_step(adapter)}.{labels.format_step(step)}"
+    return labels.format_step(step)
 
 
 def full_name_of(bound: BoundControl) -> str:
@@ -801,6 +852,24 @@ def full_name_of(bound: BoundControl) -> str:
     __tracebackhide__ = True
     app, element, node = _anchor(bound)
     steps = objects.label_chain(app, element, window_node=node)
+    if not node:
+        current = element
+        position = len(steps) - 1
+        while position >= 0:
+            parent = objects.parent_of(app, current)
+            if isinstance(current, WpfElement) and current.ref.is_winforms:
+                steps[position] = labels.Step(labels.WINFORMS_OBJECT, steps[position].args)
+                if not (isinstance(parent, WpfElement) and parent.ref.is_winforms):
+                    index = win32.hosted_adapter_index(current.managed_window_handle)
+                    if index is not None:
+                        steps.insert(
+                            position,
+                            labels.Step(labels.WINFORMS_OBJECT, ("WinFormsAdapter", "", index)),
+                        )
+            if parent is None:
+                break
+            current = parent
+            position -= 1
     return labels.format_label(labels.Label(app.process_name, tuple(steps)))
 
 
@@ -896,7 +965,8 @@ _PROPERTY_NAMES = {
     "witemcount": "item_count",
     "childcount": "child_count",
     "wndcaption": "name",
-    "wpfcontrolname": "AutomationId",
+    "wpfcontrolname": "clr:Name",
+    "wpfcontrolautomationid": "wpf:AutomationId",
     "winformscontrolname": "AutomationId",
     "controlid": "AutomationId",
     "wndclass": "ClassName",
@@ -905,7 +975,7 @@ _PROPERTY_NAMES = {
     "localizedcontroltype": "LocalizedControlType",
     "clrclassname": "type:Name",
     "clrfullclassname": "type:FullName",
-    "wpfcontrolordinalno": "wpf:Ordinal",
+    "wpfcontrolordinalno": "wpf:OrdinalNo",
 }
 
 # The old names that mean a managed property on a WPF element and a UIA reading on any other.
@@ -943,6 +1013,11 @@ def map_property(name: str, *, wpf: bool = True) -> str:
     if text.casefold().endswith(".olevalue"):
         text = text[: -len(".OleValue")]
     key = text.casefold()
+    from wintestkit.engine.legacy_helpers import HELPER_NAMES
+
+    helper = next((name for name in HELPER_NAMES if name.casefold() == key), None)
+    if helper is not None and wpf and key not in {"wtext", "witemlist", "witemcount"}:
+        return helper
     if key in _PROPERTY_NAMES:
         return _PROPERTY_NAMES[key]
     if key in _PROPERTY_BY_KIND:
@@ -961,6 +1036,10 @@ def _legacy_reader(prop: str) -> Callable[[Any, TargetElement | None], Any]:
         __tracebackhide__ = True
         wpf = element is None or isinstance(element, WpfElement) or wpf_capable(element)
         key = map_property(prop, wpf=wpf)
+        if isinstance(element, WpfElement):
+            from wintestkit.engine.legacy_helpers import HELPER_NAMES
+
+            key = next((name for name in HELPER_NAMES if name.casefold() == prop.casefold()), key)
         if not wpf and key.startswith("clr:") and key[4:] in PROPERTY_IDS:
             key = key[4:]  # a UIA property of a window that is not WPF, by its own name
         return pseudo.read_any(target, element, key)

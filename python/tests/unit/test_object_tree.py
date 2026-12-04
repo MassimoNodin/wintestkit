@@ -381,7 +381,7 @@ def test_with_index_chooses_the_match_in_both_forms():
     chosen = locator.with_index(3)
     assert chosen.index == 3
     assert chosen.uia_form is not None and chosen.uia_form.index == 3
-    assert dict(chosen.where)["wpf:Ordinal"] == 2
+    assert dict(chosen.where)["wpf:OrdinalNo"] == 2
 
 
 @pytest.mark.parametrize(

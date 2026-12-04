@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
@@ -24,7 +25,7 @@ namespace WinTestKit.Inspector.Agent.Writes
         {
             string auditKey = "identity";
             WriteAudit Audit(string outcome, string? reason = null) => new WriteAudit { Operation = "call", TypeFullName = target.GetType().FullName ?? target.GetType().Name, MemberKey = auditKey, Outcome = outcome, TimestampUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture), Reason = reason };
-            ProtocolException Error(string code, string outcome, string reason) { var details = new JsonObjectNode(); details.Add("audit", Audit(outcome, reason).ToJson()); return new ProtocolException(code, "Invocation failed.", details); }
+            ProtocolException Error(string code, string outcome, string reason, string? message = null) { var details = new JsonObjectNode(); details.Add("audit", Audit(outcome, reason).ToJson()); if (message != null) details.Add("invocationMessage", new JsonStringNode(message)); return new ProtocolException(code, "Invocation failed.", details); }
             DateTime end = DateTime.UtcNow.AddMilliseconds(ProtocolLimits.RequestTimeoutMs);
             if (deadline < end) end = deadline;
             int remaining = (int)Math.Max(0, (end - DateTime.UtcNow).TotalMilliseconds);
@@ -47,7 +48,8 @@ namespace WinTestKit.Inspector.Agent.Writes
                         if (rule != null) { auditKey = rule; throw Error(ErrorCodes.WriteDenied, "denied", "redacted"); }
                         using (var hash = System.Security.Cryptography.SHA256.Create())
                             auditKey = "sha256:" + BitConverter.ToString(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(key))).Replace("-", "").ToLowerInvariant();
-                        if (method.UnsupportedReason != null) throw Error(ErrorCodes.WriteDenied, "denied", "unsupported");
+                        if (method.UnsupportedReason != null) throw Error(ErrorCodes.WriteDenied, "denied", "unsupported", method.UnsupportedReason);
+                        if (method.SpyRefusalReason != null) throw Error(ErrorCodes.WriteDenied, "denied", "unsupported", method.SpyRefusalReason);
                         if (values.Count != method.Parameters.Count) throw Error(ErrorCodes.InvalidParams, "failed", "invalidParams");
                         var arguments = new object?[values.Count];
                         for (int index = 0; index < arguments.Length; index++)
@@ -60,7 +62,13 @@ namespace WinTestKit.Inspector.Agent.Writes
                         token.ThrowIfCancellationRequested();
                         object? returned;
                         try { returned = method.Method.Invoke(method.IsStatic ? null : target, arguments); }
-                        catch (Exception) { throw Error(ErrorCodes.InternalError, "failed", "invocationFailed"); }
+                        catch (Exception exception)
+                        {
+                            Exception actual = exception is TargetInvocationException invocation && invocation.InnerException != null ? invocation.InnerException : exception;
+                            string type = actual.GetType().FullName ?? actual.GetType().Name;
+                            string? message = ValueSerializer.ErrorMessage(actual);
+                            throw Error(ErrorCodes.InternalError, "failed", "invocationFailed", message == null ? type : type + ": " + message);
+                        }
                         ValueDto result;
                         try
                         {
@@ -69,7 +77,22 @@ namespace WinTestKit.Inspector.Agent.Writes
                                 : ValueSerializer.Serialize(returned, method.ReturnType, registry, dispatcher);
                         }
                         catch (Exception) { throw Error(ErrorCodes.InternalError, "failed", "serializationFailed"); }
-                        return new WriteCallResult { Audit = Audit("performed"), Result = result };
+                        string? text = null;
+                        if (returned != null && result.Status == ValueStatus.Ok && result.Object != null)
+                        {
+                            try
+                            {
+                                var methodInfo = returned.GetType().GetMethod(nameof(ToString), Type.EmptyTypes);
+                                if (methodInfo != null && methodInfo.DeclaringType != typeof(object))
+                                {
+                                    string? rendered = returned.ToString();
+                                    if (rendered != null && redaction.Match(rendered) == null)
+                                        text = (ValueSerializer.Serialize(rendered, typeof(string), registry, dispatcher).Scalar as JsonStringNode)?.Value;
+                                }
+                            }
+                            catch (Exception) { }
+                        }
+                        return new WriteCallResult { Audit = Audit("performed"), Result = result, Text = text };
                     }, timed.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { throw Error(ErrorCodes.Timeout, "failed", "timeout"); }

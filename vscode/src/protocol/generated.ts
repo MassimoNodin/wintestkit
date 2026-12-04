@@ -37,7 +37,7 @@ export type ItemMatch =
       flags: RegexFlags;
     };
 /**
- * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 1024 UTF-8 bytes.
+ * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 32768 UTF-8 bytes.
  *
  * @minItems 1
  * @maxItems 8
@@ -87,18 +87,22 @@ export type PathSegment =
   | {
       kind: "property";
       name: Key;
-      declaringType?: Key;
-      memberKey?: Key;
+      declaringType?: string;
+      memberKey?: string;
+      /**
+       * @maxItems 16
+       */
+      arguments?: {kind: "value" | "null" | "enum"; text: string}[];
     }
   | {
       kind: "field";
       name: Key;
-      declaringType?: Key;
-      memberKey?: Key;
+      declaringType?: string;
+      memberKey?: string;
     }
   | {
       kind: "dependency";
-      ownerType: Key;
+      ownerType: string;
       ownerAssembly: Key;
       name: Key;
     }
@@ -135,7 +139,24 @@ export type PathSegment =
     }
   | {
       kind: "object";
-      name: "Text" | "Ordinal";
+      name:
+        | "Text"
+        | "NameText"
+        | "Ordinal"
+        | "OrdinalNo"
+        | "AutomationId"
+        | "ItemTexts"
+        | "SelectedIndices"
+        | "ItemText"
+        | "ItemSelected"
+        | "TabCaption"
+        | "ItemInformation"
+        | "ColumnHeader"
+        | "CellText";
+      /**
+       * @maxItems 16
+       */
+      arguments?: {kind: "value" | "null" | "enum"; text: string}[];
     };
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -471,7 +492,7 @@ export type InspectManagedMembersResult = {
   nextToken?: Identifier;
 };
 /**
- * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 1024 UTF-8 bytes.
+ * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 32768 UTF-8 bytes.
  *
  * @minItems 1
  * @maxItems 8
@@ -888,7 +909,7 @@ export type MemberPage2 = ManagedMemberPage1;
  */
 export type MethodPage2 = ManagedMethodPage1;
 /**
- * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 1024 UTF-8 bytes.
+ * A UIA or object-tree segment must be alone. A type segment reads the runtime type of the value reached by the preceding segments, so it occurs at most once and only as the last segment. A property or field name may end in an indexer, Name[3]: a non-negative or negative 32-bit integer applied to the member's value (array, list, default int indexer, or enumerated sequence); the indexer is part of its segment. Serialized paths must not exceed 32768 UTF-8 bytes.
  *
  * @minItems 1
  * @maxItems 8
@@ -1594,6 +1615,7 @@ export interface Value1 {
     | "ok"
     | "notRead"
     | "notReadable"
+    | "error"
     | "nullIntermediate"
     | "exception"
     | "stale"
@@ -2251,6 +2273,7 @@ export interface ElementResult {
 export interface ElementState {
   handle: ObjectRef;
   windowHandle: number | null;
+  hostedWindowHandle?: number | null;
   bounds: ManagedRect | null;
   clickPoint: {
     x: number;
@@ -2530,6 +2553,14 @@ export interface NodeInfo {
     automationId?: string;
     siblingIndex?: number;
   };
+  /**
+   * Hosted adapter position among same-class sibling windows.
+   */
+  adapterIndex?: number;
+  /**
+   * WPF label text excluding values rendered with ToString.
+   */
+  wpfNameText?: string;
   /**
    * The wpf:Text of a WPF object, the text a label step selects by; absent when it cannot be read. For a window node it is the window title.
    */
@@ -2826,6 +2857,11 @@ export interface Member {
     | "privateProtected";
   readable: boolean;
   /**
+   * @maxItems 128
+   */
+  parameters?: MethodParameter[];
+  unsupportedReason?: string;
+  /**
    * @maxItems 32
    */
   attributes: AttributeInfo[];
@@ -2836,6 +2872,15 @@ export interface Member {
   wrapperKey?: Key;
   compatibilityAlias?: Identifier;
   writable?: boolean;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "MethodParameter".
+ */
+export interface MethodParameter {
+  name: string;
+  type: TypeName;
+  isOut: boolean;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2928,6 +2973,7 @@ export interface InspectManagedSpyInvokeParams {
  * via the `definition` "InspectManagedSpyInvokeResult".
  */
 export interface InspectManagedSpyInvokeResult {
+  text?: string;
   audit: WriteAudit;
   result: Value;
 }
@@ -2975,15 +3021,6 @@ export interface MethodMetadata {
    */
   parameters: MethodParameter[];
   unsupportedReason?: string;
-}
-/**
- * This interface was referenced by `ProtocolContracts`'s JSON-Schema
- * via the `definition` "MethodParameter".
- */
-export interface MethodParameter {
-  name: string;
-  type: TypeName;
-  isOut: boolean;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -3514,6 +3551,12 @@ export interface InspectPropertiesParams {
  * via the `definition` "InspectPropertiesResult".
  */
 export interface InspectPropertiesResult {
+  process?: {
+    [k: string]: {
+      value?: string | number;
+      reason?: string;
+    };
+  };
   source?: "wpf" | "winforms";
   window?: NativeWindowInfo;
   uiaMapped?: boolean;
@@ -3552,6 +3595,8 @@ export interface NativeWindowInfo {
   exStyles: NativeWindowStyle[];
   rawExStyle: number;
   unknownExStyle?: number;
+  index?: number;
+  unicode?: boolean;
   /**
    * Dialog control ID; only for child windows.
    */
@@ -3733,6 +3778,8 @@ export interface ManagedErrorInfo {
     queuedMs?: number;
     ranMs?: number;
     runningForMs?: number;
+    runningMethod?: string;
+    runningObjectId?: string;
     escalated?: boolean;
     dispatcherBusy?: boolean;
   };
@@ -4250,6 +4297,7 @@ export interface SpyInvokeParams {
   timeoutMs: number;
 }
 export interface SpyInvokeResult {
+  text?: string;
   audit: WriteAudit;
   result: Value;
 }
@@ -4578,6 +4626,7 @@ export interface WriteCallParams {
  * via the `definition` "WriteCallResult".
  */
 export interface WriteCallResult {
+  text?: string;
   audit: WriteAudit;
   result: Value;
 }
@@ -5177,6 +5226,7 @@ export interface ActResult11 {
  * via the `definition` "SpyInvokeResult".
  */
 export interface WriteCallResult1 {
+  text?: string;
   audit: WriteAudit;
   result: Value;
 }

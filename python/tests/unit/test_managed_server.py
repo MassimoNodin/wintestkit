@@ -377,15 +377,6 @@ def test_every_managed_rpc_returns_its_declared_schema(
         ("items", {"sessionId": "s", "objectId": "o"}),
         ("items", {"sessionId": "s", "objectId": "o", "generation": 1, "tree": "visual"}),
         ("read", {"sessionId": "s", "objectId": "o", "generation": 1, "paths": []}),
-        (
-            "read",
-            {
-                "sessionId": "s",
-                "objectId": "o",
-                "generation": 1,
-                "paths": [[{"kind": "type", "name": "bad"}]],
-            },
-        ),
         ("bindings", {"sessionId": "s", "objectId": "o", "generation": 1, "memberKeys": []}),
         ("release", {"sessionId": "s", "objectIds": ["o"] * 257}),
     ],
@@ -862,11 +853,11 @@ def test_spy_wpf_pages(managed_server: Any, monkeypatch: pytest.MonkeyPatch) -> 
     server.nodes["window"] = WpfElement(client, REF, 42)
     params = {"nodeId": "window", "tree": "visual", "pageSize": 2}
     first = request(server, output, "inspect.children", params)["result"]
-    assert len(first["nodes"]) == 2 and reads == ["0", "1"]
+    assert len(first["nodes"]) == 2 and reads == ["0", "0", "1", "1"]
     assert first["nextPageToken"] == "next"
     last = request(server, output, "inspect.children", {**params, "pageToken": "next"})["result"]
     assert len(last["nodes"]) == 1 and "nextPageToken" not in last
-    assert reads == ["0", "1", "2"] and calls == [(None, 2), ("next", 2)]
+    assert reads == ["0", "0", "1", "1", "2", "2"] and calls == [(None, 2), ("next", 2)]
     error = request(server, output, "inspect.children", {**params, "pageToken": "bad"})["error"]
     assert error["data"]["code"] == "invalidPageToken"
     server._release_managed_objects()
@@ -1024,6 +1015,10 @@ def test_wpf_properties_and_managed_resolve(
     monkeypatch.setattr(WpfElement, "state", lambda self: state)
     monkeypatch.setattr(WpfElement, "_get_state", lambda self: state)
     calls: list[str] = []
+    monkeypatch.setattr(
+        "wintestkit.engine.legacy_helpers.indexed_helpers",
+        lambda node: [{"name": "wItem", "parameters": []}],
+    )
 
     def get_property(name: str) -> Any:
         calls.append(name)
@@ -1049,6 +1044,7 @@ def test_wpf_properties_and_managed_resolve(
     else:
         result = properties["result"]
         assert result["source"] == "wpf"
+        assert result["indexedHelpers"] == [{"name": "wItem", "parameters": []}]
         assert result["properties"]["ClrFullClassName"] == "Test.Window"
         mapped = case not in ("peerless", "unreachable")
         assert result["uiaMapped"] == mapped
@@ -1056,7 +1052,7 @@ def test_wpf_properties_and_managed_resolve(
         assert resolve["result"]["object"] == REF.to_json()
         assert not any(call[0] == "resolve" for call in client.calls)
         for name, value in (
-            ("InspectPropertiesResult", result),
+            ("InspectPropertiesResult", {k: v for k, v in result.items() if k != "indexedHelpers"}),
             ("InspectManagedResolveResult", resolve["result"]),
         ):
             validator = Draft202012Validator(
@@ -2125,7 +2121,9 @@ def _label_reads(client: FakeClient, monkeypatch: pytest.MonkeyPatch, **values: 
         out = []
         for path in paths:
             segment = path[0]
-            key = {"Name": "name", "Text": "text", "Ordinal": "ordinal"}[segment.name]
+            key = {"Name": "name", "Text": "text", "NameText": "name_text", "Ordinal": "ordinal"}[
+                segment.name
+            ]
             if key not in found:
                 out.append(PathValue(path, Value("redacted", "unavailable", "", "", None)))
             elif key == "ordinal":
@@ -2186,7 +2184,7 @@ def test_objects_children_carry_wpf_text_and_ordinal_and_unreadable_text_is_abse
     _label_reads(
         client,
         monkeypatch,
-        readable={"text": "", "ordinal": 2},
+        readable={"text": "rendered", "name_text": "", "ordinal": 2},
         hidden={"ordinal": 1},  # a redacted text has no value
     )
     server.nodes["parent"] = WpfElement(client, replace(REF, object_id="parent"), 42)
@@ -2194,9 +2192,10 @@ def test_objects_children_carry_wpf_text_and_ordinal_and_unreadable_text_is_abse
         "result"
     ]["nodes"]
     assert seen == ["objects"]
-    assert nodes[0]["wpfText"] == "" and nodes[0]["wpfOrdinal"] == 2 and nodes[0]["hasChildren"]
+    assert nodes[0]["wpfText"] == "rendered" and nodes[0]["wpfNameText"] == ""
+    assert nodes[0]["wpfOrdinal"] == 2 and nodes[0]["hasChildren"]
     assert "wpfText" not in nodes[1] and nodes[1]["wpfOrdinal"] == 1
-    assert [node["info"]["name"] for node in nodes] == ["", ""]
+    assert [node["info"]["name"] for node in nodes] == ["rendered", ""]
     server._release_managed_objects()
 
 
@@ -2259,3 +2258,47 @@ def test_the_object_tree_reaches_the_agent_through_the_pick(
     server._spy_resolve(SimpleNamespace(), 1, 1, True, "objects")
     server._spy_resolve(SimpleNamespace(), 1, 1, True, "visual")
     assert trees == ["objects", None]
+
+
+def test_helper_rpc_and_validation(managed_server: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    server, output, client = managed_server
+    target = WpfElement(client, REF, 42)
+    server.nodes["helper"] = target
+    monkeypatch.setattr(WpfElement, "is_alive", lambda self: True)
+    monkeypatch.setattr(WpfElement, "as_live", lambda self: self)
+    monkeypatch.setattr(
+        "wintestkit.engine.legacy_helpers.read_indexed_helper",
+        lambda node, name, args, deadline: {"value": "ok"},
+    )
+    assert request(
+        server, output, "inspect.helper", {"nodeId": "helper", "name": "wItem", "arguments": [1]}
+    )["result"] == {"value": "ok"}
+    for params in (
+        {"nodeId": "helper", "name": "wItem"},
+        {"nodeId": "helper", "name": "wItem", "arguments": [True]},
+    ):
+        assert request(server, output, "inspect.helper", params)["error"]["code"] == -32602
+    server.nodes["other"] = object()
+    assert (
+        request(
+            server, output, "inspect.helper", {"nodeId": "other", "name": "wItem", "arguments": [1]}
+        )["error"]["code"]
+        == -32602
+    )
+
+
+@pytest.mark.parametrize("method", ["inspect.managed.read", "inspect.managed.spyRead"])
+def test_managed_read_passes_indexer_arguments(managed_server: Any, method: str) -> None:
+    server, output, client = managed_server
+    server._managed_clients["session"] = client
+    server._managed_objects["session"] = {"object": 1}
+    segment = {"kind": "property", "name": "Item", "arguments": [{"kind": "value", "text": "1"}]}
+    response = request(
+        server,
+        output,
+        method,
+        {"sessionId": "session", "objectId": "object", "generation": 1, "paths": [[segment]]},
+    )
+    assert "result" in response
+    calls = [call for call in client.calls if call[0] == "read"]
+    assert calls[-1][1][2][0][0].to_json() == segment

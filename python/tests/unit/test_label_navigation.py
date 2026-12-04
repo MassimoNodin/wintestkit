@@ -52,6 +52,74 @@ def test_labels_and_full_names_of_objects(fake):
     )
 
 
+@pytest.fixture
+def hosted(fake, monkeypatch):
+    from wintestkit.backends.element import WpfElement
+    from wintestkit.inspector.models import ObjectRef
+    from wintestkit.uia import win32
+
+    first, second = Node("Plot", "", "plot"), Node("Plot", "", "plot")
+    inner = Node("Panel", "", "inner")
+    second.children.append(inner)
+    inner.parent = second
+    root = fake.tree["main"]
+    for control in (first, second):
+        host = Node("Host", "", "", control)
+        host.parent = root
+        root.children.append(host)
+    controls = {id(first): 1, id(second): 2, id(inner): 2}
+    monkeypatch.setattr(
+        ObjectRef,
+        "is_winforms",
+        property(lambda ref: id(fake.inspector.nodes[ref.object_id]) in controls),
+    )
+    monkeypatch.setattr(
+        WpfElement,
+        "managed_window_handle",
+        property(lambda element: controls.get(id(fake.inspector.node_of(element)), 0)),
+    )
+    monkeypatch.setattr(win32, "hosted_adapter_index", lambda handle: handle or None)
+    return first, second, inner
+
+
+def test_hosted_adapter_navigation_and_round_trip(fake, hosted):
+    _, second, inner = hosted
+    prefix = 'WPFObject("HwndSource: MainView", "Main title")'
+    adapter = '.WinFormsObject("WinFormsAdapter", "", 2)'
+    bound = from_label(fake.app, prefix + adapter + '.WinFormsObject("plot")')
+    assert fake.resolve(bound) is second
+    assert bound.label.startswith(adapter[1:])
+    child = from_label(
+        fake.app, prefix + adapter + '.WinFormsObject("plot").WinFormsObject("inner")'
+    )
+    assert fake.resolve(child) is inner
+    assert fake.resolve(from_label(fake.app, child.full_name)) is inner
+    assert adapter in child.full_name
+
+
+def test_hosted_adapter_errors(fake, hosted):
+    prefix = 'WPFObject("HwndSource: MainView", "Main title")'
+    from wintestkit.errors import ElementNotFoundError
+
+    with pytest.raises(ElementNotFoundError, match=r"index 3.*\[1, 2\]"):
+        from_label(
+            fake.app, prefix + '.WinFormsObject("WinFormsAdapter", "", 3).WinFormsObject("plot")'
+        )
+    with pytest.raises(ValueError, match="must be followed by a WinForms control step"):
+        from_label(fake.app, prefix + '.WinFormsObject("WinFormsAdapter", "", 2)')
+
+
+def test_legacy_full_name_round_trips(fake):
+    text = (
+        'Sys.Process("dEmO").WPFObject("HwndSource: MainView", "Main title")'
+        '.WPFObject("MainView", "Main title", 1).WPFObject("Grid", "", 1)'
+    )
+    parsed = parse_label(text)
+    assert parsed.process == "dEmO"
+    assert str(parsed.steps[-1]) == 'WPFObject("Grid", "", 1)'
+    assert fake.resolve(from_label(fake.app, text)) is fake.tree["main"].children[0]
+
+
 def test_every_element_round_trips_through_its_full_name(fake):
     root = main_view(fake)
     seen = 0

@@ -28,7 +28,7 @@ function argumentsFor(method: MethodMetadata, input: { kind: string; text: strin
 
 // The automatic read: rows per request, the reading time one object may take, how long it waits for a user action.
 export const AUTO_BATCH = 25;
-export const AUTO_BUDGET_MS = 5000;
+export const AUTO_BUDGET_MS = 8000;
 export const AUTO_YIELD_MS = 2000;
 let panelSequence = 0;
 type Row = { id: string; member: Member; autoStatus?: string; value?: Value; children?: Row[]; page?: InspectManagedMembersResult; itemPage?: InspectManagedItemsResult; item?: boolean; text?: string; binding?: { memberKey: string; path: number[]; field: BindingValueField }; styling?: { slot: string }; resource?: { scope: "local" | "application"; key: string; keyKind: "string" | "type" | "componentResourceKey" | "other"; index: number }; valueType?: string; reading?: boolean };
@@ -73,8 +73,35 @@ export class ManagedPanel {
   private makeRows(items: Member[]): Row[] { return items.map((member) => ({ id: String(++this.rowSequence), member })); }
   constructor(private inspector: ManagedInspector, private send: (message: unknown) => void) { this.publish(); }
   private busyRead = false;
-  private publish(): void { const rows = (items: Row[]): unknown[] => items.map(({ page, itemPage, children, ...row }) => ({ ...row, ...(itemPage ? { itemPage: { nextToken: !!itemPage.nextPageToken } } : {}), ...(children ? { children: rows(children) } : {}), ...(page ? { page: { complete: page.complete, nextToken: !!page.nextToken } } : {}) })); this.send({ type: "managedPanel", visible: this.inspector.visible, state: this.inspector.state, failure: this.inspector.failure, install: MANAGED_INSTALL_HINT, object: this.object, rows: rows(this.rows), page: this.page && { complete: this.page.complete, nextToken: !!this.page.nextToken, diagnostics: this.page.diagnostics }, methods: { status: this.methodsStatus, items: this.methods, canInvoke: this.canInvoke && this.inspector.state === "ready", invoking: this.invoking, invocation: this.invocation, page: this.methodsPage && { complete: this.methodsPage.complete, nextToken: !!this.methodsPage.nextToken, diagnostics: this.methodsPage.diagnostics } }, bindings: this.bindings, bindingObjects: rows(this.bindingRows), styling: this.styling, stylingObjects: rows(this.stylingRows), events: this.events, busyRead: this.busyRead, readRemaining: this.objectGroups().some(({ rows }) => rows.some((row) => this.autoEligible(row) && ((!row.value && row.autoStatus === "timed out") || row.value?.status === "timeout"))), sequence: ++panelSequence }); }
-  select(node?: string, wpf = false): void { if (this.node === node && !wpf) return; this.busyRead = false; this.node = node; const epoch = ++this.epoch; this.canInvoke = false; void this.inspector.clearSpy(); this.object = undefined; this.rows = []; this.page = undefined; this.clearMethods(); this.bindings = []; this.bindingRows = []; this.clearStyling(); const selected = this.inspector.select(node); this.publish(); void Promise.resolve(selected).then(async () => { if (epoch !== this.epoch || !node) return; if (wpf) await this.inspector.reuseTreeSession(node); if (epoch !== this.epoch) return; if (!this.inspector.sessionInfo) { this.publish(); return; } const mapping = await this.inspector.resolve(node); if (epoch !== this.epoch) return; this.object = mapping?.status === "exact" ? mapping.object : undefined; if (this.object) await this.loadSelection(epoch, node, this.object); else this.publish(); }); }
+  private picking = false;
+  private publish(): void { const rows = (items: Row[]): unknown[] => items.map(({ page, itemPage, children, ...row }) => ({ ...row, ...(itemPage ? { itemPage: { nextToken: !!itemPage.nextPageToken } } : {}), ...(children ? { children: rows(children) } : {}), ...(page ? { page: { complete: page.complete, nextToken: !!page.nextToken } } : {}) })); this.send({ type: "managedPanel", visible: this.inspector.visible, loading: this.picking, state: this.picking ? "" : this.inspector.state, failure: this.picking ? undefined : this.inspector.failure, install: MANAGED_INSTALL_HINT, object: this.object, rows: rows(this.rows), page: this.page && { complete: this.page.complete, nextToken: !!this.page.nextToken, diagnostics: this.page.diagnostics }, methods: { status: this.methodsStatus, items: this.methods, canInvoke: this.canInvoke && this.inspector.state === "ready", invoking: this.invoking, invocation: this.invocation, page: this.methodsPage && { complete: this.methodsPage.complete, nextToken: !!this.methodsPage.nextToken, diagnostics: this.methodsPage.diagnostics } }, bindings: this.bindings, bindingObjects: rows(this.bindingRows), styling: this.styling, stylingObjects: rows(this.stylingRows), events: this.events, busyRead: this.busyRead, readRemaining: this.objectGroups().some(({ rows }) => rows.some((row) => this.autoEligible(row) && ((!row.value && row.autoStatus === "timed out") || row.value?.status === "timeout"))), sequence: ++panelSequence }); }
+  select(node?: string, wpf = false): void {
+    if (this.node === node && !wpf && !this.picking) return;
+    if (node && node !== this.node && this.inspector.state === "detached (idle)") this.picking = true;
+    this.busyRead = false; this.node = node; const epoch = ++this.epoch; this.canInvoke = false;
+    void this.inspector.clearSpy(); this.object = undefined; this.rows = []; this.page = undefined;
+    this.clearMethods(); this.bindings = []; this.bindingRows = []; this.clearStyling();
+    const selected = this.inspector.select(node); this.publish();
+    void Promise.resolve(selected).then(async () => {
+      if (epoch !== this.epoch) return;
+      if (node && wpf) {
+        await this.inspector.reuseTreeSession(node);
+        if (epoch === this.epoch && this.picking && !this.inspector.sessionInfo && this.inspector.state === "detached (idle)") await this.inspector.reuseTreeSession(node);
+      }
+      if (epoch !== this.epoch) return;
+      const mapping = node && this.inspector.sessionInfo ? await this.inspector.resolve(node) : undefined;
+      if (epoch !== this.epoch) return;
+      this.object = mapping?.status === "exact" ? mapping.object : undefined;
+      this.picking = false; this.publish();
+      if (node && this.object) await this.loadSelection(epoch, node, this.object);
+    });
+  }
+  /** Drop the old selection before a pick walks the tree. */
+  beginPick(): void {
+    this.picking = true; this.epoch++; this.autoRun++; this.node = undefined; this.object = undefined; this.busyRead = false;
+    this.rows = []; this.page = undefined; this.clearMethods(); this.bindings = []; this.bindingRows = []; this.clearStyling(); this.canInvoke = false;
+    void this.inspector.select(undefined); this.publish();
+  }
   dispose(): void { this.disposed = true; this.epoch++; this.canInvoke = false; void this.inspector.clearSpy(); this.object = undefined; this.rows = []; this.clearStyling(); }
   private async loadSelection(epoch: number, node: string, object: ObjectRef): Promise<void> {
     const canInvoke = await this.inspector.bindSpy(node, object);
@@ -161,7 +188,8 @@ export class ManagedPanel {
   // What the inspector cannot read (non-public properties, indexers, write-only ones) is never queued.
   private autoEligible(row: Row): boolean {
     const { category, visibility, pathSegment } = row.member;
-    if (!this.canRead(row)) return false;
+    if (!this.canRead(row) || row.member.parameters?.length) return false;
+    if (category === "dependencyProperty" && this.objectGroups().some(({ rows }) => rows.includes(row) && rows.some((item) => item.member.category === "clrProperty" && item.member.name === row.member.name && item.member.declaringType === row.member.declaringType && this.canRead(item)))) return false;
     return category === "clrField" || category === "staticField" || (category === "typeMetadata" && pathSegment?.kind === "type") || (visibility === "public" && (((category === "clrProperty" || category === "staticProperty") && pathSegment?.kind === "property") || ((category === "dependencyProperty" || category === "attachedProperty") && pathSegment?.kind === "dependency")));
   }
   private async load(epoch: number, append = false, deadline = Infinity): Promise<void> {
@@ -176,7 +204,7 @@ export class ManagedPanel {
       const request = this.inspector.bindings({ objectId: object.objectId, generation: object.generation, memberKeys: keys.slice(index, index + 32) as [string, ...string[]] });
       const result = deadline === Infinity ? await request : await this.within(request, deadline);
       if (epoch !== this.epoch || Date.now() >= deadline) return;
-      if (result) { this.bindings.push(...result.bindings); this.collectBindingRows(result.bindings); }
+      if (result) { const bound = result.bindings.filter((binding) => binding.kind !== "none"); this.bindings.push(...bound); this.collectBindingRows(bound); }
     }
     this.publish();
     // The style, templates and resources run no application getter, so they neither wait for nor spend the automatic read's budget.
@@ -332,7 +360,7 @@ export class ManagedPanel {
     if (item) { if (item.resource && !item.value) await this.loadResource(item, epoch); if (epoch !== this.epoch) return; if (expand && item.value?.object) await this.loadChild(item, epoch); this.publish(); return; }
     const existing = expand && keys.length === 1 ? available.find((row) => row.member.memberKey === keys[0]) : undefined;
     if (existing?.value?.object) { await this.loadChild(existing, epoch); this.publish(); return; }
-    const rows = keys.map((key) => available.find((row) => row.member.memberKey === key)).filter((row): row is Row => !!row && this.canRead(row));
+    const rows = keys.map((key) => available.find((row) => row.member.memberKey === key)).filter((row): row is Row => !!row && this.canRead(row) && !row.member.parameters?.length);
     if (!rows.length) return;
     for (const row of rows) {
       const path = [row.member.pathSegment!] as [NonNullable<Member["pathSegment"]>];
@@ -386,6 +414,18 @@ export class ManagedPanel {
       }
       return;
     }
+    if (message.type === "managedIndexRead") {
+      const epoch = this.epoch;
+      const matches = this.objectGroups().flatMap(({ object, rows }) => rows.filter((row) => row.member.memberKey === message.memberKey && row.member.parameters?.length).map((row) => ({ object, row })));
+      if (matches.length !== 1) return;
+      const { object, row } = matches[0], member = row.member, segment = member.pathSegment;
+      if (!segment || segment.kind !== "property" || member.unsupportedReason || !this.canRead(row) || message.arguments.length !== member.parameters?.length || message.arguments.some((arg) => !["value", "null", "enum"].includes(arg.kind))) return;
+      try {
+        const response = await this.inspector.spyRead({ objectId: object.objectId, generation: object.generation, paths: [[{ ...segment, arguments: message.arguments as NonNullable<typeof segment.arguments> }]] });
+        if (epoch === this.epoch && !this.disposed) this.send({ type: "managedIndexReadResult", memberKey: message.memberKey, value: response.result?.values[0]?.value, error: response.status });
+      } catch (error) { if (epoch === this.epoch && !this.disposed) this.send({ type: "managedIndexReadResult", memberKey: message.memberKey, error: error instanceof Error ? error.message : String(error) }); }
+      return;
+    }
     if (message.type === "managedInvoke") { await this.invoke(message); return; }
     if (message.type === "managedDetach") { this.epoch++; this.canInvoke = false; this.object = undefined; this.rows = []; this.page = undefined; this.clearMethods(); this.clearStyling(); this.warned = false; await this.inspector.detach(); this.publish(); return; }
     if (message.type === "managedAttach") { const epoch = ++this.epoch; this.canInvoke = false; void this.inspector.clearSpy(); this.clearMethods(); this.clearStyling(); await this.inspector.attach(); if (epoch !== this.epoch) return; if (this.inspector.state === "ready" && this.node) { const node = this.node; const mapping = await this.inspector.resolve(node); if (epoch !== this.epoch) return; this.object = mapping?.status === "exact" ? mapping.object : undefined; if (this.object) await this.loadSelection(epoch, node, this.object); } if (epoch === this.epoch) this.publish(); return; }
@@ -409,7 +449,7 @@ export class ManagedPanel {
       }
     }
   }
-  private async invoke(message: Extract<ManagedRequest, { type: "managedInvoke" }>): Promise<void> {
+  private async invoke(message: Extract<ManagedRequest, { type: "managedInvoke" | "managedIndexRead" }>): Promise<void> {
     const object = this.object, session = this.inspector.sessionInfo, epoch = this.epoch;
     const matches = this.methods.filter((item) => item.key === message.memberKey);
     const method = matches.length === 1 ? matches[0] : undefined;
@@ -429,11 +469,11 @@ export class ManagedPanel {
       this.inspector.auditInvocation(result.audit.outcome);
       if (!current()) return;
       const value = result.result;
-      const raw = value.status === "ok" ? (value.scalar === undefined ? value.kind : String(value.scalar)) : value.status;
+      const raw = result.text ?? (value.status === "ok" ? (value.scalar === undefined ? value.kind : String(value.scalar)) : value.status);
       this.invocation = { key: method.key, text: `Result: ${raw.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 1024)}` };
-    } catch {
+    } catch (error) {
       this.inspector.auditInvocation("failed");
-      if (current()) this.invocation = { key: method.key, text: "Invocation failed or timed out. The method may still have had an effect." };
+      if (current()) this.invocation = { key: method.key, text: (error instanceof Error ? error.message : "The inspector could not complete the call.").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 1024) };
     } finally { this.invoking = false; if (!this.disposed) this.publish(); }
   }
 }

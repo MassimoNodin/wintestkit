@@ -222,10 +222,8 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
             }
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public async Task RunningDeadlineMarksOnlyItsDispatcherUnresponsive(bool cancel)
+        [Fact]
+        public async Task RunningDeadlineMarksOnlyItsDispatcherUnresponsive()
         {
             using (var ui = new DispatcherThread())
             using (var other = new DispatcherThread())
@@ -236,6 +234,7 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                 var started = Signal();
                 var finished = Signal();
                 CancellationToken workToken = default;
+                DispatcherExecutor.CurrentRequest.Value = new DispatcherExecutor.RequestContext { Method = "bindings", ObjectId = "object-1" };
                 Task<int> operation = executor.ExecuteAsync(ui.Dispatcher, token =>
                 {
                     workToken = token;
@@ -247,12 +246,6 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                 try
                 {
                     await started.Task;
-                    if (cancel)
-                    {
-                        cancellation.Cancel();
-                        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => operation);
-                    }
-                    else
                     {
                         var timeout = await Assert.ThrowsAsync<ProtocolException>(() => operation);
                         Assert.Equal(ErrorCodes.DispatcherUnavailable, timeout.Code);
@@ -272,6 +265,8 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                         var unavailable = await Assert.ThrowsAsync<ProtocolException>(() => rejected);
                         Assert.Equal(ErrorCodes.DispatcherUnavailable, unavailable.Code);
                         Assert.Equal("earlierWorkRunning", ((JsonStringNode)unavailable.Details!.Get("reason")).Value);
+                        Assert.Equal("bindings", ((JsonStringNode)unavailable.Details.Get("runningMethod")).Value);
+                        Assert.Equal("object-1", ((JsonStringNode)unavailable.Details.Get("runningObjectId")).Value);
                         Assert.True(((JsonNumberNode)unavailable.Details.Get("runningForMs")).TryGetInt64(out long running) && running >= 0);
                         Assert.Contains("Dispatcher is unavailable: earlier work is still running (for", unavailable.Message);
                         Assert.Equal(0, posted);
@@ -294,6 +289,56 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
                         await Task.Delay(10);
                     }
                 }
+            }
+        }
+
+        [Fact]
+        public async Task ClientCancellationKeepsAdmissionWithoutQuarantining()
+        {
+            using (var ui = new DispatcherThread())
+            using (var cancellation = new CancellationTokenSource())
+            using (var unblock = new ManualResetEventSlim())
+            {
+                var executor = new DispatcherExecutor();
+                var started = Signal();
+                Task first = executor.ExecuteAsync(ui.Dispatcher, () => { started.SetResult(true); unblock.Wait(); return 0; }, cancellation.Token);
+                try
+                {
+                    await started.Task;
+                    await Task.Delay(300);
+                    cancellation.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+                    var error = await Assert.ThrowsAsync<ProtocolException>(() => executor.ExecuteAsync(ui.Dispatcher, () => 1, CancellationToken.None));
+                    Assert.Equal(ErrorCodes.Timeout, error.Code);
+                    Assert.Equal("queueWait", ((JsonStringNode)error.Details!.Get("reason")).Value);
+                }
+                finally { unblock.Set(); }
+                Assert.Equal(2, await executor.ExecuteAsync(ui.Dispatcher, () => 2, CancellationToken.None));
+            }
+        }
+
+        [Theory]
+        [InlineData("act.toggle")]
+        [InlineData("write.set")]
+        [InlineData("spy.invoke")]
+        public async Task ActionCancellationImmediatelyQuarantinesDispatcher(string method)
+        {
+            using (var ui = new DispatcherThread())
+            using (var cancellation = new CancellationTokenSource())
+            using (var unblock = new ManualResetEventSlim())
+            {
+                var executor = new DispatcherExecutor(); var started = Signal();
+                DispatcherExecutor.CurrentRequest.Value = new DispatcherExecutor.RequestContext { Method = method };
+                try
+                {
+                    Task first = executor.ExecuteAsync(ui.Dispatcher, () => { started.SetResult(true); unblock.Wait(); return 0; }, cancellation.Token);
+                    await started.Task; cancellation.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+                    var error = await Assert.ThrowsAsync<ProtocolException>(() => executor.ExecuteAsync(ui.Dispatcher, () => 1, CancellationToken.None));
+                    Assert.Equal(ErrorCodes.DispatcherUnavailable, error.Code);
+                    Assert.Equal("earlierWorkRunning", ((JsonStringNode)error.Details!.Get("reason")).Value);
+                }
+                finally { unblock.Set(); DispatcherExecutor.CurrentRequest.Value = null; }
             }
         }
 

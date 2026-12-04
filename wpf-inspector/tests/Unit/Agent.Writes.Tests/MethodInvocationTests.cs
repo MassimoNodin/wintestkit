@@ -29,8 +29,11 @@ namespace WinTestKit.Inspector.Tests
             public void ByReference(ref int value) { }
             public string Secret() => "not exposed";
             public object Protected() => new PasswordBox();
+            public object Rendered() => new RenderedValue();
+            public object Plain() => new object();
             public void Fail() => throw new InvalidOperationException("sensitive argument");
         }
+        private sealed class RenderedValue { public override string ToString() => "rendered"; }
         private sealed class Ui : IDisposable
         {
             private readonly Thread thread;
@@ -62,6 +65,22 @@ namespace WinTestKit.Inspector.Tests
         }
 
         [Fact]
+        public async Task SpyRefusesProtectedFrameworkMethod()
+        {
+            using (var ui = new Ui())
+            using (var registry = new ObjectRegistry("test", new DispatcherExecutor()))
+            {
+                var target = await ui.Dispatcher.InvokeAsync(() => new System.Windows.Controls.Button());
+                var method = MethodCatalog.Get(target.GetType()).First(m => m.Name == "OnClick" && m.SpyRefusalReason != null && m.UnsupportedReason == null && m.Parameters.Count == 0);
+                var invoker = new MethodInvocationExecutor(new DispatcherExecutor(), Array.Empty<string>());
+                var error = await Assert.ThrowsAsync<ProtocolException>(() => invoker.ExecuteAsync(target, ui.Dispatcher, method.Key, Array.Empty<JsonNode>(), DateTime.UtcNow.AddSeconds(10), CancellationToken.None, registry));
+                Assert.Equal(ErrorCodes.WriteDenied, error.Code);
+                Assert.Equal(method.SpyRefusalReason, ((JsonStringNode)error.Details!.Get("invocationMessage")).Value);
+                var publicMethod = MethodCatalog.Get(target.GetType()).First(m => m.Name == "UpdateLayout" && m.Method.IsPublic && m.Parameters.Count == 0);
+                Assert.Equal("performed", (await invoker.ExecuteAsync(target, ui.Dispatcher, publicMethod.Key, Array.Empty<JsonNode>(), DateTime.UtcNow.AddSeconds(10), CancellationToken.None, registry)).Audit.Outcome);
+            }
+        }
+        [Fact]
         public async Task ExactCallsAndDenialsStaySeparateFromWritePolicy()
         {
             using (var ui = new Ui())
@@ -71,6 +90,11 @@ namespace WinTestKit.Inspector.Tests
                 var invoker = new MethodInvocationExecutor(dispatcherExecutor, Array.Empty<string>());
                 var target = new Target();
                 Task<WriteCallResult> Invoke(string key, params JsonNode[] args) => invoker.ExecuteAsync(target, ui.Dispatcher, key, args, DateTime.UtcNow.AddSeconds(10), CancellationToken.None, registry);
+                var rendered = await Invoke(Key("Rendered", typeof(Target)));
+                Assert.Equal("rendered", rendered.Text);
+                Assert.NotNull(rendered.Result.Object);
+                Assert.Equal("rendered", WriteCallResult.FromJson(rendered.ToJson()).Text);
+                Assert.Null((await Invoke(Key("Plain", typeof(Target)))).Text);
                 string numberKey = Key("Pick", typeof(Target), typeof(int));
                 var number = Arg(typeof(int), JsonNumberNode.From(7));
                 Assert.Equal("int:7", ((JsonStringNode)(await Invoke(numberKey, number)).Result.Scalar!).Value);
@@ -92,6 +116,7 @@ namespace WinTestKit.Inspector.Tests
                 Assert.Equal(ErrorCodes.Timeout, (await Assert.ThrowsAsync<ProtocolException>(() => invoker.ExecuteAsync(target, ui.Dispatcher, numberKey, new JsonNode[] { number }, DateTime.UtcNow.AddSeconds(-1), CancellationToken.None, registry))).Code);
                 var failure = await Assert.ThrowsAsync<ProtocolException>(() => Invoke(Key("Fail", typeof(Target))));
                 Assert.DoesNotContain("sensitive", failure.ToString());
+                Assert.Equal("System.InvalidOperationException: sensitive argument", ((JsonStringNode)failure.Details!.Get("invocationMessage")).Value);
                 var write = new WriteEngine(dispatcherExecutor, new WriteAllowlist(), Array.Empty<string>());
                 Assert.Equal(ErrorCodes.WriteDenied, (await Assert.ThrowsAsync<ProtocolException>(() => write.ExecuteWithResultAsync(ui.Dispatcher, target, "call", "Pick(System.Int32)", new JsonNode[] { number }, DateTime.UtcNow.AddSeconds(10), 2000, CancellationToken.None, registry))).Code);
             }

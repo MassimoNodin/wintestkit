@@ -89,7 +89,9 @@ namespace WinTestKit.Inspector.Agent.Actions.Tests
         private static async Task<ActResult> Act(Ui ui, DispatcherExecutor executor, object target, string method, int timeout = 2000)
         {
             if (timeout == 2000) await ui.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle).Task;
-            return await ActionEngine.ExecuteAsync(executor, ui.Dispatcher, target, new ObjectRef(), method, DateTime.UtcNow.AddSeconds(60), timeout, CancellationToken.None);
+            DispatcherExecutor.CurrentRequest.Value = new DispatcherExecutor.RequestContext { Method = method };
+            try { return await ActionEngine.ExecuteAsync(executor, ui.Dispatcher, target, new ObjectRef(), method, DateTime.UtcNow.AddSeconds(60), timeout, CancellationToken.None); }
+            finally { DispatcherExecutor.CurrentRequest.Value = null; }
         }
 
         [Fact]

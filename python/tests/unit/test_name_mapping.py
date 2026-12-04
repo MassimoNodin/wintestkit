@@ -120,7 +120,7 @@ def test_sample_typed_and_wildcard_values(tmp_path: Path, managed: bool) -> None
     pattern = page["MainView"]._own.name
     assert isinstance(pattern, re.Pattern) and pattern.fullmatch("anything at all")
     assert dict(page["MainView"]._own.where) == ({"type:Name": "MainWindow"} if managed else {})
-    ordinal = dict(page["SaveButton"]._own.where).get("wpf:Ordinal")
+    ordinal = dict(page["SaveButton"]._own.where).get("wpf:OrdinalNo")
     assert (ordinal == 1) if managed else (page["SaveButton"]._own.index == 0)
 
 
@@ -152,7 +152,7 @@ Each element takes the first match (index=0 unless the mapping gives an ordinal)
 
 import re
 
-from wintestkit import Element, Page, Window
+from wintestkit import AsText, Element, Page, Window
 
 
 class MainWindow(Page):
@@ -170,9 +170,9 @@ class MainWindow(Page):
         within=MainView,
     )
     NameBox = Element(
-        automation_id="NameBox",
         index=0,
         where={
+            "clr:Name": AsText("NameBox"),
             "clr:IsVisible": True,
         },
         within=MainView,
@@ -200,7 +200,7 @@ class OrdersDialog(Page):
     assert convert(SAMPLE) == expected
     managed = convert(SAMPLE, managed_class_names=True)
     assert 'tree="objects"' in managed and '"wpf:Text": "Save"' in managed
-    assert '"wpf:Ordinal": 1,' in managed and '"type:FullName"' in managed
+    assert '"wpf:OrdinalNo": 1,' in managed and '"type:FullName"' in managed
     assert "require the WPF inspector" in managed
 
 
@@ -270,10 +270,14 @@ def test_a_wpf_window_maps_its_root_visual(tmp_path: Path, managed: bool, key: s
     code = convert(write(tmp_path, export(windows)), managed_class_names=managed)
     window = run(code, tmp_path)["Shell"].window.locator
     assert window.title == "Shell"
-    assert window.automation_id == "RootShell"
+    assert dict(window.where)["clr:Name"] == AsText("RootShell")
     assert isinstance(window.class_name, re.Pattern)
     assert window.class_name.fullmatch("HwndWrapper[1]")
-    assert dict(window.where) == ({key: "ShellWindow"} if managed else {})
+    assert dict(window.where) == (
+        {key: "ShellWindow", "clr:Name": AsText("RootShell")}
+        if managed
+        else {"clr:Name": AsText("RootShell")}
+    )
 
 
 def test_unmappable_windows_and_parents_are_todos(tmp_path: Path) -> None:
@@ -311,7 +315,7 @@ def test_integer_and_string_values_and_the_empty_string(tmp_path: Path) -> None:
     windows = node("Main", "{W}", ("WndCaption", "Main"), children=box)
     code = convert(write(tmp_path, export(windows)), managed_class_names=True)
     element = elements_of(run(code, tmp_path)["Main"])["Box"]._own
-    assert element.automation_id == ""  # an empty value is a test for empty text
+    assert dict(element.where)["clr:Name"] == AsText("")
     where = dict(element.where)
     assert where["wpf:Text"] == ""
     assert where["clr:Count"] == 15 and where["clr:Label"] == AsText("15")
@@ -490,7 +494,7 @@ def test_an_integer_class_name_is_a_todo_with_the_raw_value(tmp_path: Path, mana
     namespace = run(result.code, tmp_path)
     window = namespace["Popup"].window.locator
     assert window.title == "Popup" and window.where == ()
-    assert 'automation_id="Box"' in result.code
+    assert '"clr:Name": AsText("Box")' in result.code
 
 
 def test_a_string_class_name_and_a_typed_non_name_property_are_unchanged(tmp_path: Path) -> None:

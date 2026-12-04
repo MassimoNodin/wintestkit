@@ -619,3 +619,9 @@ def test_member_writable_roundtrip_and_validation() -> None:
     assert "writable" not in Member.from_json(data).to_json()
     with pytest.raises(ValueError):
         Member.from_json({**data, "writable": "yes"})
+
+
+def test_long_generic_declaring_type_in_path() -> None:
+    declaring_type = "Generic[" + "T" * 1391 + "]"
+    path = [{"kind": "property", "name": "Value", "declaringType": declaring_type}]
+    assert parse_path(path)[0].declaring_type == declaring_type

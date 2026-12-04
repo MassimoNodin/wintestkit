@@ -93,9 +93,14 @@ def window_node_types(root_type: str, root_name: str = "") -> tuple[str, ...]:
 
 
 OBJECT = "WPFObject"
+WINFORMS_OBJECT = "WinFormsObject"
 WINDOW = "Window"
 PROCESS = "Process"
-_KINDS = {OBJECT.casefold(): OBJECT, WINDOW.casefold(): WINDOW}
+_KINDS = {
+    OBJECT.casefold(): OBJECT,
+    WINFORMS_OBJECT.casefold(): WINFORMS_OBJECT,
+    WINDOW.casefold(): WINDOW,
+}
 
 
 class LabelSyntaxError(ValueError):
@@ -266,7 +271,7 @@ def step_spec(step: Step) -> ObjectSpec | WindowSpec:
     first = args[0]
     if not isinstance(first, str):
         raise ValueError(f"the first argument of {step.kind} must be a string")
-    if step.kind == OBJECT:
+    if step.kind in (OBJECT, WINFORMS_OBJECT):
         if len(args) == 3 and isinstance(args[1], int):
             raise ValueError("WPFObject(type, text, index) takes a string text")
         if len(args) == 3 and not isinstance(args[2], int):
