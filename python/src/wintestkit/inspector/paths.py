@@ -216,7 +216,7 @@ def parse_managed_key(key: str) -> ManagedPath:
         if body not in OBJECT_NAMES:
             raise InvalidLocatorError(
                 f"Invalid wpf: name {body!r} at position {offset}; "
-                "use wpf:Text, wpf:Ordinal, wpf:OrdinalNo or wpf:AutomationId"
+                "use wpf:Text, wpf:NameText, wpf:Ordinal, wpf:OrdinalNo or wpf:AutomationId"
             )
         segments = [PathSegment("object", body)]
     elif prefix == "dp":

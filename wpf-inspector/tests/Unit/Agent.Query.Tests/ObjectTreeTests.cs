@@ -176,6 +176,9 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
             {
                 var button = new Button { Content = new Labelled() };
                 Assert.Equal("label", Text(button));
+                var presenter = new ContentPresenter { Content = "Autosampler" };
+                Assert.Equal("Autosampler", ((JsonStringNode)Value(presenter, "Text").Scalar!).Value);
+                Assert.Equal("", ((JsonStringNode)Value(presenter, "NameText").Scalar!).Value);
                 Assert.Equal("", ((JsonStringNode)Value(button, "NameText").Scalar!).Value);
                 button.Content = "plain";
                 Assert.Equal("plain", ((JsonStringNode)Value(button, "NameText").Scalar!).Value);

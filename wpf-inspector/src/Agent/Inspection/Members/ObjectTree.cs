@@ -314,7 +314,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             }
             if (element is HeaderedItemsControl headeredItems) return Member("Header", redaction, ct, seen, () => headeredItems.Header, nameText);
             if (element is ContentControl control) return Member("Content", redaction, ct, seen, () => control.Content, nameText);
-            if (element is ContentPresenter presenter) return Member("Content", redaction, ct, seen, () => presenter.Content, nameText);
+            if (element is ContentPresenter presenter) return nameText ? string.Empty : Member("Content", redaction, ct, seen, () => presenter.Content, false);
             return string.Empty;
         }
 

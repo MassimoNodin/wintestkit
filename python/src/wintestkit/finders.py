@@ -249,7 +249,7 @@ def _name_conditions(value: Any) -> tuple[dict[str, Any], dict[str, Any], dict[s
         where["wpf:Ordinal"] = spec.index
         uia_fields["index"] = spec.index - 1  # a zero-based index into all UIA results
     if spec.text is not None:
-        where["wpf:Text"] = _matcher(spec.text)
+        where["wpf:NameText"] = _matcher(spec.text)
         uia_fields["name"] = _matcher(spec.text)
     return where, {"type:Name": spec.cls}, uia_fields
 
@@ -576,7 +576,7 @@ def _object_locator(spec: labels.ObjectSpec, *, strict: bool) -> Locator:
         if spec.index is not None:
             where.append(("wpf:Ordinal", spec.index))
         if spec.text is not None:
-            where.append(("wpf:Text", _matcher(spec.text)))
+            where.append(("wpf:NameText", _matcher(spec.text)))
     # An ordinal already picks one child; otherwise the first match, in object-tree order, wins.
     index = 0 if spec.index is None and not strict else None
     return Locator(where=tuple(where), tree="objects", depth=1, index=index)
