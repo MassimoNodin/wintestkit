@@ -29,6 +29,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     if (result.Length + 2 > 512) break;
                     result.Append(character).Append(text[++index]);
                 }
+                else if (character == '\r' || character == '\n' || character == '\t') result.Append(character);
                 else if (char.IsSurrogate(character) || char.IsControl(character)) result.Append('\uFFFD');
                 else result.Append(character);
             }

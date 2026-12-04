@@ -66,6 +66,8 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
             string? framework = WinTestKit.Inspector.Agent.Inspection.Members.ValueSerializer.ErrorMessage(new ArgumentOutOfRangeException("index", "Index was out of range."));
             Assert.NotNull(framework);
             Assert.StartsWith("Index was out of range.", framework);
+            Assert.DoesNotContain('�', framework);
+            Assert.Equal("line one\r\nline two", WinTestKit.Inspector.Agent.Inspection.Members.ValueSerializer.ErrorMessage(new InvalidOperationException("line one\r\nline two")));
             Assert.Null(WinTestKit.Inspector.Agent.Inspection.Members.ValueSerializer.ErrorMessage(new CustomMessageException()));
             Assert.Equal("plain", WinTestKit.Inspector.Agent.Inspection.Members.ValueSerializer.ErrorMessage(new InvalidOperationException("plain")));
         }
