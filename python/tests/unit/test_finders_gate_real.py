@@ -43,7 +43,7 @@ def export_for(title):
         f'<Child Name="Main" Key="{{W}}"><Properties><Property Name="WndCaption">'
         f'<Value Value="{escape(title, {chr(34): "&quot;"})}" /></Property></Properties><Children>'
         + _node("group", "{G}", "ParityGroup", _node("nested", "{N}", "NestedButto?"))
-        + _node("fancy", "{F}", "FancyXName", prop="WPFControlName")
+        + _node("fancy", "{F}", "FancyAutomationId")
         + _node("missing", "{M}", "NestedButton", extended=False)
         + "</Children></Child>"
     )

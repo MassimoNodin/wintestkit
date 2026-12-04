@@ -91,8 +91,11 @@ def test_combo_popup_is_a_window_node(app):
     combo = find_child(main_view(app), "WPFControlAutomationId", "ParityCombo", 20)
     combo.click()
     popup = app.wpf_object("HwndSource: PopupRoot", "")
-    item = popup.wpf_object("PopupRoot", "").wpf_object("ComboBoxItem", "Beta")
+    root = popup.wpf_object("PopupRoot", "")
+    # PopupRoot's own decorators are part of the object tree; the items sit below them.
+    item = find_child(root, ["ClrClassName", "WPFControlText"], ["ComboBoxItem", "Beta"], 20)
     assert item.get("wpf:Text") == "Beta"
+    assert 'WPFObject("Decorator", "")' in item.full_name
     assert from_label(app, item.full_name).resolve().same_as(item.resolve())
 
 
