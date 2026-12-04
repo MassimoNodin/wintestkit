@@ -4355,6 +4355,7 @@
     "WriteCallResult": {
       "type": "object",
       "properties": {
+        "text": { "type": "string", "maxLength": 4096 },
         "audit": {
           "$ref": "#/$defs/WriteAudit"
         },

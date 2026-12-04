@@ -906,6 +906,11 @@ describe("Methods tab invocation", () => {
   const forms = (view: ReturnType<typeof open>) => view.doc.querySelectorAll("#sidebar-rows tr.invoke-row");
   const invocations = (view: ReturnType<typeof open>) => view.posts.filter((post) => post.type === "managedInvoke");
 
+  it("renders invocation result text", () => {
+    const view = methodsView([method()], { invocation: { key: "k1", text: "Result: rendered" } });
+    expect(view.doc.querySelector("tr.invoke-result")?.textContent).toContain("Result: rendered");
+  });
+
   it("offers Invoke\u2026 first in the row menu, enabled when the session can call, the list is ready and the method is supported", () => {
     const view = methodsView();
     const item = invokeItem(view);

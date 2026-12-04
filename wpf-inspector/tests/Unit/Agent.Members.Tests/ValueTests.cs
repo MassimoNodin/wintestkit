@@ -44,6 +44,17 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
         [Flags]
         private enum Permissions : ulong { None = 0, Read = 1, Write = 2, High = 1UL << 63 }
 
+        private enum BitsFixture { Zero = 0, First = 1, Second = 2 }
+        [Theory]
+        [InlineData(3, "First, Second")]
+        [InlineData(1, "First")]
+        [InlineData(5, "5")]
+        [InlineData(0, "Zero")]
+        public void FormatsUndecoratedBitSets(int bits, string expected)
+        {
+            Sta(() => { var reader = new Reader(new Holder { Value = (BitsFixture)bits }); Assert.Equal(expected, Text(reader.Read(Property("Value")))); });
+        }
+
         [Fact]
         public void ReadsThirteenUnrelatedPropertiesAndFields()
         {
@@ -155,9 +166,8 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
             {
                 var reader = new Reader(new Holder { Value = typeof(Scalars) });
                 ValueDto value = reader.Read(Property("Value"));
-                Assert.Equal(ValueKind.Type, value.Kind);
-                Assert.Equal(typeof(Scalars).FullName, value.TypeInfo!.FullName);
-                Assert.Null(value.Scalar);
+                Assert.Equal(ValueKind.String, value.Kind);
+                Assert.Equal(typeof(Scalars).FullName, Text(value));
                 Assert.Null(value.Object);
                 Assert.Equal(0, reader.Registry.Count);
             });

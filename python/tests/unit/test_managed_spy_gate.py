@@ -33,6 +33,7 @@ def test_gate_lifecycle(managed_server: Any, monkeypatch: pytest.MonkeyPatch) ->
         return (
             WriteAudit("call", "Test.Window", key, "performed", "2026-01-01T00:00:00Z"),
             Value("ok", "string", "String", "String", "done"),
+            "rendered",
         )
 
     client._spy_invoke = invoke

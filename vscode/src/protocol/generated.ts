@@ -2973,6 +2973,7 @@ export interface InspectManagedSpyInvokeParams {
  * via the `definition` "InspectManagedSpyInvokeResult".
  */
 export interface InspectManagedSpyInvokeResult {
+  text?: string;
   audit: WriteAudit;
   result: Value;
 }
@@ -4296,6 +4297,7 @@ export interface SpyInvokeParams {
   timeoutMs: number;
 }
 export interface SpyInvokeResult {
+  text?: string;
   audit: WriteAudit;
   result: Value;
 }
@@ -4624,6 +4626,7 @@ export interface WriteCallParams {
  * via the `definition` "WriteCallResult".
  */
 export interface WriteCallResult {
+  text?: string;
   audit: WriteAudit;
   result: Value;
 }
@@ -5223,6 +5226,7 @@ export interface ActResult11 {
  * via the `definition` "SpyInvokeResult".
  */
 export interface WriteCallResult1 {
+  text?: string;
   audit: WriteAudit;
   result: Value;
 }

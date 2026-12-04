@@ -2617,7 +2617,7 @@ class Server:
             raise RpcError(-32000, "Spy ticket unavailable")
         deadline = time.monotonic() + self.cfg.inspector.request_timeout
         invoke_method = "_spy_invoke"
-        audit, result = getattr(client, invoke_method)(
+        audit, result, text = getattr(client, invoke_method)(
             ref,
             ticket_state[4],
             ticket_state[5],
@@ -2625,6 +2625,8 @@ class Server:
             deadline=deadline,
         )
         response = {"audit": audit.to_json(), "result": result.to_json()}
+        if text is not None:
+            response["text"] = text
         self._remember_managed(ref.session_id, response)
         return response
 

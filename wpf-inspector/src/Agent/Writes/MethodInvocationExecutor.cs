@@ -76,7 +76,22 @@ namespace WinTestKit.Inspector.Agent.Writes
                                 : ValueSerializer.Serialize(returned, method.ReturnType, registry, dispatcher);
                         }
                         catch (Exception) { throw Error(ErrorCodes.InternalError, "failed", "serializationFailed"); }
-                        return new WriteCallResult { Audit = Audit("performed"), Result = result };
+                        string? text = null;
+                        if (returned != null && result.Status == ValueStatus.Ok && result.Object != null)
+                        {
+                            try
+                            {
+                                var methodInfo = returned.GetType().GetMethod(nameof(ToString), Type.EmptyTypes);
+                                if (methodInfo != null && methodInfo.DeclaringType != typeof(object))
+                                {
+                                    string? rendered = returned.ToString();
+                                    if (rendered != null && redaction.Match(rendered) == null)
+                                        text = (ValueSerializer.Serialize(rendered, typeof(string), registry, dispatcher).Scalar as JsonStringNode)?.Value;
+                                }
+                            }
+                            catch (Exception) { }
+                        }
+                        return new WriteCallResult { Audit = Audit("performed"), Result = result, Text = text };
                     }, timed.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { throw Error(ErrorCodes.Timeout, "failed", "timeout"); }

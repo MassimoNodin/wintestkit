@@ -1218,7 +1218,7 @@ class InspectorClient:
         *,
         timeout_ms: int,
         deadline: float,
-    ) -> tuple[WriteAudit, Value]:
+    ) -> tuple[WriteAudit, Value, str | None]:
         capability = self.__spy_invoke_capability
         if capability is None:
             raise InspectorUnavailableError("Spy invocation is unavailable", code="accessDenied")
@@ -1230,14 +1230,14 @@ class InspectorClient:
         except (ValueError, TypeError, AttributeError, OverflowError) as error:
             raise InspectorError("Invalid Spy invocation", code="invalidParams") from error
 
-        def parse(value: object) -> tuple[WriteAudit, Value]:
-            data = _obj(value, "audit result")
+        def parse(value: object) -> tuple[WriteAudit, Value, str | None]:
+            data = _obj(value, "audit result", "text")
             audit = WriteAudit.from_json(data["audit"])
             if audit.operation != "call" or audit.outcome != "performed":
                 raise ValueError("Invalid invocation audit")
             result = Value.from_json(data["result"])
             self._value(result)
-            return audit, result
+            return audit, result, _str(data["text"], 4096, empty=True) if "text" in data else None
 
         return self._parse(
             parse,

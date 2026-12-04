@@ -29,8 +29,11 @@ namespace WinTestKit.Inspector.Tests
             public void ByReference(ref int value) { }
             public string Secret() => "not exposed";
             public object Protected() => new PasswordBox();
+            public object Rendered() => new RenderedValue();
+            public object Plain() => new object();
             public void Fail() => throw new InvalidOperationException("sensitive argument");
         }
+        private sealed class RenderedValue { public override string ToString() => "rendered"; }
         private sealed class Ui : IDisposable
         {
             private readonly Thread thread;
@@ -71,6 +74,11 @@ namespace WinTestKit.Inspector.Tests
                 var invoker = new MethodInvocationExecutor(dispatcherExecutor, Array.Empty<string>());
                 var target = new Target();
                 Task<WriteCallResult> Invoke(string key, params JsonNode[] args) => invoker.ExecuteAsync(target, ui.Dispatcher, key, args, DateTime.UtcNow.AddSeconds(10), CancellationToken.None, registry);
+                var rendered = await Invoke(Key("Rendered", typeof(Target)));
+                Assert.Equal("rendered", rendered.Text);
+                Assert.NotNull(rendered.Result.Object);
+                Assert.Equal("rendered", WriteCallResult.FromJson(rendered.ToJson()).Text);
+                Assert.Null((await Invoke(Key("Plain", typeof(Target)))).Text);
                 string numberKey = Key("Pick", typeof(Target), typeof(int));
                 var number = Arg(typeof(int), JsonNumberNode.From(7));
                 Assert.Equal("int:7", ((JsonStringNode)(await Invoke(numberKey, number)).Result.Scalar!).Value);

@@ -39,14 +39,14 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             Type type = value.GetType();
             if (value is Exception || value is SecureString || value is SafeHandle || value is IntPtr || value is UIntPtr || value is System.Reflection.Pointer || type.IsPointer || type.Assembly == typeof(Dispatcher).Assembly && type.Namespace == typeof(Dispatcher).Namespace || Marshal.IsComObject(value))
             { result.Status = ValueStatus.Unsupported; result.Kind = ValueKind.Unavailable; return result; }
-            if (value is Type described) { result.Kind = ValueKind.Type; result.TypeInfo = TypeInfoBuilder.Build(described); return result; }
+            if (value is Type described) return String(result, described.FullName ?? described.Name);
             if (value is string text) return String(result, text);
             if (value is char ch) return String(result, ch.ToString());
             if (value is bool boolean) { result.Kind = ValueKind.Boolean; result.Scalar = new JsonBoolNode(boolean); return result; }
             if (type.IsEnum)
             {
                 result.Kind = ValueKind.Enum;
-                result.Scalar = new JsonStringNode(Enum.Format(type, value, "G"));
+                result.Scalar = new JsonStringNode(FormatEnum(type, value));
                 result.NumericValue = Convert.ToString(Convert.ChangeType(value, Enum.GetUnderlyingType(type), CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
                 return result;
             }
@@ -74,6 +74,27 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             result.Object = registry.Register(value, dispatcher, result.TypeInfo);
             if (value is Array array) { result.ArrayRank = array.Rank; result.ArrayLength = array.LongLength; }
             return result;
+        }
+        private static ulong Bits(object value, Type underlying)
+        {
+            if (underlying == typeof(sbyte)) return unchecked((byte)Convert.ToSByte(value, CultureInfo.InvariantCulture));
+            if (underlying == typeof(short)) return unchecked((ushort)Convert.ToInt16(value, CultureInfo.InvariantCulture));
+            if (underlying == typeof(int)) return unchecked((uint)Convert.ToInt32(value, CultureInfo.InvariantCulture));
+            if (underlying == typeof(long)) return unchecked((ulong)Convert.ToInt64(value, CultureInfo.InvariantCulture));
+            return Convert.ToUInt64(value, CultureInfo.InvariantCulture);
+        }
+        private static string FormatEnum(Type type, object value)
+        {
+            string current = Enum.Format(type, value, "G");
+            if (type.IsDefined(typeof(FlagsAttribute), false) || Enum.IsDefined(type, value)) return current;
+            Type underlying = Enum.GetUnderlyingType(type);
+            ulong remaining = Bits(value, underlying);
+            if (remaining == 0) return current;
+            var names = new System.Collections.Generic.SortedDictionary<ulong, string>();
+            foreach (var member in Enum.GetValues(type)) { ulong bit = Bits(member, underlying); if (bit != 0 && (bit & (bit - 1)) == 0 && !names.ContainsKey(bit)) names.Add(bit, Enum.GetName(type, member)!); }
+            var parts = new System.Collections.Generic.List<string>();
+            foreach (var pair in names) if ((remaining & pair.Key) != 0) { remaining &= ~pair.Key; parts.Add(pair.Value); }
+            return remaining == 0 ? string.Join(", ", parts) : current;
         }
         private static ValueDto String(ValueDto result, string text)
         {
