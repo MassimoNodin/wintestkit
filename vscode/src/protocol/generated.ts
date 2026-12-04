@@ -150,6 +150,7 @@ export type PathSegment =
         | "ItemText"
         | "ItemSelected"
         | "TabCaption"
+        | "ItemInformation"
         | "ColumnHeader"
         | "CellText";
       /**

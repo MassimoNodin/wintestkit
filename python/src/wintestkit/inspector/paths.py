@@ -19,7 +19,7 @@ OBJECT_NAMES = (
     "AutomationId",
     "ItemTexts",
     "SelectedIndices",
-    "ItemText", "ItemSelected", "TabCaption", "ColumnHeader", "CellText",
+    "ItemText", "ItemSelected", "TabCaption", "ItemInformation", "ColumnHeader", "CellText",
 )
 
 
@@ -50,7 +50,7 @@ class PathSegment:
         else:
             raise ValueError("Invalid path segment kind")
         if kind == "object" and data.get("name") in {
-            "ItemText", "ItemSelected", "TabCaption", "ColumnHeader", "CellText"
+            "ItemText", "ItemSelected", "TabCaption", "ItemInformation", "ColumnHeader", "CellText"
         }:
             allowed = allowed | {"arguments"}
         if not required <= data.keys() or not data.keys() <= allowed:

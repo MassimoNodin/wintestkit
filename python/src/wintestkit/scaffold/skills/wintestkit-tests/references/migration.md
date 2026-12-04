@@ -157,5 +157,6 @@ Legacy helper properties include `wItemCount`, `wItemList`, `wSelectedItems`, `w
 | `wItem(Index)` | Spy only |
 | `wSelected(Index)` | Spy only |
 | `wTabCaption(Index)` | Spy only |
+| `wItemInformation(Index)` | Spy only |
 | `wColumn(Index)` | Spy only |
 | `wValue(Row, Column)` | Spy only |

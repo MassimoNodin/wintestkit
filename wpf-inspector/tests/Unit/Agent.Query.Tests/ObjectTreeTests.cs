@@ -109,6 +109,42 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
         private static string IndexedText(object root, string name, params string[] indices) => ((JsonStringNode)Indexed(root, name, indices).Scalar!).Value;
 
         [Fact]
+        public void IndexedCaptionsUseOnlyHeaders()
+        {
+            OnSta(() =>
+            {
+                var tabs = new TabControl();
+                tabs.Items.Add(new TabItem { Header = "plain", Content = "content" });
+                tabs.Items.Add(new TabItem { Header = new TextBlock { Text = "text" }, Content = "content" });
+                var panel = new StackPanel(); panel.Children.Add(new Image());
+                tabs.Items.Add(new TabItem { Header = panel, Content = "content" });
+                tabs.Items.Add(new TabItem { Header = null, Content = "content" });
+                tabs.Items.Add(new TabItem { Header = new AccessText { Text = "access" }, Content = "content" });
+                Assert.Equal("plain", IndexedText(tabs, "TabCaption", "0"));
+                Assert.Equal("text", IndexedText(tabs, "TabCaption", "1"));
+                Assert.Equal("", IndexedText(tabs, "TabCaption", "2"));
+                Assert.Equal("", IndexedText(tabs, "TabCaption", "3"));
+                Assert.Equal("access", IndexedText(tabs, "TabCaption", "4"));
+            });
+        }
+
+        [Fact]
+        public void IndexedItemInformationUsesContainerAndHeader()
+        {
+            OnSta(() =>
+            {
+                var menu = new Menu();
+                menu.Items.Add(new MenuItem { Header = "File" });
+                menu.Items.Add(new Separator());
+                menu.Items.Add(new MenuItem { Header = new TextBlock { Text = "Edit" } });
+                Assert.Equal("System.Windows.Controls.MenuItem : File", IndexedText(menu, "ItemInformation", "0"));
+                Assert.Equal("System.Windows.Controls.Separator : ", IndexedText(menu, "ItemInformation", "1"));
+                Assert.Equal("System.Windows.Controls.MenuItem : Edit", IndexedText(menu, "ItemInformation", "2"));
+                Assert.Equal("Index 3 is out of range (0?2).", Indexed(menu, "ItemInformation", "3").Message);
+            });
+        }
+
+        [Fact]
         public void IndexedObjectValuesReadControls()
         {
             OnSta(() =>

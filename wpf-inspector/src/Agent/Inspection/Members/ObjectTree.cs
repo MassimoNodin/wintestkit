@@ -132,7 +132,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             ct.ThrowIfCancellationRequested();
             try
             {
-                if (name == "ItemText" || name == "ItemSelected" || name == "TabCaption" || name == "ColumnHeader" || name == "CellText")
+                if (name == "ItemText" || name == "ItemSelected" || name == "TabCaption" || name == "ItemInformation" || name == "ColumnHeader" || name == "CellText")
                     return ReadIndexed(root, name, arguments, redaction, registry, dispatcher, ct);
                 if (name == "Ordinal" || name == "OrdinalNo")
                 {
@@ -191,8 +191,8 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             for (int i = 0; i < required; i++)
                 if (args![i].Kind != "value" || !int.TryParse(args[i].Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out indices[i]))
                     return Error("Argument " + (i + 1) + " must be an integer.");
-            string type = name == "ItemText" ? "ItemsControl" : name == "ItemSelected" ? "Selector" : name == "TabCaption" ? "TabControl" : "DataGrid";
-            if (!(root is ItemsControl items) || (name == "ItemSelected" && !(root is Selector)) || (name == "TabCaption" && !(root is TabControl)) || ((name == "ColumnHeader" || name == "CellText") && !(root is DataGrid)))
+            string type = name == "ItemText" ? "ItemsControl" : name == "ItemSelected" ? "Selector" : name == "TabCaption" ? "TabControl" : name == "ItemInformation" ? "MenuBase or Ribbon" : "DataGrid";
+            if (!(root is ItemsControl items) || (name == "ItemSelected" && !(root is Selector)) || (name == "TabCaption" && !(root is TabControl)) || (name == "ItemInformation" && !SupportsItemInformation(root.GetType())) || ((name == "ColumnHeader" || name == "CellText") && !(root is DataGrid)))
                 return Error(name + " applies to " + type + " only.");
             if (RedactionPolicy.IsProtectedIdentity(root)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
             int count = name == "ColumnHeader" ? ((DataGrid)root).Columns.Count : items.Items.Count;
@@ -210,7 +210,12 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             {
                 object item = items.Items[indices[0]];
                 object? container = items.ItemContainerGenerator.ContainerFromIndex(indices[0]);
-                result = container is TabItem ? Text(container, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false) : item is HeaderedContentControl ? Text(item, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false) : ItemText(item, redaction, ct);
+                result = HeaderCaption(container is TabItem ? container : item, redaction, ct);
+            }
+            else if (name == "ItemInformation")
+            {
+                object item = items.ItemContainerGenerator.ContainerFromIndex(indices[0]) ?? items.Items[indices[0]];
+                result = (item.GetType().FullName ?? item.GetType().Name) + " : " + HeaderCaption(item, redaction, ct);
             }
             else if (name == "ColumnHeader")
             {
@@ -240,6 +245,31 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
         }
 
         private static string? Range(int index, int count, string label) => count == 0 ? "There are no items." : index < 0 || index >= count ? label + " " + index + " is out of range (0?" + (count - 1) + ")." : null;
+
+        private static bool SupportsItemInformation(Type type)
+        {
+            for (Type? current = type; current != null; current = current.BaseType)
+                if (current.FullName == "System.Windows.Controls.Primitives.MenuBase" || current.FullName == "System.Windows.Controls.Ribbon.Ribbon") return true;
+            return false;
+        }
+
+        private static string HeaderCaption(object item, RedactionPolicy redaction, CancellationToken ct)
+        {
+            string? rule = redaction.Match("Header");
+            if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
+            object? header = item is HeaderedContentControl content ? Guard(() => content.Header) : item is HeaderedItemsControl items ? Guard(() => items.Header) : item;
+            ct.ThrowIfCancellationRequested();
+            if (header == null) return string.Empty;
+            if (header is string text) return text;
+            if (RedactionPolicy.IsProtectedIdentity(header)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+            if (header is UIElement) return Text(header, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false);
+            Type type = header.GetType();
+            MethodInfo? method = Guard(() => type.GetMethod(nameof(ToString), Type.EmptyTypes));
+            if (method == null || method.DeclaringType == typeof(object)) return string.Empty;
+            rule = redaction.Match(type.Name);
+            if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
+            return Guard(() => header.ToString()) ?? string.Empty;
+        }
 
         private static string BoundText(object item, Binding binding)
         {
@@ -275,6 +305,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
         private static string ElementText(DependencyObject element, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, bool nameText)
         {
             if (element is TextBlock block) return Member("Text", redaction, ct, seen, () => block.Text, nameText);
+            if (element is AccessText accessText) return Member("Text", redaction, ct, seen, () => accessText.Text, nameText);
             if (element is Window window) return Member("Title", redaction, ct, seen, () => window.Title, nameText);
             if (element is HeaderedContentControl headeredContent)
             {

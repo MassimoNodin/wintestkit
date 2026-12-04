@@ -106,6 +106,13 @@ def test_indexed_helper_catalog(control, names):
         assert entry["parameters"] == [{"name": name, "type": "int"} for name in parameters]
 
 
+@pytest.mark.parametrize("base", ["System.Windows.Controls.Primitives.MenuBase", "System.Windows.Controls.Ribbon.Ribbon"])
+def test_item_information_catalog_and_read(base):
+    target = node("Custom", {"ItemInformation": "type : caption"}, base)
+    assert [entry["name"] for entry in indexed_helpers(target)] == ["wItemInformation"]
+    assert read_indexed_helper(target, "wItemInformation", [0], 123) == {"value": "type : caption"}
+
+
 @pytest.mark.parametrize(
     "control,name,args,key,result",
     [

@@ -1681,7 +1681,7 @@
       const indexed = (p.indexedHelpers || []).map((helper) => {
         const label = helper.name + "(" + (helper.parameters || []).map((parameter) => parameter.name).join(", ") + ")";
         const row = inputRow(helper, label, true);
-        row.tooltip = ({ wItem: "Text of the item at Index.", wSelected: "Whether the item at Index is selected.", wTabCaption: "Caption of the tab at Index.", wColumn: "Header of the column at Index.", wValue: "Text of the cell at Row and Column." })[helper.name] + " Indexes start at 0.";
+        row.tooltip = ({ wItem: "Text of the item at Index.", wSelected: "Whether the item at Index is selected.", wTabCaption: "Caption of the tab at Index.", wItemInformation: "Type and caption of the item at Index.", wColumn: "Header of the column at Index.", wValue: "Text of the cell at Row and Column." })[helper.name] + " Indexes start at 0.";
         return row;
       });
       const sections = [["Standard", [...names.map(rowFor), ...helperNames.map(rowFor), ...indexed]]];

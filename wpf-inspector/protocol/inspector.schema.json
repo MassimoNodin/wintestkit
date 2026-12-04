@@ -721,7 +721,7 @@
                 "AutomationId",
                 "ItemTexts",
                 "SelectedIndices",
-                "ItemText", "ItemSelected", "TabCaption", "ColumnHeader", "CellText"
+                "ItemText", "ItemSelected", "TabCaption", "ItemInformation", "ColumnHeader", "CellText"
               ]
             },
             "arguments": {

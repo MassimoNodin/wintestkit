@@ -38,6 +38,7 @@ INDEXED_HELPERS = {
     "wItem": (("ComboBox", "ListBox"), ("Index",), "ItemText"),
     "wSelected": (("ListBox",), ("Index",), "ItemSelected"),
     "wTabCaption": (("TabControl",), ("Index",), "TabCaption"),
+    "wItemInformation": (("System.Windows.Controls.Primitives.MenuBase", "System.Windows.Controls.Ribbon.Ribbon"), ("Index",), "ItemInformation"),
     "wColumn": (("DataGrid",), ("Index",), "ColumnHeader"),
     "wValue": (("DataGrid",), ("Row", "Column"), "CellText"),
 }
@@ -48,7 +49,7 @@ def indexed_helpers(node: Any) -> list[dict[str, Any]]:
     return [
         {"name": name, "parameters": [{"name": arg, "type": "int"} for arg in args]}
         for name, (bases, args, _) in INDEXED_HELPERS.items()
-        if any("System.Windows.Controls." + base in types for base in bases)
+        if any((base if "." in base else "System.Windows.Controls." + base) in types for base in bases)
     ]
 
 
