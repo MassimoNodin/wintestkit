@@ -92,6 +92,7 @@ namespace WinTestKit.Inspector.Tests
                 Assert.Equal(ErrorCodes.Timeout, (await Assert.ThrowsAsync<ProtocolException>(() => invoker.ExecuteAsync(target, ui.Dispatcher, numberKey, new JsonNode[] { number }, DateTime.UtcNow.AddSeconds(-1), CancellationToken.None, registry))).Code);
                 var failure = await Assert.ThrowsAsync<ProtocolException>(() => Invoke(Key("Fail", typeof(Target))));
                 Assert.DoesNotContain("sensitive", failure.ToString());
+                Assert.Equal("System.InvalidOperationException: sensitive argument", ((JsonStringNode)failure.Details!.Get("invocationMessage")).Value);
                 var write = new WriteEngine(dispatcherExecutor, new WriteAllowlist(), Array.Empty<string>());
                 Assert.Equal(ErrorCodes.WriteDenied, (await Assert.ThrowsAsync<ProtocolException>(() => write.ExecuteWithResultAsync(ui.Dispatcher, target, "call", "Pick(System.Int32)", new JsonNode[] { number }, DateTime.UtcNow.AddSeconds(10), 2000, CancellationToken.None, registry))).Code);
             }

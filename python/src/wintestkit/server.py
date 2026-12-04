@@ -349,6 +349,28 @@ def _is_popup_surface(window: UIAElement) -> bool:
         return False  # the window closed while reading it; registering it reports the failure
 
 
+def _spy_invocation_error(exc: WtkError) -> str:
+    from wintestkit.errors import InspectorError
+
+    if isinstance(exc, InspectorError):
+        audit = exc.details.get("audit")
+        reason = audit.get("reason") if isinstance(audit, dict) else None
+        message = exc.details.get("invocationMessage")
+        if reason in {"invocationFailed", "unsupported"} and isinstance(message, str) and message:
+            return message[:1024]
+        if exc.code == "writeRateExceeded":
+            return "Too many calls; wait a moment."
+        if exc.code == "timeout" or reason == "timeout":
+            return "The call did not finish in time."
+        return {
+            "writeDenied": "The call was denied.",
+            "invalidParams": "The call arguments are invalid.",
+            "busy": "The inspector is busy; try again.",
+            "sessionStale": "The inspection session has ended.",
+        }.get(exc.code, "The inspector could not complete the call.")
+    return "The inspector could not complete the call."
+
+
 class RpcError(Exception):
     def __init__(self, code: int, message: str, data: Any = None) -> None:
         super().__init__(message)
@@ -685,7 +707,7 @@ class Server:
             if notification or self._stopping.is_set():
                 return
             if method == "inspect.managed.spyInvoke" and isinstance(exc, WtkError):
-                error(request_id, -32000, "Spy invocation failed")
+                error(request_id, -32000, _spy_invocation_error(exc))
                 return
             if isinstance(exc, RpcError):
                 error(request_id, exc.code, exc.message, exc.data)

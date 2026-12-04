@@ -7,6 +7,17 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
 {
     internal static class MethodCatalog
     {
+        private static readonly HashSet<string> FrameworkAssemblyNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "mscorlib", "netstandard", "System", "WindowsBase", "PresentationCore", "PresentationFramework",
+            "ReachFramework", "UIAutomationTypes", "UIAutomationProvider", "UIAutomationClient", "DirectWriteForwarder", "System.Xaml"
+        };
+
+        internal static bool IsFrameworkAssembly(string name) => FrameworkAssemblyNames.Contains(name)
+            || name.StartsWith("System.", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("Microsoft.Win32.", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("PresentationFramework.", StringComparison.OrdinalIgnoreCase);
+
         internal static IReadOnlyList<MethodMetadata> Get(Type type)
         {
             if (type == null) throw new ArgumentNullException(nameof(type));
@@ -59,7 +70,8 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             }
             Parameters = Array.AsReadOnly(metadata);
             Key = "method|" + MethodCatalog.TypeKey(DeclaringType) + "|" + Name + "`" + method.GetGenericArguments().Length + "(" + string.Join(",", parameterKeys) + ")->" + MethodCatalog.TypeKey(ReturnType);
-            if (method.ContainsGenericParameters) UnsupportedReason = "Open generic methods or declaring types are not supported.";
+            if ((!method.IsPublic || !DeclaringType.IsVisible) && MethodCatalog.IsFrameworkAssembly(DeclaringType.Assembly.GetName().Name ?? string.Empty)) UnsupportedReason = "Internal framework methods can end the application, so the Spy does not call them.";
+            else if (method.ContainsGenericParameters) UnsupportedReason = "Open generic methods or declaring types are not supported.";
             else if (Declaration.Unsupported(ReturnType) || ReturnType.IsGenericParameter) UnsupportedReason = "The return type is not supported.";
             else if ((method.CallingConvention & CallingConventions.VarArgs) != 0 || parameters.Length > 16) UnsupportedReason = "The method signature is not supported.";
             else if (targetType != null && DispatchesElsewhere(method, targetType)) UnsupportedReason = "The virtual declaration dispatches to another method.";

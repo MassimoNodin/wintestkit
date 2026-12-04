@@ -471,9 +471,9 @@ export class ManagedPanel {
       const value = result.result;
       const raw = value.status === "ok" ? (value.scalar === undefined ? value.kind : String(value.scalar)) : value.status;
       this.invocation = { key: method.key, text: `Result: ${raw.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 1024)}` };
-    } catch {
+    } catch (error) {
       this.inspector.auditInvocation("failed");
-      if (current()) this.invocation = { key: method.key, text: "Invocation failed or timed out. The method may still have had an effect." };
+      if (current()) this.invocation = { key: method.key, text: (error instanceof Error ? error.message : "The inspector could not complete the call.").replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 1024) };
     } finally { this.invoking = false; if (!this.disposed) this.publish(); }
   }
 }

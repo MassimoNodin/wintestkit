@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Windows.Controls;
 using WinTestKit.Inspector.Agent.Inspection.Members;
 using Xunit;
 
@@ -41,6 +42,17 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
             Assert.Equal(typeof(string), hidden.Parameters[0].ParameterType);
             Assert.Equal(methods.Select(method => method.Key), MethodCatalog.Get(typeof(Derived)).Select(method => method.Key));
             Assert.Equal(hidden.Key, Assert.Single(MethodCatalog.Get(typeof(Base)), method => method.Name == "Hidden").Key);
+        }
+
+        [Fact]
+        public void BlocksInternalFrameworkMethodsButAllowsPublicAndApplicationMethods()
+        {
+            var methods = MethodCatalog.Get(typeof(TextBlock));
+            var internalMethod = Assert.Single(methods, method => method.Name == "GetLineIndexFromDcp");
+            Assert.Equal("Internal framework methods can end the application, so the Spy does not call them.", internalMethod.UnsupportedReason);
+            var publicMethod = new MethodMetadata(typeof(System.Windows.UIElement).GetMethod("Focus", Type.EmptyTypes)!);
+            Assert.Null(publicMethod.UnsupportedReason);
+            Assert.Null(Assert.Single(MethodCatalog.Get(typeof(Base)), method => method.Name == "Hidden").UnsupportedReason);
         }
 
         [Fact]
