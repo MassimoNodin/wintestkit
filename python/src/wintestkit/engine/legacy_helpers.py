@@ -2,7 +2,7 @@
 
 import base64
 from contextlib import suppress
-from typing import Any
+from typing import Any, cast
 
 from wintestkit.inspector.paths import PathSegment
 
@@ -38,7 +38,11 @@ INDEXED_HELPERS = {
     "wItem": (("ComboBox", "ListBox"), ("Index",), "ItemText"),
     "wSelected": (("ListBox",), ("Index",), "ItemSelected"),
     "wTabCaption": (("TabControl",), ("Index",), "TabCaption"),
-    "wItemInformation": (("System.Windows.Controls.Primitives.MenuBase", "System.Windows.Controls.Ribbon.Ribbon"), ("Index",), "ItemInformation"),
+    "wItemInformation": (
+        ("System.Windows.Controls.Primitives.MenuBase", "System.Windows.Controls.Ribbon.Ribbon"),
+        ("Index",),
+        "ItemInformation",
+    ),
     "wColumn": (("DataGrid",), ("Index",), "ColumnHeader"),
     "wValue": (("DataGrid",), ("Row", "Column"), "CellText"),
 }
@@ -49,13 +53,13 @@ def indexed_helpers(node: Any) -> list[dict[str, Any]]:
     return [
         {"name": name, "parameters": [{"name": arg, "type": "int"} for arg in args]}
         for name, (bases, args, _) in INDEXED_HELPERS.items()
-        if any((base if "." in base else "System.Windows.Controls." + base) in types for base in bases)
+        if any(
+            (base if "." in base else "System.Windows.Controls." + base) in types for base in bases
+        )
     ]
 
 
-def read_indexed_helper(
-    node: Any, name: str, arguments: list[int], deadline: float
-) -> dict[str, Any]:
+def read_indexed_helper(node: Any, name: str, arguments: object, deadline: float) -> dict[str, Any]:
     """Read a supported indexed helper through the agent."""
     from wintestkit.server import RpcError
 
@@ -64,21 +68,22 @@ def read_indexed_helper(
     if name not in {item["name"] for item in indexed_helpers(node)}:
         raise RpcError(-32602, f"{name} does not apply to {node.ref.type.full_name}")
     _, parameters, key = INDEXED_HELPERS[name]
-    if not isinstance(arguments, list) or len(arguments) != len(parameters):
-        raise RpcError(-32602, f"{name} needs {len(parameters)} argument(s): {', '.join(parameters)}")
-    if any(type(arg) is not int for arg in arguments):
+    values_in = cast("list[object]", arguments) if isinstance(arguments, list) else None
+    if values_in is None or len(values_in) != len(parameters):
+        raise RpcError(
+            -32602, f"{name} needs {len(parameters)} argument(s): {', '.join(parameters)}"
+        )
+    if any(type(arg) is not int for arg in values_in):
         raise RpcError(-32602, f"{name} arguments must be integers")
     segment = PathSegment(
-        "object", key, arguments=tuple({"kind": "value", "text": str(arg)} for arg in arguments)
+        "object", key, arguments=tuple({"kind": "value", "text": str(arg)} for arg in values_in)
     )
     values, _ = node.client.read(
         node.ref.object_id, node.ref.generation, [(segment,)], deadline=deadline
     )
     value = values[0].value
     if value.status != "ok":
-        return {
-            "error": "Redacted" if value.status == "redacted" else value.message
-        }
+        return {"error": "Redacted" if value.status == "redacted" else value.message}
     return {"value": value.scalar}
 
 

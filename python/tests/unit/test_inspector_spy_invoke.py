@@ -39,7 +39,10 @@ def test_default_denies_without_dispatch():
 
 def test_authenticated_wire_and_success():
     transport = ScriptedTransport(
-        lambda req: {"id": req["id"], "result": {"audit": audit("call"), "result": RESULT, "text": "rendered"}}
+        lambda req: {
+            "id": req["id"],
+            "result": {"audit": audit("call"), "result": RESULT, "text": "rendered"},
+        }
     )
     client = InspectorClient(transport, session(), spy_invoke_capability=CAPABILITY)
     args = [

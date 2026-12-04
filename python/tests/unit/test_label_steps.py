@@ -257,7 +257,10 @@ def test_name_combines_with_other_properties_and_reports_conflicts():
     with pytest.raises(ValueError, match="Name and WPFControlText both set name"):
         to_locator(["Name", "WPFControlText"], ['WPFObject("Button", "OK")', "x"])
     named = to_locator(["Name", "WPFControlName"], ['WPFObject("A", "t")', "ident"])
-    assert dict(named.where)["clr:Name"] == AsText("ident") and dict(named.where)["wpf:NameText"] == "t"
+    assert (
+        dict(named.where)["clr:Name"] == AsText("ident")
+        and dict(named.where)["wpf:NameText"] == "t"
+    )
     assert dict(to_locator("Name", 'WPFObject("save")').where) == {"clr:Name": "save"}
     for bad in ("WPFObject(", "Button", 'Window("Edit")', 7, 'WPFObject("A").WPFObject("B")'):
         with pytest.raises(ValueError):
@@ -417,6 +420,12 @@ def test_label_uses_name_text_and_explicit_finder_uses_full_text(fake):
     panel = fake.tree["main"].children[0]
     panel.children.append(scroll)
     scroll.parent = panel
-    assert fake.resolve(root_of(fake).wpf_object("Grid", "").wpf_object("ScrollViewer", "", 1)) is scroll
-    assert fake.resolve(find_child(fake.app, "Name", 'WPFObject("ScrollViewer", "", 1)', None)) is scroll
+    assert (
+        fake.resolve(root_of(fake).wpf_object("Grid", "").wpf_object("ScrollViewer", "", 1))
+        is scroll
+    )
+    assert (
+        fake.resolve(find_child(fake.app, "Name", 'WPFObject("ScrollViewer", "", 1)', None))
+        is scroll
+    )
     assert fake.resolve(find_child(root_of(fake), "WPFControlText", scroll.text, None)) is scroll

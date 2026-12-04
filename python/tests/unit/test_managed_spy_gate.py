@@ -29,18 +29,49 @@ def test_invocation_error_reaches_rpc(managed_server: Any, monkeypatch: pytest.M
     server._spy_host_capability = b"x" * 32
     client._spy_invoke_available = True
     monkeypatch.setattr(runtime, "attach_managed", lambda *args, **kwargs: client)
-    request(server, output, "inspect.managed.attach", {"process": IDENTITY.to_json(), "hostCapability": CAPABILITY})
-    request(server, output, "inspect.managed.spySelect", {"hostCapability": CAPABILITY, "sessionId": "session", "nodeId": "node"})
-    prepared = request(server, output, "inspect.managed.spyPrepareInvoke", {"hostCapability": CAPABILITY, "sessionId": "session", "objectId": "object", "generation": 1, "memberKey": "method", "arguments": []})
+    request(
+        server,
+        output,
+        "inspect.managed.attach",
+        {"process": IDENTITY.to_json(), "hostCapability": CAPABILITY},
+    )
+    request(
+        server,
+        output,
+        "inspect.managed.spySelect",
+        {"hostCapability": CAPABILITY, "sessionId": "session", "nodeId": "node"},
+    )
+    prepared = request(
+        server,
+        output,
+        "inspect.managed.spyPrepareInvoke",
+        {
+            "hostCapability": CAPABILITY,
+            "sessionId": "session",
+            "objectId": "object",
+            "generation": 1,
+            "memberKey": "method",
+            "arguments": [],
+        },
+    )
 
     def fail(*args: Any, **kwargs: Any) -> Any:
         error = InspectorError("failed", code="writeDenied")
-        error.details = {"audit": {"reason": "invocationFailed"}, "invocationMessage": "System.InvalidOperationException: example"}
+        error.details = {
+            "audit": {"reason": "invocationFailed"},
+            "invocationMessage": "System.InvalidOperationException: example",
+        }
         raise error
 
     client._spy_invoke = fail
-    response = request(server, output, "inspect.managed.spyInvoke", {"hostCapability": CAPABILITY, "ticket": prepared["result"]["ticket"]})
+    response = request(
+        server,
+        output,
+        "inspect.managed.spyInvoke",
+        {"hostCapability": CAPABILITY, "ticket": prepared["result"]["ticket"]},
+    )
     assert response["error"]["message"] == "System.InvalidOperationException: example"
+
 
 def test_gate_lifecycle(managed_server: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     server, output, client = managed_server

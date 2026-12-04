@@ -19,7 +19,12 @@ OBJECT_NAMES = (
     "AutomationId",
     "ItemTexts",
     "SelectedIndices",
-    "ItemText", "ItemSelected", "TabCaption", "ItemInformation", "ColumnHeader", "CellText",
+    "ItemText",
+    "ItemSelected",
+    "TabCaption",
+    "ItemInformation",
+    "ColumnHeader",
+    "CellText",
 )
 
 
@@ -50,13 +55,23 @@ class PathSegment:
         else:
             raise ValueError("Invalid path segment kind")
         if kind == "object" and data.get("name") in {
-            "ItemText", "ItemSelected", "TabCaption", "ItemInformation", "ColumnHeader", "CellText"
+            "ItemText",
+            "ItemSelected",
+            "TabCaption",
+            "ItemInformation",
+            "ColumnHeader",
+            "CellText",
         }:
             allowed = allowed | {"arguments"}
         if not required <= data.keys() or not data.keys() <= allowed:
             raise ValueError("Invalid path segment fields")
         for key in allowed - {"kind", "arguments"}:
-            if key in data and (not isinstance(data[key], str) or not 1 <= len(data[key]) <= (8192 if key in {"declaringType", "memberKey", "ownerType"} else 1024)):
+            if key in data and (
+                not isinstance(data[key], str)
+                or not 1
+                <= len(data[key])
+                <= (8192 if key in {"declaringType", "memberKey", "ownerType"} else 1024)
+            ):
                 raise ValueError("Invalid path segment string")
         if kind == "type" and data["name"] not in {
             "Name",
@@ -92,16 +107,26 @@ class PathSegment:
             }
         ):
             raise ValueError("Invalid UIA name")
-        arguments = data.get("arguments")
-        if arguments is not None:
-            if not isinstance(arguments, list) or len(arguments) > 16 or any(
-                not isinstance(a, dict) or set(a) != {"kind", "text"}
-                or a["kind"] not in ("value", "null", "enum")
-                or not isinstance(a["text"], str) or len(a["text"]) > 4096
-                for a in arguments
-            ):
+        raw_arguments: object = data.get("arguments")
+        arguments: tuple[dict[str, str], ...] | None = None
+        if raw_arguments is not None:
+            items = cast("list[object]", raw_arguments) if isinstance(raw_arguments, list) else None
+            if items is None or len(items) > 16:
                 raise ValueError("Invalid path arguments")
-            arguments = tuple(arguments)
+            checked: list[dict[str, str]] = []
+            for item in items:
+                entry = cast("dict[str, object]", item) if isinstance(item, dict) else None
+                text = entry.get("text") if entry is not None else None
+                if (
+                    entry is None
+                    or set(entry) != {"kind", "text"}
+                    or entry["kind"] not in ("value", "null", "enum")
+                    or not isinstance(text, str)
+                    or len(text) > 4096
+                ):
+                    raise ValueError("Invalid path arguments")
+                checked.append({"kind": str(entry["kind"]), "text": text})
+            arguments = tuple(checked)
         elif "arguments" in data:
             raise ValueError("Invalid path arguments")
         return cls(

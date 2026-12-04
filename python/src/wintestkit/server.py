@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from wintestkit.engine.spy import SpySession
     from wintestkit.inspector.client import InspectorClient
     from wintestkit.inspector.models import ObjectRef, ProcessFacts, ProcessIdentity
+    from wintestkit.inspector.paths import PathSegment
     from wintestkit.targets import ModuleLoader
     from wintestkit.uia.element import ElementInfo, Rect, UIAElement
     from wintestkit.uia.native_window import NativeWindowReader
@@ -353,8 +354,8 @@ def _spy_invocation_error(exc: WtkError) -> str:
     from wintestkit.errors import InspectorError
 
     if isinstance(exc, InspectorError):
-        audit = exc.details.get("audit")
-        reason = audit.get("reason") if isinstance(audit, dict) else None
+        audit: object = exc.details.get("audit")
+        reason = cast("dict[str, object]", audit).get("reason") if isinstance(audit, dict) else None
         message = exc.details.get("invocationMessage")
         if reason in {"invocationFailed", "unsupported"} and isinstance(message, str) and message:
             return message[:1024]
@@ -583,7 +584,9 @@ class Server:
                     )
             elif key == "arguments":
                 if method == "inspect.helper":
-                    if not isinstance(value, list) or any(type(arg) is not int for arg in value):
+                    if not isinstance(value, list) or any(
+                        type(arg) is not int for arg in cast("list[object]", value)
+                    ):
                         raise RpcError(-32602, "invalid params")
                     continue
                 if not isinstance(value, dict):
@@ -608,7 +611,6 @@ class Server:
             identifier_value,
             integer_value,
             key_value,
-            parse_path,
         )
 
         try:
@@ -655,7 +657,15 @@ class Server:
                         1 <= len(cast("list[Any]", value)) <= maximum
                     ):
                         raise ValueError("invalid managed array")
-                    if key == "paths" and len(json.dumps(value, ensure_ascii=False).encode("utf-8", errors="surrogatepass")) > 1_048_576:
+                    if (
+                        key == "paths"
+                        and len(
+                            json.dumps(value, ensure_ascii=False).encode(
+                                "utf-8", errors="surrogatepass"
+                            )
+                        )
+                        > 1_048_576
+                    ):
                         raise ValueError("managed paths request too large")
                     for item in cast("list[Any]", value):
                         if key == "paths":
@@ -1274,8 +1284,10 @@ class Server:
                 self._wpf_text[params["nodeId"]] = text
         if text is not None:
             properties["WinFormsControlText" if winforms else "WPFControlText"] = text
+        from wintestkit.engine.legacy_helpers import indexed_helpers
+
         if not winforms:
-            from wintestkit.engine.legacy_helpers import indexed_helpers, read_helpers
+            from wintestkit.engine.legacy_helpers import read_helpers
             from wintestkit.errors import InspectorError
 
             try:
@@ -2418,8 +2430,8 @@ class Server:
                         deadline=deadline,
                     ).to_json()
                 elif method in {"inspect.managed.spyRead", "inspect.managed.read"}:
-                    valid = []
-                    indices = []
+                    valid: list[tuple[PathSegment, ...]] = []
+                    indices: list[int] = []
                     merged: list[Any] = [None] * len(params["paths"])
                     for index, path in enumerate(params["paths"]):
                         try:
@@ -2428,9 +2440,13 @@ class Server:
                         except (ValueError, TypeError, OverflowError, UnicodeError):
                             merged[index] = {
                                 "path": path,
-                                "value": {"status": "error", "kind": "unavailable",
-                                          "declaredType": "", "runtimeType": "",
-                                          "errorMessage": "This path is invalid or too long to read."},
+                                "value": {
+                                    "status": "error",
+                                    "kind": "unavailable",
+                                    "declaredType": "",
+                                    "runtimeType": "",
+                                    "errorMessage": "This path is invalid or too long to read.",
+                                },
                             }
                     if valid:
                         if method == "inspect.managed.spyRead":
@@ -2441,7 +2457,10 @@ class Server:
                             values, read_id = client.read(
                                 object_id, params["generation"], valid, deadline=deadline
                             )
-                            read_result = {"values": [value.to_json() for value in values], "readId": read_id}
+                            read_result = {
+                                "values": [value.to_json() for value in values],
+                                "readId": read_id,
+                            }
                         for index, value in zip(indices, read_result["values"], strict=True):
                             merged[index] = value
                         read_id = read_result["readId"]
