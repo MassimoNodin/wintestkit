@@ -183,6 +183,11 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
 
         private static ValueDto Error(string message) => new ValueDto { Status = "error", Kind = "unavailable", Message = message };
 
+        private static readonly PropertyInfo DataGridColumnsProperty = typeof(DataGrid).GetProperty(nameof(DataGrid.Columns))!;
+
+        /// <summary>A grid's columns, read by reflection: the property's ObservableCollection type would add an assembly reference the bundled agent must not have.</summary>
+        private static System.Collections.IList GridColumns(DataGrid grid) => (System.Collections.IList)DataGridColumnsProperty.GetValue(grid)!;
+
         private static ValueDto ReadIndexed(object root, string name, IReadOnlyList<PathArgument>? args, RedactionPolicy redaction, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct)
         {
             int required = name == "CellText" ? 2 : 1;
@@ -199,10 +204,10 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             object? applicationMenu = ribbon ? Guard(() => root.GetType().GetProperty("ApplicationMenu")?.GetValue(root, null)) : null;
             object? quickAccess = ribbon ? Guard(() => root.GetType().GetProperty("QuickAccessToolBar")?.GetValue(root, null)) : null;
             var ribbonItems = ribbon ? RibbonItems(items, applicationMenu, quickAccess) : null;
-            int count = name == "ColumnHeader" ? ((DataGrid)root).Columns.Count : ribbonItems?.Count ?? items.Items.Count;
+            int count = name == "ColumnHeader" ? GridColumns((DataGrid)root).Count : ribbonItems?.Count ?? items.Items.Count;
             string? problem = Range(indices[0], count, name == "CellText" ? "Row" : "Index");
             if (problem != null) return Error(problem);
-            if (name == "CellText") { problem = Range(indices[1], ((DataGrid)root).Columns.Count, "Column"); if (problem != null) return Error(problem); }
+            if (name == "CellText") { problem = Range(indices[1], GridColumns((DataGrid)root).Count, "Column"); if (problem != null) return Error(problem); }
             object? result;
             if (name == "ItemSelected")
             {
@@ -236,12 +241,12 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             {
                 string? headerRule = redaction.Match("Header");
                 if (headerRule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = headerRule });
-                object? header = Guard(() => ((DataGrid)root).Columns[indices[0]].Header);
+                object? header = Guard(() => ((DataGridColumn)GridColumns((DataGrid)root)[indices[0]]!).Header);
                 result = header is UIElement ? Text(header, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false) : Member("Header", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => header, false);
             }
             else
             {
-                var grid = (DataGrid)root; var column = grid.Columns[indices[1]]; object item = grid.Items[indices[0]];
+                var grid = (DataGrid)root; var column = (DataGridColumn)GridColumns(grid)[indices[1]]!; object item = grid.Items[indices[0]];
                 if (grid.ItemContainerGenerator.ContainerFromIndex(indices[0]) is DataGridRow row)
                 {
                     var content = column.GetCellContent(row);
