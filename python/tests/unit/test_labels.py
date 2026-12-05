@@ -135,10 +135,10 @@ def test_syntax_errors_name_the_position(text, position, reason):
     assert error.position == position
     assert isinstance(error, ValueError)
     if text.strip():
-        # The message shows the label and a caret under the offending position.
         lines = str(error).splitlines()
-        assert f"at position {position}" in lines[0]
-        assert lines[-1].index("^") == lines[-2].index(lines[-2].strip()) + position
+        assert lines[0] == "The Spy label isn't valid. Copy it again from the Spy."
+        assert f"at position {position}" in lines[1]
+        assert text.replace("\n", " ").replace("\t", " ") in lines[1]
 
 
 def test_parse_step_wants_exactly_one_step():

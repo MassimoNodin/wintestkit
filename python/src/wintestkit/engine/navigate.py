@@ -60,9 +60,15 @@ def split_path(path: PathSpec, separator: str = DEFAULT_SEPARATOR) -> list[Segme
     for segment in list[object](segments):
         if isinstance(segment, str):
             if not segment:
-                raise ActionError(f"The path {path!r} has an empty segment")
+                raise ActionError(
+                    "The path is invalid. Check it and try again.\n"
+                    f"Details: The path {path!r} has an empty segment"
+                )
         elif not isinstance(segment, re.Pattern):
-            raise ActionError(f"A path segment must be a string or a compiled regex: {segment!r}")
+            raise ActionError(
+                "The path is invalid. Check it and try again.\n"
+                f"Details: A path segment must be a string or a compiled regex: {segment!r}"
+            )
     return segments
 
 
@@ -132,7 +138,10 @@ def _not_found(
     return ElementNotFoundError(
         Diagnostic(
             kind="not_found",
-            message=f"No {kind} {describe_segment(segment)} {where} (available: {names})",
+            message=(
+                "Couldn't follow the path to the item. Check it in the Spy.\n"
+                f"Details: No {kind} {describe_segment(segment)} {where} (available: {names})"
+            ),
             locator=f"path({describe_segment(segment)})",
             searched_in=actions._short(root),
             match_count=0,

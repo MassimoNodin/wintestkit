@@ -82,6 +82,16 @@ class InvalidLocatorError(WtkError):
     """A locator cannot be evaluated: it names a property that is neither a UIA property nor a
     configured alias, or gives a value of the wrong type for it."""
 
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        if self.code is not None:
+            result["code"] = self.code
+        return result
+
 
 class ElementNotFoundError(LocatorError):
     """No element matched the locator."""

@@ -33,9 +33,11 @@ def read_property(element: TargetElement, name: str) -> Any:
         element = to_managed(cast(UIAElement, element))
     if config.backend == "uia" or not isinstance(element, WpfElement):
         raise InvalidLocatorError(
-            f"Managed key {target!r} requires the WPF backend; "
+            "Cannot read this property from this window. Use a WPF or WinForms window.\n"
+            f"Details: Managed key {target!r} requires the WPF backend; "
             f"backend: {config.backend}, window framework: {element.framework_id}. "
-            "Use backend: auto with a WPF window or a WinForms window."
+            "Use backend: auto with a WPF window or a WinForms window.",
+            code="managedKeyNeedsWpf",
         )
     path = parse_managed_key(target)
     if target == "type:Is":

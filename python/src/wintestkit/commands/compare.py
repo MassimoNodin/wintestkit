@@ -35,8 +35,13 @@ def _expected(test: dict[str, Any], baseline_uia: bool) -> bool:
     return (
         baseline_uia
         and error.get("type") == "InvalidLocatorError"
-        and str(error.get("message", "")).startswith("Managed key ")
-        and "requires the WPF backend" in error.get("message", "")
+        and (
+            error.get("code") == "managedKeyNeedsWpf"
+            or (
+                str(error.get("message", "")).startswith("Managed key ")
+                and "requires the WPF backend" in error.get("message", "")
+            )
+        )
     )
 
 

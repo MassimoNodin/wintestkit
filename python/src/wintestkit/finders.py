@@ -698,7 +698,8 @@ def _chain(parent: Parent, steps: Sequence[labels.Step]) -> Any:
         ):
             if pos + 1 == len(steps) or steps[pos + 1].kind != labels.WINFORMS_OBJECT:
                 raise ValueError(
-                    f"{step}: adapter step must be followed by a WinForms control step"
+                    "The Spy label isn't valid. Copy it again from the Spy.\n"
+                    f"Details: {step}: adapter step must be followed by a WinForms control step"
                 )
             adapter = labels.step_spec(step)
             spec = labels.step_spec(steps[pos + 1])
@@ -753,7 +754,10 @@ def from_label(parent: Parent | None, label: str) -> BoundElement:
         else:
             start = process(parsed.process)
     elif parent is None:
-        raise ValueError("from_label needs a parent unless the label starts with Process(...)")
+        raise ValueError(
+            "Cannot follow the Spy label. Provide a starting element or copy the full label.\n"
+            f"Details: from_label needs a parent unless the label starts with Process(...): {label}"
+        )
     return cast(BoundElement, _chain(start, parsed.steps))
 
 

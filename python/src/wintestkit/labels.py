@@ -113,10 +113,14 @@ class LabelSyntaxError(ValueError):
         if text:
             shown = text.replace("\n", " ").replace("\t", " ")
             super().__init__(
-                f"{message} at position {position}\n  {shown}\n  {' ' * min(position, len(shown))}^"
+                f"The Spy label isn't valid. Copy it again from the Spy.\n"
+                f"Details: {message} at position {position} in {shown}"
             )
         else:
-            super().__init__(message)
+            super().__init__(
+                f"The Spy label isn't valid. Copy it again from the Spy.\n"
+                f"Details: {message} at position {position}"
+            )
 
 
 # -- wildcards, text and quoting --------------------------------------------------------------

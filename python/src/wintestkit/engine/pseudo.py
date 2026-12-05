@@ -69,7 +69,10 @@ def read_any(target: Any, element: TargetElement | None, name: str) -> Any:
     if name == "visible_on_screen":
         return waits.element_state_ok(element, "visible")
     if element is None:
-        raise ActionError(f"{name} cannot be read: no element was found")
+        raise ActionError(
+            "Cannot read the property because the element was not found. Check its locator.\n"
+            f"Details: property {name!r}; no element was found"
+        )
     if name == "enabled":
         return element.is_enabled
     if name == "checked":
@@ -90,6 +93,9 @@ def read_any(target: Any, element: TargetElement | None, name: str) -> Any:
         from wintestkit import finders, model
 
         if not isinstance(target, model.BoundControl | model.BoundWindow):
-            raise ActionError("child_count needs a single element or window")
+            raise ActionError(
+                "Cannot count the children. Select a single element or window.\n"
+                "Details: child_count needs a single element or window"
+            )
         return finders.child_count_of(target)  # pyright: ignore[reportArgumentType]
     return read_property(element, name)

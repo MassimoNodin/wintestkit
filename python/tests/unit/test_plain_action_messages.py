@@ -113,3 +113,27 @@ def test_finder_failure_first_lines_are_plain() -> None:
         assert len(first) <= 160
         assert not banned.search(first)
         assert "\nDetails: " in message
+
+
+def test_label_and_path_failure_first_lines_are_plain() -> None:
+    from wintestkit.engine.navigate import split_path
+    from wintestkit.errors import InvalidLocatorError
+    from wintestkit.inspector.paths import parse_managed_key
+    from wintestkit.labels import LabelSyntaxError, parse_label
+
+    for error, action in [
+        (LabelSyntaxError, lambda: parse_label('WPFObject("Button"))')),
+        (ActionError, lambda: split_path("Root||Child")),
+        (InvalidLocatorError, lambda: parse_managed_key("clr:Bad..Path")),
+    ]:
+        with pytest.raises(error) as caught:
+            action()
+        message = str(caught.value)
+        first = message.splitlines()[0]
+        assert len(first) <= 160
+        assert not re.search(
+            r"\b(?:UIA|agent|payload|session|node|runtime id|dispatcher|deadline|budget|peer|hwnd|COM|PID|handle|candidates|[A-Za-z]+Pattern|[A-Za-z]+Error)\b|WPFObject\(",
+            first,
+            re.I,
+        )
+        assert "\nDetails: " in message
