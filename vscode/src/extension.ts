@@ -306,7 +306,15 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     } catch (error) {
       if (propagateErrors) throw error;
       log.error(String(error));
-      await vscode.window.showErrorMessage(String(error));
+      const data = (error as { data?: { code?: unknown; title?: unknown; actions?: unknown } })?.data;
+      if (typeof data?.code === "string" && typeof data.title === "string" && Array.isArray(data.actions)) {
+        const { managedFailure } = await import("./spy/managedSession");
+        const { showFailure } = await import("./errorActions");
+        const failure = managedFailure(error);
+        const connection = await servers.get(project).catch(() => undefined);
+        const appStatus = await connection?.client.request<AppStatusResult>("app.status", {}).catch(() => undefined);
+        await showFailure(failure, { failure, appUnderTest: !!failure.pid && !!appStatus?.pids.includes(failure.pid), python: connection?.python, output: log, isAppRunning: async () => (await connection?.client.request<AppStatusResult>("app.status", {}))?.running !== false, local: async actionId => { if (actionId === "retry") await action(project); } });
+      } else await vscode.window.showErrorMessage(String(error));
     } finally {
       await status.refresh();
     }

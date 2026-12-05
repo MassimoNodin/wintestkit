@@ -20,7 +20,7 @@ export function describeHolders(holders: InspectorHolder[]): string {
   return holders.map((holder) => `${holder.name} (PID ${holder.pid})`).join(", ");
 }
 
-async function inspectorHelper(python: string, action: string, holders?: InspectorHolder[]): Promise<InspectorHolder[]> {
+export async function inspectorHelper(python: string, action: string, holders?: InspectorHolder[]): Promise<InspectorHolder[]> {
   const script = path.join(__dirname, "..", "media", "inspector-locks.py");
   return await new Promise((resolve, reject) => {
     execFile(python, ["-I", script, action, ...(holders ? [JSON.stringify(holders)] : [])],

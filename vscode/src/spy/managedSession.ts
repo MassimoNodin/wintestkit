@@ -45,11 +45,19 @@ export function wpfNodeSession(nodeId: string | undefined): string | undefined {
   if (!nodeId || !isManagedNodeId(nodeId)) return;
   try { const parts: unknown = JSON.parse(nodeId.slice(nodeId.indexOf(":") + 1)); return Array.isArray(parts) && typeof parts[0] === "string" ? parts[0] : undefined; } catch { return; }
 }
-export type ManagedFailure = { code: string; hint: string; message: string; reason?: string; timings?: string; method?: string };
+export type ManagedFailure = { code: string; hint: string; message: string; title: string; nextStep: string; actions: string[]; app?: string; pid?: number; creationTimeUtc?: string; details?: Record<string, never>; reason?: string; timings?: string; method?: string };
 export function managedFailure(error: unknown): ManagedFailure {
   const detail = error as { message?: unknown; data?: { code?: unknown; hint?: unknown; method?: unknown; details?: Record<string, unknown> } } | undefined;
   const diagnostic = detail?.data?.details;
-  const failure: ManagedFailure = { code: typeof detail?.data?.code === "string" && detail.data.code || "attachFailed", hint: typeof detail?.data?.hint === "string" ? detail.data.hint : typeof detail?.message === "string" ? detail.message : "", message: typeof detail?.message === "string" ? detail.message : "Inspector attachment failed" };
+  const data = detail?.data as ({ title?: unknown; nextStep?: unknown; actions?: unknown; app?: unknown; pid?: unknown; creationTimeUtc?: unknown }) | undefined;
+  const failure: ManagedFailure = { code: typeof detail?.data?.code === "string" && detail.data.code || "attachFailed", hint: typeof detail?.data?.hint === "string" ? detail.data.hint : typeof detail?.message === "string" ? detail.message : "", message: typeof detail?.message === "string" ? detail.message : "Inspector attachment failed", title: "", nextStep: "", actions: [] };
+  failure.title = typeof data?.title === "string" ? data.title : failure.message;
+  failure.nextStep = typeof data?.nextStep === "string" ? data.nextStep : failure.hint;
+  failure.actions = Array.isArray(data?.actions) && data.actions.every((action: unknown) => typeof action === "string") ? data.actions : ["retry", "details"];
+  if (typeof data?.app === "string") failure.app = data.app;
+  if (typeof data?.pid === "number") failure.pid = data.pid;
+  if (typeof data?.creationTimeUtc === "string") failure.creationTimeUtc = data.creationTimeUtc;
+  if (diagnostic !== undefined) failure.details = diagnostic as Record<string, never>;
   if (typeof diagnostic?.reason === "string") failure.reason = diagnostic.reason;
   if (typeof detail?.data?.method === "string") failure.method = detail.data.method;
   if (diagnostic) failure.timings = ["queuedMs", "ranMs", "runningForMs", "escalated"].filter(key => diagnostic[key] !== undefined).map(key => `${key}=${String(diagnostic[key])}`).join(" ");
@@ -115,6 +123,7 @@ export class ManagedInspector {
     if (!keepState) { this.failure = failure; this.state = managedErrorState(error); }
     facts ??= this.targetOf(this.nodeId) ?? (this.session ? { executable: this.executable, process: this.session.process } : undefined);
     const known = facts && facts.executable !== "unknown" ? facts : this.targetOf(this.nodeId) ?? facts;
+    if (known && (failure.pid === undefined || failure.pid === known.process.pid)) { failure.pid ??= known.process.pid; failure.creationTimeUtc ??= known.process.creationTimeUtc; }
     const sentence = (value: string) => value.replace(/[.\s]+$/, "");
     const method = failure.method || request || "unknown";
     const key = `${facts?.process.pid ?? "unknown"}:${facts?.process.creationTimeUtc ?? "unknown"}:${failure.code}:${failure.reason ?? "unknown"}:${method}`;
@@ -205,32 +214,32 @@ export class ManagedInspector {
       return session;
     } catch (error) { if (this.current(seq, node, oldSession)) this.fail(error, facts ?? this.targetOf(node)); return; }
   }
-  treeFailure?: { code: string; hint: string; message?: string };
-  async reportTreeFailure(nodeId: string, blocked: { code: string; hint: string; message?: string }): Promise<void> {
+  treeFailure?: ManagedFailure;
+  async reportTreeFailure(nodeId: string, blocked: { code: string; hint: string; message?: string }): Promise<ManagedFailure> {
     const facts = await this.requestPicked(nodeId, (id) => this.client.request<InspectManagedIdentifyResult>("inspect.managed.identify", { nodeId: id })).catch(() => undefined);
-    this.fail({ message: blocked.message || "Inspector attachment failed", data: blocked }, facts?.process ? facts : this.targetOf(nodeId));
+    return this.fail({ message: blocked.message || "Inspector attachment failed", data: blocked }, facts?.process ? facts : this.targetOf(nodeId));
   }
   async attachTree(nodeId: string, process: { pid: number; creationTimeUtc: string }, automatic = false): Promise<boolean> {
     this.treeFailure = undefined;
     const unavailable = !vscode.workspace.isTrusted ? WORKSPACE_NOT_TRUSTED : !this.visible ? INSPECTOR_MISSING : undefined;
-    if (unavailable) { const { code, hint } = this.fail({ message: unavailable.hint, data: unavailable }, { executable: this.executable, process }); this.treeFailure = { code, hint }; return false; }
+    if (unavailable) { this.treeFailure = this.fail({ message: unavailable.hint, data: unavailable }, { executable: this.executable, process }); return false; }
     if (this.session?.state === "ready" && identityKey(this.session.process) === identityKey(process)) { this.lastFailureKey = undefined; return true; }
     let facts: InspectManagedIdentifyResult | undefined;
     try {
       facts = await this.requestPicked(nodeId, (id) => this.client.request<InspectManagedIdentifyResult>("inspect.managed.identify", { nodeId: id }));
       this.executable = facts.executable; this.rememberTarget(`node:${nodeId}`, facts);
       if (identityKey(facts.process) !== identityKey(process)) {
-        this.treeFailure = { code: "processChanged", hint: "The target process changed. Refresh the object tree and try again." };
+        this.treeFailure = managedFailure({ message: "The target process changed.", data: { code: "processChanged", hint: "Refresh the object tree and try again." } });
         return false;
       }
       if (automatic && !facts.appUnderTest && !isManagedProcessConfirmed(process)) return false;
       if (!await confirmProcess(facts)) return false;
       const result = await this.client.request<InspectManagedAttachResult>("inspect.managed.attach", { process, ...(this.capability ? { hostCapability: this.capability } : {}) });
       if (result.state === "ready") { this.flushStalls(); this.session = { ...result, process: { ...result.process } }; this.state = "ready"; this.failure = undefined; this.lastFailureKey = undefined; this.rememberTarget(`session:${result.sessionId}`, { executable: facts.executable, process: facts.process }); }
-      if (result.state !== "ready") { const { code, hint } = this.fail({ message: `Inspector attachment ended in state ${result.state}`, data: { code: result.error || "attachFailed" } }, facts); this.treeFailure = { code, hint }; }
+      if (result.state !== "ready") { this.treeFailure = this.fail({ message: `Inspector attachment ended in state ${result.state}`, data: { code: result.error || "attachFailed" } }, facts); }
       return result.state === "ready";
     } catch (error) {
-      const { code, hint, message } = this.fail(error, facts ?? { executable: this.targetOf(nodeId)?.executable ?? "unknown", process }); this.treeFailure = message === hint ? { code, hint } : { code, hint, message };
+      this.treeFailure = this.fail(error, facts ?? { executable: this.targetOf(nodeId)?.executable ?? "unknown", process });
       return false;
     }
   }

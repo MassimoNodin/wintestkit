@@ -285,7 +285,7 @@ describe("managed Spy host", () => {
 
 
 it("extracts errors and logs each attachment attempt once", async () => {
-  expect(managedFailure({ message: "reason", data: { code: "alreadyAttached", hint: "hint" } })).toEqual({ code: "alreadyAttached", hint: "hint", message: "reason" });
+  expect(managedFailure({ message: "reason", data: { code: "alreadyAttached", hint: "hint" } })).toMatchObject({ code: "alreadyAttached", hint: "hint", message: "reason", title: "reason", nextStep: "hint", actions: ["retry", "details"] });
   expect(managedFailure({ message: "reason", data: { code: "newCode", hint: "hint" } }).code).toBe("newCode");
   expect(managedFailure({ message: "reason" }).code).toBe("attachFailed");
   const log = vi.fn();
@@ -432,14 +432,14 @@ describe("honest managed failures", () => {
     const inspector = new ManagedInspector({ request } as unknown as JsonRpcClient, initialized(true), undefined, log);
     await inspector.select("node"); await inspector.attach(); await inspector.attach();
     expect(inspector.state).toBe("blocked by policy");
-    expect(inspector.failure).toEqual({ code: "workspaceNotTrusted", hint: "Trust this workspace to attach the inspector.", message: "The workspace is not trusted" });
+    expect(inspector.failure).toMatchObject({ code: "workspaceNotTrusted", hint: "Trust this workspace to attach the inspector.", message: "The workspace is not trusted" });
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0][0]).toContain("workspaceNotTrusted: The workspace is not trusted. Trust this workspace");
     // Choosing another object keeps the reason visible until the next attach attempt.
     await inspector.select("other");
     expect(inspector.failure?.code).toBe("workspaceNotTrusted");
     expect(await inspector.attachTree("node", facts.process)).toBe(false);
-    expect(inspector.treeFailure).toEqual({ code: "workspaceNotTrusted", hint: "Trust this workspace to attach the inspector." });
+    expect(inspector.treeFailure).toMatchObject({ code: "workspaceNotTrusted", hint: "Trust this workspace to attach the inspector." });
     expect(request).not.toHaveBeenCalled();
     mock.trusted = true;
   });

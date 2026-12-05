@@ -219,7 +219,7 @@ describe("Spy view bridge", () => {
     fixture.receive({ type: "expand", nodeId: "blocked" });
     fixture.receive({ type: "expand", nodeId: "attach" });
     await vi.waitFor(() => expect(fixture.sent).toContainEqual({ type: "wpfDetails", nodeId: "attach", missing: true }));
-    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "children", nodeId: "blocked", blocked: { code: "policy", hint: "Enable it" } })));
+    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "children", nodeId: "blocked", blocked: expect.objectContaining({ code: "policy", hint: "Enable it" }) })));
     await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "children", nodeId: "uia", nodes: [first] })));
     expect(mocks.request).toHaveBeenCalledWith("inspect.children", { nodeId: "wpf", tree: "objects", pageToken: "next" });
     fixture.provider.dispose();
@@ -239,7 +239,7 @@ describe("Spy view bridge", () => {
     const fixture = await create(undefined, undefined, undefined, true);
     fixture.receive({ type: "expand", nodeId: "window" });
     await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({
-      type: "children", nodeId: "window", nodes: [], blocked: { code: "childrenUnavailable", hint: "UI Automation failed" },
+      type: "children", nodeId: "window", nodes: [], blocked: expect.objectContaining({ code: "childrenUnavailable", hint: "UI Automation failed" }),
     })));
     fixture.provider.dispose();
   });
@@ -443,7 +443,7 @@ describe("Spy view bridge", () => {
     fixture.receive({ type: "pick" });
     await vi.waitFor(() => expect(latestSession()).toBeTypeOf("string"));
     mocks.notifications.get("spy.picked")?.({ sessionId: latestSession(), node: root, blocked: { code: "policy", hint: "Enable it" } });
-    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "children", nodeId: "window", blocked: { code: "policy", hint: "Enable it" } })));
+    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "children", nodeId: "window", blocked: expect.objectContaining({ code: "policy", hint: "Enable it" }) })));
     expect(mocks.request.mock.calls.some(([method]) => method === "inspect.properties")).toBe(false);
     fixture.provider.dispose();
   });
@@ -3269,7 +3269,7 @@ describe("Spy view bridge", () => {
         vi.setSystemTime(1000);
         const host = fixture.provider as unknown as { recovering: boolean; childrenPage(client: unknown, nodeId: string): Promise<unknown>; handle(message: unknown): Promise<void> };
         host.recovering = true;
-        expect(await host.childrenPage(fixture.client, "window")).toEqual({ blocked: { code: "attachFailed", hint: "Inspector unavailable" } });
+        expect(await host.childrenPage(fixture.client, "window")).toEqual({ blocked: expect.objectContaining({ code: "attachFailed", hint: "Inspector unavailable" }) });
         expect(await host.childrenPage(fixture.client, "window")).toEqual({ blocked: expect.objectContaining({ code: "reattachLimited" }) });
         expect(mocks.request.mock.calls.filter(([method]) => method === "inspect.managed.attach")).toHaveLength(1);
         await host.handle({ type: "treeAttach", nodeId: "window" });
