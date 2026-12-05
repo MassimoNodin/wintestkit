@@ -14,8 +14,8 @@ namespace WinTestKit.Inspector.Agent.Contracts
         /// <summary>False means objectStale (unknown, released, collected, or wrong generation).</summary>
         bool TryGet(string objectId, long generation, out object target, out Dispatcher dispatcher);
         /// <summary>
-        /// Gives back hand-outs. An object's lease (strong reference and weak entry) ends only when every hand-out of it
-        /// has been released; releasing more than are outstanding is clamped and reported, never freeing a live object.
+        /// Gives back hand-outs. Releasing the last hand-out clears the strong lease and removes the entry when safe.
+        /// Strong leases can also expire or be evicted. Over-releases are clamped and reported.
         /// </summary>
         ReleaseResult Release(IReadOnlyList<ReleaseItem> items);
     }
@@ -33,7 +33,7 @@ namespace WinTestKit.Inspector.Agent.Contracts
         /// </summary>
         long BeginRequest();
         void EndRequest(long token);
-        /// <summary>Counts handles that are about to be sent to the client, once per occurrence. Call before sending.</summary>
+        /// <summary>Counts handles about to be sent, once per occurrence, and leases live targets. Call before sending.</summary>
         void CountHandOuts(IReadOnlyList<KeyValuePair<string, long>> handles);
     }
 

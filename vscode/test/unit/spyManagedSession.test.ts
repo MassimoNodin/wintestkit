@@ -155,6 +155,16 @@ describe("managed Spy host", () => {
     await inspector.reportTreeFailure("n", blocked);
     expect(log.mock.calls).toEqual([["Spy .NET attach failed for C:/App.exe (PID 271): inspectorDisabled: Inspector attachment failed. Set [tool.wintestkit.inspector] enabled = true in the project config."]]);
   });
+  it("preserves blocked mismatch text and logs recovery as info", async () => {
+    const request = vi.fn(async () => facts), error = vi.fn(), info = vi.fn();
+    const inspector = new ManagedInspector({ request } as unknown as JsonRpcClient, initialized(true), undefined, error, undefined, undefined, undefined, info);
+    await inspector.reportTreeFailure("n", { code: "agentVersionMismatch", hint: "Restart", message: "A different inspector build is already loaded" });
+    expect(inspector.failure?.message).toBe("A different inspector build is already loaded");
+    expect(error.mock.calls[0][0]).toContain("A different inspector build is already loaded");
+    inspector.logExpandRecovered("Parent.Child");
+    expect(info).toHaveBeenCalledWith("Spy .NET expand of Parent.Child recovered: the object was read again.");
+    expect(error).toHaveBeenCalledTimes(1);
+  });
   it("hides absent capability and maps server codes", () => {
     expect(new ManagedInspector({} as JsonRpcClient, initialized(false)).visible).toBe(false);
     for (const [code, state] of Object.entries({ notAttached: "not enabled", payloadMissing: "not installed", unsupportedTarget: "unsupported target", blockedByPolicy: "blocked by policy", agentVersionMismatch: "restart required", attachFailed: "attach failed", mappingFailed: "mapping unavailable", sessionStale: "detached (idle)" })) expect(managedErrorState({ data: { code } })).toBe(state);
@@ -305,7 +315,8 @@ it("logs again after a different error, process, or successful session", async (
   expect(log).toHaveBeenCalledTimes(3);
   ready = true; await inspector.reuseTreeSession("n");
   inspector.invalidate(); ready = false; await inspector.reuseTreeSession("n");
-  expect(log).toHaveBeenCalledTimes(4);
+  expect(log).toHaveBeenCalledTimes(5);
+  expect(log.mock.calls[3][0]).toContain("Repeated 1 times.");
 });
 
 describe("honest managed failures", () => {
@@ -335,6 +346,32 @@ describe("honest managed failures", () => {
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0][0]).toContain("bindings withheld for the selected object");
     expect(log.mock.calls[0][0]).toContain("accessDenied");
+  });
+  it("keeps nested stale expansion failures on the row while selected-object failures change state", async () => {
+    const { inspector, log } = await attached(() => { throw { message: "Gone", data: { code: "objectStale", hint: "Read again" } }; });
+    const failures: string[] = [];
+    await inspector.members({ objectId: "child", generation: 1 }, (failure) => failures.push(failure.code));
+    expect(failures).toEqual(["objectStale"]); expect(inspector.state).toBe("ready"); expect(inspector.failure).toBeUndefined(); expect(log).toHaveBeenCalledTimes(1);
+    await inspector.members({ objectId: "root", generation: 1 });
+    expect(inspector.state).toBe("mapping unavailable"); expect(inspector.failure?.code).toBe("objectStale");
+  });
+  it("logs every nested failure with its path and object ID", async () => {
+    const { inspector, log } = await attached(() => { throw { message: "Gone", data: { code: "objectStale", hint: "Read again" } }; });
+    await inspector.members({ objectId: "a", generation: 1 }, () => {}, { path: "ResultsHost.VisibleItems", objectId: "a" });
+    await inspector.items({ objectId: "b", generation: 1 }, () => {}, { path: "ResultsHost.OtherItems", objectId: "b" });
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls[0][0]).toContain("at ResultsHost.VisibleItems (object a): objectStale: Gone. The object was garbage-collected; the Spy reads it again.");
+    expect(log.mock.calls[1][0]).toContain("at ResultsHost.OtherItems (object b): objectStale: Gone. The object was garbage-collected; the Spy reads it again.");
+  });
+  it("counts repeated selection failures and flushes them on selection change", async () => {
+    const { inspector, log } = await attached(() => { throw { message: "Gone", data: { code: "objectStale", hint: "Read again" } }; });
+    await inspector.members({ objectId: "root", generation: 1 });
+    await inspector.members({ objectId: "root", generation: 1 });
+    await inspector.members({ objectId: "root", generation: 1 });
+    expect(log).toHaveBeenCalledTimes(1);
+    await inspector.select("other");
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls[1][0]).toBe(`${log.mock.calls[0][0]} Repeated 2 times.`);
   });
   it("reports the real code, hint and a single log line when a request really fails", async () => {
     const mapping = { message: "Mapping failed", data: { code: "mappingFailed", hint: "Refresh the tree." } };

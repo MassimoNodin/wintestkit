@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import subprocess
 import sys
 import threading
@@ -521,3 +522,36 @@ def test_waiter_in_the_same_process_follows_the_owners_deadline_shift(
             assert waited is client and owner.result() is client
     finally:
         registry.close_all()
+
+
+def test_check_loaded_agent_hash_and_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from types import SimpleNamespace
+
+    agent = tmp_path / "expected.dll"
+    agent.write_bytes(b"expected")
+    digest = sessions._agent_hash(agent)
+    hello = SimpleNamespace(agent_sha256=digest, agent_path="loaded.dll")
+    sessions._check_loaded_agent(hello, 42, agent)
+    hello.agent_sha256 = "0" * 64
+    with pytest.raises(InspectorUnavailableError) as exc:
+        sessions._check_loaded_agent(hello, 42, agent)
+    assert exc.value.code == "agentVersionMismatch"
+    assert "loaded.dll" in str(exc.value) and str(agent) in str(exc.value)
+    calls = []
+    monkeypatch.setattr(
+        sessions, "_loaded_agent_mismatch", lambda pid, path: calls.append((pid, path)) or False
+    )
+    hello.agent_sha256 = None
+    sessions._check_loaded_agent(hello, 42, agent)
+    assert calls == [(42, agent)]
+
+
+def test_expected_agent_hash_is_cached(tmp_path: Path) -> None:
+    agent = tmp_path / "cached.dll"
+    agent.write_bytes(b"first")
+    first = sessions._agent_hash(agent)
+    agent.write_bytes(b"second")
+    assert sessions._agent_hash(agent) != first
+    assert sessions._agent_hash(agent) == hashlib.sha256(b"second").hexdigest()

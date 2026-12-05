@@ -1,7 +1,7 @@
 {
-  "extensionVersion": "0.3.1",
+  "extensionVersion": "0.3.2",
   "python": {
-    "minimum": "0.3.0rc1",
+    "minimum": "0.3.0rc2",
     "maximumExclusive": "0.4.0"
   },
   "protocolVersion": 1,

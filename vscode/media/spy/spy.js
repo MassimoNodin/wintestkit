@@ -816,6 +816,7 @@
   let selectedProperties;
   const expandedProperties = new Set();
   const expandedManaged = new Set();
+  const requestedManaged = new Set();
   let propertiesNodeId;
   const propertyToggles = new Map();
   const MAX_PROPERTY_DEPTH = 8;
@@ -912,7 +913,7 @@
     if (children.length) {
       const count = document.createElement("span");
       count.className = "property-count";
-      count.textContent = children.length + " nested";
+      count.textContent = "\u00b7 " + children.length + " nested";
       head.append(count);
     }
     const value = document.createElement("td");
@@ -988,10 +989,21 @@
     (pin || element("sidebar-mode")).focus({ preventScroll: true });
     post("basicProperty", { key, pinned });
   };
+  // Row icons for the Properties side bar, drawn inline so they match the chosen design exactly.
+  const ROW_ICON_STROKE = 'fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"';
+  const rowIcon = (paths) => `<svg viewBox="0 0 16 16" class="row-icon" aria-hidden="true" focusable="false">${paths}</svg>`;
+  const ROW_ICONS = {
+    pin: (filled) => rowIcon(`<path d="M10.2 1.8l4 4-1.6.4-2.3 2.3.3 2.6-1 1L4 6.5l1-1 2.6.3 2.3-2.3z" fill="${filled ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6.2 9.8L2.2 13.8" ${ROW_ICON_STROKE}/>`),
+    pencil: rowIcon(`<path d="M11.3 2.2l2.5 2.5-7.6 7.6-3.2.7.7-3.2zM9.8 3.7l2.5 2.5" ${ROW_ICON_STROKE}/>`),
+    chevronRight: rowIcon(`<path d="M6 3.5L10.5 8 6 12.5" ${ROW_ICON_STROKE}/>`),
+    chevronDown: rowIcon(`<path d="M3.5 6L8 10.5 12.5 6" ${ROW_ICON_STROKE}/>`),
+    refresh: rowIcon(`<path d="M13 8a5 5 0 1 1-1.6-3.7" ${ROW_ICON_STROKE}/><path d="M11.8 1.8v2.8H9" ${ROW_ICON_STROKE}/>`),
+  };
   const basicPin = (name, key, pinned) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "sidebar-pin codicon " + (pinned ? "codicon-pinned" : "codicon-pin");
+    button.className = "sidebar-pin";
+    button.innerHTML = ROW_ICONS.pin(pinned);
     button.dataset.key = key;
     button.setAttribute("aria-pressed", String(pinned));
     const label = pinned ? "Remove " + name + " from Basic view" : "Show " + name + " in Basic view";
@@ -1502,23 +1514,86 @@
   function fitNameColumn() {
     const table = element("sidebar-table"), head = table.querySelector("thead th");
     if (!head || !table.clientWidth) return;
-    head.style.width = "25%";
+    head.style.width = "48%";
     const key = selected + "|" + sidebarTab;
-    const measured = Math.max(0, ...[...table.querySelectorAll("tbody th[scope=row]")].map((cell) => cell.scrollWidth));
+    // Names are flex rows whose path prefix may shrink, so measure each row's head at its natural width.
+    table.classList.add("measure-names");
+    const measured = Math.max(0, ...[...table.querySelectorAll("tbody th[scope=row]")].map((cell) => { const head = cell.querySelector(".sidebar-row-head"); return head ? head.scrollWidth + 12 : cell.scrollWidth; }));
+    table.classList.remove("measure-names");
     const widest = Math.max(measured, nameWidth.key === key ? nameWidth.widest : 0);
     nameWidth = { key, widest };
-    if (widest) head.style.width = Math.max(25, Math.min(50, (widest + 2) / table.clientWidth * 100)).toFixed(1) + "%";
+    if (widest) head.style.width = Math.max(48, Math.min(50, (widest + 2) / table.clientWidth * 100)).toFixed(1) + "%";
   }
   if (typeof ResizeObserver !== "undefined") {
     let framePending = false;
     new ResizeObserver(() => {
       if (framePending) return;
       framePending = true;
-      requestAnimationFrame(() => { framePending = false; fitNameColumn(); });
+      requestAnimationFrame(() => { framePending = false; const place = readerPlace(); fitNameColumn(); keepReaderPlace(place); layoutStickyParents(); });
     }).observe(element("sidebar-table"));
   }
+  /**
+   * The reader's place in the Properties view: the first row in view (sticky parents excluded) and its height on
+   * screen. Rebuilding the rows, or refitting the name column so long values wrap differently, would otherwise move
+   * what the reader is looking at: a half-built page clamps the scroll, and rows above that grow or shrink push it.
+   */
+  function readerPlace() {
+    const page = document.scrollingElement;
+    if (!page || page.scrollTop <= 0) return undefined;
+    let row;
+    for (const candidate of element("sidebar-rows").querySelectorAll("tr.sidebar-row:not(.managed-open)")) {
+      const top = candidate.getBoundingClientRect().top;
+      if (top >= 0) { row = { key: candidate.dataset.key, top }; break; }
+    }
+    return { page, scrollTop: page.scrollTop, row };
+  }
+  /** Puts the row from readerPlace back at the same height, or the scroll position if that row is gone. */
+  function keepReaderPlace(place) {
+    if (!place) return;
+    const same = place.row && rowByKey(place.row.key);
+    if (same) { const shift = same.getBoundingClientRect().top - place.row.top; if (shift) place.page.scrollTop += shift; }
+    else if (place.page.scrollTop !== place.scrollTop) place.page.scrollTop = place.scrollTop;
+  }
+  /**
+   * Open parent rows stick below their group heading and any open ancestors, stacked by their real
+   * heights. A table cell stays stuck until the end of the whole table, so each parent is pushed up
+   * and out as the last row of its own children scrolls past, the way list section headers do.
+   */
+  function stickyScroller(from) {
+    for (let node = from.parentElement; node && node !== document.body; node = node.parentElement) {
+      const overflow = getComputedStyle(node).overflowY;
+      if ((overflow === "auto" || overflow === "scroll") && node.scrollHeight > node.clientHeight) return node;
+    }
+    return undefined;
+  }
+  function layoutStickyParents() {
+    const table = element("sidebar-table"); if (!table) return;
+    const scroller = stickyScroller(table), viewTop = scroller ? scroller.getBoundingClientRect().top : 0;
+    let headingHeight = 0, stack = [];
+    const place = (entry, end) => {
+      // A row without a layout box (hidden view) gives no position: keep the stacked place until it is laid out.
+      const rect = end.getBoundingClientRect(), height = entry.row.offsetHeight;
+      const pushed = rect.height || rect.bottom ? Math.min(entry.top, rect.bottom - viewTop - height) : entry.top;
+      entry.row.style.setProperty("--sticky-top", `${pushed}px`);
+    };
+    const close = (depth, previous) => { while (stack.length && stack[stack.length - 1].depth >= depth) place(stack.pop(), previous); };
+    let previous;
+    for (const row of table.querySelectorAll("tbody > tr")) {
+      if (row.classList.contains("sidebar-group")) { if (previous) close(0, previous); headingHeight = row.offsetHeight; previous = row; continue; }
+      const depth = Number(row.dataset.depth || 0);
+      if (depth && previous) close(depth, previous);
+      if (row.classList.contains("managed-open")) stack.push({ row, depth, top: headingHeight + stack.reduce((sum, open) => sum + open.row.offsetHeight, 0) });
+      previous = row;
+    }
+    if (previous) close(0, previous);
+  }
+  let stickyFrame = false;
+  const scheduleSticky = () => { if (stickyFrame) return; stickyFrame = true; requestAnimationFrame(() => { stickyFrame = false; layoutStickyParents(); }); };
+  document.addEventListener("scroll", scheduleSticky, { capture: true, passive: true });
+  window.addEventListener("resize", scheduleSticky);
   function renderSidebar() {
     const body = element("sidebar-rows"), empty = element("sidebar-empty");
+    const place = readerPlace();
     const focusedKey = document.activeElement?.closest?.("tr.sidebar-row")?.dataset?.key;
     const formField = document.activeElement?.closest?.("tr.invoke-row") ? document.activeElement : undefined;
     const formFocus = formField && { id: formField.id, caret: typeof formField.selectionStart === "number" ? [formField.selectionStart, formField.selectionEnd] : undefined };
@@ -1548,7 +1623,16 @@
     const everything = sidebarShowAll || !!query;
     const pinnedOnly = sidebarTab === "properties" && !everything;
     const group = (name, rows) => {
-      const matched = rows.filter((row) => (name === "Process" || (name === "Standard" && selectedProperties?.process) || !pinnedOnly || basicSet.has(name + "/" + row.name)) && (row.searchContext || matches(row.name, row.value)));
+      // A nested row is in the Basic view when its parent is shown there, or when it is pinned itself under its
+      // own key (the one its pin uses). Its bare name alone would match an unrelated top-level pin (ClrClassName).
+      const shownAt = [];
+      const inBasic = (row) => {
+        const depth = row.depth || 1, key = name + "/" + (depth > 1 ? row.rowKey || row.name : row.name);
+        const shown = name === "Process" || (name === "Standard" && selectedProperties?.process) || !pinnedOnly || basicSet.has(key) || (depth > 1 && !!shownAt[depth - 1]);
+        shownAt[depth] = shown;
+        return shown;
+      };
+      const matched = rows.filter((row) => inBasic(row) && (row.searchContext || matches(row.name, row.value)));
       const emptyBindings = name === "Bindings" && !matched.length && !query && sidebarShowAll && managedSnapshot?.object;
       if (!matched.length && !emptyBindings) return;
       if (body.children.length) {
@@ -1561,42 +1645,64 @@
       button.setAttribute("aria-expanded", String(!sidebarCollapsed[name])); th.append(button); heading.append(th); body.append(heading);
       if (sidebarCollapsed[name]) { count += matched.length; return; }
       if (emptyBindings) { const row = document.createElement("tr"), cell = document.createElement("td"); cell.colSpan = 3; cell.className = "muted"; cell.textContent = "No bindings"; row.append(cell); body.append(row); return; }
-      const openHeights = [];
-      for (const item of matched) {
+      for (const [index, item] of matched.entries()) {
+        // The next visible row at this depth determines whether the branch continues.
+        const continues = (depth) => {
+          for (let next = index + 1; next < matched.length; next++) {
+            const nextDepth = matched[next].depth || 1;
+            if (nextDepth <= depth) return nextDepth === depth;
+          }
+          return false;
+        };
         const key = name + "/" + (item.depth > 1 ? item.rowKey || item.name : item.name);
         item.group = name; rowItems.set(key, item);
-        const row = document.createElement("tr"); row.className = "property-row sidebar-row"; row.dataset.name = item.name; row.dataset.key = key; if (item.depth > 1) { row.classList.add("nested"); row.style.setProperty("--depth", item.depth - 1); } if (item.openParent) { row.classList.add("managed-open"); row.style.setProperty("--depth", item.depth - 1); }
+        const row = document.createElement("tr"); row.className = "property-row sidebar-row"; row.dataset.name = item.name; row.dataset.key = key; row.dataset.depth = String(item.depth || 1); if (item.depth > 1) { row.classList.add("nested"); row.style.setProperty("--depth", item.depth - 1); } if (item.openParent) { row.classList.add("managed-open"); row.style.setProperty("--depth", item.depth - 1); }
         const th = document.createElement("th"); th.scope = "row"; th.title = rowTooltip(item);
         const head = document.createElement("div"); head.className = "sidebar-row-head";
-        for (let level = 0; level < (item.depth || 1) - 1; level++) { const rail = document.createElement("span"); rail.className = "nesting-rail"; rail.style.setProperty("--level", level); th.append(rail); }
-        const pinSlot = document.createElement("span"), kindSlot = document.createElement("span"), toggleSlot = document.createElement("span"), marker = document.createElement("span"), label = document.createElement("span");
-        pinSlot.className = "sidebar-pin-slot"; kindSlot.className = "sidebar-kind-slot"; toggleSlot.className = "sidebar-toggle-slot"; marker.className = "settable-marker"; label.className = "sidebar-name";
-        if (item.kind) kindSlot.dataset.kind = item.kind;
-        if (item.link) { const link = managedButton(item.name, item.link); link.className = "sidebar-link"; label.append(link); } else label.textContent = item.name;
-        head.append(pinSlot, kindSlot, toggleSlot, marker, label); th.append(head);
+        const depth = item.depth || 1;
+        for (let level = 1; level < depth; level++) {
+          if (level < depth - 1 && !continues(level + 1)) continue;
+          const connector = document.createElement("span");
+          connector.className = "tree-connector " + (level === depth - 1 ? (continues(depth) ? "tree-branch" : "tree-last") : "tree-continuation");
+          connector.style.setProperty("--level", level - 1); th.append(connector);
+        }
+        const pinSlot = document.createElement("span"), toggleSlot = document.createElement("span"), label = document.createElement("span");
+        pinSlot.className = "sidebar-pin-slot"; toggleSlot.className = "sidebar-toggle-slot"; label.className = "sidebar-name";
+        if (item.link) { const link = managedButton(item.name, item.link); link.className = "sidebar-link"; label.append(link); }
+        else {
+          if (depth > 1 && item.path) {
+            const prefix = document.createElement("span"); prefix.className = "sidebar-path-prefix";
+            prefix.textContent = item.path.slice(0, item.path.length - item.path.split(/\.(?![^[]*\])|(?=\[)/).pop().length);
+            label.append(prefix);
+          }
+          const own = document.createElement("span"); own.className = "sidebar-own-name"; own.textContent = item.name; label.append(own);
+        }
+        if (item.managedProperty && item.writable) { const marker = document.createElement("span"); marker.className = "settable-marker"; marker.innerHTML = ROW_ICONS.pencil; marker.title = "Settable"; marker.setAttribute("aria-label", "Settable"); label.append(marker); }
+        // The pin stays at the left edge; each nesting level moves the chevron and name 24px right.
+        if (depth > 1) toggleSlot.style.marginLeft = `${(depth - 1) * 24 + 2}px`;
+        head.append(pinSlot, toggleSlot, label); th.append(head);
         const value = document.createElement("td");
         if (item.select) { const button = managedButton(String(item.value), () => nodes.has(item.select) ? choose(item.select) : post("select", { nodeId: item.select })); value.append(button); }
         else if (!item.link) value.textContent = displayValue(item);
         if (item.tooltip) value.title = item.tooltip;
         if (item.error) value.classList.add("error");
-        if (item.countLabel) { const badge = document.createElement("span"); badge.className = "property-count"; badge.textContent = item.countLabel; value.append(badge); }
+        if (item.countLabel) { const badge = document.createElement("span"); badge.className = "property-count"; badge.textContent = "\u00b7 " + item.countLabel; value.append(badge); }
         if (item.context) { const tag = document.createElement("span"); tag.className = "managed-context"; tag.textContent = item.context; tag.title = item.context === "property" ? "Property: shown here because it is open" : "Field: shown here because it is open"; label.append(tag); }
         const actions = document.createElement("td"); actions.className = "property-actions";
-        if (item.managedProperty && item.writable) { marker.classList.add("codicon", "codicon-edit"); marker.title = "Settable"; marker.setAttribute("aria-label", "Settable"); } else marker.setAttribute("aria-hidden", "true");
         const toggle = item.toggle || (item.menu?.expand ? { expanded: false, label: "Expand " + item.name, run: () => post("managedExpand", item.menu.address) } : undefined);
-        if (toggle) { const button = document.createElement("button"); button.type = "button"; button.className = "property-toggle codicon " + (toggle.expanded ? "codicon-chevron-down" : "codicon-chevron-right"); button.setAttribute("aria-expanded", String(toggle.expanded)); button.setAttribute("aria-label", toggle.label); button.title = toggle.label; button.addEventListener("click", (event) => { event.stopPropagation(); toggle.run(); }); toggleSlot.append(button); }
+        if (toggle) { const button = document.createElement("button"); button.type = "button"; button.className = "property-toggle"; button.innerHTML = toggle.expanded ? ROW_ICONS.chevronDown : ROW_ICONS.chevronRight; button.setAttribute("aria-expanded", String(toggle.expanded)); button.setAttribute("aria-label", toggle.label); button.title = toggle.label; button.addEventListener("click", (event) => { event.stopPropagation(); toggle.run(); }); toggleSlot.append(button); }
         if (pinnable(name, item)) { const pinned = basicSet.has(key); pinSlot.append(basicPin(item.name, key, pinned)); row.classList.toggle("in-basic", pinned); }
         if (item.action) actions.append(item.action());
         else if (item.invoke || item.menu?.read) {
           const button = document.createElement("button"), icon = document.createElement("span");
           const invoke = item.invoke, label = invoke ? (item.input ? "Enter\u2026" : "Invoke\u2026") : "Read again";
-          button.type = "button"; button.className = "icon-button secondary row-action-button"; button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
-          button.disabled = !!invoke && !invoke.enabled; icon.className = "codicon " + (invoke ? "codicon-play" : "codicon-refresh"); icon.setAttribute("aria-hidden", "true"); button.append(icon);
+          button.type = "button"; button.className = invoke ? "icon-button secondary row-action-button" : "row-action-button read-again"; button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
+          button.disabled = !!invoke && !invoke.enabled;
+          if (invoke) { icon.className = "codicon codicon-play"; icon.setAttribute("aria-hidden", "true"); button.append(icon); } else button.innerHTML = ROW_ICONS.refresh;
           button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { if (item.rowKey) expandedManaged.delete(item.rowKey); post("managedRead", item.menu.address); } }); actions.append(button);
         }
         row.tabIndex = 0;
         if (item.link) { th.colSpan = 2; row.append(th, value); } else row.append(th, value, actions); body.append(row); count++;
-        if (item.managed) { const depth = Math.max(0, (item.depth || 1) - 1); openHeights.length = depth; if (item.openParent) { row.style.setProperty("--sticky-top", `${(heading.offsetHeight || th.offsetHeight || 24) + openHeights.reduce((sum, height) => sum + (height || 0), 0)}px`); openHeights[depth] = row.offsetHeight || 24; } }
         for (const extra of item.after?.() || []) body.append(extra);
       }
     };
@@ -1730,6 +1836,8 @@
       element(id).title = labelCopy[field] ? title : templateParts ? "Labels read with template parts shown cannot be pasted into code" : "This object has no label the Python library can read";
     }
     fitNameColumn();
+    keepReaderPlace(place);
+    layoutStickyParents();
     if (focusedKey !== undefined) rowByKey(focusedKey)?.focus({ preventScroll: true });
     const refocused = formFocus?.id ? element(formFocus.id) : undefined;
     if (refocused) { refocused.focus({ preventScroll: true }); if (formFocus.caret) try { refocused.setSelectionRange(...formFocus.caret); } catch { /* not a text field */ } }
@@ -1756,21 +1864,25 @@
         return { ...row, autoStatus: managedReadable(row.member) ? row.autoStatus : dp.autoStatus, member: managedReadable(row.member) ? row.member : { ...dp.member, name: row.member.name, category: "dependencyProperty" }, dependencyRow: dp, value: value && { ...value, dependencySource: dp.value?.dependencySource || value.dependencySource } };
       });
     };
-    const flatten = (rows, scope, names = [], keys = [], inheritedField = false, validKey = true, ancestorStatic) => sort(mergeRows(rows)).flatMap((row) => {
+    const flatten = (rows, scope, names = [], keys = [], inheritedField = false, validKey = true, ancestorStatic, showAll = false) => sort(mergeRows(rows)).flatMap((row) => {
       if (!(root && !names.length) && !visible(row)) return [];
       const m = row.member, v = row.value, ownField = row.item ? inheritedField : isField(row), pathNames = [...names, m.name], path = pathNames.reduce((joined, name) => joined + (joined && !name.startsWith("[") ? "." : "") + name, ""), pathKeys = [...keys, m.memberKey], openKey = JSON.stringify([root?.scope || "", ...pathKeys]), open = expandedManaged.has(openKey);
       const address = { memberKey: m.memberKey, ...(scope ? { scope } : {}) }, text = managedValueText(row), kids = row.children || [];
-      const below = open ? flatten(kids, row.id, pathNames, pathKeys, ownField, validKey && !row.item && m.visibility === "public" && (m.pathSegment?.kind === "property" || (m.category === "dependencyProperty" && m.pathSegment?.kind === "dependency")), ancestorStatic ?? (!!m.isStatic || m.category === "staticField")) : [];
-      const match = !query || m.name.toLowerCase().includes(query) || text.toLowerCase().includes(query), descendantsMatch = below.some((item) => item.searchContext || item.name.toLowerCase().includes(query));
+      if (row.children || row.expandError) requestedManaged.delete(row.id);
+      if (open && v?.status === "ok" && ["object", "array"].includes(v.kind) && !row.children && !row.expandError && !requestedManaged.has(row.id)) { requestedManaged.add(row.id); post("managedExpand", address); }
+      const match = !query || m.name.toLowerCase().includes(query) || text.toLowerCase().includes(query);
+      const below = open ? flatten(kids, row.id, pathNames, pathKeys, ownField, validKey && !row.item && m.visibility === "public" && (m.pathSegment?.kind === "property" || (m.category === "dependencyProperty" && m.pathSegment?.kind === "dependency")), ancestorStatic ?? (!!m.isStatic || m.category === "staticField"), showAll || match) : [];
+      const descendantsMatch = below.some((item) => item.searchContext || item.name.toLowerCase().includes(query) || String(item.value ?? "").toLowerCase().includes(query));
       const context = ownField !== fields && open && below.length > 0;
-      if ((ownField !== fields && !context) || (query && !match && !descendantsMatch)) return [];
+      if ((ownField !== fields && !context) || (query && !showAll && !match && !descendantsMatch)) return [];
       const binding = (managedSnapshot?.bindings || []).find((item) => item.memberKey === m.memberKey || item.memberKey === row.dependencyRow?.member.memberKey);
       const facts = Object.fromEntries((rows || []).filter((item) => item.member.category === "typeMetadata").map((item) => [item.member.name, item.value?.scalar]));
       const keyOk = validKey && !row.item && m.visibility === "public" && (m.pathSegment?.kind === "property" || (m.category === "dependencyProperty" && m.pathSegment?.kind === "dependency")) && pathNames.every((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
       const count = mergeRows(kids).filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) === fields).length;
-      const result = { managed: true, managedProperty: !row.item && ["clrProperty", "staticProperty", "dependencyProperty", "attachedProperty"].includes(m.category), writable: m.writable === true, rowKey: openKey, depth: pathNames.length, kind: m.category, category: root?.group?.category || (context ? (fields ? "clrField" : "clrProperty") : m.category), isStatic: ancestorStatic ?? (context ? !!below[0]?.isStatic : !!m.isStatic || m.category === "staticField"), name: (root && !names.length ? root.prefix || "" : "") + displayName(m) + (isField(row) && (rows || []).filter((item) => isField(item) && item.member.name === m.name).length > 1 ? ` (${m.declaringType})` : ""), path, value: text, tooltip: v?.runtimeType, searchContext: !!query && !match && descendantsMatch, context: context ? (ownField ? "field" : "property") : undefined, openParent: open, countLabel: open ? `${count} ${fields ? "fields" : "properties"}` : undefined,
-        description: [["Name", m.name], ["Value", text], ...(names.length ? [["Path", path], ...(keyOk ? [["Test key", "clr:" + path]] : [])] : []), ["Declared type", m.declaredType], ["Runtime type", v?.runtimeType], ["Declaring type", m.declaringType], ["Kind", row.item ? (m.name === "Count" ? "Item count" : "Collection item") : ({ dependencyProperty: "Dependency property", attachedProperty: "Attached property", staticProperty: "Static property", clrProperty: "CLR property", typeMetadata: "Type metadata" })[m.category]], ["Category", m.category], ...(row.dependencyRow ? [["Dependency property", "Yes"], ...Object.entries(row.dependencyRow.member.dependency || {}).map(([key, value]) => [key, String(value)])] : []), ["Value source", v?.dependencySource?.baseValueSource], ["Binding", binding && [binding.kind, binding.status, binding.path].filter(Boolean).join("; ")], ...(m.category === "typeMetadata" && m.name === "FullName" ? [["Assembly", facts.AssemblyName], ["Assembly-qualified name", facts.AssemblyQualifiedName], ["Base types", facts.BaseTypes]] : [])],
-        toggle: (v?.status === "ok" && ["object", "array"].includes(v.kind)) || (row.resource && !v) ? { expanded: open, label: (open ? "Collapse " : "Expand ") + m.name, run: () => { if (!expandedManaged.delete(openKey)) { expandedManaged.add(openKey); if (!row.children) post("managedExpand", address); } renderSidebar(); } } : undefined,
+      const shown = below.filter((item) => item.depth === pathNames.length + 1 && !item.context).length;
+      const result = { managed: true, managedProperty: !row.item && ["clrProperty", "staticProperty", "dependencyProperty", "attachedProperty"].includes(m.category), writable: m.writable === true, rowKey: openKey, depth: pathNames.length, kind: m.category, category: root?.group?.category || (context ? (fields ? "clrField" : "clrProperty") : m.category), isStatic: ancestorStatic ?? (context ? !!below[0]?.isStatic : !!m.isStatic || m.category === "staticField"), name: (root && !names.length ? root.prefix || "" : "") + displayName(m) + (isField(row) && (rows || []).filter((item) => isField(item) && item.member.name === m.name).length > 1 ? ` (${m.declaringType})` : ""), path, value: text, tooltip: v?.runtimeType, searchContext: !!query && (showAll || (!match && descendantsMatch)), context: context ? (ownField ? "field" : "property") : undefined, openParent: open, countLabel: open && row.children ? `${query && !showAll && !match && shown < count ? `${shown} of ` : ""}${count} ${fields ? "fields" : "members"}` : undefined,
+        description: [["Name", m.name], ["Value", text], ...(names.length ? [["Path", path], ...(keyOk ? [["Test key", "clr:" + path]] : [])] : []), ["Declared type", m.declaredType], ["Runtime type", v?.runtimeType], ["Declaring type", m.declaringType], ["Kind", row.item ? (m.name === "Count" ? "Item count" : "Collection item") : ({ dependencyProperty: "Dependency property", attachedProperty: "Attached property", staticProperty: "Static property", staticField: "Static field", clrField: "CLR field", clrProperty: "CLR property", typeMetadata: "Type metadata" })[m.category]], ["Category", m.category], ...(row.dependencyRow ? [["Dependency property", "Yes"], ...Object.entries(row.dependencyRow.member.dependency || {}).map(([key, value]) => [key, String(value)])] : []), ["Value source", v?.dependencySource?.baseValueSource], ["Binding", binding && [binding.kind, binding.status, binding.path].filter(Boolean).join("; ")], ...(m.category === "typeMetadata" && m.name === "FullName" ? [["Assembly", facts.AssemblyName], ["Assembly-qualified name", facts.AssemblyQualifiedName], ["Base types", facts.BaseTypes]] : [])],
+        toggle: (v?.status === "ok" && ["object", "array"].includes(v.kind)) || (row.resource && !v) ? { expanded: open, label: (open ? "Collapse " : "Expand ") + m.name, run: () => { if (!expandedManaged.delete(openKey)) { expandedManaged.add(openKey); if (!row.children && !requestedManaged.has(row.id)) { requestedManaged.add(row.id); post("managedExpand", address); } } renderSidebar(); } } : undefined,
         menu: { address, name: m.name, read: managedReadable(m), copyValue: managedReadable(m) && v?.status === "ok" && v.scalar !== undefined && !["object", "array", "unavailable"].includes(v.kind), expand: v?.status === "ok" && ["object", "array"].includes(v.kind) } };
       if (!row.item && m.parameters?.length) {
         const label = m.name + "[" + m.parameters.map((parameter) => parameter.type.split(".").pop() + " " + parameter.name).join(", ") + "]";
@@ -1781,7 +1893,8 @@
       const itemMore = open && row.itemPage?.nextToken ? [{ category: result.category, isStatic: result.isStatic, depth: pathNames.length + 1, name: "Load more items", value: "Partial list", noMenu: true, action: () => managedButton("Load more", () => post("managedLoadMore", { group: "items:" + row.id })) }] : [];
       const otherCount = open ? mergeRows(kids).filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) !== fields).length : 0;
       const other = otherCount ? [{ managed: true, rowKey: openKey + ":other", depth: pathNames.length + 1, category: result.category, isStatic: result.isStatic, name: `${otherCount} ${fields ? "properties" : "fields"}: show in the ${fields ? "Properties" : "Fields"} tab`, value: "", noMenu: true, link: () => { sidebarTab = fields ? "properties" : "fields"; renderSidebar(); const target = rowByKey((fields ? ".NET/" : (result.isStatic ? "Static fields/" : "Instance fields/")) + (pathNames.length > 1 ? openKey : result.name)); if (target) { target.style.scrollMarginTop = target.style.getPropertyValue("--sticky-top") || "24px"; target.scrollIntoView?.({ block: "start" }); } } }] : [];
-      return [result, ...below, ...itemMore, ...more, ...other];
+      const error = open && row.expandError ? [{ managed: true, searchContext: true, depth: pathNames.length + 1, category: result.category, isStatic: result.isStatic, name: row.expandError, value: "", error: true, noMenu: true, action: () => managedButton("Retry", () => post("managedExpand", address)) }] : [];
+      return [result, ...error, ...below, ...itemMore, ...more, ...other];
     });
     return flatten(root ? root.rows : managedSnapshot?.rows, root?.scope);
   }
@@ -1805,7 +1918,7 @@
     invokeForm = undefined; inputSelection = undefined; inputDrafts.clear(); inputResults.clear();
     standardLocatorRequested = undefined;
     propertiesNodeId = undefined;
-    expandedProperties.clear(); expandedManaged.clear(); expandedBindings.clear(); expandedStyling.clear();
+    expandedProperties.clear(); expandedManaged.clear(); requestedManaged.clear(); expandedBindings.clear(); expandedStyling.clear();
     renderAllProperties();
   };
   // Whether the selected object has an on-screen rectangle to outline.
@@ -2731,7 +2844,7 @@
       if (!propertiesView || tutorialView) element("object-preview").hidden = true;
       else loadingPreview();
       // What was open belongs to the object it was opened on; picking another starts closed.
-      if (message.nodeId !== propertiesNodeId) { expandedProperties.clear(); expandedManaged.clear(); expandedBindings.clear(); expandedStyling.clear(); }
+      if (message.nodeId !== propertiesNodeId) { expandedProperties.clear(); expandedManaged.clear(); requestedManaged.clear(); expandedBindings.clear(); expandedStyling.clear(); }
       if (inputSelection !== message.nodeId) { inputSelection = message.nodeId; inputDrafts.clear(); inputResults.clear(); invokeForm = undefined; }
       propertiesNodeId = message.nodeId;
       revealNote = message.revealNote || "";

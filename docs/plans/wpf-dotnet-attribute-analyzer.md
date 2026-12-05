@@ -355,7 +355,7 @@ Each post-authentication pipe request is `{id, method, params}`. Each response i
 `{id, result}` or `{id, error: {code, message, details}}`. Authentication uses a single
 `session.hello` request with `{protocolMajor:1, protocolMinor:0, sessionId, token, process}`;
 response includes agentVersion, selected TFM, architecture, runtimeVersion, supported features,
-and process identity. Reject a different major; accept a minor only if all required features
+process identity, and optional agentPath and agentSha256. Reject a different major; accept a minor only if all required features
 are present. Do not send values before authentication.
 Feature identifiers are exactly `typeMetadata`, `clrMembers`, `dependencyProperties`,
 `bindings`, `exactUiaMapping`, and `batchReads`. A complete V1 agent must advertise all six;
@@ -469,7 +469,8 @@ snapshots when full. Invalid/expired tokens return `invalidPageToken`, never res
 
 Object handles are session UUID plus monotonic object counter plus generation; never memory
 addresses or object GetHashCode values. Use reference identity for the registry. Keep weak
-references by default and strong references only for bounded active leases. Re-read paths on
+references by default. Handed-out handles acquire strong leases until their last hand-out is released,
+evicted by the 256-handle least-recently-used cap, or idle for 30 seconds. Re-read paths on
 every operation; a DataContext change must not return a previously cached view model. Expired,
 collected, released, or prior-session handles return `objectStale`. Do not recycle object IDs.
 

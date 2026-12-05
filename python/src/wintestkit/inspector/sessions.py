@@ -9,6 +9,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -75,16 +76,58 @@ def _agent_active(pid: int) -> bool:
         return False
 
 
+def _agent_hash(agent: Path) -> str:
+    resolved = agent.resolve()
+    stat = resolved.stat()
+    return _agent_hash_cached(resolved, stat.st_size, stat.st_mtime_ns)
+
+
+@lru_cache(maxsize=128)
+def _agent_hash_cached(agent: Path, size: int, mtime_ns: int) -> str:
+    return hashlib.sha256(agent.read_bytes()).hexdigest()
+
+
+def _loaded_agent_path(pid: int, agent: Path) -> Path | None:
+    try:
+        return next(
+            (
+                Path(m)
+                for m in probe.agent_modules(pid)
+                if Path(m).name.casefold() == agent.name.casefold()
+            ),
+            None,
+        )
+    except (OSError, InspectorError):
+        return None
+
+
 def _loaded_agent_mismatch(pid: int, agent: Path) -> bool:
     try:
-        expected = hashlib.sha256(agent.read_bytes()).digest()
-        for module in probe.loaded_modules(pid):
+        expected = bytes.fromhex(_agent_hash(agent))
+        for module in probe.agent_modules(pid):
             loaded = Path(module)
             if loaded.name.casefold() == agent.name.casefold():
                 return hashlib.sha256(loaded.read_bytes()).digest() != expected
     except (OSError, InspectorError):
         return False
     return False
+
+
+def _check_loaded_agent(hello: Any, pid: int, agent: Path) -> None:
+    mismatch = (
+        hello.agent_sha256 != _agent_hash(agent)
+        if hello.agent_sha256 is not None
+        else _loaded_agent_mismatch(pid, agent)
+    )
+    if mismatch:
+        loaded = hello.agent_path or _loaded_agent_path(pid, agent) or "unknown path"
+        error = InspectorUnavailableError(
+            f"A different inspector build is already loaded in this process ({loaded}); "
+            f"restart the application to load {agent}.",
+            code="agentVersionMismatch",
+        )
+        error.details["loadedAgentPath"] = str(loaded) if loaded != "unknown path" else None
+        raise error
 
 
 def _validate_hwnd(hwnd: int | None, pid: int) -> None:
@@ -351,6 +394,7 @@ class SessionRegistry:
                 _remaining(deadline, entry.cancel)
 
             pipe = WindowsPipe.connect(settings.pipe_name, identity, deadline, check=check)
+
             client = InspectorClient.authenticate(
                 pipe,
                 facts,
@@ -360,6 +404,7 @@ class SessionRegistry:
                 deadline=deadline,
                 request_timeout=self._request_timeout,
                 on_closed=lambda closed: self._client_closed(identity, entry, closed),
+                check_agent=lambda hello: _check_loaded_agent(hello, identity.pid, agent),
                 **({"spy_invoke_capability": settings.spy_invoke_capability} if spy_invoke else {}),
             )
             _remaining(deadline, entry.cancel)
@@ -528,6 +573,11 @@ class SessionRegistry:
             if waiter is not None:
                 return waiter
         return None
+
+    def failure(self, identity: ProcessIdentity) -> InspectorError | None:
+        with self._lock:
+            entry = self._entries.get(identity)
+            return entry.error if entry else None
 
     def status(self, identity: ProcessIdentity) -> Session:
         self.get(identity)

@@ -20,9 +20,9 @@ whether the application is running; click it for **Launch App**, **Close App**, 
 
 ### Package compatibility
 
-The extension requires `wintestkit>=0.3.0rc1,<0.4.0` and RPC protocol 1. Its minimum is the Python version released with the extension. If installed, `wintestkit-inspector` must match the core package. Prereleases are accepted on the prerelease channel; stable releases reject them.
+The extension requires `wintestkit>=0.3.0rc2,<0.4.0` and RPC protocol 1. Its minimum is the Python version released with the extension. If installed, `wintestkit-inspector` must match the core package. Prereleases are accepted on the prerelease channel; stable releases reject them.
 
-An older or mismatched package blocks Spy and test runs. Select **Upgrade wintestkit to 0.3.0rc1** to install `wintestkit[inspector]==0.3.0rc1` in the selected interpreter and restart the server. A newer backend offers **Update Extension**. After a manual repair, use **Restart Server**.
+An older or mismatched package blocks Spy and test runs. Select **Upgrade wintestkit to 0.3.0rc2** to install `wintestkit[inspector]==0.3.0rc2` in the selected interpreter and restart the server. A newer backend offers **Update Extension**. After a manual repair, use **Restart Server**.
 
 ### Application controls
 

@@ -239,6 +239,104 @@ def loaded_modules(pid: int) -> tuple[str, ...]:
     return _modules(pid)
 
 
+class _MemoryBasicInformation(ctypes.Structure):
+    _fields_ = [
+        ("base", ctypes.c_void_p),
+        ("allocation_base", ctypes.c_void_p),
+        ("allocation_protect", wintypes.DWORD),
+        ("region_size", ctypes.c_size_t),
+        ("state", wintypes.DWORD),
+        ("protect", wintypes.DWORD),
+        ("type", wintypes.DWORD),
+    ]
+
+
+def _dos_path(path: str, devices: dict[str, str]) -> str:
+    for device, drive in sorted(devices.items(), key=lambda item: -len(item[0])):
+        if path.casefold().startswith(device.casefold() + "\\"):
+            return drive + path[len(device) :]
+    return path
+
+
+def _walk_mapped_regions(query: Any, mapped_name: Any, limit: int) -> tuple[str, ...]:
+    address = 0
+    paths: dict[str, str] = {}
+    while address < limit:
+        region = query(address)
+        if region is None:
+            break
+        base, size, kind = region
+        next_address = base + size
+        if size <= 0 or next_address <= address:
+            break
+        if kind in (0x1000000, 0x40000):  # MEM_IMAGE or MEM_MAPPED
+            path = mapped_name(address)
+            if path:
+                paths.setdefault(path.casefold(), path)
+        address = next_address
+    return tuple(paths.values())
+
+
+def mapped_images(pid: int) -> tuple[str, ...]:
+    """Enumerate file-backed mappings, including CLR-mapped assemblies."""
+    kernel, _ = _libraries()
+    kernel.VirtualQueryEx.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        ctypes.POINTER(_MemoryBasicInformation),
+        ctypes.c_size_t,
+    ]
+    kernel.VirtualQueryEx.restype = ctypes.c_size_t
+    kernel.QueryDosDeviceW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    kernel.QueryDosDeviceW.restype = wintypes.DWORD
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    psapi.GetMappedFileNameW.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        wintypes.LPWSTR,
+        wintypes.DWORD,
+    ]
+    psapi.GetMappedFileNameW.restype = wintypes.DWORD
+    handle = kernel.OpenProcess(0x0410, False, pid)
+    if not handle:
+        raise _failure("open target mappings", exited=True)
+    try:
+        devices: dict[str, str] = {}
+        for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+            drive = letter + ":"
+            buffer = ctypes.create_unicode_buffer(32768)
+            if kernel.QueryDosDeviceW(drive, buffer, len(buffer)):
+                devices[buffer.value] = drive
+
+        def query(address: int) -> tuple[int, int, int] | None:
+            info = _MemoryBasicInformation()
+            if not kernel.VirtualQueryEx(handle, address, ctypes.byref(info), ctypes.sizeof(info)):
+                return None
+            return (info.base or 0, info.region_size, info.type)
+
+        def name(address: int) -> str | None:
+            buffer = ctypes.create_unicode_buffer(32768)
+            if not psapi.GetMappedFileNameW(handle, address, buffer, len(buffer)):
+                return None
+            return _dos_path(buffer.value, devices)
+
+        return _walk_mapped_regions(query, name, 1 << (ctypes.sizeof(ctypes.c_void_p) * 8))
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def agent_modules(pid: int) -> tuple[str, ...]:
+    """Combine loader modules and mapped images, tolerating either lookup failing."""
+    paths: dict[str, str] = {}
+    for lookup in (loaded_modules, mapped_images):
+        try:
+            for path in lookup(pid):
+                paths.setdefault(path.casefold(), path)
+        except (OSError, InspectorUnavailableError):
+            pass
+    return tuple(paths.values())
+
+
 class _FixedFileInfo(ctypes.Structure):
     _fields_ = [
         (name, wintypes.DWORD)

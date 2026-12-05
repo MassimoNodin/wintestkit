@@ -7,6 +7,18 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+## [0.3.0rc2] - 2026-12-05
+
+Second 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc2"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc2"`) for WebView2 content.
+
+- **Spy Properties look:** nested members show their full path with the parent part muted (`BaseUri.Host`), a 24 px indent per level and tree connectors. The kind marks (dependency, attached, static) moved to the row tooltip, the settable pencil sits after the name, member counts read `· 17 members`, and Read again appears on hover. Open parent rows stick below their group heading and leave with their last member, also in a narrow panel. Refreshes keep the row you are reading in place instead of jumping to the top or shifting by a line.
+- **Expanding objects:** values that a getter builds on every call (for example a list) stay alive after they are read, so expanding them no longer shows "0 properties". If an expand still fails, the Spy reads the member again from its parent; when that fails too, the row shows the error with a Retry action instead of an empty object.
+- **Properties search:** a row that matches the search shows all its open members, and the count reads `3 of 17 members` when the search hides some.
+- **Basic view:** members of an object that is not in the Basic view no longer stay visible after switching off Show all properties.
+- **Loaded inspector check:** when another inspector build of the same version is already loaded in the application, attaching reports it with both file paths and asks for a restart instead of silently using it. `wtk doctor` shows the loaded agent and whether it matches the installed payload; a mismatch is a warning, not a failure of the machine.
+- **Spy log:** every failed nested expand is logged with its member path and object ID, recoveries are logged at info level, and repeated failures are counted instead of dropped.
+- **Label paths:** a finder search that continues after a deadline no longer resends a spent continuation, object labels round-trip when an element's content is an object, and `WPFControlName` and `WPFControlAutomationId` map to `AutomationId` on the UI Automation form.
+
 ## [0.3.0rc1] - 2026-12-05
 
 First 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc1"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc1"`) for WebView2 content.

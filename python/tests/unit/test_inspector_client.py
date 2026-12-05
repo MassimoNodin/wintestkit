@@ -1785,3 +1785,11 @@ def test_parent_asks_for_the_object_tree_only_when_told_to() -> None:
     assert [request["method"] for request in seen][:2] == ["tree.parent", "tree.parent"]
     assert "tree" not in seen[0]["params"]
     assert seen[1]["params"]["tree"] == "objects"
+
+
+def test_hello_agent_fingerprint_validation() -> None:
+    parsed = HelloResult.from_json(hello(agentPath="C:/agent.dll", agentSha256="a" * 64))
+    assert parsed.agent_path == "C:/agent.dll" and parsed.agent_sha256 == "a" * 64
+    for bad in ("A" * 64, "a" * 63, "g" * 64):
+        with pytest.raises(ValueError):
+            HelloResult.from_json(hello(agentSha256=bad))

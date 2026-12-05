@@ -291,8 +291,9 @@ describe("Properties sidebar acceptance", () => {
     const names = view.names();
     expect(names.indexOf("ContentPresenter.DataContextMiddle")).toBeLessThan(names.indexOf("DataContext"));
     expect(names.slice(names.indexOf("DataContext"), names.indexOf("DataContext") + 2)).toEqual(["DataContext", "Zed"]);
-    for (const [name, kind] of [["DataContext", "dependencyProperty"], ["ContentPresenter.DataContextMiddle", "attachedProperty"], ["Zoo", "staticProperty"]]) {
-      expect(view.doc.querySelector(`#sidebar-rows tr[data-name="${name}"] .sidebar-kind-slot`)?.getAttribute("data-kind")).toBe(kind);
+    for (const [name, kind] of [["DataContext", "Dependency property"], ["ContentPresenter.DataContextMiddle", "Attached property"], ["Zoo", "Static property"]]) {
+      expect(view.doc.querySelector(`#sidebar-rows tr[data-name="${name}"] .sidebar-kind-slot`)).toBeNull();
+      expect(tooltip(view, name)).toContain(`Kind: ${kind}`);
     }
     expect(tooltip(view, "DataContext")).toContain("Kind: Dependency property");
     const headings = [...view.doc.querySelectorAll("#sidebar-rows tr.sidebar-group")];
@@ -403,6 +404,25 @@ describe("Properties sidebar acceptance", () => {
     expect(view.headings()).not.toContain(".NET");
   });
 
+  it("shows all descendants of a matching parent and counts filtered children", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    const rows = [{ id: "parent", member: member("Results"), value: { status: "ok", kind: "object" }, children: [
+      { id: "a", member: member("Alpha"), value: { status: "ok", kind: "string", scalar: "needle" } },
+      { id: "b", member: member("Beta"), value: { status: "ok", kind: "string", scalar: "other" } },
+    ] }];
+    view.send(managed({ sequence: 2, rows })); (view.doc.querySelector('[data-name="Results"] .property-toggle') as HTMLButtonElement).click();
+    const search = view.doc.querySelector("#sidebar-search") as HTMLInputElement;
+    view.type(search, "results"); expect(view.names()).toContain("Alpha"); expect(view.names()).toContain("Beta");
+    view.type(search, "needle"); expect(view.names()).toContain("Alpha"); expect(view.names()).not.toContain("Beta");
+    expect(view.doc.querySelector('[data-name="Results"] .property-count')?.textContent).toBe("· 1 of 2 members");
+  });
+  it("renders an expansion error and retries its address", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    view.send(managed({ sequence: 2, rows: [{ id: "parent", member: member("Results"), value: { status: "ok", kind: "object" }, expandError: "Object is gone" }] }));
+    (view.doc.querySelector('[data-name="Results"] .property-toggle') as HTMLButtonElement).click();
+    expect(view.names()).toContain("Object is gone"); expect(view.doc.querySelector('[data-name="Results"] .property-count')).toBeNull();
+    (view.visibleButtons("Retry")[0] as HTMLButtonElement).click(); expect(view.posts).toContainEqual({ type: "managedExpand", memberKey: "clr:Results" });
+  });
   it("keeps expanded descendants in their root subgroup", () => {
     const view = open("properties-view", { sidebarShowAll: true });
     view.send(...hostSession());
@@ -750,9 +770,9 @@ describe("Properties sidebar review fixes", () => {
   it("6. gives the name column room and an ellipsis with a tooltip, and lets values wrap", () => {
     const rule = (selector: string) => css.split("}").find((block) => block.includes(selector)) ?? "";
     const names = rule('.sidebar-table tbody th[scope="row"]');
-    expect(rule(".sidebar-table thead th:nth-child(1)")).toMatch(/width:\s*42%/);
+    expect(rule(".sidebar-table thead th:nth-child(1)")).toMatch(/width:\s*48%/);
     expect(rule(".sidebar-table thead th:nth-child(2)")).toMatch(/width:\s*auto/);
-    expect(rule(".sidebar-table thead th:nth-child(3)")).toMatch(/width:\s*28px/);
+    expect(rule(".sidebar-table thead th:nth-child(3)")).toMatch(/width:\s*34px/);
     expect(names).toMatch(/text-overflow:\s*ellipsis/);
     expect(names).toMatch(/white-space:\s*nowrap/);
     // A name is never broken in the middle of a word; values wrap.
@@ -772,8 +792,9 @@ describe("Properties sidebar review fixes", () => {
     const head = table.querySelector<HTMLTableCellElement>("thead th")!;
     let widest = 148;
     Object.defineProperty(table, "clientWidth", { configurable: true, value: 293 });
-    Object.defineProperty(view.dom.window.HTMLTableCellElement.prototype, "scrollWidth", {
-      configurable: true, get() { return this.matches('tbody th[scope="row"]') ? widest : 0; },
+    // Each row's head is measured at its natural width (the name spans may shrink otherwise).
+    Object.defineProperty(view.dom.window.HTMLElement.prototype, "scrollWidth", {
+      configurable: true, get() { return this.matches(".sidebar-row-head") ? widest : 0; },
     });
     view.send(...hostSession());
     expect(head.style.width).toBe("50%");
@@ -1794,6 +1815,23 @@ describe("Basic view pins", () => {
   const toggleMode = (view: ReturnType<typeof open>) => (view.doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
   const sent = (view: ReturnType<typeof open>) => view.posts.filter((post) => post.type === "basicProperty" || post.type === "resetBasicProperties");
 
+  it("keeps an open object's members out of the Basic view unless the object itself is shown there", () => {
+    const fact = (name: string, scalar: string) => ({ member: member(name, { category: "typeMetadata", memberKey: `type:${name}`, pathSegment: { kind: "type", name } }), value: { status: "ok", kind: "string", scalar } });
+    const object = (name: string) => ({ id: name, member: member(name), value: { status: "ok", kind: "object" }, children: [fact("Name", `${name}Type`), fact("FullName", `Sample.${name}Type`)] });
+    const view = advanced([".NET/ClrClassName", ".NET/ClrFullClassName", ".NET/Pinned"]);
+    view.send(managed({ sequence: 2, rows: [fact("Name", "GridView"), fact("FullName", "Sample.GridView"), object("Loose"), object("Pinned")] }));
+    for (const name of ["Loose", "Pinned"]) (view.doc.querySelector(`[data-name="${name}"] .property-toggle`) as HTMLButtonElement).click();
+    const values = () => [...view.doc.querySelectorAll<HTMLTableRowElement>("#sidebar-rows tr[data-name]")].map((row) => row.querySelector("td")?.textContent ?? "");
+    expect(values()).toEqual(expect.arrayContaining(["LooseType", "PinnedType"]));
+    toggleMode(view);
+    // The unpinned object's members share names with pinned top-level rows (ClrClassName), but stay hidden with their parent.
+    expect(values()).not.toContain("LooseType");
+    expect(values()).not.toContain("Sample.LooseType");
+    expect(values()).toEqual(expect.arrayContaining(["GridView", "Sample.GridView", "PinnedType", "Sample.PinnedType"]));
+    expect(view.names()).not.toContain("Loose");
+    expect(view.errors).toEqual([]);
+  });
+
   it("shows exactly the stored rows that exist for the object, grouped as the full list is", () => {
     const view = open("properties-view");
     view.send(...hostSession(), { ...basicState, basicProperties: ["Standard/Name", "Extended/AutomationId", ".NET/Content", "Win32 Window/Text", "UI Automation/ClassName", "Standard/Missing"] });
@@ -1817,10 +1855,10 @@ describe("Basic view pins", () => {
     const view = advanced();
     const height = pinOf(view, "Height")!, margin = pinOf(view, "Margin")!;
     expect(height.getAttribute("aria-pressed")).toBe("true");
-    expect(height.classList.contains("codicon-pinned")).toBe(true);
+    expect(height.querySelector("svg path")?.getAttribute("fill")).toBe("currentColor");
     expect(height.getAttribute("aria-label")).toBe("Remove Height from Basic view");
     expect(margin.getAttribute("aria-pressed")).toBe("false");
-    expect(margin.classList.contains("codicon-pin")).toBe(true);
+    expect(margin.querySelector("svg path")?.getAttribute("fill")).toBe("none");
     expect(margin.getAttribute("aria-label")).toBe("Show Margin in Basic view");
     for (const pin of [height, margin]) {
       expect(pin.tagName).toBe("BUTTON");
@@ -1852,7 +1890,7 @@ describe("Basic view pins", () => {
     expect(pins.length).toBeGreaterThan(0);
     for (const pin of pins) {
       expect(pin.getAttribute("aria-pressed")).toBe("true");
-      expect(pin.classList.contains("codicon-pinned")).toBe(true);
+      expect(pin.querySelector("svg path")?.getAttribute("fill")).toBe("currentColor");
       expect(pin.closest("tr")!.classList.contains("in-basic")).toBe(true);
     }
     expect(pins.map((pin) => pin.closest("tr")!.dataset.name)).toEqual(view.names());
@@ -1862,8 +1900,7 @@ describe("Basic view pins", () => {
     const view = advanced();
     view.send(managed({ sequence: 2, rows: [{ member: member("DataContext", { category: "dependencyProperty" }), value: { status: "ok", kind: "object" }, children: [{ member: member("Zed"), value: { status: "ok", kind: "string", scalar: "child" } }] }] }));
     expect(view.doc.querySelector<HTMLElement>("#sidebar-table")!.dataset.pins).toBe("true");
-    expect(css1).toContain(".sidebar-pin-slot { width: 20px; }");
-    expect(css1).toContain(".sidebar-toggle-slot { width: 20px; }");
+    expect(css1).toContain(".sidebar-pin-slot, .sidebar-toggle-slot { flex: 0 0 auto; width: 16px;");
     expect(css1).toContain(".sidebar-table th .sidebar-pin { position: static;");
     // A row that cannot be pinned still has its cell (and so its room) in the same table.
     (view.doc.querySelector('[data-name="DataContext"] .property-toggle') as HTMLButtonElement).click();
@@ -2428,11 +2465,18 @@ describe("inline managed objects", () => {
     const result = view.doc.querySelector<HTMLElement>('[data-name="Result"]')!; expect(result.classList.contains("nested")).toBe(true); expect(result.style.getPropertyValue("--depth")).toBe("2");
     expect(tooltip(view, "Result")).toContain("Path: Container.Middle.Result"); expect(tooltip(view, "Result")).toContain("Test key: clr:Container.Middle.Result");
     const link = [...view.doc.querySelectorAll<HTMLTableRowElement>("tr")].find((row) => row.textContent?.includes("1 fields: show in the Fields tab"))!;
+    expect(link.querySelector('.tree-last')).not.toBeNull();
+    expect(view.doc.querySelector('[data-name="Zebra"] .tree-branch')).not.toBeNull();
+    expect(result.querySelector('.tree-continuation')).not.toBeNull();
+    expect(result.querySelector('.tree-last')).not.toBeNull();
+    expect(view.doc.querySelector('[data-name="Container"] .property-count')?.textContent).toBe('· 4 members');
+    expect(css).toContain('.sidebar-row:hover .read-again, .sidebar-row:focus-within .read-again');
+    expect(view.doc.querySelector('[data-name="Container"] [aria-label="Read again"]')?.classList.contains('read-again')).toBe(true);
     (link.querySelector("button") as HTMLButtonElement).click(); expect(view.names()).toContain("_field"); expect(view.doc.querySelector('[data-name="Container"] .managed-context')?.textContent).toBe("property"); expect(tooltip(view, "_field")).not.toContain("Test key");
     (view.doc.querySelector('[data-sidebar-tab="properties"]') as HTMLButtonElement).click(); expect(view.names()).not.toContain("_field"); expect(view.names()).toContain("Result");
     view.type(view.doc.querySelector<HTMLInputElement>("#sidebar-search")!, "Result"); expect(view.names()).toEqual(expect.arrayContaining(["Container", "Middle", "Result"]));
     view.type(view.doc.querySelector<HTMLInputElement>("#sidebar-search")!, ""); toggle("Container"); expect(view.names()).not.toContain("Result"); toggle("Container"); expect(view.value("Result")).toBe("(Null Object)"); expect(view.posts).toHaveLength(posts);
-    expect(css).toContain(".nesting-rail"); expect(css).toContain("top: var(--sticky-top, 24px)"); expect(view.errors).toEqual([]);
+    expect(css).toContain(".tree-connector"); expect(css).toContain("top: var(--sticky-top, 24px)"); expect(view.errors).toEqual([]);
   });
   it("shows only two type facts and puts the other facts in the description", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
@@ -2445,7 +2489,7 @@ describe("inline managed objects", () => {
 
 
 describe("settable managed properties", () => {
-  it("marks writable rows at every depth and reserves the same space", () => {
+  it("marks writable rows after the name without reserving space", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
     const child = { member: member("Child", { writable: true }), value: { status: "ok", kind: "string", scalar: "child" } };
     view.send(managed({ sequence: 2, rows: [
@@ -2455,13 +2499,13 @@ describe("settable managed properties", () => {
     (view.doc.querySelector('[data-name="WritableRoot"] .property-toggle') as HTMLButtonElement).click();
     for (const name of ["WritableRoot", "Child"]) {
       const marker = view.doc.querySelector<HTMLElement>(`[data-name="${name}"] .settable-marker`)!;
-      expect(marker.classList.contains("codicon-edit")).toBe(true); expect(marker.title).toBe("Settable"); expect(marker.getAttribute("aria-label")).toBe("Settable");
+      expect(marker.querySelector("svg")).not.toBeNull(); expect(marker.title).toBe("Settable"); expect(marker.getAttribute("aria-label")).toBe("Settable");
       expect(tooltip(view, name)).toContain("Settable: yes");
     }
-    const spacer = view.doc.querySelector<HTMLElement>('[data-name="ReadOnly"] .settable-marker')!;
-    expect(spacer.textContent).toBe(""); expect(spacer.getAttribute("aria-hidden")).toBe("true");
+    expect(view.doc.querySelector('[data-name="ReadOnly"] .settable-marker')).toBeNull();
+    expect(view.doc.querySelector('[data-name="Child"] .sidebar-own-name')?.nextElementSibling?.classList.contains("settable-marker")).toBe(true);
     expect(tooltip(view, "ReadOnly")).not.toContain("Settable: yes");
-    expect(css).toContain(".settable-marker { width: 14px;");
+    expect(css).toContain(".settable-marker { flex: 0 0 auto; display: inline-flex; margin-left: 5px;");
     expect(view.doc.querySelector("#sidebar-rows")!.textContent).not.toContain("?");
     expect(view.errors).toEqual([]);
   });
@@ -2482,16 +2526,73 @@ describe("managed sidebar layout regressions", () => {
     view.send(managed({ sequence: 2, rows }));
     for (const name of ["Root", "Inner"]) (view.doc.querySelector(`[data-name="${name}"] .property-toggle`) as HTMLButtonElement).click();
     const root = view.doc.querySelector('[data-name="Root"]')!;
-    expect([...root.querySelector('.sidebar-row-head')!.children].map((x) => x.classList[0])).toEqual(["sidebar-pin-slot", "sidebar-kind-slot", "sidebar-toggle-slot", "settable-marker", "sidebar-name"]);
-    expect(root.querySelector('.sidebar-kind-slot')?.getAttribute('data-kind')).toBe('dependencyProperty');
-    expect(css).not.toContain('th[data-kind]::before'); expect(css).toContain('margin-left: calc(var(--depth, 0) * 16px)');
-    expect(view.doc.querySelector('[data-name="Beta"]')?.querySelectorAll('.nesting-rail')).toHaveLength(2);
+    expect([...root.querySelector('.sidebar-row-head')!.children].map((x) => x.classList[0])).toEqual(["sidebar-pin-slot", "sidebar-toggle-slot", "sidebar-name"]);
+    expect(root.querySelector('.sidebar-kind-slot')).toBeNull();
+    expect(root.classList.contains('managed-open')).toBe(true);
+    expect(css).not.toContain('th[data-kind]::before'); expect(view.doc.querySelector<HTMLElement>('[data-name="Beta"] .sidebar-toggle-slot')?.style.marginLeft).toBe('50px');
+    expect(view.doc.querySelector('[data-name="Beta"] .sidebar-path-prefix')?.textContent).toBe('Root.Inner.');
+    expect(view.doc.querySelector('[data-name="Beta"] .sidebar-own-name')?.textContent).toBe('Beta');
+    expect(view.doc.querySelector('[data-name="[0]"] .sidebar-path-prefix')?.textContent).toBe('Root');
+    expect(view.doc.querySelector('[data-name="Beta"]')?.querySelectorAll('.tree-connector')).toHaveLength(1);
     expect(view.doc.querySelector<HTMLElement>('[data-name="Beta"]')?.style.getPropertyValue('--depth')).toBe('2');
     expect(view.names().indexOf('ClrFullClassName')).toBeLessThan(view.names().indexOf('Frozen'));
     expect(view.names().indexOf('Beta')).toBeLessThan(view.names().indexOf('ClrClassName'));
     expect(view.value('Beta')).toBe('(Null Object)');
     expect(tooltip(view, '[0]')).toContain('Kind: Collection item'); expect(tooltip(view, 'Count')).toContain('Kind: Item count');
     expect(view.doc.querySelector('#sidebar-rows')!.textContent).not.toContain('?');
+  });
+  it("stacks open parents below the heading by their real heights and pushes each out after its last child", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    const win = view.dom.window;
+    // jsdom has no layout: group headings are 26px, rows 30px, and each row ends where `bottoms` says.
+    Object.defineProperty(win.HTMLElement.prototype, "offsetHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("sidebar-group") ? 26 : this.classList.contains("sidebar-row") ? 30 : 0; } });
+    const bottoms: Record<string, number> = { Leaf: 200, Tail: 50 };
+    Object.defineProperty(win.Element.prototype, "getBoundingClientRect", { configurable: true, value(this: HTMLElement) { const bottom = bottoms[this.dataset?.name ?? ""] ?? 1000; return { top: bottom - 30, bottom, left: 0, right: 0, width: 0, height: 30, x: 0, y: 0, toJSON() { return {}; } }; } });
+    const value = { status: "ok", kind: "object" }, scalar = { status: "ok", kind: "null", scalar: null };
+    view.send(managed({ sequence: 2, rows: [
+      { id: "root", member: member("Root"), value, children: [{ id: "inner", member: member("Inner"), value, children: [{ member: member("Leaf"), value: scalar }] }, { member: member("Tail"), value: scalar }] },
+      { member: member("After"), value: scalar },
+    ] }));
+    for (const name of ["Root", "Inner"]) (view.doc.querySelector(`[data-name="${name}"] .property-toggle`) as HTMLButtonElement).click();
+    const top = (name: string) => view.doc.querySelector<HTMLElement>(`[data-name="${name}"]`)!.style.getPropertyValue("--sticky-top");
+    // Root's last child (Tail) ends at 50px, so Root is pushed up to 50 - 30 = 20px instead of sitting at 26px.
+    expect(top("Root")).toBe("20px");
+    // Inner sits below the heading and Root (26 + 30) while its own last child (Leaf) is still far below.
+    expect(top("Inner")).toBe("56px");
+    expect(view.doc.querySelector('[data-name="Leaf"]')?.getAttribute("data-depth")).toBe("3");
+    expect(view.errors).toEqual([]);
+  });
+  it("lets the page scroll the Properties view in a narrow panel, so no inner box captures the sticky rows", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    view.doc.querySelector("#details")!.classList.add("inspector-narrow");
+    for (const selector of ["#details .inspector-columns", "#properties-pane"]) {
+      const style = view.dom.window.getComputedStyle(view.doc.querySelector(selector)!);
+      expect([selector, style.overflowY || style.overflow]).toEqual([selector, "visible"]);
+      expect([selector, style.display]).toEqual([selector, "block"]);
+    }
+  });
+  it("keeps the reader's scroll position when the rows are rebuilt", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    // jsdom has no scrolling element; browsers scroll the root element of this view.
+    const page = view.doc.documentElement;
+    Object.defineProperty(view.doc, "scrollingElement", { configurable: true, value: page });
+    let top = 400;
+    Object.defineProperty(page, "scrollTop", { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+    // Emptying the table for the rebuild makes the page shorter; a layout read then lets the browser clamp the scroll.
+    const rows = view.doc.querySelector<HTMLElement>("#sidebar-rows")!, empty = rows.replaceChildren.bind(rows);
+    rows.replaceChildren = (...nodes: (Node | string)[]) => { top = 0; empty(...nodes); };
+    // Rows are 30px tall and move with the scroll position, so the first row in view can be found again.
+    Object.defineProperty(view.dom.window.Element.prototype, "getBoundingClientRect", { configurable: true, value(this: Element) { const index = [...rows.children].indexOf(this), y = index < 0 ? 0 : index * 30 - top; return { top: y, bottom: y + 30, left: 0, right: 0, width: 0, height: 30, x: 0, y, toJSON() { return {}; } }; } });
+    view.send(managed({ sequence: 3 }));
+    expect(top).toBe(400);
+    // Content that grows above the visible rows (here one more row before them) keeps the same row in place.
+    const keyAt = (index: number) => (rows.children[index] as HTMLElement).dataset.key;
+    const net = [...rows.children].findIndex((row) => (row as HTMLElement).dataset.key?.startsWith(".NET/"));
+    top = (net + 1) * 30; const anchor = keyAt(net + 1);
+    view.send(managed({ sequence: 4, rows: [{ member: member("Added"), value: { status: "ok", kind: "string", scalar: "x" } }, ...(managed().rows as unknown[])] }));
+    expect(keyAt(net + 2)).toBe(anchor);
+    expect(top).toBe((net + 2) * 30);
+    expect(view.errors).toEqual([]);
   });
   it("keeps nested fields together, distinguishes duplicates, and scrolls to the parent", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
@@ -2509,7 +2610,7 @@ describe("managed sidebar layout regressions", () => {
     expect(parent.style.getPropertyValue('--sticky-top')).toBe('31px'); expect(parent.style.scrollMarginTop).toBe('31px');
     expect(parent.textContent).toContain('3 fields'); expect(view.headings()).not.toContain('Static fields');
     for (const name of ['_same (A)', '_same (B)', '_top (A)', '_top (B)', 'Static']) expect(view.names()).toContain(name);
-    expect(view.doc.querySelector('[data-name="Static"] .sidebar-kind-slot')?.getAttribute('data-kind')).toBe('staticField');
+    expect(view.doc.querySelector('[data-name="Static"] .sidebar-kind-slot')).toBeNull(); expect(tooltip(view, 'Static')).toContain('Kind: Static field');
   });
 });
 
