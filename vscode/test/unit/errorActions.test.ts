@@ -5,12 +5,12 @@ import { ACTIONS, availableActions, isoToFiletime, labelFor, runAction, showFail
 import { managedFailure } from "../../src/spy/managedSession";
 import { parseSpyRequest } from "../../src/spy/messages";
 
-const failure = () => managedFailure({ message: "Technical", data: { code: "busy", hint: "Wait", title: "Stopped", nextStep: "Try again", actions: [...ACTIONS], app: "Example", pid: 123, creationTimeUtc: "2024-01-01T00:00:00.1234567Z", details: { reason: "busy" } } });
+const failure = () => managedFailure({ message: "Technical", data: { code: "busy", hint: "Wait", title: "Stopped", nextStep: "Try again", actions: [...ACTIONS], app: "Example", pid: 123, creationTimeUtc: "2024-01-01T00:00:00.1234567Z", details: { reason: "busy", technical: "Technical detail" } } });
 const context = (): ActionContext => ({ failure: failure(), appUnderTest: false, python: "python", output: { appendLine: vi.fn() }, local: vi.fn(), helper: vi.fn().mockResolvedValue([]) });
 beforeEach(() => { vi.clearAllMocks(); });
 describe("inspector error actions", () => {
   it("preserves fields and supplies old-server fallbacks", () => {
-    expect(failure()).toMatchObject({ title: "Stopped", nextStep: "Try again", app: "Example", pid: 123, details: { reason: "busy" } });
+    expect(failure()).toMatchObject({ title: "Stopped", nextStep: "Try again", app: "Example", pid: 123, details: { reason: "busy", technical: "Technical detail" } });
     expect(managedFailure({ message: "Oops", data: { hint: "Again" } })).toMatchObject({ title: "Oops", nextStep: "Again", actions: ["retry", "details"] });
   });
   it("labels every action", () => {
@@ -33,7 +33,7 @@ describe("inspector error actions", () => {
     const c = context(); c.appUnderTest = true;
     for (const action of ["retry", "refresh", "pickAgain", "readAgain", "loadMore", "attach"] as const) { await runAction(action, c); expect(c.local).toHaveBeenCalledWith(action); }
     for (const [action, command] of [["startApp", "wintestkit.launchApp"], ["installInspector", "wintestkit.installCompatiblePackage"], ["reinstallInspector", "wintestkit.installCompatiblePackage"], ["chooseInterpreter", "wintestkit.selectInterpreter"], ["checkSetup", "wintestkit.runDoctor"], ["openSettings", "wintestkit.openSettings"], ["saveDiagnostics", "wintestkit.saveDiagnostics"], ["restartApp", "wintestkit.restartApp"]] as const) { await runAction(action, c); expect(mocks.command).toHaveBeenCalledWith(command); }
-    await runAction("details", c); expect(c.output.appendLine).toHaveBeenCalled(); expect(mocks.command).toHaveBeenCalledWith("wintestkit.showOutput");
+    await runAction("details", c); expect(c.output.appendLine).toHaveBeenCalledWith(expect.stringContaining("Technical text: Technical detail")); expect(mocks.command).toHaveBeenCalledWith("wintestkit.showOutput");
   });
   it("closes the identified process gracefully and asks before force", async () => {
     const c = context(); const holder = { pid: 123, name: "Example", started: isoToFiletime(c.failure.creationTimeUtc!) };

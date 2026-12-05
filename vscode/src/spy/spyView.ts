@@ -1,4 +1,4 @@
-import { availableActions, runAction, type ErrorAction } from "../errorActions";
+import { availableActions, labelFor, runAction, type ErrorAction } from "../errorActions";
 import { CompatibilityError, UPGRADE_LABEL } from "../compatibility";
 import { ManagedPanel } from "./managedPanel";
 import { SpyTrace } from "./trace";
@@ -493,7 +493,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         else if (action === "attach") await this.handle({ type: "treeAttach", nodeId });
         else if (action === "retry" || action === "loadMore" || action === "readAgain") { if (this.client) await this.showChildren(this.client, nodeId); }
       }, `tree:${message.type}:${nodeId}`);
-      message = { ...message, blocked: { ...failure, actions: availableActions(failure, { appUnderTest: !!failure.pid && this.appPids.includes(failure.pid) }), failureId } };
+      message = { ...message, blocked: { ...failure, actions: availableActions(failure, { appUnderTest: !!failure.pid && this.appPids.includes(failure.pid) }), actionLabels: Object.fromEntries(availableActions(failure, { appUnderTest: !!failure.pid && this.appPids.includes(failure.pid) }).map(action => [action, labelFor(action, failure.app)])), failureId } };
     }
     if (this.tutorialActive() && !tutorial && message.type !== "tour") return;
     if (this.disposed) return;
@@ -916,10 +916,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           else if (action === "readAgain") await this.managedPanel?.handle({ type: "managedRefresh" });
           else if (action === "loadMore") await this.managedPanel?.handle({ type: "managedLoadMore", group: "" });
         };
-        if (panel.failure) panel.failure = { ...panel.failure, actions: availableActions(panel.failure, { appUnderTest: !!panel.failure.pid && this.appPids.includes(panel.failure.pid) }), failureId: this.registerFailure(panel.failure, local, "panel:main") } as typeof panel.failure;
+        if (panel.failure) panel.failure = { ...panel.failure, actions: availableActions(panel.failure, { appUnderTest: !!panel.failure.pid && this.appPids.includes(panel.failure.pid) }), actionLabels: Object.fromEntries(availableActions(panel.failure, { appUnderTest: !!panel.failure.pid && this.appPids.includes(panel.failure.pid) }).map(action => [action, labelFor(action, panel.failure!.app)])), failureId: this.registerFailure(panel.failure, local, "panel:main") } as typeof panel.failure;
         const registerRows = (rows?: unknown[]) => rows?.forEach(item => {
           const row = item as { id: string; expandFailure?: import("./managedSession").ManagedFailure; children?: unknown[] };
-          if (row.expandFailure) row.expandFailure = { ...row.expandFailure, actions: availableActions(row.expandFailure, { appUnderTest: !!row.expandFailure.pid && this.appPids.includes(row.expandFailure.pid) }), failureId: this.registerFailure(row.expandFailure, async action => {
+          if (row.expandFailure) row.expandFailure = { ...row.expandFailure, actions: availableActions(row.expandFailure, { appUnderTest: !!row.expandFailure.pid && this.appPids.includes(row.expandFailure.pid) }), actionLabels: Object.fromEntries(availableActions(row.expandFailure, { appUnderTest: !!row.expandFailure.pid && this.appPids.includes(row.expandFailure.pid) }).map(action => [action, labelFor(action, row.expandFailure!.app)])), failureId: this.registerFailure(row.expandFailure, async action => {
             if (action === "retry" || action === "readAgain" || action === "loadMore") await this.managedPanel?.retryRow(row.id, action === "loadMore");
             else await local(action);
           }, `panel:row:${row.id}`) } as typeof row.expandFailure;

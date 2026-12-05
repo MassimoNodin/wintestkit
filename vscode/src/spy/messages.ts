@@ -70,7 +70,7 @@ export type SpyResponse =
   | { type: "pickedObjectGone"; nodeId: string }
   | { type: "selectionCleared" }
   | { type: "selectionPending"; nodeId: string }
-  | { type: "wpfDetails"; nodeId: string; missing: boolean; blocked?: { code: string; hint: string; actions?: string[]; failureId?: string } }
+  | { type: "wpfDetails"; nodeId: string; missing: boolean; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }
   | { type: "objectPreview"; nodeId: string; preview?: PreviewImages; reason?: string }
   | { type: "selectionRestored"; nodeId: string }
   | { type: "enumerationIncomplete"; message: string; nodeId?: string }
@@ -111,8 +111,8 @@ export type SpyResponse =
     }
   | { type: "roots"; nodes: NodeInfo[] }
   | { type: "rootsDiff"; nodes: NodeInfo[]; revision: number; refresh?: boolean }
-  | { type: "childrenDiff"; nodeId: string; nodes: NodeInfo[]; revision: number; nextPageToken?: string; blocked?: { code: string; hint: string; actions?: string[]; failureId?: string } }
-  | { type: "children"; nodeId: string; nodes: NodeInfo[]; expanded?: boolean; append?: boolean; nextPageToken?: string; blocked?: { code: string; hint: string; actions?: string[]; failureId?: string } }
+  | { type: "childrenDiff"; nodeId: string; nodes: NodeInfo[]; revision: number; nextPageToken?: string; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }
+  | { type: "children"; nodeId: string; nodes: NodeInfo[]; expanded?: boolean; append?: boolean; nextPageToken?: string; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }
   | {
       type: "selected";
       nodeId: string;

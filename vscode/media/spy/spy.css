@@ -1250,3 +1250,5 @@ body.vscode-high-contrast-light .copy-toast { border-color: var(--vscode-contras
 .managed-context { margin-left: 6px; color: var(--muted); font-size: 10px; }
 
 .sidebar-table .sidebar-group th { position: sticky; top: 0; z-index: 12; }
+
+.failure-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }

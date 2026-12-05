@@ -52,7 +52,7 @@ export async function runAction(action: ErrorAction, context: ActionContext): Pr
   }
   if (action === "details") {
     const f = context.failure;
-    context.output.appendLine(`Code: ${f.code}\nMessage: ${f.message}\nTechnical text: ${f.hint}\nPID: ${f.pid ?? "unknown"}\nApp: ${f.app ?? "unknown"}\nDetails: ${JSON.stringify(f.details ?? null, null, 2)}`);
+    context.output.appendLine(`Code: ${f.code}\nMessage: ${f.message}\nTechnical text: ${f.details?.technical ?? f.message}\nPID: ${f.pid ?? "unknown"}\nApp: ${f.app ?? "unknown"}\nDetails: ${JSON.stringify(f.details ?? null, null, 2)}`);
     await vscode.commands.executeCommand("wintestkit.showOutput"); return;
   }
   const commands: Partial<Record<ErrorAction, string>> = { startApp: "wintestkit.launchApp", installInspector: "wintestkit.installCompatiblePackage", reinstallInspector: "wintestkit.installCompatiblePackage", chooseInterpreter: "wintestkit.selectInterpreter", checkSetup: "wintestkit.runDoctor", openSettings: "wintestkit.openSettings", saveDiagnostics: "wintestkit.saveDiagnostics" };

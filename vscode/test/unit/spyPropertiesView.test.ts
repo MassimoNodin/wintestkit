@@ -418,10 +418,11 @@ describe("Properties sidebar acceptance", () => {
   });
   it("renders an expansion error and retries its address", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
-    view.send(managed({ sequence: 2, rows: [{ id: "parent", member: member("Results"), value: { status: "ok", kind: "object" }, expandError: "Object is gone" }] }));
+    view.send(managed({ sequence: 2, rows: [{ id: "parent", member: member("Results"), value: { status: "ok", kind: "object" }, expandError: "Object is gone", expandFailure: { title: "Object is gone.", nextStep: "Read again.", actions: ["readAgain", "retry", "details"], actionLabels: { readAgain: "Read again", retry: "Try again", details: "Details" }, failureId: "row-1" } }] }));
     (view.doc.querySelector('[data-name="Results"] .property-toggle') as HTMLButtonElement).click();
-    expect(view.names()).toContain("Object is gone"); expect(view.doc.querySelector('[data-name="Results"] .property-count')).toBeNull();
-    (view.visibleButtons("Retry")[0] as HTMLButtonElement).click(); expect(view.posts).toContainEqual({ type: "managedExpand", memberKey: "clr:Results" });
+    expect(view.names()).toContain("Object is gone. Read again."); expect(view.doc.querySelector('[data-name="Results"] .property-count')).toBeNull();
+    expect(view.visibleButtons("Try again")).toHaveLength(1); expect(view.visibleButtons("Details")).toHaveLength(1);
+    (view.visibleButtons("Read again")[0] as HTMLButtonElement).click(); expect(view.posts).toContainEqual({ type: "errorAction", action: "readAgain", failureId: "row-1" });
   });
   it("keeps expanded descendants in their root subgroup", () => {
     const view = open("properties-view", { sidebarShowAll: true });
@@ -555,11 +556,11 @@ describe("Properties sidebar acceptance", () => {
   it("3.9 shows one status line with one Attach button, only while the inspector is not ready, with the real reason", () => {
     const view = open("properties-view");
     view.send(...hostSession().slice(0, 9));
-    view.send(managed({ sequence: 2, state: "attach failed", rows: [], failure: { code: "attachFailed", hint: "The target runs elevated." } }));
+    view.send(managed({ sequence: 2, state: "attach failed", rows: [], failure: { code: "attachFailed", title: "Could not connect.", nextStep: "Try again.", actions: ["attach"], actionLabels: { attach: "Attach" }, failureId: "panel-1" } }));
     expect(view.hiddenReason("#wpf-details-note")).toBeUndefined();
-    expect(view.text("#wpf-details-note")).toContain("attachFailed: The target runs elevated.");
+    expect(view.text("#wpf-details-note")).toContain("Could not connect. Try again.");
     expect(view.visibleButtons("Attach")).toHaveLength(1);
-    expect(view.visibleButtons("Attach")[0]?.id).toBe("wpf-details-attach");
+    expect(view.visibleButtons("Attach")[0]?.closest(".failure-actions")).not.toBeNull();
     expect(view.visible("#managed-panel")).toBe(false);
     view.send(managed({ sequence: 3 }));
     expect(view.visible("#wpf-details-note")).toBe(false);
@@ -567,15 +568,15 @@ describe("Properties sidebar acceptance", () => {
     // The Spy panel never offers attaching from the properties area.
     const panel = open("spy-view");
     panel.send(...hostSession().slice(0, 9));
-    panel.send(managed({ sequence: 2, state: "attach failed", rows: [], failure: { code: "attachFailed", hint: "The target runs elevated." } }));
+    panel.send(managed({ sequence: 2, state: "attach failed", rows: [], failure: { code: "attachFailed", title: "Could not connect.", nextStep: "Try again.", actions: ["attach"], actionLabels: { attach: "Attach" }, failureId: "panel-1" } }));
     expect(panel.visibleButtons("Attach")).toHaveLength(0);
     expect(view.errors.concat(panel.errors)).toEqual([]);
   });
 
-  it("3.10 shows the real code and hint, then where to look, never a generic policy sentence", () => {
+  it("3.10 shows a plain status without a code", () => {
     const view = open("properties-view");
     view.send(...hostSession().slice(0, 9));
-    const header = (failure: { code: string; hint: string }) => failure.code + ": " + failure.hint + " Run `wtk doctor --agent` for details.";
+    const header = (failure: { code: string; hint: string }) => failure.hint;
     const failures = [
       { code: "accessDenied", hint: "Check the inspector payload, target permissions, and application compatibility." },
       { code: "blockedByPolicy", hint: "Allow-list the WinTestKit payload directory in your security policy." },

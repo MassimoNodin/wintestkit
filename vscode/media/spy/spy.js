@@ -3,7 +3,7 @@
   const element = (id) => document.getElementById(id);
   const propertiesView = document.body.classList.contains("properties-view");
   // The side panel only mirrors the tree the host sends; it never drives it, so its messages stay on this list.
-  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "openDefinition", "upgradePackage"]);
+  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "openDefinition", "upgradePackage", "errorAction"]);
   const post = (type, values = {}) => {
     if (propertiesView && !type.startsWith("managed") && !propertiesMessages.has(type)) return;
     if (tutorialView && type !== "tour" && type !== "ready") return;
@@ -18,26 +18,27 @@
     "not installed": "Install the inspector in the selected Python environment:",
     "unsupported target": "Select a supported WPF or WinForms target and try again.",
     "blocked by policy": "Windows policy, the workspace or the target's permissions blocked the inspector.",
-    "restart required": "Restart the target application to load the matching inspector version.",
-    "attach failed": "Run `wtk doctor --agent` for details.",
+    "restart required": "Restart the app to use this version of the inspector.",
+    "attach failed": "Try connecting again.",
     "mapping unavailable": "Select a control with an exact managed mapping and refresh.",
     "detached (idle)": "The session is detached. Attach again to inspect.",
     "ready": "Attached. Public getters can be read automatically after confirmation. Name-based redaction cannot identify every secret.",
     "not attached to this process": "The selected node belongs to another process. Attach to inspect it.",
   };
-  // The same header the tree shows for a blocked attach: the real code and hint, then where to look.
   const isBusy = (failure) => ["timeout", "dispatcherUnavailable", "busy"].includes(failure?.code);
   const BUSY_READ_NOTE = "Some values timed out; they load automatically when the inspector can read them.";
-  const attachHeader = (failure) => isBusy(failure) ? failure.hint : `${failure.code}: ${failure.hint} Run ` + "`wtk doctor --agent`" + " for details.";
+  const attachHeader = (failure) => [failure.title, failure.nextStep].filter(Boolean).join(" ") || failure.hint || "Could not connect.";
   const managedNode = (tag, text) => { const node = document.createElement(tag); node.textContent = text; return node; };
   const managedButton = (label, action) => { const button = managedNode("button", label); button.className = "secondary"; button.addEventListener("click", action); return button; };
+  const failureButtons = (failure) => { const group = document.createElement("span"); group.className = "failure-actions"; (failure?.actions || []).forEach((action, index) => { const button = managedButton(failure.actionLabels?.[action] || action, () => post("errorAction", { action, failureId: failure.failureId })); if (index === 0) button.classList.remove("secondary"); group.append(button); }); return group; };
   function getterFailureText(value) { return `Getter threw ${String(value.message || "an exception").split(".").pop()}${value.errorMessage ? `: ${value.errorMessage}` : ""}`; }
   function managedReadable(member) { return !!member.pathSegment && ((member.readable && member.visibility === "public") || ((member.category === "clrField" || member.category === "staticField") && member.reason === "nonPublic" && member.pathSegment.kind === "field" && !!member.pathSegment.memberKey && !!member.pathSegment.declaringType)); }
   function renderManaged() {
     const data = managedSnapshot; if (!data) return;
     element("managed-panel").hidden = propertiesView || !data.visible || !selectedWpf;
-    element("managed-state").textContent = data.failure ? data.state.charAt(0).toUpperCase() + data.state.slice(1) + ": " + data.failure.code + "." : data.state;
-    element("managed-explanation").textContent = data.failure ? (isBusy(data.failure) ? data.failure.hint : [data.failure.hint, "Run `wtk doctor --agent` for details."].filter(Boolean).join(" ")) : (managedMessages[data.state] || "") + (data.state === "not installed" ? " " + data.install : "");
+    element("managed-state").textContent = data.state === "attach failed" ? "Couldn't connect" : data.state;
+    element("managed-explanation").textContent = data.failure ? attachHeader(data.failure) : (managedMessages[data.state] || "") + (data.state === "not installed" ? " " + data.install : "");
+    element("managed-failure-actions").replaceChildren(failureButtons(data.failure));
     element("managed-install-copy").hidden = data.state !== "not installed";
     const root = element("managed-groups"), wpfRoot = element("wpf-managed-groups"); root.replaceChildren(); wpfRoot.replaceChildren();
     if (!data.object) return;
@@ -1611,7 +1612,9 @@
     const busyRead = selectedWpf && !!managedSnapshot?.busyRead && !entry?.wpfBlocked && !managedSnapshot?.failure;
     status.hidden = !!managedSnapshot?.loading || !busyRead && (!selectedWpf || (managedSnapshot?.state === "ready" && !isBusy(entry?.wpfBlocked || managedSnapshot?.failure)) || !(entry?.wpfMissing || entry?.wpfBlocked || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
     element("sidebar-attach-status").textContent = busyRead ? BUSY_READ_NOTE : entry?.wpfBlocked ? attachHeader(entry.wpfBlocked) : managedSnapshot?.failure ? attachHeader(managedSnapshot.failure) : (managedSnapshot?.state ? `${managedSnapshot.state}: ${managedMessages[managedSnapshot.state] || ""}` : "WPF details not loaded");
-    element("wpf-details-attach").hidden = busyRead || isBusy(entry?.wpfBlocked || managedSnapshot?.failure);
+    const sidebarFailure = entry?.wpfBlocked || managedSnapshot?.failure;
+    if (sidebarFailure?.actions?.length) element("sidebar-attach-status").append(" ", failureButtons(sidebarFailure));
+    element("wpf-details-attach").hidden = busyRead || !!sidebarFailure;
     sidebarActions.hidden = !selectedWpf || managedSnapshot?.state !== "ready";
     if (sidebarActions.hidden) sidebarActions.open = false;
     const query = sidebarSearch.value.trim().toLowerCase();
@@ -1893,7 +1896,7 @@
       const itemMore = open && row.itemPage?.nextToken ? [{ category: result.category, isStatic: result.isStatic, depth: pathNames.length + 1, name: "Load more items", value: "Partial list", noMenu: true, action: () => managedButton("Load more", () => post("managedLoadMore", { group: "items:" + row.id })) }] : [];
       const otherCount = open ? mergeRows(kids).filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) !== fields).length : 0;
       const other = otherCount ? [{ managed: true, rowKey: openKey + ":other", depth: pathNames.length + 1, category: result.category, isStatic: result.isStatic, name: `${otherCount} ${fields ? "properties" : "fields"}: show in the ${fields ? "Properties" : "Fields"} tab`, value: "", noMenu: true, link: () => { sidebarTab = fields ? "properties" : "fields"; renderSidebar(); const target = rowByKey((fields ? ".NET/" : (result.isStatic ? "Static fields/" : "Instance fields/")) + (pathNames.length > 1 ? openKey : result.name)); if (target) { target.style.scrollMarginTop = target.style.getPropertyValue("--sticky-top") || "24px"; target.scrollIntoView?.({ block: "start" }); } } }] : [];
-      const error = open && row.expandError ? [{ managed: true, searchContext: true, depth: pathNames.length + 1, category: result.category, isStatic: result.isStatic, name: row.expandError, value: "", error: true, noMenu: true, action: () => managedButton("Retry", () => post("managedExpand", address)) }] : [];
+      const error = open && row.expandError ? [{ managed: true, searchContext: true, depth: pathNames.length + 1, category: result.category, isStatic: result.isStatic, name: row.expandFailure ? attachHeader(row.expandFailure) : row.expandError, value: "", error: true, noMenu: true, action: () => row.expandFailure ? failureButtons(row.expandFailure) : managedButton("Retry", () => post("managedExpand", address)) }] : [];
       return [result, ...error, ...below, ...itemMore, ...more, ...other];
     });
     return flatten(root ? root.rows : managedSnapshot?.rows, root?.scope);
@@ -2758,10 +2761,9 @@
           const item = document.createElement("li");
           item.className = "tree-message";
           item.setAttribute("role", "none");
-          item.textContent = `${message.blocked.code}: ${message.blocked.message ? message.blocked.message + " " : ""}${message.blocked.hint} Run ` + "`wtk doctor --agent`" + " for details. ";
-          const retry = document.createElement("button"); retry.textContent = "Retry";
-          retry.addEventListener("click", () => post("treeAttach", { nodeId: message.nodeId }));
-          item.append(retry); entry.children.append(item);
+          item.append(managedNode("div", message.blocked.title || "Could not connect."));
+          const next = managedNode("div", message.blocked.nextStep || message.blocked.hint || ""); next.className = "muted"; item.append(next, failureButtons(message.blocked));
+          entry.children.append(item);
           if (selected === message.nodeId) renderWpfDetails(message.nodeId);
         }
         entry.loaded = !message.blocked;
