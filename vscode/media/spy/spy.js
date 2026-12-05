@@ -913,7 +913,7 @@
     if (children.length) {
       const count = document.createElement("span");
       count.className = "property-count";
-      count.textContent = children.length + " nested";
+      count.textContent = "\u00b7 " + children.length + " nested";
       head.append(count);
     }
     const value = document.createElement("td");
@@ -1563,27 +1563,48 @@
       if (sidebarCollapsed[name]) { count += matched.length; return; }
       if (emptyBindings) { const row = document.createElement("tr"), cell = document.createElement("td"); cell.colSpan = 3; cell.className = "muted"; cell.textContent = "No bindings"; row.append(cell); body.append(row); return; }
       const openHeights = [];
-      for (const item of matched) {
+      for (const [index, item] of matched.entries()) {
+        // The next visible row at this depth determines whether the branch continues.
+        const continues = (depth) => {
+          for (let next = index + 1; next < matched.length; next++) {
+            const nextDepth = matched[next].depth || 1;
+            if (nextDepth <= depth) return nextDepth === depth;
+          }
+          return false;
+        };
         const key = name + "/" + (item.depth > 1 ? item.rowKey || item.name : item.name);
         item.group = name; rowItems.set(key, item);
         const row = document.createElement("tr"); row.className = "property-row sidebar-row"; row.dataset.name = item.name; row.dataset.key = key; if (item.depth > 1) { row.classList.add("nested"); row.style.setProperty("--depth", item.depth - 1); } if (item.openParent) { row.classList.add("managed-open"); row.style.setProperty("--depth", item.depth - 1); }
         const th = document.createElement("th"); th.scope = "row"; th.title = rowTooltip(item);
         const head = document.createElement("div"); head.className = "sidebar-row-head";
-        for (let level = 0; level < (item.depth || 1) - 1; level++) { const rail = document.createElement("span"); rail.className = "nesting-rail"; rail.style.setProperty("--level", level); th.append(rail); }
-        const pinSlot = document.createElement("span"), kindSlot = document.createElement("span"), toggleSlot = document.createElement("span"), marker = document.createElement("span"), label = document.createElement("span");
-        pinSlot.className = "sidebar-pin-slot"; kindSlot.className = "sidebar-kind-slot"; toggleSlot.className = "sidebar-toggle-slot"; marker.className = "settable-marker"; label.className = "sidebar-name";
-        if (item.kind) kindSlot.dataset.kind = item.kind;
-        if (item.link) { const link = managedButton(item.name, item.link); link.className = "sidebar-link"; label.append(link); } else label.textContent = item.name;
-        head.append(pinSlot, kindSlot, toggleSlot, marker, label); th.append(head);
+        const depth = item.depth || 1;
+        for (let level = 1; level < depth; level++) {
+          if (level < depth - 1 && !continues(level + 1)) continue;
+          const connector = document.createElement("span");
+          connector.className = "tree-connector " + (level === depth - 1 ? (continues(depth) ? "tree-branch" : "tree-last") : "tree-continuation");
+          connector.style.setProperty("--level", level - 1); th.append(connector);
+        }
+        const pinSlot = document.createElement("span"), toggleSlot = document.createElement("span"), label = document.createElement("span");
+        pinSlot.className = "sidebar-pin-slot"; toggleSlot.className = "sidebar-toggle-slot"; label.className = "sidebar-name";
+        if (item.link) { const link = managedButton(item.name, item.link); link.className = "sidebar-link"; label.append(link); }
+        else {
+          if (depth > 1 && item.path) {
+            const prefix = document.createElement("span"); prefix.className = "sidebar-path-prefix";
+            prefix.textContent = item.path.slice(0, item.path.length - item.path.split(/\.(?![^[]*\])|(?=\[)/).pop().length);
+            label.append(prefix);
+          }
+          const own = document.createElement("span"); own.className = "sidebar-own-name"; own.textContent = item.name; label.append(own);
+        }
+        if (item.managedProperty && item.writable) { const marker = document.createElement("span"); marker.className = "settable-marker codicon codicon-edit"; marker.title = "Settable"; marker.setAttribute("aria-label", "Settable"); label.append(marker); }
+        head.append(pinSlot, toggleSlot, label); th.append(head);
         const value = document.createElement("td");
         if (item.select) { const button = managedButton(String(item.value), () => nodes.has(item.select) ? choose(item.select) : post("select", { nodeId: item.select })); value.append(button); }
         else if (!item.link) value.textContent = displayValue(item);
         if (item.tooltip) value.title = item.tooltip;
         if (item.error) value.classList.add("error");
-        if (item.countLabel) { const badge = document.createElement("span"); badge.className = "property-count"; badge.textContent = item.countLabel; value.append(badge); }
+        if (item.countLabel) { const badge = document.createElement("span"); badge.className = "property-count"; badge.textContent = "\u00b7 " + item.countLabel; value.append(badge); }
         if (item.context) { const tag = document.createElement("span"); tag.className = "managed-context"; tag.textContent = item.context; tag.title = item.context === "property" ? "Property: shown here because it is open" : "Field: shown here because it is open"; label.append(tag); }
         const actions = document.createElement("td"); actions.className = "property-actions";
-        if (item.managedProperty && item.writable) { marker.classList.add("codicon", "codicon-edit"); marker.title = "Settable"; marker.setAttribute("aria-label", "Settable"); } else marker.setAttribute("aria-hidden", "true");
         const toggle = item.toggle || (item.menu?.expand ? { expanded: false, label: "Expand " + item.name, run: () => post("managedExpand", item.menu.address) } : undefined);
         if (toggle) { const button = document.createElement("button"); button.type = "button"; button.className = "property-toggle codicon " + (toggle.expanded ? "codicon-chevron-down" : "codicon-chevron-right"); button.setAttribute("aria-expanded", String(toggle.expanded)); button.setAttribute("aria-label", toggle.label); button.title = toggle.label; button.addEventListener("click", (event) => { event.stopPropagation(); toggle.run(); }); toggleSlot.append(button); }
         if (pinnable(name, item)) { const pinned = basicSet.has(key); pinSlot.append(basicPin(item.name, key, pinned)); row.classList.toggle("in-basic", pinned); }
@@ -1591,7 +1612,7 @@
         else if (item.invoke || item.menu?.read) {
           const button = document.createElement("button"), icon = document.createElement("span");
           const invoke = item.invoke, label = invoke ? (item.input ? "Enter\u2026" : "Invoke\u2026") : "Read again";
-          button.type = "button"; button.className = "icon-button secondary row-action-button"; button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
+          button.type = "button"; button.className = "icon-button secondary row-action-button" + (invoke ? "" : " read-again"); button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
           button.disabled = !!invoke && !invoke.enabled; icon.className = "codicon " + (invoke ? "codicon-play" : "codicon-refresh"); icon.setAttribute("aria-hidden", "true"); button.append(icon);
           button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { if (item.rowKey) expandedManaged.delete(item.rowKey); post("managedRead", item.menu.address); } }); actions.append(button);
         }
@@ -1774,7 +1795,7 @@
       const count = mergeRows(kids).filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) === fields).length;
       const shown = below.filter((item) => item.depth === pathNames.length + 1 && !item.context).length;
       const result = { managed: true, managedProperty: !row.item && ["clrProperty", "staticProperty", "dependencyProperty", "attachedProperty"].includes(m.category), writable: m.writable === true, rowKey: openKey, depth: pathNames.length, kind: m.category, category: root?.group?.category || (context ? (fields ? "clrField" : "clrProperty") : m.category), isStatic: ancestorStatic ?? (context ? !!below[0]?.isStatic : !!m.isStatic || m.category === "staticField"), name: (root && !names.length ? root.prefix || "" : "") + displayName(m) + (isField(row) && (rows || []).filter((item) => isField(item) && item.member.name === m.name).length > 1 ? ` (${m.declaringType})` : ""), path, value: text, tooltip: v?.runtimeType, searchContext: !!query && (showAll || (!match && descendantsMatch)), context: context ? (ownField ? "field" : "property") : undefined, openParent: open, countLabel: open && row.children ? `${query && !showAll && !match && shown < count ? `${shown} of ` : ""}${count} ${fields ? "fields" : "properties"}` : undefined,
-        description: [["Name", m.name], ["Value", text], ...(names.length ? [["Path", path], ...(keyOk ? [["Test key", "clr:" + path]] : [])] : []), ["Declared type", m.declaredType], ["Runtime type", v?.runtimeType], ["Declaring type", m.declaringType], ["Kind", row.item ? (m.name === "Count" ? "Item count" : "Collection item") : ({ dependencyProperty: "Dependency property", attachedProperty: "Attached property", staticProperty: "Static property", clrProperty: "CLR property", typeMetadata: "Type metadata" })[m.category]], ["Category", m.category], ...(row.dependencyRow ? [["Dependency property", "Yes"], ...Object.entries(row.dependencyRow.member.dependency || {}).map(([key, value]) => [key, String(value)])] : []), ["Value source", v?.dependencySource?.baseValueSource], ["Binding", binding && [binding.kind, binding.status, binding.path].filter(Boolean).join("; ")], ...(m.category === "typeMetadata" && m.name === "FullName" ? [["Assembly", facts.AssemblyName], ["Assembly-qualified name", facts.AssemblyQualifiedName], ["Base types", facts.BaseTypes]] : [])],
+        description: [["Name", m.name], ["Value", text], ...(names.length ? [["Path", path], ...(keyOk ? [["Test key", "clr:" + path]] : [])] : []), ["Declared type", m.declaredType], ["Runtime type", v?.runtimeType], ["Declaring type", m.declaringType], ["Kind", row.item ? (m.name === "Count" ? "Item count" : "Collection item") : ({ dependencyProperty: "Dependency property", attachedProperty: "Attached property", staticProperty: "Static property", staticField: "Static field", clrField: "CLR field", clrProperty: "CLR property", typeMetadata: "Type metadata" })[m.category]], ["Category", m.category], ...(row.dependencyRow ? [["Dependency property", "Yes"], ...Object.entries(row.dependencyRow.member.dependency || {}).map(([key, value]) => [key, String(value)])] : []), ["Value source", v?.dependencySource?.baseValueSource], ["Binding", binding && [binding.kind, binding.status, binding.path].filter(Boolean).join("; ")], ...(m.category === "typeMetadata" && m.name === "FullName" ? [["Assembly", facts.AssemblyName], ["Assembly-qualified name", facts.AssemblyQualifiedName], ["Base types", facts.BaseTypes]] : [])],
         toggle: (v?.status === "ok" && ["object", "array"].includes(v.kind)) || (row.resource && !v) ? { expanded: open, label: (open ? "Collapse " : "Expand ") + m.name, run: () => { if (!expandedManaged.delete(openKey)) { expandedManaged.add(openKey); if (!row.children && !requestedManaged.has(row.id)) { requestedManaged.add(row.id); post("managedExpand", address); } } renderSidebar(); } } : undefined,
         menu: { address, name: m.name, read: managedReadable(m), copyValue: managedReadable(m) && v?.status === "ok" && v.scalar !== undefined && !["object", "array", "unavailable"].includes(v.kind), expand: v?.status === "ok" && ["object", "array"].includes(v.kind) } };
       if (!row.item && m.parameters?.length) {

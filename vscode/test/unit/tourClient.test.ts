@@ -701,7 +701,7 @@ describe("introduction clients", () => {
       const [row, first, second] = rows(page);
       expect(row.dataset.expanded).toBe("false");
       expect(part(row, "property-toggle")?.className).toContain("codicon-chevron-right");
-      expect(part(row, "property-count")?.textContent).toBe("2 nested");
+      expect(part(row, "property-count")?.textContent).toBe("\u00b7 2 nested");
       expect(row.children[1].textContent).toBe("42, 7");
       expect([first.hidden, second.hidden]).toEqual([true, true]);
     });

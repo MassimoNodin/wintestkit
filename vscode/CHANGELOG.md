@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Spy Properties:** Nested members now show full paths and tree connectors, with quieter kind, setter and count indicators.
+
 ## [0.3.0rc1] - 2026-12-05
 
 First 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc1"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc1"`) for WebView2 content.

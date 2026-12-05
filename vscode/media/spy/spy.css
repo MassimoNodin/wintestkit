@@ -999,11 +999,7 @@ col.property-action-column { width: 34px; }
 .property-count {
     flex-shrink: 0;
     margin-left: 6px;
-    padding: 0 6px;
-    font-size: 10px;
     color: var(--muted);
-    border: 1px solid var(--border);
-    border-radius: 8px;
     white-space: nowrap;
 }
 .property-toggle,
@@ -1053,10 +1049,10 @@ col.property-action-column { width: 34px; }
     vertical-align: middle;
 }
 /* A nested value reads as part of its parent: tinted, indented, and marked on its left edge. */
-.property-row.nested {
+.property-row.nested:not(.sidebar-row) {
     background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
-.property-row.nested th {
+.property-row.nested:not(.sidebar-row) th {
     border-left: 3px solid
         color-mix(in srgb, var(--accent) calc(100% - var(--depth, 1) * 18%), transparent);
 }
@@ -1153,9 +1149,6 @@ body.properties-view #property-groups > section:not(#managed-panel), body.proper
 .sidebar-table .sidebar-group button { display: flex; justify-content: flex-start; gap: 4px; width: 100%; padding: 0; background: transparent; color: inherit; border: 0; font: inherit; cursor: pointer; }
 .sidebar-table .sidebar-group button::before { content: "\25BE"; width: 12px; text-align: center; }
 .sidebar-table .sidebar-group button[aria-expanded="false"]::before { content: "\25B8"; }
- .sidebar-kind-slot[data-kind="dependencyProperty"]::before { content: "\25CB"; color: var(--vscode-symbolIcon-classForeground, #ee9d28); }
-.sidebar-kind-slot[data-kind="attachedProperty"]::before { content: "\25C7"; color: var(--vscode-symbolIcon-methodForeground, #b180d7); }
-.sidebar-kind-slot[data-kind="staticProperty"]::before, .sidebar-kind-slot[data-kind="staticField"]::before { content: "S"; font-weight: 700; color: var(--vscode-textLink-foreground, #4daafc); }
 .sidebar-table { width: 100%; }
 .sidebar-table thead th:nth-child(1) { width: 42%; }
 .sidebar-table thead th:nth-child(2) { width: auto; }
@@ -1166,19 +1159,26 @@ body.properties-view #property-groups > section:not(#managed-panel), body.proper
 body.properties-view #refresh-counts { display: none !important; }
 body.spy-view #sidebar-inspector { display: none !important; }
 .sidebar-table .row-action-button { width: 22px; height: 22px; padding: 0; }
-/* Every row uses the same leading slots, including empty ones. */
+/* Pin and chevron columns stay aligned on every row. */
 .sidebar-table tbody th[scope="row"], .sidebar-table[data-pins="true"] tbody th[scope="row"] { padding: 0 4px; }
-.sidebar-row-head { display: flex; align-items: center; margin-left: calc(var(--depth, 0) * 16px); min-width: 0; }
-.sidebar-pin-slot, .sidebar-kind-slot, .sidebar-toggle-slot, .settable-marker { flex: 0 0 auto; text-align: center; }
+.sidebar-row-head { display: flex; align-items: center; margin-left: calc(var(--depth, 0) * 24px); min-width: 0; }
+.sidebar-pin-slot, .sidebar-toggle-slot, .settable-marker { flex: 0 0 auto; text-align: center; }
 .sidebar-pin-slot { width: 20px; }
-.sidebar-kind-slot { width: 14px; font-size: 10px; }
 .sidebar-toggle-slot { width: 20px; }
 .sidebar-table th .property-toggle { position: static; margin: 0; }
 .sidebar-table th .sidebar-pin { position: static; width: 18px; transform: none; }
-.settable-marker { width: 14px; color: var(--muted); font-size: 12px; font-weight: normal; }
-.sidebar-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.settable-marker { margin-left: 4px; color: var(--muted); font-size: 12px; font-weight: normal; }
+.sidebar-name { display: flex; align-items: center; min-width: 0; overflow: hidden; }
+.sidebar-path-prefix { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.sidebar-own-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-path-prefix + .sidebar-own-name { flex-shrink: 0; max-width: 100%; }
 .sidebar-link { width: 100%; color: var(--vscode-textLink-foreground); background: none; border: 0; padding: 0; font: inherit; text-align: left; white-space: normal; cursor: pointer; }
-.nesting-rail { position: absolute; top: 0; bottom: 0; left: calc(4px + 20px + 14px + 9px + var(--level) * 16px); width: 2px; background: color-mix(in srgb, var(--accent) calc(100% - min(var(--level), 4) * 18%), transparent); pointer-events: none; }
+.tree-connector { position: absolute; top: 0; bottom: 0; left: calc(34px + var(--level) * 24px); border-left: 1px solid var(--vscode-tree-indentGuidesStroke, var(--border)); pointer-events: none; }
+.tree-connector.tree-last { bottom: 50%; }
+.tree-branch::after, .tree-last::after { content: ""; position: absolute; left: 0; width: 13px; top: 50%; border-top: 1px solid var(--vscode-tree-indentGuidesStroke, var(--border)); }
+.tree-last::after { top: 100%; }
+.sidebar-row .read-again { opacity: 0; }
+.sidebar-row:hover .read-again, .sidebar-row:focus-within .read-again { opacity: 1; }
 .sidebar-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 12px 8px; }
 .sidebar-mode-row[hidden] { display: none; }
 .sidebar-mode-row .sidebar-toggle { margin: 0; }
@@ -1229,9 +1229,8 @@ body.vscode-high-contrast-light .copy-toast { border-color: var(--vscode-contras
 .invoke-actions { display: flex; gap: 6px; }
 .invoke-result td { padding: 2px 4px 6px 12px; overflow-wrap: anywhere; }
 
-.sidebar-table .sidebar-row.nested { background: color-mix(in srgb, var(--accent) calc(9% - min(var(--depth), 4) * 1%), transparent); }
 .sidebar-table .sidebar-row.nested th, .sidebar-table .sidebar-row.managed-open th { border-left: 0; }
-.sidebar-table .sidebar-row.managed-open > * { position: sticky; top: var(--sticky-top, 24px); z-index: calc(10 - var(--depth, 0)); background: color-mix(in srgb, var(--accent) 7%, var(--vscode-sideBar-background, #252526)); }
+.sidebar-table .sidebar-row.managed-open > * { border-top: 1px solid var(--vscode-panel-border, var(--border)); position: sticky; top: var(--sticky-top, 24px); z-index: calc(10 - var(--depth, 0)); background: color-mix(in srgb, var(--accent) 7%, var(--vscode-sideBar-background, #252526)); }
 .managed-context { margin-left: 6px; color: var(--muted); font-size: 10px; }
 
 .sidebar-table .sidebar-group th { position: sticky; top: 0; z-index: 12; }
