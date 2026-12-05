@@ -305,7 +305,8 @@ it("logs again after a different error, process, or successful session", async (
   expect(log).toHaveBeenCalledTimes(3);
   ready = true; await inspector.reuseTreeSession("n");
   inspector.invalidate(); ready = false; await inspector.reuseTreeSession("n");
-  expect(log).toHaveBeenCalledTimes(4);
+  expect(log).toHaveBeenCalledTimes(5);
+  expect(log.mock.calls[3][0]).toContain("Repeated 1 times.");
 });
 
 describe("honest managed failures", () => {
@@ -343,6 +344,24 @@ describe("honest managed failures", () => {
     expect(failures).toEqual(["objectStale"]); expect(inspector.state).toBe("ready"); expect(inspector.failure).toBeUndefined(); expect(log).toHaveBeenCalledTimes(1);
     await inspector.members({ objectId: "root", generation: 1 });
     expect(inspector.state).toBe("mapping unavailable"); expect(inspector.failure?.code).toBe("objectStale");
+  });
+  it("logs every nested failure with its path and object ID", async () => {
+    const { inspector, log } = await attached(() => { throw { message: "Gone", data: { code: "objectStale", hint: "Read again" } }; });
+    await inspector.members({ objectId: "a", generation: 1 }, () => {}, { path: "ResultsHost.VisibleItems", objectId: "a" });
+    await inspector.items({ objectId: "b", generation: 1 }, () => {}, { path: "ResultsHost.OtherItems", objectId: "b" });
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls[0][0]).toContain("at ResultsHost.VisibleItems (object a): objectStale: Gone. Read again");
+    expect(log.mock.calls[1][0]).toContain("at ResultsHost.OtherItems (object b): objectStale: Gone. Read again");
+  });
+  it("counts repeated selection failures and flushes them on selection change", async () => {
+    const { inspector, log } = await attached(() => { throw { message: "Gone", data: { code: "objectStale", hint: "Read again" } }; });
+    await inspector.members({ objectId: "root", generation: 1 });
+    await inspector.members({ objectId: "root", generation: 1 });
+    await inspector.members({ objectId: "root", generation: 1 });
+    expect(log).toHaveBeenCalledTimes(1);
+    await inspector.select("other");
+    expect(log).toHaveBeenCalledTimes(2);
+    expect(log.mock.calls[1][0]).toBe(`${log.mock.calls[0][0]} Repeated 2 times.`);
   });
   it("reports the real code, hint and a single log line when a request really fails", async () => {
     const mapping = { message: "Mapping failed", data: { code: "mappingFailed", hint: "Refresh the tree." } };

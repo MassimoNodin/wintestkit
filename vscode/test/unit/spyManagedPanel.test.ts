@@ -7,6 +7,7 @@ function withSpy<T extends object>(inspector: T): ManagedInspector {
   const original = inspector as T & { resolve?: (...args: never[]) => Promise<{ status?: string }>; yieldToUser?: unknown };
   return new Proxy(original, { get(target, prop, receiver) {
     if (prop === "items" && !("items" in target)) return async () => ({ kind: "notEnumerable", count: null, items: [], nextPageToken: null, complete: true });
+    if (prop === "logExpandRecovered" && !("logExpandRecovered" in target)) return () => {};
     if (prop === "clearSpy") return async () => {};
     if (prop === "bindSpy") return async () => false;
     if (prop === "yieldToUser" && !target.yieldToUser) return async () => 0;
@@ -45,7 +46,7 @@ it("automatically reads every page of an expanded object only once", async () =>
   const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
   panel.select("node"); await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0].rows[0]?.value?.object).toEqual(child));
   await panel.handle({ type: "managedExpand", memberKey: "Parent" });
-  expect(inspector.members).toHaveBeenCalledWith({ objectId: "child", generation: 1, pageToken: "next" }, expect.any(Function));
+  expect(inspector.members).toHaveBeenCalledWith({ objectId: "child", generation: 1, pageToken: "next" }, expect.any(Function), expect.objectContaining({ path: expect.any(String), objectId: expect.any(String) }));
   expect(inspector.spyRead).toHaveBeenCalledWith(expect.objectContaining({ objectId: "child" }), true);
   expect(send.mock.calls.at(-1)?.[0].rows[0].children.map((row: { value: { scalar: string } }) => row.value.scalar)).toEqual(["loaded", "loaded"]);
   const calls = inspector.members.mock.calls.length; await panel.handle({ type: "managedExpand", memberKey: "Parent" }); expect(inspector.members).toHaveBeenCalledTimes(calls);
@@ -114,11 +115,13 @@ describe("managed panel scoped operations", () => {
       if (params.objectId === "child") { fail?.({ code: "objectStale", hint: "Gone", message: "Gone" }); return undefined; }
       return { kind: "notEnumerable", items: [], complete: true };
     });
-    Object.assign(inspector, { items });
+    const logExpandRecovered = vi.fn();
+    Object.assign(inspector, { items, logExpandRecovered });
     await panel.handle({ type: "managedExpand", memberKey: "Parent" });
     const row = send.mock.calls.at(-1)![0].rows[0];
     expect(row.value.object).toEqual(fresh); expect(row.children).toHaveLength(2); expect(row.expandError).toBeUndefined();
-    expect(items).toHaveBeenCalledWith(expect.objectContaining({ objectId: "fresh" }), expect.any(Function));
+    expect(logExpandRecovered).toHaveBeenCalledExactlyOnceWith("Parent");
+    expect(items).toHaveBeenCalledWith(expect.objectContaining({ objectId: "fresh" }), expect.any(Function), expect.objectContaining({ path: expect.any(String), objectId: expect.any(String) }));
   });
   it("rereads a stale member once, reports a persistent failure, and retries", async () => {
     const { panel, inspector, send } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled());
@@ -138,7 +141,7 @@ describe("managed panel scoped operations", () => {
   it("loads every child page and reads members against the child", async () => {
     const { panel, inspector, send } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled());
     await panel.handle({ type: "managedExpand", memberKey: "Parent" });
-    expect(inspector.members).toHaveBeenCalledWith({ objectId: "child", generation: 2, pageToken: "next" }, expect.any(Function));
+    expect(inspector.members).toHaveBeenCalledWith({ objectId: "child", generation: 2, pageToken: "next" }, expect.any(Function), expect.objectContaining({ path: expect.any(String), objectId: expect.any(String) }));
     const row = send.mock.calls.at(-1)?.[0].rows[0]; expect(row.children).toHaveLength(2);
     await panel.handle({ type: "managedRead", memberKey: "Child", scope: row.id });
     expect(inspector.read).toHaveBeenLastCalledWith(expect.objectContaining({ objectId: "child", generation: 2 }));
@@ -159,7 +162,7 @@ describe("managed panel scoped operations", () => {
     expect(row.children[0].value.scalar).toBe(2);
     const item = row.children[1];
     await panel.handle({ type: "managedExpand", memberKey: item.member.memberKey, scope: row.id });
-    expect(inspector.members).toHaveBeenCalledWith({ objectId: "nested", generation: 2 }, expect.any(Function));
+    expect(inspector.members).toHaveBeenCalledWith({ objectId: "nested", generation: 2 }, expect.any(Function), expect.objectContaining({ path: expect.any(String), objectId: expect.any(String) }));
     await panel.handle({ type: "managedLoadMore", group: "items:" + row.id });
     row = send.mock.calls.at(-1)![0].rows[0];
     // The second page and its error land after the first page's items and before the members.
@@ -169,7 +172,7 @@ describe("managed panel scoped operations", () => {
     await panel.handle({ type: "managedLoadMore", group: row.id });
     row = send.mock.calls.at(-1)![0].rows[0];
     expect(row.children.map((entry: { member: { name: string } }) => entry.member.name)).toEqual(["Count", "[key]", "[1]", "Enumeration threw Oops: bad", "Child", "Later"]);
-    expect(items).toHaveBeenCalledWith({ objectId: "child", generation: 2, pageToken: "next-items" }, expect.any(Function));
+    expect(items).toHaveBeenCalledWith({ objectId: "child", generation: 2, pageToken: "next-items" }, expect.any(Function), expect.objectContaining({ path: expect.any(String), objectId: expect.any(String) }));
   });
   it("shows no item rows for an object that is not a collection and keeps a real Count property apart", async () => {
     const { panel, inspector, send } = fixture();
@@ -408,7 +411,7 @@ describe("binding objects", () => {
     await vi.waitFor(() => expect(last(send).bindingObjects).toHaveLength(3));
     const dataItem = last(send).bindingObjects.find((row) => row.binding.field === "dataItem")!;
     await panel.handle({ type: "managedExpand", memberKey: dataItem.member.memberKey, scope: "bindings" });
-    expect(inspector.members).toHaveBeenLastCalledWith({ objectId: "item", generation: 1 }, expect.any(Function));
+    expect(inspector.members).toHaveBeenLastCalledWith({ objectId: "item", generation: 1 }, expect.any(Function), expect.objectContaining({ path: expect.any(String), objectId: expect.any(String) }));
     expect(last(send).bindingObjects.find((row) => row.id === dataItem.id)!.children?.map((child) => child.member.name)).toEqual(["Name"]);
     // The children of an expanded binding object expand in their own scope, like any member row.
     const child = last(send).bindingObjects.find((row) => row.id === dataItem.id)!.children![0] as unknown as { id: string; member: { memberKey: string } };
@@ -508,7 +511,7 @@ describe("styling rows", () => {
     await vi.waitFor(() => expect(last(send).stylingObjects).toHaveLength(9));
     const owner = last(send).stylingObjects.find((row) => row.styling.slot === "templates.templatedParent")!;
     await panel.handle({ type: "managedExpand", memberKey: owner.member.memberKey, scope: "styling" });
-    expect(inspector.members).toHaveBeenLastCalledWith({ objectId: "owner", generation: 1 }, expect.any(Function));
+    expect(inspector.members).toHaveBeenLastCalledWith({ objectId: "owner", generation: 1 }, expect.any(Function), expect.objectContaining({ path: expect.any(String), objectId: expect.any(String) }));
     expect(last(send).stylingObjects.find((row) => row.id === owner.id)!.children?.map((child) => child.member.name)).toEqual(["Name"]);
     const child = last(send).stylingObjects.find((row) => row.id === owner.id)!.children![0] as unknown as { id: string };
     // The members of an expanded object live under that row and are found by their own id.
@@ -603,7 +606,7 @@ describe("resource rows", () => {
     const row = rowFor(send, "resources.entries.1");
     await panel.handle({ type: "managedExpand", memberKey: row.member.memberKey, scope: "styling" });
     expect(inspector.resource).toHaveBeenLastCalledWith({ objectId: "root", generation: 1, scope: "local", key: "Brush", keyKind: "type", index: 1 });
-    expect(inspector.members).toHaveBeenLastCalledWith({ objectId: "brush", generation: 1 }, expect.any(Function));
+    expect(inspector.members).toHaveBeenLastCalledWith({ objectId: "brush", generation: 1 }, expect.any(Function), expect.objectContaining({ path: expect.any(String), objectId: expect.any(String) }));
     const read = rowFor(send, "resources.entries.1");
     expect(read.value?.object?.objectId).toBe("brush");
     expect(read.children?.map((child) => child.member.name)).toEqual(["Name"]);

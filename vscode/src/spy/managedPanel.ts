@@ -318,6 +318,17 @@ export class ManagedPanel {
       batch.forEach((child, index) => { const value = values?.length === batch.length ? values[index]?.value : undefined; if (value) child.value = value; else child.autoStatus = response?.status || "timed out"; }); this.publish();
     }
   }
+  private rowPath(target: Row): string {
+    const visit = (rows: Row[], prefix: string): string | undefined => {
+      for (const row of rows) {
+        const path = prefix ? `${prefix}.${row.member.name}` : row.member.name;
+        if (row === target) return path;
+        const found = row.children && visit(row.children, path); if (found) return found;
+      }
+      return undefined;
+    };
+    return visit([...this.rows, ...this.bindingRows, ...this.stylingRows], "") ?? target.member.name;
+  }
   private async loadChild(row: Row, epoch: number, append = false, parent?: ObjectRef, retried = false): Promise<void> {
     const object = row.value?.object, run = this.autoRun; if (!object || (!append && row.children)) return;
     row.expandError = undefined;
@@ -326,7 +337,7 @@ export class ManagedPanel {
     if (!append) row.children = [];
     let failure: import("./managedSession").ManagedFailure | undefined;
     for (let pages = 0; pages < 100; pages++) {
-      const page = await this.inspector.members({ objectId: object.objectId, generation: object.generation, ...(token ? { pageToken: token } : {}) }, (error) => { failure = error; });
+      const page = await this.inspector.members({ objectId: object.objectId, generation: object.generation, ...(token ? { pageToken: token } : {}) }, (error) => { failure = error; }, { path: this.rowPath(row), objectId: object.objectId });
       if (epoch !== this.epoch || row.value?.object !== object || this.disposed) return;
       if (!page) { failure ||= { code: "unavailable", hint: "Could not expand this object.", message: "Could not expand this object." }; break; }
       row.page = page; row.children!.push(...this.makeRows(page.items));
@@ -348,12 +359,13 @@ export class ManagedPanel {
       row.expandError = failure.code === "objectStale" ? "The object no longer exists and could not be expanded. Try again." : failure.hint || failure.message || "Could not expand this object.";
       this.publish(); return;
     }
+    if (retried) this.inspector.logExpandRecovered(this.rowPath(row));
     this.publish(); if (run === this.autoRun) await this.readChildAutomatic(row, epoch);
   }
   private async loadItems(row: Row, epoch: number, append = false): Promise<import("./managedSession").ManagedFailure | undefined> {
     const object = row.value?.object; if (!object) return;
     let failure: import("./managedSession").ManagedFailure | undefined;
-    const page = await this.inspector.items({ objectId: object.objectId, generation: object.generation, ...(append && row.itemPage?.nextPageToken ? { pageToken: row.itemPage.nextPageToken } : {}) }, (error) => { failure = error; });
+    const page = await this.inspector.items({ objectId: object.objectId, generation: object.generation, ...(append && row.itemPage?.nextPageToken ? { pageToken: row.itemPage.nextPageToken } : {}) }, (error) => { failure = error; }, { path: this.rowPath(row), objectId: object.objectId });
     if (failure) return failure;
     if (!page && epoch === this.epoch && !this.disposed) return { code: "unavailable", hint: "Could not expand this object.", message: "Could not expand this object." };
     if (epoch !== this.epoch || row.value?.object !== object || this.disposed || !page) return;

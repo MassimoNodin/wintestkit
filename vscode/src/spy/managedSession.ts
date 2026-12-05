@@ -109,7 +109,7 @@ export class ManagedInspector {
     return this.pickedCall ? this.pickedCall(nodeId, call) : call(nodeId);
   }
   /** Logs a failure and, unless `keepState`, makes it the attachment's state. */
-  private fail(error: unknown, facts?: { executable: string; process: { pid: number; creationTimeUtc?: string } }, request?: string, keepState = false): ManagedFailure {
+  private fail(error: unknown, facts?: { executable: string; process: { pid: number; creationTimeUtc?: string } }, request?: string, keepState = false, context?: { path: string; objectId: string }): ManagedFailure {
     const failure = managedFailure(error);
     if (!keepState) { this.failure = failure; this.state = managedErrorState(error); }
     facts ??= this.targetOf(this.nodeId) ?? (this.session ? { executable: this.executable, process: this.session.process } : undefined);
@@ -117,14 +117,18 @@ export class ManagedInspector {
     const sentence = (value: string) => value.replace(/[.\s]+$/, "");
     const method = failure.method || request || "unknown";
     const key = `${facts?.process.pid ?? "unknown"}:${facts?.process.creationTimeUtc ?? "unknown"}:${failure.code}:${failure.reason ?? "unknown"}:${method}`;
-    if (this.session && ["timeout", "dispatcherUnavailable", "busy"].includes(failure.code)) {
+    const stall = this.session && ["timeout", "dispatcherUnavailable", "busy"].includes(failure.code);
+    const location = context ? ` at ${context.path} (object ${context.objectId})` : "";
+    const description = stall && !context
+      ? `Spy .NET ${method} request to ${facts?.executable ?? this.executable} (PID ${facts?.process.pid ?? this.session!.process.pid}): ${failure.code}, reason=${failure.reason ?? "unknown"} ${failure.timings ?? ""}. ${failure.hint}`
+      : request
+        ? `Spy .NET ${request} request failed for ${known?.executable ?? "an unknown process"} (PID ${facts?.process.pid ?? "unknown"})${location}: ${failure.code}: ${sentence(failure.message)}. ${failure.hint}`.trim()
+        : `Spy .NET attach failed for ${facts?.executable ?? "unknown"} (PID ${facts?.process.pid ?? "unknown"}): ${failure.code}: ${sentence(failure.message)}. ${failure.hint}`.trim();
+    if (context) this.logFailure?.(description);
+    else {
       const now = Date.now(), previous = this.stallCounts.get(key);
-      const description = `Spy .NET ${method} request to ${facts?.executable ?? this.executable} (PID ${facts?.process.pid ?? this.session.process.pid}): ${failure.code}, reason=${failure.reason ?? "unknown"} ${failure.timings ?? ""}. ${failure.hint}`;
       if (!previous) { this.logFailure?.(description); this.stallCounts.set(key, { count: 0, last: now, description }); }
-      else { previous.count++; if (now - previous.last >= 30000) { this.logFailure?.(`${description} Repeated ${previous.count} times.`); previous.count = 0; previous.last = now; } }
-    } else if (key !== this.lastFailureKey) {
-      if (request) this.logFailure?.(`Spy .NET ${request} request failed for ${known?.executable ?? "an unknown process"} (PID ${facts?.process.pid ?? "unknown"}): ${failure.code}: ${sentence(failure.message)}. ${failure.hint}`.trim());
-      else this.logFailure?.(`Spy .NET attach failed for ${facts?.executable ?? "unknown"} (PID ${facts?.process.pid ?? "unknown"}): ${failure.code}: ${sentence(failure.message)}. ${failure.hint}`.trim());
+      else { previous.count++; if (now - previous.last >= 30000) { this.logFailure?.(`${previous.description} Repeated ${previous.count} times.`); previous.count = 0; previous.last = now; } }
     }
     this.lastFailureKey = key;
     return failure;
@@ -162,6 +166,7 @@ export class ManagedInspector {
   }
   async select(nodeId?: string): Promise<void> {
     if (nodeId === this.nodeId) return this.releasing;
+    this.flushStalls();
     this.sequence++;
     void this.clearSpy();
     // Without a session the last attach failure is still the honest reason; the next attach clears it.
@@ -192,7 +197,7 @@ export class ManagedInspector {
       const session = await this.client.request<InspectManagedAttachResult>("inspect.managed.attach", { process: facts.process, ...(this.capability ? { hostCapability: this.capability } : {}) });
       if (!this.current(seq, node, oldSession)) return;
       if (session.state !== "ready") { this.fail({ message: `Inspector attachment ended in state ${session.state}`, data: { code: session.error || "attachFailed" } }, facts); return; }
-      this.session = session; this.state = "ready"; this.lastFailureKey = undefined;
+      this.flushStalls(); this.session = session; this.state = "ready"; this.lastFailureKey = undefined;
       this.rememberTarget(`session:${session.sessionId}`, { executable: facts.executable, process: facts.process });
       // The selected node is a handle of the session that was detached: the tree walks again so it and its handles are new.
       if (this.nodeIsStale()) this.onReattached?.(session.process);
@@ -220,7 +225,7 @@ export class ManagedInspector {
       if (automatic && !facts.appUnderTest && !isManagedProcessConfirmed(process)) return false;
       if (!await confirmProcess(facts)) return false;
       const result = await this.client.request<InspectManagedAttachResult>("inspect.managed.attach", { process, ...(this.capability ? { hostCapability: this.capability } : {}) });
-      if (result.state === "ready") { this.session = { ...result, process: { ...result.process } }; this.state = "ready"; this.failure = undefined; this.lastFailureKey = undefined; this.rememberTarget(`session:${result.sessionId}`, { executable: facts.executable, process: facts.process }); }
+      if (result.state === "ready") { this.flushStalls(); this.session = { ...result, process: { ...result.process } }; this.state = "ready"; this.failure = undefined; this.lastFailureKey = undefined; this.rememberTarget(`session:${result.sessionId}`, { executable: facts.executable, process: facts.process }); }
       if (result.state !== "ready") { const { code, hint } = this.fail({ message: `Inspector attachment ended in state ${result.state}`, data: { code: result.error || "attachFailed" } }, facts); this.treeFailure = { code, hint }; }
       return result.state === "ready";
     } catch (error) {
@@ -239,7 +244,7 @@ export class ManagedInspector {
       if (this.session?.state === "ready" && identityKey(this.session.process) === identityKey(facts.process)) return;
       const session = await this.client.request<InspectManagedAttachResult>("inspect.managed.status", { process: facts.process });
       if (!this.current(sequence, nodeId, oldSession)) return;
-      if (session.state === "ready" && identityKey(session.process) === identityKey(facts.process)) { this.session = session; this.state = "ready"; this.lastFailureKey = undefined; this.failure = undefined; }
+      if (session.state === "ready" && identityKey(session.process) === identityKey(facts.process)) { this.flushStalls(); this.session = session; this.state = "ready"; this.lastFailureKey = undefined; this.failure = undefined; }
       else if (session.error) this.fail({ message: `Inspector session ended in state ${session.state}`, data: { code: session.error } }, facts);
     } catch (error) { if (this.current(sequence, nodeId, oldSession)) this.fail(error, facts ?? this.targetOf(nodeId)); }
   }
@@ -298,8 +303,9 @@ export class ManagedInspector {
       return this.client.request<import("../protocol/generated").InspectManagedSpyInvokeResult>("inspect.managed.spyInvoke", { hostCapability: this.capability, ticket });
     });
   }
+  logExpandRecovered(path: string): void { this.logFailure?.(`Spy .NET expand of ${path} recovered: the object was read again.`); }
   auditInvocation(outcome: string): void { this.logFailure?.(`Spy method invocation: ${outcome}`); }
-  private async call<T>(method: string, params: object, nestedFailure?: (failure: ManagedFailure) => void): Promise<T | undefined> {
+  private async call<T>(method: string, params: object, nestedFailure?: (failure: ManagedFailure) => void, context?: { path: string; objectId: string }): Promise<T | undefined> {
     const sessionId = this.session?.sessionId, node = this.nodeId, seq = this.sequence;
     if (!sessionId || !node) return;
     try {
@@ -317,7 +323,7 @@ export class ManagedInspector {
     } catch (error) {
       if (this.current(seq, node, sessionId) && !(method === "spyMethods" && managedFailure(error).code === "invalidPageToken")) {
         const failure = managedFailure(error);
-        this.callFailed(method, error, !!nestedFailure && ["objectStale", "memberNotFound"].includes(failure.code));
+        this.callFailed(method, error, !!nestedFailure && ["objectStale", "memberNotFound"].includes(failure.code), context);
         nestedFailure?.(failure);
       }
       return;
@@ -352,10 +358,10 @@ export class ManagedInspector {
     }
     return result;
   }
-  private callFailed(method: string, error: unknown, nested = false): void {
+  private callFailed(method: string, error: unknown, nested = false, context?: { path: string; objectId: string }): void {
     const session = this.session; if (!session) return;
     const code = managedFailure(error).code;
-    if (code === "accessDenied" && OBJECT_REQUESTS.has(method)) {
+    if (!context && code === "accessDenied" && OBJECT_REQUESTS.has(method)) {
       const key = `${session.sessionId}:${method}:${code}`;
       if (key !== this.lastWithheldKey) this.logFailure?.(`Spy .NET ${method} withheld for the selected object (PID ${session.process.pid}): ${code}: the inspector does not return this data for protected elements, such as elements without an automation peer. The attachment is still ready.`);
       this.lastWithheldKey = key;
@@ -363,7 +369,7 @@ export class ManagedInspector {
     }
     // An expired page token only ends that list: the attachment works, so the sidebar keeps its values and offers no Attach.
     const keepState = nested || code === "invalidPageToken";
-    this.fail(error, { executable: this.targetOf(this.nodeId)?.executable ?? this.executable, process: session.process }, method, keepState);
+    this.fail(error, { executable: this.targetOf(this.nodeId)?.executable ?? this.executable, process: session.process }, method, keepState, context);
     if (this.state === "detached (idle)") { const process = session.process; this.invalidate(); this.onStale?.(process); }
   }
   async resolve(nodeId: string): Promise<InspectManagedResolveResult | undefined> {
@@ -383,8 +389,8 @@ export class ManagedInspector {
     if (result && result.status !== "exact") this.state = "mapping unavailable";
     return result;
   }
-  members(params: Omit<InspectManagedMembersParams, "sessionId">, failure?: (failure: ManagedFailure) => void) { return this.call<InspectManagedMembersResult>("members", params, failure); }
-  items(params: Omit<InspectManagedItemsParams, "sessionId">, failure?: (failure: ManagedFailure) => void) { return this.call<InspectManagedItemsResult>("items", params, failure); }
+  members(params: Omit<InspectManagedMembersParams, "sessionId">, failure?: (failure: ManagedFailure) => void, context?: { path: string; objectId: string }) { return this.call<InspectManagedMembersResult>("members", params, failure, context); }
+  items(params: Omit<InspectManagedItemsParams, "sessionId">, failure?: (failure: ManagedFailure) => void, context?: { path: string; objectId: string }) { return this.call<InspectManagedItemsResult>("items", params, failure, context); }
   /** The Style, templates and resources of an object. No application code runs, so it is not part of the getter budget. */
   styling(params: Omit<InspectManagedStylingParams, "sessionId">) { return this.call<InspectManagedStylingResult>("styling", params); }
   /** The routed and CLR events of an object and who handles them. Only metadata is read, so it is not part of the getter budget either. */
