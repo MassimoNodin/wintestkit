@@ -50,7 +50,7 @@ def test_window_node_and_root_visual(app):
 
 
 def test_list_items_by_text_and_ordinal(app):
-    box = find_child(main_view(app), "WPFControlName", "ParityList", 20)
+    box = find_child(main_view(app), "WPFControlAutomationId", "ParityList", 20)
     items = box.children()
     # The ScrollContentPresenter creates an untemplated AdornerLayer alongside the items.
     assert [item.label for item in items] == [
@@ -77,7 +77,7 @@ def test_list_items_by_text_and_ordinal(app):
 
 
 def test_grid_row_and_cell_chain(app):
-    grid = find_child(main_view(app), "WPFControlName", "ParityGrid", 20)
+    grid = find_child(main_view(app), "WPFControlAutomationId", "ParityGrid", 20)
     row = grid.wpf_object("DataGridRow", "", 2)
     cell = row.wpf_object("DataGridCell", "*", 2)
     assert cell.get("wpf:Text") == "Two"
@@ -88,11 +88,14 @@ def test_grid_row_and_cell_chain(app):
 
 
 def test_combo_popup_is_a_window_node(app):
-    combo = find_child(main_view(app), "WPFControlName", "ParityCombo", 20)
+    combo = find_child(main_view(app), "WPFControlAutomationId", "ParityCombo", 20)
     combo.click()
     popup = app.wpf_object("HwndSource: PopupRoot", "")
-    item = popup.wpf_object("PopupRoot", "").wpf_object("ComboBoxItem", "Beta")
+    root = popup.wpf_object("PopupRoot", "")
+    # PopupRoot's own decorators are part of the object tree; the items sit below them.
+    item = find_child(root, ["ClrClassName", "WPFControlText"], ["ComboBoxItem", "Beta"], 20)
     assert item.get("wpf:Text") == "Beta"
+    assert 'WPFObject("Decorator", "")' in item.full_name
     assert from_label(app, item.full_name).resolve().same_as(item.resolve())
 
 

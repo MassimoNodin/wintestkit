@@ -56,6 +56,35 @@ def test_limit_exceeded_retries_only_once() -> None:
         client.close()
 
 
+@pytest.mark.parametrize(
+    "method,params,details,error_type",
+    [
+        ("members", {}, {"deadline": True}, InspectorDeadlineError),
+        ("query.findAll", {"continuation": "token"}, {}, InspectorLimitError),
+    ],
+)
+def test_limit_errors_do_not_retry_deadlines_or_continuations(
+    method: str, params: dict[str, Any], details: dict[str, Any], error_type: type[InspectorError]
+) -> None:
+    count = 0
+
+    def handler(request: dict[str, Any]) -> object:
+        nonlocal count
+        count += 1
+        return {
+            "id": request["id"],
+            "error": {"code": "limitExceeded", "message": "limit", "details": details},
+        }
+
+    client = InspectorClient(ScriptedTransport(handler), session())
+    try:
+        with pytest.raises(error_type):
+            client._request(method, params, time.monotonic() + 1)
+        assert count == 1
+    finally:
+        client.close()
+
+
 @pytest.mark.parametrize("method", ["state.get", "act.invoke"])
 def test_dispatcher_busy_retries_until_success(method: str) -> None:
     count = 0

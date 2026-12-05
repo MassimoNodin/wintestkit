@@ -42,7 +42,7 @@ def test_mapped_properties():
     # Any other window keeps the UIA tree: the peer name and a zero-based global index.
     uia = locator.uia_form
     assert uia is not None
-    assert (uia.automation_id, uia.name, uia.index, uia.tree) == (None, "Save", 1, None)
+    assert (uia.automation_id, uia.name, uia.index, uia.tree) == ("save", "Save", 1, None)
     assert "wpf:Text" not in dict(uia.where)
     assert dict(uia.where)["type:Name"] == "Button"
 
@@ -523,3 +523,17 @@ def test_wpf_identification_keys_use_managed_values():
     assert dict(to_locator("WPFControlAutomationId", "id").where) == {"wpf:AutomationId": "id"}
     assert map_property("WPFControlName") == "clr:Name"
     assert map_property("WPFControlAutomationId") == "wpf:AutomationId"
+
+
+def test_wpf_name_uia_mapping():
+    from wintestkit.finders import map_property
+
+    locator = to_locator("WPFControlName", "X")
+    assert dict(locator.where) == {"clr:Name": AsText("X")}
+    assert locator.uia_form.automation_id == "X"
+    assert not locator.uia_form.where
+    wildcard = to_locator("WPFControlName", "X*")
+    assert isinstance(dict(wildcard.where)["clr:Name"], re.Pattern)
+    assert isinstance(wildcard.uia_form.automation_id, re.Pattern)
+    assert map_property("WPFControlName", wpf=False) == "AutomationId"
+    assert map_property("WPFControlAutomationId", wpf=False) == "AutomationId"

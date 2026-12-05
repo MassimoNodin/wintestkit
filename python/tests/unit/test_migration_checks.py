@@ -215,6 +215,8 @@ def test_contains_needs_something_to_look_in() -> None:
     ("name", "wpf", "other"),
     [
         ("WPFControlText", "wpf:Text", "name"),
+        ("WPFControlName", "clr:Name", "AutomationId"),
+        ("WPFControlAutomationId", "wpf:AutomationId", "AutomationId"),
         ("IsEnabled", "clr:IsEnabled", "enabled"),
         ("Enabled", "clr:IsEnabled", "enabled"),
         ("IsVisible", "clr:IsVisible", "visible_on_screen"),
@@ -241,7 +243,6 @@ def test_names_that_depend_on_the_kind_of_element(name: str, wpf: str, other: st
         ("wItemCount", "item_count"),
         ("ChildCount", "child_count"),
         ("WndCaption", "name"),
-        ("WPFControlName", "clr:Name"),
         ("ControlId", "AutomationId"),
         ("WndClass", "ClassName"),
         ("ClrClassName", "type:Name"),

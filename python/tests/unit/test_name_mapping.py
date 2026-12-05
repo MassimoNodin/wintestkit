@@ -152,7 +152,7 @@ Each element takes the first match (index=0 unless the mapping gives an ordinal)
 
 import re
 
-from wintestkit import AsText, Element, Page, Window
+from wintestkit import Element, Page, Window
 
 
 class MainWindow(Page):
@@ -170,9 +170,9 @@ class MainWindow(Page):
         within=MainView,
     )
     NameBox = Element(
+        automation_id="NameBox",
         index=0,
         where={
-            "clr:Name": AsText("NameBox"),
             "clr:IsVisible": True,
         },
         within=MainView,
@@ -270,14 +270,10 @@ def test_a_wpf_window_maps_its_root_visual(tmp_path: Path, managed: bool, key: s
     code = convert(write(tmp_path, export(windows)), managed_class_names=managed)
     window = run(code, tmp_path)["Shell"].window.locator
     assert window.title == "Shell"
-    assert dict(window.where)["clr:Name"] == AsText("RootShell")
+    assert window.automation_id == "RootShell"
     assert isinstance(window.class_name, re.Pattern)
     assert window.class_name.fullmatch("HwndWrapper[1]")
-    assert dict(window.where) == (
-        {key: "ShellWindow", "clr:Name": AsText("RootShell")}
-        if managed
-        else {"clr:Name": AsText("RootShell")}
-    )
+    assert dict(window.where) == ({key: "ShellWindow"} if managed else {})
 
 
 def test_unmappable_windows_and_parents_are_todos(tmp_path: Path) -> None:
@@ -494,7 +490,7 @@ def test_an_integer_class_name_is_a_todo_with_the_raw_value(tmp_path: Path, mana
     namespace = run(result.code, tmp_path)
     window = namespace["Popup"].window.locator
     assert window.title == "Popup" and window.where == ()
-    assert '"clr:Name": AsText("Box")' in result.code
+    assert ('"clr:Name": AsText("Box")' if managed else 'automation_id="Box"') in result.code
 
 
 def test_a_string_class_name_and_a_typed_non_name_property_are_unchanged(tmp_path: Path) -> None:
@@ -533,3 +529,10 @@ def test_window_wpf_inheritance_and_non_wpf_managed_classes(tmp_path: Path) -> N
         output = convert(SAMPLE, managed_class_names=managed)
         assert '"ClrFullClassName":' not in output
         assert '"ClrClassName":' not in output
+
+
+def test_automation_id_property_conversion(tmp_path: Path) -> None:
+    child = node("Button", "{A}", ("WPFControlAutomationId", "FancyAutomationId"))
+    windows = node("Main", "{W}", ("WndCaption", "Main"), children=child)
+    result = convert_detailed(write(tmp_path, export(windows)), managed_class_names=True)
+    assert '"wpf:AutomationId": "FancyAutomationId"' in result.code

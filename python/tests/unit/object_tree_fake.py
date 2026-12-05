@@ -80,7 +80,7 @@ class FakeInspector:
         values = []
         for path in paths:
             segment = path[0]
-            if segment.kind == "object" and segment.name == "Text":
+            if segment.kind == "object" and segment.name == "NameText":
                 value = _value("ok", node.text) if node.text is not None else _value("redacted")
             elif segment.kind == "property" and segment.name == "Name":
                 value = _value("ok", node.name)

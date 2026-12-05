@@ -75,7 +75,12 @@ PROPERTY_MAP = {
 }
 
 
-_UIA_MAP = {"wpfcontroltext": "name", "wpfcontrolordinalno": "index"}
+_UIA_MAP = {
+    "wpfcontrolname": "automation_id",
+    "wpfcontrolautomationid": "automation_id",
+    "wpfcontroltext": "name",
+    "wpfcontrolordinalno": "index",
+}
 
 
 def _matcher(value: Any) -> Any:
@@ -196,9 +201,12 @@ def to_locator(props: str | Sequence[str], values: Any, *, depth: int | None = N
             if key == "wndcaption" and isinstance(value, str):
                 value = labels.strip_mnemonic(value)
             value = uia_value = _matcher(value)
-            if not qualified and isinstance(value, str) and target.startswith("clr:"):
+            if not qualified and isinstance(value, str):
                 # Migrated suites pass numbers and booleans as strings; compare by text.
-                value = uia_value = AsText(value)
+                if target.startswith("clr:"):
+                    value = AsText(value)
+                if uia_target.startswith("clr:"):
+                    uia_value = AsText(uia_value)
         if key == "exists":
             if not value:
                 raise ValueError("Exists=False cannot be used to find an absent element")
@@ -965,8 +973,6 @@ _PROPERTY_NAMES = {
     "witemcount": "item_count",
     "childcount": "child_count",
     "wndcaption": "name",
-    "wpfcontrolname": "clr:Name",
-    "wpfcontrolautomationid": "wpf:AutomationId",
     "winformscontrolname": "AutomationId",
     "controlid": "AutomationId",
     "wndclass": "ClassName",
@@ -980,6 +986,8 @@ _PROPERTY_NAMES = {
 
 # The old names that mean a managed property on a WPF element and a UIA reading on any other.
 _PROPERTY_BY_KIND = {
+    "wpfcontrolname": ("clr:Name", "AutomationId"),
+    "wpfcontrolautomationid": ("wpf:AutomationId", "AutomationId"),
     "wpfcontroltext": ("wpf:Text", "name"),
     "enabled": ("clr:IsEnabled", "enabled"),
     "isenabled": ("clr:IsEnabled", "enabled"),
@@ -993,8 +1001,10 @@ _PROPERTY_BY_KIND = {
 def map_property(name: str, *, wpf: bool = True) -> str:
     """The property a migrated name stands for: what ``expect(...).to_have_property`` reads.
 
-    ``WPFControlText`` is ``wpf:Text`` on a WPF element (``wpf=True``) and the UIA name on any
-    other; ``Exists`` is ``exists``; ``VisibleOnScreen`` ``visible_on_screen``; ``wText`` ``text``;
+    ``WPFControlName`` and ``WPFControlAutomationId`` read their WPF properties on WPF
+    and UIA AutomationId elsewhere. ``WPFControlText`` is ``wpf:Text`` on a WPF element
+    (``wpf=True``) and the UIA name on any other; ``Exists`` is ``exists``;
+    ``VisibleOnScreen`` ``visible_on_screen``; ``wText`` ``text``;
     ``wItemList`` ``item_list`` (the items, one per line); ``wItemCount`` ``item_count``;
     ``ChildCount`` ``child_count``; ``WndCaption`` ``name``; ``Enabled``/``IsEnabled``,
     ``Visible``/``IsVisible``, ``IsChecked`` and ``Value`` their managed property on WPF
