@@ -52,11 +52,11 @@ def _tolerance(info: patterns.RangeInfo) -> float:
 def _check_target(el: TargetElement, info: patterns.RangeInfo, value: float) -> None:
     __tracebackhide__ = True
     if info.read_only:
-        raise ActionError(f"{actions._short(el)} is read-only")
+        raise ActionError(f"{actions._short(el)} is read-only. Use a writable control.")
     if not info.minimum <= value <= info.maximum:
         raise ActionError(
-            f"{value:g} is outside the range {info.minimum:g} to {info.maximum:g} of "
-            f"{actions._short(el)}"
+            f"Cannot set {actions._short(el)} to {value:g}. Choose a value in its range.\n"
+            f"Details: range {info.minimum:g} to {info.maximum:g}."
         )
 
 
@@ -64,7 +64,10 @@ def _verify(el: TargetElement, info: patterns.RangeInfo, value: float) -> None:
     __tracebackhide__ = True
     reached = read_range(el).value
     if abs(reached - value) > _tolerance(info):
-        raise ActionError(f"{actions._short(el)} is at {reached:g}, not {value:g}")
+        raise ActionError(
+            f"Couldn't set {actions._short(el)} to {value:g}. "
+            f"Check the control.\nDetails: reached {reached:g}."
+        )
 
 
 def set_range_by_pattern(el: TargetElement, value: float) -> None:
@@ -82,7 +85,9 @@ def set_range_by_pattern(el: TargetElement, value: float) -> None:
 def set_scroll_bar(el: TargetElement, value: float, *, mode: InputMode) -> None:
     __tracebackhide__ = True
     if mode == "mouse":
-        raise ActionError("ScrollBar.set_value needs input_mode pattern or mode='pattern'")
+        raise ActionError(
+            f"Cannot set {actions._short(el)} with the mouse. Use mode='pattern' instead."
+        )
     set_range_by_pattern(el, value)
 
 
@@ -105,7 +110,7 @@ def _click_thumb(el: TargetElement) -> None:
     __tracebackhide__ = True
     thumb = _first(el, "Thumb")
     if thumb is None:
-        raise ActionError(f"{actions._short(el)} has no thumb to click")
+        raise ActionError(f"{actions._short(el)} has no thumb to click. Check the control.")
     actions._mouse_click(thumb)
 
 
@@ -137,18 +142,21 @@ def set_slider(el: TargetElement, value: float, *, mode: InputMode) -> None:
             keys = ("Right", "Left")
             count = max(1, round(abs(difference) / info.small_change))
         else:
-            raise ActionError(f"{actions._short(el)} has no step size to move by keys")
+            raise ActionError(
+                f"Cannot move {actions._short(el)} with keys. Use another input mode."
+            )
         _press_keys(el, keys[0] if up else keys[1], min(count, _MAX_KEYS))
         moved = read_range(el).value - current
         if moved == 0:
             raise ActionError(
-                f"{actions._short(el)} did not move from {current:g} towards {value:g} by keys"
+                f"{actions._short(el)} did not move with keys. Check the control.\n"
+                f"Details: started at {current:g}, requested {value:g}."
             )
         if moved * difference < 0:
             reverse = not reverse
     raise ActionError(
-        f"Could not bring {actions._short(el)} to {value:g} by keys (it is at "
-        f"{read_range(el).value:g})"
+        f"Could not set {actions._short(el)} to {value:g} with keys. Check the control.\n"
+        f"Details: reached {read_range(el).value:g}."
     )
 
 
@@ -162,7 +170,7 @@ def _date_edit(el: TargetElement) -> UIAElement:
         return own
     edit = _first(el, "Edit")
     if edit is None:
-        raise ActionError(f"{actions._short(el)} has no text box for the date")
+        raise ActionError(f"{actions._short(el)} has no text box for the date. Check the control.")
     return edit
 
 
@@ -206,7 +214,8 @@ def set_date(el: TargetElement, value: datetime.date, *, mode: InputMode) -> Non
         except waits.WaitTimeoutError:
             continue
     raise ActionError(
-        f"{actions._short(el)} shows {date_text(el)!r} after typing {text!r}, not {value}"
+        f"Couldn't set the date on {actions._short(el)}. Check its date format.\n"
+        f"Details: showed {date_text(el)!r} after typing {text!r}; expected {value}."
     )
 
 
@@ -220,7 +229,9 @@ def set_expanded(el: TargetElement, expanded: bool, *, mode: InputMode) -> None:
     elif actions.is_expanded(el) != expanded:
         toggle = _first(el, "Button")
         if toggle is None:
-            raise ActionError(f"{actions._short(el)} has no header button to click")
+            raise ActionError(
+                f"{actions._short(el)} has no header button to click. Check the control."
+            )
         actions._mouse_click(toggle)
     state = "expanded" if expanded else "collapsed"
     try:
@@ -230,7 +241,10 @@ def set_expanded(el: TargetElement, expanded: bool, *, mode: InputMode) -> None:
             description=f"{actions._short(el)} to be {state}",
         )
     except waits.WaitTimeoutError as exc:
-        raise ActionError(str(exc)) from exc
+        raise ActionError(
+            f"Could not {'expand' if expanded else 'collapse'} {actions._short(el)}. "
+            f"Check the control and try again.\nDetails: {exc}"
+        ) from exc
 
 
 # -- toolbar and status bar -----------------------------------------------------------------------
@@ -255,7 +269,10 @@ def click_toolbar_button(
             return
     shown = ", ".join(repr(b.name or b.automation_id) for b in buttons) or "none"
     label = name if isinstance(name, str) else name.pattern
-    raise ActionError(f"{actions._short(el)} has no button {label!r}; its buttons: {shown}")
+    raise ActionError(
+        f"{actions._short(el)} has no button {label!r}. "
+        f"Check the button name.\nDetails: buttons: {shown}."
+    )
 
 
 def status_texts(el: TargetElement) -> list[str]:

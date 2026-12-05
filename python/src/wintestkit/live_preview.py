@@ -148,12 +148,15 @@ def _capture(element: TargetElement, *, whole_window: bool = False) -> dict[str,
         raise PreviewUnavailable(_not_captured(hwnd))
     window_bounds, pixels = frame
     if not any(pixels):
-        raise PreviewUnavailable("The window rendered as a blank image.")
+        raise PreviewUnavailable(
+            "The window preview is blank. Check that the window is visible and try again."
+        )
     with Image.frombytes("RGB", (window_bounds.width, window_bounds.height), pixels) as frame_image:
         extrema = cast("tuple[tuple[int, int], ...]", frame_image.getextrema())
         if all(low == high for low, high in extrema):
             raise PreviewUnavailable(
-                "The window rendered as a single colour; it may not be painted yet"
+                "The window preview is a single colour. "
+                "Wait for the window to finish drawing and try again."
             )
     if bounds is None:
         with Image.frombytes("RGB", (window_bounds.width, window_bounds.height), pixels) as window:
@@ -162,7 +165,9 @@ def _capture(element: TargetElement, *, whole_window: bool = False) -> dict[str,
         return {"element": encoded, "window": encoded}
     visible = screenshot.clip(bounds, window_bounds)
     if visible is None:
-        raise PreviewUnavailable("The object lies outside its window's visible area.")
+        raise PreviewUnavailable(
+            "The object is outside its window's visible area. Bring it into view and try again."
+        )
     left, top = visible.left - window_bounds.left, visible.top - window_bounds.top
     with Image.frombytes("RGB", (window_bounds.width, window_bounds.height), pixels) as window:
         with window.crop((left, top, left + visible.width, top + visible.height)) as crop:

@@ -867,7 +867,7 @@ def test_empty_collection(page: MainPage, recorder: Recorder) -> None:
     assert page.oks.count() == 0
     assert page.oks.count(timeout=2) == 0
     assert page.oks.all() == []
-    with pytest.raises(ActionError, match="no last"):
+    with pytest.raises(ActionError, match="matches no elements"):
         page.oks.last()
 
 

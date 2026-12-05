@@ -70,7 +70,7 @@ def test_the_size_of_an_element_is_its_current_rectangle(
 
 def test_an_element_without_a_rectangle_has_no_size(page: OrdersPage, grid: FakeElement) -> None:
     grid.rect = None
-    with pytest.raises(ActionError, match="no on-screen rectangle"):
+    with pytest.raises(ActionError, match="has no visible area"):
         _ = page.grid.width
 
 

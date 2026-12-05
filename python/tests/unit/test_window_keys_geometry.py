@@ -168,7 +168,7 @@ def test_send_keys_accepts_a_window_target(world: World, window: model.BoundWind
 
 
 def test_keyboard_refuses_without_an_application(world: World) -> None:
-    with pytest.raises(ActionError, match="no application under test"):
+    with pytest.raises(ActionError, match="no app to send keys to"):
         keyboard.press("Tab")
     assert world.log == []
 
@@ -303,7 +303,7 @@ def test_rect_reads_the_current_bounds(world: World, window: model.BoundWindow) 
     world.dialog.rect = Rect(5, 6, 700, 500)
     assert window.rect == Rect(5, 6, 700, 500)
     world.dialog.rect = None
-    with pytest.raises(ActionError, match="no on-screen rectangle"):
+    with pytest.raises(ActionError, match="has no visible area"):
         window.rect  # noqa: B018
 
 

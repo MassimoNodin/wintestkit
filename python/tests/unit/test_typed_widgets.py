@@ -274,7 +274,7 @@ def test_slider_rejects_out_of_range_and_read_only(
     page: Widgets, slider: RangeWorld, tmp_path: Path, mode: str
 ) -> None:
     set_mode(tmp_path, mode)
-    with pytest.raises(ActionError, match="outside the range 0 to 100"):
+    with pytest.raises(ActionError, match="range 0 to 100"):
         page.volume.set_value(101)
     slider.read_only = True
     with pytest.raises(ActionError, match="read-only"):
@@ -287,7 +287,7 @@ def test_slider_pattern_reports_a_value_that_did_not_stick(
 ) -> None:
     set_mode(tmp_path, "pattern")
     monkeypatch.setattr(patterns, "set_range_value", lambda el, value: None)
-    with pytest.raises(ActionError, match="is at 20, not 65"):
+    with pytest.raises(ActionError, match="reached 20"):
         page.volume.set_value(65)
 
 
@@ -307,7 +307,7 @@ def test_scroll_bar_pattern_and_mouse(
     page.scroll.set_value(40)
     assert slider.set == [40]
     set_mode(tmp_path, "mouse")
-    with pytest.raises(ActionError, match="needs input_mode pattern or mode='pattern'"):
+    with pytest.raises(ActionError, match="Use mode='pattern'"):
         page.scroll.set_value(60)
     page.scroll.set_value(60, mode="pattern")
     assert slider.set == [40, 60]
@@ -372,9 +372,9 @@ def test_dates_round_trip_in_every_order(pattern: str, text: str) -> None:
 def test_dates_parse_iso_first_and_report_junk() -> None:
     assert dates.parse_date("2026-03-09", "dd/MM/yyyy") == datetime.date(2026, 3, 9)
     assert dates.parse_date("  ", "dd/MM/yyyy") is None
-    with pytest.raises(ActionError, match="Cannot read 'soon'"):
+    with pytest.raises(ActionError, match="value 'soon'"):
         dates.parse_date("soon", "dd/MM/yyyy")
-    with pytest.raises(ActionError, match="Cannot read '31/02/2026'"):
+    with pytest.raises(ActionError, match="value '31/02/2026'"):
         dates.parse_date("31/02/2026", "dd/MM/yyyy")
     with pytest.raises(ActionError, match="uses names"):
         dates.format_date(datetime.date(2026, 3, 9), "dddd d MMMM yyyy")
@@ -457,7 +457,7 @@ def test_set_date_falls_back_to_tab_and_reports_when_nothing_sticks(
     ]
     dw.commits_that_stick = set()
     dw.text = "15/01/2026"
-    with pytest.raises(ActionError, match="shows '15/01/2026' after typing '10/03/2026'"):
+    with pytest.raises(ActionError, match="showed '15/01/2026' after typing '10/03/2026'"):
         page.start.set_date(datetime.date(2026, 3, 10))
 
 
@@ -594,7 +594,7 @@ def test_toolbar_lists_its_buttons_when_one_is_missing(
 ) -> None:
     toolbar(world)
     monkeypatch.setattr(actions, "click", lambda el, **k: pytest.fail("must not click"))
-    with pytest.raises(ActionError, match=r"no button 'Open'; its buttons: 'New', 'Save'"):
+    with pytest.raises(ActionError, match=r"buttons: 'New', 'Save'"):
         page.tools.click_button("Open")
 
 

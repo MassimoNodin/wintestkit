@@ -59,10 +59,10 @@ class Overlay:
         self._thread = threading.Thread(target=self._run, name="wtk-overlay", daemon=True)
         self._thread.start()
         if not self._ready.wait(5.0):
-            raise EnvironmentNotReadyError("the highlight overlay thread did not start")
+            raise EnvironmentNotReadyError("The highlight could not start. Try again.")
         if self._failure:
             raise EnvironmentNotReadyError(
-                f"could not create the highlight overlay: {self._failure}"
+                f"The highlight could not start. Try again.\nDetails: {self._failure}"
             )
 
     # -- public API -----------------------------------------------------------------------------

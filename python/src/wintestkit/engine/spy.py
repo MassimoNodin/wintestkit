@@ -87,7 +87,7 @@ class SpySession:
             thread is not None and thread.is_alive()
             for thread in (self._hook_thread, self._worker_thread)
         ):
-            raise EnvironmentNotReadyError("the previous Spy session is still stopping")
+            raise EnvironmentNotReadyError("Spy is still closing. Wait a moment and try again.")
         self._events = queue.SimpleQueue()
         self._stop.clear()
         self._hook_ready.clear()
@@ -102,7 +102,9 @@ class SpySession:
         self._hook_thread.start()
         if not self._hook_ready.wait(5) or not self._worker_ready.wait(5) or self._failure:
             self.stop()
-            raise EnvironmentNotReadyError(self._failure or "Spy threads did not start")
+            raise EnvironmentNotReadyError(
+                f"Spy could not start. Try again.\nDetails: {self._failure or 'startup timed out'}"
+            )
 
     def stop(self) -> None:
         self._stop.set()

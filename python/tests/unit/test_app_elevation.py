@@ -94,25 +94,25 @@ def test_the_working_directory_defaults_to_the_runners(
 
 def test_a_declined_prompt_says_why_and_what_to_do(shell: Shell, exe: Path) -> None:
     shell.cancelled = True
-    with pytest.raises(AppError, match=r"declined.*secure desktop.*elevated terminal"):
+    with pytest.raises(AppError, match=r"declined.*administrator"):
         App.launch(exe, elevated=True)
 
 
 def test_another_shell_failure_is_an_app_error(shell: Shell, exe: Path) -> None:
     shell.fail = OSError(0, "no association", None, 31)
-    with pytest.raises(AppError, match=r"Could not start .*elevated"):
+    with pytest.raises(AppError, match=r"Couldn.t start .*administrator"):
         App.launch(exe, elevated=True)
 
 
 def test_env_cannot_reach_an_elevated_process(shell: Shell, exe: Path) -> None:
-    with pytest.raises(AppError, match="cannot take env"):
+    with pytest.raises(AppError, match="Cannot pass environment variables"):
         App.launch(exe, env={"A": "1"}, elevated=True)
     assert shell.executed == []
 
 
 def test_a_process_that_dies_at_once_is_reported(shell: Shell, exe: Path) -> None:
     shell.exit_code = 5
-    with pytest.raises(AppError, match=r"exited right after starting .*exit code 5"):
+    with pytest.raises(AppError, match=r"closed right after it started(?s:.*)exit code 5"):
         App.launch(exe, elevated=True)
 
 
@@ -163,7 +163,7 @@ def test_a_lower_integrity_runner_gets_a_clear_error_for_every_window_lookup(she
     shell.running = [(700, "Admin.exe")]
     app = App.attach(process="Admin.exe")
     for call in (app.top_level_windows, app.main_window, app.close):
-        with pytest.raises(ElevationError, match=r"runs elevated.*UIPI.*elevated terminal"):
+        with pytest.raises(ElevationError, match=r"runs as administrator.*test runner"):
             call()
 
 

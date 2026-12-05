@@ -847,7 +847,9 @@ class _BoundBase:
         __tracebackhide__ = True
         bounds = self._read(lambda element: element.rect)
         if bounds is None:
-            raise ActionError(f"{self._description()} has no on-screen rectangle")
+            raise ActionError(
+                f"{self._description()} has no visible area. Make sure it is displayed."
+            )
         return bounds
 
     @property
@@ -1129,10 +1131,11 @@ class BoundControl(_BoundBase):
         __tracebackhide__ = True
         declared = type(self.definition).__name__
         return ElementTypeError(
-            f"{self.qualname} is declared as {declared} but matched control type "
+            f"{self.qualname} matched the wrong kind of control. "
+            "Check the locator or declared type.\n"
+            f"Details: {self.qualname} is declared as {declared} but matched control type "
             f"{element.control_type!r} (class {element.class_name!r}, name {element.name!r}), "
-            f"which {reason}. Fix the locator, declare it as the right type or as a plain "
-            "Element, or pass validate=False"
+            f"which {reason}. You can also pass validate=False."
         )
 
     # -- resolution and waiting -----------------------------------------------------------------
@@ -1286,13 +1289,15 @@ class BoundControl(_BoundBase):
     def _write_target(self) -> WpfElement:
         __tracebackhide__ = True
         if runtime.get_config().backend == "uia":
-            raise ActionError("Writes require the WPF backend")
+            raise ActionError("Cannot write to this element. Select the WPF backend.")
         element = self.resolve()
         if not isinstance(element, WpfElement):
             from wintestkit.engine.wpf_resolve import managed_capable, to_managed
 
             if not managed_capable(element):
-                raise ActionError("Writes require the WPF backend and a WPF or WinForms element")
+                raise ActionError(
+                    "Cannot write to this element. Select a supported element and the WPF backend."
+                )
             # An element found through UI Automation (a WinForms control, a grid row): map it to
             # its managed object; the agent applies the same allowlist to either kind.
             element = to_managed(cast(Any, element))
@@ -1373,7 +1378,11 @@ class BoundControl(_BoundBase):
                     "notAllowlisted",
                 )
                 runtime.record_audit(audit)
-                raise WriteDeniedError("Writes are disabled", code="writeDenied", audit=audit)
+                raise WriteDeniedError(
+                    "Cannot write to this element. Enable writes in the configuration.",
+                    code="writeDenied",
+                    audit=audit,
+                )
             element = self._write_target()
             deadline = operation_deadline(runtime.get_config().inspector.request_timeout)
             candidates: list[Member] = []
@@ -1395,7 +1404,10 @@ class BoundControl(_BoundBase):
                     break
                 token = page.next_token
             if not candidates:
-                raise ActionError(f"WPF property {name!r} was not found in the members catalog")
+                raise ActionError(
+                    f"Couldn't find property {name!r} on "
+                    f"{self._description()}. Check the property name."
+                )
             key = min(
                 candidates, key=lambda member: member.category != "dependencyProperty"
             ).member_key
@@ -1746,7 +1758,7 @@ class BoundControl(_BoundBase):
         parent = self.locator
         if parent.item is not None:
             raise ActionError(
-                f"{self.qualname} is a grid row or cell: it cannot be searched for children"
+                f"Cannot search {self.qualname} for children. Search the grid instead."
             )
         definition: _AnyElement = self.definition._declare_child(kind, options)
         definition.owner = self.definition.owner
@@ -2117,20 +2129,26 @@ class _GridControl(BoundControl):
         rows, columns = len(data_rows), patterns.grid_size(grid)[1]
         if rows > _MAX_FIND_ROW_ROWS:
             raise ActionError(
-                f"find_row() refuses to scan {rows} rows (limit {_MAX_FIND_ROW_ROWS}); "
-                "narrow the grid or use row(i)"
+                f"Cannot search all rows in {self.qualname}. Narrow the grid or use row(i).\n"
+                f"Details: {rows} rows; limit {_MAX_FIND_ROW_ROWS}."
             )
         if isinstance(column, str):
             names = actions.grid_headers(grid)
             found_index = actions.grid_header_index(grid, column)
             if found_index is None:
-                raise ActionError(f"{self.qualname} has no column {column!r} (columns: {names})")
+                raise ActionError(
+                    f"{self.qualname} has no column {column!r}. Check "
+                    f"the column name.\nDetails: columns: {names}."
+                )
             column_index = found_index
         else:
             visible = actions.grid_visible_columns(grid)
             column_index = visible[column] if 0 <= column < len(visible) else columns
         if not 0 <= column_index < columns:
-            raise ActionError(f"column {column!r} is out of range (grid has {columns} columns)")
+            raise ActionError(
+                f"Column {column!r} is out of range for {self.qualname}. Check the column index.\n"
+                f"Details: {columns} columns."
+            )
         for index, row in enumerate(data_rows):
             cell = row.cell(column_index)
             if match_value(value, actions.get_text(cell)):
@@ -2230,7 +2248,9 @@ class BoundElements:
         __tracebackhide__ = True
         total = self.count()
         if total == 0:
-            raise ActionError(f"{self.qualname} matches no elements, so it has no last()")
+            raise ActionError(
+                f"{self.qualname} matches no elements. Check the locator before calling last()."
+            )
         return self.nth(total - 1)
 
     def all(self) -> list[BoundElement]:

@@ -503,9 +503,9 @@ def test_rows_validation_errors(page: Demo, grid_world: list[list[str]]) -> None
         expect(page.grid, timeout=0).to_have_rows([{"Nope": "x"}])
     with pytest.raises(ActionError, match="out of range"):
         expect(page.grid, timeout=0).to_have_rows([["x"]], columns=[7])
-    with pytest.raises(ActionError, match="has 2 cells but 3 columns"):
+    with pytest.raises(ActionError, match="2 cells, 3 columns"):
         expect(page.grid, timeout=0).to_have_rows([["a", "b"]])
-    with pytest.raises(ActionError, match="not among the compared columns"):
+    with pytest.raises(ActionError, match="Add it to the compared columns"):
         expect(page.grid, timeout=0).to_have_rows([{"City": "x"}], columns=["Name"])
 
 

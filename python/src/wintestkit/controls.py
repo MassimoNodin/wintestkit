@@ -516,8 +516,7 @@ class BoundHyperlink(_Clickable):
             # A hyperlink is a content element: the agent has neither geometry nor an automation
             # peer for it, so it can neither click it nor invoke it.
             raise ActionError(
-                f"{self._description()} is a content element that the WPF inspector cannot "
-                "act on; use backend 'uia' for hyperlinks"
+                f"Cannot act on {self._description()}. Use backend 'uia' for hyperlinks."
             )
         return super()._actionable(timeout)
 

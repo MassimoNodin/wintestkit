@@ -193,9 +193,9 @@ def test_a_helper_is_killed_by_name_with_taskkill(monkeypatch: pytest.MonkeyPatc
 @pytest.mark.parametrize("name", ["explorer.exe", "Explorer", "EXPLORER.EXE"])
 def test_the_windows_shell_is_not_closed_without_force(world: World, name: str) -> None:
     world.app.process_name = name
-    with pytest.raises(ActionError, match=r"Windows shell.*every File Explorer window.*force=True"):
+    with pytest.raises(ActionError, match=r"without closing all its windows.*force=True"):
         world.app.close_gracefully()
-    with pytest.raises(ActionError, match="Windows shell"):
+    with pytest.raises(ActionError, match="without closing all its windows"):
         world.app.close()
     assert world.posted == [] and world.killed == 0 and world.steps == []
 
