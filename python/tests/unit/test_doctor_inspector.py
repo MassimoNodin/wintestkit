@@ -47,7 +47,7 @@ def test_payload_status_and_controller(
     )
     check = _check_inspector(load_config(tmp_path))
     assert check.status == expected
-    description = check.detail if expected == "ok" else check.details["description"]
+    description = check.details["description"]
     assert "version=1.2.3" in description and "signed (manifest)=True" in description
     assert f"controller architecture={architecture}" in description
     assert (check.hint is not None) == (expected == "warn")
@@ -81,13 +81,14 @@ def test_unsigned_development_payload_is_not_reported_as_signed(
         lambda: {
             "installed": True,
             "matches": True,
-            "version": "1",
+            "version": "1.0rc1",
             "signed": False,
             "controller_architecture": "AMD64",
         },
     )
     check = _check_inspector(load_config(tmp_path))
-    assert check.status == "warn" and "trusted source" in (check.hint or "")
+    assert check.status == "ok" and check.hint is None
+    assert check.detail == "The inspector is a prerelease build and isn't signed."
     assert "signature not checked" in check.details["description"]
 
 

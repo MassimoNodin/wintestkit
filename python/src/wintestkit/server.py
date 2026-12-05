@@ -766,7 +766,28 @@ class Server:
             if method == "inspect.managed.spyInvoke" and isinstance(exc, WtkError):
                 error(request_id, -32000, _spy_invocation_error(exc))
                 return
-            if isinstance(exc, RpcError):
+            from wintestkit.errors import is_stale
+
+            if method in {
+                "inspect.properties",
+                "inspect.children",
+                "inspect.highlight",
+                "inspect.preview",
+                "spy.repick",
+            } and is_stale(exc):
+                title = "This element is gone (its window may have closed)."
+                error(
+                    request_id,
+                    -32005,
+                    title,
+                    {
+                        "code": "elementGone",
+                        "title": title,
+                        "nextStep": "Refresh the Spy tree or pick the element again.",
+                        "actions": ["refresh", "pickAgain"],
+                    },
+                )
+            elif isinstance(exc, RpcError):
                 error(request_id, exc.code, exc.message, exc.data)
             elif isinstance(exc, WtkError):
                 from wintestkit.errors import InspectorError
@@ -3508,6 +3529,10 @@ class Server:
                     inspection.append(description)
                     properties[name] = _summarize(description)
                 except Exception as exc:
+                    from wintestkit.errors import is_stale
+
+                    if is_stale(exc):
+                        raise
                     inspection.append(
                         {
                             "name": name,

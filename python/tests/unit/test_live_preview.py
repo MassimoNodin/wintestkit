@@ -344,3 +344,15 @@ def test_single_colour_window_is_not_captured(monkeypatch: pytest.MonkeyPatch) -
     )
     result = live_preview.capture_live_preview(Node(WINDOW, hwnd=7))  # type: ignore[arg-type]
     assert "single colour" in result["reason"]
+
+
+def test_gone_element_preview(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wintestkit.errors import UIAError
+
+    def gone(*args: Any, **kwargs: Any) -> Any:
+        raise UIAError("technical detail", element_gone=True)
+
+    monkeypatch.setattr(live_preview, "_capture", gone)
+    assert live_preview.capture_live_preview(Node(None)) == {
+        "reason": "No preview: the element is gone."
+    }  # type: ignore[arg-type]

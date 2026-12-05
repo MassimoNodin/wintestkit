@@ -439,8 +439,17 @@ def _check_inspector(cfg: WtkConfig | None) -> Check:
             supported = controller_supported()
         except Exception:
             supported = False
+    from packaging.version import InvalidVersion, Version
+
+    try:
+        prerelease = Version(str(status.get("version"))).is_prerelease
+    except InvalidVersion:
+        prerelease = False
     healthy = bool(
-        status.get("installed") and status.get("matches") and status.get("signed") and supported
+        status.get("installed")
+        and status.get("matches")
+        and (status.get("signed") or prerelease)
+        and supported
     )
     hint = None
     if not status.get("installed"):
@@ -463,7 +472,18 @@ def _check_inspector(cfg: WtkConfig | None) -> Check:
             hint,
             details={"status": status, "description": detail},
         )
-    return Check("inspector", "Managed inspector", "ok", detail)
+    message = (
+        "The inspector is a prerelease build and isn't signed."
+        if not status.get("signed")
+        else "The inspector is ready."
+    )
+    return Check(
+        "inspector",
+        "Managed inspector",
+        "ok",
+        message,
+        details={"status": status, "description": detail},
+    )
 
 
 def _inspector_check(
@@ -630,29 +650,45 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
                 )
             if error.code != "alreadyAttached" or app is not None:
                 raise
-            runtime_detail = f", runtime={facts.runtime}" if facts.runtime else ""
-            loaded_text, loaded = loaded_details()
+            _, loaded = loaded_details()
             return Check(
                 check_id,
                 title,
                 "ok",
-                f"agent already attached to PID {facts.identity.pid} by another WinTestKit "
-                f"session (test run, Spy or the VS Code extension){runtime_detail}, "
-                f"architecture={facts.architecture}{loaded_text}",
+                f"The inspector is already connected to {app_name}.",
                 loaded_agent=loaded,
+                details={
+                    "runtime": facts.runtime,
+                    "architecture": facts.architecture,
+                    "loaded_agent": loaded,
+                },
             )
         session = client.session
         tfm = {"net48": "net48", "net8": "net8.0-windows", "net10": "net10.0-windows"}.get(
             facts.runtime or "", str(facts.runtime)
         )
-        loaded_text, loaded = loaded_details(getattr(client, "hello", None))
+        _, loaded = loaded_details(getattr(client, "hello", None))
+        runtime = {"net48": ".NET Framework", "net8": ".NET", "net10": ".NET"}.get(
+            facts.runtime or "", ".NET"
+        )
+        bits = (
+            "64-bit"
+            if (session.architecture or "").lower() in {"x64", "amd64"}
+            else session.architecture
+        )
         return Check(
             check_id,
             title,
             "ok",
-            f"version={session.agent_version}, TFM={tfm}, architecture={session.architecture}, "
-            f"features={', '.join(session.features)}{loaded_text}",
+            f"The inspector works with {app_name} ({runtime}, {bits}).",
             loaded_agent=loaded,
+            details={
+                "version": session.agent_version,
+                "tfm": tfm,
+                "architecture": session.architecture,
+                "features": list(session.features),
+                "loaded_agent": loaded,
+            },
         )
     except InspectorError as error:
         return _inspector_check(

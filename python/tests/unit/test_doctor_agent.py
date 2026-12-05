@@ -53,9 +53,10 @@ def test_ok_and_closed(setup_agent):
     registry.close_all = lambda: closed.append(True)
     check = doctor._check_wpf_agent(cfg)
     assert check.status == "ok"
-    assert all(
-        value in check.detail for value in ("1.2", "net10.0-windows", "x64", "query", "state")
-    )
+    assert check.detail == "The inspector works with app (.NET, 64-bit)."
+    assert check.details["version"] == "1.2"
+    assert check.details["tfm"] == "net10.0-windows"
+    assert check.details["features"] == ["query", "state"]
     assert closed == [True]
 
 
@@ -112,9 +113,8 @@ def test_existing_agent_is_ok_without_detaching(setup_agent):
     registry.close_all = lambda: closed.append(True)
     check = doctor._check_wpf_agent(cfg, launch=True)
     assert check.status == "ok"
-    assert "agent already attached to PID 123" in check.detail
-    assert "another WinTestKit session" in check.detail
-    assert "runtime=net10" in check.detail and "architecture=x64" in check.detail
+    assert check.detail == "The inspector is already connected to app."
+    assert check.details["runtime"] == "net10" and check.details["architecture"] == "x64"
     assert closed == [True]  # Only the empty diagnostic registry is closed.
 
 
@@ -217,7 +217,7 @@ def test_loaded_agent_report(setup_agent, monkeypatch, tmp_path):
     )
     monkeypatch.setattr(sessions, "_loaded_agent_path", lambda pid, agent: expected)
     check = doctor._check_wpf_agent(cfg)
-    assert "loaded agent path=" in check.detail
+    assert check.details["loaded_agent"]["path"] == str(expected)
     assert check.to_dict()["loaded_agent"] == {"path": str(expected), "hash_matches_payload": True}
 
 

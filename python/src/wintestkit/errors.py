@@ -164,7 +164,12 @@ def is_stale(error: BaseException) -> bool:
     while current is not None and seen < 4:
         if isinstance(current, InspectorError) and current.code == "objectStale":
             return True
-        if isinstance(current, UIAError) and current.element_gone:
+        hresult = getattr(current, "hresult", None)
+        if (
+            getattr(current, "element_gone", False) is True
+            or type(current).__name__ == "ElementNotAvailable"
+            or (isinstance(hresult, int) and hresult & 0xFFFFFFFF == 0x80040201)
+        ):
             return True
         current = current.__cause__
         seen += 1

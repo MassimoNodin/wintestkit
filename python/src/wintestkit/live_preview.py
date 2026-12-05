@@ -84,6 +84,10 @@ def capture_live_preview(element: TargetElement, *, whole_window: bool = False) 
     except PreviewUnavailable as exc:
         return {"reason": str(exc)}
     except Exception as exc:
+        from wintestkit.errors import is_stale
+
+        if is_stale(exc):
+            return {"reason": "No preview: the element is gone."}
         return {
             "reason": (
                 "No preview: the window couldn't be captured. Check "
@@ -133,7 +137,11 @@ def _is_top_level(element: TargetElement, hwnd: int) -> bool:
     """Whether the object is the top-level window itself rather than something inside it."""
     try:
         return bool(hwnd) and element.native_window_handle == hwnd
-    except Exception:
+    except Exception as exc:
+        from wintestkit.errors import is_stale
+
+        if is_stale(exc):
+            raise
         return False
 
 

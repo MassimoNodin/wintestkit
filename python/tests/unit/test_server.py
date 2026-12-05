@@ -832,3 +832,39 @@ def test_queue_coalescing_cancellation_status_and_bound(
     assert 4 not in responses
     assert "server busy" in responses[5]["error"]["message"]
     assert responses[6]["result"] == "app.status"
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "inspect.properties",
+        "inspect.children",
+        "inspect.highlight",
+        "inspect.preview",
+        "spy.repick",
+    ],
+)
+def test_gone_element_rpc_paths(tmp_path, monkeypatch, method):
+    from wintestkit.errors import UIAError
+
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+
+    def gone(*args, **kwargs):
+        raise UIAError("technical detail", hresult=-2147220991)
+
+    if method == "spy.repick":
+        from wintestkit.engine import spy
+
+        monkeypatch.setattr(spy, "element_at", gone)
+    else:
+        monkeypatch.setattr(server, "_node", gone)
+    params = {"x": 1, "y": 1} if method == "spy.repick" else {"nodeId": "node"}
+    error = request(server, output, method, params)["error"]
+    assert error["code"] == -32005
+    assert error["data"] == {
+        "code": "elementGone",
+        "title": "This element is gone (its window may have closed).",
+        "nextStep": "Refresh the Spy tree or pick the element again.",
+        "actions": ["refresh", "pickAgain"],
+    }
