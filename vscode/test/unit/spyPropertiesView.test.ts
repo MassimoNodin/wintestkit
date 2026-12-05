@@ -414,7 +414,7 @@ describe("Properties sidebar acceptance", () => {
     const search = view.doc.querySelector("#sidebar-search") as HTMLInputElement;
     view.type(search, "results"); expect(view.names()).toContain("Alpha"); expect(view.names()).toContain("Beta");
     view.type(search, "needle"); expect(view.names()).toContain("Alpha"); expect(view.names()).not.toContain("Beta");
-    expect(view.doc.querySelector('[data-name="Results"] .property-count')?.textContent).toBe("\u00b7 1 of 2 properties");
+    expect(view.doc.querySelector('[data-name="Results"] .property-count')?.textContent).toBe("· 1 of 2 members");
   });
   it("renders an expansion error and retries its address", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
@@ -770,9 +770,9 @@ describe("Properties sidebar review fixes", () => {
   it("6. gives the name column room and an ellipsis with a tooltip, and lets values wrap", () => {
     const rule = (selector: string) => css.split("}").find((block) => block.includes(selector)) ?? "";
     const names = rule('.sidebar-table tbody th[scope="row"]');
-    expect(rule(".sidebar-table thead th:nth-child(1)")).toMatch(/width:\s*42%/);
+    expect(rule(".sidebar-table thead th:nth-child(1)")).toMatch(/width:\s*48%/);
     expect(rule(".sidebar-table thead th:nth-child(2)")).toMatch(/width:\s*auto/);
-    expect(rule(".sidebar-table thead th:nth-child(3)")).toMatch(/width:\s*28px/);
+    expect(rule(".sidebar-table thead th:nth-child(3)")).toMatch(/width:\s*34px/);
     expect(names).toMatch(/text-overflow:\s*ellipsis/);
     expect(names).toMatch(/white-space:\s*nowrap/);
     // A name is never broken in the middle of a word; values wrap.
@@ -792,8 +792,9 @@ describe("Properties sidebar review fixes", () => {
     const head = table.querySelector<HTMLTableCellElement>("thead th")!;
     let widest = 148;
     Object.defineProperty(table, "clientWidth", { configurable: true, value: 293 });
-    Object.defineProperty(view.dom.window.HTMLTableCellElement.prototype, "scrollWidth", {
-      configurable: true, get() { return this.matches('tbody th[scope="row"]') ? widest : 0; },
+    // Each row's head is measured at its natural width (the name spans may shrink otherwise).
+    Object.defineProperty(view.dom.window.HTMLElement.prototype, "scrollWidth", {
+      configurable: true, get() { return this.matches(".sidebar-row-head") ? widest : 0; },
     });
     view.send(...hostSession());
     expect(head.style.width).toBe("50%");
@@ -1837,10 +1838,10 @@ describe("Basic view pins", () => {
     const view = advanced();
     const height = pinOf(view, "Height")!, margin = pinOf(view, "Margin")!;
     expect(height.getAttribute("aria-pressed")).toBe("true");
-    expect(height.classList.contains("codicon-pinned")).toBe(true);
+    expect(height.querySelector("svg path")?.getAttribute("fill")).toBe("currentColor");
     expect(height.getAttribute("aria-label")).toBe("Remove Height from Basic view");
     expect(margin.getAttribute("aria-pressed")).toBe("false");
-    expect(margin.classList.contains("codicon-pin")).toBe(true);
+    expect(margin.querySelector("svg path")?.getAttribute("fill")).toBe("none");
     expect(margin.getAttribute("aria-label")).toBe("Show Margin in Basic view");
     for (const pin of [height, margin]) {
       expect(pin.tagName).toBe("BUTTON");
@@ -1872,7 +1873,7 @@ describe("Basic view pins", () => {
     expect(pins.length).toBeGreaterThan(0);
     for (const pin of pins) {
       expect(pin.getAttribute("aria-pressed")).toBe("true");
-      expect(pin.classList.contains("codicon-pinned")).toBe(true);
+      expect(pin.querySelector("svg path")?.getAttribute("fill")).toBe("currentColor");
       expect(pin.closest("tr")!.classList.contains("in-basic")).toBe(true);
     }
     expect(pins.map((pin) => pin.closest("tr")!.dataset.name)).toEqual(view.names());
@@ -1882,8 +1883,7 @@ describe("Basic view pins", () => {
     const view = advanced();
     view.send(managed({ sequence: 2, rows: [{ member: member("DataContext", { category: "dependencyProperty" }), value: { status: "ok", kind: "object" }, children: [{ member: member("Zed"), value: { status: "ok", kind: "string", scalar: "child" } }] }] }));
     expect(view.doc.querySelector<HTMLElement>("#sidebar-table")!.dataset.pins).toBe("true");
-    expect(css1).toContain(".sidebar-pin-slot { width: 20px; }");
-    expect(css1).toContain(".sidebar-toggle-slot { width: 20px; }");
+    expect(css1).toContain(".sidebar-pin-slot, .sidebar-toggle-slot { flex: 0 0 auto; width: 16px;");
     expect(css1).toContain(".sidebar-table th .sidebar-pin { position: static;");
     // A row that cannot be pinned still has its cell (and so its room) in the same table.
     (view.doc.querySelector('[data-name="DataContext"] .property-toggle') as HTMLButtonElement).click();
@@ -2452,7 +2452,7 @@ describe("inline managed objects", () => {
     expect(view.doc.querySelector('[data-name="Zebra"] .tree-branch')).not.toBeNull();
     expect(result.querySelector('.tree-continuation')).not.toBeNull();
     expect(result.querySelector('.tree-last')).not.toBeNull();
-    expect(view.doc.querySelector('[data-name="Container"] .property-count')?.textContent).toBe('\u00b7 4 properties');
+    expect(view.doc.querySelector('[data-name="Container"] .property-count')?.textContent).toBe('· 4 members');
     expect(css).toContain('.sidebar-row:hover .read-again, .sidebar-row:focus-within .read-again');
     expect(view.doc.querySelector('[data-name="Container"] [aria-label="Read again"]')?.classList.contains('read-again')).toBe(true);
     (link.querySelector("button") as HTMLButtonElement).click(); expect(view.names()).toContain("_field"); expect(view.doc.querySelector('[data-name="Container"] .managed-context')?.textContent).toBe("property"); expect(tooltip(view, "_field")).not.toContain("Test key");
@@ -2482,13 +2482,13 @@ describe("settable managed properties", () => {
     (view.doc.querySelector('[data-name="WritableRoot"] .property-toggle') as HTMLButtonElement).click();
     for (const name of ["WritableRoot", "Child"]) {
       const marker = view.doc.querySelector<HTMLElement>(`[data-name="${name}"] .settable-marker`)!;
-      expect(marker.classList.contains("codicon-edit")).toBe(true); expect(marker.title).toBe("Settable"); expect(marker.getAttribute("aria-label")).toBe("Settable");
+      expect(marker.querySelector("svg")).not.toBeNull(); expect(marker.title).toBe("Settable"); expect(marker.getAttribute("aria-label")).toBe("Settable");
       expect(tooltip(view, name)).toContain("Settable: yes");
     }
     expect(view.doc.querySelector('[data-name="ReadOnly"] .settable-marker')).toBeNull();
     expect(view.doc.querySelector('[data-name="Child"] .sidebar-own-name')?.nextElementSibling?.classList.contains("settable-marker")).toBe(true);
     expect(tooltip(view, "ReadOnly")).not.toContain("Settable: yes");
-    expect(css).toContain(".settable-marker { margin-left: 4px;");
+    expect(css).toContain(".settable-marker { flex: 0 0 auto; display: inline-flex; margin-left: 5px;");
     expect(view.doc.querySelector("#sidebar-rows")!.textContent).not.toContain("?");
     expect(view.errors).toEqual([]);
   });
@@ -2512,7 +2512,7 @@ describe("managed sidebar layout regressions", () => {
     expect([...root.querySelector('.sidebar-row-head')!.children].map((x) => x.classList[0])).toEqual(["sidebar-pin-slot", "sidebar-toggle-slot", "sidebar-name"]);
     expect(root.querySelector('.sidebar-kind-slot')).toBeNull();
     expect(root.classList.contains('managed-open')).toBe(true);
-    expect(css).not.toContain('th[data-kind]::before'); expect(css).toContain('margin-left: calc(var(--depth, 0) * 24px)');
+    expect(css).not.toContain('th[data-kind]::before'); expect(view.doc.querySelector<HTMLElement>('[data-name="Beta"] .sidebar-toggle-slot')?.style.marginLeft).toBe('50px');
     expect(view.doc.querySelector('[data-name="Beta"] .sidebar-path-prefix')?.textContent).toBe('Root.Inner.');
     expect(view.doc.querySelector('[data-name="Beta"] .sidebar-own-name')?.textContent).toBe('Beta');
     expect(view.doc.querySelector('[data-name="[0]"] .sidebar-path-prefix')?.textContent).toBe('Root');

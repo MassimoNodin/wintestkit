@@ -1144,41 +1144,55 @@ body.properties-view #property-groups > section:not(#managed-panel), body.proper
   .sidebar-toggle input:checked { background: Highlight; border-color: Highlight; }
   .sidebar-toggle input:checked::before { background: HighlightText; }
 }
-.sidebar-table .sidebar-group th { text-align: left; padding: 3px 4px; font-weight: 600; background: color-mix(in srgb, var(--vscode-foreground) 14%, var(--vscode-sideBar-background, #252526)); border-top: 1px solid color-mix(in srgb, var(--vscode-foreground) 22%, transparent); }
+.sidebar-table .sidebar-group th { text-align: left; padding: 4px 8px; font-weight: 600; font-size: 12px; background: color-mix(in srgb, var(--vscode-foreground) 8%, var(--vscode-sideBar-background, #252526)); border-top: 1px solid color-mix(in srgb, var(--vscode-foreground) 22%, transparent); }
 .sidebar-table tr.sidebar-gap td { height: 14px; padding: 0; border: 0; background: transparent; }
 .sidebar-table .sidebar-group button { display: flex; justify-content: flex-start; gap: 4px; width: 100%; padding: 0; background: transparent; color: inherit; border: 0; font: inherit; cursor: pointer; }
 .sidebar-table .sidebar-group button::before { content: "\25BE"; width: 12px; text-align: center; }
 .sidebar-table .sidebar-group button[aria-expanded="false"]::before { content: "\25B8"; }
 .sidebar-table { width: 100%; }
-.sidebar-table thead th:nth-child(1) { width: 42%; }
+.sidebar-table thead th:nth-child(1) { width: 48%; }
 .sidebar-table thead th:nth-child(2) { width: auto; }
-.sidebar-table thead th:nth-child(3) { width: 28px; }
+.sidebar-table thead th:nth-child(3) { width: 34px; }
 .sidebar-table tbody th[scope="row"] { padding-left: 18px; position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: normal; }
 .sidebar-table tbody td { overflow-wrap: anywhere; vertical-align: top; }
-.sidebar-table .property-actions { width: 28px; white-space: nowrap; }
+.sidebar-table .property-actions { width: 34px; white-space: nowrap; }
 body.properties-view #refresh-counts { display: none !important; }
 body.spy-view #sidebar-inspector { display: none !important; }
 .sidebar-table .row-action-button { width: 22px; height: 22px; padding: 0; }
-/* Pin and chevron columns stay aligned on every row. */
-.sidebar-table tbody th[scope="row"], .sidebar-table[data-pins="true"] tbody th[scope="row"] { padding: 0 4px; }
-.sidebar-row-head { display: flex; align-items: center; margin-left: calc(var(--depth, 0) * 24px); min-width: 0; }
-.sidebar-pin-slot, .sidebar-toggle-slot, .settable-marker { flex: 0 0 auto; text-align: center; }
-.sidebar-pin-slot { width: 20px; }
-.sidebar-toggle-slot { width: 20px; }
-.sidebar-table th .property-toggle { position: static; margin: 0; }
-.sidebar-table th .sidebar-pin { position: static; width: 18px; transform: none; }
-.settable-marker { margin-left: 4px; color: var(--muted); font-size: 12px; font-weight: normal; }
+/* Property rows: 28px rows on the side bar background, a 16px pin slot at the left edge, then the
+   indent, a 16px chevron slot and the name. Icons are inline SVGs (ROW_ICONS in spy.js). */
+.sidebar-table tr.sidebar-row > th, .sidebar-table tr.sidebar-row > td { height: 30px; padding: 0 6px; font-size: 13px; vertical-align: middle; border-bottom: 1px solid var(--vscode-panel-border, var(--border)); background: var(--vscode-sideBar-background, var(--raised)); }
+.sidebar-table tr.sidebar-row > td { line-height: 1.35; padding-block: 4px; color: var(--vscode-foreground, inherit); }
+.sidebar-table tr.sidebar-row > td.property-actions { padding: 0 4px; text-align: center; }
+.sidebar-table tbody th[scope="row"], .sidebar-table[data-pins="true"] tbody th[scope="row"] { padding: 0 6px; }
+.sidebar-row-head { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.sidebar-pin-slot, .sidebar-toggle-slot { flex: 0 0 auto; width: 16px; display: inline-flex; justify-content: center; align-items: center; }
+.row-icon { display: block; width: 14px; height: 14px; }
+.sidebar-table.measure-names .sidebar-row-head { width: max-content; }
+.sidebar-table.measure-names .sidebar-name, .sidebar-table.measure-names .sidebar-name > * { flex-shrink: 0; overflow: visible; }
+.sidebar-table th .property-toggle { position: static; margin: 0; width: 16px; height: 16px; padding: 0; display: inline-flex; justify-content: center; align-items: center; color: var(--vscode-foreground, inherit); background: transparent; border: 0; border-radius: 0; }
+.sidebar-table th .property-toggle:hover { background: transparent; }
+.sidebar-table th .property-toggle:focus-visible, .sidebar-table th .sidebar-pin:focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--accent)); }
+.sidebar-table th .sidebar-pin { position: static; width: 16px; height: 16px; padding: 0; display: inline-flex; justify-content: center; align-items: center; transform: none; background: transparent; border: 0; color: var(--vscode-foreground, inherit); }
+.sidebar-table th .sidebar-pin:hover { background: transparent; }
+.sidebar-table .sidebar-row .sidebar-pin[aria-pressed="true"] { color: var(--vscode-textLink-foreground, #3794ff); }
+.settable-marker { flex: 0 0 auto; display: inline-flex; margin-left: 5px; color: var(--muted); }
+.settable-marker .row-icon { width: 12px; height: 12px; }
 .sidebar-name { display: flex; align-items: center; min-width: 0; overflow: hidden; }
-.sidebar-path-prefix { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
-.sidebar-own-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sidebar-own-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.sidebar-path-prefix { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--muted) 70%, var(--vscode-sideBar-background, transparent)); }
 .sidebar-path-prefix + .sidebar-own-name { flex-shrink: 0; max-width: 100%; }
 .sidebar-link { width: 100%; color: var(--vscode-textLink-foreground); background: none; border: 0; padding: 0; font: inherit; text-align: left; white-space: normal; cursor: pointer; }
-.tree-connector { position: absolute; top: 0; bottom: 0; left: calc(34px + var(--level) * 24px); border-left: 1px solid var(--vscode-tree-indentGuidesStroke, var(--border)); pointer-events: none; }
+.sidebar-table tr.sidebar-row .property-count { margin-left: 4px; color: var(--muted); }
+/* Tree connectors: each level's line sits 29px in, 24px per level; the stub reaches the child's chevron. */
+.tree-connector { position: absolute; top: 0; bottom: 0; left: calc(29px + var(--level) * 24px); border-left: 1px solid var(--vscode-tree-indentGuidesStroke, #585858); pointer-events: none; }
 .tree-connector.tree-last { bottom: 50%; }
-.tree-branch::after, .tree-last::after { content: ""; position: absolute; left: 0; width: 13px; top: 50%; border-top: 1px solid var(--vscode-tree-indentGuidesStroke, var(--border)); }
+.tree-branch::after, .tree-last::after { content: ""; position: absolute; left: 0; width: 22px; top: 50%; border-top: 1px solid var(--vscode-tree-indentGuidesStroke, #585858); }
 .tree-last::after { top: 100%; }
-.sidebar-row .read-again { opacity: 0; }
-.sidebar-row:hover .read-again, .sidebar-row:focus-within .read-again { opacity: 1; }
+/* Read again: a bordered 22px button, shown while the row is hovered or focused. */
+.sidebar-table .read-again { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; color: var(--vscode-foreground, inherit); background: var(--vscode-list-hoverBackground, #2a2d2e); border: 1px solid var(--vscode-input-border, #3c3c3c); border-radius: 4px; cursor: pointer; }
+.sidebar-row .read-again { visibility: hidden; }
+.sidebar-row:hover .read-again, .sidebar-row:focus-within .read-again { visibility: visible; }
 .sidebar-mode-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 12px 8px; }
 .sidebar-mode-row[hidden] { display: none; }
 .sidebar-mode-row .sidebar-toggle { margin: 0; }
@@ -1230,7 +1244,7 @@ body.vscode-high-contrast-light .copy-toast { border-color: var(--vscode-contras
 .invoke-result td { padding: 2px 4px 6px 12px; overflow-wrap: anywhere; }
 
 .sidebar-table .sidebar-row.nested th, .sidebar-table .sidebar-row.managed-open th { border-left: 0; }
-.sidebar-table .sidebar-row.managed-open > * { border-top: 1px solid var(--vscode-panel-border, var(--border)); position: sticky; top: var(--sticky-top, 24px); z-index: calc(10 - var(--depth, 0)); background: color-mix(in srgb, var(--accent) 7%, var(--vscode-sideBar-background, #252526)); }
+.sidebar-table .sidebar-row.managed-open > * { border-top: 1px solid color-mix(in srgb, var(--vscode-foreground, #cccccc) 18%, var(--vscode-sideBar-background, #181818)); position: sticky; top: var(--sticky-top, 24px); z-index: calc(10 - var(--depth, 0)); background: var(--vscode-sideBar-background, var(--raised)); }
 .managed-context { margin-left: 6px; color: var(--muted); font-size: 10px; }
 
 .sidebar-table .sidebar-group th { position: sticky; top: 0; z-index: 12; }

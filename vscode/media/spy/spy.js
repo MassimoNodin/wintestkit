@@ -989,10 +989,21 @@
     (pin || element("sidebar-mode")).focus({ preventScroll: true });
     post("basicProperty", { key, pinned });
   };
+  // Row icons for the Properties side bar, drawn inline so they match the chosen design exactly.
+  const ROW_ICON_STROKE = 'fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"';
+  const rowIcon = (paths) => `<svg viewBox="0 0 16 16" class="row-icon" aria-hidden="true" focusable="false">${paths}</svg>`;
+  const ROW_ICONS = {
+    pin: (filled) => rowIcon(`<path d="M10.2 1.8l4 4-1.6.4-2.3 2.3.3 2.6-1 1L4 6.5l1-1 2.6.3 2.3-2.3z" fill="${filled ? "currentColor" : "none"}" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6.2 9.8L2.2 13.8" ${ROW_ICON_STROKE}/>`),
+    pencil: rowIcon(`<path d="M11.3 2.2l2.5 2.5-7.6 7.6-3.2.7.7-3.2zM9.8 3.7l2.5 2.5" ${ROW_ICON_STROKE}/>`),
+    chevronRight: rowIcon(`<path d="M6 3.5L10.5 8 6 12.5" ${ROW_ICON_STROKE}/>`),
+    chevronDown: rowIcon(`<path d="M3.5 6L8 10.5 12.5 6" ${ROW_ICON_STROKE}/>`),
+    refresh: rowIcon(`<path d="M13 8a5 5 0 1 1-1.6-3.7" ${ROW_ICON_STROKE}/><path d="M11.8 1.8v2.8H9" ${ROW_ICON_STROKE}/>`),
+  };
   const basicPin = (name, key, pinned) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "sidebar-pin codicon " + (pinned ? "codicon-pinned" : "codicon-pin");
+    button.className = "sidebar-pin";
+    button.innerHTML = ROW_ICONS.pin(pinned);
     button.dataset.key = key;
     button.setAttribute("aria-pressed", String(pinned));
     const label = pinned ? "Remove " + name + " from Basic view" : "Show " + name + " in Basic view";
@@ -1503,12 +1514,15 @@
   function fitNameColumn() {
     const table = element("sidebar-table"), head = table.querySelector("thead th");
     if (!head || !table.clientWidth) return;
-    head.style.width = "25%";
+    head.style.width = "48%";
     const key = selected + "|" + sidebarTab;
-    const measured = Math.max(0, ...[...table.querySelectorAll("tbody th[scope=row]")].map((cell) => cell.scrollWidth));
+    // Names are flex rows whose path prefix may shrink, so measure each row's head at its natural width.
+    table.classList.add("measure-names");
+    const measured = Math.max(0, ...[...table.querySelectorAll("tbody th[scope=row]")].map((cell) => { const head = cell.querySelector(".sidebar-row-head"); return head ? head.scrollWidth + 12 : cell.scrollWidth; }));
+    table.classList.remove("measure-names");
     const widest = Math.max(measured, nameWidth.key === key ? nameWidth.widest : 0);
     nameWidth = { key, widest };
-    if (widest) head.style.width = Math.max(25, Math.min(50, (widest + 2) / table.clientWidth * 100)).toFixed(1) + "%";
+    if (widest) head.style.width = Math.max(48, Math.min(50, (widest + 2) / table.clientWidth * 100)).toFixed(1) + "%";
   }
   if (typeof ResizeObserver !== "undefined") {
     let framePending = false;
@@ -1595,7 +1609,9 @@
           }
           const own = document.createElement("span"); own.className = "sidebar-own-name"; own.textContent = item.name; label.append(own);
         }
-        if (item.managedProperty && item.writable) { const marker = document.createElement("span"); marker.className = "settable-marker codicon codicon-edit"; marker.title = "Settable"; marker.setAttribute("aria-label", "Settable"); label.append(marker); }
+        if (item.managedProperty && item.writable) { const marker = document.createElement("span"); marker.className = "settable-marker"; marker.innerHTML = ROW_ICONS.pencil; marker.title = "Settable"; marker.setAttribute("aria-label", "Settable"); label.append(marker); }
+        // The pin stays at the left edge; each nesting level moves the chevron and name 24px right.
+        if (depth > 1) toggleSlot.style.marginLeft = `${(depth - 1) * 24 + 2}px`;
         head.append(pinSlot, toggleSlot, label); th.append(head);
         const value = document.createElement("td");
         if (item.select) { const button = managedButton(String(item.value), () => nodes.has(item.select) ? choose(item.select) : post("select", { nodeId: item.select })); value.append(button); }
@@ -1606,14 +1622,15 @@
         if (item.context) { const tag = document.createElement("span"); tag.className = "managed-context"; tag.textContent = item.context; tag.title = item.context === "property" ? "Property: shown here because it is open" : "Field: shown here because it is open"; label.append(tag); }
         const actions = document.createElement("td"); actions.className = "property-actions";
         const toggle = item.toggle || (item.menu?.expand ? { expanded: false, label: "Expand " + item.name, run: () => post("managedExpand", item.menu.address) } : undefined);
-        if (toggle) { const button = document.createElement("button"); button.type = "button"; button.className = "property-toggle codicon " + (toggle.expanded ? "codicon-chevron-down" : "codicon-chevron-right"); button.setAttribute("aria-expanded", String(toggle.expanded)); button.setAttribute("aria-label", toggle.label); button.title = toggle.label; button.addEventListener("click", (event) => { event.stopPropagation(); toggle.run(); }); toggleSlot.append(button); }
+        if (toggle) { const button = document.createElement("button"); button.type = "button"; button.className = "property-toggle"; button.innerHTML = toggle.expanded ? ROW_ICONS.chevronDown : ROW_ICONS.chevronRight; button.setAttribute("aria-expanded", String(toggle.expanded)); button.setAttribute("aria-label", toggle.label); button.title = toggle.label; button.addEventListener("click", (event) => { event.stopPropagation(); toggle.run(); }); toggleSlot.append(button); }
         if (pinnable(name, item)) { const pinned = basicSet.has(key); pinSlot.append(basicPin(item.name, key, pinned)); row.classList.toggle("in-basic", pinned); }
         if (item.action) actions.append(item.action());
         else if (item.invoke || item.menu?.read) {
           const button = document.createElement("button"), icon = document.createElement("span");
           const invoke = item.invoke, label = invoke ? (item.input ? "Enter\u2026" : "Invoke\u2026") : "Read again";
-          button.type = "button"; button.className = "icon-button secondary row-action-button" + (invoke ? "" : " read-again"); button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
-          button.disabled = !!invoke && !invoke.enabled; icon.className = "codicon " + (invoke ? "codicon-play" : "codicon-refresh"); icon.setAttribute("aria-hidden", "true"); button.append(icon);
+          button.type = "button"; button.className = invoke ? "icon-button secondary row-action-button" : "row-action-button read-again"; button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
+          button.disabled = !!invoke && !invoke.enabled;
+          if (invoke) { icon.className = "codicon codicon-play"; icon.setAttribute("aria-hidden", "true"); button.append(icon); } else button.innerHTML = ROW_ICONS.refresh;
           button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { if (item.rowKey) expandedManaged.delete(item.rowKey); post("managedRead", item.menu.address); } }); actions.append(button);
         }
         row.tabIndex = 0;
@@ -1794,7 +1811,7 @@
       const keyOk = validKey && !row.item && m.visibility === "public" && (m.pathSegment?.kind === "property" || (m.category === "dependencyProperty" && m.pathSegment?.kind === "dependency")) && pathNames.every((name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name));
       const count = mergeRows(kids).filter((kid) => visible(kid) && (kid.item ? ownField : isField(kid)) === fields).length;
       const shown = below.filter((item) => item.depth === pathNames.length + 1 && !item.context).length;
-      const result = { managed: true, managedProperty: !row.item && ["clrProperty", "staticProperty", "dependencyProperty", "attachedProperty"].includes(m.category), writable: m.writable === true, rowKey: openKey, depth: pathNames.length, kind: m.category, category: root?.group?.category || (context ? (fields ? "clrField" : "clrProperty") : m.category), isStatic: ancestorStatic ?? (context ? !!below[0]?.isStatic : !!m.isStatic || m.category === "staticField"), name: (root && !names.length ? root.prefix || "" : "") + displayName(m) + (isField(row) && (rows || []).filter((item) => isField(item) && item.member.name === m.name).length > 1 ? ` (${m.declaringType})` : ""), path, value: text, tooltip: v?.runtimeType, searchContext: !!query && (showAll || (!match && descendantsMatch)), context: context ? (ownField ? "field" : "property") : undefined, openParent: open, countLabel: open && row.children ? `${query && !showAll && !match && shown < count ? `${shown} of ` : ""}${count} ${fields ? "fields" : "properties"}` : undefined,
+      const result = { managed: true, managedProperty: !row.item && ["clrProperty", "staticProperty", "dependencyProperty", "attachedProperty"].includes(m.category), writable: m.writable === true, rowKey: openKey, depth: pathNames.length, kind: m.category, category: root?.group?.category || (context ? (fields ? "clrField" : "clrProperty") : m.category), isStatic: ancestorStatic ?? (context ? !!below[0]?.isStatic : !!m.isStatic || m.category === "staticField"), name: (root && !names.length ? root.prefix || "" : "") + displayName(m) + (isField(row) && (rows || []).filter((item) => isField(item) && item.member.name === m.name).length > 1 ? ` (${m.declaringType})` : ""), path, value: text, tooltip: v?.runtimeType, searchContext: !!query && (showAll || (!match && descendantsMatch)), context: context ? (ownField ? "field" : "property") : undefined, openParent: open, countLabel: open && row.children ? `${query && !showAll && !match && shown < count ? `${shown} of ` : ""}${count} ${fields ? "fields" : "members"}` : undefined,
         description: [["Name", m.name], ["Value", text], ...(names.length ? [["Path", path], ...(keyOk ? [["Test key", "clr:" + path]] : [])] : []), ["Declared type", m.declaredType], ["Runtime type", v?.runtimeType], ["Declaring type", m.declaringType], ["Kind", row.item ? (m.name === "Count" ? "Item count" : "Collection item") : ({ dependencyProperty: "Dependency property", attachedProperty: "Attached property", staticProperty: "Static property", staticField: "Static field", clrField: "CLR field", clrProperty: "CLR property", typeMetadata: "Type metadata" })[m.category]], ["Category", m.category], ...(row.dependencyRow ? [["Dependency property", "Yes"], ...Object.entries(row.dependencyRow.member.dependency || {}).map(([key, value]) => [key, String(value)])] : []), ["Value source", v?.dependencySource?.baseValueSource], ["Binding", binding && [binding.kind, binding.status, binding.path].filter(Boolean).join("; ")], ...(m.category === "typeMetadata" && m.name === "FullName" ? [["Assembly", facts.AssemblyName], ["Assembly-qualified name", facts.AssemblyQualifiedName], ["Base types", facts.BaseTypes]] : [])],
         toggle: (v?.status === "ok" && ["object", "array"].includes(v.kind)) || (row.resource && !v) ? { expanded: open, label: (open ? "Collapse " : "Expand ") + m.name, run: () => { if (!expandedManaged.delete(openKey)) { expandedManaged.add(openKey); if (!row.children && !requestedManaged.has(row.id)) { requestedManaged.add(row.id); post("managedExpand", address); } } renderSidebar(); } } : undefined,
         menu: { address, name: m.name, read: managedReadable(m), copyValue: managedReadable(m) && v?.status === "ok" && v.scalar !== undefined && !["object", "array", "unavailable"].includes(v.kind), expand: v?.status === "ok" && ["object", "array"].includes(v.kind) } };
