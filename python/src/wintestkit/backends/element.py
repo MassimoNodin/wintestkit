@@ -106,7 +106,10 @@ class WpfElement:
                     identity[name] = value.scalar
                 else:
                     raise InspectorReadError(
-                        f"Cannot read UIA identity {name}: {value.status}",
+                        (
+                            f"Couldn't read the element's {name.replace('_', ' ')}. Select it "
+                            f"again.\nDetails: UIA identity {name}: {value.status}."
+                        ),
                         code="readFailed",
                         title=f"Can't read the element's {name.replace('_', ' ')}.",
                     )
@@ -284,7 +287,9 @@ class WpfElement:
                 self._uia = result
                 return result
         raise NoUiaPeerError(
-            f"{self.info().short()} has no UI Automation peer, and this operation needs one"
+            f"Couldn't perform this action on the element. Check that it "
+            f"supports the action.\nDetails: {self.info().short()} has no UI "
+            f"Automation peer."
         )
 
     @property

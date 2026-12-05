@@ -61,7 +61,7 @@ def test_redacted_and_non_wpf(tmp_path: Any) -> None:
     element.client = FakeClient(Value("redacted", "unavailable", "T", "T"))
     element.ref = SimpleNamespace(object_id="object", generation=1)
     try:
-        with pytest.raises(ActionError, match="redacted"):
+        with pytest.raises(ActionError, match="property is hidden"):
             read_property(element, "clr:Secret")
         win32 = FakeElement("Button", "x")
         win32.framework_id = "Win32"

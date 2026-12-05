@@ -110,9 +110,9 @@ def test_captures_past_the_edge_limit_are_scaled_down_with_the_outline_kept(
 @pytest.mark.parametrize(
     ("node", "reason"),
     [
-        (Node(None, hwnd=7), "no on-screen rectangle"),
-        (Node(Rect(1000, 1000, 5, 5), hwnd=7), "outside its window"),
-        (Node(Rect(110, 55, 5, 5)), "does not belong to a window"),
+        (Node(None, hwnd=7), "element isn't on screen"),
+        (Node(Rect(1000, 1000, 5, 5), hwnd=7), "element isn't on screen"),
+        (Node(Rect(110, 55, 5, 5)), "window couldn't be found"),
     ],
 )
 def test_unavailable_previews_explain_why(window_frame: list[int], node: Node, reason: str) -> None:
@@ -125,7 +125,7 @@ def test_minimized_or_blank_windows_have_no_preview(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(win32, "root_window", lambda hwnd: hwnd)
     node = Node(Rect(110, 55, 5, 5), hwnd=7)
     monkeypatch.setattr(screenshot, "capture_window_frame", lambda hwnd, pid=None: None)
-    assert "cannot be captured" in live_preview.capture_live_preview(node)["reason"]  # type: ignore[arg-type]
+    assert "No preview:" in live_preview.capture_live_preview(node)["reason"]  # type: ignore[arg-type]
     monkeypatch.setattr(
         screenshot,
         "capture_window_frame",
@@ -256,7 +256,7 @@ def test_top_level_native_window_is_shown_whole(real_roots: list[int], rect: Rec
 
 @pytest.mark.parametrize(
     ("iconic", "visible", "reason"),
-    [(True, True, "minimized"), (False, False, "hidden"), (False, True, "protected")],
+    [(True, True, "minimized"), (False, False, "hidden"), (False, True, "couldn't be captured")],
 )
 def test_window_that_cannot_be_rendered_says_why(
     monkeypatch: pytest.MonkeyPatch, iconic: bool, visible: bool, reason: str
@@ -267,7 +267,7 @@ def test_window_that_cannot_be_rendered_says_why(
     monkeypatch.setattr(win32, "IsWindowVisible", lambda hwnd: visible)
     result = live_preview.capture_live_preview(Node(None, hwnd=7))  # type: ignore[arg-type]
     assert set(result) == {"reason"}
-    assert reason in result["reason"] and "cannot be captured" in result["reason"]
+    assert reason in result["reason"] and "No preview:" in result["reason"]
 
 
 def _process(monkeypatch: pytest.MonkeyPatch, windows: list[int], **facts: Any) -> list[int]:
@@ -295,7 +295,7 @@ def _process(monkeypatch: pytest.MonkeyPatch, windows: list[int], **facts: Any) 
 def test_process_row_without_windows_explains_why(monkeypatch: pytest.MonkeyPatch) -> None:
     _process(monkeypatch, [])
     assert live_preview.capture_process_preview(5) == {
-        "reason": "The process has no visible top-level window to capture."
+        "reason": "No preview: the app has no visible window. Open a window and try again."
     }
 
 

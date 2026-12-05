@@ -41,7 +41,7 @@ def _top_level_window(element: UIAElement) -> int:
         if hwnd:
             return win32.root_window(hwnd)
         current = current.parent()
-    raise PreviewUnavailable("The object does not belong to a window that can be captured.")
+    raise PreviewUnavailable("No preview: the element's window couldn't be found. Select it again.")
 
 
 def _webp(image: Image.Image) -> bytes:
@@ -84,7 +84,12 @@ def capture_live_preview(element: TargetElement, *, whole_window: bool = False) 
     except PreviewUnavailable as exc:
         return {"reason": str(exc)}
     except Exception as exc:
-        return {"reason": f"The preview could not be captured: {exc}"}
+        return {
+            "reason": (
+                "No preview: the window couldn't be captured. Check "
+                f"that it's visible and try again.\nDetails: {exc}"
+            )
+        }
 
 
 def capture_process_preview(pid: int) -> dict[str, Any]:
@@ -94,7 +99,9 @@ def capture_process_preview(pid: int) -> dict[str, Any]:
     try:
         windows = win32.top_level_windows({pid})
         if not windows:
-            return {"reason": "The process has no visible top-level window to capture."}
+            return {
+                "reason": "No preview: the app has no visible window. Open a window and try again."
+            }
         # Prefer a titled window that is not minimized; z-order breaks ties.
         hwnd = min(
             windows,
@@ -102,7 +109,12 @@ def capture_process_preview(pid: int) -> dict[str, Any]:
         )
         return capture_live_preview(from_handle(hwnd), whole_window=True)
     except Exception as exc:
-        return {"reason": f"The preview could not be captured: {exc}"}
+        return {
+            "reason": (
+                "No preview: the window couldn't be captured. Check "
+                f"that it's visible and try again.\nDetails: {exc}"
+            )
+        }
 
 
 def _owner_window(element: TargetElement) -> int:
@@ -110,7 +122,9 @@ def _owner_window(element: TargetElement) -> int:
     if isinstance(element, WpfElement):
         hwnd = element.state().window_handle
         if not hwnd:
-            raise PreviewUnavailable("The object does not belong to a window that can be captured.")
+            raise PreviewUnavailable(
+                "No preview: the element's window couldn't be found. Select it again."
+            )
         return win32.root_window(hwnd)
     return _top_level_window(cast(UIAElement, element))
 
@@ -125,12 +139,10 @@ def _is_top_level(element: TargetElement, hwnd: int) -> bool:
 
 def _not_captured(hwnd: int) -> str:
     if win32.IsIconic(hwnd):
-        return "The window is minimized, so it cannot be captured. Restore it and select it again."
+        return "No preview: the window is minimized. Restore it and select it again."
     if not win32.IsWindowVisible(hwnd):
-        return "The window is hidden, so it cannot be captured."
-    return (
-        "The window cannot be captured. It may be covered by a protected window or not renderable."
-    )
+        return "No preview: the window is hidden. Show it and try again."
+    return "No preview: the window couldn't be captured. Bring it into view and try again."
 
 
 def _capture(element: TargetElement, *, whole_window: bool = False) -> dict[str, Any]:
@@ -140,7 +152,8 @@ def _capture(element: TargetElement, *, whole_window: bool = False) -> dict[str,
     bounds = None if whole else element.rect
     if not whole and bounds is None:
         raise PreviewUnavailable(
-            "This object has no on-screen rectangle. It may be hidden, collapsed, "
+            "No preview: the element isn't on screen. Scroll it into view and "
+            "check again.\nDetails: It may be hidden, collapsed, "
             "not laid out yet or in a minimized window."
         )
     frame = screenshot.capture_window_frame(hwnd)
@@ -149,13 +162,13 @@ def _capture(element: TargetElement, *, whole_window: bool = False) -> dict[str,
     window_bounds, pixels = frame
     if not any(pixels):
         raise PreviewUnavailable(
-            "The window preview is blank. Check that the window is visible and try again."
+            "No preview: the window is blank. Check that it's visible and try again."
         )
     with Image.frombytes("RGB", (window_bounds.width, window_bounds.height), pixels) as frame_image:
         extrema = cast("tuple[tuple[int, int], ...]", frame_image.getextrema())
         if all(low == high for low, high in extrema):
             raise PreviewUnavailable(
-                "The window preview is a single colour. "
+                "No preview: the window is a single colour. "
                 "Wait for the window to finish drawing and try again."
             )
     if bounds is None:
@@ -166,7 +179,7 @@ def _capture(element: TargetElement, *, whole_window: bool = False) -> dict[str,
     visible = screenshot.clip(bounds, window_bounds)
     if visible is None:
         raise PreviewUnavailable(
-            "The object is outside its window's visible area. Bring it into view and try again."
+            "No preview: the element isn't on screen. Scroll it into view and check again."
         )
     left, top = visible.left - window_bounds.left, visible.top - window_bounds.top
     with Image.frombytes("RGB", (window_bounds.width, window_bounds.height), pixels) as window:

@@ -117,9 +117,7 @@ def load_playwright() -> PlaywrightApi:
         module = importlib.import_module("playwright.sync_api")
     except ImportError:
         raise WebExtraMissingError(
-            "WebView2 content needs Playwright, which is not installed. Install the optional "
-            f'extra: pip install "{EXTRA}" (or: uv add "{EXTRA}"). It connects to the running '
-            "WebView2, so no browser download is needed."
+            f'WebView2 support isn\'t installed. Install it with pip install "{EXTRA}".'
         ) from None
     return PlaywrightApi(
         sync_playwright=module.sync_playwright,
@@ -281,7 +279,10 @@ class Connection:
             try:
                 self._driver = self.api.sync_playwright().start()
             except self.api.error as exc:
-                raise WebError(f"Playwright could not start: {_first_line(exc)}") from exc
+                raise WebError(
+                    f"Couldn't start web support. Check that it is installed and try "
+                    f"again.\nDetails: {_first_line(exc)}"
+                ) from exc
         while True:
             budget = max(1.0, deadline - _clock())
             try:
@@ -293,12 +294,9 @@ class Connection:
             except self.api.error as exc:
                 if _clock() >= deadline:
                     raise WebConnectionError(
-                        f"Nothing answers on the WebView2 debugging port {self.endpoint}: "
-                        f"{_first_line(exc)}. The application must open it: launch it with "
-                        f"webview_debug_port={self.port} (App.launch, or under "
-                        f"[tool.wintestkit.app]) or have it pass "
-                        f"--remote-debugging-port={self.port} itself, and check that it is "
-                        "running and has created its WebView2 content."
+                        "Couldn't connect to the web page. Check that the app is running "
+                        "with webview_debug_port.\n"
+                        f"Details: {self.endpoint}: {_first_line(exc)}; port {self.port}."
                     ) from exc
             _sleep(_CONNECT_RETRY)
 
@@ -619,7 +617,9 @@ class WebPage(_Scope):
             self._bound = None
             return
         raise InvalidLocatorError(
-            f"The selector {css!r} cannot be evaluated: {_first_line(error)}"
+            f"The CSS selector for the web page isn't valid. Check it in the "
+            f"browser's developer tools.\nDetails: {css!r}: "
+            f"{_first_line(error)}"
         ) from error
 
     def _base(self, deadline: float) -> PwRoot:
@@ -643,8 +643,8 @@ def _not_found(connection: Connection, url: UrlMatcher, deadline: float) -> WebP
         else "The port has no pages (the WebView2 content may not have been created yet)."
     )
     return WebPageNotFoundError(
-        f"No page matching {url.describe()} on the WebView2 debugging port {connection.endpoint}."
-        f"\n{listing}",
+        f"Couldn't find the web page {url.describe()}. Check that it's open."
+        f"\nDetails: Port {connection.endpoint}. {listing}",
         targets,
     )
 
@@ -697,8 +697,9 @@ class WebElement(_Scope):
                 raise AmbiguousElementError(
                     _diagnostic(
                         "ambiguous",
-                        f"{found} elements match {self._path()} in {page.target_name}; use "
-                        "first=True, nth=i or a more specific selector",
+                        f"Found {found} matching elements in {page.target_name}. Choose "
+                        f"one or make the search more specific."
+                        f"\nDetails: {self._path()}; use first=True or nth=i.",
                         page,
                         self._path(),
                         found,
@@ -707,10 +708,14 @@ class WebElement(_Scope):
             if _clock() >= deadline:
                 what = "index_out_of_range" if found else "not_found"
                 message = (
-                    f"{self._path()} has {found} matches in {page.target_name}, so nth={index} "
-                    "does not exist"
+                    f"The requested element isn't in {page.target_name}. Check its "
+                    f"position.\nDetails: {found} matches for {self._path()}; "
+                    f"nth={index}."
                     if found
-                    else f"No element matches {self._path()} in {page.target_name}"
+                    else (
+                        f"Couldn't find the element in {page.target_name}. Check that it's "
+                        f"present.\nDetails: {self._path()}."
+                    )
                 )
                 raise ElementNotFoundError(_diagnostic(what, message, page, self._path(), found))
             _sleep(_POLL_INTERVAL)
@@ -724,12 +729,15 @@ class WebElement(_Scope):
             return call(milliseconds)
         except api.timeout_error as exc:
             raise WaitTimeoutError(
-                f"{self._path()} was not ready to {action} in {self._page.target_name}: "
-                f"{_first_line(exc)}"
+                f"The element in {self._page.target_name} wasn't ready to "
+                f"{action}. Check that it's visible and enabled, or wait longer."
+                f"\nDetails: {self._path()}: {_first_line(exc)}"
             ) from exc
         except api.error as exc:
             raise ActionError(
-                f"Could not {action} {self._path()} in {self._page.target_name}: {_first_line(exc)}"
+                f"Couldn't {action} the element in {self._page.target_name}. Check "
+                f"that it is ready and try again.\nDetails: {self._path()}: "
+                f"{_first_line(exc)}"
             ) from exc
 
     @property
@@ -762,8 +770,9 @@ class WebElement(_Scope):
                     raise ElementNotFoundError(
                         _diagnostic(
                             "not_found",
-                            f"{self._path()} in {self._page.target_name} has no open shadow "
-                            "root (a closed one cannot be reached)",
+                            f"The element in {self._page.target_name} has no open shadow root, "
+                            f"so its content can't be reached."
+                            f"\nDetails: {self._path()}.",
                             self._page,
                             self._path(),
                             0,
@@ -865,8 +874,9 @@ class WebElement(_Scope):
                     visible = bool(target.is_visible())
                 except api.error as exc:
                     raise ActionError(
-                        f"Could not check {self._path()} in {self._page.target_name}: "
-                        f"{_first_line(exc)}"
+                        f"Couldn't check the element in {self._page.target_name}. Check "
+                        f"that it's present and try again."
+                        f"\nDetails: {self._path()}: {_first_line(exc)}"
                     ) from exc
             record.args["visible"] = visible
             return visible

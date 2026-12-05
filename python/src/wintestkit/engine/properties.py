@@ -59,7 +59,7 @@ class AsText:
 
     def __post_init__(self) -> None:
         if not isinstance(self.text, str):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise TypeError(f"AsText requires a string, got {self.text!r}")
+            raise TypeError(f"AsText needs text. Pass a string.\nDetails: Received {self.text!r}.")
 
 
 def as_text(value: object) -> str | None:
@@ -253,27 +253,38 @@ def normalize_where(where: Mapping[str, WhereValue] | None, taken: Mapping[str, 
     if where is None:
         return ()
     if not isinstance(where, Mapping):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise TypeError("where= must be a dict of UIA property names to expected values")
+        raise TypeError(
+            "The property filter needs a dictionary of property names and expected values."
+        )
     items: list[tuple[str, WhereValue]] = []
     for key, value in cast("Mapping[Any, Any]", where).items():
         if not isinstance(key, str) or not key:
-            raise TypeError(f"where= keys must be non-empty strings, got {key!r}")
+            raise TypeError(
+                f"Each property name must be non-empty text.\nDetails: Received {key!r}."
+            )
         if key in taken:
-            raise TypeError(f"{key} is set by both {taken[key]}= and where=; use only one of them")
+            raise TypeError(
+                f"The property {key} is set twice. Set it only once.\nDetails: "
+                f"{taken[key]}= and where=."
+            )
         spec = SUPPORTED.get(key)
         if key.startswith(("type:", "clr:", "field:", "dp:", "wpf:")):
             from wintestkit.inspector.paths import parse_managed_key
 
             parse_managed_key(key)
             if key == "type:Is" and (not isinstance(value, str) or not value or len(value) > 1024):
-                raise InvalidLocatorError("type:Is requires an exact type name string")
+                raise InvalidLocatorError(
+                    "The type filter needs the exact type name, like "
+                    '"System.Windows.Controls.Button".'
+                )
             if _value_problem(None, value) is not None:
                 raise InvalidLocatorError(
-                    f"where[{key!r}] expects a scalar, AsText or compiled regex"
+                    f"The value for {key} must be text, a number, True/False, "
+                    f"AsText(...) or a compiled regex."
                 )
         problem = _value_problem(spec.kind if spec else None, value)
         if problem is not None:
-            raise TypeError(f"where[{key!r}] {problem}")
+            raise TypeError(f"Check the value for {key}.\nDetails: {problem}.")
         if spec is not None and spec.kind == "control_type" and isinstance(value, str):
             value = normalize_control_type(value)
         items.append((key, value))
@@ -286,7 +297,10 @@ def _unknown(key: str, owner: str, aliases: Mapping[str, str]) -> InvalidLocator
     close = get_close_matches(key, known, n=3, cutoff=0.6)
     if not close:
         close = [name for name in known if name.lower() == key.lower()]
-    message = f"Unknown property {key!r} in where= of {owner}"
+    message = (
+        f"The property {key!r} in {owner} is not recognised. Check its "
+        f"name.\nDetails: Unknown property {key!r}"
+    )
     if close:
         message += f" (did you mean {', '.join(repr(c) for c in close)}?)"
     message += f". UIA properties: {', '.join(SUPPORTED)}"
@@ -330,14 +344,19 @@ def resolve_where(
             if target == "type:Is" and (
                 not isinstance(value, str) or not value or len(value) > 1024
             ):
-                raise InvalidLocatorError("type:Is requires an exact type name string")
+                raise InvalidLocatorError(
+                    "The type filter needs the exact type name, like "
+                    '"System.Windows.Controls.Button".'
+                )
             if _value_problem(None, value) is not None:
                 raise InvalidLocatorError(
-                    f"where[{key!r}] expects a scalar, AsText or compiled regex"
+                    f"The value for {key} must be text, a number, True/False, "
+                    f"AsText(...) or a compiled regex."
                 )
             if target in seen:
                 raise InvalidLocatorError(
-                    f"{owner} sets {target} twice (via {seen[target]!r} and {key!r})"
+                    f"{owner} sets the same property twice. Set it only "
+                    f"once.\nDetails: {target} via {seen[target]!r} and {key!r}."
                 )
             seen[target] = key
             resolved.append(ManagedCondition(target, path, value, key if key != target else None))
@@ -352,14 +371,16 @@ def resolve_where(
             problem = _value_problem(spec.kind, value)
             if problem is not None:
                 raise InvalidLocatorError(
-                    f"where[{key!r}] (alias of {spec.name}) {problem} in {owner}"
+                    f"Check the value for {key} in {owner}.\nDetails: Alias of "
+                    f"{spec.name}; {problem}."
                 )
             if spec.kind == "control_type" and isinstance(value, str):
                 value = normalize_control_type(value)
         identity = spec.name if spec.name == "VisibleOnScreen" else spec.uia_name
         if identity in seen:
             raise InvalidLocatorError(
-                f"{owner} sets {identity} twice (via {seen[identity]!r} and {key!r})"
+                f"{owner} sets the same property twice. Set it only "
+                f"once.\nDetails: {identity} via {seen[identity]!r} and {key!r}."
             )
         seen[identity] = key
         resolved.append(Condition(key, spec, value))

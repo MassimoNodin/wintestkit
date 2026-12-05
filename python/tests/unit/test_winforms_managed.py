@@ -183,7 +183,7 @@ def test_get_of_a_redacted_or_failing_native_member_reports_it(
     )
     from wintestkit.errors import ActionError
 
-    with pytest.raises(ActionError, match="redacted"):
+    with pytest.raises(ActionError, match="property is hidden"):
         read_property(winforms_element(), "clr:ApiKey")
     with pytest.raises(ActionError, match="InvalidOperationException"):
         read_property(winforms_element(), "clr:Broken")

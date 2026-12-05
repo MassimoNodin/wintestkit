@@ -111,7 +111,7 @@ def test_web_apis_work_without_the_extra_until_they_are_used(
     with pytest.raises(WebExtraMissingError) as error:
         app.web_page()
     assert 'pip install "wintestkit[web]"' in str(error.value)
-    assert "uv add" in str(error.value)
+    assert "support isn't installed" in str(error.value)
     with pytest.raises(WebExtraMissingError, match=r"wintestkit\[web\]"):
         app.web_pages()
     assert [(s.action, s.status) for s in steps] == [
@@ -263,7 +263,7 @@ def test_a_closed_port_says_how_to_open_it(world: World, app: App, config: WtkCo
     message = str(error.value)
     assert f"http://127.0.0.1:{PORT}" in message
     assert "ECONNREFUSED" in message
-    assert f"webview_debug_port={PORT}" in message and f"--remote-debugging-port={PORT}" in message
+    assert "webview_debug_port" in message
     assert world.now - started >= 2  # it waited for the configured timeout first
 
 
@@ -505,7 +505,7 @@ def test_an_unclickable_element_times_out_with_a_clear_error(
 ) -> None:
     with pytest.raises(
         WaitTimeoutError,
-        match=r"#hidden .*not ready to click.*Timeout 500ms exceeded[.] [(]last step: element is not visible[)]",
+        match=r"(?s)ready to click.*Details: #hidden:.*Timeout 500ms exceeded[.] [(]last step: element is not visible[)]",
     ):
         app.web_page().find_element("#hidden").click(timeout=0.5)
 
@@ -519,12 +519,15 @@ def test_a_playwright_failure_that_is_not_a_timeout_is_an_action_error(
         raise FakeError("Element is outside of the viewport\nCall log: ...")
 
     monkeypatch.setattr("web_fakes.Locator.click", boom)
-    with pytest.raises(ActionError, match=r"Could not click #submit.*outside of the viewport"):
+    with pytest.raises(
+        ActionError,
+        match=r"(?s)Couldn.t click the element.*Details: #submit:.*outside of the viewport",
+    ):
         element.click()
 
 
 def test_an_invalid_selector_is_an_invalid_locator_error(app: App, page: Page) -> None:
-    with pytest.raises(InvalidLocatorError, match=r"selector '\(' cannot be evaluated"):
+    with pytest.raises(InvalidLocatorError, match=r"(?s)CSS selector.*isn't valid.*Details: '\('"):
         app.web_page().find_element("(")
 
 
@@ -585,9 +588,9 @@ def test_shadow_root_has_one_index(app: App, page: Page) -> None:
 
 def test_an_element_without_an_open_shadow_root_fails_clearly(app: App, page: Page) -> None:
     web_page = app.web_page()
-    with pytest.raises(ElementNotFoundError, match=r"#plain .*no open shadow root"):
+    with pytest.raises(ElementNotFoundError, match=r"(?s)no open shadow root.*Details: #plain"):
         web_page.find_element("#plain").shadow_root(timeout=0)
-    with pytest.raises(ElementNotFoundError, match="closed one cannot be reached"):
+    with pytest.raises(ElementNotFoundError, match="content can't be reached"):
         web_page.find_element("#closed").shadow_root(timeout=0)
 
 
@@ -620,8 +623,8 @@ def test_several_matches_fail_at_once_with_an_ambiguity_error(
     with pytest.raises(AmbiguousElementError) as error:
         web_page.find_element(".row")
     assert world.now == started  # waiting cannot fix it
-    assert "3 elements match .row" in str(error.value)
-    assert "first=True, nth=i" in str(error.value)
+    assert "Found 3 matching elements" in str(error.value)
+    assert "first=True or nth=i" in str(error.value)
     assert error.value.diagnostic.kind == "ambiguous"
     assert error.value.diagnostic.match_count == 3
 
@@ -634,7 +637,9 @@ def test_first_and_nth_choose_on_purpose(app: App, page: Page) -> None:
 
 
 def test_nth_beyond_the_matches_is_not_found(app: App, page: Page, config: WtkConfig) -> None:
-    with pytest.raises(ElementNotFoundError, match=r"has 3 matches.*nth=3 does not exist"):
+    with pytest.raises(
+        ElementNotFoundError, match=r"(?s)Check its position.*Details: 3 matches.*nth=3"
+    ):
         app.web_page().find_element(".row", nth=3)
 
 
@@ -652,7 +657,7 @@ def test_nothing_matching_waits_for_the_timeout_and_names_the_selector(
     with pytest.raises(ElementNotFoundError) as error:
         app.web_page().find_element("#nothing")
     assert world.now - started >= 2
-    assert "No element matches #nothing" in str(error.value)
+    assert "Details: #nothing" in str(error.value)
     assert error.value.diagnostic.kind == "not_found"
 
 

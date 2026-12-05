@@ -143,7 +143,7 @@ def test_condition_names_and_symbols(name: str, condition: str) -> None:
 
 
 def test_unknown_condition_lists_the_valid_ones() -> None:
-    with pytest.raises(ValueError, match=r"unknown condition 'near'.*lessOrEqual"):
+    with pytest.raises(ValueError, match=r"(?s)condition 'near' is not recognised.*lessOrEqual"):
         conditions.parse_condition("near")
 
 
@@ -343,12 +343,12 @@ def test_property_failure_is_recorded_with_expected_actual_and_condition(
 
 def test_unorderable_values_fail_with_a_reason(page: OrdersPage, world: World) -> None:
     world.managed["clr:Title"] = "abc"
-    with pytest.raises(AssertionError, match="cannot be ordered"):
+    with pytest.raises(AssertionError, match="can't be ordered"):
         expect(page.pending, timeout=0).to_have_property("clr:Title", 5, op="<=")
 
 
 def test_unknown_condition_is_a_programming_error(page: OrdersPage, world: World) -> None:
-    with pytest.raises(ValueError, match="unknown condition"):
+    with pytest.raises(ValueError, match="not recognised"):
         expect(page.pending).to_have_property("exists", True, op="near")
 
 
@@ -600,7 +600,7 @@ def test_wait_property_without_a_timeout_uses_the_default(
 
 
 def test_wait_property_rejects_unknown_conditions_and_names(page: OrdersPage, world: World) -> None:
-    with pytest.raises(ValueError, match="unknown condition"):
+    with pytest.raises(ValueError, match="not recognised"):
         finders.wait_property(page.pending, "Exists", True, 10, condition="near")
     with pytest.raises(ValueError, match="invalid property name"):
         finders.wait_property(page.pending, "", True, 10)

@@ -248,7 +248,7 @@ def test_methods_and_nodes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert request(server, output, "suggest.locator", params)["result"]["strategy"] == "name"
     window_error = request(server, output, "suggest.locator", {"nodeId": root["nodeId"]})["error"]
     assert window_error["code"] == -32006
-    assert "window descendant" in window_error["message"]
+    assert "element inside the window" in window_error["message"]
     assert (
         request(server, output, "inspect.children", {"nodeId": "stale"})["error"]["code"] == -32005
     )

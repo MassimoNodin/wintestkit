@@ -175,7 +175,7 @@ def test_invalid_property_types_fail_at_declaration(values: dict) -> None:
     ],
 )
 def test_duplicate_builtin_fails_at_declaration(definition: object) -> None:
-    with pytest.raises(TypeError, match="both"):
+    with pytest.raises(TypeError, match="set twice"):
         definition()
 
 

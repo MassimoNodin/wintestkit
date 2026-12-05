@@ -137,3 +137,28 @@ def test_label_and_path_failure_first_lines_are_plain() -> None:
             re.I,
         )
         assert "\nDetails: " in message
+
+
+def test_property_and_web_failure_first_lines_are_plain() -> None:
+    from wintestkit.engine.properties import normalize_where
+    from wintestkit.errors import InvalidLocatorError
+    from wintestkit.web import UrlMatcher, _check_choice
+
+    failures = [
+        (InvalidLocatorError, lambda: normalize_where({"type:Is": 1}, {})),
+        (InvalidLocatorError, lambda: normalize_where({"clr:Name": []}, {})),
+        (TypeError, lambda: UrlMatcher(42)),
+        (ValueError, lambda: _check_choice(True, 1)),
+    ]
+    banned = re.compile(
+        r"\b(?:UIA|agent|payload|session|node|runtime id|dispatcher|deadline|budget|"
+        r"peer|hwnd|COM|PID|handle|candidates|CDP|websocket|[A-Za-z]+Pattern|"
+        r"[A-Za-z]+Error)\b|\*\[",
+        re.IGNORECASE,
+    )
+    for error, action in failures:
+        with pytest.raises(error) as caught:
+            action()
+        first = str(caught.value).splitlines()[0]
+        assert len(first) <= 160
+        assert not banned.search(first)
