@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from fakes import FakeElement
 from object_tree_fake import FakeApp, Node
+from technical_support import raises_technical
 from test_label_steps import build, uia_app
 
 from wintestkit import runtime
@@ -202,8 +203,12 @@ def test_children_beyond_one_query_say_so(fake, monkeypatch):
         return result
 
     monkeypatch.setattr(objects, "query", incomplete)
-    with pytest.raises(InspectorLimitError, match="more object-tree children"):
+    with raises_technical(InspectorLimitError, "more object-tree children") as caught:
         main_view(fake).child_count  # noqa: B018
+    assert str(caught.value) == (
+        "The element has more children than one search returns. "
+        "Address the child with a label or find_child."
+    )
 
 
 # -- child windows --------------------------------------------------------------------------
@@ -292,7 +297,7 @@ def test_window_nodes_raise_when_the_inspector_cannot_be_reached(monkeypatch):
 
     # Leaving the windows out would report an application with no children.
     monkeypatch.setattr(objects, "route", unreachable)
-    with pytest.raises(InspectorUnavailableError, match="readiness"):
+    with raises_technical(InspectorUnavailableError, "readiness", code="timeout"):
         objects.window_nodes(app)  # type: ignore[arg-type]
 
     def unmapped(window):

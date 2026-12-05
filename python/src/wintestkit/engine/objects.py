@@ -71,6 +71,8 @@ def wpf_children(parent: WpfElement) -> list[Child]:
             "The element has more object-tree children than one query returns; "
             "address the child you want with a label or find_child",
             code="limitExceeded",
+            title="The element has more children than one search returns.",
+            next_step="Address the child with a label or find_child.",
         )
     children: list[Child] = []
     for element in found:

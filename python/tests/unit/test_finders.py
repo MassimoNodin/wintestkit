@@ -480,7 +480,7 @@ def test_app_search_skips_unready_inspector(monkeypatch):
         find_child(app, ["WndClass", "WndCaption"], ["#32770", "Open"], 1).resolve_once() is dialog
     )
     assert not calls
-    with pytest.raises(ElementNotFoundError, match="Inspector readiness deadline expired"):
+    with pytest.raises(ElementNotFoundError, match="inspector unavailable: The application didn't"):
         find_child(app, "clr:Missing", "value", 1).resolve_once()
     assert calls
     runtime.reset()

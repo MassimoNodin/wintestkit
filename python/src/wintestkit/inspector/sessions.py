@@ -151,7 +151,11 @@ def _validate_hwnd(hwnd: int | None, pid: int) -> None:
         or owner.value != pid
     ):
         raise InspectorUnavailableError(
-            "Target window does not belong to the selected process", code="invalidParams"
+            "Target window does not belong to the selected process",
+            code="invalidParams",
+            title="That window belongs to a different app.",
+            next_step="Pick an element in the app you're inspecting.",
+            actions=("pickAgain", "details"),
         )
 
 
@@ -226,6 +230,24 @@ class SessionRegistry:
         self._entries: dict[ProcessIdentity, _Entry] = {}
 
     def attach(
+        self,
+        identity: ProcessIdentity,
+        *,
+        target_hwnd: int | None,
+        deadline: float,
+        spy_invoke: bool = False,
+    ) -> InspectorClient:
+        try:
+            return self._attach(
+                identity, target_hwnd=target_hwnd, deadline=deadline, spy_invoke=spy_invoke
+            )
+        except InspectorError as error:
+            from wintestkit.inspector.messages import process_app
+
+            error.set_app(process_app(identity.pid))
+            raise
+
+    def _attach(
         self,
         identity: ProcessIdentity,
         *,

@@ -65,11 +65,14 @@ def _translate_wpf_error(exc: InspectorError, verb: str = "the request") -> None
         if in_query_budget():
             if isinstance(exc, InspectorDeadlineError):
                 raise exc
-            raise InspectorDeadlineError(str(exc), code=exc.code) from exc
-        message = f"The WPF inspector did not complete {verb} within its deadline"
-        if "inspector.request_timeout=" in str(exc):
-            message = f"{message}: {exc}"
-        raise UIAError(message) from exc
+            converted = InspectorDeadlineError(
+                str(exc.details.get("technical", exc)), code=exc.code
+            )
+            converted.details = exc.details.copy()
+            converted.method = exc.method
+            converted.adopt_message(exc)
+            raise converted from exc
+        raise UIAError(str(exc)) from exc
 
 
 def _wpf_read(
@@ -97,7 +100,9 @@ def _wpf_read(
     if value.status != "ok" and fail_closed:
         return True
     if value.status != "ok":
-        raise UIAError(f"Cannot read {name}: {value.status}")
+        error = UIAError(f"Cannot read {name}: {value.status}")
+        error.read_status = value.status
+        raise error
     return value.scalar
 
 
@@ -157,7 +162,7 @@ def _wpf_keyboard_target(el: WpfElement) -> FocusResult:
     _wpf_window(el)
     result = el.client.focused(scope=el.ref, deadline=operation_deadline(2))
     if result is None or not result.within_scope:
-        raise ActionError("keyboard focus is outside the target")
+        raise ActionError("keyboard focus is outside the target", code="focusOutsideTarget")
     if not result.classified:
         raise ActionError("keyboard focus could not be classified", code="focusUnclassified")
     return result
@@ -1424,7 +1429,7 @@ def combo_item_names(el: TargetElement) -> list[str]:
         try:
             return _wpf_item_names(el)
         except UIAError as error:
-            if not str(error).endswith(": unavailable"):
+            if error.read_status != "unavailable":
                 raise
         was_expanded = _wpf_read(el, "expand_state", "ExpandCollapse") == "Expanded"
         if not was_expanded:

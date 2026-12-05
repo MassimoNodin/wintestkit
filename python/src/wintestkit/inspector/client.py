@@ -156,7 +156,9 @@ def _error_kind(code: str, details: object = None) -> InspectorError:
             cast(dict[str, object], details).get("status") if isinstance(details, dict) else None
         )
         status = status if isinstance(status, str) else code
-        return InspectorReadError(f"Inspector value unreadable: {status}", code=status)
+        return InspectorReadError(
+            f"Inspector value unreadable: {status}", code=status, message_code=code
+        )
     if code in {"busy", "limitExceeded"}:
         return InspectorLimitError(f"Inspector request failed: {code}", code=code)
     if code in {
@@ -186,7 +188,9 @@ def _error_kind(code: str, details: object = None) -> InspectorError:
 def _error(code: str, details: object = None) -> InspectorError:
     result = _error_kind(code, details)
     if isinstance(details, dict):
+        technical = result.details["technical"]
         result.details = cast(dict[str, object], details).copy()
+        result.details["technical"] = technical
     return result
 
 
@@ -221,9 +225,14 @@ def _response(value: object) -> tuple[int, object, InspectorError | None]:
         for key in ("escalated", "dispatcherBusy"):
             if isinstance(raw.get(key), bool):
                 result.details[key] = raw[key]
+    result.details["agentMessage"] = error["message"]
+    # An unreadable value's technical text names its status (redacted, truncated); keep it.
+    if code != "valueUnreadable":
+        result.details["technical"] = error["message"]
     if code in {"timeout", "dispatcherUnavailable", "busy"}:
-        result.args = (error["message"],)
-        result.message = error["message"]
+        from wintestkit.inspector.hints import inspector_error_hint
+
+        result.set_next_step(inspector_error_hint(code, result.details))
     if isinstance(details, dict) and "audit" in details:
         result.audit = WriteAudit.from_json(cast(dict[str, object], details)["audit"])
     return request_id, None, result
@@ -287,7 +296,7 @@ class EventSubscription:
 
 def _client_deadline(message: str) -> InspectorDeadlineError:
     error = InspectorDeadlineError(message, code="timeout")
-    error.details = {"reason": "clientDeadline"}
+    error.details["reason"] = "clientDeadline"
     return error
 
 
@@ -377,6 +386,7 @@ class InspectorClient:
         self._request_timeout = request_timeout
         self._on_closed = on_closed
         self.__spy_invoke_capability = spy_invoke_capability
+        self._app: str | None = None
         self._lock = threading.RLock()
         self._write_lock = threading.Lock()
         self._pending: dict[int, _Pending] = {}
@@ -511,6 +521,17 @@ class InspectorClient:
         except BaseException:
             transport.close()
             raise
+
+    def _app_name(self) -> str:
+        """The application's display name, found once and kept for this session."""
+        if self._app is None:
+            from wintestkit.inspector.messages import process_app
+
+            name = process_app(self.session.process.pid)
+            if name == "the application":
+                return name
+            self._app = name
+        return self._app
 
     def invalidate(self, error: InspectorError, state: str = "faulted") -> None:
         with self._lock:
@@ -802,10 +823,15 @@ class InspectorClient:
                 busy=error.busy,
             )
             wrapped.audit = error.audit
+            technical = wrapped.details["technical"]
             wrapped.details = error.details.copy()
+            wrapped.details["technical"] = technical
             wrapped.method = error.method or method
+            wrapped.adopt_message(error)
+            wrapped.set_app(self._app_name())
             raise wrapped from error
         except InspectorError as error:
+            error.set_app(self._app_name())
             diagnostic_details = error.details
             outcome = error.code if error.code in ERROR_CODES else "error"
             if side_effect and error.code == "objectStale":
@@ -857,10 +883,12 @@ class InspectorClient:
             result = parser(value)
         except (ValueError, TypeError, OverflowError, UnicodeError) as error:
             self.invalidate(
-                InspectorUnavailableError("Invalid inspector response", code="sessionStale")
+                InspectorUnavailableError(
+                    "Invalid inspector response", code="sessionStale", internal=True
+                )
             )
             raise InspectorUnavailableError(
-                "Invalid inspector response", code="sessionStale"
+                "Invalid inspector response", code="sessionStale", internal=True
             ) from error
         # Every object handle in the response was counted by the agent; own them before anyone
         # else can see the result.
@@ -868,9 +896,15 @@ class InspectorClient:
 
     def _feature(self, *names: str) -> None:
         if not set(names) <= set(self.session.features):
-            raise InspectorUnavailableError(
-                "Inspector agent does not support this operation", code="unsupportedTarget"
+            failure = InspectorUnavailableError(
+                "Inspector agent does not support this operation",
+                code="unsupportedTarget",
+                title="The inspector inside {app} doesn't support this.",
+                next_step="Close {app} and start it again.",
+                actions=("closeApp", "restartApp", "details"),
             )
+            failure.set_app(self._app_name())
+            raise failure
 
     def subscribe(self, kinds: Sequence[str], *, deadline: float) -> EventSubscription:
         self._feature("events")
@@ -1228,7 +1262,15 @@ class InspectorClient:
     ) -> tuple[WriteAudit, Value, str | None]:
         capability = self.__spy_invoke_capability
         if capability is None:
-            raise InspectorUnavailableError("Spy invocation is unavailable", code="accessDenied")
+            unavailable = InspectorUnavailableError(
+                "Spy invocation is unavailable",
+                code="accessDenied",
+                title="Calling members from the Spy isn't available for {app}.",
+                next_step="Attach to {app} again from the Spy.",
+                actions=("attach", "details"),
+            )
+            unavailable.set_app(self._app_name())
+            raise unavailable
         try:
             self._object_ref(ref)
             handle = ObjectRef.from_json(ref.to_json()).to_json()
@@ -1273,7 +1315,12 @@ class InspectorClient:
         try:
             scalar = _write_scalar(value)
         except (ValueError, TypeError, OverflowError) as error:
-            raise InspectorError("Invalid write value", code="invalidParams") from error
+            raise InspectorError(
+                "Invalid write value",
+                code="invalidParams",
+                title="The value to write isn't valid.",
+                next_step="Use text, a number, or true/false.",
+            ) from error
         audit, _ = self._write(
             "write.setProperty", ref, member_key, {"value": scalar}, timeout_ms, deadline
         )
@@ -1300,7 +1347,12 @@ class InspectorClient:
                 elif "enum" in item:
                     _write_scalar(item["enum"])
         except (ValueError, TypeError, OverflowError) as error:
-            raise InspectorError("Invalid write arguments", code="invalidParams") from error
+            raise InspectorError(
+                "Invalid write arguments",
+                code="invalidParams",
+                title="The call arguments aren't valid.",
+                next_step="Pass up to 16 arguments made of text, numbers or true/false.",
+            ) from error
         audit, result = self._write(
             "write.call", ref, member_key, {"arguments": values}, timeout_ms, deadline
         )
@@ -1377,7 +1429,12 @@ class InspectorClient:
             or len(value) > 4096
             or any(0xD800 <= ord(character) <= 0xDFFF for character in value)
         ):
-            raise InspectorError("Invalid action value", code="invalidParams")
+            raise InspectorError(
+                "Invalid action value",
+                code="invalidParams",
+                title="The action value must be valid text.",
+                next_step="Check the value argument and try again.",
+            )
         return self._act("act.setValue", ref, {"value": value}, timeout_ms, deadline)
 
     def act_set_range(
@@ -1385,13 +1442,23 @@ class InspectorClient:
     ) -> ActResult:
         self._feature("actions")
         if isinstance(value, bool) or not isinstance(cast(object, value), (int, float)):
-            raise InspectorError("Invalid range value", code="invalidParams")
+            raise InspectorError(
+                "Invalid range value",
+                code="invalidParams",
+                title="The range value must be a finite number.",
+                next_step="Check the value argument and try again.",
+            )
         try:
             finite = math.isfinite(value)
         except OverflowError:
             finite = False
         if not finite:
-            raise InspectorError("Invalid range value", code="invalidParams")
+            raise InspectorError(
+                "Invalid range value",
+                code="invalidParams",
+                title="The range value must be a finite number.",
+                next_step="Check the value argument and try again.",
+            )
         return self._act("act.setRange", ref, {"value": value}, timeout_ms, deadline)
 
     def act_scroll(
@@ -1405,7 +1472,12 @@ class InspectorClient:
             or horizontal not in amounts
             or vertical not in amounts
         ):
-            raise InspectorError("Invalid scroll amount", code="invalidParams")
+            raise InspectorError(
+                "Invalid scroll amount",
+                code="invalidParams",
+                title="The scroll amount is not valid.",
+                next_step="Check the scroll arguments and try again.",
+            )
         return self._act(
             "act.scroll",
             ref,
@@ -1424,7 +1496,7 @@ class InspectorClient:
         self._feature("exactUiaMapping", "batchReads")
         if not 1 <= len(candidates) <= 32 or not 1 <= len(paths) <= 32:
             raise InspectorLimitError(
-                "Batch requires 1 to 32 candidates and paths", code="limitExceeded"
+                "Batch requires 1 to 32 candidates and paths", code="limitExceeded", internal=True
             )
         try:
             requests: list[dict[str, object]] = []
@@ -1722,7 +1794,9 @@ class InspectorClient:
         method: str,
     ) -> tuple[tuple[PathValue, ...], str]:
         if not 1 <= len(paths) <= 32:
-            raise InspectorLimitError("Read requires 1 to 32 paths", code="limitExceeded")
+            raise InspectorLimitError(
+                "Read requires 1 to 32 paths", code="limitExceeded", internal=True
+            )
         try:
             expected = tuple(parse_path([segment.to_json() for segment in path]) for path in paths)
         except (ValueError, TypeError, UnicodeError) as error:
@@ -1747,7 +1821,9 @@ class InspectorClient:
     ) -> tuple[BindingInfo, ...]:
         self._feature("bindings")
         if len(member_keys) > 32:
-            raise InspectorLimitError("At most 32 binding keys are allowed", code="limitExceeded")
+            raise InspectorLimitError(
+                "At most 32 binding keys are allowed", code="limitExceeded", internal=True
+            )
         try:
             keys = [_key(key) for key in member_keys]
         except ValueError as error:
@@ -1764,7 +1840,9 @@ class InspectorClient:
     def release(self, objects: Sequence[tuple[str, int]], *, deadline: float) -> ReleaseOutcome:
         """Give back ``count`` hand-outs of each object. Nothing is freed while others remain."""
         if len(objects) > MAX_RELEASE_BATCH:
-            raise InspectorLimitError("At most 256 object IDs are allowed", code="limitExceeded")
+            raise InspectorLimitError(
+                "At most 256 object IDs are allowed", code="limitExceeded", internal=True
+            )
         try:
             merged: dict[str, int] = {}
             for object_id, count in objects:

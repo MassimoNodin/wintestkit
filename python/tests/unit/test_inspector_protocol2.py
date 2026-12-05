@@ -119,4 +119,5 @@ def test_unreadable_response_maps_to_read_error(status: object) -> None:
     assert isinstance(error, InspectorReadError)
     expected = status if isinstance(status, str) else "valueUnreadable"
     assert error.code == expected
-    assert expected in str(error)
+    assert expected in error.details["technical"]
+    assert str(error) == "This value can't be read."

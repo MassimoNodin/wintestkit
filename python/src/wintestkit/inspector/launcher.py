@@ -63,7 +63,15 @@ def launch(
     except OSError as error:
         code = "blockedByPolicy" if error.winerror in _POLICY_ERRORS else "attachFailed"
         message = f"Inspector launcher {launcher.name} could not be started"
-        raise InspectorUnavailableError(message, code=code) from error
+        if code == "blockedByPolicy":
+            raise InspectorUnavailableError(message, code=code) from error
+        raise InspectorUnavailableError(
+            message,
+            code=code,
+            title="WinTestKit couldn't start the inspector.",
+            next_step="Try again, or check your setup.",
+            actions=("retry", "checkSetup", "details"),
+        ) from error
 
 
 def policy_failure(process: subprocess.Popen[Any], launcher: Path) -> None:

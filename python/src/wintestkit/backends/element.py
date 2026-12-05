@@ -106,7 +106,9 @@ class WpfElement:
                     identity[name] = value.scalar
                 else:
                     raise InspectorReadError(
-                        f"Cannot read UIA identity {name}: {value.status}", code="readFailed"
+                        f"Cannot read UIA identity {name}: {value.status}",
+                        code="readFailed",
+                        title=f"Can't read the element's {name.replace('_', ' ')}.",
                     )
             self._identity = identity
         return self._identity

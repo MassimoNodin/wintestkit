@@ -38,10 +38,14 @@ def test_launch_policy_and_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
             raise InspectorUnavailableError("blocked", code="blockedByPolicy")
 
         monkeypatch.setattr(runtime, "_attach_managed", blocked)
-        with pytest.raises(InspectorUnavailableError, match="wtk doctor --agent") as error:
+        with pytest.raises(InspectorUnavailableError) as error:
             runtime.attach_on_launch(window, deadline=time.monotonic() + 2)
         assert error.value.code == "blockedByPolicy"
-        assert "Allow-list" in str(error.value)
+        assert str(error.value) == (
+            "Windows security policy blocked the inspector. "
+            "Ask your IT team to allow WinTestKit's inspector folder."
+        )
+        assert error.value.details["technical"] == "blocked"
 
         # A slow injection does not fail the launch; managed lookups attach later.
         for code in ("timeout", "injectionStalled"):

@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from technical_support import raises_technical
 
 from wintestkit import __version__
 from wintestkit.errors import InspectorUnavailableError
@@ -59,7 +60,7 @@ def test_success_and_status(tree):
         "controller_architecture": payload.platform.machine(),
     }
     (tree.root / "x86.exe").write_bytes(b"tampered")
-    with pytest.raises(InspectorUnavailableError, match="hash mismatch"):
+    with raises_technical(InspectorUnavailableError, "hash mismatch"):
         result.verify()
     assert payload.payload_status()["matches"] is False
 
@@ -109,7 +110,7 @@ def test_junction_rejected(tree, tmp_path):
         pytest.skip("Creating a Windows junction is not permitted")
     tree.manifest["files"][0]["path"] = "junction/file"
     tree.write()
-    with pytest.raises(InspectorUnavailableError, match="reparse"):
+    with raises_technical(InspectorUnavailableError, "reparse"):
         payload.load_payload()
 
 
@@ -150,7 +151,7 @@ def test_staging_rejects_tampered_source(tree, tmp_path, monkeypatch):
     monkeypatch.setattr(payload.sys, "prefix", str(tmp_path / "environment"))
     original = payload.load_payload()
     original.agent_for("net48").write_bytes(b"changed")
-    with pytest.raises(InspectorUnavailableError, match="hash mismatch"):
+    with raises_technical(InspectorUnavailableError, "hash mismatch"):
         payload.stage_payload(original, "x64", "net48")
 
 

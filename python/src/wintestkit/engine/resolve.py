@@ -201,6 +201,7 @@ def _popup_matches(
                     raise InspectorLimitError(
                         "Cannot determine the full popup match count within the query limit",
                         code="limitExceeded",
+                        title="There are too many popup matches to count.",
                     )
             else:
                 found.extend(query_all(window, link.for_uia()))
@@ -435,6 +436,7 @@ def _match_has(
             f"has= query exceeded {MAX_HAS_CANDIDATES} candidates for local filtering; "
             "narrow the locator",
             code="limitExceeded",
+            title="More than 200 elements match.",
         )
     kept = [candidate for candidate in candidates if _contains(candidate, link.has)]
     if use_index and link.index is not None:

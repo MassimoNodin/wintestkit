@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from fakes import FakeApp, FakeElement
+from technical_support import raises_technical
 
 from wintestkit import effects, model, runtime
 from wintestkit.config import load_config
@@ -399,7 +400,7 @@ def test_a_redacted_assertion_failure_keeps_a_code_when_there_is_one() -> None:
 
 def test_a_failure_that_is_not_sensitive_is_reported_in_full() -> None:
     with (
-        pytest.raises(InspectorError, match=r"Request failed\."),
+        raises_technical(InspectorError, r"Request failed\.", code="objectStale"),
         runtime.step("click", "Page.field", "*", {"text": "ordinary"}),
     ):
         raise stale()

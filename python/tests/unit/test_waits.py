@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from fakes import FakeElement
+from technical_support import raises_technical
 
 from wintestkit.engine import waits
 from wintestkit.engine.diagnose import Diagnostic
@@ -356,7 +357,7 @@ def test_wait_propagates_deadline_before_outer_budget(fake_time):
     def get():
         raise InspectorDeadlineError("early", code="timeout")
 
-    with pytest.raises(InspectorDeadlineError, match="early"):
+    with raises_technical(InspectorDeadlineError, "early", code="timeout"):
         wait_for_state(get, "visible", 1, "visible")
 
 

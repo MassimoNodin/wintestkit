@@ -37,7 +37,13 @@ def named_mutex(name: str, cancel: threading.Event, message: str) -> Generator[N
                 raise InspectorUnavailableError("Inspector attach was cancelled", code="cancelled")
             remaining = limit - time.monotonic()
             if remaining <= 0:
-                raise InspectorUnavailableError(message, code="timeout")
+                raise InspectorUnavailableError(
+                    message,
+                    code="timeout",
+                    title="Another WinTestKit window is still connecting to {app}.",
+                    next_step="Wait a moment and try again.",
+                    actions=("retry", "details"),
+                )
             result = kernel.WaitForSingleObject(handle, max(1, min(50, int(remaining * 1000))))
             if result in (0, 0x80):
                 acquired = True

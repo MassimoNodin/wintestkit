@@ -17,7 +17,6 @@ from typing import Any, Literal
 
 from wintestkit.config import WtkConfig
 from wintestkit.errors import ConfigError
-from wintestkit.inspector.hints import inspector_error_hint
 
 Status = Literal["ok", "warn", "fail", "skip"]
 
@@ -38,6 +37,10 @@ class Check:
     detail: str
     hint: str | None = None
     loaded_agent: dict[str, Any] | None = None
+    next_step: str | None = None
+    actions: list[str] | None = None
+    code: str | None = None
+    details: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -46,6 +49,10 @@ class Check:
             "status": self.status,
             "detail": self.detail,
         }
+        if self.next_step is not None:
+            data.update(
+                next_step=self.next_step, actions=self.actions, code=self.code, details=self.details
+            )
         if self.hint is not None:
             data["hint"] = self.hint
         if self.loaded_agent is not None:
@@ -418,6 +425,29 @@ def _check_inspector(cfg: WtkConfig | None) -> Check:
     return Check("inspector", "Managed inspector", "ok" if healthy else "warn", detail, hint)
 
 
+def _inspector_check(
+    check_id: str,
+    title: str,
+    status: Status,
+    error: Any,
+    app: str,
+    loaded_agent: dict[str, Any] | None = None,
+) -> Check:
+    """A check that carries an inspector failure: the full plain message and its actions."""
+    error.set_app(app)
+    return Check(
+        check_id,
+        title,
+        status,
+        str(error),
+        loaded_agent=loaded_agent,
+        next_step=error.next_step,
+        actions=error.actions,
+        code=error.code,
+        details=error.details,
+    )
+
+
 def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
     """Probe an isolated agent session without querying application data."""
     from wintestkit.errors import InspectorError
@@ -443,8 +473,13 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
 
     app = None
     registry = None
+    app_name = "the application"
     try:
         name, pids = _app_pids(cfg)
+        if name:
+            from wintestkit.inspector.messages import friendly_app
+
+            app_name = friendly_app(executable=name)
         if not pids:
             if not launch:
                 return Check(
@@ -548,13 +583,8 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
                 _, loaded = loaded_details()
                 loaded["path"] = error.details.get("loadedAgentPath") or loaded["path"]
                 loaded["hash_matches_payload"] = False
-                return Check(
-                    check_id,
-                    title,
-                    "warn",
-                    f"{error.code}: {error}",
-                    inspector_error_hint(error.code),
-                    loaded_agent=loaded,
+                return _inspector_check(
+                    check_id, title, "warn", error, app_name, loaded_agent=loaded
                 )
             if error.code != "alreadyAttached" or app is not None:
                 raise
@@ -583,22 +613,12 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
             loaded_agent=loaded,
         )
     except InspectorError as error:
-        if error.code in ("timeout", "injectionStalled"):
-            return Check(
-                check_id,
-                title,
-                "warn",
-                f"the agent did not attach in time ({error.code}: {error})",
-                "This is usually temporary: another WinTestKit process may have been attaching "
-                "at the same moment, or antivirus may have been scanning newly installed files. "
-                "Run the check again.",
-            )
-        return Check(
+        return _inspector_check(
             check_id,
             title,
-            "fail",
-            f"{error.code}: {error}",
-            inspector_error_hint(error.code),
+            "warn" if error.code in ("timeout", "injectionStalled") else "fail",
+            error,
+            app_name,
         )
     except Exception as error:
         return Check(

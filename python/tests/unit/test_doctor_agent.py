@@ -9,6 +9,7 @@ from wintestkit.config import AppConfig, load_config
 from wintestkit.errors import InspectorUnavailableError
 from wintestkit.inspector import probe, sessions
 from wintestkit.inspector.hints import inspector_error_hint
+from wintestkit.inspector.messages import inspector_message
 from wintestkit.uia import win32
 
 
@@ -61,11 +62,11 @@ def test_ok_and_closed(setup_agent):
 @pytest.mark.parametrize(
     "code,hint",
     [
-        ("blockedByPolicy", "Allow-list"),
-        ("unsupportedTarget", "x64 Python"),
-        ("agentVersionMismatch", "version"),
-        ("payloadMismatch", "payload"),
-        ("attachFailed", "permissions"),
+        ("blockedByPolicy", "IT team"),
+        ("unsupportedTarget", "64-bit Python"),
+        ("agentVersionMismatch", "start it again"),
+        ("payloadMismatch", "Reinstall"),
+        ("attachFailed", "report it"),
     ],
 )
 def test_errors_close(setup_agent, code, hint):
@@ -79,7 +80,12 @@ def test_errors_close(setup_agent, code, hint):
     registry.close_all = lambda: closed.append(True)
     check = doctor._check_wpf_agent(cfg)
     assert check.status == ("warn" if code == "agentVersionMismatch" else "fail")
-    assert code in check.detail and hint in check.hint
+    title, step, actions = inspector_message(code, "app")
+    assert check.detail == f"{title} {step}" and hint in check.detail
+    assert code not in check.detail and "failure" not in check.detail
+    assert check.code == code and check.actions == actions
+    assert check.details["technical"] == "failure"
+    assert check.to_dict()["actions"] == actions
     assert closed == [True]
 
 
@@ -113,13 +119,12 @@ def test_existing_agent_is_ok_without_detaching(setup_agent):
 
 def test_already_attached_hint():
     hint = inspector_error_hint("alreadyAttached")
-    assert "Another WinTestKit session owns the agent" in hint
-    assert "close that session or restart the application" in hint
+    assert hint == "Close the other one, or close the application and start it again."
 
 
 def test_expired_page_hint_does_not_blame_the_payload():
     hint = inspector_error_hint("invalidPageToken")
-    assert "expired" in hint and "read the list again" in hint
+    assert hint == "Load it again."
     assert "payload" not in hint
 
 
@@ -177,8 +182,10 @@ def test_launched_app_already_attached_fails(setup_agent, monkeypatch):
 
     registry.attach = fail
     check = doctor._check_wpf_agent(cfg, launch=True)
-    assert check.status == "fail" and "alreadyAttached" in check.detail
-    assert check.hint == inspector_error_hint("alreadyAttached")
+    assert check.status == "fail" and "alreadyAttached" not in check.detail
+    assert check.code == "alreadyAttached"
+    assert check.next_step == inspector_error_hint("alreadyAttached", app="app")
+    assert check.detail.endswith(check.next_step)
 
 
 @pytest.mark.parametrize("code", ["timeout", "injectionStalled"])
@@ -191,8 +198,10 @@ def test_attach_timeout_is_retryable(setup_agent, code):
     registry.attach = fail
     check = doctor._check_wpf_agent(cfg)
     assert check.status == "warn"
-    assert check.detail == f"the agent did not attach in time ({code}: failure)"
-    assert "temporary" in check.hint and "antivirus" in check.hint and "again" in check.hint
+    title, step, actions = inspector_message(code, "app")
+    assert check.detail == f"{title} {step}"
+    assert check.code == code and check.actions == actions and "retry" in actions
+    assert "again" in check.detail and code not in check.detail
 
 
 def test_loaded_agent_report(setup_agent, monkeypatch, tmp_path):

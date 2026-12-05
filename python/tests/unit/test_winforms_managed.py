@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from fakes import FakeApp, FakeElement
+from technical_support import raises_technical
 
 from wintestkit import finders, runtime
 from wintestkit.backends.element import WpfElement
@@ -195,8 +196,11 @@ def test_get_without_the_inspector_says_why(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(wpf_resolve.runtime, "managed_client_for", blocked)
     monkeypatch.setattr(wpf_resolve.runtime, "managed_element_identity", lambda e: ((1,), 5))
     monkeypatch.setattr(wpf_resolve, "root_handle", lambda e: 5)
-    with pytest.raises(InspectorUnavailableError, match=r"WinForms inspector \(notAttached\)"):
+    with raises_technical(
+        InspectorUnavailableError, r"WinForms inspector \(notAttached\)", code="notAttached"
+    ) as caught:
         read_property(winforms_element(), "clr:SeriesCount")
+    assert str(caught.value) == "WinTestKit isn't connected to the application. Attach to it first."
 
 
 def test_get_on_a_plain_window_or_the_uia_backend_is_still_refused(tmp_path: Path) -> None:

@@ -88,6 +88,7 @@ class ElementResult:
     uia: UIAElement | None = None  # the live element; never serialized
     code: str | None = None
     hint: str | None = None
+    actions: list[str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"status": self.status, "durationMs": round(self.duration_ms, 1)}
@@ -101,6 +102,8 @@ class ElementResult:
             data["code"] = self.code
         if self.hint is not None:
             data["hint"] = self.hint
+        if self.actions is not None:
+            data["actions"] = self.actions
         return data
 
 
@@ -437,31 +440,6 @@ def _check_diagnostic(diagnostic: Any, bound: Any) -> str:
     return text
 
 
-def _managed_keys(bound: Any) -> list[str]:
-    from wintestkit.engine.managed import ManagedCondition
-    from wintestkit.engine.properties import resolve_where
-
-    locator = getattr(bound, "locator", None)
-    if locator is None:
-        return []
-    keys: list[str] = []
-
-    def visit(item: Any) -> None:
-        if item is None:
-            return
-        for condition in resolve_where(item.where, item.describe(), item.taken()):
-            if isinstance(condition, ManagedCondition):
-                keys.append(condition.alias or condition.key)
-        visit(getattr(item, "window", None))
-        visit(getattr(item, "within", None))
-        visit(getattr(item, "has", None))
-        for alternative in getattr(item, "any_of", ()):
-            visit(alternative)
-
-    visit(locator)
-    return list(dict.fromkeys(keys))
-
-
 _NOT_RESPONDING = (
     "The application is not responding (its UI thread is busy); try again when it responds."
 )
@@ -555,23 +533,18 @@ def resolve_bound(
             message=_check_diagnostic(exc.diagnostic, bound) if timeout == 0 else str(exc),
         )
     except InspectorError as exc:
-        from wintestkit.inspector.hints import inspector_error_hint
-
-        hint = inspector_error_hint(exc.code, exc.details, exc.method)
         if exc.code in {"timeout", "dispatcherUnavailable", "busy"}:
-            return ElementResult("not_responding", elapsed(), message=hint, code=exc.code)
-        keys = _managed_keys(bound)
-        message = str(exc)
-        if keys:
-            names = ", ".join(f"`{key}`" for key in keys)
-            verb = "needs" if len(keys) == 1 else "need"
-            reason = (
-                "which is disabled"
-                if exc.code == "inspectorDisabled"
-                else f"and attach failed: {exc.code}"
+            return ElementResult(
+                "not_responding", elapsed(), message=str(exc), code=exc.code, actions=exc.actions
             )
-            message = f"Not found: {names} {verb} the .NET inspector, {reason}. {hint}"
-        return ElementResult("error", elapsed(), message=message, code=exc.code, hint=hint)
+        return ElementResult(
+            "error",
+            elapsed(),
+            message=str(exc),
+            code=exc.code,
+            hint=exc.next_step,
+            actions=exc.actions,
+        )
     except WtkError as exc:
         return ElementResult("error", elapsed(), message=str(exc))
 
@@ -653,6 +626,7 @@ def _check_page(
                     message=outcome.message,
                     code=outcome.code,
                     hint=outcome.hint,
+                    actions=outcome.actions,
                     uia=outcome.uia,
                     qualname=f"{name}.{attribute}",
                     locator=locator.describe() if locator is not None else "",

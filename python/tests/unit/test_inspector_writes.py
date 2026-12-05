@@ -4,6 +4,7 @@ import time
 from dataclasses import replace
 
 import pytest
+from technical_support import raises_technical
 from test_inspector_client import ScriptedTransport, session
 
 from wintestkit.errors import (
@@ -108,7 +109,7 @@ def test_invalid_scalars_are_not_sent(method, value):
     transport = ScriptedTransport(lambda req: None)
     client = InspectorClient(transport, session())
     try:
-        with pytest.raises(InspectorError, match="Invalid write") as error:
+        with raises_technical(InspectorError, "Invalid write") as error:
             getattr(client, method)(REF, "M", value, timeout_ms=100, deadline=time.monotonic() + 1)
         assert error.value.code == "invalidParams"
         assert error.value.audit is None

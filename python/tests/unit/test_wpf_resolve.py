@@ -19,6 +19,7 @@ from wintestkit.errors import (
     InspectorUnavailableError,
     NoUiaPeerError,
 )
+from wintestkit.inspector.messages import inspector_message
 from wintestkit.inspector.models import ObjectRef, TypeInfo
 
 
@@ -120,19 +121,27 @@ def test_routing_and_failures(setup, monkeypatch):
     window.framework_id = "WPF"
     assert isinstance(wpf_resolve.route(window), WpfElement)
     client.mapping.status = "ambiguous"
-    with pytest.raises(InspectorMappingError, match=r"ambiguous.*backend: uia"):
+    with pytest.raises(InspectorMappingError) as ambiguous:
         wpf_resolve.route(window)
+    assert ambiguous.value.code == "ambiguous"
+    assert re.search(r"ambiguous.*backend: uia", ambiguous.value.details["technical"])
+    assert str(ambiguous.value) == (
+        "More than one WPF object matches this element. Pick the element again."
+    )
     client.mapping.status = "exact"
     client.session.features.remove("query")
-    with pytest.raises(InspectorMappingError, match=r"query.*backend: uia"):
+    with pytest.raises(InspectorMappingError) as missing:
         wpf_resolve.route(window)
+    assert re.search(r"query.*backend: uia", missing.value.details["technical"])
 
     def fail(*args, **kwargs):
         raise InspectorUnavailableError("blocked", code="blockedByPolicy")
 
     monkeypatch.setattr(wpf_resolve.runtime, "managed_client_for", fail)
-    with pytest.raises(InspectorUnavailableError, match=r"blockedByPolicy.*backend: uia"):
+    with pytest.raises(InspectorUnavailableError) as blocked:
         wpf_resolve.route(window)
+    assert re.search(r"blockedByPolicy.*backend: uia", blocked.value.details["technical"])
+    assert blocked.value.code == "blockedByPolicy"
 
 
 def test_unsupported_regex_automation_id_uses_xname(setup):
@@ -191,8 +200,11 @@ def test_local_regex_limit_is_not_silent(setup):
     root = wpf_resolve.route(window)
     client.matches = tuple(ref(str(index)) for index in range(200))
     client.complete = False
-    with pytest.raises(InspectorLimitError, match="200 candidates"):
+    with pytest.raises(InspectorLimitError) as caught:
         wpf_resolve.query(root, Locator(automation_id=re.compile("missing(?=id)")))
+    assert caught.value.code == "limitExceeded"
+    assert "200 candidates" in caught.value.details["technical"]
+    assert str(caught.value) == "More than 200 elements match. Make the locator more specific."
 
 
 def test_wpf_id_hint_searches_other_windows(setup, monkeypatch):
@@ -252,9 +264,13 @@ def test_attach_failure_reports_cause_and_fix(setup, monkeypatch, code):
     with pytest.raises(InspectorUnavailableError) as error:
         wpf_resolve.route(window)
     assert error.value.code == code
-    assert "Enable the inspector" in str(error.value)
-    assert "attach" in str(error.value)
-    assert "backend: uia" in str(error.value)
+    technical = error.value.details["technical"]
+    assert "cannot attach" in technical and "Enable the inspector" in technical
+    assert "backend: uia" in technical
+    title, step, actions = inspector_message(code)
+    assert str(error.value) == f"{title} {step}".strip()
+    assert error.value.actions == actions
+    assert code not in str(error.value) and "cannot attach" not in str(error.value)
 
 
 def test_default_wpf_missing_payload_suggests_install_or_uia(tmp_path, monkeypatch):
@@ -284,7 +300,7 @@ def test_default_wpf_missing_payload_suggests_install_or_uia(tmp_path, monkeypat
             wpf_resolve.route(window)
         assert error.value.code == "payloadMissing"
         assert 'pip install "wintestkit[inspector]"' in str(error.value)
-        assert "backend: uia" in str(error.value)
+        assert "backend: uia" in error.value.details["technical"]
     finally:
         runtime.reset()
 
@@ -293,8 +309,14 @@ def test_default_wpf_missing_payload_suggests_install_or_uia(tmp_path, monkeypat
 def test_missing_required_feature_fails(setup, feature):
     _, client, window = setup
     client.session.features.remove(feature)
-    with pytest.raises(InspectorMappingError, match=feature):
+    with pytest.raises(InspectorMappingError) as error:
         wpf_resolve.route(window)
+    assert feature in error.value.details["technical"]
+    assert error.value.code == "unsupported"
+    assert str(error.value) == (
+        "The inspector inside the application doesn't support this. "
+        "Close the application and start it again."
+    )
 
 
 def test_query_depth_filter_and_limit(setup):
@@ -310,8 +332,10 @@ def test_query_depth_filter_and_limit(setup):
     assert wpf_resolve.query(root, Locator(name=re.compile("(?<=na)me")))
     assert client.locators[-1].predicates == ()
     client.complete = False
-    with pytest.raises(InspectorLimitError, match="budget"):
+    with pytest.raises(InspectorLimitError) as caught:
         wpf_resolve.query(root, Locator(automation_id="id"))
+    assert "budget" in caught.value.details["technical"]
+    assert str(caught.value) == "The search took too long. Make the locator more specific."
 
 
 def test_action_mouse_fallback_does_not_map_to_uia(setup, monkeypatch):
@@ -491,8 +515,9 @@ def test_local_index_continuation_is_bounded(setup):
     root = wpf_resolve.route(window)
     client.matches = tuple(ref(str(i)) for i in range(200))
     client.complete = False
-    with pytest.raises(InspectorLimitError, match="narrow the locator"):
+    with pytest.raises(InspectorLimitError) as caught:
         wpf_resolve.query(root, Locator(name=re.compile("(?<=na)me"), index=300), use_index=True)
+    assert "narrow the locator" in caught.value.details["technical"]
     assert len(client.locators) == 51
 
 
@@ -719,8 +744,10 @@ def test_route_wraps_without_mutating_original_error(setup, monkeypatch):
             wpf_resolve.route(window)
         errors.append(caught.value)
     assert errors[0] is not errors[1] and str(errors[0]) == str(errors[1])
-    assert str(original) == "expired"
-    assert errors[0].busy and errors[0].details == original.details
+    assert original.details == {"reason": "clientDeadline"}
+    assert errors[0].busy and errors[0].details["reason"] == "clientDeadline"
+    assert "WPF backend unavailable" in errors[0].details["technical"]
+    assert str(errors[0]) == str(original)
     assert errors[0].method == original.method and errors[0].__cause__ is original
 
 

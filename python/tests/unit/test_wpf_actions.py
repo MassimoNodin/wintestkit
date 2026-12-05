@@ -185,11 +185,7 @@ def test_action_errors_map_consistently(target, code, read):
     assert str(exc.value) == (
         "The UI element is no longer available"
         if code == "objectStale"
-        else (
-            "The WPF inspector did not complete reading toggle_state within its deadline"
-            if read
-            else "The WPF inspector did not complete toggle within its deadline"
-        )
+        else "The application didn't respond in time. It may be busy. Wait a moment and try again."
     )
 
 
@@ -231,7 +227,8 @@ def test_ensure_visible_translates_state_deadlines(target, monkeypatch, budgeted
     if budgeted:
         assert raised.value is error
     else:
-        assert "checking visibility" in str(raised.value)
+        assert str(raised.value) == str(error)
+        assert "checking visibility" not in str(raised.value)
 
 
 def test_agent_errors_are_not_retried_via_uia(target, monkeypatch):
@@ -527,8 +524,9 @@ def test_deadline_outside_query_budget_is_honest(target):
 
     client, el = target
     client.error = InspectorDeadlineError("deadline", code="limitExceeded")
-    with pytest.raises(UIAError, match="did not complete toggle within its deadline"):
+    with pytest.raises(UIAError, match="There are too many matches to search through") as caught:
         actions.toggle(el)
+    assert caught.value.__cause__.details["technical"] == "deadline"
 
 
 @pytest.fixture
@@ -809,3 +807,44 @@ def test_delegated_typing_checks_focus_before_each_input_batch(target, monkeypat
     assert client.calls == [("act_focus",)]
     assert events[:2] == ["check", "check"]
     assert events[2:] == ["check", "send"] * 3
+
+
+def test_timeout_translation_keeps_technical_request_timeout(monkeypatch):
+    from wintestkit.errors import InspectorDeadlineError, UIAError
+
+    monkeypatch.setattr(actions, "in_query_budget", lambda: False)
+    error = InspectorDeadlineError("inspector.request_timeout=0.5s", code="timeout")
+    with pytest.raises(UIAError) as caught:
+        actions._translate_wpf_error(error)
+    assert "request_timeout" not in str(caught.value)
+    assert "inspector.request_timeout=0.5s" in caught.value.__cause__.details["technical"]
+
+
+def test_combo_retries_unavailable_read(item_target, monkeypatch):
+    from wintestkit.errors import UIAError
+
+    _, el = item_target
+    calls = []
+
+    def names(_el):
+        calls.append("read")
+        if len(calls) == 1:
+            error = UIAError("read failed")
+            error.read_status = "unavailable"
+            raise error
+        return ["Item"]
+
+    monkeypatch.setattr(actions, "_wpf_item_names", names)
+    monkeypatch.setattr(actions, "_wpf_read", lambda *_args: "Expanded")
+    assert actions.combo_item_names(el) == ["Item"]
+    assert calls == ["read", "read"]
+
+
+def test_sensitive_focus_error_keeps_its_code():
+    from wintestkit import runtime
+    from wintestkit.errors import ActionError
+
+    with pytest.raises(ActionError) as caught, runtime.step("type", "target", "", secret=True):
+        raise ActionError("keyboard focus is outside the target", code="focusOutsideTarget")
+    assert caught.value.code == "focusOutsideTarget"
+    assert str(caught.value) == "keyboard focus is outside the target"

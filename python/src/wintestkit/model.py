@@ -1324,8 +1324,9 @@ class BoundControl(_BoundBase):
                 runtime.record_audit(error.audit)
             if isinstance(error, WriteDeniedError):
                 entry = f"{element.ref.type.full_name}.{name}"
-                error.message = f"Write denied; add {entry} to inspector.writes.allow"
-                error.args = (error.message,)
+                error.set_next_step(
+                    f"Add {entry} to inspector.writes.allow in the project settings."
+                )
             raise
         runtime.record_audit(audit)
         if result is not None:
@@ -1410,7 +1411,12 @@ class BoundControl(_BoundBase):
             try:
                 key = f"{name}({','.join(argument(arg).type for arg in args)})"
             except (ValueError, TypeError, OverflowError) as error:
-                raise InspectorError(str(error), code="invalidParams") from error
+                raise InspectorError(
+                    str(error),
+                    code="invalidParams",
+                    title="That call argument isn't supported.",
+                    next_step="Use text, a number, true/false, Null(type) or Enum(type, value).",
+                ) from error
             deadline = operation_deadline(runtime.get_config().inspector.request_timeout)
             return self._write(element, key, key, args, property_write=False, deadline=deadline)
 

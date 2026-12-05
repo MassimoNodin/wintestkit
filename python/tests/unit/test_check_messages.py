@@ -50,11 +50,9 @@ def test_inspector_failure(code: str) -> None:
     result = resolve_bound(
         SimpleNamespace(resolve=fail, locator=Locator(where=(("clr:Name", "x"),))), 0
     )
-    assert result.message and "`clr:Name`" in result.message
-    assert result.hint and result.hint in result.message
-    assert result.code == code
-    if code == "inspectorDisabled":
-        assert "which is disabled" in result.message
-    else:
-        assert "attach failed: alreadyAttached" in result.message
-        print("ALREADY_ATTACHED:", result.message)
+    expected = InspectorUnavailableError("failure", code=code)
+    assert result.message == str(expected)
+    assert result.hint == expected.next_step and result.hint in result.message
+    assert result.code == code and result.actions == expected.actions
+    assert code not in result.message and "failure" not in result.message
+    assert result.to_dict()["actions"] == expected.actions

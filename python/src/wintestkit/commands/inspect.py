@@ -127,7 +127,9 @@ def _managed(elements: list[UIAElement], cfg: WtkConfig, keys: list[str]) -> lis
                     token = members.next_token
                     if token in seen_tokens or len(member_pages) >= 256:
                         raise InspectorLimitError(
-                            "Managed metadata pagination did not finish", code="limitExceeded"
+                            "Managed metadata pagination did not finish",
+                            code="limitExceeded",
+                            internal=True,
                         )
                     seen_tokens.add(token)
                     members = client.members(

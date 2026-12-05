@@ -330,10 +330,9 @@ def test_check_reports_inspector_busy_as_neutral(code: str) -> None:
 
     result = targets.resolve_bound(SimpleNamespace(resolve=fail), 0)
     assert result.status == "not_responding"
-    assert (
-        "inspector request did not complete" in result.message
-        and "not found" not in result.message.lower()
-    )
+    assert result.message == str(InspectorError("unavailable", code=code))
+    assert "unavailable" not in result.message and "not found" not in result.message.lower()
+    assert result.code == code and result.actions
 
 
 def test_check_reports_hung_window_after_locator_error(monkeypatch: pytest.MonkeyPatch) -> None:
