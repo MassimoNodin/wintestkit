@@ -403,6 +403,25 @@ describe("Properties sidebar acceptance", () => {
     expect(view.headings()).not.toContain(".NET");
   });
 
+  it("shows all descendants of a matching parent and counts filtered children", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    const rows = [{ id: "parent", member: member("Results"), value: { status: "ok", kind: "object" }, children: [
+      { id: "a", member: member("Alpha"), value: { status: "ok", kind: "string", scalar: "needle" } },
+      { id: "b", member: member("Beta"), value: { status: "ok", kind: "string", scalar: "other" } },
+    ] }];
+    view.send(managed({ sequence: 2, rows })); (view.doc.querySelector('[data-name="Results"] .property-toggle') as HTMLButtonElement).click();
+    const search = view.doc.querySelector("#sidebar-search") as HTMLInputElement;
+    view.type(search, "results"); expect(view.names()).toContain("Alpha"); expect(view.names()).toContain("Beta");
+    view.type(search, "needle"); expect(view.names()).toContain("Alpha"); expect(view.names()).not.toContain("Beta");
+    expect(view.doc.querySelector('[data-name="Results"] .property-count')?.textContent).toBe("1 of 2 properties");
+  });
+  it("renders an expansion error and retries its address", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    view.send(managed({ sequence: 2, rows: [{ id: "parent", member: member("Results"), value: { status: "ok", kind: "object" }, expandError: "Object is gone" }] }));
+    (view.doc.querySelector('[data-name="Results"] .property-toggle') as HTMLButtonElement).click();
+    expect(view.names()).toContain("Object is gone"); expect(view.doc.querySelector('[data-name="Results"] .property-count')).toBeNull();
+    (view.visibleButtons("Retry")[0] as HTMLButtonElement).click(); expect(view.posts).toContainEqual({ type: "managedExpand", memberKey: "clr:Results" });
+  });
   it("keeps expanded descendants in their root subgroup", () => {
     const view = open("properties-view", { sidebarShowAll: true });
     view.send(...hostSession());

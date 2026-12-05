@@ -299,7 +299,7 @@ export class ManagedInspector {
     });
   }
   auditInvocation(outcome: string): void { this.logFailure?.(`Spy method invocation: ${outcome}`); }
-  private async call<T>(method: string, params: object): Promise<T | undefined> {
+  private async call<T>(method: string, params: object, nestedFailure?: (failure: ManagedFailure) => void): Promise<T | undefined> {
     const sessionId = this.session?.sessionId, node = this.nodeId, seq = this.sequence;
     if (!sessionId || !node) return;
     try {
@@ -315,7 +315,11 @@ export class ManagedInspector {
       if (["timeout", "dispatcherUnavailable", "busy"].includes(this.failure?.code ?? "")) { this.state = "ready"; this.failure = undefined; this.lastFailureKey = undefined; }
       return result;
     } catch (error) {
-      if (this.current(seq, node, sessionId) && !(method === "spyMethods" && managedFailure(error).code === "invalidPageToken")) this.callFailed(method, error);
+      if (this.current(seq, node, sessionId) && !(method === "spyMethods" && managedFailure(error).code === "invalidPageToken")) {
+        const failure = managedFailure(error);
+        this.callFailed(method, error, !!nestedFailure && ["objectStale", "memberNotFound"].includes(failure.code));
+        nestedFailure?.(failure);
+      }
       return;
     }
   }
@@ -348,7 +352,7 @@ export class ManagedInspector {
     }
     return result;
   }
-  private callFailed(method: string, error: unknown): void {
+  private callFailed(method: string, error: unknown, nested = false): void {
     const session = this.session; if (!session) return;
     const code = managedFailure(error).code;
     if (code === "accessDenied" && OBJECT_REQUESTS.has(method)) {
@@ -358,7 +362,7 @@ export class ManagedInspector {
       return;
     }
     // An expired page token only ends that list: the attachment works, so the sidebar keeps its values and offers no Attach.
-    const keepState = code === "invalidPageToken";
+    const keepState = nested || code === "invalidPageToken";
     this.fail(error, { executable: this.targetOf(this.nodeId)?.executable ?? this.executable, process: session.process }, method, keepState);
     if (this.state === "detached (idle)") { const process = session.process; this.invalidate(); this.onStale?.(process); }
   }
@@ -379,8 +383,8 @@ export class ManagedInspector {
     if (result && result.status !== "exact") this.state = "mapping unavailable";
     return result;
   }
-  members(params: Omit<InspectManagedMembersParams, "sessionId">) { return this.call<InspectManagedMembersResult>("members", params); }
-  items(params: Omit<InspectManagedItemsParams, "sessionId">) { return this.call<InspectManagedItemsResult>("items", params); }
+  members(params: Omit<InspectManagedMembersParams, "sessionId">, failure?: (failure: ManagedFailure) => void) { return this.call<InspectManagedMembersResult>("members", params, failure); }
+  items(params: Omit<InspectManagedItemsParams, "sessionId">, failure?: (failure: ManagedFailure) => void) { return this.call<InspectManagedItemsResult>("items", params, failure); }
   /** The Style, templates and resources of an object. No application code runs, so it is not part of the getter budget. */
   styling(params: Omit<InspectManagedStylingParams, "sessionId">) { return this.call<InspectManagedStylingResult>("styling", params); }
   /** The routed and CLR events of an object and who handles them. Only metadata is read, so it is not part of the getter budget either. */

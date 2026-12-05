@@ -336,6 +336,14 @@ describe("honest managed failures", () => {
     expect(log.mock.calls[0][0]).toContain("bindings withheld for the selected object");
     expect(log.mock.calls[0][0]).toContain("accessDenied");
   });
+  it("keeps nested stale expansion failures on the row while selected-object failures change state", async () => {
+    const { inspector, log } = await attached(() => { throw { message: "Gone", data: { code: "objectStale", hint: "Read again" } }; });
+    const failures: string[] = [];
+    await inspector.members({ objectId: "child", generation: 1 }, (failure) => failures.push(failure.code));
+    expect(failures).toEqual(["objectStale"]); expect(inspector.state).toBe("ready"); expect(inspector.failure).toBeUndefined(); expect(log).toHaveBeenCalledTimes(1);
+    await inspector.members({ objectId: "root", generation: 1 });
+    expect(inspector.state).toBe("mapping unavailable"); expect(inspector.failure?.code).toBe("objectStale");
+  });
   it("reports the real code, hint and a single log line when a request really fails", async () => {
     const mapping = { message: "Mapping failed", data: { code: "mappingFailed", hint: "Refresh the tree." } };
     const { inspector, log } = await attached((method) => { if (method.endsWith("members")) throw mapping; return {}; });

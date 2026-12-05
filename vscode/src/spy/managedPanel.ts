@@ -31,7 +31,7 @@ export const AUTO_BATCH = 25;
 export const AUTO_BUDGET_MS = 8000;
 export const AUTO_YIELD_MS = 2000;
 let panelSequence = 0;
-type Row = { id: string; member: Member; autoStatus?: string; value?: Value; children?: Row[]; page?: InspectManagedMembersResult; itemPage?: InspectManagedItemsResult; item?: boolean; text?: string; binding?: { memberKey: string; path: number[]; field: BindingValueField }; styling?: { slot: string }; resource?: { scope: "local" | "application"; key: string; keyKind: "string" | "type" | "componentResourceKey" | "other"; index: number }; valueType?: string; reading?: boolean };
+type Row = { expandError?: string; id: string; member: Member; autoStatus?: string; value?: Value; children?: Row[]; page?: InspectManagedMembersResult; itemPage?: InspectManagedItemsResult; item?: boolean; text?: string; binding?: { memberKey: string; path: number[]; field: BindingValueField }; styling?: { slot: string }; resource?: { scope: "local" | "application"; key: string; keyKind: "string" | "type" | "componentResourceKey" | "other"; index: number }; valueType?: string; reading?: boolean };
 /** What a resource row says until it is expanded: the listing names keys only, and reading a value creates a deferred resource in the application. */
 export const RESOURCE_PROMPT = "(expand to read)";
 /** The most event pages the Spy loads for one object (200 events each). */
@@ -318,22 +318,44 @@ export class ManagedPanel {
       batch.forEach((child, index) => { const value = values?.length === batch.length ? values[index]?.value : undefined; if (value) child.value = value; else child.autoStatus = response?.status || "timed out"; }); this.publish();
     }
   }
-  private async loadChild(row: Row, epoch: number, append = false): Promise<void> {
+  private async loadChild(row: Row, epoch: number, append = false, parent?: ObjectRef, retried = false): Promise<void> {
     const object = row.value?.object, run = this.autoRun; if (!object || (!append && row.children)) return;
+    row.expandError = undefined;
     let token = append ? row.page?.nextToken : undefined;
+    const previous = row.children;
     if (!append) row.children = [];
+    let failure: import("./managedSession").ManagedFailure | undefined;
     for (let pages = 0; pages < 100; pages++) {
-      const page = await this.inspector.members({ objectId: object.objectId, generation: object.generation, ...(token ? { pageToken: token } : {}) });
-      if (epoch !== this.epoch || row.value?.object !== object || !page || this.disposed) return;
+      const page = await this.inspector.members({ objectId: object.objectId, generation: object.generation, ...(token ? { pageToken: token } : {}) }, (error) => { failure = error; });
+      if (epoch !== this.epoch || row.value?.object !== object || this.disposed) return;
+      if (!page) { failure ||= { code: "unavailable", hint: "Could not expand this object.", message: "Could not expand this object." }; break; }
       row.page = page; row.children!.push(...this.makeRows(page.items));
       if (!page.nextToken || page.nextToken === token) break; token = page.nextToken;
     }
-    if (!append) await this.loadItems(row, epoch);
-    if (epoch === this.epoch && row.value?.object === object) { this.publish(); if (run === this.autoRun) await this.readChildAutomatic(row, epoch); }
+    if (!failure && !append) failure = await this.loadItems(row, epoch);
+    if (epoch !== this.epoch || row.value?.object !== object || this.disposed) return;
+    if (failure) {
+      row.children = append ? previous : undefined; row.page = undefined; row.itemPage = undefined;
+      if (failure.code === "objectStale" && !retried && parent && !row.item && this.canRead(row) && row.member.pathSegment) {
+        const path = [row.member.pathSegment] as [NonNullable<Member["pathSegment"]>];
+        const response = (row.member.category === "clrField" || row.member.category === "staticField")
+          ? await this.inspector.spyRead({ objectId: parent.objectId, generation: parent.generation, paths: [path] })
+          : { result: await this.inspector.read({ objectId: parent.objectId, generation: parent.generation, paths: [path] }) };
+        if (epoch !== this.epoch || this.disposed || row.value?.object !== object) return;
+        const fresh = response.result?.values[0]?.value;
+        if (fresh?.object) { row.value = fresh; await this.loadChild(row, epoch, false, parent, true); return; }
+      }
+      row.expandError = failure.code === "objectStale" ? "The object no longer exists and could not be expanded. Try again." : failure.hint || failure.message || "Could not expand this object.";
+      this.publish(); return;
+    }
+    this.publish(); if (run === this.autoRun) await this.readChildAutomatic(row, epoch);
   }
-  private async loadItems(row: Row, epoch: number, append = false): Promise<void> {
+  private async loadItems(row: Row, epoch: number, append = false): Promise<import("./managedSession").ManagedFailure | undefined> {
     const object = row.value?.object; if (!object) return;
-    const page = await this.inspector.items({ objectId: object.objectId, generation: object.generation, ...(append && row.itemPage?.nextPageToken ? { pageToken: row.itemPage.nextPageToken } : {}) });
+    let failure: import("./managedSession").ManagedFailure | undefined;
+    const page = await this.inspector.items({ objectId: object.objectId, generation: object.generation, ...(append && row.itemPage?.nextPageToken ? { pageToken: row.itemPage.nextPageToken } : {}) }, (error) => { failure = error; });
+    if (failure) return failure;
+    if (!page && epoch === this.epoch && !this.disposed) return { code: "unavailable", hint: "Could not expand this object.", message: "Could not expand this object." };
     if (epoch !== this.epoch || row.value?.object !== object || this.disposed || !page) return;
     row.itemPage = page;
     if (page.kind === "notEnumerable") return;
@@ -357,9 +379,9 @@ export class ManagedPanel {
     const object = synthetic ? this.object : scope ? parent?.value?.object : this.object, epoch = this.epoch; if (!object) return;
     const available = synthetic ?? (scope ? parent?.children || [] : this.rows);
     const item = keys.length === 1 ? available.find((row) => row.member.memberKey === keys[0] && row.item) : undefined;
-    if (item) { if (item.resource && !item.value) await this.loadResource(item, epoch); if (epoch !== this.epoch) return; if (expand && item.value?.object) await this.loadChild(item, epoch); this.publish(); return; }
+    if (item) { if (item.resource && !item.value) await this.loadResource(item, epoch); if (epoch !== this.epoch) return; if (expand && item.value?.object) await this.loadChild(item, epoch, false, object); this.publish(); return; }
     const existing = expand && keys.length === 1 ? available.find((row) => row.member.memberKey === keys[0]) : undefined;
-    if (existing?.value?.object) { await this.loadChild(existing, epoch); this.publish(); return; }
+    if (existing?.value?.object) { await this.loadChild(existing, epoch, false, object); this.publish(); return; }
     const rows = keys.map((key) => available.find((row) => row.member.memberKey === key)).filter((row): row is Row => !!row && this.canRead(row) && !row.member.parameters?.length);
     if (!rows.length) return;
     for (const row of rows) {
@@ -370,7 +392,7 @@ export class ManagedPanel {
       if (epoch !== this.epoch) return;
       row.value = response.result?.values[0]?.value; row.autoStatus = response.status; row.children = undefined; row.page = undefined;
     }
-    if (expand && rows[0].value?.object) await this.loadChild(rows[0], epoch);
+    if (expand && rows[0].value?.object) await this.loadChild(rows[0], epoch, false, object);
     this.publish();
   }
   /** Retry only the blocked selection, retaining rows and their expansion state. */
