@@ -2562,6 +2562,20 @@ describe("managed sidebar layout regressions", () => {
     expect(view.doc.querySelector('[data-name="Leaf"]')?.getAttribute("data-depth")).toBe("3");
     expect(view.errors).toEqual([]);
   });
+  it("keeps the reader's scroll position when the rows are rebuilt", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    // jsdom has no scrolling element; browsers scroll the root element of this view.
+    const page = view.doc.documentElement;
+    Object.defineProperty(view.doc, "scrollingElement", { configurable: true, value: page });
+    let top = 400;
+    Object.defineProperty(page, "scrollTop", { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+    // Emptying the table for the rebuild makes the page shorter; a layout read then lets the browser clamp the scroll.
+    const rows = view.doc.querySelector<HTMLElement>("#sidebar-rows")!, empty = rows.replaceChildren.bind(rows);
+    rows.replaceChildren = (...nodes: (Node | string)[]) => { top = 0; empty(...nodes); };
+    view.send(managed({ sequence: 3 }));
+    expect(top).toBe(400);
+    expect(view.errors).toEqual([]);
+  });
   it("keeps nested fields together, distinguishes duplicates, and scrolls to the parent", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
     const scrolls: Element[] = [];

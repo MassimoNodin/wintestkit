@@ -1571,6 +1571,9 @@
   window.addEventListener("resize", scheduleSticky);
   function renderSidebar() {
     const body = element("sidebar-rows"), empty = element("sidebar-empty");
+    // Rebuilding empties the table; anything that measures layout meanwhile would let the browser clamp the
+    // scroll position to the shorter page. Keep where the reader was.
+    const page = document.scrollingElement, pageTop = page ? page.scrollTop : 0;
     const focusedKey = document.activeElement?.closest?.("tr.sidebar-row")?.dataset?.key;
     const formField = document.activeElement?.closest?.("tr.invoke-row") ? document.activeElement : undefined;
     const formFocus = formField && { id: formField.id, caret: typeof formField.selectionStart === "number" ? [formField.selectionStart, formField.selectionEnd] : undefined };
@@ -1622,7 +1625,6 @@
       button.setAttribute("aria-expanded", String(!sidebarCollapsed[name])); th.append(button); heading.append(th); body.append(heading);
       if (sidebarCollapsed[name]) { count += matched.length; return; }
       if (emptyBindings) { const row = document.createElement("tr"), cell = document.createElement("td"); cell.colSpan = 3; cell.className = "muted"; cell.textContent = "No bindings"; row.append(cell); body.append(row); return; }
-      const openHeights = [];
       for (const [index, item] of matched.entries()) {
         // The next visible row at this depth determines whether the branch continues.
         const continues = (depth) => {
@@ -1681,7 +1683,6 @@
         }
         row.tabIndex = 0;
         if (item.link) { th.colSpan = 2; row.append(th, value); } else row.append(th, value, actions); body.append(row); count++;
-        if (item.managed) { const depth = Math.max(0, (item.depth || 1) - 1); openHeights.length = depth; if (item.openParent) { row.style.setProperty("--sticky-top", `${(heading.offsetHeight || th.offsetHeight || 24) + openHeights.reduce((sum, height) => sum + (height || 0), 0)}px`); openHeights[depth] = row.offsetHeight || 24; } }
         for (const extra of item.after?.() || []) body.append(extra);
       }
     };
@@ -1815,6 +1816,7 @@
       element(id).title = labelCopy[field] ? title : templateParts ? "Labels read with template parts shown cannot be pasted into code" : "This object has no label the Python library can read";
     }
     fitNameColumn();
+    if (page && page.scrollTop !== pageTop) page.scrollTop = pageTop;
     layoutStickyParents();
     if (focusedKey !== undefined) rowByKey(focusedKey)?.focus({ preventScroll: true });
     const refocused = formFocus?.id ? element(formFocus.id) : undefined;
