@@ -60,7 +60,7 @@ CATALOGUE: dict[str, tuple[str, str, tuple[str, ...]]] = {
     ),
     "payloadMissing": (
         "The inspector isn't installed in this Python environment.",
-        "Install the inspector in this Python environment.",
+        'Install it with pip install "wintestkit[inspector]".',
         ("installInspector", "chooseInterpreter"),
     ),
     "payloadMismatch": (
