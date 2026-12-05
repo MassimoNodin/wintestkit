@@ -15,7 +15,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
             internal DateTime LastUse;
             internal Dispatcher Dispatcher = null!;
             internal ObjectRef Reference = null!;
-            /// <summary>How many times this ID was handed out and not yet released. The lease ends when it returns to zero.</summary>
+            /// <summary>How many times this ID was handed out and not yet released. Zero clears the lease.</summary>
             internal long HandOuts;
             /// <summary>Position in the register order of the last <see cref="Register"/> that returned this entry.</summary>
             internal long LastRegister;
@@ -98,6 +98,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
                     {
                         if (entry.HandOuts < long.MaxValue) entry.HandOuts++;
                         entry.ZeroPending = false;
+                        if (entry.Target.Target is object value) Lease(entry, value);
                     }
             }
         }

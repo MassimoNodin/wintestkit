@@ -469,7 +469,8 @@ snapshots when full. Invalid/expired tokens return `invalidPageToken`, never res
 
 Object handles are session UUID plus monotonic object counter plus generation; never memory
 addresses or object GetHashCode values. Use reference identity for the registry. Keep weak
-references by default and strong references only for bounded active leases. Re-read paths on
+references by default. Handed-out handles acquire strong leases until their last hand-out is released,
+evicted by the 256-handle least-recently-used cap, or idle for 30 seconds. Re-read paths on
 every operation; a DataContext change must not return a previously cached view model. Expired,
 collected, released, or prior-session handles return `objectStale`. Do not recycle object IDs.
 

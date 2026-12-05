@@ -74,6 +74,78 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
         }
 
         [Fact]
+        public void HandOutKeepsEphemeralTargetAlive()
+        {
+            using (var ui = new DispatcherThread())
+            using (var registry = Registry())
+            {
+                ObjectRef reference = RegisterHandedOutEphemeral(registry, ui.Dispatcher, out WeakReference weak);
+                Collect();
+                Assert.True(weak.IsAlive);
+                Assert.True(registry.TryGet(reference.ObjectId, reference.Generation, out _, out _));
+            }
+        }
+
+        [Fact]
+        public void ReleasingLastHandOutMakesTargetCollectable()
+        {
+            using (var ui = new DispatcherThread())
+            using (var registry = Registry())
+            {
+                ObjectRef reference = RegisterHandedOutEphemeral(registry, ui.Dispatcher, out WeakReference weak);
+                Assert.Equal(1, registry.Release(new[] { Item(reference, 1) }).ReleasedCount);
+                Collect();
+                Assert.False(weak.IsAlive);
+                Assert.False(registry.TryGet(reference.ObjectId, reference.Generation, out _, out _));
+            }
+        }
+
+        [Fact]
+        public void HandOutLeaseExpiresAfterInactivity()
+        {
+            DateTime now = DateTime.UtcNow;
+            using (var ui = new DispatcherThread())
+            using (var registry = Registry(() => now))
+            {
+                ObjectRef reference = RegisterHandedOutEphemeral(registry, ui.Dispatcher, out WeakReference weak);
+                Collect();
+                Assert.True(weak.IsAlive);
+                now = now.AddMilliseconds(ProtocolLimits.LeaseInactivityMs);
+                registry.Register(new object(), ui.Dispatcher, new TypeInfoDto());
+                Collect();
+                Assert.False(weak.IsAlive);
+                Assert.False(registry.TryGet(reference.ObjectId, reference.Generation, out _, out _));
+            }
+        }
+
+        [Fact]
+        public void HandOutLeasesEvictLeastRecentlyUsedAtCap()
+        {
+            DateTime now = DateTime.UtcNow;
+            using (var ui = new DispatcherThread())
+            using (var registry = Registry(() => now))
+            {
+                var targets = Enumerable.Range(0, ProtocolLimits.MaxStrongHandles + 1).Select(_ => new object()).ToArray();
+                var handles = targets.Select(target => registry.Register(target, ui.Dispatcher, new TypeInfoDto())).ToArray();
+                for (int i = 0; i < ProtocolLimits.MaxStrongHandles; i++)
+                {
+                    Hand(registry, handles[i]);
+                    now = now.AddMilliseconds(1);
+                }
+                Hand(registry, handles[0]); // Refresh the oldest, making the second handle the LRU.
+                now = now.AddMilliseconds(1);
+                Hand(registry, handles[ProtocolLimits.MaxStrongHandles]);
+                var entries = (System.Collections.IDictionary)typeof(ObjectRegistry).GetField("entries", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(registry)!;
+                object first = entries[handles[0].ObjectId]!;
+                object second = entries[handles[1].ObjectId]!;
+                var lease = first.GetType().GetField("Lease", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+                Assert.Same(targets[0], lease.GetValue(first));
+                Assert.Null(lease.GetValue(second));
+                GC.KeepAlive(targets);
+            }
+        }
+
+        [Fact]
         public void ActiveLeaseKeepsTargetAliveUntilInactivityExpiry()
         {
             DateTime now = DateTime.UtcNow;
@@ -406,6 +478,18 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
         private static void Hand(ObjectRegistry registry, ObjectRef reference, int times = 1) =>
             registry.CountHandOuts(Enumerable.Repeat(new KeyValuePair<string, long>(reference.ObjectId, reference.Generation), times).ToArray());
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static ObjectRef RegisterHandedOutEphemeral(ObjectRegistry registry, Dispatcher dispatcher, out WeakReference weak)
+        {
+            object target = new object();
+            weak = new WeakReference(target);
+            ObjectRef reference = registry.Register(target, dispatcher, new TypeInfoDto());
+            Hand(registry, reference);
+            GC.KeepAlive(target);
+            return reference;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static ObjectRef RegisterEphemeral(ObjectRegistry registry, Dispatcher dispatcher, bool lease, out WeakReference weak)
         {
             object target = new object();
