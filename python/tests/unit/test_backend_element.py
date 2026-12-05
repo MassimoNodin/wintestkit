@@ -237,7 +237,7 @@ def test_password_reads_are_redacted_on_both_backends(setup, monkeypatch):
     monkeypatch.setattr(WpfElement, "name", property(lambda self: ""))
     for element in (uia, managed):
         assert actions.get_text(element) == ""
-        with pytest.raises(ActionError, match="Cannot read a password value"):
+        with pytest.raises(ActionError, match="read the password"):
             actions.get_value(element)
 
 

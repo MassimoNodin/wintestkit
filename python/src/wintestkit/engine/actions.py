@@ -53,14 +53,16 @@ def _short(el: TargetElement) -> str:
     __tracebackhide__ = True
     try:
         return el.info().short()
-    except UIAError:
+    except (UIAError, AttributeError, KeyError):
         return repr(el)
 
 
 def _translate_wpf_error(exc: InspectorError, verb: str = "the request") -> None:
     __tracebackhide__ = True
     if exc.code == "objectStale":
-        raise UIAError("The UI element is no longer available", element_gone=True) from exc
+        raise UIAError(
+            "The element is no longer available. Find it again and retry.", element_gone=True
+        ) from exc
     if isinstance(exc, InspectorDeadlineError) or exc.code == "timeout":
         if in_query_budget():
             if isinstance(exc, InspectorDeadlineError):
@@ -96,11 +98,17 @@ def _wpf_read(
         raise
     value = values[0].value
     if value.status == "unavailable" and pattern:
-        raise ActionError(f"{_short(el)} does not support the {pattern} pattern")
+        raise ActionError(
+            f"Couldn't perform this action on {_short(el)}. "
+            f"Check that it supports the action.\nDetails: {pattern} pattern is unavailable."
+        )
     if value.status != "ok" and fail_closed:
         return True
     if value.status != "ok":
-        error = UIAError(f"Cannot read {name}: {value.status}")
+        error = UIAError(
+            f"Couldn't read {_short(el)}. Check that it is "
+            f"available.\nDetails: {name}: {value.status}"
+        )
         error.read_status = value.status
         raise error
     return value.scalar
@@ -121,7 +129,10 @@ def _wpf_act(
         method(*args, timeout_ms=2000, deadline=operation_deadline(2))
     except InspectorError as exc:
         if exc.code == "actionUnsupported" and pattern:
-            raise ActionError(f"{_short(el)} does not support the {pattern} pattern") from exc
+            raise ActionError(
+                f"Couldn't perform this action on {_short(el)}. "
+                f"Check that it supports the action.\nDetails: {pattern} pattern is unavailable."
+            ) from exc
         _translate_wpf_error(exc, verb.replace("_", " "))
         raise
 
@@ -129,7 +140,7 @@ def _wpf_act(
 def _window_guard(hwnd: int, process_id: int, *, activate: bool = False) -> None:
     """Validate the target and its owner chain before allowing global input."""
     __tracebackhide__ = True
-    error = "Target window ownership or foreground changed; refusing global input"
+    error = "The target window changed or lost focus. Bring it to the front and retry."
     if not hwnd or not win32.IsWindow(hwnd) or win32.window_pid(hwnd) != process_id:
         raise ActionError(error)
     root = hwnd
@@ -144,7 +155,9 @@ def _window_guard(hwnd: int, process_id: int, *, activate: bool = False) -> None
         raised = win32.bring_to_foreground(root)
         foreground = win32.GetForegroundWindow()
         if not raised and foreground not in (hwnd, root):
-            raise ActionError("Cannot activate the target window; refusing global input")
+            raise ActionError(
+                "Couldn't activate the target window. Bring it to the front and retry."
+            )
     if foreground not in (hwnd, root):
         raise ActionError(error)
 
@@ -162,9 +175,17 @@ def _wpf_keyboard_target(el: WpfElement) -> FocusResult:
     _wpf_window(el)
     result = el.client.focused(scope=el.ref, deadline=operation_deadline(2))
     if result is None or not result.within_scope:
-        raise ActionError("keyboard focus is outside the target", code="focusOutsideTarget")
+        raise ActionError(
+            f"Couldn't type into {_short(el)} because keyboard "
+            f"focus moved to another control. Give it focus and retry.",
+            code="focusOutsideTarget",
+        )
     if not result.classified:
-        raise ActionError("keyboard focus could not be classified", code="focusUnclassified")
+        raise ActionError(
+            f"Couldn't type into {_short(el)} because its "
+            f"keyboard focus couldn't be checked. Give it focus and retry.",
+            code="focusUnclassified",
+        )
     return result
 
 
@@ -180,7 +201,8 @@ def wpf_input_guard(el: WpfElement, on_password: Callable[[], None] | None = Non
                 # Focus was delegated to a password part the caller can't redact (a target that
                 # is itself a password field is redacted by its own classification), so refuse.
                 raise ActionError(
-                    "keyboard focus is on a password field; type it as a secret",
+                    f"Couldn't type into {_short(el)} because focus "
+                    f"is on a password field. Type it as a secret.",
                     code="focusPassword",
                 )
             if on_password is not None:
@@ -223,7 +245,9 @@ def ensure_visible(el: TargetElement) -> None:
                     return
                 if attempt + 1 < _SETTLE_ATTEMPTS:
                     time.sleep(0.05)
-            raise ActionError(f"{_short(el)} is off-screen and cannot be scrolled into view")
+            raise ActionError(
+                f"Couldn't bring {_short(el)} into view. Check that it can be scrolled into view."
+            )
         except InspectorError as exc:
             _translate_wpf_error(exc, "checking visibility")
             raise
@@ -234,7 +258,9 @@ def ensure_visible(el: TargetElement) -> None:
         patterns.realize(el)
     _scroll_realized_item(el)
     if el.is_offscreen:
-        raise ActionError(f"{_short(el)} is off-screen and cannot be scrolled into view")
+        raise ActionError(
+            f"Couldn't bring {_short(el)} into view. Check that it can be scrolled into view."
+        )
 
 
 #: UI Automation item types that a scrolling container realizes and can scroll to.
@@ -365,7 +391,10 @@ def _keyboard_target(el: UIAElement) -> None:
     __tracebackhide__ = True
     _validate_foreground(el)
     if not el.has_keyboard_focus:
-        raise ActionError("Target control does not own keyboard focus; refusing global input")
+        raise ActionError(
+            f"Couldn't type into {_short(el)} because keyboard "
+            f"focus moved to another control. Give it focus and retry."
+        )
 
 
 def focus(el: TargetElement) -> None:
@@ -380,7 +409,9 @@ def focus(el: TargetElement) -> None:
     try:
         el.set_focus()
     except UIAError as exc:
-        raise ActionError(f"{_short(el)} cannot take keyboard focus: {exc}") from exc
+        raise ActionError(
+            f"Couldn't focus {_short(el)}. Check that it can receive focus.\nDetails: {exc}"
+        ) from exc
 
 
 # -- windows --------------------------------------------------------------------------------------
@@ -401,12 +432,16 @@ def activate_window(el: TargetElement) -> None:
     __tracebackhide__ = True
     hwnd, process_id = _window_target(el)
     if not hwnd or not win32.IsWindow(hwnd) or win32.window_pid(hwnd) != process_id:
-        raise ActionError("The window is no longer available to activate")
+        raise ActionError(
+            f"Couldn't activate {_short(el)} because its window is unavailable. Open it and retry."
+        )
     if win32.GetForegroundWindow() == hwnd:
         return
     raised = win32.bring_to_foreground(hwnd)
     if not raised and win32.GetForegroundWindow() != hwnd:
-        raise ActionError("Windows refused to bring the window to the foreground")
+        raise ActionError(
+            f"Couldn't bring {_short(el)} to the front. Bring its window to the front and retry."
+        )
 
 
 def close_window_of(el: TargetElement) -> None:
@@ -414,9 +449,13 @@ def close_window_of(el: TargetElement) -> None:
     __tracebackhide__ = True
     hwnd, process_id = _window_target(el)
     if not hwnd or not win32.IsWindow(hwnd) or win32.window_pid(hwnd) != process_id:
-        raise ActionError("The window is no longer available to close")
+        raise ActionError(
+            f"Couldn't close {_short(el)} because its window is unavailable. Check that it is open."
+        )
     if not win32.PostMessageW(hwnd, win32.WM_CLOSE, 0, 0):
-        raise ActionError("The window did not accept the close request")
+        raise ActionError(
+            f"Couldn't close {_short(el)}. Check whether its window needs attention and retry."
+        )
 
 
 def window_is_active(el: TargetElement) -> bool:
@@ -458,7 +497,9 @@ def _require_normal_window(el: TargetElement, verb: str) -> None:
     __tracebackhide__ = True
     state = patterns.window_visual_state(el)
     if state != "normal":
-        raise ActionError(f"Cannot {verb} a {state} window; call restore() first")
+        raise ActionError(
+            f"Couldn't {verb} {_short(el)} while its window is {state}. Call restore() first."
+        )
 
 
 def move_window(el: TargetElement, x: int, y: int) -> None:
@@ -470,7 +511,7 @@ def move_window(el: TargetElement, x: int, y: int) -> None:
         return
     hwnd, _ = _window_target(el)
     if not hwnd or not win32.move_resize_window(hwnd, x=x, y=y):
-        raise ActionError("The window cannot be moved")
+        raise ActionError(f"Couldn't move {_short(el)}. Check that its window can be moved.")
 
 
 def resize_window(el: TargetElement, width: int, height: int) -> None:
@@ -482,7 +523,7 @@ def resize_window(el: TargetElement, width: int, height: int) -> None:
         return
     hwnd, _ = _window_target(el)
     if not hwnd or not win32.move_resize_window(hwnd, width=width, height=height):
-        raise ActionError("The window cannot be resized")
+        raise ActionError(f"Couldn't resize {_short(el)}. Check that its window can be resized.")
 
 
 # -- mouse ----------------------------------------------------------------------------------------
@@ -495,7 +536,7 @@ def parse_offset(x: int | None, y: int | None) -> Offset | None:
     """Combine the ``x``/``y`` arguments of an action into one offset (both or neither)."""
     __tracebackhide__ = True
     if (x is None) != (y is None):
-        raise ActionError("x and y must be given together")
+        raise ActionError("Give x and y together.")
     if x is None or y is None:
         return None
     return int(x), int(y)
@@ -525,8 +566,9 @@ def _offset_point(
     oy = float(int(height // 2)) if oy == CENTRE else oy
     if not (0 <= ox < width and 0 <= oy < height):
         raise ActionError(
-            f"Offset {shown} lies outside {el_text} ({round(width)}x{round(height)} px); "
-            f"-1 stands for the centre of an axis"
+            f"The click position is outside {el_text}. Choose "
+            f"a position inside it; -1 means the centre.\n"
+            f"Details: offset {shown}, size {round(width)}x{round(height)} px."
         )
     return round(left + ox), round(top + oy)
 
@@ -535,7 +577,10 @@ def _check_screen_point(x: int, y: int) -> None:
     __tracebackhide__ = True
     screen = win32.virtual_screen_rect()
     if not (screen.left <= x < screen.right and screen.top <= y < screen.bottom):
-        raise ActionError(f"Drag destination ({x}, {y}) is outside the screen")
+        raise ActionError(
+            f"The drag destination is outside the screen. "
+            f"Choose a point on the screen.\nDetails: ({x}, {y})"
+        )
 
 
 def _wpf_mouse_target(
@@ -592,7 +637,10 @@ def _wpf_mouse_target(
                 x, y = round(rect.x + rect.width / 2), round(rect.y + rect.height / 2)
                 if rect.x <= x < rect.x + rect.width and rect.y <= y < rect.y + rect.height:
                     return x, y
-        raise ActionError(f"{_short(el)} has no on-screen rectangle to click")
+        raise ActionError(
+            f"Couldn't click {_short(el)} because it has no "
+            f"visible area. Make it visible and retry."
+        )
 
     first = read()
     if first.offscreen or (role is None and first.click_point is None and first.clipped):
@@ -631,12 +679,15 @@ def _wpf_mouse_target(
     if bounds is None or not (
         bounds.x <= x < bounds.x + bounds.width and bounds.y <= y < bounds.y + bounds.height
     ):
-        raise ActionError(f"{_short(el)} has no on-screen rectangle to click")
+        raise ActionError(
+            f"Couldn't click {_short(el)} because it has no "
+            f"visible area. Make it visible and retry."
+        )
     if guard:
         hwnd = _wpf_window(el)
         if hwnd != state.window_handle:
             raise ActionError(
-                "Target window ownership or foreground changed; refusing global input"
+                "The target window changed or lost focus. Bring it to the front and retry."
             )
         _validate_point(hwnd, el.process_id, x, y)
     return x, y
@@ -670,7 +721,10 @@ def click_header(el: TargetElement, header_height: float | None = None) -> None:
     uia = uia_of(el)
     rect = uia.rect
     if rect is None:
-        raise ActionError(f"{_short(uia)} has no on-screen rectangle to click")
+        raise ActionError(
+            f"Couldn't click {_short(uia)} because it has "
+            f"no visible area. Make it visible and retry."
+        )
     dx, dy = _header_offset(rect.width, rect.height, header_height)
     _mouse_click(uia, offset=(int(dx), int(dy)))
 
@@ -699,7 +753,10 @@ def _mouse_target(
     waits.wait_for_state(lambda: el, "stable", _STABLE_TIMEOUT, f"{_short(el)} to stop moving")
     rect = el.rect
     if rect is None:
-        raise ActionError(f"{_short(el)} has no on-screen rectangle to click")
+        raise ActionError(
+            f"Couldn't click {_short(el)} because it has no "
+            f"visible area. Make it visible and retry."
+        )
     if offset is not None:
         return _offset_point(_short(el), rect.left, rect.top, rect.width, rect.height, offset)
     return rect.center
@@ -765,7 +822,10 @@ def _validate_point(hwnd: int, process_id: int, x: int, y: int) -> None:
             or win32.root_window(hit) != win32.window_owner(hwnd)
             or not win32.IsWindowVisible(hwnd)
         ):
-            raise ActionError("Target point belongs to another window; refusing global input")
+            raise ActionError(
+                "Couldn't click because another window covers the target. "
+                "Bring the target window to the front and retry."
+            )
         _window_guard(hwnd, process_id)
         time.sleep(min(waits.STABLE_INTERVAL, remaining))
 
@@ -1100,7 +1160,10 @@ def _get_text(el: TargetElement) -> str:
 def get_value(el: TargetElement) -> str:
     __tracebackhide__ = True
     if is_password(el):
-        raise ActionError("Cannot read a password value")
+        raise ActionError(
+            f"Couldn't read the password in {_short(el)}. "
+            f"Check the result without reading the password."
+        )
     if isinstance(el, WpfElement):
         return str(_wpf_read(el, "value", "Value"))
     el = uia_of(el)
@@ -1133,12 +1196,13 @@ def set_checked(
             dialog = _new_dialog(el, windows)
             if dialog is not None:
                 raise ActionError(
-                    f'The click opened a dialog "{dialog}"; the checked state did not change.'
+                    f"Could not change {_short(el)} because a dialog opened. "
+                    f"Close it and retry.\nDetails: dialog {dialog!r}."
                 )
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise ActionError(
-                    "The click did not change the checked state; it may have opened a dialog."
+                    f"Couldn't change {_short(el)}. Check whether a dialog opened and retry."
                 )
             time.sleep(min(waits.POLL_INTERVAL, remaining))
         return
@@ -1166,12 +1230,14 @@ def set_checked(
                     dialog = _new_dialog(el, windows)
                     if dialog is not None:
                         raise ActionError(
-                            f'The toggle opened a dialog "{dialog}"; '
-                            "the checked state did not change."
+                            f"Could not change {_short(el)} because a dialog opened. "
+                            f"Close it and retry.\nDetails: dialog {dialog!r}."
                         ) from exc
                 raise
         if _wpf_read(el, "toggle_state", "Toggle") != target_name:
-            raise ActionError(f"{_short(el)} did not reach the {target_name} state")
+            raise ActionError(
+                f"Couldn't change {_short(el)} to {target_name}. Check the control and retry."
+            )
         return
     el = uia_of(el)
     target = ToggleState.On if checked else ToggleState.Off
@@ -1180,7 +1246,9 @@ def set_checked(
             return
         patterns.toggle(el)
     if patterns.toggle_state(el) != target:
-        raise ActionError(f"{_short(el)} did not reach the {target.name} state")
+        raise ActionError(
+            f"Couldn't change {_short(el)} to {target.name}. Check the control and retry."
+        )
 
 
 def is_checked(el: TargetElement) -> bool:
@@ -1229,7 +1297,10 @@ def _wpf_expand_collapse_mouse(el: WpfElement, *, expanded: bool) -> None:
     roles = {"ComboBox": "comboDropDown", "TreeItem": "treeItemExpander", "Group": "expanderToggle"}
     role = roles.get(el.control_type)
     if role is None:
-        raise ActionError(f"{_short(el)} has no on-screen rectangle to click")
+        raise ActionError(
+            f"Couldn't click {_short(el)} because it has no "
+            f"visible area. Make it visible and retry."
+        )
     _wpf_mouse_click(el, role=role)
 
 
@@ -1305,7 +1376,9 @@ def selected_items(el: TargetElement) -> list[str]:
         if "Selection" not in available:
             if "SelectionItem" in available:
                 return [el.name] if is_selected(el) else []
-            raise ActionError(f"{_short(el)} does not expose a selection")
+            raise ActionError(
+                f"Couldn't read the selection in {_short(el)}. Check that it supports selection."
+            )
         count = int(str(_wpf_read(el, "selection_count", "Selection")))
         return [
             str(_wpf_read(el, f"selection_name_{index}", "Selection")) for index in range(count)
@@ -1323,7 +1396,9 @@ def selected_items(el: TargetElement) -> list[str]:
         return [item.name for item in patterns.selection(el)]
     if patterns.has_pattern(el, "SelectionItem"):
         return [el.name] if patterns.is_selected(el) else []
-    raise ActionError(f"{_short(el)} does not expose a selection")
+    raise ActionError(
+        f"Couldn't read the selection in {_short(el)}. Check that it supports selection."
+    )
 
 
 # -- selecting items ------------------------------------------------------------------------------
@@ -1540,7 +1615,10 @@ def _wpf_realize(el: WpfElement, item: Item) -> WpfElement:
         try:
             match = ItemMatch.from_json(predicate((PathSegment("uia", "name"),), item).to_json())
         except UnsupportedQuery as error:
-            raise InvalidLocatorError(f"Unsupported WPF item locator: {error}") from error
+            raise InvalidLocatorError(
+                f"Couldn't find the item in {_short(el)} with "
+                f"this locator. Use a supported item locator.\nDetails: {error}"
+            ) from error
     if match is None:
         raise _wpf_item_not_found(el, item)
     try:
@@ -1596,7 +1674,9 @@ def select(el: TargetElement, item: Item, *, mode: InputMode = "pattern") -> Non
     if isinstance(el, WpfElement):
         kind = str(_wpf_read(el, "control_type"))
         if kind != "ComboBox" and "Selection" not in _wpf_patterns(el):
-            raise ActionError(f"select() is not supported on {_short(el)}")
+            raise ActionError(
+                f"Couldn't select an item in {_short(el)}. Check that it supports selection."
+            )
         _wpf_select(el, item, mode=mode, combo=kind == "ComboBox")
         return
     if _is_grid(el):
@@ -1612,7 +1692,9 @@ def select(el: TargetElement, item: Item, *, mode: InputMode = "pattern") -> Non
         _select_in_combo(el, item)
         return
     if not patterns.has_pattern(el, "Selection"):
-        raise ActionError(f"select() is not supported on {_short(el)}")
+        raise ActionError(
+            f"Couldn't select an item in {_short(el)}. Check that it supports selection."
+        )
     chosen = _item_by_index(el, item) if isinstance(item, int) else _find_listed_item(el, item)
     if chosen is None:
         available = [c for t in _ITEM_TYPES for c in query_all(el, Locator(control_type=t))]
@@ -1647,10 +1729,14 @@ def _multi_container(el: TargetElement, count: int) -> None:
         available = {"Selection"} if patterns.has_pattern(uia, "Selection") else set[str]()
         kind = uia.control_type
     if kind == "ComboBox" or "Selection" not in available:
-        raise ActionError(f"Multi-selection is not supported on {_short(el)}")
+        raise ActionError(
+            f"Couldn't select multiple items in {_short(el)}. "
+            f"Use a control that supports multiple selection."
+        )
     if count > 1 and not patterns.can_select_multiple(el):
         raise ActionError(
-            f"{_short(el)} does not allow selecting more than one item (CanSelectMultiple is false)"
+            f"Couldn't select multiple items in {_short(el)}. "
+            f"Select one item at a time.\nDetails: CanSelectMultiple is false."
         )
 
 
@@ -1742,7 +1828,8 @@ def _verify_selection(el: TargetElement, expected: Counter[str], timeout: float)
     except waits.WaitTimeoutError:
         actual = selected_items(el)
         raise ActionError(
-            f"The selection of {_short(el)} is {actual}, expected {list(expected.elements())}"
+            f"Couldn't set the selection in {_short(el)}. Check the available items and retry.\n"
+            f"Details: selected {actual}, expected {list(expected.elements())}."
         ) from None
 
 
@@ -1762,7 +1849,7 @@ def select_items(
     __tracebackhide__ = True
     unique = _unique_items(items)
     if not unique:
-        raise ActionError("select() needs at least one item; use clear_selection() to select none")
+        raise ActionError("Give select() at least one item. Use clear_selection() to select none.")
     _multi_container(el, len(unique))
     expected = Counter(selected_items(el)) if add else Counter[str]()
     for position, item in enumerate(unique):
@@ -1820,7 +1907,9 @@ def deselect_items(
     __tracebackhide__ = True
     unique = _unique_items(items)
     if not unique:
-        raise ActionError("deselect() needs at least one item; use clear_selection() to clear")
+        raise ActionError(
+            "Give deselect() at least one item. Use clear_selection() to clear the selection."
+        )
     _multi_container(el, 1)
     expected = Counter(selected_items(el))
     grid = _is_grid(el)
@@ -2058,7 +2147,10 @@ class GridRow:
     def element(self) -> UIAElement:
         __tracebackhide__ = True
         if self._element is None:
-            raise ActionError(f"Row {self.raw_index} is not available")
+            raise ActionError(
+                f"Couldn't read row {self.raw_index} in "
+                f"{_short(self._grid)}. Check that the row is available."
+            )
         return self._element
 
     @property
@@ -2077,10 +2169,14 @@ class GridRow:
                 if not exc.element_gone:
                     raise
                 raise ActionError(
-                    f"Cell at row {self.raw_index}, column {column} is not available"
+                    f"Couldn't read row {self.raw_index}, column "
+                    f"{column} in {_short(self._grid)}. Check that the cell is available."
                 ) from exc
         if found is None:
-            raise ActionError(f"Column {column} has no available cell")
+            raise ActionError(
+                f"Couldn't read column {column} in {_short(self._grid)}. "
+                f"Check that the cell is available."
+            )
         return found
 
     @property
@@ -2098,7 +2194,10 @@ class GridRow:
     def cell_text(self, column: int) -> str:
         __tracebackhide__ = True
         if self._element is None:
-            raise ActionError(f"Cell at row {self.raw_index}, column {column} is not available")
+            raise ActionError(
+                f"Couldn't read row {self.raw_index}, column "
+                f"{column} in {_short(self._grid)}. Check that the cell is available."
+            )
         if column in self.hidden:
             return ""
         try:
@@ -2163,7 +2262,8 @@ def _iter_grid_data_rows(el: TargetElement, limit: int | None = None) -> Iterato
     count, columns = patterns.grid_size(grid)
     if limit is None and count > MAX_TABLE_ROWS:
         raise ActionError(
-            f"{_short(el)} has {count} rows; reading a table is limited to {MAX_TABLE_ROWS} rows"
+            f"Couldn't read {_short(el)} because it has too "
+            f"many rows. Read fewer rows.\nDetails: {count} rows; limit {MAX_TABLE_ROWS}."
         )
     found = 0
     headers = grid_headers(el)
@@ -2257,7 +2357,10 @@ def _resolve_grid_item(el: TargetElement, item: Item, *, single: bool = False) -
     shown = ", ".join(quote(name[:120]) for name in names[:10]) or "none"
     if len(names) > 10:
         shown += f", ... {len(names) - 10} more"
-    raise ActionError(f"No grid row {_describe_item(item)} (available: {shown})")
+    raise ActionError(
+        f"Couldn't find row {_describe_item(item)} in "
+        f"{_short(el)}. Check the row name or number.\nDetails: available: {shown}"
+    )
 
 
 def _grid_row_text(el: TargetElement, chosen: TargetElement) -> str:
@@ -2265,7 +2368,10 @@ def _grid_row_text(el: TargetElement, chosen: TargetElement) -> str:
     for row in grid_data_rows(el):
         if row.element.same_as(uia_of(chosen)):
             return row.text
-    raise ActionError("The selected grid row is no longer available")
+    raise ActionError(
+        f"Couldn't read the selected row in {_short(el)} "
+        f"because it is unavailable. Select it again and retry."
+    )
 
 
 def read_grid(el: TargetElement, columns: Sequence[int] | None = None) -> list[list[str]]:

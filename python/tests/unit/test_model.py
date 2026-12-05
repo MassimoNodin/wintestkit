@@ -977,7 +977,7 @@ def test_click_arguments_are_validated_before_any_step(
 ) -> None:
     with pytest.raises(ActionError, match="together"):
         page.sign_in.click(x=3)
-    with pytest.raises(ActionError, match="unknown modifier"):
+    with pytest.raises(ActionError, match="unrecognized modifier"):
         page.sign_in.double_click(modifiers="Hyper")
     assert runtime_setup == []
 
@@ -1133,7 +1133,7 @@ def test_mouse_checked_state_and_unchanged_dialog(monkeypatch: pytest.MonkeyPatc
     actions.set_checked(element, True, mode="mouse", timeout=0)
     actions.set_checked(element, True, mode="mouse", timeout=0)
     assert clicks == ["mouse"]
-    with pytest.raises(ActionError, match="may have opened a dialog"):
+    with pytest.raises(ActionError, match="whether a dialog opened"):
         actions.set_checked(element, False, mode="mouse", timeout=0)
 
 

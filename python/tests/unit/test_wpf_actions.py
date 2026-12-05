@@ -183,7 +183,7 @@ def test_action_errors_map_consistently(target, code, read):
         actions.is_checked(el) if read else actions.toggle(el)
     assert exc.value.element_gone == (code == "objectStale")
     assert str(exc.value) == (
-        "The UI element is no longer available"
+        "The element is no longer available. Find it again and retry."
         if code == "objectStale"
         else "The application didn't respond in time. It may be busy. Wait a moment and try again."
     )
@@ -235,7 +235,7 @@ def test_agent_errors_are_not_retried_via_uia(target, monkeypatch):
     client, el = target
     monkeypatch.setattr(actions, "_short", lambda el: "target")
     client.error = InspectorError("unsupported", code="actionUnsupported")
-    with pytest.raises(ActionError, match="target does not support the Toggle pattern"):
+    with pytest.raises(ActionError, match="Toggle pattern is unavailable"):
         actions.toggle(el)
     client.error = InspectorError("stale", code="objectStale")
     with pytest.raises(UIAError) as exc:
@@ -305,7 +305,7 @@ def test_popup_mouse_safety(mouse, monkeypatch, case):
     monkeypatch.setattr(actions.win32, "bring_to_foreground", activate)
     monkeypatch.setattr(actions.win32, "root_window", lambda hwnd: 300 if case == "hit" else 123)
     if case in ("foreign", "denied", "hit"):
-        with pytest.raises(ActionError, match="refusing global input"):
+        with pytest.raises(ActionError, match=r"target window|another window"):
             actions._wpf_mouse_click(el)
         assert events == []
     else:
@@ -362,7 +362,7 @@ def test_mouse_part_and_missing_part(mouse):
 def test_mouse_rejects_foreground_change(mouse, monkeypatch):
     _client, el, _state, events = mouse
     monkeypatch.setattr(actions.win32, "GetForegroundWindow", lambda: 999)
-    with pytest.raises(ActionError, match="foreground"):
+    with pytest.raises(ActionError, match="focus"):
         actions.click(el, mode="mouse")
     assert not events
 
@@ -416,7 +416,7 @@ def test_checked_does_not_converge(target, monkeypatch):
     _client, el = target
     monkeypatch.setattr(actions, "_short", lambda el: "target")
     monkeypatch.setattr(actions, "_wpf_act", lambda *args: None)
-    with pytest.raises(ActionError, match="did not reach the On state"):
+    with pytest.raises(ActionError, match="change target to On"):
         actions.set_checked(el, True)
 
 
@@ -493,7 +493,7 @@ def test_mouse_rejects_foreign_window(mouse, monkeypatch, failure):
         monkeypatch.setattr(actions.win32, "WindowFromPoint", lambda point: 124)
         monkeypatch.setattr(actions.win32, "root_window", lambda hwnd: 123)
         monkeypatch.setattr(actions.win32, "window_pid", lambda hwnd: 99 if hwnd == 124 else 42)
-    with pytest.raises(ActionError, match="refusing global input"):
+    with pytest.raises(ActionError, match=r"target window|another window"):
         actions.click(el, mode="mouse")
     assert not events
 
@@ -690,7 +690,7 @@ def test_wpf_negative_and_unsupported_regex(item_target):
     with pytest.raises(ElementNotFoundError):
         actions.select(el, -1)
     assert not client.calls
-    with pytest.raises(InvalidLocatorError, match="Unsupported WPF item locator"):
+    with pytest.raises(InvalidLocatorError, match="with this locator"):
         actions.select(el, re.compile("x", re.ASCII))
 
 
