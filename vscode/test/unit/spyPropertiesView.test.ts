@@ -2562,6 +2562,15 @@ describe("managed sidebar layout regressions", () => {
     expect(view.doc.querySelector('[data-name="Leaf"]')?.getAttribute("data-depth")).toBe("3");
     expect(view.errors).toEqual([]);
   });
+  it("lets the page scroll the Properties view in a narrow panel, so no inner box captures the sticky rows", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    view.doc.querySelector("#details")!.classList.add("inspector-narrow");
+    for (const selector of ["#details .inspector-columns", "#properties-pane"]) {
+      const style = view.dom.window.getComputedStyle(view.doc.querySelector(selector)!);
+      expect([selector, style.overflowY || style.overflow]).toEqual([selector, "visible"]);
+      expect([selector, style.display]).toEqual([selector, "block"]);
+    }
+  });
   it("keeps the reader's scroll position when the rows are rebuilt", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
     // jsdom has no scrolling element; browsers scroll the root element of this view.
@@ -2572,8 +2581,17 @@ describe("managed sidebar layout regressions", () => {
     // Emptying the table for the rebuild makes the page shorter; a layout read then lets the browser clamp the scroll.
     const rows = view.doc.querySelector<HTMLElement>("#sidebar-rows")!, empty = rows.replaceChildren.bind(rows);
     rows.replaceChildren = (...nodes: (Node | string)[]) => { top = 0; empty(...nodes); };
+    // Rows are 30px tall and move with the scroll position, so the first row in view can be found again.
+    Object.defineProperty(view.dom.window.Element.prototype, "getBoundingClientRect", { configurable: true, value(this: Element) { const index = [...rows.children].indexOf(this), y = index < 0 ? 0 : index * 30 - top; return { top: y, bottom: y + 30, left: 0, right: 0, width: 0, height: 30, x: 0, y, toJSON() { return {}; } }; } });
     view.send(managed({ sequence: 3 }));
     expect(top).toBe(400);
+    // Content that grows above the visible rows (here one more row before them) keeps the same row in place.
+    const keyAt = (index: number) => (rows.children[index] as HTMLElement).dataset.key;
+    const net = [...rows.children].findIndex((row) => (row as HTMLElement).dataset.key?.startsWith(".NET/"));
+    top = (net + 1) * 30; const anchor = keyAt(net + 1);
+    view.send(managed({ sequence: 4, rows: [{ member: member("Added"), value: { status: "ok", kind: "string", scalar: "x" } }, ...(managed().rows as unknown[])] }));
+    expect(keyAt(net + 2)).toBe(anchor);
+    expect(top).toBe((net + 2) * 30);
     expect(view.errors).toEqual([]);
   });
   it("keeps nested fields together, distinguishes duplicates, and scrolls to the parent", () => {

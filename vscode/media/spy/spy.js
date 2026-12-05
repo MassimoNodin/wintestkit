@@ -1571,9 +1571,11 @@
   window.addEventListener("resize", scheduleSticky);
   function renderSidebar() {
     const body = element("sidebar-rows"), empty = element("sidebar-empty");
-    // Rebuilding empties the table; anything that measures layout meanwhile would let the browser clamp the
-    // scroll position to the shorter page. Keep where the reader was.
+    // Rebuilding replaces every row, so the browser cannot keep the reader's place: a half-built page clamps the
+    // scroll, and values that grow above the visible rows push them down. Note the first row in view (sticky
+    // parents excluded) and put the same row back at the same height after the rebuild.
     const page = document.scrollingElement, pageTop = page ? page.scrollTop : 0;
+    const anchor = pageTop > 0 ? [...body.querySelectorAll("tr.sidebar-row:not(.managed-open)")].map((row) => ({ key: row.dataset.key, top: row.getBoundingClientRect().top })).find((row) => row.top >= 0) : undefined;
     const focusedKey = document.activeElement?.closest?.("tr.sidebar-row")?.dataset?.key;
     const formField = document.activeElement?.closest?.("tr.invoke-row") ? document.activeElement : undefined;
     const formFocus = formField && { id: formField.id, caret: typeof formField.selectionStart === "number" ? [formField.selectionStart, formField.selectionEnd] : undefined };
@@ -1816,7 +1818,11 @@
       element(id).title = labelCopy[field] ? title : templateParts ? "Labels read with template parts shown cannot be pasted into code" : "This object has no label the Python library can read";
     }
     fitNameColumn();
-    if (page && page.scrollTop !== pageTop) page.scrollTop = pageTop;
+    if (page && pageTop > 0) {
+      const same = anchor && rowByKey(anchor.key);
+      if (same) { const shift = same.getBoundingClientRect().top - anchor.top; if (shift) page.scrollTop += shift; }
+      else if (page.scrollTop !== pageTop) page.scrollTop = pageTop;
+    }
     layoutStickyParents();
     if (focusedKey !== undefined) rowByKey(focusedKey)?.focus({ preventScroll: true });
     const refocused = formFocus?.id ? element(formFocus.id) : undefined;
