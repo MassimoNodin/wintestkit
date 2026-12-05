@@ -27,6 +27,22 @@ def test_action_failure_first_lines_are_plain() -> None:
         assert not banned.search(str(caught.value).splitlines()[0])
 
 
+def test_wait_failure_first_line_is_plain() -> None:
+    from wintestkit.engine.waits import wait_until
+    from wintestkit.errors import WaitTimeoutError
+
+    with pytest.raises(WaitTimeoutError) as caught:
+        wait_until(lambda: None, 0, description='Page.save_button *[clr:Name="Save"] to exist')
+    first = str(caught.value).splitlines()[0]
+    assert first == "Page.save_button isn't there. Check its locator, or wait for it with timeout=."
+    assert not re.search(
+        r"\b(?:UIA|agent|payload|session|node|runtime id|dispatcher|deadline|budget|"
+        r"peer|hwnd|COM|PID|handle|[A-Za-z]+Pattern|[A-Za-z]+Error)\b|\*\[",
+        first,
+        re.IGNORECASE,
+    )
+
+
 def test_other_failure_first_lines_are_plain(monkeypatch: pytest.MonkeyPatch) -> None:
     from wintestkit import keyboard, runtime
     from wintestkit.engine import dates, table
@@ -48,3 +64,25 @@ def test_other_failure_first_lines_are_plain(monkeypatch: pytest.MonkeyPatch) ->
         first = str(caught.value).splitlines()[0]
         assert first.startswith(expected)
         assert not banned.search(first)
+
+
+@pytest.mark.parametrize("kind", ["not_found", "ambiguous"])
+def test_locator_failure_first_line_names_element(kind: str) -> None:
+    from types import SimpleNamespace
+
+    from wintestkit.engine.diagnose import Diagnostic
+    from wintestkit.errors import AmbiguousElementError, ElementNotFoundError
+    from wintestkit.model import BoundControl
+
+    diagnostic = Diagnostic(kind, "technical details", "locator", "window", 2)
+    error = (AmbiguousElementError if kind == "ambiguous" else ElementNotFoundError)(diagnostic)
+    named = BoundControl.named_error(SimpleNamespace(qualname="Page.dialog"), error)
+    first = str(named).splitlines()[0]
+    assert "Page.dialog" in first
+    assert not re.search(
+        r"\b(?:UIA|agent|payload|session|node|runtime id|dispatcher|deadline|budget|"
+        r"peer|hwnd|COM|PID|handle|[A-Za-z]+Pattern|[A-Za-z]+Error)\b|\*\[|WPFObject\(",
+        first,
+        re.IGNORECASE,
+    )
+    assert named.diagnostic.kind == kind

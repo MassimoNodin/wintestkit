@@ -717,7 +717,9 @@ def _chain(parent: Parent, steps: Sequence[labels.Step]) -> Any:
             ]
             if len(selected) != 1:
                 message = (
-                    f"{step}: adapter index {adapter.index}; found indexes {indexes}; "
+                    "Couldn't find the element. Check its locator or open the Spy "
+                    "to see what's there.\n"
+                    f"Details: {step}: adapter index {adapter.index}; found indexes {indexes}; "
                     f"expected exactly one match, found {len(selected)}"
                 )
                 raise ElementNotFoundError(

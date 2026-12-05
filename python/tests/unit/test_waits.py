@@ -116,7 +116,10 @@ def test_false_and_none_mean_not_yet_but_zero_is_a_value(fake_time: FakeTime) ->
 def test_timeout_raises_wait_timeout_error(fake_time: FakeTime) -> None:
     with pytest.raises(WaitTimeoutError) as exc_info:
         wait_until(lambda: None, 1.0, description="the status to change")
-    assert str(exc_info.value) == "Timed out after 1.0s waiting for the status to change"
+    assert (
+        str(exc_info.value)
+        == "The status to change didn't happen within 1 s. Check that it happens, or wait longer with timeout=.\nDetails: waiting for the status to change."
+    )
     assert exc_info.value.waited == pytest.approx(1.0)
     assert exc_info.value.last_error is None
     assert fake_time.now == pytest.approx(1.0)
@@ -184,14 +187,17 @@ def test_zero_timeout_is_a_single_attempt(fake_time: FakeTime) -> None:
     def fn() -> None:
         calls[0] += 1
 
-    with pytest.raises(WaitTimeoutError, match=r"^Condition not met: x$"):
+    with pytest.raises(
+        WaitTimeoutError,
+        match=r"^.* isn't true\. Check the condition, or wait with timeout=",
+    ):
         wait_until(fn, 0, description="x")
     assert calls[0] == 1
     assert fake_time.sleeps == []
 
 
 def test_zero_timeout_missing_element(fake_time: FakeTime) -> None:
-    with pytest.raises(WaitTimeoutError, match=r"^Not found: MainPage\.content$"):
+    with pytest.raises(WaitTimeoutError, match=r"Details: waiting for MainPage\.content to exist"):
         wait_until(lambda: None, 0, description="MainPage.content to exist")
 
 
@@ -348,7 +354,7 @@ def test_wait_retries_busy_deadline_and_preserves_normal_timeout(fake_time):
         calls += 1
         raise InspectorDeadlineError("busy", code="timeout", busy=True)
 
-    with pytest.raises(WaitTimeoutError, match=r"Timed out after 0\.3s waiting for status"):
+    with pytest.raises(WaitTimeoutError, match=r"Details: waiting for status"):
         wait_until(poll, 0.3, description="status")
     assert calls > 1
 
@@ -363,9 +369,7 @@ def test_wait_propagates_deadline_before_outer_budget(fake_time):
 
 def test_wait_for_state_timeout_message(fake_time: FakeTime) -> None:
     element = FakeElement("Button", "x")
-    with pytest.raises(
-        WaitTimeoutError, match=r"Timed out after 0\.5s waiting for x to be disabled"
-    ):
+    with pytest.raises(WaitTimeoutError, match=r"Details: waiting for x to be disabled"):
         wait_for_state(lambda: element, "disabled", 0.5, "x to be disabled")  # type: ignore[arg-type,return-value]
 
 

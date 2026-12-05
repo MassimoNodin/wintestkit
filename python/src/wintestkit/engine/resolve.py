@@ -597,7 +597,10 @@ def _named_after_index(
         Diagnostic(
             kind="not_found",
             message=(
-                f"{element.info().short()} is number {index + 1} among its siblings of that "
+                "Couldn't find the element. Check its locator or open the Spy "
+                "to see what's there.\n"
+                f"Details: {element.info().short()} is number {index + 1} "
+                "among its siblings of that "
                 f"class, but its name does not match {describe_matcher(expected)}"
             ),
             locator=full.describe(),

@@ -275,11 +275,15 @@ def diagnose_window(
     ambiguous). ``candidates`` are all windows that were examined (defaults to the app's windows).
     """
     __tracebackhide__ = True
+    window_name = f" {wl.title!r}" if isinstance(wl.title, str) else ""
     if _quiet.get() and len(matches) <= 1:
         described = wl.describe()
         return Diagnostic(
             kind="window_not_found",
-            message=f"No window matches {described}",
+            message=(
+                f"Couldn't find the{window_name} window. Check that it's open.\n"
+                f"Details: {described}"
+            ),
             locator=described,
             searched_in=f"Application {wl.process or app.process_name}",
             match_count=0,
@@ -299,7 +303,8 @@ def diagnose_window(
         return Diagnostic(
             kind="ambiguous",
             message=(
-                f"{len(matches)} windows match {described} for {process}; add index= to pick one"
+                f"{len(matches)} windows match. Make the locator more specific.\n"
+                f"Details: {described} for {process}; add index= to pick one"
             ),
             locator=described,
             searched_in=f"Application {process}",
@@ -324,7 +329,10 @@ def diagnose_window(
     scored.sort(key=lambda pair: -pair[0])
     return Diagnostic(
         kind="window_not_found",
-        message=f"No window matches {described} for {process} (open windows: {titles})",
+        message=(
+            f"Couldn't find the{window_name} window. Check that it's open.\n"
+            f"Details: {described} for {process}; open windows: {titles}"
+        ),
         locator=described,
         searched_in=f"Application {process}",
         match_count=0,
@@ -419,7 +427,12 @@ def diagnose_not_found(
     if _quiet.get():
         return Diagnostic(
             kind="not_found",
-            message=f"No element matches {link.describe_link(include_item=False)} in {searched_in}",
+            message=(
+                f"Couldn't find the element. Check its locator or open the Spy "
+                "to see what's there.\n"
+                f"Details: locator {link.describe_link(include_item=False)}; "
+                f"searched in {searched_in}"
+            ),
             locator=full_locator.describe(),
             searched_in=searched_in,
             match_count=0,
@@ -445,7 +458,13 @@ def diagnose_not_found(
         Candidate(info, score, mismatches)
         for score, _, _, info, mismatches in scored[:MAX_CANDIDATES]
     )
-    message = f"No element matches {link.describe_link(include_item=False)} in {searched_in}"
+    message = (
+        f"Couldn't find the element. Check its locator or open the Spy "
+        "to see what's there.\n"
+        f"Details: locator {link.describe_link(include_item=False)}; "
+        f"searched in {searched_in}; "
+        f"searched {len(descendants)} elements"
+    )
     if candidates:
         best = candidates[0]
         names = [m.property for m in best.mismatches[:2]]
@@ -484,8 +503,8 @@ def diagnose_ambiguous(
     return Diagnostic(
         kind="ambiguous",
         message=(
-            f"{_count_text(len(matches))} {described} in {searched_in}; "
-            "add within= or index= to pick one"
+            f"The locator matches {len(matches)} elements. Make its locator more specific.\n"
+            f"Details: {described} in {searched_in}; add within= or index= to pick one"
         ),
         locator=full_locator.describe(),
         searched_in=searched_in,
@@ -540,7 +559,8 @@ def diagnose_within_failed(link: Locator, inner: Diagnostic, full_locator: Locat
     return Diagnostic(
         kind="within_failed",
         message=(
-            f"Could not resolve {link.describe_link(include_item=False)} "
+            "Couldn't find the element. Check its locator or open the Spy to see what's there.\n"
+            f"Details: could not resolve {link.describe_link(include_item=False)} "
             f"(needed by {full_locator.describe()}): {inner.message}"
         ),
         locator=full_locator.describe(),

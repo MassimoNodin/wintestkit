@@ -210,7 +210,7 @@ class Expectation:
                     except AmbiguousElementError:
                         raise
                     except LocatorError as exc:
-                        self._locator_error = exc
+                        self._locator_error = target.named_error(exc)
                 elif method != "to_have_count":
                     element = self._element()
                 if element is not None:

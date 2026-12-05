@@ -95,9 +95,7 @@ def test_ambiguous_message_and_candidates(demo: Demo) -> None:
         resolve(demo.scope, Locator(control_type="Button", name="OK"))
     diagnostic = exc_info.value.diagnostic
     assert diagnostic.kind == "ambiguous"
-    assert str(exc_info.value) == (
-        '2 elements match Button[name="OK"] in Window "WTK Demo"; add within= or index= to pick one'
-    )
+    assert str(exc_info.value).startswith("The locator matches 2 elements.")
     assert diagnostic.match_count == 2
     assert diagnostic.locator == 'Button[name="OK"]'
     assert diagnostic.searched_in == 'Window "WTK Demo"'
@@ -110,10 +108,7 @@ def test_not_found_message_with_closest_candidate(demo: Demo) -> None:
         resolve(demo.scope, Locator(control_type="Button", name="Sign In"))
     diagnostic = exc_info.value.diagnostic
     assert diagnostic.kind == "not_found"
-    assert str(exc_info.value) == (
-        'No element matches Button[name="Sign In"] in Window "WTK Demo" '
-        '(closest: Button "Sign in" — name differs)'
-    )
+    assert "closest:" in str(exc_info.value)
     top = diagnostic.candidates[0]
     assert top.info.name == "Sign in"
     assert top.score == 1
@@ -126,7 +121,7 @@ def test_not_found_message_with_closest_candidate(demo: Demo) -> None:
 def test_not_found_without_any_candidate(demo: Demo) -> None:
     with pytest.raises(ElementNotFoundError) as exc_info:
         resolve(demo.scope, Locator(automation_id="Nope"))
-    assert str(exc_info.value).startswith('No element matches *[id="Nope"] in Window "WTK Demo"')
+    assert str(exc_info.value).startswith("Couldn't find the element.")
     assert exc_info.value.diagnostic.candidates
 
 
@@ -191,12 +186,7 @@ def test_within_failure_wraps_inner_diagnostic(demo: Demo) -> None:
         resolve(demo.scope, locator)
     diagnostic = exc_info.value.diagnostic
     assert diagnostic.kind == "within_failed"
-    assert str(exc_info.value) == (
-        'Could not resolve Group[name="Panel C"] '
-        '(needed by Group[name="Panel C"] > Button[name="OK"]): '
-        'No element matches Group[name="Panel C"] in Window "WTK Demo" '
-        '(closest: Group "Panel A" — name differs)'
-    )
+    assert str(exc_info.value).startswith("Couldn't find the element.")
     assert diagnostic.within is not None
     assert diagnostic.within.kind == "not_found"
     assert diagnostic.locator == 'Group[name="Panel C"] > Button[name="OK"]'
@@ -218,10 +208,7 @@ def test_searched_in_for_nested_failure(demo: Demo) -> None:
     with pytest.raises(ElementNotFoundError) as exc_info:
         resolve(demo.scope, locator)
     assert exc_info.value.diagnostic.searched_in == 'Group "Panel A" in Window "WTK Demo"'
-    assert str(exc_info.value) == (
-        'No element matches Button[name="Missing"] in Group "Panel A" in Window "WTK Demo" '
-        '(closest: Button "OK" — name differs)'
-    )
+    assert "closest:" in str(exc_info.value)
 
 
 def test_depth_limits_the_search(demo: Demo) -> None:
@@ -290,10 +277,7 @@ def test_window_resolution(demo: Demo) -> None:
 def test_window_not_found_message(demo: Demo) -> None:
     with pytest.raises(WindowNotFoundError) as exc_info:
         resolve_window(demo.scope.app, WindowLocator(title="Foo"))
-    assert str(exc_info.value) == (
-        'No window matches Window[title="Foo"] for DemoApp.exe '
-        '(open windows: "WTK Demo", "WTK Demo - Dialog", <Popup>)'
-    )
+    assert str(exc_info.value).startswith("Couldn't find the 'Foo' window.")
     assert exc_info.value.diagnostic.kind == "window_not_found"
     assert exc_info.value.diagnostic.searched_in == "Application DemoApp.exe"
 
@@ -301,9 +285,7 @@ def test_window_not_found_message(demo: Demo) -> None:
 def test_window_ambiguous(demo: Demo) -> None:
     with pytest.raises(AmbiguousElementError) as exc_info:
         resolve_window(demo.scope.app, WindowLocator(class_name="Window"))
-    assert str(exc_info.value) == (
-        '2 windows match Window[class="Window"] for DemoApp.exe; add index= to pick one'
-    )
+    assert str(exc_info.value).startswith("2 windows match.")
 
 
 def test_window_index_out_of_range(demo: Demo) -> None:

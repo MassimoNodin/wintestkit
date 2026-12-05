@@ -19,6 +19,7 @@ import re
 import time
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import FrameType
 from typing import (
@@ -1142,11 +1143,30 @@ class BoundControl(_BoundBase):
 
     def resolve_once(self) -> TargetElement:
         __tracebackhide__ = True
-        element = resolve(_scope(self.page), self.locator)
+        try:
+            element = resolve(_scope(self.page), self.locator)
+        except (ElementNotFoundError, AmbiguousElementError) as error:
+            raise self.named_error(error) from None
         runtime.record_backend(element)
         if self.definition.validate:
             self.check_type(element)
         return element
+
+    def named_error(self, error: LocatorError) -> LocatorError:
+        __tracebackhide__ = True
+        diagnostic = error.diagnostic
+        if isinstance(error, AmbiguousElementError):
+            first = (
+                f"{self.qualname} matches {diagnostic.match_count} elements. "
+                "Make its locator more specific."
+            )
+        else:
+            first = (
+                f"Couldn't find {self.qualname}. Check its locator or open the Spy "
+                "to see what's there."
+            )
+        updated = replace(diagnostic, message=f"{first}\nDetails: {diagnostic.message}")
+        return type(error)(updated)
 
     def _actionable(self, timeout: float | None) -> TargetElement:
         """Wait for the element as the ``actionability`` setting says.
@@ -1215,17 +1235,15 @@ class BoundControl(_BoundBase):
                         raise
                 except (LocatorError, UIAError):
                     pass
+            state = unmet[0].removeprefix("to be ") if unmet[0] != "to exist" else "there"
             raise WaitTimeoutError(
                 (
-                    f"Timed out after {budget:.1f}s waiting for {self._description()} {unmet[0]}"
+                    f"{self.qualname} isn't {state} after {budget:g} s. "
+                    "Check its state, or wait longer with timeout=."
                     if budget
-                    else (
-                        f"Not found: {self._description()}"
-                        if unmet[0] == "to exist"
-                        else f"Not ready: {self._description()} was found but is not "
-                        f"{unmet[0].removeprefix('to be ')}"
-                    )
-                ),
+                    else f"{self.qualname} isn't {state}. Check its state, or wait with timeout=."
+                )
+                + f"\nDetails: waiting for {self._description()} {unmet[0]}.",
                 last_error=exc.last_error,
                 waited=exc.waited,
             ) from None
@@ -2172,7 +2190,10 @@ def _find_row_diagnostic(bound: BoundControl, column: int | str, shown: str, row
     description = bound.locator.describe()
     return Diagnostic(
         kind="not_found",
-        message=f"No row with {column!r} = {shown!r} in {bound.qualname} ({rows} rows scanned)",
+        message=(
+            f"Couldn't find a matching row in {bound.qualname}. Check its value.\n"
+            f"Details: column {column!r}, value {shown!r}; scanned {rows} rows."
+        ),
         locator=description,
         searched_in=bound.qualname,
         match_count=0,

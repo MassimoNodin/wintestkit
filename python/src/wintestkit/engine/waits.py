@@ -99,16 +99,39 @@ def wait_until[T](
         last_error.message += suffix
         last_error.args = (last_error.message,)
         raise last_error
-    raise WaitTimeoutError(
-        (
-            f"Timed out after {timeout:.1f}s waiting for {description}"
+    # Descriptions may include a locator after the test author's element name.
+    import re
+
+    plain = re.sub(r"\s+(?:\*|\w+)\[[^\n]*?\](?=\s+to\s|$)", "", description)
+    plain = plain[:1].upper() + plain[1:]
+    if plain.endswith(" to exist"):
+        subject = plain.removesuffix(" to exist")
+        message = (
+            f"{subject} didn't appear within {timeout:g} s. "
+            "Check that it opens, or wait longer with timeout=."
             if timeout
-            else (
-                f"Not found: {description.removesuffix(' to exist')}"
-                if description.endswith(" to exist")
-                else f"Condition not met: {description}"
-            )
-        ),
+            else f"{subject} isn't there. Check its locator, or wait for it with timeout=."
+        )
+    elif plain.endswith((" to be gone", " not to exist")):
+        subject = plain.removesuffix(" to be gone").removesuffix(" not to exist")
+        message = (
+            f"{subject} is still there after {timeout:g} s. "
+            "Check that it closes, or wait longer with timeout=."
+            if timeout
+            else f"{subject} is still there. Check that it closes, or wait with timeout=."
+        )
+    elif not timeout and " to be " in plain:
+        subject, state = plain.split(" to be ", 1)
+        message = f"{subject} isn't {state}. Check the condition, or wait with timeout=."
+    else:
+        message = (
+            f"{plain} didn't happen within {timeout:g} s. "
+            "Check that it happens, or wait longer with timeout=."
+            if timeout
+            else f"{plain} isn't true. Check the condition, or wait with timeout=."
+        )
+    raise WaitTimeoutError(
+        message + f"\nDetails: waiting for {description}.",
         last_error=last_error,
         waited=waited,
     )

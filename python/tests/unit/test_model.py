@@ -542,7 +542,7 @@ def test_actions_time_out_naming_the_unmet_state(
     with pytest.raises(WaitTimeoutError) as exc_info:
         page.sign_in.click(timeout=2)
     assert str(exc_info.value) == (
-        'Timed out after 2.0s waiting for MainPage.sign_in Button[name="Sign in"] to be enabled'
+        'MainPage.sign_in isn\'t enabled after 2 s. Check its state, or wait longer with timeout=.\nDetails: waiting for MainPage.sign_in Button[name="Sign in"] to be enabled.'
     )
 
 
@@ -558,7 +558,7 @@ def test_zero_timeout_names_unactionable_state(
     with pytest.raises(WaitTimeoutError) as error:
         page.sign_in.click(timeout=0)
     assert str(error.value) == (
-        f'Not ready: MainPage.sign_in Button[name="Sign in"] was found but is not {state}'
+        f'MainPage.sign_in isn\'t {state}. Check its state, or wait with timeout=.\nDetails: waiting for MainPage.sign_in Button[name="Sign in"] to be {state}.'
     )
 
 
@@ -590,7 +590,7 @@ def test_action_deadline_preserves_disabled_state(
         page.sign_in.click(timeout=1)
     assert str(error.value) == str(uia_error.value)
     assert str(error.value) == (
-        'Timed out after 1.0s waiting for MainPage.sign_in Button[name="Sign in"] to be enabled'
+        'MainPage.sign_in isn\'t enabled after 1 s. Check its state, or wait longer with timeout=.\nDetails: waiting for MainPage.sign_in Button[name="Sign in"] to be enabled.'
     )
     assert calls == 2
 
@@ -621,7 +621,7 @@ def test_offscreen_managed_element_does_not_map_virtualized_pattern(
         return False
 
     monkeypatch.setattr(model.patterns, "has_pattern", has_pattern)
-    with pytest.raises(WaitTimeoutError, match="was found but is not visible"):
+    with pytest.raises(WaitTimeoutError, match="to be visible"):
         page.sign_in.click(timeout=0)
     assert "ScrollItem" in names
     assert "VirtualizedItem" not in names
@@ -731,7 +731,8 @@ def test_resolve_error_message_carries_the_diagnostic(page: MainPage, recorder: 
     recorder.error = not_found('No element matches Button[name="Sign in"] in Window "WTK Demo"')
     with pytest.raises(ElementNotFoundError) as exc_info:
         page.sign_in.resolve(timeout=0)
-    assert str(exc_info.value) == ('No element matches Button[name="Sign in"] in Window "WTK Demo"')
+    assert str(exc_info.value).startswith("Couldn't find MainPage.sign_in.")
+    assert exc_info.value.diagnostic.message == str(exc_info.value)
 
 
 def test_element_gone_mid_action_is_retried_once(
