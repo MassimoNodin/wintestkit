@@ -1815,6 +1815,23 @@ describe("Basic view pins", () => {
   const toggleMode = (view: ReturnType<typeof open>) => (view.doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
   const sent = (view: ReturnType<typeof open>) => view.posts.filter((post) => post.type === "basicProperty" || post.type === "resetBasicProperties");
 
+  it("keeps an open object's members out of the Basic view unless the object itself is shown there", () => {
+    const fact = (name: string, scalar: string) => ({ member: member(name, { category: "typeMetadata", memberKey: `type:${name}`, pathSegment: { kind: "type", name } }), value: { status: "ok", kind: "string", scalar } });
+    const object = (name: string) => ({ id: name, member: member(name), value: { status: "ok", kind: "object" }, children: [fact("Name", `${name}Type`), fact("FullName", `Sample.${name}Type`)] });
+    const view = advanced([".NET/ClrClassName", ".NET/ClrFullClassName", ".NET/Pinned"]);
+    view.send(managed({ sequence: 2, rows: [fact("Name", "GridView"), fact("FullName", "Sample.GridView"), object("Loose"), object("Pinned")] }));
+    for (const name of ["Loose", "Pinned"]) (view.doc.querySelector(`[data-name="${name}"] .property-toggle`) as HTMLButtonElement).click();
+    const values = () => [...view.doc.querySelectorAll<HTMLTableRowElement>("#sidebar-rows tr[data-name]")].map((row) => row.querySelector("td")?.textContent ?? "");
+    expect(values()).toEqual(expect.arrayContaining(["LooseType", "PinnedType"]));
+    toggleMode(view);
+    // The unpinned object's members share names with pinned top-level rows (ClrClassName), but stay hidden with their parent.
+    expect(values()).not.toContain("LooseType");
+    expect(values()).not.toContain("Sample.LooseType");
+    expect(values()).toEqual(expect.arrayContaining(["GridView", "Sample.GridView", "PinnedType", "Sample.PinnedType"]));
+    expect(view.names()).not.toContain("Loose");
+    expect(view.errors).toEqual([]);
+  });
+
   it("shows exactly the stored rows that exist for the object, grouped as the full list is", () => {
     const view = open("properties-view");
     view.send(...hostSession(), { ...basicState, basicProperties: ["Standard/Name", "Extended/AutomationId", ".NET/Content", "Win32 Window/Text", "UI Automation/ClassName", "Standard/Missing"] });

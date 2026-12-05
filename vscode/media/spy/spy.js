@@ -1600,7 +1600,16 @@
     const everything = sidebarShowAll || !!query;
     const pinnedOnly = sidebarTab === "properties" && !everything;
     const group = (name, rows) => {
-      const matched = rows.filter((row) => (name === "Process" || (name === "Standard" && selectedProperties?.process) || !pinnedOnly || basicSet.has(name + "/" + row.name)) && (row.searchContext || matches(row.name, row.value)));
+      // A nested row is in the Basic view when its parent is shown there, or when it is pinned itself under its
+      // own key (the one its pin uses). Its bare name alone would match an unrelated top-level pin (ClrClassName).
+      const shownAt = [];
+      const inBasic = (row) => {
+        const depth = row.depth || 1, key = name + "/" + (depth > 1 ? row.rowKey || row.name : row.name);
+        const shown = name === "Process" || (name === "Standard" && selectedProperties?.process) || !pinnedOnly || basicSet.has(key) || (depth > 1 && !!shownAt[depth - 1]);
+        shownAt[depth] = shown;
+        return shown;
+      };
+      const matched = rows.filter((row) => inBasic(row) && (row.searchContext || matches(row.name, row.value)));
       const emptyBindings = name === "Bindings" && !matched.length && !query && sidebarShowAll && managedSnapshot?.object;
       if (!matched.length && !emptyBindings) return;
       if (body.children.length) {
