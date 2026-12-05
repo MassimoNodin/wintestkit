@@ -165,7 +165,7 @@ def test_bad_config_is_a_usage_error(pytester: pytest.Pytester) -> None:
     pytester.makepyfile("def test_x(): pass")
     result = pytester.runpytest("-p", "no:cacheprovider")
     assert result.ret == pytest.ExitCode.USAGE_ERROR
-    result.stderr.fnmatch_lines(["*tool.wintestkit.launch*invalid value*"])
+    result.stderr.fnmatch_lines(["*setting launch*invalid value*"])
 
 
 def test_per_test_launches_and_closes_each_time(
@@ -324,7 +324,7 @@ def test_attach_without_an_app_section_errors(pytester: pytest.Pytester) -> None
     pytester.makepyfile("def test_x(app): pass")
     result = pytester.runpytest("-p", "no:cacheprovider", "--wtk-launch=attach")
     assert result.ret != 0
-    result.stderr.fnmatch_lines(["*attach*needs*"])
+    result.stderr.fnmatch_lines(["*configured for attach*"])
 
 
 def test_page_factory_binds_a_page_class(pytester: pytest.Pytester, fake_apps: list[str]) -> None:

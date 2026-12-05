@@ -392,7 +392,7 @@ def test_unknown_log_level_is_a_usage_error(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["--root", str(project), "--log-level", "LOUD", "discover"]) == 2
-    assert "unknown log level" in capsys.readouterr().err
+    assert "Unknown log level" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -431,8 +431,8 @@ def test_internal_errors_hint_at_debug_logging(
     monkeypatch.setattr(discover_command, "run", boom)
     assert main(["--root", str(project), "discover"]) == 4
     err = capsys.readouterr().err
-    assert "wtk: internal error: kaboom" in err
-    assert "--log-level DEBUG" in err
+    assert "The command could not finish. Save diagnostics and report it." in err
+    assert "kaboom" not in err
     assert "Traceback" not in err
     assert main(["--root", str(project), "--log-level", "DEBUG", "discover"]) == 4
     assert "Traceback" in capsys.readouterr().err

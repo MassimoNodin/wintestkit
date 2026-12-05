@@ -81,7 +81,8 @@ def test_errors_close(setup_agent, code, hint):
     check = doctor._check_wpf_agent(cfg)
     assert check.status == ("warn" if code == "agentVersionMismatch" else "fail")
     title, step, actions = inspector_message(code, "app")
-    assert check.detail == f"{title} {step}" and hint in check.detail
+    assert check.detail == title and hint in check.hint
+    assert check.hint == step
     assert code not in check.detail and "failure" not in check.detail
     assert check.code == code and check.actions == actions
     assert check.details["technical"] == "failure"
@@ -165,7 +166,7 @@ def test_launch_failure(setup_agent, monkeypatch):
 
     monkeypatch.setattr(App, "launch", fail)
     check = doctor._check_wpf_agent(cfg, launch=True)
-    assert check.status == "fail" and "window" in check.detail
+    assert check.status == "fail" and "inspector check" in check.detail
 
 
 def test_launched_app_already_attached_fails(setup_agent, monkeypatch):
@@ -185,7 +186,7 @@ def test_launched_app_already_attached_fails(setup_agent, monkeypatch):
     assert check.status == "fail" and "alreadyAttached" not in check.detail
     assert check.code == "alreadyAttached"
     assert check.next_step == inspector_error_hint("alreadyAttached", app="app")
-    assert check.detail.endswith(check.next_step)
+    assert check.hint == check.next_step
 
 
 @pytest.mark.parametrize("code", ["timeout", "injectionStalled"])
@@ -199,9 +200,10 @@ def test_attach_timeout_is_retryable(setup_agent, code):
     check = doctor._check_wpf_agent(cfg)
     assert check.status == "warn"
     title, step, actions = inspector_message(code, "app")
-    assert check.detail == f"{title} {step}"
+    assert check.detail == title
+    assert check.hint == step
     assert check.code == code and check.actions == actions and "retry" in actions
-    assert "again" in check.detail and code not in check.detail
+    assert "again" in check.hint and code not in check.detail
 
 
 def test_loaded_agent_report(setup_agent, monkeypatch, tmp_path):

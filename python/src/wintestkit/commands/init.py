@@ -82,10 +82,14 @@ def run(args: argparse.Namespace) -> int:
         config = tomllib.loads(original)
     except tomllib.TOMLDecodeError as error:
         raise common.CommandError(
-            f"cannot update invalid pyproject.toml: {error}", common.EXIT_USAGE
+            "pyproject.toml has a syntax error, so wtk init cannot update it. "
+            "Fix the file and run it again.",
+            common.EXIT_USAGE,
         ) from error
     if args.args and not args.app:
-        raise common.CommandError("--args needs --app", common.EXIT_USAGE)
+        raise common.CommandError(
+            "--args needs an application. Add --app with the application path.", common.EXIT_USAGE
+        )
     app_path = Path(args.app) if args.app else None
     additions: list[str] = []
     tool_value: object = config.get("tool", {})
@@ -94,7 +98,8 @@ def run(args: argparse.Namespace) -> int:
         not isinstance(tool.get(section, {}), dict) for section in ("pytest", "wintestkit")
     ):
         raise common.CommandError(
-            "tool, tool.pytest and tool.wintestkit must be TOML tables",
+            "pyproject.toml has invalid project settings. "
+            "Fix the tool, tool.pytest and tool.wintestkit tables.",
             common.EXIT_USAGE,
         )
     if "ini_options" not in tool.get("pytest", {}):
@@ -106,7 +111,9 @@ def run(args: argparse.Namespace) -> int:
             tomllib.loads(combined)
         except tomllib.TOMLDecodeError as error:
             raise common.CommandError(
-                f"cannot extend pyproject.toml tables: {error}", common.EXIT_USAGE
+                "wtk init cannot update pyproject.toml. "
+                "Check the project settings and run it again.",
+                common.EXIT_USAGE,
             ) from error
         root.mkdir(parents=True, exist_ok=True)
         config_path.write_text(combined, encoding="utf-8")

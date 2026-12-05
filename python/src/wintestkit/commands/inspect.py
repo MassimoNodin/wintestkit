@@ -18,9 +18,13 @@ def _depth(value: str) -> int:
     try:
         depth = int(value)
     except ValueError as exc:
-        raise argparse.ArgumentTypeError("depth must be an integer") from exc
+        raise argparse.ArgumentTypeError(
+            "The depth is invalid. Enter a whole number from 0 to 50."
+        ) from exc
     if not 0 <= depth <= 50:
-        raise argparse.ArgumentTypeError("depth must be between 0 and 50")
+        raise argparse.ArgumentTypeError(
+            "The depth is out of range. Enter a whole number from 0 to 50."
+        )
     return depth
 
 
@@ -34,7 +38,9 @@ def _point(value: str) -> tuple[int, int]:
             raise ValueError
         return point
     except ValueError as exc:
-        raise argparse.ArgumentTypeError("point must be X,Y with signed 32-bit integers") from exc
+        raise argparse.ArgumentTypeError(
+            "The point is invalid. Enter two whole-number coordinates as X,Y."
+        ) from exc
 
 
 def _title(value: str) -> str | re.Pattern[str]:
@@ -42,7 +48,9 @@ def _title(value: str) -> str | re.Pattern[str]:
         try:
             return re.compile(value[1:-1])
         except re.error as exc:
-            raise argparse.ArgumentTypeError(f"invalid window regex: {exc}") from exc
+            raise argparse.ArgumentTypeError(
+                "The window pattern is invalid. Check the pattern and try again."
+            ) from exc
     return value
 
 
@@ -89,7 +97,7 @@ def _managed(elements: list[UIAElement], cfg: WtkConfig, keys: list[str]) -> lis
     paths = [parse_managed_key(key) for key in keys]
     if len(paths) > 32:
         raise common.CommandError(
-            "At most 32 managed paths can be read at once.", common.EXIT_USAGE
+            "Too many paths were requested. Request at most 32 at a time.", common.EXIT_USAGE
         )
     with runtime.config_scope(cfg):
         runtime.require_managed()
@@ -172,7 +180,9 @@ def run(args: argparse.Namespace) -> int:
 
     cfg = common.load(args)
     if args.read_managed and not args.managed:
-        raise common.CommandError("--read-managed requires --managed.", common.EXIT_USAGE)
+        raise common.CommandError(
+            "--read-managed needs the inspector. Add --managed and try again.", common.EXIT_USAGE
+        )
     if args.managed:
         from wintestkit import runtime
 
@@ -182,7 +192,9 @@ def run(args: argparse.Namespace) -> int:
     if args.at is not None:
         element = from_point(*args.at)
         if element is None or element.process_id not in app.pids:
-            raise common.CommandError("No element of the configured app at that point.")
+            raise common.CommandError(
+                "No control from the application was found there. Choose another point."
+            )
         if element.control_type == "Text":
             parent = element.parent()
             if parent is not None and parent.control_type == "Button":
@@ -215,9 +227,13 @@ def run(args: argparse.Namespace) -> int:
         if args.window is not None:
             windows = [window for window in windows if match_value(args.window, window.name)]
         if not windows:
-            raise common.CommandError("No matching application window.")
+            raise common.CommandError(
+                "No application window matched. Check the window title and try again."
+            )
         if not args.all_windows and len(windows) > 1:
-            raise common.CommandError(f"Ambiguous window title: {len(windows)} windows match.")
+            raise common.CommandError(
+                "More than one window matched. Use a more specific window title."
+            )
     else:
         windows = [app.main_window()]
     managed = _managed(windows, cfg, args.read_managed) if args.managed else None

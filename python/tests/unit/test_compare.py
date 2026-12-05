@@ -72,4 +72,4 @@ def test_compare_rejects_invalid_or_duplicate_results(tmp_path: Path, capsys):
         encoding="utf-8",
     )
     assert main(["compare", str(path), str(path)]) == 2
-    assert "duplicate" in capsys.readouterr().err
+    assert "Check both results files" in capsys.readouterr().err

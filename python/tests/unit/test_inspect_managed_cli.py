@@ -179,7 +179,7 @@ def test_read_requires_opt_in_and_uia_only_never_probes(
     cli_project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["--root", str(cli_project), "inspect", "--read-managed", "type:Name"]) == 2
-    assert "requires --managed" in capsys.readouterr().err
+    assert "Add --managed" in capsys.readouterr().err
     monkeypatch.setattr(probe, "current_identity", _unexpected_probe)
     assert main(["--root", str(cli_project), "inspect", "--json"]) == 0
     assert "managed" not in json.loads(capsys.readouterr().out)

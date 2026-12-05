@@ -48,8 +48,8 @@ describe("doctor output", () => {
   it("reports WPF agent failures and hints without failing skipped checks", async () => {
     expect(machineResult([check("wpf_agent", "skip")]).state).toBe("ok");
     expect(machineResult([check("wpf_agent", "warn")]).state).toBe("ok");
-    const health = await gatherHealth(probes({ doctor: async () => [check("wpf_agent", "fail", "agent failed", "Fix the agent")] }));
-    expect(health.machine).toEqual({ state: "broken", detail: "wpf_agent: agent failed. Fix the agent" });
+    const health = await gatherHealth(probes({ doctor: async () => [check("wpf_agent", "fail", "The inspector failed.", "Try again.")] }));
+    expect(health.machine).toEqual({ state: "broken", detail: "The inspector failed. Try again." });
     expect(blockingStep(health)).toBe("machine");
   });
   it("needs a chosen application, and a file that exists when it is one", () => {

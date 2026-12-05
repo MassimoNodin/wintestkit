@@ -57,7 +57,8 @@ def run(args: argparse.Namespace) -> int:
         while not finished.wait(0.1):
             if not session.running:
                 raise common.CommandError(
-                    "Spy session stopped unexpectedly.", common.EXIT_ENVIRONMENT
+                    "Spy stopped unexpectedly. Try again or save diagnostics and report it.",
+                    common.EXIT_ENVIRONMENT,
                 )
     except KeyboardInterrupt:
         pass

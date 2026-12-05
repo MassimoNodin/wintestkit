@@ -235,7 +235,7 @@ def test_absolute_paths_are_kept(tmp_path: Path) -> None:
 
 def test_unknown_top_level_key(tmp_path: Path) -> None:
     write_pyproject(tmp_path, "[tool.wintestkit]\nbogus = 1\n")
-    with pytest.raises(ConfigError, match=r"unknown key tool\.wintestkit\.bogus") as exc_info:
+    with pytest.raises(ConfigError, match=r"unknown setting: bogus") as exc_info:
         load_config(tmp_path)
     assert exc_info.value.key == "bogus"
 
@@ -285,7 +285,7 @@ def test_bad_values_name_the_key(tmp_path: Path, body: str, key: str, fragment: 
         load_config(tmp_path)
     assert exc_info.value.key == key
     assert fragment in str(exc_info.value)
-    assert f"tool.wintestkit.{key}" in str(exc_info.value)
+    assert f"setting {key}" in str(exc_info.value)
 
 
 @pytest.mark.parametrize(
@@ -322,9 +322,7 @@ def test_bad_environment_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
 def test_attach_requires_app_process_or_path(tmp_path: Path) -> None:
     write_pyproject(tmp_path, '[tool.wintestkit]\nlaunch = "attach"\n')
-    with pytest.raises(
-        ConfigError, match=r"launch='attach' needs tool\.wintestkit\.app\.process or app\.path"
-    ):
+    with pytest.raises(ConfigError, match=r"No application is configured for attach"):
         load_config(tmp_path)
     config = load_config(tmp_path, {"app.process": "DemoApp.exe"})
     assert config.launch == "attach"

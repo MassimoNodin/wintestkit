@@ -53,6 +53,8 @@ class Check:
             data.update(
                 next_step=self.next_step, actions=self.actions, code=self.code, details=self.details
             )
+        if self.details is not None:
+            data["details"] = self.details
         if self.hint is not None:
             data["hint"] = self.hint
         if self.loaded_agent is not None:
@@ -153,16 +155,18 @@ def _check_platform() -> Check:
             "platform",
             title,
             "fail",
-            f"running on {sys.platform}",
-            "WinTestKit only runs on Windows.",
+            "WinTestKit cannot run on this operating system.",
+            "Run the tests on Windows.",
+            details={"platform": sys.platform},
         )
     if build < MIN_WINDOWS_BUILD:
         return Check(
             "platform",
             title,
             "fail",
-            f"Windows build {build}",
+            "This version of Windows is too old.",
             "Update to Windows 10 1809 or later.",
+            details={"build": build},
         )
     return Check("platform", title, "ok", f"Windows build {build}")
 
@@ -171,22 +175,26 @@ def _check_python() -> Check:
     version = ".".join(str(part) for part in sys.version_info[:3])
     if sys.version_info < (3, 12):  # noqa: UP036 - the check exists for misconfigured installs
         return Check(
-            "python", "Python 3.12 or later", "fail", f"Python {version}", "Install Python 3.12+."
+            "python",
+            "Python 3.12 or later",
+            "fail",
+            "This version of Python is too old.",
+            "Install Python 3.12 or later.",
+            details={"version": version},
         )
     return Check("python", "Python 3.12 or later", "ok", f"Python {version}")
 
 
 def _check_interactive_session() -> Check:
-    title = "Interactive desktop session"
+    title = "Desktop is available"
     session = _session_id()
     if session == 0:
         return Check(
             "interactive_session",
             title,
             "fail",
-            "running in session 0 (a service session without a desktop)",
-            "Run the tests from a logged-in user session, not from a service or scheduled task "
-            "that runs whether or not the user is logged on.",
+            "Tests are running without a desktop (a Windows service or scheduled task).",
+            "Run them from a logged-in user session.",
         )
     return Check(
         "interactive_session",
@@ -204,30 +212,30 @@ def _check_desktop_unlocked() -> Check:
             "desktop_unlocked",
             title,
             "fail",
-            "the input desktop cannot be opened (the screen is locked or a secure prompt is open)",
-            "Unlock the workstation, keep the screen on and dismiss any UAC prompt.",
+            "The desktop is locked or a security prompt is open.",
+            "Unlock the desktop and dismiss any security prompt.",
         )
     if name.lower() != "default":
         return Check(
             "desktop_unlocked",
             title,
             "fail",
-            f"the active desktop is {name!r}, not 'Default'",
-            "Unlock the workstation and dismiss any UAC prompt.",
+            "The normal desktop is not available.",
+            "Unlock the desktop and dismiss any security prompt.",
+            details={"desktop": name},
         )
     return Check("desktop_unlocked", title, "ok", "the Default desktop is active")
 
 
 def _check_remote_session() -> Check:
-    title = "Local session"
+    title = "Remote Desktop"
     if _is_remote_session():
         return Check(
             "remote_session",
             title,
             "warn",
-            "running in a Remote Desktop session",
-            "Minimizing or disconnecting the RDP window breaks UI tests; disconnect with "
-            "`tscon <id> /dest:console` instead.",
+            "Remote Desktop is in use.",
+            "Keep the Remote Desktop window open while tests run.",
         )
     return Check("remote_session", title, "ok", "not a remote session")
 
@@ -240,8 +248,9 @@ def _check_uia() -> Check:
             "uia",
             title,
             "fail",
-            f"could not create the UI Automation client: {error}",
-            "Make sure comtypes is installed and the session is interactive and unlocked.",
+            "UI Automation is unavailable.",
+            "Unlock the desktop and reinstall wintestkit if the problem continues.",
+            details={"error": error},
         )
     return Check("uia", title, "ok", "the UI Automation client works")
 
@@ -251,9 +260,18 @@ def _check_dpi() -> Check:
     try:
         scales = _monitor_scales()
     except OSError as exc:
-        return Check("dpi", title, "warn", f"could not read monitor scaling: {exc}")
+        return Check(
+            "dpi",
+            title,
+            "warn",
+            "Display scaling could not be read.",
+            "Check your display settings and try again.",
+            details={"error": str(exc)},
+        )
     if not scales:
-        return Check("dpi", title, "warn", "no monitors found")
+        return Check(
+            "dpi", title, "warn", "No displays were found.", "Connect a display and try again."
+        )
     primary = round(scales[0] * 100)
     if len({round(s * 100) for s in scales}) > 1:
         listed = ", ".join(f"{round(s * 100)}%" for s in scales)
@@ -261,8 +279,9 @@ def _check_dpi() -> Check:
             "dpi",
             title,
             "warn",
-            f"{primary}% on the primary monitor; monitors differ ({listed})",
-            "Mixed scaling is supported, but use one scale for the most reproducible screenshots.",
+            "Displays use different scaling.",
+            "Use the same scaling on each display for consistent screenshots.",
+            details={"scales": listed},
         )
     return Check("dpi", title, "ok", f"{primary}% on the primary monitor")
 
@@ -271,15 +290,21 @@ def _check_config(cfg: WtkConfig | None, error: ConfigError | None) -> Check:
     title = "WinTestKit configuration"
     if error is not None:
         return Check(
-            "config", title, "fail", str(error), "Fix [tool.wintestkit] in pyproject.toml."
+            "config",
+            title,
+            "fail",
+            # Configuration errors are written for the user and say what to change.
+            str(error),
+            "The settings are in pyproject.toml under [tool.wintestkit].",
+            details={"error": str(error)},
         )
     if cfg is None or not cfg.found:
         return Check(
             "config",
             title,
             "warn",
-            "no [tool.wintestkit] table found",
-            "Run `wtk init` or add a [tool.wintestkit] table to pyproject.toml.",
+            "No WinTestKit project settings were found.",
+            "Run `wtk init` or add [tool.wintestkit] to pyproject.toml.",
         )
     return Check("config", title, "ok", f"project root {cfg.root}")
 
@@ -293,8 +318,9 @@ def _check_app_path(cfg: WtkConfig | None) -> Check:
             "app_path",
             title,
             "fail",
-            f"{cfg.app.path} does not exist",
+            f"The application file {cfg.app.path.name} was not found.",
             "Fix `path` in [tool.wintestkit.app] or build the application.",
+            details={"path": str(cfg.app.path)},
         )
     return Check("app_path", title, "ok", str(cfg.app.path))
 
@@ -321,9 +347,8 @@ def _check_app_running(cfg: WtkConfig | None) -> Check:
             "app_running",
             title,
             "warn",
-            f"{name} is not running",
-            "WinTestKit starts it for `launch = per-test`; start it yourself to "
-            "use `attach` or to highlight elements from the editor.",
+            f"{name} is not running.",
+            "Start the application to attach to it or highlight its controls.",
         )
     return Check("app_running", title, "ok", f"{name} (pid {', '.join(str(p) for p in pids)})")
 
@@ -346,27 +371,34 @@ def _check_elevation(cfg: WtkConfig | None) -> Check:
                 "elevation",
                 title,
                 "fail",
-                f"{name} (pid {pid}) is {reason} but WinTestKit is not",
-                "Run your terminal or VS Code as administrator: Windows blocks input and UI "
-                "Automation calls from a lower-privileged process.",
+                f"{name} may be running as administrator while WinTestKit is not.",
+                f"Start VS Code as administrator, or start {name} normally.",
+                details={"pid": pid, "reason": reason},
             )
     return Check("elevation", title, "ok", "neither WinTestKit nor the application is elevated")
 
 
 def _check_comtypes_cache() -> Check:
-    title = "comtypes cache is writable"
+    title = "Python package files"
     try:
         directory, writable = _comtypes_cache()
     except ImportError as exc:
-        return Check("comtypes_cache", title, "warn", f"comtypes is not importable: {exc}")
+        return Check(
+            "comtypes_cache",
+            title,
+            "warn",
+            "A required Python package (comtypes) is missing.",
+            "Reinstall wintestkit in this environment.",
+            details={"error": str(exc)},
+        )
     if not writable:
         return Check(
             "comtypes_cache",
             title,
             "warn",
-            f"{directory} is not writable",
-            "comtypes generates wrappers there on first use; install into a writable "
-            "environment or the first run may fail or be slow.",
+            "A required Python package cannot save its files.",
+            "Reinstall wintestkit in a writable Python environment.",
+            details={"path": directory},
         )
     return Check("comtypes_cache", title, "ok", directory)
 
@@ -412,17 +444,26 @@ def _check_inspector(cfg: WtkConfig | None) -> Check:
     )
     hint = None
     if not status.get("installed"):
-        hint = 'Install the matching payload with pip install "wintestkit[inspector]".'
+        hint = 'Install the inspector with pip install "wintestkit[inspector]".'
     elif not status.get("matches"):
-        hint = "Reinstall the matching inspector payload; its version or files failed validation."
+        hint = "Reinstall the inspector to repair its files."
     elif not supported:
         hint = "Use native 64-bit x64 Python for managed inspection."
     elif not status.get("signed"):
-        hint = "The installed inspector payload is unsigned."
+        hint = "Reinstall the inspector from a trusted source."
     if cfg is not None and cfg.inspector.redact_names:
         healthy = False
-        hint = "Extra redaction names require agent protocol support before managed attachment."
-    return Check("inspector", "Managed inspector", "ok" if healthy else "warn", detail, hint)
+        hint = "Remove extra redaction names from the inspector settings."
+    if not healthy:
+        return Check(
+            "inspector",
+            "Managed inspector",
+            "warn",
+            "The inspector is not ready.",
+            hint,
+            details={"status": status, "description": detail},
+        )
+    return Check("inspector", "Managed inspector", "ok", detail)
 
 
 def _inspector_check(
@@ -439,7 +480,8 @@ def _inspector_check(
         check_id,
         title,
         status,
-        str(error),
+        error.title,
+        hint=error.next_step,
         loaded_agent=loaded_agent,
         next_step=error.next_step,
         actions=error.actions,
@@ -452,7 +494,7 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
     """Probe an isolated agent session without querying application data."""
     from wintestkit.errors import InspectorError
 
-    title = "WPF/WinForms agent"
+    title = "WPF/WinForms inspector"
     check_id = "wpf_agent"
     if cfg is None:
         return Check(check_id, title, "skip", "no application configured")
@@ -494,8 +536,8 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
                     check_id,
                     title,
                     "fail",
-                    "no application path configured",
-                    "Configure app.path before using --agent.",
+                    "No application path is configured.",
+                    "Set app.path before using --agent.",
                 )
             from wintestkit import runtime
             from wintestkit.app import App
@@ -529,8 +571,8 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
                     check_id,
                     title,
                     "fail",
-                    "launched application did not show a WPF or WinForms window",
-                    "Check the configured application and startup timeout.",
+                    "The application did not open a WPF or WinForms window.",
+                    "Check the application path and startup timeout.",
                 )
             time.sleep(0.1)
         if facts is None:
@@ -625,8 +667,9 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
             check_id,
             title,
             "fail",
-            f"{type(error).__name__}: {error}",
-            "Check the configured application and agent prerequisites.",
+            "The inspector check could not run.",
+            "Save diagnostics and report it.",
+            details={"error": f"{type(error).__name__}: {error}"},
         )
     finally:
         if registry is not None:
@@ -671,7 +714,16 @@ def run_checks(
         try:
             checks.append(runner())
         except Exception as exc:
-            checks.append(Check(check_id, check_id, "fail", f"the check itself failed: {exc}"))
+            checks.append(
+                Check(
+                    check_id,
+                    "Environment check",
+                    "fail",
+                    "This check could not run.",
+                    "Save diagnostics and report it.",
+                    details={"error": f"{type(exc).__name__}: {exc}"},
+                )
+            )
     return checks
 
 

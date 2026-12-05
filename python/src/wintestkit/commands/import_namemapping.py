@@ -29,11 +29,15 @@ def add_parser(subparsers: Any) -> None:
 def run(args: argparse.Namespace) -> int:
     source, target = Path(args.xml), Path(args.output)
     if target.exists() and not args.force:
-        raise common.CommandError(f"{target} exists; pass --force to overwrite", common.EXIT_USAGE)
+        raise common.CommandError(
+            f"{target.name} already exists. Add --force to replace it.", common.EXIT_USAGE
+        )
     try:
         result = convert_detailed(source, managed_class_names=args.managed_class_names)
     except (OSError, ValueError) as exc:
-        raise common.CommandError(str(exc), common.EXIT_USAGE) from exc
+        raise common.CommandError(
+            f"Could not import {source.name}. Check the file and try again.", common.EXIT_USAGE
+        ) from exc
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(result.code, encoding="utf-8")
     for warning in result.warnings:

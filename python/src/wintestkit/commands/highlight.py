@@ -15,14 +15,14 @@ if TYPE_CHECKING:
 def nonnegative_seconds(value: str) -> float:
     number = float(value)
     if not math.isfinite(number) or number < 0:
-        raise argparse.ArgumentTypeError("must be a finite nonnegative number")
+        raise argparse.ArgumentTypeError("This value is invalid. Enter a nonnegative number.")
     return number
 
 
 def nonnegative_milliseconds(value: str) -> int:
     number = int(value)
     if number < 0:
-        raise argparse.ArgumentTypeError("must be a nonnegative integer")
+        raise argparse.ArgumentTypeError("This value is invalid. Enter a nonnegative whole number.")
     return number
 
 

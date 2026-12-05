@@ -116,7 +116,10 @@ def run(args: argparse.Namespace) -> int:
             args.baseline_uia,
         )
     except (OSError, ValueError) as exc:
-        raise common.CommandError(f"cannot compare results: {exc}", common.EXIT_USAGE) from exc
+        raise common.CommandError(
+            "The results could not be compared. Check both results files and try again.",
+            common.EXIT_USAGE,
+        ) from exc
     if args.json:
         print(json.dumps(result, indent=2))
     else:

@@ -57,7 +57,9 @@ def build_parser() -> argparse.ArgumentParser:
 def _configure_logging(level: str) -> None:
     numeric = logging.getLevelNamesMapping().get(level.upper())
     if numeric is None:
-        raise common.CommandError(f"unknown log level {level!r}", common.EXIT_USAGE)
+        raise common.CommandError(
+            f'Unknown log level "{level}". Use debug, info, warning or error.', common.EXIT_USAGE
+        )
     logging.basicConfig(format="%(levelname)s %(name)s: %(message)s", stream=sys.stderr)
     logging.getLogger("wintestkit").setLevel(numeric)
 
@@ -121,15 +123,16 @@ def _report_exception(exc: Exception, log_level: str) -> int:
     if isinstance(exc, ConfigError | TargetError):
         print(f"wtk: {exc}", file=sys.stderr)
         return common.EXIT_USAGE
-    if isinstance(exc, EnvironmentNotReadyError | AppNotRunningError):
-        print(f"wtk: {exc}", file=sys.stderr)
-        print("wtk: run `wtk doctor` to check the environment", file=sys.stderr)
+    if isinstance(exc, AppNotRunningError):
+        print("wtk: The application is not running. Start it and try again.", file=sys.stderr)
+        return common.EXIT_ENVIRONMENT
+    if isinstance(exc, EnvironmentNotReadyError):
+        print("wtk: The environment is not ready. Run wtk doctor to check it.", file=sys.stderr)
         return common.EXIT_ENVIRONMENT
     if isinstance(exc, WtkError):
         print(f"wtk: {exc}", file=sys.stderr)
         return common.EXIT_FAILURE
-    print(f"wtk: internal error: {exc}", file=sys.stderr)
-    print("wtk: rerun with --log-level DEBUG for the traceback", file=sys.stderr)
+    print("wtk: The command could not finish. Save diagnostics and report it.", file=sys.stderr)
     if log_level.upper() == "DEBUG":
         import traceback
 

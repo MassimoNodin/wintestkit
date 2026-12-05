@@ -33,9 +33,9 @@ def test_tree_selection(
     assert len(windows) == 2
     assert all(not window["children"] for window in windows)
     assert main(["--root", str(root), "inspect", "--window", "Missing"]) == 1
-    assert "No matching" in capsys.readouterr().err
+    assert "No application window matched" in capsys.readouterr().err
     assert main(["--root", str(root), "inspect", "--window", "/.*/"]) == 1
-    assert "Ambiguous" in capsys.readouterr().err
+    assert "More than one window matched" in capsys.readouterr().err
 
 
 def test_point_and_process_scope(
@@ -48,7 +48,7 @@ def test_point_and_process_scope(
     assert data["ancestors"][0]["name"] == "Demo"
     button.process_id = 999
     assert main(["--root", str(root), "inspect", "--at", "1,2"]) == 1
-    assert "configured app" in capsys.readouterr().err
+    assert "No control from the application" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

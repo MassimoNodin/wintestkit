@@ -47,8 +47,9 @@ def test_payload_status_and_controller(
     )
     check = _check_inspector(load_config(tmp_path))
     assert check.status == expected
-    assert "version=1.2.3" in check.detail and "signed (manifest)=True" in check.detail
-    assert f"controller architecture={architecture}" in check.detail
+    description = check.detail if expected == "ok" else check.details["description"]
+    assert "version=1.2.3" in description and "signed (manifest)=True" in description
+    assert f"controller architecture={architecture}" in description
     assert (check.hint is not None) == (expected == "warn")
 
 
@@ -86,8 +87,8 @@ def test_unsigned_development_payload_is_not_reported_as_signed(
         },
     )
     check = _check_inspector(load_config(tmp_path))
-    assert check.status == "warn" and "unsigned" in (check.hint or "")
-    assert "signature not checked" in check.detail
+    assert check.status == "warn" and "trusted source" in (check.hint or "")
+    assert "signature not checked" in check.details["description"]
 
 
 def test_installed_version_mismatch_is_distinct_from_missing_payload(
@@ -110,8 +111,8 @@ def test_installed_version_mismatch_is_distinct_from_missing_payload(
 
     monkeypatch.setattr(payload, "load_payload", mismatch)
     check = _check_inspector(load_config(tmp_path))
-    assert check.status == "warn" and "installed=True" in check.detail
-    assert "reason=payloadMismatch" in check.detail
+    assert check.status == "warn" and check.details["status"]["installed"] is True
+    assert check.details["status"]["error"] == "payloadMismatch"
     assert "Reinstall" in (check.hint or "")
 
 

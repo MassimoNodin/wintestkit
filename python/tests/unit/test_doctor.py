@@ -55,7 +55,7 @@ def test_agent_diagnostic_launch_does_not_auto_attach(
     monkeypatch.setattr(App, "launch", launch)
     check = doctor._check_wpf_agent(cfg, launch=True)
     assert seen == ["manual"]
-    assert "stop after launch probe" in check.detail
+    assert "stop after launch probe" in check.details["error"]
     assert runtime.get_config().inspector.attach == "on-launch"
 
 
@@ -108,14 +108,14 @@ def test_python_version(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor.sys, "version_info", (3, 11, 9, "final", 0))
     check = by_id(run_checks(None))["python"]
     assert check.status == "fail"
-    assert "3.11.9" in check.detail
+    assert check.details["version"] == "3.11.9"
 
 
 def test_service_session_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_session_id", lambda: 0)
     check = by_id(run_checks(None))["interactive_session"]
     assert check.status == "fail"
-    assert "session 0" in check.detail
+    assert "without a desktop" in check.detail
     assert check.hint
 
 
@@ -127,7 +127,7 @@ def test_locked_or_secure_desktop_fails(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(doctor, "_input_desktop_name", lambda: "Winlogon")
     secure = by_id(run_checks(None))["desktop_unlocked"]
     assert secure.status == "fail"
-    assert "Winlogon" in secure.detail
+    assert secure.details["desktop"] == "Winlogon"
     monkeypatch.setattr(doctor, "_input_desktop_name", lambda: "default")
     assert by_id(run_checks(None))["desktop_unlocked"].status == "ok"
 
@@ -136,21 +136,21 @@ def test_remote_session_warns(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_is_remote_session", lambda: True)
     check = by_id(run_checks(None))["remote_session"]
     assert check.status == "warn"
-    assert "tscon" in (check.hint or "")
+    assert "Keep the Remote Desktop window open" in (check.hint or "")
 
 
 def test_uia_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_uia_error", lambda: "CoCreateInstance failed")
     check = by_id(run_checks(None))["uia"]
     assert check.status == "fail"
-    assert "CoCreateInstance failed" in check.detail
+    assert check.details["error"] == "CoCreateInstance failed"
 
 
 def test_dpi_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_monitor_scales", lambda: [1.0, 1.5])
     mixed = by_id(run_checks(None))["dpi"]
     assert mixed.status == "warn"
-    assert "100%, 150%" in mixed.detail
+    assert mixed.details["scales"] == "100%, 150%"
     monkeypatch.setattr(doctor, "_monitor_scales", lambda: [])
     assert by_id(run_checks(None))["dpi"].status == "warn"
     monkeypatch.setattr(doctor, "_monitor_scales", lambda: [1.0, 1.0])
@@ -171,7 +171,7 @@ def test_config_variants(tmp_path: Path) -> None:
         run_checks(None, config_error=ConfigError("tool.wintestkit.launch: bad", key="launch"))
     )["config"]
     assert broken.status == "fail"
-    assert "tool.wintestkit.launch" in broken.detail
+    assert "tool.wintestkit.launch" in broken.details["error"]
     assert by_id(run_checks(None))["config"].status == "warn"
 
 
@@ -180,7 +180,7 @@ def test_app_path_variants(tmp_path: Path) -> None:
     assert by_id(run_checks(load_config(tmp_path)))["app_path"].status == "skip"
     missing = by_id(run_checks(config_with_app(tmp_path, app_exists=False)))["app_path"]
     assert missing.status == "fail"
-    assert "does not exist" in missing.detail
+    assert "was not found" in missing.detail
 
 
 def test_app_running_variants(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -209,7 +209,7 @@ def test_elevation(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(win32, "process_is_elevated", lambda pid: None)
     denied = by_id(run_checks(cfg))["elevation"]
     assert denied.status == "fail"
-    assert "access denied" in denied.detail
+    assert denied.details["reason"] == "access denied"
 
     monkeypatch.setattr(win32, "process_is_elevated", lambda pid: False)
     assert by_id(run_checks(cfg))["elevation"].status == "ok"
@@ -226,7 +226,7 @@ def test_comtypes_cache_not_writable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_comtypes_cache", lambda: ("C:/ro", False))
     check = by_id(run_checks(None))["comtypes_cache"]
     assert check.status == "warn"
-    assert "C:/ro" in check.detail
+    assert check.details["path"] == "C:/ro"
 
 
 def test_a_crashing_probe_becomes_a_failed_check(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -236,7 +236,7 @@ def test_a_crashing_probe_becomes_a_failed_check(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(doctor, "_session_id", explode)
     checks = by_id(run_checks(None))
     assert checks["interactive_session"].status == "fail"
-    assert "probe exploded" in checks["interactive_session"].detail
+    assert "probe exploded" in checks["interactive_session"].details["error"]
     assert checks["uia"].status == "ok"  # the others still ran
 
 
@@ -258,3 +258,43 @@ def test_real_probes_run_on_this_machine(monkeypatch: pytest.MonkeyPatch) -> Non
     assert by_id(results)["platform"].status == "ok"
     assert by_id(results)["python"].status == "ok"
     assert by_id(results)["interactive_session"].status == "ok"
+
+
+def test_problem_checks_use_plain_messages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import re
+
+    cfg = config_with_app(tmp_path, app_exists=False)
+    monkeypatch.setattr(doctor, "_windows_build", lambda: 1)
+    monkeypatch.setattr(doctor.sys, "version_info", (3, 11, 0, "final", 0))
+    monkeypatch.setattr(doctor, "_session_id", lambda: 0)
+    monkeypatch.setattr(doctor, "_input_desktop_name", lambda: None)
+    monkeypatch.setattr(doctor, "_is_remote_session", lambda: True)
+    monkeypatch.setattr(doctor, "_uia_error", lambda: "technical failure")
+    monkeypatch.setattr(doctor, "_monitor_scales", lambda: [1.0, 1.5])
+    monkeypatch.setattr(doctor, "_app_pids", lambda _: ("App.exe", []))
+    monkeypatch.setattr(doctor, "_comtypes_cache", lambda: ("C:/cache", False))
+    checks = run_checks(cfg, config_error=ConfigError("technical failure"))
+    problems = [check for check in checks if check.status in {"warn", "fail"}]
+    assert {check.id for check in problems} >= {
+        "platform",
+        "python",
+        "interactive_session",
+        "desktop_unlocked",
+        "remote_session",
+        "uia",
+        "dpi",
+        "config",
+        "app_path",
+        "app_running",
+        "comtypes_cache",
+    }
+    banned = re.compile(
+        r"\\b(?:agent|payload|session|handle|pipe|uia|rpc|params|node|pid)\\b", re.I
+    )
+    for check in problems:
+        assert check.hint
+        assert not banned.search(check.title), check
+        assert not banned.search(check.detail), check
+        # A logged-in user session is a familiar Windows term in the prescribed advice.
+        assert not banned.search(check.hint.replace("user session", "user desktop")), check
+        assert check.to_dict()["hint"] == check.hint

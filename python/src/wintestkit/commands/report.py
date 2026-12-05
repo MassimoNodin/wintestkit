@@ -30,7 +30,10 @@ def run(args: argparse.Namespace) -> int:
         target = directory / "index.html"
         target.write_text(render(results, directory), encoding="utf-8")
     except (OSError, ValueError) as exc:
-        raise common.CommandError(f"cannot regenerate report: {exc}", common.EXIT_USAGE) from exc
+        raise common.CommandError(
+            "The report could not be regenerated. Check the saved results and try again.",
+            common.EXIT_USAGE,
+        ) from exc
     print(f"Report: {target.resolve()}")
     audits = [
         (test, step, audit)
