@@ -74,11 +74,12 @@ def test_locator_failure_first_line_names_element(kind: str) -> None:
     from wintestkit.errors import AmbiguousElementError, ElementNotFoundError
     from wintestkit.model import BoundControl
 
-    diagnostic = Diagnostic(kind, "technical details", "locator", "window", 2)
+    diagnostic = Diagnostic(kind, "technical details", "locator", 'Window "Orders - Main"', 2)
     error = (AmbiguousElementError if kind == "ambiguous" else ElementNotFoundError)(diagnostic)
     named = BoundControl.named_error(SimpleNamespace(qualname="Page.dialog"), error)
     first = str(named).splitlines()[0]
     assert "Page.dialog" in first
+    assert "Orders - Main" in first
     assert not re.search(
         r"\b(?:UIA|agent|payload|session|node|runtime id|dispatcher|deadline|budget|"
         r"peer|hwnd|COM|PID|handle|[A-Za-z]+Pattern|[A-Za-z]+Error)\b|\*\[|WPFObject\(",
@@ -86,3 +87,29 @@ def test_locator_failure_first_line_names_element(kind: str) -> None:
         re.IGNORECASE,
     )
     assert named.diagnostic.kind == kind
+
+
+def test_finder_failure_first_lines_are_plain() -> None:
+    from wintestkit.engine.diagnose import diagnose_index_out_of_range, diagnose_no_has_match
+    from wintestkit.engine.locator import Locator
+    from wintestkit.errors import InvalidLocatorError
+
+    indexed = Locator(name="Save", index=3)
+    child = Locator(name="Save", has=Locator(name="Icon"))
+    messages = [
+        diagnose_index_out_of_range([], indexed, 'Window "Orders - Main"', indexed).message,
+        diagnose_no_has_match([], child, 'Window "Orders - Main"', child).message,
+    ]
+    with pytest.raises(InvalidLocatorError) as caught:
+        Locator(name="Save", tree="objects").for_uia()
+    messages.append(str(caught.value))
+    banned = re.compile(
+        r"\b(?:UIA|agent|payload|session|node|runtime id|dispatcher|deadline|budget|"
+        r"peer|hwnd|COM|PID|handle|candidates|[A-Za-z]+Pattern|[A-Za-z]+Error)\b|\*\[",
+        re.IGNORECASE,
+    )
+    for message in messages:
+        first = message.splitlines()[0]
+        assert len(first) <= 160
+        assert not banned.search(first)
+        assert "\nDetails: " in message

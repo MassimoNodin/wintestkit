@@ -525,7 +525,8 @@ def diagnose_no_has_match(
     return Diagnostic(
         kind="not_found",
         message=(
-            f"{noun} {base} in {searched_in}, "
+            "Couldn't find an element with the required child. Check its locator or open the Spy.\n"
+            f"Details: {noun} {base} in {searched_in}, "
             f"but none contains {link.has.describe_link(include_item=False)}"
         ),
         locator=full_locator.describe(),
@@ -543,7 +544,8 @@ def diagnose_index_out_of_range(
     return Diagnostic(
         kind="index_out_of_range",
         message=(
-            f"index={link.index} is out of range: {_count_text(len(matches))} "
+            "The requested element is out of range. Check its position or open the Spy.\n"
+            f"Details: index={link.index} is out of range: {_count_text(len(matches))} "
             f"{link.describe_link(include_item=False, include_index=False)} in {searched_in}"
         ),
         locator=full_locator.describe(),

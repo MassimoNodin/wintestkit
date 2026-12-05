@@ -308,7 +308,10 @@ class Locator:
             expand_alternatives(self)
         if self.has is not None:
             if not isinstance(self.has, Locator):  # pyright: ignore[reportUnnecessaryIsInstance]
-                raise TypeError("has= must be an Element or a Locator")
+                raise TypeError(
+                    "The required child is invalid. Use an element or locator.\n"
+                    "Details: has= must be an Element or a Locator"
+                )
             self.has.check_has()
         if self.is_empty() and self.index is None and not self.allow_empty:
             raise ValueError("locator needs at least one property")
@@ -316,7 +319,10 @@ class Locator:
     def check_has(self) -> None:
         """Raise unless this locator is a valid ``has`` child (properties, where, any_of, depth)."""
         if self.is_empty():
-            raise ValueError("has= needs at least one property")
+            raise ValueError(
+                "The required child has no properties. Add a property to its locator.\n"
+                "Details: has= needs at least one property"
+            )
         extras = [
             name
             for name, value in (
@@ -330,7 +336,8 @@ class Locator:
         ]
         if extras:
             raise ValueError(
-                f"has= takes properties, where, any_of and depth, not {', '.join(extras)}"
+                "The required child has unsupported options. Remove those options.\n"
+                f"Details: has= takes properties, where, any_of and depth, not {', '.join(extras)}"
             )
 
     def check_alternative(self) -> None:
@@ -398,7 +405,10 @@ class Locator:
         if self.uia_form is None:
             if self.tree == "objects":
                 raise InvalidLocatorError(
-                    f"tree={self.tree!r} searches the WPF object tree: it needs a WPF window with "
+                    'Cannot search WPF objects in this window. Remove tree="objects" '
+                    "or use a WPF window.\n"
+                    f"Details: tree={self.tree!r} searches the WPF object tree: "
+                    "it needs a WPF window with "
                     "the inspector, not a UIA-only window or backend: uia"
                 )
             return self

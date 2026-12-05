@@ -141,7 +141,8 @@ def test_index_out_of_range_message(demo: Demo) -> None:
         resolve(demo.scope, Locator(control_type="Button", name="OK", index=5))
     assert exc_info.value.diagnostic.kind == "index_out_of_range"
     assert str(exc_info.value) == (
-        'index=5 is out of range: 2 elements match Button[name="OK"] in Window "WTK Demo"'
+        "The requested element is out of range. Check its position or open the Spy.\n"
+        'Details: index=5 is out of range: 2 elements match Button[name="OK"] in Window "WTK Demo"'
     )
 
 

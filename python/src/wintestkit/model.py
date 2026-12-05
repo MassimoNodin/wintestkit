@@ -62,6 +62,7 @@ from wintestkit.errors import (
     ElementTypeError,
     InspectorDeadlineError,
     InspectorError,
+    InvalidLocatorError,
     LocatorError,
     UIAError,
     WaitTimeoutError,
@@ -154,9 +155,15 @@ def _has_locator(has: Element[Any] | Locator | None) -> Locator | None:
     if has is None or isinstance(has, Locator):
         return has
     if not isinstance(has, Element) or isinstance(has, Elements):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise TypeError("has= must be an Element or a Locator")
+        raise TypeError(
+            "The required child is invalid. Use an element or locator.\n"
+            "Details: has= must be an Element or a Locator"
+        )
     if has.within is not None or has.window is not None:
-        raise ValueError("has= takes properties, where, any_of and depth, not within, window")
+        raise ValueError(
+            "The required child has unsupported options. Remove those options.\n"
+            "Details: has= takes properties, where, any_of and depth, not within, window"
+        )
     return has._own
 
 
@@ -1147,6 +1154,11 @@ class BoundControl(_BoundBase):
             element = resolve(_scope(self.page), self.locator)
         except (ElementNotFoundError, AmbiguousElementError) as error:
             raise self.named_error(error) from None
+        except InvalidLocatorError as error:
+            raise InvalidLocatorError(
+                f"Couldn't search for {self.qualname}. Check its locator and window.\n"
+                f"Details: {error}"
+            ) from None
         runtime.record_backend(element)
         if self.definition.validate:
             self.check_type(element)
@@ -1155,14 +1167,16 @@ class BoundControl(_BoundBase):
     def named_error(self, error: LocatorError) -> LocatorError:
         __tracebackhide__ = True
         diagnostic = error.diagnostic
+        window = re.search(r'\bWindow(?: #[^ ]+)? "([^"\r\n]+)"', diagnostic.searched_in)
+        location = f" in {window.group(1)}" if window else ""
         if isinstance(error, AmbiguousElementError):
             first = (
-                f"{self.qualname} matches {diagnostic.match_count} elements. "
+                f"{self.qualname} matches {diagnostic.match_count} elements{location}. "
                 "Make its locator more specific."
             )
         else:
             first = (
-                f"Couldn't find {self.qualname}. Check its locator or open the Spy "
+                f"Couldn't find {self.qualname}{location}. Check its locator or open the Spy "
                 "to see what's there."
             )
         updated = replace(diagnostic, message=f"{first}\nDetails: {diagnostic.message}")
