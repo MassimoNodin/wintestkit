@@ -1529,9 +1529,46 @@
     new ResizeObserver(() => {
       if (framePending) return;
       framePending = true;
-      requestAnimationFrame(() => { framePending = false; fitNameColumn(); });
+      requestAnimationFrame(() => { framePending = false; fitNameColumn(); layoutStickyParents(); });
     }).observe(element("sidebar-table"));
   }
+  /**
+   * Open parent rows stick below their group heading and any open ancestors, stacked by their real
+   * heights. A table cell stays stuck until the end of the whole table, so each parent is pushed up
+   * and out as the last row of its own children scrolls past, the way list section headers do.
+   */
+  function stickyScroller(from) {
+    for (let node = from.parentElement; node && node !== document.body; node = node.parentElement) {
+      const overflow = getComputedStyle(node).overflowY;
+      if ((overflow === "auto" || overflow === "scroll") && node.scrollHeight > node.clientHeight) return node;
+    }
+    return undefined;
+  }
+  function layoutStickyParents() {
+    const table = element("sidebar-table"); if (!table) return;
+    const scroller = stickyScroller(table), viewTop = scroller ? scroller.getBoundingClientRect().top : 0;
+    let headingHeight = 0, stack = [];
+    const place = (entry, end) => {
+      // A row without a layout box (hidden view) gives no position: keep the stacked place until it is laid out.
+      const rect = end.getBoundingClientRect(), height = entry.row.offsetHeight;
+      const pushed = rect.height || rect.bottom ? Math.min(entry.top, rect.bottom - viewTop - height) : entry.top;
+      entry.row.style.setProperty("--sticky-top", `${pushed}px`);
+    };
+    const close = (depth, previous) => { while (stack.length && stack[stack.length - 1].depth >= depth) place(stack.pop(), previous); };
+    let previous;
+    for (const row of table.querySelectorAll("tbody > tr")) {
+      if (row.classList.contains("sidebar-group")) { if (previous) close(0, previous); headingHeight = row.offsetHeight; previous = row; continue; }
+      const depth = Number(row.dataset.depth || 0);
+      if (depth && previous) close(depth, previous);
+      if (row.classList.contains("managed-open")) stack.push({ row, depth, top: headingHeight + stack.reduce((sum, open) => sum + open.row.offsetHeight, 0) });
+      previous = row;
+    }
+    if (previous) close(0, previous);
+  }
+  let stickyFrame = false;
+  const scheduleSticky = () => { if (stickyFrame) return; stickyFrame = true; requestAnimationFrame(() => { stickyFrame = false; layoutStickyParents(); }); };
+  document.addEventListener("scroll", scheduleSticky, { capture: true, passive: true });
+  window.addEventListener("resize", scheduleSticky);
   function renderSidebar() {
     const body = element("sidebar-rows"), empty = element("sidebar-empty");
     const focusedKey = document.activeElement?.closest?.("tr.sidebar-row")?.dataset?.key;
@@ -1588,7 +1625,7 @@
         };
         const key = name + "/" + (item.depth > 1 ? item.rowKey || item.name : item.name);
         item.group = name; rowItems.set(key, item);
-        const row = document.createElement("tr"); row.className = "property-row sidebar-row"; row.dataset.name = item.name; row.dataset.key = key; if (item.depth > 1) { row.classList.add("nested"); row.style.setProperty("--depth", item.depth - 1); } if (item.openParent) { row.classList.add("managed-open"); row.style.setProperty("--depth", item.depth - 1); }
+        const row = document.createElement("tr"); row.className = "property-row sidebar-row"; row.dataset.name = item.name; row.dataset.key = key; row.dataset.depth = String(item.depth || 1); if (item.depth > 1) { row.classList.add("nested"); row.style.setProperty("--depth", item.depth - 1); } if (item.openParent) { row.classList.add("managed-open"); row.style.setProperty("--depth", item.depth - 1); }
         const th = document.createElement("th"); th.scope = "row"; th.title = rowTooltip(item);
         const head = document.createElement("div"); head.className = "sidebar-row-head";
         const depth = item.depth || 1;
@@ -1769,6 +1806,7 @@
       element(id).title = labelCopy[field] ? title : templateParts ? "Labels read with template parts shown cannot be pasted into code" : "This object has no label the Python library can read";
     }
     fitNameColumn();
+    layoutStickyParents();
     if (focusedKey !== undefined) rowByKey(focusedKey)?.focus({ preventScroll: true });
     const refocused = formFocus?.id ? element(formFocus.id) : undefined;
     if (refocused) { refocused.focus({ preventScroll: true }); if (formFocus.caret) try { refocused.setSelectionRange(...formFocus.caret); } catch { /* not a text field */ } }

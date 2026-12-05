@@ -2524,6 +2524,27 @@ describe("managed sidebar layout regressions", () => {
     expect(tooltip(view, '[0]')).toContain('Kind: Collection item'); expect(tooltip(view, 'Count')).toContain('Kind: Item count');
     expect(view.doc.querySelector('#sidebar-rows')!.textContent).not.toContain('?');
   });
+  it("stacks open parents below the heading by their real heights and pushes each out after its last child", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    const win = view.dom.window;
+    // jsdom has no layout: group headings are 26px, rows 30px, and each row ends where `bottoms` says.
+    Object.defineProperty(win.HTMLElement.prototype, "offsetHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("sidebar-group") ? 26 : this.classList.contains("sidebar-row") ? 30 : 0; } });
+    const bottoms: Record<string, number> = { Leaf: 200, Tail: 50 };
+    Object.defineProperty(win.Element.prototype, "getBoundingClientRect", { configurable: true, value(this: HTMLElement) { const bottom = bottoms[this.dataset?.name ?? ""] ?? 1000; return { top: bottom - 30, bottom, left: 0, right: 0, width: 0, height: 30, x: 0, y: 0, toJSON() { return {}; } }; } });
+    const value = { status: "ok", kind: "object" }, scalar = { status: "ok", kind: "null", scalar: null };
+    view.send(managed({ sequence: 2, rows: [
+      { id: "root", member: member("Root"), value, children: [{ id: "inner", member: member("Inner"), value, children: [{ member: member("Leaf"), value: scalar }] }, { member: member("Tail"), value: scalar }] },
+      { member: member("After"), value: scalar },
+    ] }));
+    for (const name of ["Root", "Inner"]) (view.doc.querySelector(`[data-name="${name}"] .property-toggle`) as HTMLButtonElement).click();
+    const top = (name: string) => view.doc.querySelector<HTMLElement>(`[data-name="${name}"]`)!.style.getPropertyValue("--sticky-top");
+    // Root's last child (Tail) ends at 50px, so Root is pushed up to 50 - 30 = 20px instead of sitting at 26px.
+    expect(top("Root")).toBe("20px");
+    // Inner sits below the heading and Root (26 + 30) while its own last child (Leaf) is still far below.
+    expect(top("Inner")).toBe("56px");
+    expect(view.doc.querySelector('[data-name="Leaf"]')?.getAttribute("data-depth")).toBe("3");
+    expect(view.errors).toEqual([]);
+  });
   it("keeps nested fields together, distinguishes duplicates, and scrolls to the parent", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
     const scrolls: Element[] = [];
