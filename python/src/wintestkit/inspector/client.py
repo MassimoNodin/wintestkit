@@ -427,6 +427,7 @@ class InspectorClient:
         request_timeout: float = 2.0,
         on_closed: Callable[[InspectorClient], None] | None = None,
         spy_invoke_capability: str | None = None,
+        check_agent: Callable[[HelloResult], None] | None = None,
     ) -> InspectorClient:
         try:
             write_frame(
@@ -459,6 +460,8 @@ class InspectorClient:
                     "Inspector agent version mismatch; restart the application",
                     code="agentVersionMismatch",
                 )
+            if check_agent is not None:
+                check_agent(hello)
             expected_tfm = {
                 "net48": "net48",
                 "net8": "net8.0-windows",
@@ -484,13 +487,14 @@ class InspectorClient:
                 hello.architecture,
                 hello.agent_version,
             )
-            return cls(
+            client = cls(
                 transport,
                 session,
                 request_timeout=request_timeout,
                 on_closed=on_closed,
                 spy_invoke_capability=spy_invoke_capability,
             )
+            return client
         except InspectorError:
             transport.close()
             raise

@@ -2437,6 +2437,8 @@ export interface HelloResult {
   tfm: "net48" | "net8.0-windows" | "net10.0-windows";
   architecture: "x86" | "x64";
   runtimeVersion: Identifier;
+  agentPath?: string;
+  agentSha256?: string;
   features: Features;
   process: ProcessIdentity;
 }

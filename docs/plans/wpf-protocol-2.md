@@ -13,7 +13,7 @@ response envelopes, strict JSON, bootstrap security, ObjectRef, PathSegment, Val
 read, member and binding methods, errors, leases and redaction, except as changed here. Objects are closed (`additionalProperties:false`);
 optional fields are absent, not null, unless explicitly stated. The 2.0 `session.hello` has
 `{protocolMajor:2,protocolMinor:0,sessionId,token,process}` and returns the existing
-`{agentVersion,tfm,architecture,runtimeVersion,features,process}`. A minor is accepted only when required features are present. Requests for
+`{agentVersion,tfm,architecture,runtimeVersion,features,process,agentPath?,agentSha256?}`. A minor is accepted only when required features are present. Requests for
 unadvertised features fail `unsupportedTarget`.
 
 The existing six feature identifiers remain unchanged. The new identifiers are `query`,

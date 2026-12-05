@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import os
 import struct
 import subprocess
@@ -36,6 +37,7 @@ class Check:
     status: Status
     detail: str
     hint: str | None = None
+    loaded_agent: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -46,6 +48,8 @@ class Check:
         }
         if self.hint is not None:
             data["hint"] = self.hint
+        if self.loaded_agent is not None:
+            data["loaded_agent"] = self.loaded_agent
         return data
 
 
@@ -433,7 +437,8 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
             "Enable inspector.enabled to check the agent.",
         )
     from wintestkit.inspector import probe
-    from wintestkit.inspector.sessions import SessionRegistry
+    from wintestkit.inspector.payload import load_payload
+    from wintestkit.inspector.sessions import SessionRegistry, _agent_hash, _loaded_agent_path
     from wintestkit.uia import win32
 
     app = None
@@ -500,6 +505,26 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
                 "skip",
                 "not a WPF or WinForms application; the UIA backend is used",
             )
+
+        def loaded_details() -> tuple[str, dict[str, Any]]:
+            path = None
+            matches = None
+            try:
+                payload = load_payload()
+                if facts.runtime is None:
+                    raise ValueError("Unknown runtime")
+                expected = payload.agent_for(facts.runtime)
+                path = _loaded_agent_path(facts.identity.pid, expected)
+                if path is not None:
+                    matches = hashlib.sha256(path.read_bytes()).hexdigest() == _agent_hash(expected)
+            except (OSError, InspectorError, KeyError, TypeError, ValueError):
+                pass
+            result = {"path": str(path) if path else None, "hash_matches_payload": matches}
+            return (
+                f", loaded agent path={path or 'unknown'}, hash matches payload={matches}",
+                result,
+            )
+
         registry = SessionRegistry(
             request_timeout=cfg.inspector.request_timeout,
             redact_names=cfg.inspector.redact_names,
@@ -515,24 +540,28 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
             if error.code != "alreadyAttached" or app is not None:
                 raise
             runtime_detail = f", runtime={facts.runtime}" if facts.runtime else ""
+            loaded_text, loaded = loaded_details()
             return Check(
                 check_id,
                 title,
                 "ok",
                 f"agent already attached to PID {facts.identity.pid} by another WinTestKit "
                 f"session (test run, Spy or the VS Code extension){runtime_detail}, "
-                f"architecture={facts.architecture}",
+                f"architecture={facts.architecture}{loaded_text}",
+                loaded_agent=loaded,
             )
         session = client.session
         tfm = {"net48": "net48", "net8": "net8.0-windows", "net10": "net10.0-windows"}.get(
             facts.runtime or "", str(facts.runtime)
         )
+        loaded_text, loaded = loaded_details()
         return Check(
             check_id,
             title,
             "ok",
             f"version={session.agent_version}, TFM={tfm}, architecture={session.architecture}, "
-            f"features={', '.join(session.features)}",
+            f"features={', '.join(session.features)}{loaded_text}",
+            loaded_agent=loaded,
         )
     except InspectorError as error:
         if error.code in ("timeout", "injectionStalled"):

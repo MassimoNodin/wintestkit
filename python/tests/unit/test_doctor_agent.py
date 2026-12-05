@@ -192,3 +192,18 @@ def test_attach_timeout_is_retryable(setup_agent, code):
     assert check.status == "warn"
     assert check.detail == f"the agent did not attach in time ({code}: failure)"
     assert "temporary" in check.hint and "antivirus" in check.hint and "again" in check.hint
+
+
+def test_loaded_agent_report(setup_agent, monkeypatch, tmp_path):
+    from wintestkit.inspector import payload
+
+    cfg, _, _ = setup_agent
+    expected = tmp_path / "agent.dll"
+    expected.write_bytes(b"agent")
+    monkeypatch.setattr(
+        payload, "load_payload", lambda: SimpleNamespace(agent_for=lambda runtime: expected)
+    )
+    monkeypatch.setattr(sessions, "_loaded_agent_path", lambda pid, agent: expected)
+    check = doctor._check_wpf_agent(cfg)
+    assert "loaded agent path=" in check.detail
+    assert check.to_dict()["loaded_agent"] == {"path": str(expected), "hash_matches_payload": True}

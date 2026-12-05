@@ -1722,10 +1722,19 @@ class HelloResult(WireModel):
     runtime_version: str
     features: tuple[str, ...]
     process: ProcessIdentity
+    agent_path: str | None = None
+    agent_sha256: str | None = None
 
     @classmethod
     def from_json(cls, value: object) -> HelloResult:
-        data = _obj(value, "agentVersion tfm architecture runtimeVersion features process")
+        data = _obj(
+            value,
+            "agentVersion tfm architecture runtimeVersion features process",
+            "agentPath agentSha256",
+        )
+        agent_hash = _optional(data, "agentSha256", lambda v: _str(v, 64))
+        if agent_hash is not None and re.fullmatch(r"[0-9a-f]{64}", agent_hash) is None:
+            raise ValueError("Invalid agent hash")
         return cls(
             _identifier(data["agentVersion"]),
             _choice(data["tfm"], {"net48", "net8.0-windows", "net10.0-windows"}),
@@ -1733,6 +1742,8 @@ class HelloResult(WireModel):
             _identifier(data["runtimeVersion"]),
             _array(data["features"], lambda item: _choice(item, FEATURES), 200),
             ProcessIdentity.from_json(data["process"]),
+            _optional(data, "agentPath", lambda v: _str(v, 1024)),
+            agent_hash,
         )
 
 

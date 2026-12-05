@@ -308,6 +308,10 @@ public class SessionTests
         await FrameCodec.WriteFrameAsync(client, StrictJson.Serialize(new RequestEnvelope { Id = 1, Method = PipeMethods.Hello, Params = hello.ToJson() }.ToJson()), timeout.Token);
         var bytes = (await FrameCodec.ReadFrameAsync(client, timeout.Token))!;
         var response = HelloResult.FromJson(ResponseEnvelope.FromJson(StrictJson.Parse(bytes, 0, bytes.Length)).Result!);
+        Assert.Equal(typeof(PipeServer).Assembly.Location, response.AgentPath);
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+        using (var stream = System.IO.File.OpenRead(response.AgentPath!))
+            Assert.Equal(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant(), response.AgentSha256);
         Assert.Equal(available, response.Features.Contains(Features.ExactUiaMapping));
         Assert.Contains(Features.HitTest, response.Features);
         Assert.Contains(Features.Query, response.Features);

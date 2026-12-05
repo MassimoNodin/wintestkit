@@ -42,6 +42,18 @@ namespace WinTestKit.Inspector.Agent.Session
 
     public sealed class PipeServer : IDisposable
     {
+        private static readonly Lazy<(string? Path, string? Hash)> AgentFingerprint = new Lazy<(string?, string?)>(() =>
+        {
+            try
+            {
+                var path = typeof(PipeServer).Assembly.Location;
+                if (string.IsNullOrEmpty(path)) return (null, null);
+                using (var stream = File.OpenRead(path))
+                using (var sha = SHA256.Create())
+                    return (path, BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant());
+            }
+            catch (Exception) { return (null, null); }
+        });
         private readonly BootstrapSettings settings;
         private readonly ISessionRequestHandler handler;
         private readonly IClientIdentityVerifier verifier;
@@ -89,7 +101,7 @@ namespace WinTestKit.Inspector.Agent.Session
                     hello.Process.Pid != settings.Process.Pid || DateTimeOffset.Parse(hello.Process.CreationTimeUtc) != DateTimeOffset.Parse(settings.Process.CreationTimeUtc)) return;
             }
             catch (Exception error) when (error is ProtocolException || error is FormatException || error is ArgumentException) { return; }
-            var result = new HelloResult { AgentVersion = typeof(PipeServer).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "", Tfm = Tfm, Architecture = Environment.Is64BitProcess ? "x64" : "x86", RuntimeVersion = Environment.Version.ToString(), Process = settings.Process,
+            var result = new HelloResult { AgentVersion = typeof(PipeServer).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "", Tfm = Tfm, Architecture = Environment.Is64BitProcess ? "x64" : "x86", RuntimeVersion = Environment.Version.ToString(), AgentPath = AgentFingerprint.Value.Path, AgentSha256 = AgentFingerprint.Value.Hash, Process = settings.Process,
                 Features = production ? (exactMappingAvailable ? new[] { Features.TypeMetadata, Features.ClrMembers, Features.MembersItems, Features.MembersStyling, Features.MembersEvents, Features.DependencyProperties, Features.Bindings, Features.ExactUiaMapping, Features.BatchReads, Features.Query, Features.Geometry, Features.TreeParent, Features.Waits, Features.Actions, Features.VirtualItems, Features.HitTest, Features.Writes, Features.Events } : new[] { Features.TypeMetadata, Features.ClrMembers, Features.MembersItems, Features.MembersStyling, Features.MembersEvents, Features.DependencyProperties, Features.Bindings, Features.BatchReads, Features.Query, Features.Geometry, Features.TreeParent, Features.Waits, Features.Actions, Features.VirtualItems, Features.HitTest, Features.Writes, Features.Events }) : Array.Empty<string>() };
             await SendAsync(new ResponseEnvelope { Id = request.Id, Result = result.ToJson() }, ct).ConfigureAwait(false);
             activity();

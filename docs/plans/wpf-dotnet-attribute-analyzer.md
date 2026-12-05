@@ -355,7 +355,7 @@ Each post-authentication pipe request is `{id, method, params}`. Each response i
 `{id, result}` or `{id, error: {code, message, details}}`. Authentication uses a single
 `session.hello` request with `{protocolMajor:1, protocolMinor:0, sessionId, token, process}`;
 response includes agentVersion, selected TFM, architecture, runtimeVersion, supported features,
-and process identity. Reject a different major; accept a minor only if all required features
+process identity, and optional agentPath and agentSha256. Reject a different major; accept a minor only if all required features
 are present. Do not send values before authentication.
 Feature identifiers are exactly `typeMetadata`, `clrMembers`, `dependencyProperties`,
 `bindings`, `exactUiaMapping`, and `batchReads`. A complete V1 agent must advertise all six;

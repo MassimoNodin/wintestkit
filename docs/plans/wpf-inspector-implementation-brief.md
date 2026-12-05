@@ -201,7 +201,7 @@ binding kind are `string` properties validated against the closed sets in the pl
 ### 3.3 Wire shapes not spelled out in the plan
 
 * Pipe `session.hello` params: `{protocolMajor, protocolMinor, sessionId, token, process}`;
-  result: `{agentVersion, tfm, architecture, runtimeVersion, features, process}` where `tfm`
+  result: `{agentVersion, tfm, architecture, runtimeVersion, features, process, agentPath?, agentSha256?}` where `tfm`
   is `net48`, `net8.0-windows`, or `net10.0-windows` and `architecture` is `x86`/`x64`.
 * Pipe `element.resolve` params: `{runtimeId: int[], nativeWindowHandle?: integer}`; result:
   Mapping. `nativeWindowHandle` is sent only when the UIA element is its HWND's own element.
