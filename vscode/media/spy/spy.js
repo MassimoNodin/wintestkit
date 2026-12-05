@@ -1529,8 +1529,30 @@
     new ResizeObserver(() => {
       if (framePending) return;
       framePending = true;
-      requestAnimationFrame(() => { framePending = false; fitNameColumn(); layoutStickyParents(); });
+      requestAnimationFrame(() => { framePending = false; const place = readerPlace(); fitNameColumn(); keepReaderPlace(place); layoutStickyParents(); });
     }).observe(element("sidebar-table"));
+  }
+  /**
+   * The reader's place in the Properties view: the first row in view (sticky parents excluded) and its height on
+   * screen. Rebuilding the rows, or refitting the name column so long values wrap differently, would otherwise move
+   * what the reader is looking at: a half-built page clamps the scroll, and rows above that grow or shrink push it.
+   */
+  function readerPlace() {
+    const page = document.scrollingElement;
+    if (!page || page.scrollTop <= 0) return undefined;
+    let row;
+    for (const candidate of element("sidebar-rows").querySelectorAll("tr.sidebar-row:not(.managed-open)")) {
+      const top = candidate.getBoundingClientRect().top;
+      if (top >= 0) { row = { key: candidate.dataset.key, top }; break; }
+    }
+    return { page, scrollTop: page.scrollTop, row };
+  }
+  /** Puts the row from readerPlace back at the same height, or the scroll position if that row is gone. */
+  function keepReaderPlace(place) {
+    if (!place) return;
+    const same = place.row && rowByKey(place.row.key);
+    if (same) { const shift = same.getBoundingClientRect().top - place.row.top; if (shift) place.page.scrollTop += shift; }
+    else if (place.page.scrollTop !== place.scrollTop) place.page.scrollTop = place.scrollTop;
   }
   /**
    * Open parent rows stick below their group heading and any open ancestors, stacked by their real
@@ -1571,11 +1593,7 @@
   window.addEventListener("resize", scheduleSticky);
   function renderSidebar() {
     const body = element("sidebar-rows"), empty = element("sidebar-empty");
-    // Rebuilding replaces every row, so the browser cannot keep the reader's place: a half-built page clamps the
-    // scroll, and values that grow above the visible rows push them down. Note the first row in view (sticky
-    // parents excluded) and put the same row back at the same height after the rebuild.
-    const page = document.scrollingElement, pageTop = page ? page.scrollTop : 0;
-    const anchor = pageTop > 0 ? [...body.querySelectorAll("tr.sidebar-row:not(.managed-open)")].map((row) => ({ key: row.dataset.key, top: row.getBoundingClientRect().top })).find((row) => row.top >= 0) : undefined;
+    const place = readerPlace();
     const focusedKey = document.activeElement?.closest?.("tr.sidebar-row")?.dataset?.key;
     const formField = document.activeElement?.closest?.("tr.invoke-row") ? document.activeElement : undefined;
     const formFocus = formField && { id: formField.id, caret: typeof formField.selectionStart === "number" ? [formField.selectionStart, formField.selectionEnd] : undefined };
@@ -1818,11 +1836,7 @@
       element(id).title = labelCopy[field] ? title : templateParts ? "Labels read with template parts shown cannot be pasted into code" : "This object has no label the Python library can read";
     }
     fitNameColumn();
-    if (page && pageTop > 0) {
-      const same = anchor && rowByKey(anchor.key);
-      if (same) { const shift = same.getBoundingClientRect().top - anchor.top; if (shift) page.scrollTop += shift; }
-      else if (page.scrollTop !== pageTop) page.scrollTop = pageTop;
-    }
+    keepReaderPlace(place);
     layoutStickyParents();
     if (focusedKey !== undefined) rowByKey(focusedKey)?.focus({ preventScroll: true });
     const refocused = formFocus?.id ? element(formFocus.id) : undefined;
