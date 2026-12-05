@@ -99,6 +99,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private currentPreview?: Extract<SpyResponse, { type: "objectPreview" }>;
   private currentTour?: Extract<SpyResponse, { type: "tour" }>;
   private previewRevision = 0;
+  private readonly treeLoadErrors = new WeakSet<object>();
   private managedSnapshot?: unknown;
   private extrasActive = false;
   private tutorialEpoch = 0;
@@ -773,7 +774,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     let visible = delay === 0;
     const timer = delay ? setTimeout(() => { visible = true; update(); }, delay) : undefined;
     const update = (done = false) => {
-      if (!visible || (finished && !done)) return;
+      if ((!visible && !(done && failed)) || (finished && !done)) return;
       this.post({
         type: "progress",
         taskId,
@@ -803,6 +804,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       });
     } catch (error) {
       failed = true;
+      if (target === "tree" && error && typeof error === "object") this.treeLoadErrors.add(error);
+      if (target === "details" && nodeId && nodeId === this.selectedNodeId) {
+        this.post({ type: "objectPreview", nodeId, reason: error instanceof RpcError && error.code === -32005 ? "No preview: the element is gone." : "No preview: the element could not be read. Try again." });
+      }
       if (isManagedNodeId(nodeId) && this.isStale(error) && !this.recovering && !this.pickedPoint) {
         await this.recoverStale();
         return undefined as T;
@@ -822,16 +827,25 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (error instanceof CompatibilityError && error.issue.kind === "older") {
         this.post({ type: "compatibilityBlocked", message: error.message, label: UPGRADE_LABEL });
       } else if (error instanceof RpcError && error.code === -32005) {
-        // Reloading is the user's call: the tree may be what they were reading.
-        this.post({
-          type: "error",
-          message: "The element is gone. Reload the objects view to refresh it.",
-        });
-      } else
-        this.post({
-          type: "error",
-          message: error instanceof Error ? error.message : String(error),
-        });
+        const failure = managedFailure(error);
+        failure.title = "This element is gone (its window may have closed).";
+        failure.nextStep = "Refresh the Spy tree or pick the element again.";
+        failure.actions = ["refresh", "pickAgain"];
+        const failureId = this.registerFailure(failure, async action => {
+          if (action === "refresh") await this.refresh();
+          else if (action === "pickAgain") await this.startPick();
+        }, "uia:gone");
+        this.post({ type: "error", message: failure.title, failure: { ...failure, failureId, actionLabels: Object.fromEntries(failure.actions.map(action => [action, labelFor(action as ErrorAction)])) } });
+      } else if (error && typeof error === "object" && this.treeLoadErrors.has(error)) {
+        const failure = managedFailure(error);
+        failure.title = "Could not load the Spy tree.";
+        failure.nextStep = "Try again or open Details.";
+        failure.actions = ["retry", "details"];
+        const failureId = this.registerFailure(failure, async action => {
+          if (action === "retry") await this.refresh();
+        }, "spy:load");
+        this.post({ type: "error", message: failure.title, failure: { ...failure, failureId, actionLabels: Object.fromEntries(failure.actions.map(action => [action, labelFor(action as ErrorAction)])) } });
+      } else this.post({ type: "error", message: error instanceof Error ? error.message : String(error) });
     }
   }
   private unbind(invalidatePick = true): void {
@@ -1111,7 +1125,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
               this.treeProcesses.set(windowNode.nodeId, picked.process);
               if (await this.managedInspector?.attachTree(windowNode.nodeId, picked.process)) {
                 if (client === this.client && revision === this.revision) {
-                  this.post({ type: "error", message: "Inspector attached. Pick the element again to select its WPF node." });
+                  this.post({ type: "error", message: "The inspector is ready. Pick the element again." });
                   await this.startPick();
                 }
               } else if (client === this.client && revision === this.revision) {
@@ -1368,7 +1382,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     } catch (error) {
       if (!stale()) {
         this.log.error("Could not restore the selection: " + String(error));
-        if (this.recovering) this.post({ type: "error", message: "Could not restore the selected object. Refresh Spy or use Retry." });
+        if (this.recovering) this.post({ type: "error", message: "Could not restore the selection. Refresh the Spy tree or try again." });
       }
     }
   }
@@ -1600,8 +1614,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     const data = error.data as { nodes?: NodeInfo[]; complete?: unknown; errors?: { index: number; message: string }[] };
     if (data.complete !== false || !Array.isArray(data.nodes) || !Array.isArray(data.errors) ||
       !data.nodes.every((node) => node && typeof node.nodeId === "string" && !!node.info)) return;
-    if (current) this.post({ type: "enumerationIncomplete", nodeId, message: "Incomplete object enumeration. " +
-      data.errors.map((entry) => String(entry.index) + ": " + String(entry.message)).join("; ") });
+    if (current) this.post({ type: "enumerationIncomplete", nodeId, message: "Some items could not be loaded. Refresh the Spy tree to try again." });
     return data.nodes;
   }
   /** `keepSession`: the inspector has just attached again, so only the tree and its selected handle are replaced. */
@@ -1645,7 +1658,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         const key = `${result.process.pid}:${result.process.creationTimeUtc}`;
         const last = this.recoveryAttempts.get(key);
         if (this.recovering && last !== undefined && Date.now() - last < 30_000) {
-          return { blocked: { code: "reattachLimited", hint: "Automatic reattach was attempted recently. Use Retry to try again." } };
+          return { blocked: { code: "reattachLimited", hint: "Could not reconnect yet. Try again." } };
         }
         if (this.recovering) this.recoveryAttempts.set(key, Date.now());
         const attached = await this.managedInspector.attachTree(nodeId, result.process);
@@ -1706,7 +1719,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       }
       if (this.isStale(error) && isManagedNodeId(nodeId) && !this.recovering) { await this.recoverStale(); return; }
       const hint = error instanceof RpcError && error.code === -32005
-        ? "The element is gone. Reload the objects view to refresh it."
+        ? "This element is gone (its window may have closed). Refresh the Spy tree or pick the element again."
         : error instanceof Error ? error.message : String(error);
       if (error instanceof RpcError && error.code === -32005) this.post({ type: "error", message: hint });
       result = { blocked: { code: "childrenUnavailable", hint } };
@@ -1718,7 +1731,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (nextPageToken) this.treeTokens.set(nodeId, nextPageToken); else this.treeTokens.delete(nodeId);
     const blocked = !Array.isArray(result) && "blocked" in result ? result.blocked :
       diff && (!nodes.length || nextPageToken || (!Array.isArray(result) && "attachRequired" in result))
-        ? { code: "childrenIncomplete", hint: "Refresh did not return a complete child list." } : undefined;
+        ? { code: "childrenIncomplete", hint: "Some items could not be loaded. Try again." } : undefined;
     if (diff) this.post({ type: "childrenDiff", nodeId, nodes, revision, nextPageToken, blocked });
     else this.post({ type: "children", nodeId, nodes, append: !!pageToken, nextPageToken, ...(expanded ? { expanded: true } : {}), blocked });
     this.trackNodes(client, nodes);
@@ -2173,14 +2186,16 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     } catch (error) {
       if (!current()) return;
       if (isManagedNodeId(nodeId) && this.isStale(error)) {
-        this.post({ type: "objectPreview", nodeId, reason: "Inspector session ended. Reconnecting; retry if the object cannot be restored." });
+        this.post({ type: "objectPreview", nodeId, reason: "The connection ended. Reconnecting; try again if the selection does not return." });
         await this.recoverStale(); return;
       }
       this.log.error(String(error));
       this.post({
         type: "objectPreview",
         nodeId,
-        reason: error instanceof RpcError && error.code === -32601
+        reason: error instanceof RpcError && error.code === -32005
+          ? "No preview: the element is gone."
+          : error instanceof RpcError && error.code === -32601
           ? "Previews need a newer wintestkit package in the project's Python environment."
           : "The preview could not be captured: " + (error instanceof Error ? error.message : String(error)),
       });

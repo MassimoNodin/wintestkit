@@ -2832,7 +2832,7 @@ describe("Spy view bridge", () => {
     await vi.waitFor(() =>
       expect(fixture.sent).toContainEqual({
         type: "error",
-        message: "The element is gone. Reload the objects view to refresh it.",
+        message: "This element is gone (its window may have closed). Refresh the Spy tree or pick the element again.",
       }),
     );
     expect(mocks.request).not.toHaveBeenCalledWith("inspect.refresh", expect.anything());
@@ -3174,7 +3174,7 @@ describe("Spy view bridge", () => {
     const fixture = await create();
     await fixture.provider.refresh();
     expect(fixture.sent).toContainEqual({ type: "roots", nodes: [node] });
-    expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "enumerationIncomplete", message: expect.stringContaining("Window closed") }));
+    expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "enumerationIncomplete", message: "Some items could not be loaded. Refresh the Spy tree to try again." }));
     expect(fixture.sent.some((message) => message.type === "error")).toBe(false);
     fixture.provider.dispose();
   });
@@ -3906,6 +3906,19 @@ describe("Spy view bridge", () => {
       expect(mocks.request).toHaveBeenCalledWith("inspect.preview", { nodeId });
       expect(properties.sent.some((message) => message.type === "objectPreview" && message.preview)).toBe(false);
     });
+    it("ends the preview when the selected element disappears before properties load", async () => {
+      mocks.request.mockImplementation((method: string) => method === "inspect.properties"
+        ? Promise.reject(new RpcError(-32005, "gone")) : Promise.resolve(undefined));
+      const fixture = await create();
+      const properties = await openProperties();
+      fixture.receive({ type: "select", nodeId: "control" });
+      await vi.waitFor(() => expect(properties.sent).toContainEqual({ type: "objectPreview", nodeId: "control", reason: "No preview: the element is gone." }));
+      expect(mocks.request.mock.calls.some(([method]) => method === "inspect.preview")).toBe(false);
+      await vi.waitFor(() => expect(properties.sent).toContainEqual(expect.objectContaining({
+        type: "error", message: "This element is gone (its window may have closed).",
+        failure: expect.objectContaining({ actions: ["refresh", "pickAgain"], nextStep: "Refresh the Spy tree or pick the element again." }),
+      })));
+    });
     it("explains a failed process or window capture instead of showing nothing", async () => {
       mocks.request.mockImplementation((method: string) =>
         method === "inspect.preview" ? Promise.reject(new Error("device lost")) : Promise.resolve(undefined));
@@ -3988,7 +4001,7 @@ describe("Spy view bridge", () => {
     it("rejects a malformed capture instead of forwarding it", async () => {
       const fixture = await select(() => Promise.resolve({ element: { data: "AAAA", width: 1, height: 1 }, window: {} }));
       const message = fixture.properties.sent.find((entry) => entry.type === "objectPreview");
-      expect(message).toMatchObject({ reason: "The automation server returned an invalid preview." });
+      expect(message).toMatchObject({ reason: "The preview could not be displayed. Try again." });
       expect(message).not.toHaveProperty("preview");
       fixture.provider.dispose();
     });

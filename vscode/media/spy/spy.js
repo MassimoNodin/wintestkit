@@ -20,10 +20,10 @@
     "blocked by policy": "Windows policy, the workspace or the target's permissions blocked the inspector.",
     "restart required": "Restart the app to use this version of the inspector.",
     "attach failed": "Try connecting again.",
-    "mapping unavailable": "Select a control with an exact managed mapping and refresh.",
-    "detached (idle)": "The session is detached. Attach again to inspect.",
+    "mapping unavailable": "Could not find this element. Pick it again.",
+    "detached (idle)": "The inspector disconnected. Attach again to continue.",
     "ready": "Attached. Public getters can be read automatically after confirmation. Name-based redaction cannot identify every secret.",
-    "not attached to this process": "The selected node belongs to another process. Attach to inspect it.",
+    "not attached to this process": "This element belongs to another app. Attach to inspect it.",
   };
   const isBusy = (failure) => ["timeout", "dispatcherUnavailable", "busy"].includes(failure?.code);
   const BUSY_READ_NOTE = "Some values timed out; they load automatically when the inspector can read them.";
@@ -58,7 +58,7 @@
       if (m.compatibilityAlias || m.memberKey === "type:FullName") box.append(managedNode("div", `${m.compatibilityAlias || "ClrFullClassName"} is a compatibility alias of type:FullName`));
       if (m.dependency) box.append(managedNode("div", `Owner: ${m.dependency.ownerType}; ${m.dependency.hasLocalValue ? "local value" : "effective value"}`));
       let label = row.autoStatus || (v?.kind === "null" && v?.status === "ok" ? "null" : v?.status === "exception" ? getterFailureText(v) : v?.status === "timeout" ? "timed out" : v?.status || "not read");
-      if (v?.status === "redacted") label += ` (rule: ${v.redactionRule || "unknown"})`;
+      if (v?.status === "redacted") label += " (hidden)";
       if (v?.scalar !== undefined && v.status !== "redacted") label += `: ${String(v.scalar)}`;
       if (v?.status === "truncated") label += ` (truncated at ${v.truncatedAt})`;
       if (v?.dependencySource) label += `; source: ${v.dependencySource.baseValueSource}; expression: ${v.dependencySource.isExpression}; animated: ${v.dependencySource.isAnimated}; coerced: ${v.dependencySource.isCoerced}; current: ${v.dependencySource.isCurrent}`;
@@ -68,7 +68,7 @@
       if (m.readable && m.visibility === "public" && m.pathSegment) { box.append(managedButton("Read", () => post("managedRead", address))); if (!v || v.kind === "object" || v.kind === "array") box.append(managedButton("Expand", () => post("managedExpand", address))); } else if (row.item && v?.object) box.append(managedButton("Expand", () => post("managedExpand", address)));
       if (managedReadable(m) && v?.status === "ok" && v.scalar !== undefined && !["object", "array", "unavailable"].includes(v.kind)) box.append(managedButton("Copy value", () => post("managedCopy", { kind: "value", ...address })));
       box.append(managedButton("Copy canonical path", () => post("managedCopy", { kind: "path", ...address })));
-      const locator = managedButton("Copy locator", () => {}); locator.disabled = true; locator.title = "Needs uniqueness check — not available yet"; box.append(locator);
+      const locator = managedButton("Copy locator", () => {}); locator.disabled = true; locator.title = "This locator cannot be copied until its uniqueness can be checked."; box.append(locator);
       box.tabIndex = -1;
       container.append(box); if (row.children) { const children = managedNode("div", ""); children.className = "managed-children"; row.children.forEach((child) => renderRow(child, children, row.id)); if (row.page && !row.page.complete) { children.append(managedNode("p", "Partial list")); if (row.page.nextToken) children.append(managedButton("Load more", () => post("managedLoadMore", { group: row.id }))); } container.append(children); }
     };
@@ -301,6 +301,8 @@
   let treeError = "";
   let detailsError = "";
   let failureTarget;
+  let detailsFailure;
+  let treeFailure;
   let rootIcons = {};
   // nodeId -> { count, first }: objects that some element definition in the pages points at
   const coverage = new Map();
@@ -630,7 +632,7 @@
           "Open or initialize a WinTestKit project to inspect your application.",
         );
       else if (treeError)
-        emptyState("tree", "warning", "Unable to load objects", treeError);
+        { emptyState("tree", "warning", "Could not load the Spy tree.", "Try again or open Details."); if (treeFailure) element("tree-empty-description").append(" ", failureButtons(treeFailure)); else element("tree-empty-description").append(" ", managedButton("Try again", () => post("refresh"))); }
       else if (query)
         emptyState(
           "tree",
@@ -672,14 +674,15 @@
             "Reading properties and generating a locator.",
           true,
         );
-      else if (detailsError)
+      else if (detailsError) {
         emptyState(
           "details",
           "warning",
-          "Unable to inspect object",
-          detailsError,
+          detailsFailure?.title || "Could not inspect this element.",
+          detailsFailure?.nextStep || "Try again or pick the element again.",
         );
-      else if (appState && !appState.hasProject)
+        if (detailsFailure) element("details-empty-description").append(" ", failureButtons(detailsFailure));
+      } else if (appState && !appState.hasProject)
         emptyState(
           "details",
           "inspect",
@@ -1095,7 +1098,7 @@
       description: [["Name", name], ["Value", table[name]], ["Group", "Win32 Window"], ["Meaning", WINDOW_MEANING[name]], ...(lines[name] || [])],
     }));
   };
-  const redactedLabel = (name, value) => value.redactionRule === "identity" ? (name === "Password" || name === "SecurePassword" ? "Redacted: password" : "Redacted: element has no automation peer") : `Redacted (rule: ${value.redactionRule || "unknown"})`;
+  const redactedLabel = (name, value) => value.redactionRule === "identity" ? (name === "Password" || name === "SecurePassword" ? "Hidden: password." : "Hidden: WinTestKit can't check whether this value is secret.") : "Hidden by your redaction settings.";
   /** What a .NET row shows as its value: the value itself, or the real reason there is none. */
   function managedValueText(row) {
     const v = row.value;
@@ -1227,8 +1230,8 @@
   /** Whether a method can be called, or the reason it cannot. */
   function invokeAvailability(method, methods) {
     const parameters = method.parameters || [];
-    const reason = method.unsupportedReason || (parameters.length > 16 ? "more than 16 parameters" : parameters.some((parameter) => parameter.isOut) ? "out parameters are not supported" : methods.status !== "ready" ? "the method list is not loaded" : !methods.canInvoke ? "method calls are not enabled for this session (detach, then attach again)" : "");
-    return reason ? { enabled: false, reason: `Invocation unavailable: ${reason}` } : { enabled: true };
+    const reason = method.unsupportedReason || (parameters.length > 16 ? "more than 16 parameters" : parameters.some((parameter) => parameter.isOut) ? "out parameters are not supported" : methods.status !== "ready" ? "the method list is not loaded" : !methods.canInvoke ? "method calls are off; detach and attach again" : "");
+    return reason ? { enabled: false, reason: `This method cannot be called: ${reason.replace(/[.]+$/, "")}.` } : { enabled: true };
   }
   function closeInvokeForm() {
     const rowKey = invokeForm?.rowKey;
@@ -1303,7 +1306,7 @@
       name: label, method,
       value: [method.returnType, flags].filter(Boolean).join(" "),
       tooltip: [method.declaringType, method.unsupportedReason].filter(Boolean).join("\n"),
-      description: [["Name", method.name], ["Signature", `${method.returnType} ${method.declaringType}.${label}`], ["Returns", method.returnType], ["Declaring type", method.declaringType], ["Access", flags], ["Not supported", method.unsupportedReason], ["Invocation", availability.enabled ? "available" : availability.reason], invocation.startsWith("Result: ") ? ["Result", invocation.slice(8)] : ["Outcome", invocation]],
+      description: [["Name", method.name], ["Signature", `${method.returnType} ${method.declaringType}.${label}`], ["Returns", method.returnType], ["Declaring type", method.declaringType], ["Access", flags], ["Why this method cannot be called", method.unsupportedReason], ["Invocation", availability.enabled ? "available" : availability.reason], invocation.startsWith("Result: ") ? ["Result", invocation.slice(8)] : ["Outcome", invocation]],
       invoke: { ...availability, open: () => {
         if (!invokeForm || invokeForm.key !== method.key) invokeForm = { key: method.key, rowKey: (method.isStatic ? "Static methods/" : "Instance methods/") + label, draft: invokeDefaults(method) };
         renderSidebar();
@@ -1611,7 +1614,7 @@
     // Values that timed out one by one mean the UI thread is busy even when the request itself answered.
     const busyRead = selectedWpf && !!managedSnapshot?.busyRead && !entry?.wpfBlocked && !managedSnapshot?.failure;
     status.hidden = !!managedSnapshot?.loading || !busyRead && (!selectedWpf || (managedSnapshot?.state === "ready" && !isBusy(entry?.wpfBlocked || managedSnapshot?.failure)) || !(entry?.wpfMissing || entry?.wpfBlocked || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
-    element("sidebar-attach-status").textContent = busyRead ? BUSY_READ_NOTE : entry?.wpfBlocked ? attachHeader(entry.wpfBlocked) : managedSnapshot?.failure ? attachHeader(managedSnapshot.failure) : (managedSnapshot?.state ? `${managedSnapshot.state}: ${managedMessages[managedSnapshot.state] || ""}` : "WPF details not loaded");
+    element("sidebar-attach-status").textContent = busyRead ? BUSY_READ_NOTE : entry?.wpfBlocked ? attachHeader(entry.wpfBlocked) : managedSnapshot?.failure ? attachHeader(managedSnapshot.failure) : (managedSnapshot?.state ? `${managedSnapshot.state}: ${managedMessages[managedSnapshot.state] || ""}` : "Details are not loaded. Select an element to try again.");
     const sidebarFailure = entry?.wpfBlocked || managedSnapshot?.failure;
     if (sidebarFailure?.actions?.length) element("sidebar-attach-status").append(" ", failureButtons(sidebarFailure));
     element("wpf-details-attach").hidden = busyRead || !!sidebarFailure;
@@ -1702,7 +1705,7 @@
           button.type = "button"; button.className = invoke ? "icon-button secondary row-action-button" : "row-action-button read-again"; button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
           button.disabled = !!invoke && !invoke.enabled;
           if (invoke) { icon.className = "codicon codicon-play"; icon.setAttribute("aria-hidden", "true"); button.append(icon); } else button.innerHTML = ROW_ICONS.refresh;
-          button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { if (item.rowKey) expandedManaged.delete(item.rowKey); post("managedRead", item.menu.address); } }); actions.append(button);
+          button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { post("managedRead", item.menu.address); } }); actions.append(button);
         }
         row.tabIndex = 0;
         if (item.link) { th.colSpan = 2; row.append(th, value); } else row.append(th, value, actions); body.append(row); count++;
@@ -1714,16 +1717,16 @@
       if (invokeForm && !invokeForm.read && !(methods?.items || []).some((method) => method.key === invokeForm.key)) invokeForm = undefined;
       const items = (methods?.items || []).map((method) => methodItem(method, methods));
       for (const [isStatic, heading] of [[false, "Instance methods"], [true, "Static methods"]]) group(heading, items.filter((_, index) => !!methods.items[index].isStatic === isStatic));
-      if (!managedSnapshot?.object) empty.textContent = "Methods unavailable for this selection.";
+      if (!managedSnapshot?.object) empty.textContent = "Methods could not be loaded for this selection. Try again.";
       else if (methods?.status === "loading") empty.textContent = "Loading methods…";
-      else if (methods?.status === "error") empty.textContent = "Methods unavailable. Retry to load methods.";
+      else if (methods?.status === "error") empty.textContent = "Methods could not be loaded. Try again.";
       else if (methods?.status !== "ready") empty.textContent = "Methods not loaded.";
       else empty.textContent = query ? "No matching methods." : "No methods found.";
       if ((methods?.status === "loading" && items.length) || methods?.status === "error" || (methods?.page && !methods.page.complete)) {
         const row = document.createElement("tr"), cell = document.createElement("td"); cell.colSpan = 3;
         if (methods.page && !methods.page.complete) cell.append(document.createTextNode("Partial list. "));
         if (methods.status === "loading") cell.append(document.createTextNode("Loading methods…"));
-        if (methods.status === "error") cell.append(managedButton("Retry methods", () => post("managedMethods", { action: "retry" })));
+        if (methods.status === "error") cell.append(managedButton("Try again", () => post("managedMethods", { action: "retry" })));
         else if (methods.page?.nextToken && methods.status !== "loading") cell.append(managedButton("Load more methods", () => post("managedMethods", { action: "more" })));
         row.append(cell); body.append(row);
       }
@@ -1785,7 +1788,7 @@
       };
       Object.assign(standard, Object.fromEntries(helperNames.map((name) => [name, raw[name]])));
       const helperDescription = { wItemCount: "Number of items.", wItemList: "Item text separated by |.", wListSeparator: "Separator used between item texts.", wSelectedItem: "Selected item index.", wText: "Control text.", wIsDropDownOpened: "Whether the drop-down is open.", wSelectedItems: "Selected item texts.", wFocus: "Focused item index.", wTabCount: "Number of tabs.", wFocusedTab: "Selected tab index.", wRowCount: "Number of rows.", wColumnCount: "Number of columns.", wSelection: "Selected text.", wSelectionStart: "Selection start offset.", wSelectionEnd: "Selection end offset.", wLimit: "Maximum text length.", wExpanded: "Whether the control is expanded.", wState: "Toggle state: 0, 1, or 2 for indeterminate.", wChecked: "Whether the radio button is checked.", wMin: "Minimum value.", wMax: "Maximum value.", wPosition: "Current value." };
-      const rowFor = (name) => ({ name, value: standard[name], description: [...(helperDescription[name] ? [["Meaning", helperDescription[name]]] : standardDescription(name, standard[name])), ...(templateParts && labelChain && (name === "Name" || name === "FullName") ? [["Not pasteable", "Template parts are shown, so this label is read in the full visual tree. Turn Show template parts off to copy a label the Python library can resolve."]] : [])], ...(name === "Parent" && actualParent ? { select: actualParent.nodeId } : {}) });
+      const rowFor = (name) => ({ name, value: standard[name], description: [...(helperDescription[name] ? [["Meaning", helperDescription[name]]] : standardDescription(name, standard[name])), ...(templateParts && labelChain && (name === "Name" || name === "FullName") ? [["Not pasteable", "This label includes template parts, so it can't be used in code. Turn off Show template parts to copy a usable label."]] : [])], ...(name === "Parent" && actualParent ? { select: actualParent.nodeId } : {}) });
       const names = ["ChildCount", "Enabled", "Exists", "FullName", "Height", "Left", "Name", "Parent", "ScreenLeft", "ScreenTop", "Top", "Visible", "VisibleOnScreen", "Width"];
       const indexed = (p.indexedHelpers || []).map((helper) => {
         const label = helper.name + "(" + (helper.parameters || []).map((parameter) => parameter.name).join(", ") + ")";
@@ -1836,7 +1839,7 @@
     empty.hidden = count > 0;
     for (const [id, field, title] of [["sidebar-copy-chain", "chain", "Copy the label chain from the process down to this object"], ["sidebar-copy-code", "code", "Copy a Python snippet that resolves this object with from_label"]]) {
       element(id).disabled = !labelCopy[field];
-      element(id).title = labelCopy[field] ? title : templateParts ? "Labels read with template parts shown cannot be pasted into code" : "This object has no label the Python library can read";
+      element(id).title = labelCopy[field] ? title : templateParts ? "This label includes template parts, so it can't be used in code. Turn off Show template parts to copy a usable label." : "This object has no label the Python library can read";
     }
     fitNameColumn();
     keepReaderPlace(place);
@@ -2566,7 +2569,7 @@
     const message = event.data;
     if (message.type === "compatibilityBlocked") {
       element("tree-empty").hidden = false;
-      emptyState("tree", "warning", "Spy is blocked", message.message);
+      emptyState("tree", "warning", "Spy cannot start.", message.message);
       const button = element("upgrade-package");
       button.textContent = message.label;
       button.hidden = false;
@@ -2929,7 +2932,8 @@
     } else if (message.type === "enumerationIncomplete") {
       element("enumeration-status").textContent = message.message;
       element("enumeration-status").hidden = false;
-      hint(message.message);
+      hint(message.failure ? message.failure.title + " " + message.failure.nextStep : message.message);
+      if (message.failure) element("hint").append(" ", failureButtons(message.failure));
       renderStatus();
     } else if (message.type === "hover") {
       hint(
@@ -2953,11 +2957,13 @@
       nodes.get(message.node.nodeId)?.row.scrollIntoView({ block: "nearest" });
       if (entry) revealLabels([entry.row]);
     } else if (message.type === "error") {
-      if (propertiesView) { element("properties-view-status").textContent = message.message; element("properties-view-status").hidden = false; }
+      if (failureTarget === "details") detailsFailure = message.failure; else treeFailure = message.failure;
+      if (propertiesView) { element("properties-view-status").textContent = message.failure ? message.failure.title + " " + message.failure.nextStep : message.message; element("properties-view-status").hidden = false; if (message.failure) element("properties-view-status").append(" ", failureButtons(message.failure)); }
       if (failureTarget === "details") detailsError = message.message;
       else treeError = message.message;
       failureTarget = undefined;
-      hint(message.message);
+      hint(message.failure ? message.failure.title + " " + message.failure.nextStep : message.message);
+      if (message.failure) element("hint").append(" ", failureButtons(message.failure));
       renderStatus();
     }
   });

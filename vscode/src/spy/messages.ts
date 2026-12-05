@@ -153,7 +153,7 @@ export type SpyResponse =
       suggestion?: Suggestion;
       ancestors: NodeInfo[];
     }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; failure?: { title: string; nextStep: string; actions: string[]; actionLabels: Record<string, string>; failureId: string } };
 
 export function parseSpyRequest(value: unknown): SpyRequest | undefined {
   if (!value || typeof value !== "object") return;

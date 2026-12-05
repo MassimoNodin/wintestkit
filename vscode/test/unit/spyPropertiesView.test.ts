@@ -117,7 +117,7 @@ const hostSession = (): Message[] => [
   { type: "wpfDetails", nodeId: "presenter", missing: false },
   { type: "definitions", nodeId: "presenter", state: "ready", definitions: [{ kind: "element", qualname: "Page.contentSite", file: "page.py", line: 3, pages: [], pageCount: 1 }] },
   managed(),
-  { type: "objectPreview", nodeId: "presenter", reason: "The automation server returned no preview." },
+  { type: "objectPreview", nodeId: "presenter", reason: "No preview was returned. Try again." },
 ];
 
 describe("Properties sidebar controls", () => {
@@ -314,7 +314,7 @@ describe("Properties sidebar acceptance", () => {
     for (const selector of ["#object-preview", "#preview-element", "#preview-context", "#preview-retry", "#object-preview-status"]) expect(sidebar.hiddenReason(selector), selector).toBeUndefined();
     expect(sidebar.text("#preview-element")).toBe("Element");
     expect(sidebar.text("#preview-context")).toBe("In App context");
-    expect(sidebar.text("#object-preview-status")).toContain("no preview");
+    expect(sidebar.text("#object-preview-status")).toContain("No preview");
     const panel = open("spy-view");
     panel.send(...hostSession());
     expect(panel.visible("#object-preview")).toBe(false);
@@ -683,6 +683,7 @@ describe("Properties sidebar review fixes", () => {
         { member: member("Slow"), autoStatus: "timed out" },
         { member: member("SlowToo"), value: { status: "timeout", kind: "unavailable" } },
         { member: member("Throws"), value: { status: "exception", kind: "unavailable", message: "System.InvalidOperationException" } },
+        { member: member("Password"), value: { status: "redacted", kind: "unavailable", redactionRule: "identity" } },
         { member: member("Cursor"), value: { status: "redacted", kind: "unavailable", redactionRule: "identity" } },
         { member: member("ApiKey"), value: { status: "redacted", kind: "unavailable", redactionRule: "key" } },
         { member: member("Gone"), autoStatus: "unavailable" },
@@ -695,8 +696,9 @@ describe("Properties sidebar review fixes", () => {
     expect(view.value("Slow")).toBe("(timed out)");
     expect(view.value("SlowToo")).toBe("(timed out)");
     expect(view.value("Throws")).toBe("Getter threw InvalidOperationException");
-    expect(view.value("Cursor")).toBe("Redacted: element has no automation peer");
-    expect(view.value("ApiKey")).toBe("Redacted (rule: key)");
+    expect(view.value("Password")).toBe("Hidden: password.");
+    expect(view.value("Cursor")).toBe("Hidden: WinTestKit can't check whether this value is secret.");
+    expect(view.value("ApiKey")).toBe("Hidden by your redaction settings.");
     expect(view.value("Gone")).toBe("(unavailable)");
     expect(view.value("Empty")).toBe('""');
     // Only a row nobody tried to read is "Not read".
@@ -868,7 +870,7 @@ describe("Properties sidebar attach flow", () => {
     view.send(detachedSnapshot(2));
     view.send({ type: "selectionPending", nodeId: "border" }, { type: "selected", nodeId: "border", properties: { ...presenterProperties, info: borderNode.info, ancestors: [windowNode] } }, { type: "wpfDetails", nodeId: "border", missing: false }, detachedSnapshot(3));
     expect(view.visible("#wpf-details-note")).toBe(true);
-    expect(view.text("#sidebar-attach-status")).toBe("detached (idle): The session is detached. Attach again to inspect.");
+    expect(view.text("#sidebar-attach-status")).toBe("detached (idle): The inspector disconnected. Attach again to continue.");
     expect(view.visibleButtons("Attach")).toHaveLength(1);
     expect(view.visibleButtons("Attach")[0]?.id).toBe("wpf-details-attach");
     expect(view.visible("#managed-panel")).toBe(false);
@@ -945,11 +947,11 @@ describe("Methods tab invocation", () => {
 
   it("keeps the item but disables it, with the reason as a tooltip, when invocation cannot work", () => {
     const cases: [string, unknown[], Record<string, unknown>, string][] = [
-      ["canInvoke is false", [method()], { canInvoke: false }, "Invocation unavailable: method calls are not enabled for this session (detach, then attach again)"],
-      ["the list is loading", [method()], { status: "loading" }, "Invocation unavailable: the method list is not loaded"],
-      ["the type is unsupported", [method({ unsupportedReason: "A parameter type is not supported." })], {}, "Invocation unavailable: A parameter type is not supported."],
-      ["more than 16 parameters", [method({ parameters: Array.from({ length: 17 }, (_, index) => ({ name: `p${index}`, type: "System.Int32", isOut: false })) })], {}, "Invocation unavailable: more than 16 parameters"],
-      ["an out parameter", [method({ parameters: [{ name: "result", type: "System.Int32", isOut: true }] })], {}, "Invocation unavailable: out parameters are not supported"],
+      ["canInvoke is false", [method()], { canInvoke: false }, "This method cannot be called: method calls are off; detach and attach again."],
+      ["the list is loading", [method()], { status: "loading" }, "This method cannot be called: the method list is not loaded."],
+      ["the type is unsupported", [method({ unsupportedReason: "A parameter type is not supported." })], {}, "This method cannot be called: A parameter type is not supported."],
+      ["more than 16 parameters", [method({ parameters: Array.from({ length: 17 }, (_, index) => ({ name: `p${index}`, type: "System.Int32", isOut: false })) })], {}, "This method cannot be called: more than 16 parameters."],
+      ["an out parameter", [method({ parameters: [{ name: "result", type: "System.Int32", isOut: true }] })], {}, "This method cannot be called: out parameters are not supported."],
     ];
     for (const [name, items, extra, tooltip] of cases) {
       const view = methodsView(items, extra);
@@ -970,7 +972,7 @@ describe("Methods tab invocation", () => {
     expect(view.text("#sidebar-rows")).not.toContain("WinTestKit.Fixture.FixtureControl");
     expect(view.value("Both()")).toBe("System.String protected internal instance");
     const description = (hidden.children[0] as HTMLElement).title;
-    for (const line of ["Declaring type: WinTestKit.Fixture.FixtureControl", "Returns: System.Void", "Access: private static", "Not supported: A parameter type is not supported.", "Invocation: Invocation unavailable: A parameter type is not supported."]) expect(description).toContain(line);
+    for (const line of ["Declaring type: WinTestKit.Fixture.FixtureControl", "Returns: System.Void", "Access: private static", "Why this method cannot be called: A parameter type is not supported.", "Invocation: This method cannot be called: A parameter type is not supported."]) expect(description).toContain(line);
     expect(view.errors).toEqual([]);
   });
 
@@ -1460,7 +1462,7 @@ describe("Binding details in the Properties sidebar", () => {
     const redacted = { status: "redacted", kind: "unavailable", redactionRule: "password" };
     const view = show([{ ...single, fallbackValue: redacted, dataItem: undefined, resolvedSource: undefined, converterParameter: undefined }]);
     toggle(bindingRow(view)).click();
-    expect(view.value("Text.FallbackValue")).toContain("Redacted");
+    expect(view.value("Text.FallbackValue")).toContain("Hidden");
     expect(view.names()).not.toContain("Text.DataItem");
   });
 
@@ -2478,6 +2480,17 @@ describe("inline managed objects", () => {
     view.type(view.doc.querySelector<HTMLInputElement>("#sidebar-search")!, "Result"); expect(view.names()).toEqual(expect.arrayContaining(["Container", "Middle", "Result"]));
     view.type(view.doc.querySelector<HTMLInputElement>("#sidebar-search")!, ""); toggle("Container"); expect(view.names()).not.toContain("Result"); toggle("Container"); expect(view.value("Result")).toBe("(Null Object)"); expect(view.posts).toHaveLength(posts);
     expect(css).toContain(".tree-connector"); expect(css).toContain("top: var(--sticky-top, 24px)"); expect(view.errors).toEqual([]);
+  });
+  it("keeps an expanded row open when it is read again", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    const rows = [{ id: "root", member: member("Container"), value: { status: "ok", kind: "object" }, children: [{ member: member("Child"), value: { status: "ok", kind: "string", scalar: "old" } }] }];
+    view.send(managed({ sequence: 2, rows }));
+    view.doc.querySelector<HTMLButtonElement>('[data-name="Container"] .property-toggle')!.click();
+    view.doc.querySelector<HTMLButtonElement>('[data-name="Container"] [aria-label="Read again"]')!.click();
+    expect(view.posts).toContainEqual(expect.objectContaining({ type: "managedRead", memberKey: "clr:Container" }));
+    view.send(managed({ sequence: 3, rows }));
+    expect(view.names()).toContain("Child");
+    expect(view.doc.querySelector('[data-name="Container"] .property-toggle')?.getAttribute("aria-expanded")).toBe("true");
   });
   it("shows only two type facts and puts the other facts in the description", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());

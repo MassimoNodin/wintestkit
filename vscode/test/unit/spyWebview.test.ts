@@ -459,7 +459,7 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   invoke.click(); expect(posts).toContainEqual({ type: "managedInvoke", memberKey: "safe-key", arguments: [{ kind: "value", text: "9223372036854775807" }] });
   expect(doc.querySelectorAll("#sidebar-rows details")).toHaveLength(0);
   send({ type: "managedPanel", sequence: 5, visible: true, state: "ready", object: { objectId: "o", type: { fullName: "Example", assemblyName: "A", baseTypes: [] } }, rows: [], methods: { status: "error", items: [], page: { complete: false, nextToken: true } } });
-  [...doc.querySelectorAll<HTMLButtonElement>("#sidebar-rows button")].find((button) => button.textContent === "Retry methods")!.click();
+  [...doc.querySelectorAll<HTMLButtonElement>("#sidebar-rows button")].find((button) => button.textContent === "Try again")!.click();
   expect(posts).toContainEqual({ type: "managedMethods", action: "retry" });
   dom.window.close();
 });
@@ -585,4 +585,28 @@ it("offers no copy actions for UI Automation objects", () => {
   send({ type: "selected", nodeId: "u", properties: { source: "uia", info: uia.info, properties: {}, inspection: [] } });
   expect(doc.querySelector<HTMLButtonElement>("#sidebar-copy-chain")!.disabled).toBe(true);
   expect(doc.querySelector<HTMLButtonElement>("#sidebar-copy-code")!.disabled).toBe(true);
+});
+
+it.each(["spy-view", "properties-view"])("shows gone element actions in %s", (surface) => {
+  const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", surface), { runScripts: "outside-only" });
+  const posts: unknown[] = [];
+  Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posts.push(message) }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
+  dom.window.eval(readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8"));
+  const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
+  send({ type: "selectionPending", nodeId: "gone" });
+  send({ type: "progress", taskId: 1, target: "details", nodeId: "gone", done: true, failed: true });
+  send({ type: "objectPreview", nodeId: "gone", reason: "No preview: the element is gone." });
+  send({ type: "error", message: "This element is gone (its window may have closed).", failure: { title: "This element is gone (its window may have closed).", nextStep: "Refresh the Spy tree or pick the element again.", actions: ["refresh", "pickAgain"], actionLabels: { refresh: "Refresh", pickAgain: "Pick again" }, failureId: "gone" } });
+  const target = dom.window.document.querySelector(surface === "spy-view" ? "#details-empty" : "#properties-view-status")!;
+  expect(target.textContent).toContain("This element is gone");
+  const footer = dom.window.document.querySelector("#hint")!;
+  expect(footer.textContent).toContain("Refresh the Spy tree or pick the element again.");
+  expect([...footer.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Refresh", "Pick again"]);
+  const buttons = [...target.querySelectorAll("button")];
+  expect(buttons.map(button => button.textContent)).toEqual(["Refresh", "Pick again"]);
+  buttons.forEach(button => button.click());
+  expect(posts).toContainEqual({ type: "errorAction", action: "refresh", failureId: "gone" });
+  expect(posts).toContainEqual({ type: "errorAction", action: "pickAgain", failureId: "gone" });
+  if (surface === "properties-view") expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toBe("No preview: the element is gone.");
+  dom.window.close();
 });
