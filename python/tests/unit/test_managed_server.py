@@ -625,7 +625,7 @@ def test_spy_wpf_children_identity_and_failures(
     assert result[2]["identity"] == result[3]["identity"] == {"type": "Test.Window"}
     assert result[0]["hasChildren"] is (tree == "visual")
     assert result[0]["nodeId"].startswith("wpf:")
-    with pytest.raises(Exception, match="does not yet support WPF"):
+    with pytest.raises(Exception, match="This element changed since the tree was loaded"):
         Server._node(server, result[0]["nodeId"])
     server._release_managed_objects()
     released = {item for call in client.calls if call[0] == "release" for item in call[1]}

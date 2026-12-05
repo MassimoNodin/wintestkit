@@ -26,11 +26,13 @@ export async function recoverStoppedApp(
     return true;
   }
 
+  const appPath = config["app.path"];
+  const name = String(config["app.process"] ?? (typeof appPath === "string" ? appPath.split(/[\\/]/).pop() : undefined) ?? "the app").replace(/\.exe$/i, "");
   const choice = await vscode.window.showInformationMessage(
-    "The app isn't running.",
-    "Launch App",
+    `${name} isn't running.`,
+    `Start ${name}`,
   );
-  if (choice !== "Launch App") return false;
+  if (choice !== `Start ${name}`) return false;
   await vscode.commands.executeCommand("wintestkit.launchAppStrict", {
     resourceUri: project.root,
   });

@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { plainFailure } from "../plainFailure";
 import type { Projects } from "../projects";
 import { normalizedPath } from "../projects";
 import type { DiscoveryStore } from "../discovery/store";
@@ -105,21 +106,17 @@ export class FlowRuns implements vscode.Disposable {
       } else {
         this.log.info(`Flow ${target.name} failed: ${result.message ?? ""}`);
         const choice = await vscode.window.showErrorMessage(
-          `Flow ${target.name} failed: ${result.message ?? "unknown error"}`,
-          "Show Output",
+          `Flow ${target.name} stopped: something went wrong. Check the details and try again.`,
+          "Details",
           "Save diagnostics",
         );
-        if (choice === "Show Output") this.log.show();
+        if (choice === "Details") this.log.show();
         if (choice === "Save diagnostics") await vscode.commands.executeCommand("wintestkit.saveDiagnostics");
       }
     } catch (error) {
       this.states.delete(key);
       this.changed.fire();
-      const message =
-        error instanceof Error
-            ? error.message
-            : String(error);
-      void vscode.window.showErrorMessage(message);
+      await plainFailure(`Couldn't run flow ${target.name}. Try again.`, error, this.log);
     }
   }
   private async promptArguments(parameters: NonNullable<import("../protocol/generated").FlowEntry["parameters"]>): Promise<Record<string, string | number | boolean> | undefined> {

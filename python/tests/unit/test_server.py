@@ -208,7 +208,10 @@ def test_page_check_captures_every_found_element(tmp_path, monkeypatch):
 
 def test_methods_and_nodes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     server, output, button = make_server(tmp_path, monkeypatch)
-    assert request(server, output, "discover")["error"]["message"] == "not initialized"
+    assert (
+        request(server, output, "discover")["error"]["message"]
+        == "Something went wrong inside WinTestKit."
+    )
     assert (
         request(server, output, "initialize", {"root": str(tmp_path)})["result"]["protocolVersion"]
         == 1

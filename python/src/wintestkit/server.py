@@ -373,6 +373,52 @@ def _spy_invocation_error(exc: WtkError) -> str:
 
 class RpcError(Exception):
     def __init__(self, code: int, message: str, data: Any = None) -> None:
+        technical = message
+        friendly: tuple[str, str, list[str]] | None = None
+        if message.startswith("unknown node id"):
+            friendly = (
+                "This element changed since the tree was loaded.",
+                "Refresh the Spy tree.",
+                ["refresh"],
+            )
+        elif message in {"Spy selection unavailable", "Spy ticket unavailable"}:
+            friendly = ("The Spy selection changed.", "Pick the element again.", ["pickAgain"])
+        elif message == "No element at the requested screen point":
+            friendly = ("There's no element at that spot.", "Pick another spot.", ["pickAgain"])
+        elif message == "Locator suggestions are not available for WinForms yet":
+            friendly = (
+                "WinForms elements don't get suggested locators yet.",
+                "Choose another element.",
+                ["pickAgain"],
+            )
+        elif message == "some elements are unavailable":
+            friendly = (
+                "Some elements are no longer available.",
+                "Refresh the Spy tree.",
+                ["refresh"],
+            )
+        elif message == "This helper needs a WPF object.":
+            friendly = ("This works only on WPF elements.", "Choose a WPF element.", ["pickAgain"])
+        elif code in {-32600, -32601, -32602} and data is None:
+            friendly = (
+                "Something went wrong inside WinTestKit.",
+                "Save diagnostics and report it.",
+                ["saveDiagnostics", "details"],
+            )
+        if friendly is not None:
+            title, next_step, actions = friendly
+            message = title
+            original_data: dict[str, Any] = (
+                cast("dict[str, Any]", data) if isinstance(data, dict) else {}
+            )
+            data = {
+                **original_data,
+                "code": "requestFailed",
+                "title": title,
+                "nextStep": next_step,
+                "actions": actions,
+                "details": {"technical": technical},
+            }
         super().__init__(message)
         self.code, self.message, self.data = code, message, data
 

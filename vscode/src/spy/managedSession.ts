@@ -125,6 +125,9 @@ export class ManagedInspector {
     const known = facts && facts.executable !== "unknown" ? facts : this.targetOf(this.nodeId) ?? facts;
     if (known && (failure.pid === undefined || failure.pid === known.process.pid)) { failure.pid ??= known.process.pid; failure.creationTimeUtc ??= known.process.creationTimeUtc; }
     const sentence = (value: string) => value.replace(/[.\s]+$/, "");
+    const combined = sentence(failure.message);
+    const hint = sentence(failure.hint);
+    const descriptionText = hint && !combined.includes(hint) ? `${combined}. ${failure.hint}` : failure.message;
     const method = failure.method || request || "unknown";
     const key = `${facts?.process.pid ?? "unknown"}:${facts?.process.creationTimeUtc ?? "unknown"}:${failure.code}:${failure.reason ?? "unknown"}:${method}`;
     const stall = this.session && ["timeout", "dispatcherUnavailable", "busy"].includes(failure.code);
@@ -132,8 +135,8 @@ export class ManagedInspector {
     const description = stall && !context
       ? `Spy .NET ${method} request to ${facts?.executable ?? this.executable} (PID ${facts?.process.pid ?? this.session!.process.pid}): ${failure.code}, reason=${failure.reason ?? "unknown"} ${failure.timings ?? ""}. ${failure.hint}`
       : request
-        ? `Spy .NET ${request} request failed for ${known?.executable ?? "an unknown process"} (PID ${facts?.process.pid ?? "unknown"})${location}: ${failure.code}: ${sentence(failure.message)}. ${failure.hint}`.trim()
-        : `Spy .NET attach failed for ${facts?.executable ?? "unknown"} (PID ${facts?.process.pid ?? "unknown"}): ${failure.code}: ${sentence(failure.message)}. ${failure.hint}`.trim();
+        ? `Spy .NET ${request} request failed for ${known?.executable ?? "an unknown process"} (PID ${facts?.process.pid ?? "unknown"})${location}: ${failure.code}: ${descriptionText}`.trim()
+        : `Spy .NET attach failed for ${facts?.executable ?? "unknown"} (PID ${facts?.process.pid ?? "unknown"}): ${failure.code}: ${descriptionText}`.trim();
     if (context) this.logFailure?.(description);
     else {
       const now = Date.now(), previous = this.stallCounts.get(key);

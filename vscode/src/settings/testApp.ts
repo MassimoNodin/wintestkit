@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { plainFailure } from "../plainFailure";
 import type { Projects } from "../projects";
 import type { Enablement } from "../enablement";
 import type { Reports } from "../report";
@@ -252,7 +253,7 @@ export class TestAppView implements vscode.Disposable {
     try {
       await installer.selectSource(folder, source);
     } catch (error) {
-      void vscode.window.showErrorMessage(String(error));
+      void plainFailure("Couldn't change the package source. Try again.", error, this.log);
     } finally {
       this.refresh();
     }
@@ -369,7 +370,11 @@ export class TestAppView implements vscode.Disposable {
           ));
       }
     } catch (error) {
-      await vscode.window.showErrorMessage(String(error));
+      const verb = id === "launch" ? "launch" : id === "restart" ? "restart" : id === "close" ? "close" : id === "refresh" ? "attach to" : undefined;
+      const config = verb && project ? await readConfiguration(project.root).catch(() => ({} as Record<string, unknown>)) : {};
+      const appPath = config["app.path"];
+      const name = String(config["app.process"] ?? (typeof appPath === "string" ? appPath.split(/[\\/]/).pop() : undefined) ?? "the app").replace(/\.exe$/i, "");
+      await plainFailure(verb ? `Couldn't ${verb} ${name}. Check the details and try again.` : "Couldn't complete that setup action. Try again.", error, this.log);
     }
   }
   /** Installs or updates wintestkit in the selected interpreter, then looks again. */
@@ -454,8 +459,7 @@ export class TestAppView implements vscode.Disposable {
           return void (await vscode.commands.executeCommand("wintestkit.spy.focus"));
       }
     } catch (error) {
-      this.log?.error(String(error));
-      await vscode.window.showErrorMessage(String(error));
+      await plainFailure("Couldn't complete that setup step. Try again.", error, this.log);
     }
   }
   private async save(changes: Record<string, unknown>): Promise<void> {

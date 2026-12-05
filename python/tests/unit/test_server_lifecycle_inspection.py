@@ -113,7 +113,7 @@ def test_repick_miss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     request(server, output, "initialize", {"root": str(tmp_path)})
     monkeypatch.setattr(spy, "element_at", lambda x, y: None)
     error = request(server, output, "spy.repick", {"x": 1, "y": 2})["error"]
-    assert "No element" in error["message"]
+    assert error["message"] == "There's no element at that spot."
 
 
 @pytest.mark.parametrize("session_id", [None, "picker-2"])

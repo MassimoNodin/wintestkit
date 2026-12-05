@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { plainFailure } from "../plainFailure";
 import type { Projects } from "../projects";
 import { normalizedPath } from "../projects";
 import { pageCheckTimeoutMs } from "./checkTimeout";
@@ -17,6 +18,13 @@ import { CheckResultsStore } from "./decorations";
 import { formatDiagnostic, shortElement } from "./diagnostics";
 import type { ActionStatus } from "./lensModel";
 import { recoverStoppedApp } from "./appRecovery";
+
+function unresolvedMessage(qualname: string, status: string, searchedIn?: string): string {
+  const windowTitle = /^Window "([^"\r\n]+)"$/.exec(searchedIn ?? "")?.[1];
+  if (status === "not_found") return `Couldn't find ${qualname}${windowTitle ? ` in ${windowTitle}` : ""}. Open the Spy to see what's there.`;
+  if (status === "ambiguous") return `Found more than one match for ${qualname}. Open the Spy to see what's there.`;
+  return `Couldn't check ${qualname}. Open the Spy to see what's there.`;
+}
 
 export interface ElementTarget {
   file: string;
@@ -94,19 +102,19 @@ export class HighlightCommands implements vscode.Disposable {
     this.subscriptions = [
       vscode.commands.registerCommand(
         "wintestkit.highlightElement",
-        (target?: ElementTarget) => this.safe(() => this.highlight(target)),
+        (target?: ElementTarget) => this.safe(() => this.highlight(target), `Couldn't highlight ${this.target(target)?.qualname ?? "the page element"}. Try again.`),
       ),
       vscode.commands.registerCommand(
         "wintestkit.checkElement",
-        (target?: ElementTarget) => this.safe(() => this.checkElement(target)),
+        (target?: ElementTarget) => this.safe(() => this.checkElement(target), `Couldn't check ${this.target(target)?.qualname ?? "the page element"}. Try again.`),
       ),
       vscode.commands.registerCommand(
         "wintestkit.checkPage",
-        (target?: PageTarget) => this.safe(() => this.checkPage(target)),
+        (target?: PageTarget) => this.safe(() => this.checkPage(target), `Couldn't check ${target?.page ?? "the page"}. Try again.`),
       ),
     ];
   }
-  private async safe(action: () => Promise<void>, retry = true): Promise<void> {
+  private async safe(action: () => Promise<void>, message: string, retry = true): Promise<void> {
     try {
       await action();
     } catch (error) {
@@ -114,17 +122,10 @@ export class HighlightCommands implements vscode.Disposable {
         await this.safe(async () => {
           if (await recoverStoppedApp(error.project, this.servers))
             await action();
-        }, false);
+        }, message, false);
         return;
       }
-      this.log.error(String(error));
-      const choice = await vscode.window.showErrorMessage(
-        error instanceof Error ? error.message : String(error),
-        "Show Output",
-        "Save diagnostics",
-      );
-      if (choice === "Show Output") this.log.show();
-      if (choice === "Save diagnostics") await vscode.commands.executeCommand("wintestkit.saveDiagnostics");
+      await plainFailure(error instanceof RpcError && error.code === -32601 ? "Couldn't check the page element. Update WinTestKit and try again." : message, error, this.log);
     }
   }
   private target(target?: ElementTarget): ElementTarget | undefined {
@@ -217,19 +218,13 @@ export class HighlightCommands implements vscode.Disposable {
           5000,
         );
       else {
+        this.log.info(result.diagnostic ? formatDiagnostic(result.diagnostic) : (result.message ?? "Element resolution failed"));
         const choice = await vscode.window.showWarningMessage(
-          result.diagnostic?.message ??
-            result.message ??
-            "Element was not found",
-          "Show Details",
+          unresolvedMessage(target.qualname, result.status, result.diagnostic?.searchedIn),
+          "Details",
           "Open Spy",
         );
-        if (choice === "Show Details") {
-          this.log.info(
-            result.diagnostic
-              ? formatDiagnostic(result.diagnostic)
-              : (result.message ?? "Element resolution failed"),
-          );
+        if (choice === "Details") {
           this.log.show();
         }
         if (choice === "Open Spy")
@@ -238,7 +233,7 @@ export class HighlightCommands implements vscode.Disposable {
     } catch (error) {
       const result = {
         status: "error" as const,
-        message: error instanceof Error ? error.message : String(error),
+        message: "Couldn't highlight this page element. Try again.",
         durationMs: 0,
         qualname: target.qualname,
       };
@@ -286,22 +281,26 @@ export class HighlightCommands implements vscode.Disposable {
       if (checked.status === "found") {
         vscode.window.setStatusBarMessage("$(check) Check: Found " + target.qualname, 5000);
       } else {
-        await vscode.window.showWarningMessage(
-          "Check " + target.qualname + ": " + (checked.message ?? checked.diagnostic?.message ?? checked.status),
+        this.log.info(checked.diagnostic ? formatDiagnostic(checked.diagnostic) : (checked.message ?? checked.status));
+        const choice = await vscode.window.showWarningMessage(
+          unresolvedMessage(target.qualname, checked.status, checked.diagnostic?.searchedIn), "Open Spy", "Details",
         );
+        if (choice === "Open Spy") await vscode.commands.executeCommand("wintestkit.spy.focus");
+        if (choice === "Details") {
+          this.log.show();
+        }
       }
     } catch (error) {
       const result = {
         qualname: target.qualname,
         status: "error" as const,
         message: error instanceof RpcError && error.code === -32601
-          ? "Check Element captures need a newer wintestkit package in the project's Python environment."
-          : error instanceof Error ? error.message : String(error),
+          ? "Couldn't check this page element. Update WinTestKit and try again."
+          : "Couldn't check this page element. Try again.",
         durationMs: 0,
       };
       if (located && this.checks.setFeedback(located, "check", result, pendingStatus))
         this.checks.set({ ...located, result });
-      if (error instanceof RpcError && error.code === -32601) throw new Error(result.message);
       throw error;
     }
   }

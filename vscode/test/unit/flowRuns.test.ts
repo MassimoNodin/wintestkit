@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   status: vi.fn(),
   show: vi.fn(),
+  log: vi.fn(),
+  logError: vi.fn(),
 }));
 vi.mock("vscode", () => ({
   EventEmitter: class {
@@ -70,7 +72,7 @@ beforeEach(() => {
     {
       get: async () => ({ client: { request: mocks.request } }),
     } as unknown as ServerManager,
-    { info: vi.fn(), show: mocks.show } as unknown as vscode.LogOutputChannel,
+    { info: mocks.log, error: mocks.logError, show: mocks.show } as unknown as vscode.LogOutputChannel,
   );
 });
 afterEach(() => flows.dispose());
@@ -119,23 +121,24 @@ describe("flow runs", () => {
       durationMs: 3,
       message: "AssertionError: boom",
     });
-    mocks.error.mockResolvedValue("Show Output");
+    mocks.error.mockResolvedValue("Details");
     await run();
     expect(mocks.error).toHaveBeenCalledWith(
-      "Flow tour failed: AssertionError: boom",
-      "Show Output",
+      "Flow tour stopped: something went wrong. Check the details and try again.",
+      "Details",
       "Save diagnostics",
     );
     expect(mocks.show).toHaveBeenCalled();
+    expect(mocks.log).toHaveBeenCalledWith("Flow tour failed: AssertionError: boom");
     expect(flows.states.get(flowKey(target))?.status).toBe("failed");
   });
   it("offers to launch a stopped app and retries the flow", async () => {
     mocks.request
       .mockRejectedValueOnce(new RpcError(-32002, "App is not running"))
       .mockResolvedValueOnce({ status: "passed", durationMs: 1 });
-    mocks.info.mockResolvedValue("Launch App");
+    mocks.info.mockResolvedValue("Start the app");
     await run();
-    expect(mocks.info).toHaveBeenCalledWith("The app isn't running.", "Launch App");
+    expect(mocks.info).toHaveBeenCalledWith("the app isn't running.", "Start the app");
     expect(mocks.executeCommand).toHaveBeenCalledWith("wintestkit.launchAppStrict", {
       resourceUri: project.root,
     });
@@ -144,11 +147,12 @@ describe("flow runs", () => {
   });
   it("does not retry after a failed staged launch", async () => {
     mocks.request.mockRejectedValueOnce(new RpcError(-32002, "App is not running"));
-    mocks.info.mockResolvedValue("Launch App");
+    mocks.info.mockResolvedValue("Start the app");
     mocks.executeCommand.mockRejectedValueOnce(new Error("Launch failed"));
     await run();
     expect(mocks.request).toHaveBeenCalledOnce();
-    expect(mocks.error).toHaveBeenCalledWith("Launch failed");
+    expect(mocks.error).toHaveBeenCalledWith("Couldn't run flow tour. Try again.", "Details", "Save diagnostics");
+    expect(mocks.logError).toHaveBeenCalledWith("Error: Launch failed");
     expect(flows.states.has(flowKey(target))).toBe(false);
   });
   it("shows other errors and clears the running state", async () => {
@@ -156,9 +160,8 @@ describe("flow runs", () => {
       new RpcError(-32003, "flow 'tour' cannot be run from the editor"),
     );
     await run();
-    expect(mocks.error).toHaveBeenCalledWith(
-      "flow 'tour' cannot be run from the editor",
-    );
+    expect(mocks.error).toHaveBeenCalledWith("Couldn't run flow tour. Try again.", "Details", "Save diagnostics");
+    expect(mocks.logError).toHaveBeenCalledWith(expect.stringContaining("flow 'tour' cannot be run from the editor"));
     expect(flows.states.has(flowKey(target))).toBe(false);
   });
   it("drops finished results when the project is rediscovered", async () => {

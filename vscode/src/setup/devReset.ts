@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
+import { plainFailure } from "../plainFailure";
 import { chooseWorkspaceFolder } from "../init";
 import { cleanReset, planReset } from "./resetFiles";
 
@@ -45,7 +46,7 @@ export function registerDevReset(
       await vscode.window.showInformationMessage("Repository reset. Backup: " + backup + ". Reloading to restart the introduction.");
       await vscode.commands.executeCommand("workbench.action.reloadWindow");
     } catch (error) {
-      await vscode.window.showErrorMessage(String(error));
+      await plainFailure("Couldn't reset the repository. Check the output and try again.", error);
     } finally {
       resetting = false;
     }
