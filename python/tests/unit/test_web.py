@@ -159,7 +159,7 @@ def test_the_port_comes_from_the_call_then_the_launch_then_the_configuration(
 
 def test_no_port_anywhere_is_an_error_that_says_what_to_set(world: World, tmp_path: Path) -> None:
     runtime.set_config(load_config(tmp_path))
-    with pytest.raises(WebError, match=r"port=.*webview_debug_port"):
+    with pytest.raises(WebError, match=r"(?s)port is not set.*Details: Set webview_debug_port"):
         App("Demo.exe").web_page()
 
 
@@ -200,7 +200,7 @@ def test_url_matching(pattern: str | re.Pattern[str], url: str, expected: bool) 
 
 
 def test_a_pattern_that_is_neither_text_nor_regex_is_refused(app: App) -> None:
-    with pytest.raises(TypeError, match="url must be"):
+    with pytest.raises(TypeError, match="web page address is invalid"):
         app.web_page(42)  # type: ignore[arg-type]
 
 
@@ -527,7 +527,9 @@ def test_a_playwright_failure_that_is_not_a_timeout_is_an_action_error(
 
 
 def test_an_invalid_selector_is_an_invalid_locator_error(app: App, page: Page) -> None:
-    with pytest.raises(InvalidLocatorError, match=r"(?s)CSS selector.*isn't valid.*Details: '\('"):
+    with pytest.raises(
+        InvalidLocatorError, match=r"(?s)web element search isn't valid.*Details: '\('"
+    ):
         app.web_page().find_element("(")
 
 
@@ -580,9 +582,9 @@ def test_a_plain_selector_reaches_into_open_shadow_roots_too(app: App, page: Pag
 
 def test_shadow_root_has_one_index(app: App, page: Page) -> None:
     host = app.web_page().find_element("#orderForm")
-    with pytest.raises(ValueError, match="only index"):
+    with pytest.raises(ValueError, match="Use index 0"):
         host.shadow_root(1)
-    with pytest.raises(ValueError, match="only index"):
+    with pytest.raises(ValueError, match="Use index 0"):
         host.shadow_root(-1)
 
 
@@ -644,7 +646,7 @@ def test_nth_beyond_the_matches_is_not_found(app: App, page: Page, config: WtkCo
 
 
 def test_first_and_nth_together_are_refused(app: App, page: Page) -> None:
-    with pytest.raises(ValueError, match="not both"):
+    with pytest.raises(ValueError, match="cannot be used together"):
         app.web_page().find_element(".row", first=True, nth=1)
     with pytest.raises(ValueError, match="non-negative"):
         app.web_page().find_element(".row", nth=-1)

@@ -50,7 +50,7 @@ def test_the_same_port_already_there_is_left_alone() -> None:
 )
 def test_another_port_already_there_is_a_conflict(existing: str) -> None:
     environment = {VARIABLE: existing}
-    with pytest.raises(AppError, match=r"already contains --remote-debugging-port.*9223"):
+    with pytest.raises(AppError, match=r"contains --remote-debugging-port.*9223"):
         web.apply_debug_port(environment, 9223)
     assert environment == {VARIABLE: existing}
 
@@ -147,7 +147,7 @@ def test_a_launch_that_conflicts_with_the_variable_fails_before_starting(
     launch: Launch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(VARIABLE, "--remote-debugging-port=1234")
-    with pytest.raises(AppError, match="already contains"):
+    with pytest.raises(AppError, match="settings conflict"):
         App.launch(launch.exe, webview_debug_port=9223)
     assert launch.popen_calls == []
 

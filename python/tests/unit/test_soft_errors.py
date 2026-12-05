@@ -37,13 +37,13 @@ def test_failure_message_lists_every_error_numbered() -> None:
     soft.record('expect(Orders.title).to_have_text("x") failed\n  Expected: x\n  Actual: y')
     message = soft.failure_message(soft.drain())
     assert message == (
-        "2 errors recorded during the test:\n"
+        "The test recorded 2 errors. Review the failures below:\n"
         "  1. Order 2 is missing\n"
         '  2. expect(Orders.title).to_have_text("x") failed\n'
         "       Expected: x\n"
         "       Actual: y"
     )
-    assert soft.failure_message([soft.SoftError("only")]).startswith("1 error recorded")
+    assert soft.failure_message([soft.SoftError("only")]).startswith("The test recorded 1 error")
 
 
 def test_the_failure_carries_the_errors() -> None:
@@ -137,7 +137,7 @@ def test_a_test_with_log_errors_fails_when_it_ends_listing_all_of_them(
     result.stdout.fnmatch_lines(
         [
             "*still running after the first error*",
-            "*2 errors recorded during the test:*",
+            "*The test recorded 2 errors. Review the failures below:*",
             "*1. Order 2 is missing*",
             "*2. Order 3 has no total*",
         ]
@@ -165,7 +165,7 @@ def test_one_test_does_not_inherit_the_errors_of_the_previous_one(
     result.assert_outcomes(passed=1, failed=2)
     text = result.stdout.str()
     assert text.count("only in a") >= 1 and text.count("only in c") >= 1
-    assert "1 error recorded" in text and "2 errors" not in text
+    assert "The test recorded 1 error" in text and "2 errors" not in text
 
 
 def test_a_test_that_raises_keeps_its_exception_and_lists_the_soft_errors(

@@ -94,7 +94,8 @@ def launch_app(config: WtkConfig, progress: Callable[[str], None] | None = None)
     settings = config.app
     if settings is None or settings.path is None:
         raise ConfigError(
-            "no application to launch: set path in [tool.wintestkit.app] (or pass --wtk-app PATH)",
+            "No application is set to launch. Set the app path in the project settings "
+            "or pass --wtk-app.\nDetails: [tool.wintestkit.app] path is missing.",
             key="app.path",
         )
     name = settings.process or Path(settings.path).name
@@ -108,7 +109,9 @@ def launch_app(config: WtkConfig, progress: Callable[[str], None] | None = None)
                 return existing
             existing.close(timeout=settings.close_timeout)
             if existing.is_running():
-                raise AppError(f"{name} did not close; resolve its prompt before launching")
+                raise AppError(
+                    f"{name} did not close. Resolve its prompt before launching it again."
+                )
     return App.launch(
         settings.path,
         args=settings.args,
@@ -334,7 +337,10 @@ class _Controller:
             try:
                 self.sink = open_sink(events_url)
             except (OSError, ValueError) as exc:
-                raise pytest.UsageError(f"--wtk-events: {exc}") from exc
+                raise pytest.UsageError(
+                    f"Couldn't open the event output. Check --wtk-events and try again.\n"
+                    f"Details: {exc}"
+                ) from exc
         self.started = time.time()
         self.recorder = RunRecorder(self.config.report_dir)
         self.report_enabled = not config.getoption("wtk_no_report", False)
@@ -483,14 +489,16 @@ class _Controller:
         unknown = set(marker.kwargs) - _MARKER_KEYS
         if unknown:
             raise ConfigError(
-                f"unknown wtk marker argument(s): {', '.join(sorted(unknown))}; "
+                f"The test has an unrecognised wtk setting. Check the marker arguments.\n"
+                f"Details: unknown wtk marker argument(s): {', '.join(sorted(unknown))}; "
                 f"allowed: {', '.join(sorted(_MARKER_KEYS))}"
             )
         timeout = marker.kwargs.get("timeout")
         actionability = marker.kwargs.get("actionability")
         if actionability is not None and actionability not in ACTIONABILITY_MODES:
             raise ConfigError(
-                f"invalid actionability {actionability!r} in the wtk marker; "
+                f"The test has an invalid actionability setting. Check the wtk marker.\n"
+                f"Details: invalid actionability {actionability!r} in the wtk marker; "
                 f"allowed: {', '.join(ACTIONABILITY_MODES)}",
                 key="actionability",
             )
@@ -665,7 +673,9 @@ class _Controller:
         if self.config.inspector.enabled:
             identities = runtime.inspector_attached_processes()
             terminalreporter.write_line(
-                "WinTestKit inspector attached: "
+                "WinTestKit inspector checked "
+                + ("applications." if identities else "no applications.")
+                + "\nDetails: "
                 + (
                     ", ".join(f"PID {item.pid} ({item.creation_time_utc})" for item in identities)
                     if identities
@@ -762,11 +772,19 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
     node: Any = request.node  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
     mode: Any = _marker_kwargs(node, "wtk").get("launch", config.launch)
     if mode not in LAUNCH_MODES:
-        raise ConfigError(f"invalid launch mode {mode!r} in the wtk marker", key="launch")
+        raise ConfigError(
+            f"The test has an invalid launch setting. Check the wtk marker.\n"
+            f"Details: invalid launch mode {mode!r}.",
+            key="launch",
+        )
     name = _app_name(config)
     if mode == "attach":
         if config.app is None:
-            raise ConfigError("no application to attach to: set [tool.wintestkit.app]", key="app")
+            raise ConfigError(
+                "No application is set to attach to. Set the app in the project settings.\n"
+                "Details: [tool.wintestkit.app] is missing.",
+                key="app",
+            )
         with runtime.step("app.attach", config.app.process_name, config.app.process_name):
             try:
                 attached = App.attach(process=config.app.process_name)

@@ -95,8 +95,8 @@ def _private_folder_error(message: str) -> InspectorUnavailableError:
     return InspectorUnavailableError(
         message,
         code="accessDenied",
-        title="WinTestKit couldn't prepare its private inspector folder.",
-        next_step="Check that your user profile folder is writable, then try again.",
+        title="WinTestKit couldn't create a private start-up file for the inspector.",
+        next_step="Check permissions in your local app data folder, then try again.",
         actions=("checkSetup", "details"),
     )
 

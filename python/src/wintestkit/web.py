@@ -137,7 +137,10 @@ def check_port(port: object, *, key: str = "webview_debug_port") -> int:
     """``port`` as a TCP port number a browser can listen on and a test can connect to."""
     __tracebackhide__ = True
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
-        raise ValueError(f"{key} must be a port number from 1 to 65535, got {port!r}")
+        raise ValueError(
+            f"The web debugging port is invalid. Choose a number from 1 to 65535.\n"
+            f"Details: {key}={port!r}."
+        )
     return port
 
 
@@ -157,9 +160,9 @@ def apply_debug_port(environment: MutableMapping[str, str], port: int) -> None:
         if match.group(1) == str(port):
             return
         raise AppError(
-            f"{BROWSER_ARGS_VARIABLE} already contains {match.group(0).strip()}, but "
-            f"webview_debug_port is {port}. Keep one of them: remove the switch from the "
-            "variable, or set webview_debug_port to the port it names."
+            f"The web debugging port settings conflict. Choose the same port in both settings.\n"
+            f"Details: {BROWSER_ARGS_VARIABLE} contains {match.group(0).strip()}, "
+            f"but webview_debug_port is {port}."
         )
     switch = f"{_PORT_SWITCH}={port}"
     environment[name or BROWSER_ARGS_VARIABLE] = (
@@ -178,10 +181,9 @@ def resolve_port(app: App, port: int | None) -> int:
     if settings is not None and settings.webview_debug_port is not None:
         return settings.webview_debug_port
     raise WebError(
-        "No WebView2 debugging port is known. Pass port= to web_page(), launch the application "
-        "with App.launch(..., webview_debug_port=PORT), or set webview_debug_port in "
-        "[tool.wintestkit.app] (an application that passes --remote-debugging-port itself only "
-        "needs the port)."
+        "The web page debugging port is not set. Pass port= or set it in the app settings.\n"
+        "Details: Set webview_debug_port in [tool.wintestkit.app] or App.launch; "
+        "the app must also enable its debugging port."
     )
 
 
@@ -199,7 +201,10 @@ class UrlMatcher:
     def __post_init__(self) -> None:
         __tracebackhide__ = True
         if not isinstance(self.pattern, str | re.Pattern):  # pyright: ignore[reportUnnecessaryIsInstance]
-            raise TypeError(f"url must be a string or a compiled regex, got {self.pattern!r}")
+            raise TypeError(
+                f"The web page address is invalid. Pass text or a compiled pattern.\n"
+                f"Details: url={self.pattern!r}."
+            )
 
     def matches(self, url: str) -> bool:
         __tracebackhide__ = True
@@ -514,9 +519,15 @@ class _Scope:
 def _check_choice(first: bool, nth: int | None) -> None:
     __tracebackhide__ = True
     if first and nth is not None:
-        raise ValueError("pass first=True or nth=, not both")
+        raise ValueError(
+            "Two positions were requested for the web element. Choose first=True or nth=.\n"
+            "Details: first and nth cannot be used together."
+        )
     if nth is not None and (isinstance(nth, bool) or not isinstance(nth, int) or nth < 0):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise ValueError(f"nth must be a non-negative integer, got {nth!r}")
+        raise ValueError(
+            f"The web element position is invalid. Set nth= to a non-negative integer.\n"
+            f"Details: nth={nth!r}."
+        )
 
 
 class WebPage(_Scope):
@@ -617,7 +628,7 @@ class WebPage(_Scope):
             self._bound = None
             return
         raise InvalidLocatorError(
-            f"The CSS selector for the web page isn't valid. Check it in the "
+            f"The web element search isn't valid. Check it in the "
             f"browser's developer tools.\nDetails: {css!r}: "
             f"{_first_line(error)}"
         ) from error
@@ -758,7 +769,8 @@ class WebElement(_Scope):
         __tracebackhide__ = True
         if isinstance(index, bool) or index != 0:  # pyright: ignore[reportUnnecessaryIsInstance]
             raise ValueError(
-                f"shadow_root({index!r}): an element has one shadow root, so 0 is the only index"
+                f"The web element has only one shadow root. Use index 0.\n"
+                f"Details: shadow_root({index!r})."
             )
         with self._step("web.shadow_root", {"index": index}):
             deadline = _clock() + _timeout(timeout)

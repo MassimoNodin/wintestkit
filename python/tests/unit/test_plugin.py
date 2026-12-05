@@ -314,9 +314,7 @@ def test_missing_app_section_is_a_clear_fixture_error(pytester: pytest.Pytester)
     pytester.makepyfile("def test_x(app): pass")
     result = pytester.runpytest("-p", "no:cacheprovider")
     result.assert_outcomes(errors=1)
-    result.stdout.fnmatch_lines(
-        ["*no application to launch: set path in [[]tool.wintestkit.app[]]*"]
-    )
+    result.stdout.fnmatch_lines(["*No application is set to launch.*"])
 
 
 def test_attach_without_an_app_section_errors(pytester: pytest.Pytester) -> None:

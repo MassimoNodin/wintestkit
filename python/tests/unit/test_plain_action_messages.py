@@ -162,3 +162,33 @@ def test_property_and_web_failure_first_lines_are_plain() -> None:
         first = str(caught.value).splitlines()[0]
         assert len(first) <= 160
         assert not banned.search(first)
+
+
+def test_inspector_and_web_argument_first_lines_are_plain() -> None:
+    from wintestkit.errors import InspectorUnavailableError
+    from wintestkit.inspector.bootstrap import _private_folder_error
+    from wintestkit.inspector.payload import _mismatch
+    from wintestkit.inspector.probe import _open
+    from wintestkit.web import _check_choice, check_port
+
+    failures = [
+        (InspectorUnavailableError, lambda: _mismatch("bad manifest")),
+        (InspectorUnavailableError, lambda: _private_folder_error("bad ACL")),
+        (InspectorUnavailableError, lambda: _open(0)),
+        (ValueError, lambda: check_port(0)),
+        (ValueError, lambda: _check_choice(False, -1)),
+    ]
+    banned = re.compile(
+        r"\b(?:UIA|agent|payload|session|node|runtime id|dispatcher|deadline|budget|"
+        r"peer|hwnd|COM|PID|handle|manifest|staging|bootstrap|ACL|SID|reparse|"
+        r"injector|mutex|CDP|websocket|[A-Za-z]+Error)\b",
+        re.I,
+    )
+    for error, action in failures:
+        with pytest.raises(error) as caught:
+            result = action()
+            if isinstance(result, BaseException):
+                raise result
+        first = str(caught.value).splitlines()[0]
+        assert len(first) <= 160
+        assert not banned.search(first)

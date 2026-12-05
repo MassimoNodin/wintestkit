@@ -24,7 +24,12 @@ from wintestkit.inspector.mutex import named_mutex
 
 
 def _mismatch(message: str) -> InspectorUnavailableError:
-    return InspectorUnavailableError(message, code="payloadMismatch")
+    return InspectorUnavailableError(
+        message,
+        code="payloadMismatch",
+        title="The inspector files don't match what was installed.",
+        next_step="Reinstall the inspector.",
+    )
 
 
 def _object(value: Any, keys: set[str]) -> dict[str, Any]:
@@ -182,7 +187,12 @@ def stage_payload(
                 return staged
         except OSError as error:
             last_error = error
-    raise _mismatch(f"Cannot stage inspector payload: {last_error}")
+    raise InspectorUnavailableError(
+        f"Cannot stage inspector payload: {last_error}",
+        code="payloadMismatch",
+        title="Couldn't prepare the inspector files.",
+        next_step="Check that your local app data folder is writable, then try again.",
+    )
 
 
 def load_payload() -> Payload:
