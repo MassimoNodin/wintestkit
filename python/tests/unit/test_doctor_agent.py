@@ -78,7 +78,8 @@ def test_errors_close(setup_agent, code, hint):
     registry.attach = fail
     registry.close_all = lambda: closed.append(True)
     check = doctor._check_wpf_agent(cfg)
-    assert check.status == "fail" and code in check.detail and hint in check.hint
+    assert check.status == ("warn" if code == "agentVersionMismatch" else "fail")
+    assert code in check.detail and hint in check.hint
     assert closed == [True]
 
 
@@ -207,3 +208,50 @@ def test_loaded_agent_report(setup_agent, monkeypatch, tmp_path):
     check = doctor._check_wpf_agent(cfg)
     assert "loaded agent path=" in check.detail
     assert check.to_dict()["loaded_agent"] == {"path": str(expected), "hash_matches_payload": True}
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_loaded_agent_uses_hello_hash(setup_agent, monkeypatch, tmp_path, same):
+    import hashlib
+
+    from wintestkit.inspector import payload
+
+    cfg, _, registry = setup_agent
+    expected = tmp_path / "agent.dll"
+    expected.write_bytes(b"agent")
+    monkeypatch.setattr(
+        payload, "load_payload", lambda: SimpleNamespace(agent_for=lambda _: expected)
+    )
+    monkeypatch.setattr(
+        sessions, "_loaded_agent_path", lambda *args: pytest.fail("unexpected lookup")
+    )
+    original = registry.attach
+    hello = SimpleNamespace(
+        agent_path="C:/loaded/agent.dll",
+        agent_sha256=hashlib.sha256(b"agent" if same else b"old").hexdigest(),
+    )
+
+    def attach(*args, **kwargs):
+        client = original(*args, **kwargs)
+        client.hello = hello
+        return client
+
+    registry.attach = attach
+    assert doctor._check_wpf_agent(cfg).loaded_agent == {
+        "path": hello.agent_path,
+        "hash_matches_payload": same,
+    }
+
+
+def test_mismatch_reports_warning_and_loaded_path(setup_agent):
+    cfg, _, registry = setup_agent
+
+    def attach(*args, **kwargs):
+        error = InspectorUnavailableError("different build", code="agentVersionMismatch")
+        error.details["loadedAgentPath"] = "C:/loaded/agent.dll"
+        raise error
+
+    registry.attach = attach
+    check = doctor._check_wpf_agent(cfg)
+    assert check.status == "warn"
+    assert check.loaded_agent == {"path": "C:/loaded/agent.dll", "hash_matches_payload": False}

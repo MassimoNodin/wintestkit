@@ -376,6 +376,7 @@ export type InspectChildrenResult =
       blocked: {
         code: string;
         hint: string;
+        message?: string;
       };
     }
   | {
@@ -4280,6 +4281,7 @@ export interface SpyHoverNotification {
   blocked?: {
     code: string;
     hint: string;
+    message?: string;
   };
   source?: "uia";
   node: NodeInfo;
@@ -4322,6 +4324,7 @@ export interface SpyPickedNotification {
   blocked?: {
     code: string;
     hint: string;
+    message?: string;
   };
   source?: "uia";
   node: NodeInfo;
@@ -4372,6 +4375,7 @@ export interface SpyRepickResult {
   blocked?: {
     code: string;
     hint: string;
+    message?: string;
   };
   source?: "uia";
   node: NodeInfo;
@@ -5045,6 +5049,7 @@ export interface SpyPickedNotification1 {
   blocked?: {
     code: string;
     hint: string;
+    message?: string;
   };
   source?: "uia";
   node: NodeInfo;

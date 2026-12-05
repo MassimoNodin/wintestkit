@@ -816,6 +816,7 @@
   let selectedProperties;
   const expandedProperties = new Set();
   const expandedManaged = new Set();
+  const requestedManaged = new Set();
   let propertiesNodeId;
   const propertyToggles = new Map();
   const MAX_PROPERTY_DEPTH = 8;
@@ -1760,6 +1761,8 @@
       if (!(root && !names.length) && !visible(row)) return [];
       const m = row.member, v = row.value, ownField = row.item ? inheritedField : isField(row), pathNames = [...names, m.name], path = pathNames.reduce((joined, name) => joined + (joined && !name.startsWith("[") ? "." : "") + name, ""), pathKeys = [...keys, m.memberKey], openKey = JSON.stringify([root?.scope || "", ...pathKeys]), open = expandedManaged.has(openKey);
       const address = { memberKey: m.memberKey, ...(scope ? { scope } : {}) }, text = managedValueText(row), kids = row.children || [];
+      if (row.children || row.expandError) requestedManaged.delete(row.id);
+      if (open && v?.status === "ok" && ["object", "array"].includes(v.kind) && !row.children && !row.expandError && !requestedManaged.has(row.id)) { requestedManaged.add(row.id); post("managedExpand", address); }
       const match = !query || m.name.toLowerCase().includes(query) || text.toLowerCase().includes(query);
       const below = open ? flatten(kids, row.id, pathNames, pathKeys, ownField, validKey && !row.item && m.visibility === "public" && (m.pathSegment?.kind === "property" || (m.category === "dependencyProperty" && m.pathSegment?.kind === "dependency")), ancestorStatic ?? (!!m.isStatic || m.category === "staticField"), showAll || match) : [];
       const descendantsMatch = below.some((item) => item.searchContext || item.name.toLowerCase().includes(query) || String(item.value ?? "").toLowerCase().includes(query));
@@ -1772,7 +1775,7 @@
       const shown = below.filter((item) => item.depth === pathNames.length + 1 && !item.context).length;
       const result = { managed: true, managedProperty: !row.item && ["clrProperty", "staticProperty", "dependencyProperty", "attachedProperty"].includes(m.category), writable: m.writable === true, rowKey: openKey, depth: pathNames.length, kind: m.category, category: root?.group?.category || (context ? (fields ? "clrField" : "clrProperty") : m.category), isStatic: ancestorStatic ?? (context ? !!below[0]?.isStatic : !!m.isStatic || m.category === "staticField"), name: (root && !names.length ? root.prefix || "" : "") + displayName(m) + (isField(row) && (rows || []).filter((item) => isField(item) && item.member.name === m.name).length > 1 ? ` (${m.declaringType})` : ""), path, value: text, tooltip: v?.runtimeType, searchContext: !!query && (showAll || (!match && descendantsMatch)), context: context ? (ownField ? "field" : "property") : undefined, openParent: open, countLabel: open && row.children ? `${query && !showAll && !match && shown < count ? `${shown} of ` : ""}${count} ${fields ? "fields" : "properties"}` : undefined,
         description: [["Name", m.name], ["Value", text], ...(names.length ? [["Path", path], ...(keyOk ? [["Test key", "clr:" + path]] : [])] : []), ["Declared type", m.declaredType], ["Runtime type", v?.runtimeType], ["Declaring type", m.declaringType], ["Kind", row.item ? (m.name === "Count" ? "Item count" : "Collection item") : ({ dependencyProperty: "Dependency property", attachedProperty: "Attached property", staticProperty: "Static property", clrProperty: "CLR property", typeMetadata: "Type metadata" })[m.category]], ["Category", m.category], ...(row.dependencyRow ? [["Dependency property", "Yes"], ...Object.entries(row.dependencyRow.member.dependency || {}).map(([key, value]) => [key, String(value)])] : []), ["Value source", v?.dependencySource?.baseValueSource], ["Binding", binding && [binding.kind, binding.status, binding.path].filter(Boolean).join("; ")], ...(m.category === "typeMetadata" && m.name === "FullName" ? [["Assembly", facts.AssemblyName], ["Assembly-qualified name", facts.AssemblyQualifiedName], ["Base types", facts.BaseTypes]] : [])],
-        toggle: (v?.status === "ok" && ["object", "array"].includes(v.kind)) || (row.resource && !v) ? { expanded: open, label: (open ? "Collapse " : "Expand ") + m.name, run: () => { if (!expandedManaged.delete(openKey)) { expandedManaged.add(openKey); if (!row.children) post("managedExpand", address); } renderSidebar(); } } : undefined,
+        toggle: (v?.status === "ok" && ["object", "array"].includes(v.kind)) || (row.resource && !v) ? { expanded: open, label: (open ? "Collapse " : "Expand ") + m.name, run: () => { if (!expandedManaged.delete(openKey)) { expandedManaged.add(openKey); if (!row.children && !requestedManaged.has(row.id)) { requestedManaged.add(row.id); post("managedExpand", address); } } renderSidebar(); } } : undefined,
         menu: { address, name: m.name, read: managedReadable(m), copyValue: managedReadable(m) && v?.status === "ok" && v.scalar !== undefined && !["object", "array", "unavailable"].includes(v.kind), expand: v?.status === "ok" && ["object", "array"].includes(v.kind) } };
       if (!row.item && m.parameters?.length) {
         const label = m.name + "[" + m.parameters.map((parameter) => parameter.type.split(".").pop() + " " + parameter.name).join(", ") + "]";
@@ -1808,7 +1811,7 @@
     invokeForm = undefined; inputSelection = undefined; inputDrafts.clear(); inputResults.clear();
     standardLocatorRequested = undefined;
     propertiesNodeId = undefined;
-    expandedProperties.clear(); expandedManaged.clear(); expandedBindings.clear(); expandedStyling.clear();
+    expandedProperties.clear(); expandedManaged.clear(); requestedManaged.clear(); expandedBindings.clear(); expandedStyling.clear();
     renderAllProperties();
   };
   // Whether the selected object has an on-screen rectangle to outline.
@@ -2734,7 +2737,7 @@
       if (!propertiesView || tutorialView) element("object-preview").hidden = true;
       else loadingPreview();
       // What was open belongs to the object it was opened on; picking another starts closed.
-      if (message.nodeId !== propertiesNodeId) { expandedProperties.clear(); expandedManaged.clear(); expandedBindings.clear(); expandedStyling.clear(); }
+      if (message.nodeId !== propertiesNodeId) { expandedProperties.clear(); expandedManaged.clear(); requestedManaged.clear(); expandedBindings.clear(); expandedStyling.clear(); }
       if (inputSelection !== message.nodeId) { inputSelection = message.nodeId; inputDrafts.clear(); inputResults.clear(); invokeForm = undefined; }
       propertiesNodeId = message.nodeId;
       revealNote = message.revealNote || "";

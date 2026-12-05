@@ -102,7 +102,7 @@ export class ManagedInspector {
   get sessionInfo(): InspectManagedAttachResult | undefined { return this.session; }
   get targetLabel(): string { return `${this.executable} (PID ${this.session?.process.pid ?? "unknown"})`; }
   private spyQueue: Promise<unknown> = Promise.resolve();
-  constructor(private readonly client: JsonRpcClient, initialized: InitializeResult, private readonly onStale?: (process?: { pid: number; creationTimeUtc: string }) => void, private readonly logFailure?: (line: string) => void, private readonly capability?: string, private readonly onReattached?: (process?: { pid: number; creationTimeUtc: string }) => void, private readonly pickedCall?: <T>(nodeId: string, call: (id: string) => Promise<T>) => Promise<T>) {
+  constructor(private readonly client: JsonRpcClient, initialized: InitializeResult, private readonly onStale?: (process?: { pid: number; creationTimeUtc: string }) => void, private readonly logFailure?: (line: string) => void, private readonly capability?: string, private readonly onReattached?: (process?: { pid: number; creationTimeUtc: string }) => void, private readonly pickedCall?: <T>(nodeId: string, call: (id: string) => Promise<T>) => Promise<T>, private readonly logInfo?: (line: string) => void) {
     this.visible = initialized.capabilities?.managedInspector === true;
   }
   private requestPicked<T>(nodeId: string, call: (id: string) => Promise<T>): Promise<T> {
@@ -111,6 +111,7 @@ export class ManagedInspector {
   /** Logs a failure and, unless `keepState`, makes it the attachment's state. */
   private fail(error: unknown, facts?: { executable: string; process: { pid: number; creationTimeUtc?: string } }, request?: string, keepState = false, context?: { path: string; objectId: string }): ManagedFailure {
     const failure = managedFailure(error);
+    if (context && failure.code === "objectStale") failure.hint = "The object was garbage-collected; the Spy reads it again.";
     if (!keepState) { this.failure = failure; this.state = managedErrorState(error); }
     facts ??= this.targetOf(this.nodeId) ?? (this.session ? { executable: this.executable, process: this.session.process } : undefined);
     const known = facts && facts.executable !== "unknown" ? facts : this.targetOf(this.nodeId) ?? facts;
@@ -205,9 +206,9 @@ export class ManagedInspector {
     } catch (error) { if (this.current(seq, node, oldSession)) this.fail(error, facts ?? this.targetOf(node)); return; }
   }
   treeFailure?: { code: string; hint: string; message?: string };
-  async reportTreeFailure(nodeId: string, blocked: { code: string; hint: string }): Promise<void> {
+  async reportTreeFailure(nodeId: string, blocked: { code: string; hint: string; message?: string }): Promise<void> {
     const facts = await this.requestPicked(nodeId, (id) => this.client.request<InspectManagedIdentifyResult>("inspect.managed.identify", { nodeId: id })).catch(() => undefined);
-    this.fail({ message: "Inspector attachment failed", data: blocked }, facts?.process ? facts : this.targetOf(nodeId));
+    this.fail({ message: blocked.message || "Inspector attachment failed", data: blocked }, facts?.process ? facts : this.targetOf(nodeId));
   }
   async attachTree(nodeId: string, process: { pid: number; creationTimeUtc: string }, automatic = false): Promise<boolean> {
     this.treeFailure = undefined;
@@ -303,7 +304,7 @@ export class ManagedInspector {
       return this.client.request<import("../protocol/generated").InspectManagedSpyInvokeResult>("inspect.managed.spyInvoke", { hostCapability: this.capability, ticket });
     });
   }
-  logExpandRecovered(path: string): void { this.logFailure?.(`Spy .NET expand of ${path} recovered: the object was read again.`); }
+  logExpandRecovered(path: string): void { this.logInfo?.(`Spy .NET expand of ${path} recovered: the object was read again.`); }
   auditInvocation(outcome: string): void { this.logFailure?.(`Spy method invocation: ${outcome}`); }
   private async call<T>(method: string, params: object, nestedFailure?: (failure: ManagedFailure) => void, context?: { path: string; objectId: string }): Promise<T | undefined> {
     const sessionId = this.session?.sessionId, node = this.nodeId, seq = this.sequence;
@@ -323,6 +324,7 @@ export class ManagedInspector {
     } catch (error) {
       if (this.current(seq, node, sessionId) && !(method === "spyMethods" && managedFailure(error).code === "invalidPageToken")) {
         const failure = managedFailure(error);
+    if (context && failure.code === "objectStale") failure.hint = "The object was garbage-collected; the Spy reads it again.";
         this.callFailed(method, error, !!nestedFailure && ["objectStale", "memberNotFound"].includes(failure.code), context);
         nestedFailure?.(failure);
       }

@@ -506,7 +506,7 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
                 "not a WPF or WinForms application; the UIA backend is used",
             )
 
-        def loaded_details() -> tuple[str, dict[str, Any]]:
+        def loaded_details(hello: Any = None) -> tuple[str, dict[str, Any]]:
             path = None
             matches = None
             try:
@@ -514,9 +514,16 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
                 if facts.runtime is None:
                     raise ValueError("Unknown runtime")
                 expected = payload.agent_for(facts.runtime)
-                path = _loaded_agent_path(facts.identity.pid, expected)
-                if path is not None:
-                    matches = hashlib.sha256(path.read_bytes()).hexdigest() == _agent_hash(expected)
+                if hello is not None:
+                    path = hello.agent_path
+                    if hello.agent_sha256 is not None:
+                        matches = hello.agent_sha256 == _agent_hash(expected)
+                else:
+                    path = _loaded_agent_path(facts.identity.pid, expected)
+                    if path is not None:
+                        matches = hashlib.sha256(path.read_bytes()).hexdigest() == _agent_hash(
+                            expected
+                        )
             except (OSError, InspectorError, KeyError, TypeError, ValueError):
                 pass
             result = {"path": str(path) if path else None, "hash_matches_payload": matches}
@@ -537,6 +544,18 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
                 deadline=time.monotonic() + cfg.inspector.attach_timeout,
             )
         except InspectorError as error:
+            if error.code == "agentVersionMismatch":
+                _, loaded = loaded_details()
+                loaded["path"] = error.details.get("loadedAgentPath") or loaded["path"]
+                loaded["hash_matches_payload"] = False
+                return Check(
+                    check_id,
+                    title,
+                    "warn",
+                    f"{error.code}: {error}",
+                    inspector_error_hint(error.code),
+                    loaded_agent=loaded,
+                )
             if error.code != "alreadyAttached" or app is not None:
                 raise
             runtime_detail = f", runtime={facts.runtime}" if facts.runtime else ""
@@ -554,7 +573,7 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
         tfm = {"net48": "net48", "net8": "net8.0-windows", "net10": "net10.0-windows"}.get(
             facts.runtime or "", str(facts.runtime)
         )
-        loaded_text, loaded = loaded_details()
+        loaded_text, loaded = loaded_details(getattr(client, "hello", None))
         return Check(
             check_id,
             title,

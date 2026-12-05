@@ -1631,6 +1631,15 @@ class Server:
                             "blocked": {
                                 "code": status.error,
                                 "hint": inspector_error_hint(status.error),
+                                **(
+                                    {"message": str(failure)}
+                                    if (
+                                        failure := registry.failure(identity)
+                                        if hasattr(registry, "failure")
+                                        else None
+                                    )
+                                    else {}
+                                ),
                             }
                         }
                     else:
@@ -2018,6 +2027,15 @@ class Server:
                             "blocked": {
                                 "code": session.error,
                                 "hint": inspector_error_hint(session.error),
+                                **(
+                                    {"message": str(failure)}
+                                    if (
+                                        failure := registry.failure(identity)
+                                        if hasattr(registry, "failure")
+                                        else None
+                                    )
+                                    else {}
+                                ),
                             }
                         }
                     return {"attachRequired": True, "process": identity.to_json()}
@@ -2031,7 +2049,11 @@ class Server:
                     ref = mapping.object_ref
                 except InspectorError as error:
                     return {
-                        "blocked": {"code": error.code, "hint": inspector_error_hint(error.code)}
+                        "blocked": {
+                            "code": error.code,
+                            "hint": inspector_error_hint(error.code),
+                            "message": str(error),
+                        }
                     }
                 self._remember_managed(client.session.session_id, ref.to_json())
             with self._managed_lock:

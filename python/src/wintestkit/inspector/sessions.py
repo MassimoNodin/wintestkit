@@ -92,7 +92,7 @@ def _loaded_agent_path(pid: int, agent: Path) -> Path | None:
         return next(
             (
                 Path(m)
-                for m in probe.loaded_modules(pid)
+                for m in probe.agent_modules(pid)
                 if Path(m).name.casefold() == agent.name.casefold()
             ),
             None,
@@ -104,7 +104,7 @@ def _loaded_agent_path(pid: int, agent: Path) -> Path | None:
 def _loaded_agent_mismatch(pid: int, agent: Path) -> bool:
     try:
         expected = bytes.fromhex(_agent_hash(agent))
-        for module in probe.loaded_modules(pid):
+        for module in probe.agent_modules(pid):
             loaded = Path(module)
             if loaded.name.casefold() == agent.name.casefold():
                 return hashlib.sha256(loaded.read_bytes()).digest() != expected
@@ -121,11 +121,13 @@ def _check_loaded_agent(hello: Any, pid: int, agent: Path) -> None:
     )
     if mismatch:
         loaded = hello.agent_path or _loaded_agent_path(pid, agent) or "unknown path"
-        raise InspectorUnavailableError(
+        error = InspectorUnavailableError(
             f"A different inspector build is already loaded in this process ({loaded}); "
             f"restart the application to load {agent}.",
             code="agentVersionMismatch",
         )
+        error.details["loadedAgentPath"] = str(loaded) if loaded != "unknown path" else None
+        raise error
 
 
 def _validate_hwnd(hwnd: int | None, pid: int) -> None:
@@ -571,6 +573,11 @@ class SessionRegistry:
             if waiter is not None:
                 return waiter
         return None
+
+    def failure(self, identity: ProcessIdentity) -> InspectorError | None:
+        with self._lock:
+            entry = self._entries.get(identity)
+            return entry.error if entry else None
 
     def status(self, identity: ProcessIdentity) -> Session:
         self.get(identity)

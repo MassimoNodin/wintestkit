@@ -372,6 +372,7 @@ class InspectorClient:
         if not 0 < request_timeout <= 2:
             raise ValueError("Request timeout must be between zero and two seconds")
         self._transport = transport
+        self.hello: HelloResult | None = None
         self.session = session
         self._request_timeout = request_timeout
         self._on_closed = on_closed
@@ -494,6 +495,7 @@ class InspectorClient:
                 on_closed=on_closed,
                 spy_invoke_capability=spy_invoke_capability,
             )
+            client.hello = hello
             return client
         except InspectorError:
             transport.close()

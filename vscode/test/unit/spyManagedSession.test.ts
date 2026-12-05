@@ -155,6 +155,16 @@ describe("managed Spy host", () => {
     await inspector.reportTreeFailure("n", blocked);
     expect(log.mock.calls).toEqual([["Spy .NET attach failed for C:/App.exe (PID 271): inspectorDisabled: Inspector attachment failed. Set [tool.wintestkit.inspector] enabled = true in the project config."]]);
   });
+  it("preserves blocked mismatch text and logs recovery as info", async () => {
+    const request = vi.fn(async () => facts), error = vi.fn(), info = vi.fn();
+    const inspector = new ManagedInspector({ request } as unknown as JsonRpcClient, initialized(true), undefined, error, undefined, undefined, undefined, info);
+    await inspector.reportTreeFailure("n", { code: "agentVersionMismatch", hint: "Restart", message: "A different inspector build is already loaded" });
+    expect(inspector.failure?.message).toBe("A different inspector build is already loaded");
+    expect(error.mock.calls[0][0]).toContain("A different inspector build is already loaded");
+    inspector.logExpandRecovered("Parent.Child");
+    expect(info).toHaveBeenCalledWith("Spy .NET expand of Parent.Child recovered: the object was read again.");
+    expect(error).toHaveBeenCalledTimes(1);
+  });
   it("hides absent capability and maps server codes", () => {
     expect(new ManagedInspector({} as JsonRpcClient, initialized(false)).visible).toBe(false);
     for (const [code, state] of Object.entries({ notAttached: "not enabled", payloadMissing: "not installed", unsupportedTarget: "unsupported target", blockedByPolicy: "blocked by policy", agentVersionMismatch: "restart required", attachFailed: "attach failed", mappingFailed: "mapping unavailable", sessionStale: "detached (idle)" })) expect(managedErrorState({ data: { code } })).toBe(state);
@@ -350,8 +360,8 @@ describe("honest managed failures", () => {
     await inspector.members({ objectId: "a", generation: 1 }, () => {}, { path: "ResultsHost.VisibleItems", objectId: "a" });
     await inspector.items({ objectId: "b", generation: 1 }, () => {}, { path: "ResultsHost.OtherItems", objectId: "b" });
     expect(log).toHaveBeenCalledTimes(2);
-    expect(log.mock.calls[0][0]).toContain("at ResultsHost.VisibleItems (object a): objectStale: Gone. Read again");
-    expect(log.mock.calls[1][0]).toContain("at ResultsHost.OtherItems (object b): objectStale: Gone. Read again");
+    expect(log.mock.calls[0][0]).toContain("at ResultsHost.VisibleItems (object a): objectStale: Gone. The object was garbage-collected; the Spy reads it again.");
+    expect(log.mock.calls[1][0]).toContain("at ResultsHost.OtherItems (object b): objectStale: Gone. The object was garbage-collected; the Spy reads it again.");
   });
   it("counts repeated selection failures and flushes them on selection change", async () => {
     const { inspector, log } = await attached(() => { throw { message: "Gone", data: { code: "objectStale", hint: "Read again" } }; });
