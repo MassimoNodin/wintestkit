@@ -1218,7 +1218,7 @@ describe("Spy view bridge", () => {
         type: "tour",
         tutorial: { step: "spyProperties", spyTarget: "properties-pane" },
       });
-      expect(mocks.request.mock.calls).toEqual([["spy.stop"]]);
+      expect(mocks.request.mock.calls).toEqual([]);
       fixture.provider.dispose();
     },
   );
@@ -2848,13 +2848,20 @@ describe("Spy view bridge", () => {
         ),
       ).toBe(true),
     );
-    mocks.notifications.get("spy.cancelled")?.({ sessionId: latestSession() });
-    expect(fixture.sent.at(-1)?.picking).toBe(false);
     fixture.view.visible = false;
     fixture.visibility();
     await vi.waitFor(() =>
       expect(mocks.request).toHaveBeenCalledWith("spy.stop"),
     );
+    expect(fixture.sent.at(-1)?.picking).toBe(false);
+    // Hiding the view again with no pick running neither stops a pick nor clears the selection.
+    mocks.request.mockClear();
+    fixture.view.visible = true;
+    fixture.visibility();
+    fixture.view.visible = false;
+    fixture.visibility();
+    await Promise.resolve();
+    expect(mocks.request).not.toHaveBeenCalledWith("spy.stop");
     fixture.provider.dispose();
     expect(fixture.notificationDisposals).toHaveLength(3);
   });

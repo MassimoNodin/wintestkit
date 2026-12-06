@@ -305,7 +305,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           void this.safe(() =>
             this.tutorialActive() ? this.restoreTutorial() : this.refreshIfStale(),
           );
-        } else void this.safe(() => this.stopPick());
+        } else if (this.picking || this.pickSession) {
+          // Only a running pick stops: otherwise hiding the view (say, behind Test Results)
+          // would clear the selected element's .NET members.
+          void this.safe(() => this.stopPick());
+        }
       }),
       view.onDidDispose(() => {
         if (this.view !== view) return;
