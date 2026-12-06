@@ -970,6 +970,25 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     ];
     return { client, revision };
   }
+  /** Release only the session attached to this project's running application. */
+  async pauseForTests(project: Project): Promise<() => Promise<void>> {
+    const inspector = this.managedInspector, panel = this.managedPanel, client = this.client;
+    const process = inspector?.sessionInfo?.process;
+    if (!inspector || !panel || !client || !process || this.project?.root.toString() !== project.root.toString()) return async () => {};
+    const status = await client.request<AppStatusResult>("app.status", {}).catch(() => undefined);
+    if (!status?.running || !status.pids.includes(process.pid) || this.managedInspector !== inspector) return async () => {};
+    await panel.pauseForTests();
+    return async () => {
+      if (this.managedInspector !== inspector || this.disposed) return;
+      panel.resumeAfterTests();
+      const current = await client.request<AppStatusResult>("app.status", {}).catch(() => undefined);
+      if (!current?.running || !current.pids.includes(process.pid) || this.managedInspector !== inspector) return;
+      await this.recoverStale(process);
+      if (this.managedInspector !== inspector || inspector.sessionInfo) return;
+      const root = this.rootNodes.find((node) => node.info.processId === process.pid);
+      if (root && await inspector.attachTree(root.nodeId, process, true)) await this.recoverStale(process, true);
+    };
+  }
   async refresh(): Promise<void> {
     if (this.tutorialActive()) return this.ensureTutorial();
     const nodeId = this.selectedNodeId;

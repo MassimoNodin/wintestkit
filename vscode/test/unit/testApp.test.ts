@@ -741,7 +741,7 @@ it.each(["launch", "restart", "refresh"] as const)("shows a plain %s failure wit
   );
   view.handleMessage({ type: "tile", id: action });
   const verb = action === "refresh" ? "attach to" : action;
-  await vi.waitFor(() => expect(mocks.error).toHaveBeenCalledWith(`Couldn't ${verb} Sample. Check the details and try again.`, "Details", "Save diagnostics"));
+  await vi.waitFor(() => expect(mocks.error).toHaveBeenCalledWith(`Couldn't ${verb} Sample.exe. Check the details and try again.`, "Details", "Save diagnostics"));
   expect(log.error).toHaveBeenCalledWith("Error: private failure");
   view.dispose();
   read.mockRestore();

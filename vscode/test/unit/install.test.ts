@@ -117,7 +117,7 @@ describe("installing the package", () => {
   it("cancels when a holder is not closed", async () => {
     const holders = [{ pid: 123, name: "App.exe", started: "123456789012345678" }];
     mocks.helper.mockResolvedValueOnce(holders);
-    mocks.warning.mockResolvedValueOnce("Cancel");
+    mocks.warning.mockResolvedValueOnce(undefined);
     const installer = new PackageInstaller(log);
     expect(await installer.install(folder, "python.exe")).toBe(false);
     expect(mocks.execFile).not.toHaveBeenCalled();

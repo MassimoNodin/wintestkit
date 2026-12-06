@@ -36,7 +36,7 @@ async function closeOther(context: ActionContext): Promise<boolean> {
   const helper = context.helper || (await import("./setup/install")).inspectorHelper;
   const remaining = await helper(context.python, "close", [{ pid: failure.pid, name: app, started: isoToFiletime(failure.creationTimeUtc) }]);
   if (!remaining.length) return true;
-  const answer = await vscode.window.showWarningMessage(`${app} didn't close. Force close it? Unsaved work in ${app} will be lost.`, { modal: true }, "Force close", "Cancel");
+  const answer = await vscode.window.showWarningMessage(`${app} didn't close. Force close it? Unsaved work in ${app} will be lost.`, { modal: true }, "Force close");
   if (answer !== "Force close") return false;
   return !(await helper(context.python, "force", remaining)).length;
 }

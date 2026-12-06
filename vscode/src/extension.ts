@@ -1,3 +1,4 @@
+import { friendlyApp } from "./appName";
 import * as vscode from "vscode";
 import { plainFailure, setFailureOutput } from "./plainFailure";
 import { createLog } from "./log";
@@ -231,7 +232,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const tests = new TestController(projects, discovery, log, reports, {
     cleared: (project) => status.clearAttachFailure(project),
     notRunning: (project) => status.recordAttachFailure(project),
-  }, servers);
+  }, servers, spy);
   context.subscriptions.push(
     new PytestConflict(projects, context.workspaceState, log),
   );
@@ -327,12 +328,12 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     target?: vscode.TreeItem,
     propagateErrors = false,
   ) => {
-    let name = "the app";
+    let name = "the application";
     const verb = methods.length > 1 ? "restart" : methods[0] === "app.close" ? "close" : "launch";
     return withProject(async (project) => {
       const closing = methods.includes("app.close");
       const config = await readConfiguration(project.root);
-      name = String(config["app.process"] ?? (typeof config["app.path"] === "string" ? config["app.path"].split(/[\\/]/).pop() : undefined) ?? "the app").replace(/\.exe$/i, "");
+      name = friendlyApp(config);
       if (methods.length > 1) {
         if (
           typeof config["app.path"] !== "string" ||
@@ -344,18 +345,12 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
       }
       const connection = await servers.get(project);
       if (closing) {
-        const appStatus = await connection.client.request<AppStatusResult>(
-          "app.status",
-        );
+        await connection.client.request<AppStatusResult>("app.status");
         {
-          const name = String(
-            config["app.process"] ?? appStatus.mainWindowTitle ?? (typeof config["app.path"] === "string" ? config["app.path"].split(/[\\/]/).pop() : undefined) ?? "the app",
-          ).replace(/\.exe$/i, "");
           const answer = await vscode.window.showWarningMessage(
-            `Close ${name}? Unsaved work in ${name} will be lost. This closes every ${name} window, including ones WinTestKit didn't start.`,
+            `Closing ${name} will close all its windows and lose unsaved work. Close ${name}?`,
             { modal: true },
             `Close ${name}`,
-            "Cancel",
           );
           if (answer !== `Close ${name}`) return;
         }

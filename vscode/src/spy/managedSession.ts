@@ -195,7 +195,24 @@ export class ManagedInspector {
       await this.client.request<InspectManagedReleaseResult>("inspect.managed.release", { sessionId, objectIds }).catch(() => {});
     }
   }
+  private pausedForTests = false;
+  private pendingAttachments = new Set<Promise<unknown>>();
+  private trackAttachment<T>(action: () => Promise<T>): Promise<T> {
+    const pending = action(); this.pendingAttachments.add(pending);
+    void pending.finally(() => this.pendingAttachments.delete(pending)).catch(() => {});
+    return pending;
+  }
+  async pauseForTests(): Promise<void> {
+    this.pausedForTests = true;
+    await Promise.allSettled([...this.pendingAttachments]);
+    await this.detach();
+  }
+  resumeAfterTests(): void { this.pausedForTests = false; }
   async attach(): Promise<InspectManagedAttachResult | undefined> {
+    if (this.pausedForTests) return;
+    return this.trackAttachment(() => this.attachImpl());
+  }
+  private async attachImpl(): Promise<InspectManagedAttachResult | undefined> {
     if (!this.visible || !this.nodeId) return;
     if (!vscode.workspace.isTrusted) { this.fail({ message: "The workspace is not trusted", data: WORKSPACE_NOT_TRUSTED }); return; }
     const seq = this.sequence, node = this.nodeId, oldSession = this.session?.sessionId;
@@ -223,6 +240,10 @@ export class ManagedInspector {
     return this.fail({ message: blocked.message || "Inspector attachment failed", data: blocked }, facts?.process ? facts : this.targetOf(nodeId));
   }
   async attachTree(nodeId: string, process: { pid: number; creationTimeUtc: string }, automatic = false): Promise<boolean> {
+    if (this.pausedForTests) return false;
+    return this.trackAttachment(() => this.attachTreeImpl(nodeId, process, automatic));
+  }
+  private async attachTreeImpl(nodeId: string, process: { pid: number; creationTimeUtc: string }, automatic = false): Promise<boolean> {
     this.treeFailure = undefined;
     const unavailable = !vscode.workspace.isTrusted ? WORKSPACE_NOT_TRUSTED : !this.visible ? INSPECTOR_MISSING : undefined;
     if (unavailable) { this.treeFailure = this.fail({ message: unavailable.hint, data: unavailable }, { executable: this.executable, process }); return false; }
@@ -247,7 +268,7 @@ export class ManagedInspector {
     }
   }
   async reuseTreeSession(nodeId: string): Promise<void> {
-    if (!this.visible || nodeId !== this.nodeId) return;
+    if (this.pausedForTests || !this.visible || nodeId !== this.nodeId) return;
     const sequence = this.sequence, oldSession = this.session?.sessionId;
     let facts: InspectManagedIdentifyResult | undefined;
     try {

@@ -1,3 +1,4 @@
+import { friendlyApp } from "../appName";
 import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -372,8 +373,7 @@ export class TestAppView implements vscode.Disposable {
     } catch (error) {
       const verb = id === "launch" ? "launch" : id === "restart" ? "restart" : id === "close" ? "close" : id === "refresh" ? "attach to" : undefined;
       const config = verb && project ? await readConfiguration(project.root).catch(() => ({} as Record<string, unknown>)) : {};
-      const appPath = config["app.path"];
-      const name = String(config["app.process"] ?? (typeof appPath === "string" ? appPath.split(/[\\/]/).pop() : undefined) ?? "the app").replace(/\.exe$/i, "");
+      const name = friendlyApp(config);
       await plainFailure(verb ? `Couldn't ${verb} ${name}. Check the details and try again.` : "Couldn't complete that setup action. Try again.", error, this.log);
     }
   }

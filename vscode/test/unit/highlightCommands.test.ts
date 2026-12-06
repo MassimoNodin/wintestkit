@@ -132,7 +132,7 @@ describe("editor highlight commands", () => {
         element: { controlType: "Button", name: "Sign in" },
         durationMs: 1,
       });
-    mocks.info.mockResolvedValue("Start the app");
+    mocks.info.mockResolvedValue("Start the application");
     await mocks.commands.get("wintestkit.highlightElement")?.(target);
     expect(mocks.request.mock.calls.map((call) => call[0])).toEqual([
       "element.highlight",
@@ -145,7 +145,7 @@ describe("editor highlight commands", () => {
   });
   it("does not retry when the staged launch command fails", async () => {
     mocks.request.mockRejectedValueOnce(new RpcError(-32002, "Not running"));
-    mocks.info.mockResolvedValue("Start the app");
+    mocks.info.mockResolvedValue("Start the application");
     mocks.executeCommand.mockRejectedValueOnce(new Error("Launch failed"));
     await mocks.commands.get("wintestkit.highlightElement")?.(target);
     expect(mocks.request).toHaveBeenCalledOnce();
@@ -177,8 +177,8 @@ describe("editor highlight commands", () => {
       rejectRequest(new RpcError(-32002, "Not running"));
       await vi.advanceTimersByTimeAsync(0);
       expect(mocks.info).toHaveBeenCalledWith(
-        "the app isn't running.",
-        "Start the app",
+        "the application isn't running.",
+        "Start the application",
       );
       expect(mocks.feedback.mock.calls.map((call) => call[2].status)).toEqual([
         "running",
@@ -196,7 +196,7 @@ describe("editor highlight commands", () => {
     mocks.request
       .mockRejectedValueOnce(new RpcError(-32002, "Not running"))
       .mockRejectedValueOnce(new RpcError(-32002, "Not running"));
-    mocks.info.mockResolvedValue("Start the app");
+    mocks.info.mockResolvedValue("Start the application");
     await mocks.commands.get("wintestkit.highlightElement")?.(target);
     expect(mocks.info).toHaveBeenCalledOnce();
     expect(mocks.error).toHaveBeenCalledWith(

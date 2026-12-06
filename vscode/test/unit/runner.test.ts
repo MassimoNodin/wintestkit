@@ -127,3 +127,26 @@ describe("test subprocess runner", () => {
     expect(mocks.spawn).not.toHaveBeenCalled();
   });
 });
+
+
+describe("Spy handoff", () => {
+  it("runs even when pausing Spy fails", async () => {
+    const { withSpyPaused } = await import("../../src/testing/runner");
+    const failure = new Error("pause failed"), report = vi.fn(), run = vi.fn(async () => 0);
+    await expect(withSpyPaused(async () => { throw failure; }, run, report)).resolves.toBe(0);
+    expect(run).toHaveBeenCalledOnce();
+    expect(report).toHaveBeenCalledWith(failure);
+  });
+  it.each(["pass", "cancel", "error"])("pauses before execution and resumes after %s", async (outcome) => {
+    const { withSpyPaused } = await import("../../src/testing/runner");
+    const calls: string[] = [];
+    const task = withSpyPaused(async () => { calls.push("pause"); return async () => { calls.push("resume"); }; }, async () => {
+      calls.push("run");
+      if (outcome === "error") throw new Error("failed");
+      return outcome === "cancel" ? null : 0;
+    }, () => {});
+    if (outcome === "error") await expect(task).rejects.toThrow("failed");
+    else await expect(task).resolves.toBe(outcome === "cancel" ? null : 0);
+    expect(calls).toEqual(["pause", "run", "resume"]);
+  });
+});

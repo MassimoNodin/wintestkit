@@ -136,9 +136,9 @@ describe("flow runs", () => {
     mocks.request
       .mockRejectedValueOnce(new RpcError(-32002, "App is not running"))
       .mockResolvedValueOnce({ status: "passed", durationMs: 1 });
-    mocks.info.mockResolvedValue("Start the app");
+    mocks.info.mockResolvedValue("Start the application");
     await run();
-    expect(mocks.info).toHaveBeenCalledWith("the app isn't running.", "Start the app");
+    expect(mocks.info).toHaveBeenCalledWith("the application isn't running.", "Start the application");
     expect(mocks.executeCommand).toHaveBeenCalledWith("wintestkit.launchAppStrict", {
       resourceUri: project.root,
     });
@@ -147,7 +147,7 @@ describe("flow runs", () => {
   });
   it("does not retry after a failed staged launch", async () => {
     mocks.request.mockRejectedValueOnce(new RpcError(-32002, "App is not running"));
-    mocks.info.mockResolvedValue("Start the app");
+    mocks.info.mockResolvedValue("Start the application");
     mocks.executeCommand.mockRejectedValueOnce(new Error("Launch failed"));
     await run();
     expect(mocks.request).toHaveBeenCalledOnce();

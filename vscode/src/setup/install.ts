@@ -47,14 +47,14 @@ export async function confirmInspectorClose(
   if (!holders.length) return true;
   const choice = await vscode.window.showWarningMessage(
     `${describeHolders(holders)} has the WinTestKit inspector loaded, so the upgrade cannot replace it. Close it and install?`,
-    { modal: true }, "Close and install", "Cancel",
+    { modal: true }, "Close and install",
   );
   if (choice !== "Close and install") return false;
   const remaining = await helper(python, "close", holders);
   if (!remaining.length) return true;
   const force = await vscode.window.showWarningMessage(
     `${describeHolders(remaining)} did not close. Force close and install?`,
-    { modal: true }, "Force close", "Cancel",
+    { modal: true }, "Force close",
   );
   if (force !== "Force close") return false;
   const stillRunning = await helper(python, "force", remaining);

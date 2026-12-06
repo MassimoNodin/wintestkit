@@ -25,12 +25,11 @@
     "ready": "Attached. Public getters can be read automatically after confirmation. Name-based redaction cannot identify every secret.",
     "not attached to this process": "This element belongs to another app. Attach to inspect it.",
   };
-  const isBusy = (failure) => ["timeout", "dispatcherUnavailable", "busy"].includes(failure?.code);
   const BUSY_READ_NOTE = "Some values timed out; they load automatically when the inspector can read them.";
   const attachHeader = (failure) => [failure.title, failure.nextStep].filter(Boolean).join(" ") || failure.hint || "Could not connect.";
   const managedNode = (tag, text) => { const node = document.createElement(tag); node.textContent = text; return node; };
   const managedButton = (label, action) => { const button = managedNode("button", label); button.className = "secondary"; button.addEventListener("click", action); return button; };
-  const failureButtons = (failure) => { const group = document.createElement("span"); group.className = "failure-actions"; (failure?.actions || []).forEach((action, index) => { const button = managedButton(failure.actionLabels?.[action] || action, () => post("errorAction", { action, failureId: failure.failureId })); if (index === 0) button.classList.remove("secondary"); group.append(button); }); return group; };
+  const failureButtons = (failure) => { const labels = { refresh: "Refresh", pickAgain: "Pick again", readAgain: "Read again", closeApp: "Close app", retry: "Try again", details: "Details" }; const group = document.createElement("span"); group.className = "failure-actions"; (failure?.actions || []).forEach((action, index) => { const button = managedButton(failure.actionLabels?.[action] || labels[action] || action, () => post("errorAction", { action, failureId: failure.failureId })); if (index === 0) button.classList.remove("secondary"); group.append(button); }); return group; };
   function getterFailureText(value) { return `Getter threw ${String(value.message || "an exception").split(".").pop()}${value.errorMessage ? `: ${value.errorMessage}` : ""}`; }
   function managedReadable(member) { return !!member.pathSegment && ((member.readable && member.visibility === "public") || ((member.category === "clrField" || member.category === "staticField") && member.reason === "nonPublic" && member.pathSegment.kind === "field" && !!member.pathSegment.memberKey && !!member.pathSegment.declaringType)); }
   function renderManaged() {
@@ -632,7 +631,7 @@
           "Open or initialize a WinTestKit project to inspect your application.",
         );
       else if (treeError)
-        { emptyState("tree", "warning", "Could not load the Spy tree.", "Try again or open Details."); if (treeFailure) element("tree-empty-description").append(" ", failureButtons(treeFailure)); else element("tree-empty-description").append(" ", managedButton("Try again", () => post("refresh"))); }
+        { emptyState("tree", "warning", treeFailure?.title || "Could not load the Spy tree.", treeFailure?.nextStep || "Try again or open Details."); if (treeFailure) element("tree-empty-description").append(" ", failureButtons(treeFailure)); else element("tree-empty-description").append(" ", managedButton("Try again", () => post("refresh"))); }
       else if (query)
         emptyState(
           "tree",
@@ -856,6 +855,7 @@
     if (entry.kind === "scalar") return scalarText(entry.value);
     return typeof entry.status === "string" ? entry.status.slice(0, 500) : "—";
   };
+  const failedProperty = (entry, summary) => entry.kind === "error" || /^\s*[✗✘]/.test(summary);
   // The described properties plus any flat value the server sent without a description.
   const propertyEntries = (properties, inspection) => {
     const byName = new Map();
@@ -921,7 +921,9 @@
       head.append(count);
     }
     const value = document.createElement("td");
-    value.textContent = propertySummary(entry);
+    const summary = propertySummary(entry);
+    value.textContent = failedProperty(entry, summary) ? "✗ Couldn't read" : summary;
+    if (failedProperty(entry, summary)) { value.title = summary; value.classList.add("read-failure"); }
     const actions = document.createElement("td");
     actions.className = "property-actions";
     row.append(heading, value, actions);
@@ -1613,9 +1615,9 @@
     const status = element("wpf-details-note");
     // Values that timed out one by one mean the UI thread is busy even when the request itself answered.
     const busyRead = selectedWpf && !!managedSnapshot?.busyRead && !entry?.wpfBlocked && !managedSnapshot?.failure;
-    status.hidden = !!managedSnapshot?.loading || !busyRead && (!selectedWpf || (managedSnapshot?.state === "ready" && !isBusy(entry?.wpfBlocked || managedSnapshot?.failure)) || !(entry?.wpfMissing || entry?.wpfBlocked || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
-    element("sidebar-attach-status").textContent = busyRead ? BUSY_READ_NOTE : entry?.wpfBlocked ? attachHeader(entry.wpfBlocked) : managedSnapshot?.failure ? attachHeader(managedSnapshot.failure) : (managedSnapshot?.state ? `${managedSnapshot.state}: ${managedMessages[managedSnapshot.state] || ""}` : "Details are not loaded. Select an element to try again.");
     const sidebarFailure = entry?.wpfBlocked || managedSnapshot?.failure;
+    status.hidden = !!managedSnapshot?.loading || !selectedWpf || (!sidebarFailure && !busyRead && !(entry?.wpfMissing || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
+    element("sidebar-attach-status").textContent = busyRead ? BUSY_READ_NOTE : entry?.wpfBlocked ? attachHeader(entry.wpfBlocked) : managedSnapshot?.failure ? attachHeader(managedSnapshot.failure) : (managedMessages[managedSnapshot?.state] || "Details are not loaded. Select an element to try again.");
     if (sidebarFailure?.actions?.length) element("sidebar-attach-status").append(" ", failureButtons(sidebarFailure));
     element("wpf-details-attach").hidden = busyRead || !!sidebarFailure;
     sidebarActions.hidden = !selectedWpf || managedSnapshot?.state !== "ready";
@@ -1691,6 +1693,7 @@
         if (item.select) { const button = managedButton(String(item.value), () => nodes.has(item.select) ? choose(item.select) : post("select", { nodeId: item.select })); value.append(button); }
         else if (!item.link) value.textContent = displayValue(item);
         if (item.tooltip) value.title = item.tooltip;
+        if (item.readFailure) value.classList.add("read-failure");
         if (item.error) value.classList.add("error");
         if (item.countLabel) { const badge = document.createElement("span"); badge.className = "property-count"; badge.textContent = "\u00b7 " + item.countLabel; value.append(badge); }
         if (item.context) { const tag = document.createElement("span"); tag.className = "managed-context"; tag.textContent = item.context; tag.title = item.context === "property" ? "Property: shown here because it is open" : "Field: shown here because it is open"; label.append(tag); }
@@ -1705,7 +1708,9 @@
           button.type = "button"; button.className = invoke ? "icon-button secondary row-action-button" : "row-action-button read-again"; button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
           button.disabled = !!invoke && !invoke.enabled;
           if (invoke) { icon.className = "codicon codicon-play"; icon.setAttribute("aria-hidden", "true"); button.append(icon); } else button.innerHTML = ROW_ICONS.refresh;
-          button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { post("managedRead", item.menu.address); } }); actions.append(button);
+          let pointerPlace;
+          if (!invoke) button.addEventListener("pointerdown", (event) => { pointerPlace = readerPlace(); event.preventDefault(); });
+          button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { keepReaderPlace(pointerPlace); pointerPlace = undefined; post("managedRead", item.menu.address); } }); actions.append(button);
         }
         row.tabIndex = 0;
         if (item.link) { th.colSpan = 2; row.append(th, value); } else row.append(th, value, actions); body.append(row); count++;
@@ -1826,7 +1831,7 @@
       for (const [category, heading] of [["binding", "Bindings"], ["style", "Style and template"], ["resource", "Resources"], ["event", "Events"]]) sections.push([heading, managed.filter((row) => row.category === category)]);
       const uia = isManaged(p.source) ? p.uia : p;
       if (uia && (!isManaged(p.source) || p.uiaMapped)) {
-        const flatten = (item, prefix = "") => [{ name: prefix + item.name, value: propertySummary(item), pin: !prefix }, ...nestedEntries(item).flatMap((child) => flatten(child, prefix + item.name + "."))];
+        const flatten = (item, prefix = "") => { const summary = propertySummary(item), failed = failedProperty(item, summary); return [{ name: prefix + item.name, value: failed ? "✗ Couldn't read" : summary, tooltip: failed ? summary : undefined, readFailure: failed, pin: !prefix }, ...nestedEntries(item).flatMap((child) => flatten(child, prefix + item.name + "."))]; };
         sections.push(["UI Automation", propertyEntries(uia.properties, uia.inspection).filter((item) => !represented.has(item.name) && !windowCovered.has(item.name) && (!isManaged(p.source) || (!Object.hasOwn(raw, item.name) && item.name !== "AutomationId"))).flatMap((item) => flatten(item))]);
       }
       const shown = everything ? sections : BASIC_ORDER.map((name) => sections.find(([heading]) => heading === name)).filter(Boolean);
@@ -2644,11 +2649,13 @@
     } else if (message.type === "roots" || message.type === "rootsDiff") {
       const inPlace = message.type === "rootsDiff";
       if (inPlace && message.revision < treeRevision) return;
+      treeError = ""; treeFailure = undefined; revealNote = ""; hint("");
+      if (inPlace && message.refresh) { detailsError = ""; detailsFailure = undefined; element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true; }
       if (inPlace) { treeRevision = message.revision; refreshRun = undefined; }
       const before = inPlace && message.refresh ? { rows: new Set([...nodes.values()].map((entry) => entry.row)), ids: new Map([...nodes].map(([id, entry]) => [id, entry.row])) } : undefined;
       if (!inPlace) {
       refreshRun = undefined;
-      element("properties-view-status").hidden = true;
+      element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true;
       element("object-preview").hidden = true;
       clearProperties();
       hint("");
@@ -2660,6 +2667,7 @@
       selecting = false;
         treeError = "";
       detailsError = "";
+      detailsFailure = undefined;
       }
       const groups = new Map();
       for (const node of message.nodes) {
@@ -2844,6 +2852,8 @@
       });
       renderStatus();
     } else if (message.type === "selected") {
+      detailsFailure = undefined; treeFailure = undefined; treeError = "";
+      element("properties-view-status").replaceChildren();
       element("properties-view-status").hidden = true;
       // The tutorial has no live app to capture; otherwise the host sends the preview next.
       if (!propertiesView || tutorialView) element("object-preview").hidden = true;
@@ -2928,9 +2938,10 @@
         revealLabels([restored.row]);
       }
     } else if (message.type === "objectPreview") {
-      if (propertiesView && !tutorialView && message.nodeId === selected) renderObjectPreview(message.preview, message.reason);
+      if (propertiesView && !tutorialView && message.nodeId === selected && !detailsFailure) renderObjectPreview(message.preview, message.reason);
     } else if (message.type === "enumerationIncomplete") {
-      element("enumeration-status").textContent = message.message;
+      element("enumeration-status").textContent = message.failure ? attachHeader(message.failure) : message.message;
+      if (message.failure) element("enumeration-status").append(" ", failureButtons(message.failure));
       element("enumeration-status").hidden = false;
       hint(message.failure ? message.failure.title + " " + message.failure.nextStep : message.message);
       if (message.failure) element("hint").append(" ", failureButtons(message.failure));
@@ -2957,10 +2968,12 @@
       nodes.get(message.node.nodeId)?.row.scrollIntoView({ block: "nearest" });
       if (entry) revealLabels([entry.row]);
     } else if (message.type === "error") {
-      if (failureTarget === "details") detailsFailure = message.failure; else treeFailure = message.failure;
+      revealNote = "";
+      if (failureTarget === "details") { detailsFailure = message.failure; hasDetails = false; selecting = false; } else treeFailure = message.failure;
+      if (propertiesView && failureTarget === "details") renderObjectPreview(undefined, message.failure ? attachHeader(message.failure) : message.message);
       if (propertiesView) { element("properties-view-status").textContent = message.failure ? message.failure.title + " " + message.failure.nextStep : message.message; element("properties-view-status").hidden = false; if (message.failure) element("properties-view-status").append(" ", failureButtons(message.failure)); }
-      if (failureTarget === "details") detailsError = message.message;
-      else treeError = message.message;
+      if (failureTarget === "details") detailsError = message.message || message.failure?.title || "Could not inspect this element.";
+      else treeError = message.message || message.failure?.title || "Could not load the Spy tree.";
       failureTarget = undefined;
       hint(message.failure ? message.failure.title + " " + message.failure.nextStep : message.message);
       if (message.failure) element("hint").append(" ", failureButtons(message.failure));

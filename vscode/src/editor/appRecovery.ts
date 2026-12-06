@@ -1,3 +1,4 @@
+import { friendlyApp } from "../appName";
 import * as vscode from "vscode";
 import type { Project, ServerManager } from "../server/serverManager";
 import { readConfiguration } from "../settings/files";
@@ -9,7 +10,7 @@ export async function recoverStoppedApp(
 ): Promise<boolean> {
   const config = await readConfiguration(project.root);
   if (config.launch === "attach") {
-    const name = String(config["app.process"] ?? "the app").replace(/\.exe$/i, "");
+    const name = friendlyApp(config);
     const choice = await vscode.window.showInformationMessage(
       `Attach mode won't start or close ${name}. Start it yourself, then choose Refresh to retry.`,
       "Refresh",
@@ -26,8 +27,7 @@ export async function recoverStoppedApp(
     return true;
   }
 
-  const appPath = config["app.path"];
-  const name = String(config["app.process"] ?? (typeof appPath === "string" ? appPath.split(/[\\/]/).pop() : undefined) ?? "the app").replace(/\.exe$/i, "");
+  const name = friendlyApp(config);
   const choice = await vscode.window.showInformationMessage(
     `${name} isn't running.`,
     `Start ${name}`,

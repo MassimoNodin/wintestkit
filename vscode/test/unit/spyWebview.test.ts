@@ -607,6 +607,23 @@ it.each(["spy-view", "properties-view"])("shows gone element actions in %s", (su
   buttons.forEach(button => button.click());
   expect(posts).toContainEqual({ type: "errorAction", action: "refresh", failureId: "gone" });
   expect(posts).toContainEqual({ type: "errorAction", action: "pickAgain", failureId: "gone" });
-  if (surface === "properties-view") expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toBe("No preview: the element is gone.");
+  if (surface === "properties-view") expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toBe("This element is gone (its window may have closed). Refresh the Spy tree or pick the element again.");
+  send({ type: "roots", nodes: [] });
+  expect(dom.window.document.querySelector("#hint")?.textContent).not.toContain("This element is gone");
+  expect(dom.window.document.querySelector("#properties-view-status")?.textContent).not.toContain("This element is gone");
   dom.window.close();
+});
+
+it("shows and clears a structured tree failure on refresh", () => {
+  const { doc, send } = spyDom("spy-view");
+  const failure = { code: "elementGone", title: "This element is gone.", nextStep: "Refresh or pick it again.", actions: ["refresh", "pickAgain"] };
+  send({ type: "progress", taskId: 1, target: "tree", done: true, failed: true });
+  send({ type: "error", message: "Not found: internal detail", failure });
+  const empty = doc.querySelector<HTMLElement>("#tree-empty")!;
+  expect(doc.querySelector("#tree-empty-title")?.textContent).toBe("This element is gone.");
+  expect(doc.querySelector("#tree-empty-description")?.textContent).toContain("Refresh or pick it again.");
+  expect([...empty.querySelectorAll(".failure-actions button")].map(button => button.textContent)).toEqual(["Refresh", "Pick again"]);
+  send({ type: "roots", nodes: [] });
+  expect(empty.textContent).not.toContain("This element is gone.");
+  expect(doc.querySelector("#hint")?.textContent).not.toContain("This element is gone.");
 });

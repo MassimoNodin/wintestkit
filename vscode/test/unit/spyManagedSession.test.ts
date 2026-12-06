@@ -13,6 +13,21 @@ function setup() {
   return { request, inspector: new ManagedInspector({ request } as unknown as JsonRpcClient, initialized(true)) };
 }
 describe("managed Spy host", () => {
+  it("detaches for tests, blocks attachment, and can reconnect afterwards", async () => {
+    const { request, inspector } = setup();
+    mock.trusted = true;
+    request.mockImplementation(async (method) => method.endsWith("identify") ? { ...facts, appUnderTest: true } : method.endsWith("attach") ? session : { releasedCount: 1 });
+    await inspector.select("node"); await inspector.attach();
+    await inspector.pauseForTests();
+    expect(request).toHaveBeenCalledWith("inspect.managed.detach", { sessionId: "s" });
+    request.mockClear();
+    await inspector.attach();
+    expect(request).not.toHaveBeenCalled();
+    inspector.resumeAfterTests();
+    await inspector.attach();
+    expect(request).toHaveBeenCalledWith("inspect.managed.attach", { process: facts.process });
+    mock.warning.mockReset();
+  });
   it("keeps the proof at the host boundary and binds the exact selection before preparing a single ticket", async () => {
     const object = { sessionId: "s", objectId: "o", generation: 4 };
     const request = vi.fn(async (method: string) => {

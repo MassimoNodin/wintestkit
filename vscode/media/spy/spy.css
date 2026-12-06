@@ -1157,6 +1157,7 @@ body.properties-view #property-groups > section:not(#managed-panel), body.proper
 .sidebar-table thead th:nth-child(3) { width: 34px; }
 .sidebar-table tbody th[scope="row"] { padding-left: 18px; position: relative; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: normal; }
 .sidebar-table tbody td { overflow-wrap: anywhere; vertical-align: top; }
+.sidebar-table tbody td.read-failure { white-space: normal; overflow-wrap: normal; word-break: normal; }
 .sidebar-table .property-actions { width: 34px; white-space: nowrap; }
 body.properties-view #refresh-counts { display: none !important; }
 body.spy-view #sidebar-inspector { display: none !important; }

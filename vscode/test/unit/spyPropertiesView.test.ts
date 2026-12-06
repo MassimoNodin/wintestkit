@@ -505,6 +505,17 @@ describe("Properties sidebar acceptance", () => {
     expect(view.value("Content")).toBe("Getter threw InvalidOperationException: broken");
   });
 
+  it("shows a short read failure with the full message in its tooltip", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession());
+    const message = "✗ Couldn't read this value. Select the element again.";
+    view.send({ type: "allProperties", nodeId: "presenter", properties: { ...presenterProperties, uia: { properties: {}, inspection: [{ name: "Example", kind: "error", status: message }] } } });
+    const cell = view.doc.querySelector<HTMLElement>('[data-name="Example"] td')!;
+    expect(cell.textContent).toBe("✗ Couldn't read");
+    expect(cell.title).toBe(message);
+    expect(cell.classList.contains("read-failure")).toBe(true);
+  });
+
   it("copies cells and reads managed rows without a menu", () => {
     const view = open("properties-view", { sidebarShowAll: true });
     view.send(...hostSession());
@@ -592,6 +603,18 @@ describe("Properties sidebar acceptance", () => {
     view.send(managed({ sequence: 9, state: "blocked by policy", rows: [] }));
     expect(view.text("#sidebar-attach-status")).toBe(header(failures[1]));
     expect(view.errors).toEqual([]);
+  });
+
+  it("shows a gone element failure even if the previous inspector state was ready", () => {
+    const view = open("properties-view"); view.send(...hostSession());
+    const failure = { code: "elementGone", title: "This element is gone.", nextStep: "Refresh or pick it again.", actions: ["refresh", "pickAgain"], actionLabels: { refresh: "Refresh", pickAgain: "Pick again" }, failureId: "gone" };
+    view.send(managed({ sequence: 2, state: "ready", failure }));
+    expect(view.visible("#wpf-details-note")).toBe(true);
+    expect(view.text("#sidebar-attach-status")).toContain("This element is gone. Refresh or pick it again.");
+    expect(view.visibleButtons("Pick again")).toHaveLength(1);
+    view.send(managed({ sequence: 3 }));
+    expect(view.visible("#wpf-details-note")).toBe(false);
+    expect(view.visibleButtons("Pick again")).toHaveLength(0);
   });
 });
 
@@ -870,7 +893,7 @@ describe("Properties sidebar attach flow", () => {
     view.send(detachedSnapshot(2));
     view.send({ type: "selectionPending", nodeId: "border" }, { type: "selected", nodeId: "border", properties: { ...presenterProperties, info: borderNode.info, ancestors: [windowNode] } }, { type: "wpfDetails", nodeId: "border", missing: false }, detachedSnapshot(3));
     expect(view.visible("#wpf-details-note")).toBe(true);
-    expect(view.text("#sidebar-attach-status")).toBe("detached (idle): The inspector disconnected. Attach again to continue.");
+    expect(view.text("#sidebar-attach-status")).toBe("The inspector disconnected. Attach again to continue.");
     expect(view.visibleButtons("Attach")).toHaveLength(1);
     expect(view.visibleButtons("Attach")[0]?.id).toBe("wpf-details-attach");
     expect(view.visible("#managed-panel")).toBe(false);
@@ -2607,6 +2630,27 @@ describe("managed sidebar layout regressions", () => {
     expect(keyAt(net + 2)).toBe(anchor);
     expect(top).toBe((net + 2) * 30);
     expect(view.errors).toEqual([]);
+  });
+  it("keeps the reader's place when reading a sticky parent again", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    view.send(managed({ sequence: 2, rows: [{ id: "root", member: member("Container"), value: { status: "ok", kind: "object" }, children: [{ member: member("Child"), value: { status: "ok", kind: "string", scalar: "old" } }] }] }));
+    view.doc.querySelector<HTMLButtonElement>('[data-name="Container"] .property-toggle')!.click();
+    const page = view.doc.documentElement;
+    Object.defineProperty(view.doc, "scrollingElement", { configurable: true, value: page });
+    let top = 400;
+    Object.defineProperty(page, "scrollTop", { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+    const rows = view.doc.querySelector<HTMLElement>("#sidebar-rows")!;
+    Object.defineProperty(view.dom.window.Element.prototype, "getBoundingClientRect", { configurable: true, value(this: Element) { const index = [...rows.children].indexOf(this), y = index < 0 ? 0 : index * 30 - top; return { top: y, bottom: y + 30, left: 0, right: 0, width: 0, height: 30, x: 0, y, toJSON() { return {}; } }; } });
+    const row = view.doc.querySelector<HTMLElement>('[data-name="Container"]')!;
+    expect(row.classList.contains("managed-open")).toBe(true);
+    const button = row.querySelector<HTMLButtonElement>('[aria-label="Read again"]')!;
+    const down = new view.dom.window.MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    button.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    top = 0; // Simulate the browser moving focus to the sticky button.
+    button.click();
+    expect(top).toBe(400);
+    expect(view.posts).toContainEqual({ type: "managedRead", memberKey: "clr:Container" });
   });
   it("keeps nested fields together, distinguishes duplicates, and scrolls to the parent", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
