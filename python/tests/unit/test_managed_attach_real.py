@@ -372,9 +372,11 @@ def test_window_and_collection_save_previews(
     pages = (ROOT / "examples/wpf-fixture-tests/pages.py").read_text(encoding="utf-8")
     pages = pages.replace("import Button, Element,", "import Button, Element, Elements,")
     pages += (
-        "\n\nclass ButtonsPage(Page):\n"
-        '    window = Window(where={"type:FullName": "WinTestKit.Fixture.MainWindow"})\n'
-        '    buttons = Elements(where={"type:Is": "System.Windows.Controls.Button"})\n'
+        "\n"
+        "\n"
+        "class ButtonsPage(Page):\n"
+        "    window = Window('ClrFullClassName', \"WinTestKit.Fixture.MainWindow\")\n"
+        "    buttons = Elements('ClrInstanceOf', \"System.Windows.Controls.Button\")\n"
     )
     (tmp_path / "pages.py").write_text(pages, encoding="utf-8")
     shutil.rmtree(tmp_path / "object-previews", ignore_errors=True)

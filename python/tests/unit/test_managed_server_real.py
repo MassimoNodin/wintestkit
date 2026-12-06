@@ -54,7 +54,7 @@ def test_event_wait_measurement_real(owned: Any, monkeypatch: pytest.MonkeyPatch
         )
         registry = runtime.inspector_sessions()
         assert "events" in client.session.features
-        window = BoundWindow(SimpleNamespace(app=scope.app), Window(automation_id="SecondWindow"))
+        window = BoundWindow(SimpleNamespace(app=scope.app), Window("AutomationId", "SecondWindow"))
         latencies = {}
         counts = {}
         original_request = client._request

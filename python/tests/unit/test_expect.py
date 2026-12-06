@@ -24,11 +24,11 @@ from wintestkit.model import Element, Elements, Page, Window
 
 
 class MainPage(Page):
-    window = Window(title="WTK Demo")
-    status = Element(automation_id="StatusText")
-    password = Element(control_type="Edit", class_name="PasswordBox")
-    oks = Elements(control_type="Button", name="OK")
-    slow = Element(automation_id="Slow", timeout=1.0)
+    window = Window("Name", "WTK Demo")
+    status = Element("AutomationId", "StatusText")
+    password = Element(["ControlType", "ClassName"], ["Edit", "PasswordBox"])
+    oks = Elements(["ControlType", "Name"], ["Button", "OK"])
+    slow = Element("AutomationId", "Slow", timeout=1.0)
 
 
 class FakeTime:

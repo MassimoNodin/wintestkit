@@ -137,7 +137,9 @@ class FakeApp:
         self.inspector = FakeInspector()
         self.windows = [
             SimpleNamespace(
-                framework_id="WPF", root=root, info=lambda: SimpleNamespace(short=lambda: "window")
+                framework_id="WPF",
+                root=root,
+                info=lambda: SimpleNamespace(short=lambda: "window"),
             )
             for root in roots
         ]

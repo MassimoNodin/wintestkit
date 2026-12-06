@@ -88,7 +88,7 @@ def test_owned_fixture_managed_locator(tmp_path, monkeypatch):
             )
 
             class FixturePage(Page):
-                window = Window(where={"type:FullName": "WinTestKit.Fixture.MainWindow"})
+                window = Window("ClrFullClassName", "WinTestKit.Fixture.MainWindow")
 
             assert FixturePage(scope.app).window.title == "WinTestKit WPF Fixture"
             scope = Scope(

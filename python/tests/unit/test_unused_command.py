@@ -14,10 +14,16 @@ def _project(root: Path) -> None:
     (root / "pages").mkdir()
     (root / "pages" / "main.py").write_text(
         "from wintestkit import Element, Page\n"
-        "class Base(Page):\n    base = Element(name='base')\n"
-        "class Child(Base):\n    used = Element(name='used')\n    unused = Element(name='unused')\n"
-        "class Mounted(Page):\n    child = Child()\n    own = Element(name='own')\n"
-        "class Orphan(Page):\n    abandoned = Element(name='abandoned')\n",
+        "class Base(Page):\n"
+        "    base = Element('Name', 'base')\n"
+        "class Child(Base):\n"
+        "    used = Element('Name', 'used')\n"
+        "    unused = Element('Name', 'unused')\n"
+        "class Mounted(Page):\n"
+        "    child = Child()\n"
+        "    own = Element('Name', 'own')\n"
+        "class Orphan(Page):\n"
+        "    abandoned = Element('Name', 'abandoned')\n",
         encoding="utf-8",
     )
     (root / "tests").mkdir()

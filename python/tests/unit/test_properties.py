@@ -27,10 +27,10 @@ def test_check_uses_target_project_aliases(
 
     (tmp_path / "pyproject.toml").write_text("[tool.wintestkit]\n", encoding="utf-8")
     (tmp_path / "wintestkit.yaml").write_text(
-        "property_aliases: {ClrFullClassName: ItemStatus}\n", encoding="utf-8"
+        "property_aliases: {Caption: ItemStatus}\n", encoding="utf-8"
     )
     (tmp_path / "page.py").write_text(
-        'from wintestkit import Page, Element\nclass Main(Page):\n    address = Element(where={"ClrFullClassName": "Company.AddressBox"})\n',
+        "from wintestkit import Page, Element\nclass Main(Page):\n    address = Element('Caption', \"Company.AddressBox\")\n",
         encoding="utf-8",
     )
     previous = load_config(tmp_path, overrides={"property_aliases": {"Other": "HelpText"}})
@@ -78,15 +78,17 @@ def fake_conditions(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("declaration", [Element, Button, Elements])
 def test_public_declarations_freeze_where(declaration: type[Element]) -> None:
-    values = {"HelpText": "Save"}
-    definition = declaration(where=values)
-    values["HelpText"] = "Changed"
+    names = ["HelpText"]
+    values = ["Save"]
+    definition = declaration(names, values)
+    names[0] = "Name"
+    values[0] = "Changed"
     assert definition.locator().where == (("HelpText", "Save"),)
     assert hash(definition.locator())
 
 
 def test_window_only_properties_are_not_empty() -> None:
-    locator = Window(where={"FrameworkId": "WPF"}).locator
+    locator = Window("FrameworkId", "WPF").locator
     assert not locator.is_empty()
     assert locator.describe() == 'Window[FrameworkId="WPF"]'
 
@@ -103,8 +105,8 @@ def test_exact_regex_and_builtin_constraints_combine() -> None:
     wrong_type = FakeElement("Edit", "Save", properties=save.properties)
     root = FakeElement("Window", children=[save, other, wrong_type])
     locator = Element(
-        control_type="Button",
-        where={"HelpText": "Save", "ItemStatus": re.compile(r"AddressBox$"), "IsPassword": False},
+        ["ControlType", "HelpText", "ItemStatus", "IsPassword"],
+        ["Button", "Save", re.compile(r"AddressBox$"), False],
     ).locator()
     assert query.query_all(root, locator) == [save]
 
@@ -132,23 +134,21 @@ def test_window_constraints_prevent_main_window_shortcut() -> None:
     first = FakeElement("Window", properties={"ItemStatus": "Main"})
     dialog = FakeElement("Window", properties={"ItemStatus": "Company.Dialog"})
     app = FakeApp([first, dialog])
-    locator = Window(where={"ItemStatus": re.compile("Dialog$")}).locator
+    locator = Window("ItemStatus", re.compile("Dialog$")).locator
     assert resolve_window(app, locator) is dialog
 
 
 def test_aliases_resolve_lazily_and_match(monkeypatch: pytest.MonkeyPatch) -> None:
-    locator = Element(where={"ClrFullClassName": re.compile("AddressBox$")}).locator()
+    # keyword form: removed in a later slice
+    locator = Element("MyAlias", re.compile("AddressBox$")).locator()
     monkeypatch.setattr(
         runtime,
         "get_config",
-        lambda: SimpleNamespace(property_aliases={"ClrFullClassName": "ItemStatus"}),
+        lambda: SimpleNamespace(property_aliases={"MyAlias": "ItemStatus"}),
     )
     button = FakeElement("Button", properties={"ItemStatus": "Company.AddressBox"})
     assert query.query_all(FakeElement("Window", children=[button]), locator) == [button]
-    assert (
-        inspection_values(button, {"ClrFullClassName": "ItemStatus"})["ClrFullClassName"]
-        == "Company.AddressBox"
-    )
+    assert inspection_values(button, {"MyAlias": "ItemStatus"})["MyAlias"] == "Company.AddressBox"
 
 
 @pytest.mark.parametrize(
@@ -159,40 +159,44 @@ def test_aliases_resolve_lazily_and_match(monkeypatch: pytest.MonkeyPatch) -> No
         {"ProcessId": True},
         {"GridRowCount": "4"},
         {"HelpText": None},
-        {"": "x"},
     ],
 )
 def test_invalid_property_types_fail_at_declaration(values: dict) -> None:
     with pytest.raises(TypeError):
-        Element(where=values)
+        Element(list(values), list(values.values()))
+
+
+def test_empty_property_name_fails_at_declaration() -> None:
+    with pytest.raises(InvalidLocatorError, match="non-empty"):
+        Element("", "x")
 
 
 @pytest.mark.parametrize(
     "definition",
     [
-        lambda: Element(name="Save", where={"Name": "Save"}),
-        lambda: Window(title="Demo", where={"Name": "Demo"}),
+        lambda: Element(["Name", "Name"], ["Save", "Save"]),
+        lambda: Element(["AutomationId", "Name", "AutomationId"], ["a", "b", "c"]),
+        lambda: Window(["Name", "Name"], ["Demo", "Other"]),
     ],
 )
 def test_duplicate_builtin_fails_at_declaration(definition: object) -> None:
-    with pytest.raises(TypeError, match="set twice"):
+    with pytest.raises(InvalidLocatorError, match="Set each property only once"):
         definition()
 
 
 @pytest.mark.parametrize(
     ("values", "aliases"),
     [
-        ({"Typo": "x"}, {}),
+        ({"Custom": "x"}, {"Custom": "NotAProperty"}),
         ({"Custom": 1}, {"Custom": "HelpText"}),
         ({"Custom": "x", "HelpText": "x"}, {"Custom": "HelpText"}),
-        ({"Value": "x", "ValueValue": "x"}, {}),
     ],
 )
 def test_invalid_alias_or_duplicate_fails_without_search(
     monkeypatch: pytest.MonkeyPatch, values: dict, aliases: dict
 ) -> None:
     monkeypatch.setattr(runtime, "get_config", lambda: SimpleNamespace(property_aliases=aliases))
-    locator = Element(where=values).locator()
+    locator = Element(list(values), list(values.values())).locator()
     with pytest.raises(InvalidLocatorError):
         resolve_where(locator.where, locator.describe())
 
@@ -201,7 +205,7 @@ def test_alias_cannot_duplicate_builtin(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(
         runtime, "get_config", lambda: SimpleNamespace(property_aliases={"Caption": "Name"})
     )
-    locator = Element(name="OK", where={"Caption": "OK"}).locator()
+    locator = Element(["Name", "Caption"], ["OK", "OK"]).locator()
     with pytest.raises(InvalidLocatorError, match="twice"):
         query.query_all(FakeElement("Window"), locator)
 
@@ -318,7 +322,7 @@ def test_terminal_spy_prints_properties(
         suggest,
         "suggest_locator",
         lambda *args: SimpleNamespace(
-            window=None, helpers=[], attribute_name="save", code='Button(name="Save")'
+            window=None, helpers=[], attribute_name="save", code="Button('Name', \"Save\")"
         ),
     )
     assert main(["--root", str(tmp_path), "spy", "--all-processes"]) == 0
@@ -335,11 +339,12 @@ import re
 from wintestkit import Page, Window, Element, Elements
 raise RuntimeError("discovery must not execute this module")
 class Main(Page):
-    window = Window(where={"FrameworkId": "WPF"})
-    address = Element(where={"ClrFullClassName": re.compile("AddressBox$", re.I), "IsEnabled": True, "ProcessId": -1, "RangeValueValue": 2.5})
-    children = Elements(where={"ControlType": "button"}, within=address)
-    dynamic = Element(name="Save", where={"HelpText": EXPECTED})
-    dynamic_window = Window(where=PROPERTIES)
+    window = Window('FrameworkId', "WPF")
+    address = Element(['ClrFullClassName', 'IsEnabled', 'ProcessId', 'RangeValueValue'], [re.compile("AddressBox$", re.I), True, -1, 2.5])
+    children = Elements('ControlType', "button", within=address)
+    dynamic = Element(['Name', 'HelpText'], ["Save", EXPECTED])
+    partly = Element('Name', "Save", **EXTRA)
+    dynamic_window = Window(NAMES, VALUES)
 """
     (tmp_path / "page.py").write_text(source, encoding="utf-8")
     result = discover(tmp_path)
@@ -349,16 +354,18 @@ class Main(Page):
     assert elements["window"].locator == {"window": {"where": {"FrameworkId": "WPF"}}}
     assert not elements["window"].dynamic
     assert elements["address"].locator["where"] == {
-        "ClrFullClassName": {"regex": "AddressBox$", "flags": "i"},
+        "type:FullName": {"regex": "AddressBox$", "flags": "i"},
         "IsEnabled": True,
         "ProcessId": -1,
         "RangeValueValue": 2.5,
     }
     assert not elements["address"].dynamic
-    assert elements["children"].locator["where"] == {"ControlType": "Button"}
+    assert elements["children"].locator["controlType"] == "Button"
     assert elements["children"].locator["within"]["where"] == elements["address"].locator["where"]
     assert elements["dynamic"].dynamic
-    assert elements["dynamic"].locator == {"name": "Save"}
+    assert elements["dynamic"].locator == {}  # a pair that is not literal is dropped whole
+    assert elements["partly"].dynamic
+    assert elements["partly"].locator == {"name": "Save"}
     assert elements["dynamic_window"].dynamic
 
 

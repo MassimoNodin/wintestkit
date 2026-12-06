@@ -5,7 +5,6 @@ The search helpers use the same lazy locators as page objects.
 
 from __future__ import annotations
 
-import re
 import time
 import warnings
 from collections.abc import Callable, Sequence
@@ -19,6 +18,7 @@ from wintestkit.engine import actions, conditions, objects, pseudo, waits
 from wintestkit.engine.diagnose import Diagnostic, diagnostics_are_quiet
 from wintestkit.engine.locator import Locator, is_window_node
 from wintestkit.engine.managed import diagnostic_query_budget
+from wintestkit.engine.names import positional_properties
 from wintestkit.engine.properties import AsText
 from wintestkit.engine.resolve import Scope, resolve_all, resolve_window
 from wintestkit.engine.wpf_resolve import route, wpf_capable
@@ -28,6 +28,7 @@ from wintestkit.errors import (
     AmbiguousMatchWarning,
     AppNotRunningError,
     ElementNotFoundError,
+    InvalidLocatorError,
     LocatorError,
     UIAError,
     WaitTimeoutError,
@@ -50,38 +51,6 @@ from wintestkit.uia import input as keyboard  # noqa: F401  # pyright: ignore[re
 from wintestkit.uia import win32
 from wintestkit.uia.constants import PROPERTY_IDS
 
-# property (lowercase) -> locator field or qualified where key.
-#
-# Text and ordinal are keys of the object tree (see ``to_locator``). On a window that is not a
-# WPF window they have no object tree to read, so the same properties map to the UIA name and a
-# global index there (``_UIA_MAP``).
-PROPERTY_MAP = {
-    "wpfcontrolname": "clr:Name",
-    "wpfcontrolautomationid": "wpf:AutomationId",
-    "clrfullclassname": "type:FullName",
-    "clrclassname": "type:Name",
-    "wndclass": "class_name",
-    "wndcaption": "name",
-    "controlid": "automation_id",
-    "winformscontrolname": "automation_id",
-    "classname": "class_name",
-    "frameworkid": "FrameworkId",
-    "localizedcontroltype": "LocalizedControlType",
-    "visibleonscreen": "VisibleOnScreen",
-    "wpfcontroltext": "wpf:Text",
-    "wpfcontrolordinalno": "wpf:OrdinalNo",
-    "visible": "clr:IsVisible",
-    "enabled": "clr:IsEnabled",
-}
-
-
-_UIA_MAP = {
-    "wpfcontrolname": "automation_id",
-    "wpfcontrolautomationid": "automation_id",
-    "wpfcontroltext": "name",
-    "wpfcontrolordinalno": "index",
-}
-
 
 def _matcher(value: Any) -> Any:
     if not isinstance(value, str):
@@ -90,157 +59,57 @@ def _matcher(value: Any) -> Any:
     return value if pattern is None else pattern
 
 
-_INDEX_SUFFIX = re.compile(r"-?[0-9]{1,9}\]")
-
-
-def _name_part(part: str) -> bool:
-    """A property name, optionally indexed: ``Items``, ``Rows[3]`` or ``Item[0]``."""
-    name, bracket, index = part.partition("[")
-    return name.isidentifier() and (not bracket or _INDEX_SUFFIX.fullmatch(index) is not None)
+_OLD_NAMES = {
+    "wndclass": "ClassName",
+    "wndcaption": "Name",
+    "controlid": "AutomationId",
+    "winformscontrolname": "AutomationId",
+    "wpfcontrolautomationid": "AutomationId",
+    "visible": "IsVisible",
+    "enabled": "IsEnabled",
+    "exists": "remove it; find_child already needs the element to exist",
+}
 
 
 def to_locator(props: str | Sequence[str], values: Any, *, depth: int | None = None) -> Locator:
-    """Convert a name/value pair or parallel sequences to a locator.
-
-    Property names are case-insensitive; values are case-sensitive. Wildcards
-    ``*`` and ``?`` match any run and one character, respectively. A plain
-    string remains exact. WPFControlName uses x:Name. WPFControlAutomationId
-    uses the effective attached AutomationId. ClrClassName is the managed short type name.
-    ClassName is the peer's short class name. Visible and Enabled read managed WPF properties.
-
-    On a WPF window the locator searches the object tree of the migration model
-    (``tree="objects"``): the visual tree without template parts and items-panel
-    elements. Depth counts its levels (1 means direct children; from an application,
-    1 is the window nodes), the first match is the pre-order one, WPFControlText
-    matches ``wpf:Text`` (the element's text, which is not the peer name) and
-    WPFControlOrdinalNo matches ``wpf:OrdinalNo`` (1-based column display position
-    for grid cells and headers, otherwise the position among siblings of the same type).
-    Windows that are not WPF windows keep the UIA tree: there WPFControlText
-    is the UIA Name and ordinals become zero-based indexes into all results in
-    tree order. None leaves the library default depth in place.
-
-    Wildcard regexes use strict whole-value matching, including for Unicode text.
-    """
-    if isinstance(props, str):
-        names = [props]
-        items = [values]
-    else:
-        names: list[Any] = list(props)
-        if isinstance(values, str | bytes) or not isinstance(values, Sequence):
-            raise ValueError("property names and values must be parallel sequences")
-        items = list(cast("Sequence[Any]", values))
-        if len(names) != len(items):
-            raise ValueError("property names and values must have equal length")
-
-    # The same properties twice: for the object tree of a WPF window, and for the UIA tree.
-    fields: dict[str, Any] = {}
-    where: dict[str, Any] = {}
-    uia_fields: dict[str, Any] = {}
-    uia_where: dict[str, Any] = {}
-    seen: set[str] = set()
-    from_name: set[str] = set()  # keys the Name label step set; no other property may set them
-    for prop, value in zip(names, items, strict=True):
-        if not isinstance(prop, str):
-            raise ValueError(f"invalid property name: {prop!r}")
-        qualified = ":" in prop
-        if qualified:
-            from wintestkit.inspector.paths import parse_managed_key
-
-            parse_managed_key(prop)
-        elif not all(_name_part(part) for part in prop.split(".")):
-            raise ValueError(f"invalid property name: {prop!r}")
-        if not qualified and prop.casefold() == "olevalue":
-            raise ValueError("OleValue must follow a property path")
-        if not qualified and prop.casefold().endswith(".olevalue"):
-            prop = prop[: -len(".OleValue")]
-        key = prop.casefold()
-        if key in seen:
-            raise ValueError(f"duplicate property: {prop!r}")
-        seen.add(key)
-        if key == "name":
-            # The object's own label step, e.g. WPFObject("Button", "OK", 2): its conditions.
-            object_where, step_where, step_fields = _name_conditions(value)
-            for destination, extra in (
-                (where, object_where),
-                (uia_where, step_where),
-                (uia_fields, step_fields),
-            ):
-                for condition, expected in extra.items():
-                    if condition in destination:
-                        raise ValueError(f"Name and another property both set {condition}")
-                    destination[condition] = expected
-                    from_name.add(condition)
-            continue
-        target = prop if qualified else PROPERTY_MAP.get(key, f"clr:{prop}")
-        uia_target = _UIA_MAP.get(key, target)
-        for suffix, facet in ((".clrclassname", "Name"), (".clrfullclassname", "FullName")):
-            if key.endswith(suffix):
-                target = uia_target = f"type:{facet}@{prop[: -len(suffix)]}"
-                break
-        uia_value: Any
-        if key in {"visible", "enabled", "visibleonscreen", "exists"}:
-            if isinstance(value, str) and value.casefold() in {"true", "false"}:
-                value = value.casefold() == "true"
-            if not isinstance(value, bool):
-                raise ValueError(f"{prop} must be True or False")
-            uia_value = value
-        elif key == "wpfcontrolordinalno":
-            if isinstance(value, str) and value.isascii() and value.isdecimal():
-                value = int(value)
+    """Build an object-tree locator with a UIA fallback from shared locator names."""
+    names = [props] if isinstance(props, str) else list(props)
+    for name in names:
+        if isinstance(name, str):  # pyright: ignore[reportUnnecessaryIsInstance]
+            if name.casefold().endswith(".olevalue"):
+                raise InvalidLocatorError(f"Use {name[:-9]!r} instead of {name!r}.")
+            if name.casefold() in _OLD_NAMES:
+                raise InvalidLocatorError(f"Use {_OLD_NAMES[name.casefold()]} instead of {name!r}.")
+    fields = positional_properties(props, values)  # type: ignore[arg-type]
+    fallback_names = list(names)
+    fallback_values = [values] if isinstance(props, str) else list(values)
+    for i, name in enumerate(names):
+        if name == "WPFControlName":
+            fallback_names[i] = "AutomationId"
+            if isinstance(fallback_values[i], AsText):
+                fallback_values[i] = fallback_values[i].text
+        elif name == "WPFControlText":
+            fallback_names[i] = "Name"
+        elif name == "WPFControlOrdinalNo":
+            value = fallback_values[i]
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                raise ValueError(f"{prop} must be a positive integer")
-            uia_value = value - 1  # a zero-based index into all UIA results
-        elif key == "controlid":
-            if isinstance(value, bool) or not (
-                isinstance(value, int)
-                or (isinstance(value, str) and value.isascii() and value.isdecimal())
-            ):
-                raise ValueError("ControlId must be an integer or numeric string")
-            value = uia_value = str(int(value))
-        else:
-            if key == "wndcaption" and isinstance(value, str):
-                value = labels.strip_mnemonic(value)
-            value = uia_value = _matcher(value)
-            if not qualified and isinstance(value, str):
-                # Migrated suites pass numbers and booleans as strings; compare by text.
-                if target.startswith("clr:"):
-                    value = AsText(value)
-                if uia_target.startswith("clr:"):
-                    uia_value = AsText(uia_value)
-        if key == "exists":
-            if not value:
-                raise ValueError("Exists=False cannot be used to find an absent element")
-            continue
-        for destination_fields, destination_where, destination_target, destination_value in (
-            (fields, where, target, value),
-            (uia_fields, uia_where, uia_target, uia_value),
-        ):
-            if destination_target in from_name:
-                raise ValueError(f"Name and {prop} both set {destination_target}")
-            if ":" in destination_target or destination_target in {
-                "FrameworkId",
-                "LocalizedControlType",
-                "VisibleOnScreen",
-            }:
-                destination_where[destination_target] = destination_value
-            else:
-                destination_fields[destination_target] = destination_value
-    uia = Locator(
-        **uia_fields,
-        where=tuple(uia_where.items()),
-        allow_empty=not uia_where and not uia_fields,
-    )
-    return Locator(
-        **fields,
-        depth=depth,
-        where=tuple(where.items()),
-        tree="objects",
-        uia_form=uia,
-        allow_empty=not where and not fields,
-    )
+                raise InvalidLocatorError("WPFControlOrdinalNo must be a positive integer.")
+            fallback_values[i] = value - 1
+            fallback_names[i] = "__index__"
+    index = None
+    if "__index__" in fallback_names:
+        i = fallback_names.index("__index__")
+        index = fallback_values.pop(i)
+        fallback_names.pop(i)
+    uia_fields = positional_properties(fallback_names, fallback_values) if fallback_names else {}
+    for entry in (fields, uia_fields):
+        if "where" in entry:
+            entry["where"] = tuple(entry["where"].items())
+    uia = Locator(**uia_fields, index=index, allow_empty=not uia_fields and index is None)
+    return Locator(**fields, depth=depth, tree="objects", uia_form=uia, allow_empty=not fields)
 
 
-def _name_conditions(value: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+def _name_conditions(value: Any) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:  # pyright: ignore[reportUnusedFunction]
     """What a ``Name`` label step adds: ``where`` entries of the object-tree form, ``where``
     entries of the UIA form and its locator fields."""
     if not isinstance(value, str):
@@ -291,7 +160,7 @@ def _search(parent: Parent, locator: Locator) -> BoundElements:
         locator = replace(locator, window=parent.window)
     if root is not None:
         locator = replace(locator, within=replace(root, window=None), window=root.window)
-    definition = Elements(automation_id="__finders_search__")
+    definition = Elements("AutomationId", "__finders_search__")
     return BoundElements(page, definition, locator)
 
 

@@ -639,7 +639,6 @@
           "required": [
             "kind",
             "ownerType",
-            "ownerAssembly",
             "name"
           ],
           "additionalProperties": false

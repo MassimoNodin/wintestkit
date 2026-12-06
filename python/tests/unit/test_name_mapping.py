@@ -111,16 +111,26 @@ def test_sample_typed_and_wildcard_values(tmp_path: Path, managed: bool) -> None
         ["ClrFullClassName", "WPFControlText", "WPFControlOrdinalNo"],
         ["System.Windows.Controls.Button", "Save", 1],
     )
-    assert page["SaveButton"]._own == declared(save, managed)
+    expected_save = declared(save, managed)
+    if managed:
+        from dataclasses import replace
+
+        expected_save = replace(
+            expected_save,
+            where=tuple(
+                ("wpf:Ordinal" if k == "wpf:OrdinalNo" else k, v) for k, v in expected_save.where
+            ),
+        )
+    assert page["SaveButton"]._own == expected_save
     # A string and a boolean (Type="6").
-    name_box = to_locator(["WPFControlName", "Visible"], ["NameBox", True])
+    name_box = to_locator(["WPFControlName", "IsVisible"], [AsText("NameBox"), True])
     assert page["NameBox"]._own == declared(name_box, managed)
     assert dict(page["NameBox"]._own.where)["clr:IsVisible"] is True
     # A wildcard becomes a whole-value pattern.
     pattern = page["MainView"]._own.name
     assert isinstance(pattern, re.Pattern) and pattern.fullmatch("anything at all")
     assert dict(page["MainView"]._own.where) == ({"type:Name": "MainWindow"} if managed else {})
-    ordinal = dict(page["SaveButton"]._own.where).get("wpf:OrdinalNo")
+    ordinal = dict(page["SaveButton"]._own.where).get("wpf:Ordinal")
     assert (ordinal == 1) if managed else (page["SaveButton"]._own.index == 0)
 
 
@@ -142,65 +152,11 @@ def test_sample_uia_node_properties_and_todos(tmp_path: Path) -> None:
 
 
 def test_sample_golden_output() -> None:
-    expected = '''"""Generated from NameMapping; review locators before use.
-
-Processes: App. Attach or launch the application, then use these pages.
-
-Class names require managed locators; review the TODO comments.
-Each element takes the first match (index=0 unless the mapping gives an ordinal), as NameMapping does.
-"""
-
-import re
-
-from wintestkit import Element, Page, Window
-
-
-class MainWindow(Page):
-    window = Window(automation_id="MainWindow")
-
-    # TODO MainView: 'ClrClassName' = 'MainWindow' (requires a managed class locator)
-    MainView = Element(
-        name=re.compile("^.*\\\\Z", re.DOTALL),
-        index=0,
-    )
-    # TODO SaveButton: 'ClrFullClassName' = 'System.Windows.Controls.Button' (requires a managed class locator)
-    SaveButton = Element(
-        name="Save",
-        index=0,
-        within=MainView,
-    )
-    NameBox = Element(
-        automation_id="NameBox",
-        index=0,
-        where={
-            "clr:IsVisible": True,
-        },
-        within=MainView,
-    )
-
-
-class OrdersDialog(Page):
-    window = Window(
-        title="Orders",
-        class_name="#32770",
-    )
-
-    # TODO OrdersGrid: 'ObjectIdentifier' = 'OrdersGrid' (no equivalent; compare by hand)
-    # TODO OrdersGrid: 'ObjectGroupIndex' = 1 (no equivalent; compare by hand)
-    OrdersGrid = Element(
-        class_name="Company.Controls.OrdersGrid",
-        index=0,
-        where={
-            "FrameworkId": "WPF",
-            "LocalizedControlType": "table",
-        },
-        depth=1,
-    )
-'''
+    expected = '"""Generated from NameMapping; review locators before use.\n\nProcesses: App. Attach or launch the application, then use these pages.\n\nClass names require managed locators; review the TODO comments.\nEach element takes the first match (index=0 unless the mapping gives an ordinal), as NameMapping does.\n"""\n\nimport re\n\nfrom wintestkit import Element, Page, Window\n\n\nclass MainWindow(Page):\n    window = Window(\n        "AutomationId",\n        "MainWindow",\n    )\n\n    # TODO MainView: \'ClrClassName\' = \'MainWindow\' (requires a managed class locator)\n    MainView = Element(\n        "Name",\n        re.compile(r"^.*\\Z", re.DOTALL),\n        index=0,\n    )\n    # TODO SaveButton: \'ClrFullClassName\' = \'System.Windows.Controls.Button\' (requires a managed class locator)\n    SaveButton = Element(\n        "Name",\n        "Save",\n        index=0,\n        within=MainView,\n    )\n    NameBox = Element(\n        ["AutomationId", "IsVisible"],\n        ["NameBox", True],\n        index=0,\n        within=MainView,\n    )\n\n\nclass OrdersDialog(Page):\n    window = Window(\n        ["Name", "ClassName"],\n        ["Orders", "#32770"],\n    )\n\n    # TODO OrdersGrid: \'ObjectIdentifier\' = \'OrdersGrid\' (no equivalent; compare by hand)\n    # TODO OrdersGrid: \'ObjectGroupIndex\' = 1 (no equivalent; compare by hand)\n    OrdersGrid = Element(\n        ["ClassName", "FrameworkId", "LocalizedControlType"],\n        ["Company.Controls.OrdersGrid", "WPF", "table"],\n        index=0,\n        depth=1,\n    )\n'
     assert convert(SAMPLE) == expected
     managed = convert(SAMPLE, managed_class_names=True)
-    assert 'tree="objects"' in managed and '"wpf:Text": "Save"' in managed
-    assert '"wpf:OrdinalNo": 1,' in managed and '"type:FullName"' in managed
+    assert 'tree="objects"' in managed and '"WPFControlText"' in managed
+    assert '"WPFControlOrdinalNo"' in managed and '"ClrFullClassName"' in managed
     assert "require the WPF inspector" in managed
 
 
@@ -295,7 +251,7 @@ def test_booleans_parse_case_insensitively(tmp_path: Path, flag: str) -> None:
     box = node("Box", "{A}", ("WPFControlName", "Box"), ("Enabled", flag, "6"))
     windows = node("Main", "{W}", ("WndCaption", "Main"), children=box)
     result = convert_detailed(write(tmp_path, export(windows)))
-    assert '"clr:IsEnabled": True,' in result.code and result.warnings == ()
+    assert '"IsEnabled"' in result.code and "True" in result.code and result.warnings == ()
 
 
 def test_integer_and_string_values_and_the_empty_string(tmp_path: Path) -> None:
@@ -402,7 +358,9 @@ def test_deeply_nested_nodes_are_rejected(tmp_path: Path) -> None:
 # -- names ----------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["window", "root", "app", "check", "elements", "²", "Ⅳ", "class"])
+@pytest.mark.parametrize(
+    "name", ["window", "root", "app", "check", "elements", "Â²", "â…£", "class"]
+)
 def test_names_are_valid_and_do_not_shadow_the_page_api(tmp_path: Path, name: str) -> None:
     child = node(name, "{A}", ("WPFControlName", "x"))
     windows = node("Main", "{W}", ("WndCaption", "Main"), children=child)
@@ -490,7 +448,7 @@ def test_an_integer_class_name_is_a_todo_with_the_raw_value(tmp_path: Path, mana
     namespace = run(result.code, tmp_path)
     window = namespace["Popup"].window.locator
     assert window.title == "Popup" and window.where == ()
-    assert ('"clr:Name": AsText("Box")' if managed else 'automation_id="Box"') in result.code
+    assert ('"WPFControlName"' if managed else '"AutomationId"') in result.code
 
 
 def test_a_string_class_name_and_a_typed_non_name_property_are_unchanged(tmp_path: Path) -> None:
@@ -535,4 +493,17 @@ def test_automation_id_property_conversion(tmp_path: Path) -> None:
     child = node("Button", "{A}", ("WPFControlAutomationId", "FancyAutomationId"))
     windows = node("Main", "{W}", ("WndCaption", "Main"), children=child)
     result = convert_detailed(write(tmp_path, export(windows)), managed_class_names=True)
-    assert '"wpf:AutomationId": "FancyAutomationId"' in result.code
+    assert '"AutomationId"' in result.code and '"FancyAutomationId"' in result.code
+
+
+def test_imported_wildcards_are_escaped_and_anchored(tmp_path: Path) -> None:
+    child = node("Save", "{S}", ("WPFControlText", "Save [draft]?*"))
+    windows = node("Main", "{W}", ("WndCaption", "Main"), children=child)
+    code = convert(write(tmp_path, export(windows)))
+    element = elements_of(run(code, tmp_path)["Main"])["Save"]
+    pattern = element._own.name
+    assert isinstance(pattern, re.Pattern)
+    assert pattern.pattern == "^" + re.escape("Save [draft]") + "..*" + r"\Z"
+    assert pattern.fullmatch("Save [draft]x done")
+    assert not pattern.fullmatch("prefix Save [draft]x done")
+    assert not pattern.fullmatch("Save draftx done")

@@ -32,14 +32,14 @@ def fake_conditions(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class AddressBox(Page):
-    root = Element(automation_id="AddressBox")
-    street = Element(automation_id="Street")
+    root = Element("AutomationId", "AddressBox")
+    street = Element("AutomationId", "Street")
 
 
 class Home(Page):
-    window = Window(title="Customer")
+    window = Window("Name", "Customer")
 
-    name = Element(automation_id="Street")
+    name = Element("AutomationId", "Street")
     address = AddressBox()
 
 
@@ -181,9 +181,9 @@ def test_ambiguous_failures_do_not_search(monkeypatch: pytest.MonkeyPatch) -> No
     window.add(FakeElement("Button", "OK"))
 
     class Ambiguous(Page):
-        window = Window(title="Customer")
-        ok = Element(control_type="Button", name="OK")
-        grid_cell = Element(control_type="Button", name="OK", index=5)
+        window = Window("Name", "Customer")
+        ok = Element(["ControlType", "Name"], ["Button", "OK"])
+        grid_cell = Element(["ControlType", "Name"], ["Button", "OK"], index=5)
 
     page = Ambiguous(FakeApp([window]))
     with pytest.raises(AmbiguousElementError):
@@ -317,11 +317,11 @@ PAGES = dedent(
     from wintestkit import Page, Window, Element
 
     class Box(Page):
-        root = Element(automation_id="Box")
-        field = Element(automation_id="Field")
+        root = Element('AutomationId', "Box")
+        field = Element('AutomationId', "Field")
 
     class Host(Page):
-        window = Window(title="Host")
+        window = Window('Name', "Host")
         box = Box()
     """
 )
@@ -389,11 +389,11 @@ def test_not_found_anywhere_is_still_a_failure(
 
 def test_instance_window_reflects_the_mount_override() -> None:
     class NoWindow(Page):
-        root = Element(automation_id="Box")
+        root = Element("AutomationId", "Box")
 
     class Holder(Page):
-        window = Window(title="Holder")
-        swapped = NoWindow(window=Window(title="Swapped"))
+        window = Window("Name", "Holder")
+        swapped = NoWindow(window=Window("Name", "Swapped"))
         plain = NoWindow()
 
     app: Any = object()
@@ -405,5 +405,5 @@ def test_instance_window_reflects_the_mount_override() -> None:
     assert swapped.qualname.endswith("Holder.swapped.window")
     assert second.swapped.window.page is second.swapped  # type: ignore[attr-defined]
     assert first.plain.window is None
-    standalone = NoWindow(app, window=Window(title="Own"))
+    standalone = NoWindow(app, window=Window("Name", "Own"))
     assert standalone.window.locator.title == "Own"  # type: ignore[attr-defined]

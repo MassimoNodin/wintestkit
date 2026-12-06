@@ -270,6 +270,14 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                         return new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" };
                 }
                 MemberInfo? selected = null;
+                DependencyEntry? dependencyEntry = null;
+                if (segment.Kind == "dependency")
+                {
+                    if (!(current is DependencyObject dependencyTarget)) throw new ProtocolException(ErrorCodes.MemberNotFound, "Member was not found");
+                    dependencyEntry = DependencyCatalog.Resolve(dependencyTarget, segment);
+                    if (dependencyEntry == null) throw new ProtocolException(ErrorCodes.MemberNotFound, "Member was not found");
+                    if (Declaration.Unsupported(dependencyEntry.Property.PropertyType)) return new ValueDto { Status = "unsupported", Kind = "unavailable" };
+                }
                 Declaration? declaration = null;
                 if (!protectedIdentity && !spyField && (segment.Kind == "property" || segment.Kind == "field") && !(current is System.ComponentModel.ICustomTypeDescriptor))
                 {
@@ -283,7 +291,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     string? reason = ReadabilityReason(declaration);
                     if (reason != null) return new ValueDto { Status = reason == "unsupportedType" ? "unsupported" : "notReadable", Kind = "unavailable", DeclaredType = Declaration.TypeName(declaration.ValueType) };
                 }
-                else
+                else if (dependencyEntry == null)
                 {
                     var diagnostics = new List<Diagnostic>();
                     IReadOnlyList<MemberInfo> catalog = GetMembers(current!, diagnostics);
@@ -293,6 +301,8 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     if (segment.DeclaringType != null) matches = matches.Where(row => row.DeclaringType == segment.DeclaringType);
                     if (segment.Kind == "dependency") matches = matches.Where(row => row.PathSegment?.OwnerType == segment.OwnerType && row.PathSegment?.OwnerAssembly == segment.OwnerAssembly);
                     MemberInfo[] found = matches.ToArray();
+                    if (found.Length == 0 && segment.Kind == "property" && segment.MemberKey == null && segment.DeclaringType == null && segment.Arguments == null)
+                        found = catalog.Where(row => row.Name == segment.Name && (row.Category == "clrField" || row.Category == "staticField")).ToArray();
                     if (found.Length == 0) throw new ProtocolException(ErrorCodes.MemberNotFound, "Member was not found");
                     if (found.Length != 1) throw new ProtocolException(ErrorCodes.MemberAmbiguous, "Member is ambiguous");
                     selected = found[0];
@@ -309,7 +319,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                         return new ValueDto { Status = "notCreated", Kind = "unavailable", Message = "The window has not been created yet", FailedSegment = i };
                     if (segment.Kind == "dependency" && current is DependencyObject dep)
                     {
-                        DependencyEntry entry = DependencyCatalog.Discover(dep, _ => { }).First(x => x.Key == selected!.MemberKey);
+                        DependencyEntry entry = dependencyEntry!;
                         declared = entry.Property.PropertyType; next = dep.GetValue(entry.Property);
                         ValueSource source = DependencyPropertyHelper.GetValueSource(dep, entry.Property);
                         dependencySource = new DependencySourceDto { BaseValueSource = Enum.GetName(typeof(BaseValueSource), source.BaseValueSource)!, IsExpression = source.IsExpression, IsAnimated = source.IsAnimated, IsCoerced = source.IsCoerced, IsCurrent = source.IsCurrent };

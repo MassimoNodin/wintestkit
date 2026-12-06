@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(
 
 
 class FixturePage(Page):
-    group = Element(automation_id="ParityGroup")
+    group = Element("AutomationId", "ParityGroup")
 
 
 def _node(name, key, value, children="", *, extended=True, prop="WPFControlAutomationId"):
@@ -228,7 +228,7 @@ def test_app_finder_managed_and_visibility(owned):
     scope, path = owned
     with runtime.config_scope(replace(config(path, "agent"), backend="auto")):
         main = scope.app.main_window()
-        assert find_child(scope.app, "WndCaption", main.name, 1).resolve_once().same_as(main)
+        assert find_child(scope.app, "Name", main.name, 1).resolve_once().same_as(main)
         match = find_child(
             scope.app, ["ClrClassName", "VisibleOnScreen"], ["FancyButton", True], 20
         )
@@ -245,7 +245,7 @@ def test_object_tree_depth_text_and_ordinal(owned):
         main = scope.app.main_window()
         nested = resolve(scope, Locator(automation_id="NestedButton"))
         # The group box's template parts are hidden: its content is a direct child.
-        direct = find_child(page.group, "WPFControlAutomationId", "NestedButton", 1)
+        direct = find_child(page.group, "AutomationId", "NestedButton", 1)
         assert direct.resolve_once().same_as(nested)
         # The text is the T3 text (the button's content), not the peer name.
         by_text = find_child(page.group, "WPFControlText", "Nested", 1)
@@ -253,12 +253,7 @@ def test_object_tree_depth_text_and_ordinal(owned):
         assert by_text.get("wpf:Text") == "Nested"
         # Ordinals are same-type positions among siblings, not global indexes.
         duplicates = [
-            find_child(
-                page,
-                ["WPFControlAutomationId", "WPFControlOrdinalNo"],
-                ["Duplicate", ordinal],
-                None,
-            )
+            find_child(page, ["AutomationId", "WPFControlOrdinalNo"], ["Duplicate", ordinal], None)
             for ordinal in (1, 2)
         ]
         references = resolve_all(scope, Locator(automation_id="Duplicate"))
@@ -267,17 +262,15 @@ def test_object_tree_depth_text_and_ordinal(owned):
         assert [item.get("wpf:Ordinal") for item in duplicates] == [1, 2]
         # From an application: depth 1 is the window node, depth 2 its root visual, then children.
         assert find_child(scope.app, "WPFControlText", main.name, 1).resolve_once().same_as(main)
-        assert not find_child(scope.app, "WPFControlAutomationId", "ParityGroup", 2).exists(
-            timeout=1
-        )
+        assert not find_child(scope.app, "AutomationId", "ParityGroup", 2).exists(timeout=1)
         assert (
-            find_child(scope.app, "WPFControlAutomationId", "ParityGroup", None)
+            find_child(scope.app, "AutomationId", "ParityGroup", None)
             .resolve_once()
             .same_as(resolve(scope, Locator(automation_id="ParityGroup")))
         )
         # From a window the root visual itself is depth 1.
         assert find_child(scope, "WPFControlText", main.name, 1).resolve_once().same_as(main)
-        assert not find_child(scope, "WPFControlAutomationId", "NestedButton", 1).exists(timeout=1)
+        assert not find_child(scope, "AutomationId", "NestedButton", 1).exists(timeout=1)
 
 
 def test_object_tree_keys_as_locator_options(owned):
@@ -286,11 +279,13 @@ def test_object_tree_keys_as_locator_options(owned):
 
         class Tree(Page):
             fancy = Element(
-                automation_id="FancyAutomationId",
+                ["AutomationId", "WPFControlText"],
+                ["FancyAutomationId", "Fancy action"],
                 tree="objects",
-                where={"wpf:Text": "Fancy action"},
             )
-            second = Element(automation_id="Duplicate", tree="objects", where={"wpf:Ordinal": 2})
+            second = Element(
+                ["AutomationId", "WPFControlOrdinalNo"], ["Duplicate", 2], tree="objects"
+            )
 
         page = Tree(scope.app)
         assert page.fancy.resolve_once().same_as(

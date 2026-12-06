@@ -20,9 +20,9 @@ from wintestkit.model import Element, Page, Window
 
 
 class OrdersPage(Page):
-    window = Window(title="Orders")
-    pending = Element(automation_id="PendingOrders")
-    title = Element(automation_id="Title")
+    window = Window("Name", "Orders")
+    pending = Element("AutomationId", "PendingOrders")
+    title = Element("AutomationId", "Title")
 
 
 class FakeTime:

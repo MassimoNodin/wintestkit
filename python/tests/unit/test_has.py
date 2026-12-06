@@ -61,16 +61,16 @@ MISSING = Locator(control_type="Button", automation_id="Nope")
 
 
 def test_elements_accept_an_element_or_a_locator() -> None:
-    typed = Element(control_type="Group", has=Button(automation_id="Ok"))
+    typed = Element("ControlType", "Group", has=Button("AutomationId", "Ok"))
     assert typed._own.has == Locator(automation_id="Ok")
-    assert Element(control_type="Group", has=OK)._own.has == OK
-    assert Elements(control_type="Group", has=OK)._own.has == OK
+    assert Element("ControlType", "Group", has=OK)._own.has == OK
+    assert Elements("ControlType", "Group", has=OK)._own.has == OK
     assert not Element(has=OK)._own.is_empty()
 
 
 def test_child_declarations_take_has() -> None:
-    panel = Element(automation_id="P")
-    assert panel.Element(control_type="Group", has=OK)._own.has == OK
+    panel = Element("AutomationId", "P")
+    assert panel.Element("ControlType", "Group", has=OK)._own.has == OK
 
 
 def test_has_may_use_where_any_of_and_depth() -> None:
@@ -79,7 +79,7 @@ def test_has_may_use_where_any_of_and_depth() -> None:
         where=(("HelpText", "x"),),
         any_of=(Locator(name="A"), Locator(name="B")),
     )
-    assert Element(control_type="Group", has=child)._own.has == child
+    assert Element("ControlType", "Group", has=child)._own.has == child
 
 
 def test_has_rejects_structure() -> None:
@@ -94,13 +94,13 @@ def test_has_rejects_structure() -> None:
     with pytest.raises(ValueError, match="has="):
         Locator(name="G", has=Locator(name="A", item=ItemSelector("row", 0)))
     with pytest.raises(ValueError, match="has="):
-        Element(name="G", has=Element(name="A", within=Element(name="B")))
+        Element("Name", "G", has=Element("Name", "A", within=Element("Name", "B")))
     with pytest.raises(ValueError, match="has="):
-        Element(name="G", has=Element(name="A", window=Window(title="W")))
+        Element("Name", "G", has=Element("Name", "A", window=Window("Name", "W")))
     with pytest.raises(TypeError):
-        Element(name="G", has="Ok")  # type: ignore[arg-type]
+        Element("Name", "G", has="Ok")  # type: ignore[arg-type]
     with pytest.raises(TypeError):
-        Element(name="G", has=Elements(name="A"))  # type: ignore[arg-type]
+        Element("Name", "G", has=Elements("Name", "A"))  # type: ignore[arg-type]
 
 
 def test_has_needs_a_property() -> None:

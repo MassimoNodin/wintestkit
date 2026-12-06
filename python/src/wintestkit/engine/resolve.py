@@ -590,8 +590,8 @@ def _wpf_id_hint(
     if best is None:
         return None
     location = f" in window {quote(best[2])}" if best[2] else ""
-    key = "clr:Name" if best[3] else "automation_id"
-    return f"did you mean {key}={quote(best[1])}{location}?"
+    key = "WPFControlName" if best[3] else "AutomationId"
+    return f"did you mean Element({quote(key)}, {quote(best[1])}){location}?"
 
 
 def _named_after_index(
@@ -803,7 +803,7 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
     for window in windows:
         wpf_window = window.framework_id == "WPF" and runtime.get_config().backend == "auto"
         link = locator if wpf_window else locator.for_uia()
-        if wpf_window and (locator.uia_form is not None or locator.tree is None):
+        if wpf_window and locator.tree is None:
             uia_link = locator.for_uia()
             uia_constraints = resolve_where(
                 uia_link.where, uia_link.describe_link(), uia_link.taken()

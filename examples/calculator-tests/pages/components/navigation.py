@@ -6,12 +6,12 @@ from wintestkit import Button, Element, ListItem, Page
 class NavigationPane(Page):
     """The ``NavView`` control. The toggle button and the pane items live inside it."""
 
-    root = Element(automation_id="NavView")
+    root = Element("AutomationId", "NavView")
 
-    toggle = Button(automation_id="TogglePaneButton")
-    standard = ListItem(automation_id="Standard")
-    scientific = ListItem(automation_id="Scientific")
-    programmer = ListItem(automation_id="Programmer")
+    toggle = Button("AutomationId", "TogglePaneButton")
+    standard = ListItem("AutomationId", "Standard")
+    scientific = ListItem("AutomationId", "Scientific")
+    programmer = ListItem("AutomationId", "Programmer")
 
     def open_standard(self) -> None:
         self._open_pane()

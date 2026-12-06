@@ -836,14 +836,14 @@ describe("introduction clients", () => {
       expect(page.element("locator-result").hidden).toBe(true);
       expect(page.element("locator-actions").hidden).toBe(true);
       page.send({ type: "suggestion", nodeId: "control", suggestion: {
-        helpers: [], code: 'Button(name="Save")', attributeName: "save", unique: true, matchCount: 1, strategy: "name",
+        helpers: [], code: 'Button("Name", "Save")', attributeName: "save", unique: true, matchCount: 1, strategy: "name",
       } });
       expect(page.element("locator-busy").hidden).toBe(true);
       expect(page.element("generate").hidden).toBe(true);
       expect(page.element("locator-slot").hidden).toBe(true); // no empty row between the title and the code
       expect(page.element("locator-result").hidden).toBe(false);
       expect(page.element("locator-actions").hidden).toBe(false);
-      expect(page.element("code").textContent).toBe('save = Button(name="Save")');
+      expect(page.element("code").textContent).toBe('save = Button("Name", "Save")');
       expect(page.element("badge").hidden).toBe(false);
       expect(page.element("copy").disabled).toBe(false);
       expect(page.element("add").disabled).toBe(false);

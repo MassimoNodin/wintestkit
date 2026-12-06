@@ -39,6 +39,26 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
             public string SecretValue => "not disclosed";
             public string LongValue => new string('a', 4000) + "!";
         }
+        private sealed class BareFieldButton : Button
+        {
+            public int FieldOnly = 7;
+            public object ViewModel { get; } = new BareFieldModel();
+        }
+        private sealed class BareFieldModel { public int _x = 8; }
+
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void QueryReadsBareFieldsAtEachPathStep()
+        {
+            WithPredicate((inspector, registry, context) =>
+            {
+                var target = new BareFieldButton();
+                Assert.True(PredicateFactory.Create(Equal("FieldOnly", JsonNumberNode.From(7)), inspector, registry).Matches(target, context));
+                var nested = new Predicate { Kind = "equals", Path = new[] { Segment("ViewModel"), Segment("_x") }, Value = JsonNumberNode.From(8) };
+                Assert.True(PredicateFactory.Create(nested, inspector, registry).Matches(target, context));
+            });
+        }
+
         private sealed class EmptyIdButton : Button
         {
             protected override AutomationPeer OnCreateAutomationPeer() => new EmptyIdPeer(this);

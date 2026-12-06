@@ -19,7 +19,7 @@ import pytest
 from live_dotnet import live_dotnet_root
 from test_inspector_owned_integration import PAYLOAD
 
-from wintestkit import finders, runtime
+from wintestkit import AsText, finders, runtime
 from wintestkit.app import App
 from wintestkit.config import load_config
 from wintestkit.engine.locator import Locator, WindowLocator
@@ -112,7 +112,7 @@ def hosted_window(app: App) -> Scope:
 
 
 def test_get_reads_the_native_members_of_a_winforms_control(winforms: App) -> None:
-    chart = finders.find_child(winforms, "WinFormsControlName", "seriesChart1", depth=None)
+    chart = finders.find_child(winforms, "AutomationId", "seriesChart1", depth=None)
     assert chart.get("clr:SeriesCount") == 3
     assert chart.get("clr:Footer.Text") == "Page 1 of 2"
     assert chart.get("clr:Footer.Pages") == 2
@@ -139,8 +139,8 @@ def test_where_matches_winforms_controls_by_managed_keys(winforms: App) -> None:
 def test_migrated_finder_names_map_to_the_control(winforms: App) -> None:
     chart = finders.find_child(
         winforms,
-        ["WinFormsControlName", "ClrClassName", "SeriesCount"],
-        ["seriesChart1", "SeriesChartControl", "3"],
+        ["AutomationId", "ClrClassName", "SeriesCount"],
+        ["seriesChart1", "SeriesChartControl", AsText("3")],
         depth=None,
     )
     assert chart.get("clr:Footer.Text") == "Page 1 of 2"
@@ -151,14 +151,14 @@ def test_migrated_finder_names_map_to_the_control(winforms: App) -> None:
 
 
 def test_a_password_box_is_never_exposed(winforms: App) -> None:
-    box = finders.find_child(winforms, "WinFormsControlName", "passwordBox", depth=None)
+    box = finders.find_child(winforms, "AutomationId", "passwordBox", depth=None)
     with pytest.raises(ActionError, match="redacted"):
         box.get("clr:Text")
     assert resolve_all(Scope(winforms), Locator(where=(("clr:Text", "hunter2"),))) == []
 
 
 def test_a_plain_lookup_does_not_attach_the_agent(winforms: App) -> None:
-    button = finders.find_child(winforms, "WinFormsControlName", "button1", depth=None)
+    button = finders.find_child(winforms, "AutomationId", "button1", depth=None)
     assert button.get("name") == "OK"
     assert not runtime.inspector_attached_processes()
 
@@ -173,7 +173,7 @@ def test_a_hosted_control_is_read_and_found_by_managed_keys(hosted: App) -> None
     assert chart.get("clr:Footer.Text") == "Page 1 of 2"
     by_value = resolve(scope, Locator(where=(("clr:SeriesCount", 7),)))
     assert read_property(by_value, "type:Name") == "HostedSeriesChart"
-    by_name = finders.find_child(scope, "WinFormsControlName", "hostedSeriesChart", depth=None)
+    by_name = finders.find_child(scope, "AutomationId", "hostedSeriesChart", depth=None)
     assert by_name.get("type:Name") == "HostedSeriesChart"
 
 

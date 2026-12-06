@@ -186,7 +186,7 @@ def test_window_nodes_of_the_same_type_are_told_apart_by_ordinal(monkeypatch):
 def test_an_element_found_elsewhere_still_names_itself_from_the_process(fake):
     from wintestkit.finders import find_child
 
-    found = find_child(fake.app, "Name", 'WPFObject("Button", 2)', 4)
+    found = find_child(fake.app, ["ClrClassName", "WPFControlOrdinalNo"], ["Button", 2], 4)
     assert found.full_name.endswith('.WPFObject("Grid", "").WPFObject("Button", "Cancel")')
     assert found.parent is not None and fake.resolve(found.parent) is fake.tree["cancel"].parent
     # An unreadable text still has a label: the ordinal.

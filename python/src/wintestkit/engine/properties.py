@@ -330,8 +330,24 @@ def resolve_where(
     seen: dict[str, str] = {name: name for name in taken}
     resolved: list[Condition | ManagedCondition] = []
     for key, value in where:
+        from wintestkit.engine.names import DeferredName
+
         spec = SUPPORTED.get(key)
         target = key
+        if isinstance(key, DeferredName):
+            if aliases is None:
+                aliases = runtime.get_config().property_aliases
+            target = aliases.get(key[4:], key)
+            spec = SUPPORTED.get(target)
+            if spec is not None:
+                problem = _value_problem(spec.kind, value)
+                if problem is not None:
+                    raise InvalidLocatorError(
+                        f"Check the value for {key[4:]} in {owner}.\nDetails: Alias of "
+                        f"{spec.name}; {problem}."
+                    )
+                if spec.kind == "control_type" and isinstance(value, str):
+                    value = normalize_control_type(value)
         if spec is None and not key.startswith(("type:", "clr:", "field:", "dp:", "wpf:")):
             if aliases is None:
                 aliases = runtime.get_config().property_aliases

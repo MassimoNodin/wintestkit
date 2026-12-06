@@ -2140,7 +2140,7 @@ describe("Spy view bridge", () => {
     });
 
     it("delivers current Standard property data to the sidebar and replays it on reopen", async () => {
-      const suggestion = { helpers: [], code: "Button(automation_id='save')", unique: true };
+      const suggestion = { helpers: [], code: "Button('AutomationId', 'save')", unique: true };
       const definition = { id: "save", kind: "element", qualname: "MainPage.save" };
       mocks.request.mockImplementation(async (method: string) => {
         if (method === "inspect.properties") return { info: { name: "Save", controlType: "Button" }, properties: {}, ancestors: [] };
@@ -3717,7 +3717,7 @@ describe("Spy view bridge", () => {
     });
 
     it("asks the server to read the pinned UI Automation properties with every selection", async () => {
-      mocks.basicProperties = ["Standard/Name", "UI Automation/HelpText", "UI Automation/Orientation", "UI Automation/not a name", ".NET/Content"];
+      mocks.basicProperties = ["Standard/Label", "UI Automation/HelpText", "UI Automation/Orientation", "UI Automation/not a name", ".NET/Content"];
       mocks.request.mockImplementation((method: string) => method === "inspect.properties" ? properties() : Promise.resolve(undefined));
       const fixture = await create();
       fixture.receive({ type: "select", nodeId: "control" });
@@ -3763,15 +3763,15 @@ describe("Spy view bridge", () => {
     it("applies quick changes one after another, so none is lost", async () => {
       mocks.basicProperties = [];
       const fixture = await create();
-      for (const key of ["Standard/Name", "Extended/AutomationId", ".NET/Content"]) fixture.receive({ type: "basicProperty", key, pinned: true });
-      await vi.waitFor(() => expect(mocks.basicProperties).toEqual(["Standard/Name", "Extended/AutomationId", ".NET/Content"]));
+      for (const key of ["Standard/Label", "Extended/AutomationId", ".NET/Content"]) fixture.receive({ type: "basicProperty", key, pinned: true });
+      await vi.waitFor(() => expect(mocks.basicProperties).toEqual(["Standard/Label", "Extended/AutomationId", ".NET/Content"]));
       fixture.provider.dispose();
     });
 
     it("changes nothing when the row is already pinned or already absent", async () => {
-      mocks.basicProperties = ["Standard/Name"];
+      mocks.basicProperties = ["Standard/Label"];
       const fixture = await create();
-      fixture.receive({ type: "basicProperty", key: "Standard/Name", pinned: true });
+      fixture.receive({ type: "basicProperty", key: "Standard/Label", pinned: true });
       fixture.receive({ type: "basicProperty", key: "Standard/Other", pinned: false });
       await wait();
       expect(mocks.updateConfig).not.toHaveBeenCalled();
@@ -3803,12 +3803,12 @@ describe("Spy view bridge", () => {
     });
 
     it("resets by dropping the user's list, from the panel and from the command", async () => {
-      mocks.basicProperties = ["Standard/Name"];
+      mocks.basicProperties = ["Standard/Label"];
       const fixture = await create();
       fixture.receive({ type: "resetBasicProperties" });
       await vi.waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith("basicProperties", undefined, 1));
       await vi.waitFor(() => expect(lastState(fixture)).toMatchObject({ basicProperties: [...DEFAULT_BASIC_PROPERTIES] }));
-      mocks.basicProperties = ["Standard/Name"];
+      mocks.basicProperties = ["Standard/Label"];
       mocks.updateConfig.mockClear();
       await mocks.commands.get("wintestkit.spy.resetBasicProperties")?.();
       expect(mocks.updateConfig).toHaveBeenCalledWith("basicProperties", undefined, 1);

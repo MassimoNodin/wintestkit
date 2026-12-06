@@ -32,8 +32,8 @@ from wintestkit.model import Element, Page, Window
 
 
 class StalePage(Page):
-    window = Window(title="WTK Demo")
-    status = Element(automation_id="StatusText")
+    window = Window("Name", "WTK Demo")
+    status = Element("AutomationId", "StatusText")
 
 
 def stale() -> InspectorError:

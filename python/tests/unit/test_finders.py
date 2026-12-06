@@ -2,8 +2,10 @@ import re
 
 import pytest
 
-from wintestkit.engine.properties import AsText, resolve_where
+from wintestkit import AsText
+from wintestkit.engine.properties import resolve_where
 from wintestkit.engine.wpf_query import translate
+from wintestkit.errors import InvalidLocatorError
 from wintestkit.finders import to_locator
 
 
@@ -15,10 +17,10 @@ def test_mapped_properties():
             "ClrClassName",
             "WPFControlText",
             "WPFControlOrdinalNo",
-            "Visible",
-            "Enabled",
+            "IsVisible",
+            "IsEnabled",
         ],
-        ["save", "Example.Button", "Button", "Save", 2, "True", False],
+        ["save", "Example.Button", "Button", "Save", 2, True, False],
         depth=1,
     )
     # The object tree of a WPF window: text and ordinal are the managed keys.
@@ -31,13 +33,13 @@ def test_mapped_properties():
         locator.tree,
     ) == (None, None, None, None, 1, "objects")
     assert dict(locator.where) == {
-        "clr:Name": AsText("save"),
+        "clr:Name": "save",
         "type:FullName": "Example.Button",
         "type:Name": "Button",
         "wpf:Text": "Save",
-        "wpf:OrdinalNo": 2,
+        "wpf:Ordinal": 2,
         "clr:IsVisible": True,
-        "clr:IsEnabled": False,
+        "IsEnabled": False,
     }
     # Any other window keeps the UIA tree: the peer name and a zero-based global index.
     uia = locator.uia_form
@@ -48,83 +50,74 @@ def test_mapped_properties():
 
 
 def test_names_and_paths():
-    locator = to_locator(["wPfCoNtRoLnAmE", "DataContext.Status", "Custom"], ["x", "Ready", 3])
+    locator = to_locator(["WPFControlName", "DataContext.Status", "Custom"], ["x", "Ready", 3])
     assert dict(locator.where) == {
-        "clr:Name": AsText("x"),
-        "clr:DataContext.Status": AsText("Ready"),
+        "clr:Name": "x",
+        "clr:DataContext.Status": "Ready",
         "clr:Custom": 3,
     }
-    assert dict(to_locator("CLrClAsSnAmE", "Button").where) == {"type:Name": "Button"}
+    assert dict(to_locator("ClrClassName", "Button").where) == {"type:Name": "Button"}
 
 
-@pytest.mark.parametrize("name", ["", "1abc", "a..b", "a-b", "DataContext[x]", "[0]", "a b"])
+@pytest.mark.parametrize("name", ["", "a..b", "DataContext[x]", "[0]", "a b"])
 def test_invalid_names(name):
-    with pytest.raises(ValueError, match="invalid property name"):
+    with pytest.raises(InvalidLocatorError):
         to_locator(name, "x")
 
 
-def test_name_rejected_and_list_shape():
-    # Name is a label step (see test_labels.py); anything else is a syntax error.
-    with pytest.raises(ValueError, match=r"expected '\('"):
-        to_locator("nAmE", "WPFObject")
-    assert to_locator("WPFControlName", "x") == to_locator(["WPFControlName"], ["x"])
-    with pytest.raises(ValueError, match="equal length"):
-        to_locator(["a", "b"], [1])
-    with pytest.raises(ValueError, match="parallel sequences"):
-        to_locator(["a"], "x")
+def test_name_and_list_shape():
+    assert to_locator("Name", "WPFObject").name == "WPFObject"
+    for names, values in [(["a", "b"], [1]), (["a"], "x")]:
+        with pytest.raises(InvalidLocatorError):
+            to_locator(names, values)
 
 
-@pytest.mark.parametrize(
-    "value,expected", [(True, True), (False, False), ("True", True), ("false", False)]
-)
-def test_booleans(value, expected):
-    assert dict(to_locator("Visible", value).where)["clr:IsVisible"] is expected
-    assert dict(to_locator("Enabled", value).where)["clr:IsEnabled"] is expected
+@pytest.mark.parametrize("value", [True, False])
+def test_booleans(value):
+    assert dict(to_locator("IsVisible", value).where)["clr:IsVisible"] is value
+    assert dict(to_locator("IsEnabled", value).where)["IsEnabled"] is value
 
 
 def test_invalid_boolean_and_ordinal():
-    with pytest.raises(ValueError, match="True or False"):
-        to_locator("Visible", 1)
+    for value in (1, "True", "false"):
+        assert dict(to_locator("IsVisible", value).where)["clr:IsVisible"] == value
+        with pytest.raises(TypeError):
+            to_locator("IsEnabled", value)
     for value in (0, -1, True, "x"):
-        with pytest.raises(ValueError, match="positive integer"):
+        with pytest.raises(InvalidLocatorError):
             to_locator("WPFControlOrdinalNo", value)
     ordinal = to_locator("WPFControlOrdinalNo", 1)
-    assert dict(ordinal.where) == {"wpf:OrdinalNo": 1}
+    assert dict(ordinal.where) == {"wpf:Ordinal": 1}
     assert ordinal.index is None
     assert ordinal.uia_form is not None and ordinal.uia_form.index == 0
 
 
 def test_wildcards_and_wpf_translation():
-    locator = to_locator("WPFControlText", r"a.[x]+(b)\?*z")
-    pattern = dict(locator.where)["wpf:Text"]
-    assert isinstance(pattern, re.Pattern)
-    assert pattern.search("a.[x]+(b)\\Qanythingz")
-    assert not pattern.search("prefixa.[x]+(b)\\Qanythingz")
-    assert not pattern.search("aX[x]+(b)\\Qanythingz")
-    assert not pattern.search("a.[x]+(b)\\z")
-    assert not pattern.search("a.[x]+(b)\\Qanythingzsuffix")
+    exact_value = "Save*"
+    locator = to_locator("WPFControlText", exact_value)
+    assert dict(locator.where)["wpf:Text"] == "Save*"
+    assert locator.uia_form.name == "Save*"
     assert translate(locator, resolve_where(locator.where, "test"), None).predicates
-    assert dict(to_locator("WPFControlText", "a.b").where)["wpf:Text"] == "a.b"
-    assert to_locator("WPFControlText", "a.b").uia_form.name == "a.b"
+
+
+def test_legacy_wildcards_are_escaped_and_strict():
+    from wintestkit.engine.legacy_names import legacy_property
+
+    pattern = legacy_property("WPFControlText", "a.[x]+(b)\\?*z")[0][1]
+    assert pattern.fullmatch("a.[x]+(b)\\Qanythingz")
+    assert not pattern.search("a.[x]+(b)\\Qanythingz\n")
+    unicode_pattern = legacy_property("WPFControlText", "caf??")[0][1]
+    assert unicode_pattern.search("caf?!")
+    assert not unicode_pattern.search("caf?!\n")
 
 
 def test_depth_and_managed_wildcard_translation():
-    locator = to_locator("DataContext.Status", "Ready*", depth=2)
+    locator = to_locator("DataContext.Status", re.compile(r"^Ready.*$"), depth=2)
     assert locator.depth == 2
     assert translate(locator, resolve_where(locator.where, "test"), None).depth == 2
     assert to_locator("WPFControlName", "x").depth is None
     with pytest.raises(ValueError, match="depth"):
         to_locator("WPFControlName", "x", depth=0)
-
-
-def test_unicode_wildcard_strict_end():
-    locator = to_locator("WPFControlText", "café?")
-    pattern = dict(locator.where)["wpf:Text"]
-    assert isinstance(pattern, re.Pattern)
-    assert pattern.search("café!")
-    assert not pattern.search("café!\n")
-    translated = translate(locator, resolve_where(locator.where, "test"), None)
-    assert translated.predicates[0].pattern == r"^café.\z"
 
 
 @pytest.fixture
@@ -144,7 +137,7 @@ def helper_tree(monkeypatch):
     app = FakeApp([FakeElement("Window", "Demo", children=[group])])
 
     class TestPage(Page):
-        container = Element(automation_id="Group")
+        container = Element("AutomationId", "Group")
 
     yield TestPage(app), group, first, second
     runtime.reset()
@@ -155,19 +148,22 @@ def test_find_helpers_lazy_depth_and_order(helper_tree):
     from wintestkit.finders import find, find_all_children, find_child
 
     page, group, first, second = helper_tree
-    assert find_child(page.container, "WinFormsControlName", "Match*", 1).resolve_once() is first
+    assert (
+        find_child(page.container, "AutomationId", re.compile(r"^Match.*$"), 1).resolve_once()
+        is first
+    )
     assert [
         item.resolve_once() for item in find_all_children(page.container, "ClassName", "Button")
     ] == [first, second]
-    missing = find_child(page, "WinFormsControlName", "Match1", 1)
+    missing = find_child(page, "AutomationId", "Match1", 1)
     assert not missing.exists()
     with pytest.raises(ElementNotFoundError, match="out of range"):
         missing.resolve_once()
-    assert find_child(page, "WinFormsControlName", "Match1", 2).resolve_once() is first
+    assert find_child(page, "AutomationId", "Match1", 2).resolve_once() is first
     with pytest.raises(AmbiguousElementError):
         find_child(page.container, "ClassName", "Button", strict=True).resolve_once()
-    assert find(page.container, "WinFormsControlName", "Group").resolve_once() is group
-    assert find(page.container, "WinFormsControlName", "Match2").resolve_once() is second
+    assert find(page.container, "AutomationId", "Group").resolve_once() is group
+    assert find(page.container, "AutomationId", "Match2").resolve_once() is second
 
 
 def test_first_match_warning_channels_and_once(helper_tree, monkeypatch):
@@ -183,7 +179,7 @@ def test_first_match_warning_channels_and_once(helper_tree, monkeypatch):
         assert lookup.resolve_once() is first
     lookup.resolve_once()
     assert len(reports) == 1
-    find_child(page.container, "WinFormsControlName", "Match1").resolve_once()
+    find_child(page.container, "AutomationId", "Match1").resolve_once()
     find_child(page.container, ["ClassName", "WPFControlOrdinalNo"], ["Button", 1]).resolve_once()
     assert len(reports) == 1
 
@@ -287,43 +283,40 @@ def test_send_keys_sequence_and_redaction(helper_tree, monkeypatch, secret, pass
 
 
 @pytest.mark.parametrize(
-    "prop,field,value,expected",
+    "old,new",
     [
-        ("WndClass", "class_name", "Dialog", "Dialog"),
-        ("ClassName", "class_name", "Button", "Button"),
-        ("WinFormsControlName", "automation_id", "Save", "Save"),
-        ("ControlId", "automation_id", 42, "42"),
-        ("ControlId", "automation_id", "0042", "42"),
-        ("WndCaption", "name", "&Yes && No", "Yes & No"),
+        ("WndClass", "ClassName"),
+        ("WndCaption", "Name"),
+        ("ControlId", "AutomationId"),
+        ("WinFormsControlName", "AutomationId"),
     ],
 )
-def test_native_mappings(prop, field, value, expected):
-    assert getattr(to_locator(prop, value), field) == expected
+def test_native_mappings(old, new):
+    from wintestkit.engine.legacy_names import legacy_property
+
+    with pytest.raises(InvalidLocatorError, match=f"Use {new} instead"):
+        to_locator(old, "value")
+    assert legacy_property(old, "value")[0][0] == new
 
 
 def test_migration_edges():
-    assert dict(to_locator("FrameworkId", "Win32").where) == {"FrameworkId": "Win32"}
-    assert dict(to_locator("LocalizedControlType", "button").where) == {
-        "LocalizedControlType": "button"
-    }
-    assert dict(to_locator("VisibleOnScreen", "false").where) == {"VisibleOnScreen": False}
-    assert dict(to_locator("DataContext.Caption.OleValue", "Pending").where) == {
-        "clr:DataContext.Caption": AsText("Pending")
-    }
-    assert dict(to_locator("IsChecked.olevalue", True).where) == {"clr:IsChecked": True}
-    assert dict(to_locator("WPFControlOrdinalNo", "6").where) == {"wpf:OrdinalNo": 6}
-    assert to_locator("WPFControlOrdinalNo", "6").uia_form.index == 5
-    assert not to_locator("Exists", True).where
-    for prop, value in [
-        ("Exists", False),
-        ("OleValue", 1),
-        ("ControlId", "abc"),
-        ("VisibleOnScreen", 2),
-    ]:
-        with pytest.raises(ValueError):
-            to_locator(prop, value)
-    assert to_locator("WndCaption", "&Save*").name.fullmatch("Save As")
-    assert dict(to_locator("ClrClassName", "Order*").where)["type:Name"].fullmatch("OrderWindow")
+    from wintestkit.engine.legacy_names import legacy_property
+
+    assert to_locator("Name", "&Yes && No").name == "&Yes && No"
+    assert legacy_property("WndCaption", "&Yes && No") == [("Name", "Yes & No")]
+    assert legacy_property("Visible", "True") == [("IsVisible", True)]
+    assert legacy_property("DataContext.Caption.OleValue", "Pending", all_text=True) == [
+        ("DataContext.Caption", AsText("Pending"))
+    ]
+    old_name = "DataContext.Caption.OleValue"
+    with pytest.raises(InvalidLocatorError, match="instead"):
+        to_locator(old_name, "Pending")
+    assert (
+        dict(to_locator("DataContext.Caption", "Pending").where)["clr:DataContext.Caption"]
+        == "Pending"
+    )
+    assert dict(to_locator("WPFControlOrdinalNo", 6).where)["wpf:Ordinal"] == 6
+    assert to_locator("WPFControlOrdinalNo", 6).uia_form.index == 5
 
 
 def test_app_search_and_visibility(monkeypatch):
@@ -344,27 +337,24 @@ def test_app_search_and_visibility(monkeypatch):
     dialog = FakeElement("Window", "Save As")
     app = object.__new__(App)
     monkeypatch.setattr(app, "top_level_windows", lambda: [main, dialog])
-    assert find_child(app, "WndCaption", "Save*", 1).resolve_once() is dialog
-    assert find(app, "WndCaption", "Orders", 1).resolve_once() is main
-    assert find_child(app, "WndCaption", "Save", 2).resolve_once() is button
-    assert [e.resolve_once() for e in find_all_children(app, "WndCaption", "Save", 2)] == [
+    assert find_child(app, "Name", re.compile(r"^Save.*$"), 1).resolve_once() is dialog
+    assert find(app, "Name", "Orders", 1).resolve_once() is main
+    assert find_child(app, "Name", "Save", 2).resolve_once() is button
+    assert [e.resolve_once() for e in find_all_children(app, "Name", "Save", 2)] == [
         button,
         hidden,
     ]
-    assert (
-        find_child(app, ["WndCaption", "VisibleOnScreen"], ["Save", False], 2).resolve_once()
-        is hidden
-    )
+    assert find_child(app, ["Name", "VisibleOnScreen"], ["Save", False], 2).resolve_once() is hidden
     with pytest.raises(AmbiguousElementError):
-        find_child(app, "WndCaption", "Save", 2, strict=True).resolve_once()
+        find_child(app, "Name", "Save", 2, strict=True).resolve_once()
     runtime.reset()
 
 
 def test_plain_strings_on_managed_keys_compare_as_text():
     where = dict(
         to_locator(
-            ["PersistId", "DataContext.Count", "Visible", "DataContext.Label", "WPFControlName"],
-            ["15", "True", "false", "Order*", "Save"],
+            ["PersistId", "DataContext.Count", "IsVisible", "DataContext.Label", "WPFControlName"],
+            [AsText("15"), AsText("True"), False, re.compile(r"^Order.*$"), "Save"],
         ).where
     )
     assert where["clr:PersistId"] == AsText("15")
@@ -379,7 +369,9 @@ def test_plain_strings_on_managed_keys_compare_as_text():
         "clr:Flag": True,
     }
     translated = translate(
-        to_locator("PersistId", "15"), resolve_where(to_locator("PersistId", "15").where, "t"), None
+        to_locator("PersistId", AsText("15")),
+        resolve_where(to_locator("PersistId", AsText("15")).where, "t"),
+        None,
     )
     assert [(p.kind, p.value) for p in translated.predicates] == [("equalsText", "15")]
 
@@ -389,7 +381,7 @@ def test_plain_strings_on_managed_keys_compare_as_text():
     [
         ("DataContext.ClrClassName", "type:Name@DataContext"),
         ("DataContext.ClrFullClassName", "type:FullName@DataContext"),
-        ("datacontext.items.item[0].clrclassname", "type:Name@datacontext.items.item[0]"),
+        ("datacontext.items.item[0].clrclassname", "clr:datacontext.items.item[0].clrclassname"),
     ],
 )
 def test_nested_class_names_map_to_a_typed_path(name, key):
@@ -399,13 +391,13 @@ def test_nested_class_names_map_to_a_typed_path(name, key):
 
 
 def test_indexed_property_names_are_accepted():
-    locator = to_locator(["Items.Item[0].Name", "DataContext.Rows[3].Value"], ["a", "5"])
+    locator = to_locator(["Items.Item[0].Name", "DataContext.Rows[3].Value"], ["a", AsText("5")])
     assert dict(locator.where) == {
-        "clr:Items.Item[0].Name": AsText("a"),
+        "clr:Items.Item[0].Name": "a",
         "clr:DataContext.Rows[3].Value": AsText("5"),
     }
     for bad in ("Items[]", "Items[x]", "Items[0]x", "[0]", "Items.[0]"):
-        with pytest.raises(ValueError, match="invalid property name"):
+        with pytest.raises(InvalidLocatorError):
             to_locator(bad, "x")
 
 
@@ -432,22 +424,22 @@ def test_app_level_results_are_parents_that_resolve_in_their_own_window(monkeypa
     # The main window is not needed (and, here, not even available): the anchor is the dialog.
     monkeypatch.setattr(app, "main_window", lambda: pytest.fail("the main window was searched"))
 
-    dlg = find_child(app, ["WndClass", "WndCaption"], ["#32770", "Open"], 1)
+    dlg = find_child(app, ["ClassName", "Name"], ["#32770", "Open"], 1)
     assert dlg.resolve_once() is dialog
-    assert find_child(dlg, "WndClass", "Edit", 5).resolve_once() is dialog_edit
-    assert find_child(dlg, "WndClass", "Pane", 1).resolve_once() is dialog_pane
+    assert find_child(dlg, "ClassName", "Edit", 5).resolve_once() is dialog_edit
+    assert find_child(dlg, "ClassName", "Pane", 1).resolve_once() is dialog_pane
     assert find_child(
-        find_child(dlg, "WndClass", "Pane", 1), "WndClass", "Edit", 1
+        find_child(dlg, "ClassName", "Pane", 1), "ClassName", "Edit", 1
     ).resolve_once() is (dialog_edit)
-    assert [e.resolve_once() for e in find_all_children(dlg, "WndClass", "Edit", None)] == [
+    assert [e.resolve_once() for e in find_all_children(dlg, "ClassName", "Edit", None)] == [
         dialog_edit
     ]
     # find() includes the parent itself, found in the application rather than in the main window.
-    assert find(dlg, "WndClass", "#32770", 1).resolve_once() is dialog
+    assert find(dlg, "ClassName", "#32770", 1).resolve_once() is dialog
     # An App-level link that matches nothing fails there, naming the link, not the child.
-    gone = find_child(app, "WndCaption", "Nope", 1)
+    gone = find_child(app, "Name", "Nope", 1)
     with pytest.raises(ElementNotFoundError, match="Nope"):
-        find_child(gone, "WndClass", "Edit", 1).resolve_once()
+        find_child(gone, "ClassName", "Edit", 1).resolve_once()
     runtime.reset()
 
 
@@ -476,12 +468,11 @@ def test_app_search_skips_unready_inspector(monkeypatch):
         raise InspectorUnavailableError("Inspector readiness deadline expired", code="timeout")
 
     monkeypatch.setattr(resolver, "route", unready)
-    assert (
-        find_child(app, ["WndClass", "WndCaption"], ["#32770", "Open"], 1).resolve_once() is dialog
-    )
-    assert not calls
+    assert find_child(app, ["ClassName", "Name"], ["#32770", "Open"], 1).resolve_once() is dialog
+    assert calls  # WPF windows use the object tree; the native dialog still resolves.
+    calls.clear()
     with pytest.raises(ElementNotFoundError, match="inspector unavailable: The application didn't"):
-        find_child(app, "clr:Missing", "value", 1).resolve_once()
+        find_child(app, "Missing", "value", 1).resolve_once()
     assert calls
     runtime.reset()
 
@@ -509,8 +500,7 @@ def test_app_wait_reenumerates_late_popup(monkeypatch):
 
     monkeypatch.setattr(app, "top_level_windows", windows)
     assert (
-        find_child(app, ["WndClass", "WndCaption"], ["MenuItem", "Copy"], 2).resolve(timeout=1)
-        is item
+        find_child(app, ["ClassName", "Name"], ["MenuItem", "Copy"], 2).resolve(timeout=1) is item
     )
     assert len(calls) >= 2
     runtime.reset()
@@ -519,8 +509,8 @@ def test_app_wait_reenumerates_late_popup(monkeypatch):
 def test_wpf_identification_keys_use_managed_values():
     from wintestkit.finders import map_property
 
-    assert dict(to_locator("WPFControlName", "name").where) == {"clr:Name": AsText("name")}
-    assert dict(to_locator("WPFControlAutomationId", "id").where) == {"wpf:AutomationId": "id"}
+    assert dict(to_locator("WPFControlName", "name").where) == {"clr:Name": "name"}
+    assert to_locator("AutomationId", "id").automation_id == "id"
     assert map_property("WPFControlName") == "clr:Name"
     assert map_property("WPFControlAutomationId") == "wpf:AutomationId"
 
@@ -529,10 +519,10 @@ def test_wpf_name_uia_mapping():
     from wintestkit.finders import map_property
 
     locator = to_locator("WPFControlName", "X")
-    assert dict(locator.where) == {"clr:Name": AsText("X")}
+    assert dict(locator.where) == {"clr:Name": "X"}
     assert locator.uia_form.automation_id == "X"
     assert not locator.uia_form.where
-    wildcard = to_locator("WPFControlName", "X*")
+    wildcard = to_locator("WPFControlName", re.compile(r"^X.*$"))
     assert isinstance(dict(wildcard.where)["clr:Name"], re.Pattern)
     assert isinstance(wildcard.uia_form.automation_id, re.Pattern)
     assert map_property("WPFControlName", wpf=False) == "AutomationId"

@@ -47,11 +47,11 @@ def test_tree_is_validated_described_and_serialized():
 
 def test_declarations_take_the_option():
     class Page1(Page):
-        single = Element(automation_id="a", tree="objects")
-        group = Elements(class_name="Row", tree="objects")
-        typed = Button(name="OK", tree="objects")
-        child = single.Button(name="Save", tree="objects")
-        plain = Element(automation_id="b")
+        single = Element("AutomationId", "a", tree="objects")
+        group = Elements("ClassName", "Row", tree="objects")
+        typed = Button("Name", "OK", tree="objects")
+        child = single.Button("Name", "Save", tree="objects")
+        plain = Element("AutomationId", "b")
 
     assert Page1.single.locator().tree == "objects"
     assert Page1.group.locator().tree == "objects"
@@ -369,7 +369,7 @@ def test_object_tree_without_a_wpf_window_is_an_error(monkeypatch):
     app = FakeApp([FakeElement("Window", "Demo", children=[FakeElement("Button", "OK")])])
 
     class Demo(Page):
-        button = Element(name="OK", tree="objects")
+        button = Element("Name", "OK", tree="objects")
 
     with pytest.raises(InvalidLocatorError, match="needs a WPF window"):
         Demo(app).button.resolve_once()
@@ -381,16 +381,15 @@ def test_with_index_chooses_the_match_in_both_forms():
     chosen = locator.with_index(3)
     assert chosen.index == 3
     assert chosen.uia_form is not None and chosen.uia_form.index == 3
-    assert dict(chosen.where)["wpf:OrdinalNo"] == 2
+    assert dict(chosen.where)["wpf:Ordinal"] == 2
 
 
 @pytest.mark.parametrize(
     "key", ["clr:DataContext.X", "type:Name", "wpf:Text", "field:x", "clr:X.OleValue"]
 )
-def test_finder_qualified_keys_are_preserved(key):
-    locator = to_locator(key, "value")
-    assert locator.where == ((key, "value"),)
-    assert locator.for_uia().where == ((key, "value"),)
+def test_finder_qualified_keys_are_rejected(key):
+    with pytest.raises(InvalidLocatorError):
+        to_locator(key, "value")
 
 
 @pytest.mark.parametrize("index", [None, 0])

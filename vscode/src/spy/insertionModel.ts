@@ -210,7 +210,7 @@ export function computeInsertion(
       ...(needsWindow ? ["window = " + window] : []),
       ...declarations,
     ]
-      .map((line) => "    " + line)
+      .map((line) => "    " + line.replace(/\n/g, newline + "    "))
       .join(newline);
     insert(
       lines.length,
@@ -267,13 +267,13 @@ export function computeInsertion(
       }
       bodyStart++;
     }
-    if (needsWindow) insert(bodyStart, indent + "window = " + window + newline);
+    if (needsWindow) insert(bodyStart, indent + "window = " + window.replace(/\n/g, newline + indent) + newline);
     const lastLine = existing.length
       ? Math.max(...existing.map((element) => element.range.end.line)) + 1
       : bodyStart;
     insert(
       lastLine,
-      declarations.map((line) => indent + line).join(newline) + newline,
+      declarations.map((line) => indent + line.replace(/\n/g, newline + indent)).join(newline) + newline,
     );
   }
   return { edits };

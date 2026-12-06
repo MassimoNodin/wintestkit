@@ -27,11 +27,12 @@ def project(tmp_path: Path) -> Path:
     pages = tmp_path / "pages"
     pages.mkdir()
     (pages / "main.py").write_text(
-        "from wintestkit import Element, Page, Window\n\n"
+        "from wintestkit import Element, Page, Window\n"
+        "\n"
         "class Main(Page):\n"
-        '    window = Window(title="App")\n'
-        '    ok = Element(control_type="Button", name="OK")\n'
-        '    dyn = Element(control_type="Edit", name=NAME)\n',
+        "    window = Window('Name', \"App\")\n"
+        "    ok = Element(['ControlType', 'Name'], [\"Button\", \"OK\"])\n"
+        "    dyn = Element('ControlType', \"Edit\", **OPTIONS)\n",
         encoding="utf-8",
     )
     return tmp_path

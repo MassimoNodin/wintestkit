@@ -24,53 +24,53 @@ APP: Any = SimpleNamespace()
 class AddressBox(Page):
     """A reusable box with a root: it can move between windows."""
 
-    root = Element(automation_id="AddressBox")
-    street = Element(automation_id="Street")
-    city = Element(automation_id="City", within=root)
-    lines = Elements(control_type="Edit")
+    root = Element("AutomationId", "AddressBox")
+    street = Element("AutomationId", "Street")
+    city = Element("AutomationId", "City", within=root)
+    lines = Elements("ControlType", "Edit")
 
 
 class Home(Page):
-    window = Window(title="Home")
+    window = Window("Name", "Home")
 
-    title = Element(automation_id="Title")
+    title = Element("AutomationId", "Title")
     address = AddressBox()
 
 
 class Billing(Page):
-    window = Window(title="Billing")
+    window = Window("Name", "Billing")
 
-    shipping_panel = Element(control_type="Group", name="Shipping")
-    billing_panel = Element(control_type="Group", name="Billing")
+    shipping_panel = Element(["ControlType", "Name"], ["Group", "Shipping"])
+    billing_panel = Element(["ControlType", "Name"], ["Group", "Billing"])
     address = AddressBox()
-    shipping = AddressBox(root=Element(automation_id="Address", within=shipping_panel))
-    billing = AddressBox(root=Element(automation_id="Address", within=billing_panel))
+    shipping = AddressBox(root=Element("AutomationId", "Address", within=shipping_panel))
+    billing = AddressBox(root=Element("AutomationId", "Address", within=billing_panel))
 
 
 class Shell(Page):
     """A page that has a root of its own: components are still not placed beneath it."""
 
-    window = Window(title="Shell")
+    window = Window("Name", "Shell")
 
-    root = Element(automation_id="Shell")
-    title = Element(automation_id="Title")
+    root = Element("AutomationId", "Shell")
+    title = Element("AutomationId", "Title")
     address = AddressBox()
-    pane = Element(control_type="Group", name="Pane")
-    moved = AddressBox(root=Element(automation_id="Address", within=pane))
+    pane = Element(["ControlType", "Name"], ["Group", "Pane"])
+    moved = AddressBox(root=Element("AutomationId", "Address", within=pane))
 
 
 class OwnWindowBox(Page):
-    window = Window(title="Dialog")
+    window = Window("Name", "Dialog")
 
-    root = Element(automation_id="Box")
-    field = Element(automation_id="Field")
+    root = Element("AutomationId", "Box")
+    field = Element("AutomationId", "Field")
 
 
 class Mixed(Page):
-    window = Window(title="Mixed")
+    window = Window("Name", "Mixed")
 
     box = OwnWindowBox()
-    moved = AddressBox(window=Window(title="Elsewhere"))
+    moved = AddressBox(window=Window("Name", "Elsewhere"))
 
 
 class Scopes:
@@ -112,11 +112,11 @@ def locator(automation_id: str, **kwargs: Any) -> Locator:
 
 def test_plain_page_locators_are_the_definition_locators() -> None:
     class Plain(Page):
-        window = Window(title="Plain")
-        group = Element(control_type="Group", name="G")
-        ok = Element(control_type="Button", name="OK", within=group)
-        other = Element(automation_id="X", window=Window(title="Other"))
-        many = Elements(control_type="Button")
+        window = Window("Name", "Plain")
+        group = Element(["ControlType", "Name"], ["Group", "G"])
+        ok = Element(["ControlType", "Name"], ["Button", "OK"], within=group)
+        other = Element("AutomationId", "X", window=Window("Name", "Other"))
+        many = Elements("ControlType", "Button")
 
     page = Plain(APP)
     for name in ("group", "ok", "other", "many"):
@@ -127,7 +127,7 @@ def test_plain_page_locators_are_the_definition_locators() -> None:
 
 def test_plain_page_scope_without_window_is_none(scopes: Scopes) -> None:
     class Plain(Page):
-        ok = Element(automation_id="OK")
+        ok = Element("AutomationId", "OK")
 
     Plain(APP).ok.resolve_once()
     assert scopes.calls[-1][0].window is None
@@ -193,8 +193,8 @@ def test_mount_window_overrides_a_class_window() -> None:
         pass
 
     class Holder(Page):
-        window = Window(title="Holder")
-        box = Boxed(window=Window(title="Swapped"))
+        window = Window("Name", "Holder")
+        box = Boxed(window=Window("Name", "Swapped"))
 
     bound = Holder(APP).box.window
     assert isinstance(bound, BoundWindow)
@@ -242,9 +242,9 @@ def test_mount_root_within_follows_the_parents_own_scoping() -> None:
 
 def test_mount_root_without_within_is_searched_in_the_window() -> None:
     class Parent(Page):
-        window = Window(title="P")
-        root = Element(automation_id="ParentRoot")
-        box = AddressBox(root=Element(automation_id="Solo"))
+        window = Window("Name", "P")
+        root = Element("AutomationId", "ParentRoot")
+        box = AddressBox(root=Element("AutomationId", "Solo"))
 
     assert Parent(APP).box.root.locator == locator("Solo")
     assert Parent(APP).box.street.locator == locator("Street", within=locator("Solo"))
@@ -252,10 +252,10 @@ def test_mount_root_without_within_is_searched_in_the_window() -> None:
 
 def test_mount_root_gives_a_component_without_root_one() -> None:
     class Loose(Page):
-        field = Element(automation_id="Field")
+        field = Element("AutomationId", "Field")
 
     class Parent(Page):
-        box = Loose(root=Element(automation_id="Group"))
+        box = Loose(root=Element("AutomationId", "Group"))
 
     assert Parent(APP).box.field.locator == locator("Field", within=locator("Group"))
     assert list(Parent(APP).box.declared()) == ["root", "field"]
@@ -263,7 +263,7 @@ def test_mount_root_gives_a_component_without_root_one() -> None:
 
 def test_mount_arguments_are_validated() -> None:
     with pytest.raises(TypeError, match="root="):
-        AddressBox(root=Elements(automation_id="x"))
+        AddressBox(root=Elements("AutomationId", "x"))
     with pytest.raises(TypeError, match="root="):
         AddressBox(root="x")  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="window="):
@@ -383,21 +383,21 @@ PAGES = dedent(
     from wintestkit import Page, Window, Element
 
     class Box(Page):
-        root = Element(automation_id="Box")
-        field = Element(automation_id="Field")
+        root = Element('AutomationId', "Box")
+        field = Element('AutomationId', "Field")
 
     class Host(Page):
-        window = Window(title="Host")
-        panel = Element(name="Panel")
+        window = Window('Name', "Host")
+        panel = Element('Name', "Panel")
         box = Box()
-        second = Box(root=Element(automation_id="Box", within=panel))
+        second = Box(root=Element('AutomationId', "Box", within=panel))
 
     class Loose(Page):
-        field = Element(automation_id="Field")
+        field = Element('AutomationId', "Field")
 
     class Plain(Page):
-        window = Window(title="Plain")
-        loose = Loose(root=Element(automation_id="Grp"))
+        window = Window('Name', "Plain")
+        loose = Loose(root=Element('AutomationId', "Grp"))
     """
 )
 
@@ -486,7 +486,7 @@ def test_discovery_reports_children_including_mount_keywords(tmp_path: Path) -> 
             from wintestkit import Page, Element
 
             class AddressBox(Page):
-                root = Element(automation_id="AddressBox")
+                root = Element('AutomationId', "AddressBox")
             """
         ),
         encoding="utf-8",
@@ -498,10 +498,10 @@ def test_discovery_reports_children_including_mount_keywords(tmp_path: Path) -> 
             from pages.boxes import AddressBox
 
             class Home(Page):
-                panel = Element(name="Panel")
+                panel = Element('Name', "Panel")
                 address = AddressBox()
-                shipping = AddressBox(root=Element(automation_id="S", within=panel))
-                moved = AddressBox(window=Window(title="W"))
+                shipping = AddressBox(root=Element('AutomationId', "S", within=panel))
+                moved = AddressBox(window=Window('Name', "W"))
                 skipped = AddressBox(1)
                 unknown = AddressBox(other=1)
                 not_a_page = dict(root=1)

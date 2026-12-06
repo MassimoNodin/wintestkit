@@ -38,10 +38,10 @@ class Row:
 
 
 class Demo(Page):
-    window = Window(title="Demo")
-    colors = ListBox(automation_id="Colors")
-    grid = DataGrid(automation_id="Grid")
-    loose = Element(automation_id="Loose")
+    window = Window("Name", "Demo")
+    colors = ListBox("AutomationId", "Colors")
+    grid = DataGrid("AutomationId", "Grid")
+    loose = Element("AutomationId", "Loose")
 
 
 @pytest.fixture(autouse=True)

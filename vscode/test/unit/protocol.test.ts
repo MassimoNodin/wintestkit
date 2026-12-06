@@ -297,12 +297,12 @@ const suggestion = {
       controlType: "Group",
     },
   },
-  code: 'Element(control_type="Button", name="Sign in", within=credentials)',
+  code: 'Element(["ControlType", "Name"], ["Button", "Sign in"], within=credentials)',
   attributeName: "sign_in",
   helpers: [
     {
       attributeName: "credentials",
-      code: 'Element(control_type="Group", name="Credentials")',
+      code: 'Element(["ControlType", "Name"], ["Group", "Credentials"])',
       locator: {
         controlType: "Group",
         name: "Credentials",
@@ -313,7 +313,7 @@ const suggestion = {
   matchCount: 1,
   strategy: "within",
   window: {
-    code: 'Window(title="WTK Demo")',
+    code: 'Window("Name", "WTK Demo")',
     locator: {
       title: "WTK Demo",
       process: "DemoApp.exe",

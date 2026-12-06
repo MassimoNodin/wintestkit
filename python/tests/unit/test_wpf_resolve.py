@@ -232,7 +232,7 @@ def test_wpf_id_hint_searches_other_windows(setup, monkeypatch):
         "read",
     )
     hint = resolver._wpf_id_hint(scope, root, first, "PeerlessNamu")
-    assert hint == 'did you mean automation_id="PeerlessName" in window "Second"?'
+    assert hint == 'did you mean Element("AutomationId", "PeerlessName") in window "Second"?'
 
 
 def test_window_root_query_uses_shared_predicates_and_depth_zero(setup):

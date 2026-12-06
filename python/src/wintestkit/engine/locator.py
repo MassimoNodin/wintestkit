@@ -581,35 +581,29 @@ def is_window_node(link: Locator) -> bool:
     )
 
 
-def alternative_from_mapping(data: Mapping[str, Any]) -> Locator:
-    """Build one ``any_of`` alternative from ``{"automation_id": ..., "ClassName": ...}``.
+def any_of_from_pairs(data: Sequence[Any] | None) -> tuple[Locator, ...]:
+    """Convert the ``any_of=[("AutomationId", "S"), (["Name", "HelpText"], [...])]`` argument.
 
-    ``automation_id``/``name``/``control_type``/``class_name`` set those fields; any other key is
-    a ``where`` entry.
+    Each alternative is a ``(names, values)`` pair, written as a tuple or a two-item list.
     """
-    __tracebackhide__ = True
-    if not isinstance(data, Mapping):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise TypeError("any_of= alternatives must be dicts of properties")
-    fields: dict[str, Any] = {}
-    where: dict[str, Any] = {}
-    for key, value in data.items():
-        if key in ("automation_id", "name", "control_type", "class_name"):
-            fields[key] = value
-        else:
-            where[key] = value
-    alternative = Locator(**fields, where=tuple(where.items()))
-    alternative.check_alternative()
-    return alternative
-
-
-def any_of_from_mappings(data: Sequence[Mapping[str, Any]] | None) -> tuple[Locator, ...]:
-    """Convert the ``any_of=[{...}, {...}]`` argument of an element declaration."""
     __tracebackhide__ = True
     if data is None:
         return ()
     if isinstance(data, Mapping | str | bytes):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise TypeError("any_of= must be a list of dicts")
-    return tuple(alternative_from_mapping(item) for item in data)
+        raise TypeError("any_of= must be a list of (names, values) pairs")
+    from wintestkit.engine.names import positional_properties
+
+    alternatives: list[Locator] = []
+    for item in data:
+        pair = cast("Sequence[Any]", item)
+        if not isinstance(item, tuple | list) or len(pair) != 2:
+            raise TypeError(
+                'any_of= alternatives must be (names, values) pairs: any_of=[("AutomationId", "S")]'
+            )
+        fields = positional_properties(pair[0], pair[1])
+        where = fields.pop("where", {})
+        alternatives.append(Locator(**fields, where=tuple(where.items())))
+    return tuple(alternatives)
 
 
 def _merge_value(label: str, own: Any, other: Any) -> Any:

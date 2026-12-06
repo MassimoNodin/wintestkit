@@ -13,6 +13,7 @@ public class MetadataAmendmentTests
     private static string Text(JsonNode node) => Encoding.UTF8.GetString(StrictJson.Serialize(node));
     private const string Dependency = "{\"ownerType\":\"T\",\"ownerAssembly\":\"A\",\"propertyType\":\"P\",\"readOnly\":false,\"isAttached\":\"unknown\",\"hasLocalValue\":true,\"metadataFlags\":[\"AffectsRender\"]}";
     private static Member MemberWithDependency(string json) => new() { MemberKey = "type:FullName", Name = "FullName", Category = MemberCategory.TypeMetadata, DeclaringType = "T", DeclaredType = "String", Visibility = Visibility.Public, Readable = true, CompatibilityAlias = "ClrFullClassName", Dependency = (JsonObjectNode)Parse(json) };
+    [Fact] public void DependencyPathWithoutAssemblyRoundTrips() { var segment = new PathSegment { Kind = "dependency", Name = "Row", OwnerType = "Grid" }; var copy = PathSegment.FromJson(segment.ToJson()); Assert.Null(copy.OwnerAssembly); Assert.Equal("Grid", copy.OwnerType); }
     [Fact] public void MemberAmendmentsRoundTrip() { var m = MemberWithDependency(Dependency); var copy = Member.FromJson(m.ToJson()); Assert.Equal(m.CompatibilityAlias, copy.CompatibilityAlias); Assert.Equal(MemberCategory.TypeMetadata, copy.Category); Assert.Equal(Text(m.ToJson()), Text(copy.ToJson())); m.CompatibilityAlias = new string('x', 129); Assert.Throws<ProtocolException>(() => m.ToJson()); }
     [Theory]
     [InlineData("\"isAttached\":\"unknown\"", "\"isAttached\":\"maybe\"")]

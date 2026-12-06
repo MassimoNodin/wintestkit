@@ -142,10 +142,10 @@ def test_phase2_backend_parity(owned, backend, monkeypatch):
     scope, path = owned
 
     class FixturePage(Page):
-        button = Element(automation_id="FancyAutomationId")
-        effect = Element(automation_id="ActionEffect")
-        missing = Element(automation_id="NeverAppears")
-        duplicates = Elements(automation_id="Duplicate")
+        button = Element("AutomationId", "FancyAutomationId")
+        effect = Element("AutomationId", "ActionEffect")
+        missing = Element("AutomationId", "NeverAppears")
+        duplicates = Elements("AutomationId", "Duplicate")
 
     page = FixturePage(scope.app)
     with runtime.config_scope(replace(config(path, "agent"), backend=backend)):
@@ -203,8 +203,8 @@ def test_default_backend_and_mouse_input(owned):
     scope, path = owned
 
     class FixturePage(Page):
-        button = Button(automation_id="FancyAutomationId")
-        effect = Text(automation_id="ActionEffect")
+        button = Button("AutomationId", "FancyAutomationId")
+        effect = Text("AutomationId", "ActionEffect")
 
     records = []
     remove = runtime.add_step_listener(records.append)
@@ -229,11 +229,11 @@ def test_positioned_and_modified_mouse_actions(owned):
     scope, path = owned
 
     class FixturePage(Page):
-        button = Button(automation_id="FancyAutomationId")
-        effect = Text(automation_id="ActionEffect")
-        pointer = Element(automation_id="ParityPointer")
-        pointer_effect = Element(automation_id="ParityInteractionEffect")
-        rows = ListBox(automation_id="ParityList")
+        button = Button("AutomationId", "FancyAutomationId")
+        effect = Text("AutomationId", "ActionEffect")
+        pointer = Element("AutomationId", "ParityPointer")
+        pointer_effect = Element("AutomationId", "ParityInteractionEffect")
+        rows = ListBox("AutomationId", "ParityList")
 
     records = []
     remove = runtime.add_step_listener(records.append)
@@ -267,8 +267,8 @@ def test_phase3_typed_button_click(owned, backend, mode, monkeypatch):
     scope, path = owned
 
     class FixturePage(Page):
-        button = Button(automation_id="FancyAutomationId")
-        effect = Text(automation_id="ActionEffect")
+        button = Button("AutomationId", "FancyAutomationId")
+        effect = Text("AutomationId", "ActionEffect")
 
     page = FixturePage(scope.app)
     with runtime.config_scope(replace(config(path, "agent"), backend=backend, input_mode=mode)):
@@ -303,9 +303,9 @@ def test_phase2_existing_expectations_and_input(owned, backend, mode, monkeypatc
     scope, path = owned
 
     class FixturePage(Page):
-        button = Element(automation_id="FancyAutomationId")
-        source = TextBox(automation_id="BindingSource")
-        duplicates = Elements(automation_id="Duplicate")
+        button = Element("AutomationId", "FancyAutomationId")
+        source = TextBox("AutomationId", "BindingSource")
+        duplicates = Elements("AutomationId", "Duplicate")
 
     page = FixturePage(scope.app)
     with runtime.config_scope(replace(config(path, "agent"), backend=backend, input_mode=mode)):
@@ -340,12 +340,12 @@ def test_phase2_typed_selection_parity(owned, backend, mode, monkeypatch):
     scope, path = owned
 
     class FixturePage(Page):
-        checkbox = CheckBox(automation_id="ParityCheck")
-        radio = RadioButton(automation_id="ParityRadio")
-        combo = ComboBox(automation_id="ParityCombo")
-        listing = ListBox(automation_id="ParityList")
-        expander = Element(automation_id="ParityExpander")
-        expanded_content = Element(automation_id="ParityExpandedContent")
+        checkbox = CheckBox("AutomationId", "ParityCheck")
+        radio = RadioButton("AutomationId", "ParityRadio")
+        combo = ComboBox("AutomationId", "ParityCombo")
+        listing = ListBox("AutomationId", "ParityList")
+        expander = Element("AutomationId", "ParityExpander")
+        expanded_content = Element("AutomationId", "ParityExpandedContent")
 
     page = FixturePage(scope.app)
     with runtime.config_scope(replace(config(path, "agent"), backend=backend, input_mode=mode)):
@@ -395,12 +395,12 @@ def test_phase3_typed_selection(owned, backend, mode, monkeypatch):
     scope, path = owned
 
     class FixturePage(Page):
-        combo = ComboBox(automation_id="ParityCombo")
-        listing = ListBox(automation_id="ParityList")
-        item = ListItem(name="Beta", control_type="ListItem", within=listing)
-        tree = TreeView(automation_id="ParityTree")
-        tabs = TabControl(automation_id="ParityTabs")
-        effect = Text(automation_id="ActionEffect")
+        combo = ComboBox("AutomationId", "ParityCombo")
+        listing = ListBox("AutomationId", "ParityList")
+        item = ListItem(["Name", "ControlType"], ["Beta", "ListItem"], within=listing)
+        tree = TreeView("AutomationId", "ParityTree")
+        tabs = TabControl("AutomationId", "ParityTabs")
+        effect = Text("AutomationId", "ActionEffect")
 
     page = FixturePage(scope.app)
     with runtime.config_scope(replace(config(path, "agent"), backend=backend, input_mode=mode)):
@@ -434,7 +434,7 @@ def test_column_only_grid_mouse_selection(owned, backend, monkeypatch):
     scope, path = owned
 
     class FixturePage(Page):
-        grid = DataGrid(automation_id="ParityColumnOnlyGrid")
+        grid = DataGrid("AutomationId", "ParityColumnOnlyGrid")
 
     with runtime.config_scope(replace(config(path, "agent"), backend=backend, input_mode="mouse")):
         if backend == "auto":
@@ -456,11 +456,11 @@ def test_phase3_item_not_found_messages_match(owned, mode, monkeypatch):
     scope, path = owned
 
     class FixturePage(Page):
-        combo = ComboBox(automation_id="ParityCombo")
-        listing = ListBox(automation_id="ParityList")
-        grid = DataGrid(automation_id="ParityGrid")
-        tree = TreeView(automation_id="ParityTree")
-        tabs = TabControl(automation_id="ParityTabs")
+        combo = ComboBox("AutomationId", "ParityCombo")
+        listing = ListBox("AutomationId", "ParityList")
+        grid = DataGrid("AutomationId", "ParityGrid")
+        tree = TreeView("AutomationId", "ParityTree")
+        tabs = TabControl("AutomationId", "ParityTabs")
 
     page = FixturePage(scope.app)
     messages = []
@@ -492,9 +492,9 @@ def test_phase3_virtual_items_selection(owned, backend, mode, control_id, monkey
     scope = Scope(scope.app, WindowLocator(automation_id="VirtualItemsWindow"))
 
     class FixturePage(Page):
-        window = Window(automation_id="VirtualItemsWindow")
-        listing = ListBox(automation_id="VirtualItemsList")
-        grid = DataGrid(automation_id="VirtualItemsGrid")
+        window = Window("AutomationId", "VirtualItemsWindow")
+        listing = ListBox("AutomationId", "VirtualItemsList")
+        grid = DataGrid("AutomationId", "VirtualItemsGrid")
 
     page = FixturePage(scope.app)
     control = page.listing if control_id == "VirtualItemsList" else page.grid
@@ -541,13 +541,13 @@ def test_phase2_keyboard_menu_pointer_and_grid_parity(owned, backend, mode, monk
     scope, path = owned
 
     class FixturePage(Page):
-        source = TextBox(automation_id="BindingSource")
-        menu = Element(automation_id="ParityMenu")
-        menu_item = Element(automation_id="ParityMenuItem")
-        context_item = Element(automation_id="ParityContextItem")
-        pointer = Element(automation_id="ParityPointer")
-        effect = Element(automation_id="ParityInteractionEffect")
-        grid = DataGrid(automation_id="ParityGrid")
+        source = TextBox("AutomationId", "BindingSource")
+        menu = Element("AutomationId", "ParityMenu")
+        menu_item = Element("AutomationId", "ParityMenuItem")
+        context_item = Element("AutomationId", "ParityContextItem")
+        pointer = Element("AutomationId", "ParityPointer")
+        effect = Element("AutomationId", "ParityInteractionEffect")
+        grid = DataGrid("AutomationId", "ParityGrid")
 
     page = FixturePage(scope.app)
     with runtime.config_scope(replace(config(path, "agent"), backend=backend, input_mode=mode)):
@@ -599,17 +599,17 @@ def test_phase3_typed_failed_expectations_match(owned, mode, monkeypatch):
     scope, path = owned
 
     class FixturePage(Page):
-        button = Button(automation_id="FancyAutomationId")
-        source = TextBox(automation_id="BindingSource")
-        checkbox = CheckBox(automation_id="ParityCheck")
-        radio = RadioButton(automation_id="ParityRadio")
-        combo = ComboBox(automation_id="ParityCombo")
-        listing = ListBox(automation_id="ParityList")
-        item = ListItem(name="Beta", control_type="ListItem", within=listing)
-        grid = DataGrid(automation_id="ParityGrid")
-        tree = TreeView(automation_id="ParityTree")
-        tabs = TabControl(automation_id="ParityTabs")
-        text = Text(automation_id="ActionEffect")
+        button = Button("AutomationId", "FancyAutomationId")
+        source = TextBox("AutomationId", "BindingSource")
+        checkbox = CheckBox("AutomationId", "ParityCheck")
+        radio = RadioButton("AutomationId", "ParityRadio")
+        combo = ComboBox("AutomationId", "ParityCombo")
+        listing = ListBox("AutomationId", "ParityList")
+        item = ListItem(["Name", "ControlType"], ["Beta", "ListItem"], within=listing)
+        grid = DataGrid("AutomationId", "ParityGrid")
+        tree = TreeView("AutomationId", "ParityTree")
+        tabs = TabControl("AutomationId", "ParityTabs")
+        text = Text("AutomationId", "ActionEffect")
 
     page = FixturePage(scope.app)
     messages = []
@@ -650,7 +650,7 @@ def test_phase3_grid_access_parity(owned, mode):
     scope, path = owned
 
     class FixturePage(Page):
-        grid = DataGrid(automation_id="ParityGrid")
+        grid = DataGrid("AutomationId", "ParityGrid")
 
     page = FixturePage(scope.app)
     results = []
@@ -913,7 +913,7 @@ def test_hit_test_context_menu_real(owned):
     scope, path = owned
 
     class FixturePage(Page):
-        pointer = Element(automation_id="ParityPointer")
+        pointer = Element("AutomationId", "ParityPointer")
 
     with runtime.config_scope(replace(config(path, "agent"), backend="auto")):
         FixturePage(scope.app).pointer.right_click()
@@ -1043,7 +1043,7 @@ def test_auto_backend_waits_for_delayed_appearance(owned, monkeypatch):
     scope, path = owned
 
     class FixturePage(Page):
-        dynamic = Element(automation_id="Dynamic73")
+        dynamic = Element("AutomationId", "Dynamic73")
 
     page = FixturePage(scope.app)
     calls = []
@@ -1097,7 +1097,7 @@ def test_auto_expect_missing_message_matches_uia(owned):
     scope, path = owned
 
     class FixturePage(Page):
-        missing = Element(automation_id="NeverAppears")
+        missing = Element("AutomationId", "NeverAppears")
 
     page = FixturePage(scope.app)
     messages = []
@@ -1128,7 +1128,7 @@ def test_negated_expect_present_message_matches_uia(owned, method):
     scope, path = owned
 
     class FixturePage(Page):
-        present = Element(automation_id="FixtureControl")
+        present = Element("AutomationId", "FixtureControl")
 
     page = FixturePage(scope.app)
     messages = []
@@ -1177,13 +1177,13 @@ def test_phase2_expect_matrix_messages_match(owned, target, method, args, truth)
     scope, path = owned
 
     class FixturePage(Page):
-        button = Element(automation_id="FancyAutomationId")
-        missing = Element(automation_id="NeverAppears")
-        disabled = Element(automation_id="ParityDisabled")
-        checkbox = Element(automation_id="ParityCheck")
-        radio = Element(automation_id="ParityRadio")
-        source = Element(automation_id="BindingSource")
-        duplicates = Elements(automation_id="Duplicate")
+        button = Element("AutomationId", "FancyAutomationId")
+        missing = Element("AutomationId", "NeverAppears")
+        disabled = Element("AutomationId", "ParityDisabled")
+        checkbox = Element("AutomationId", "ParityCheck")
+        radio = Element("AutomationId", "ParityRadio")
+        source = Element("AutomationId", "BindingSource")
+        duplicates = Elements("AutomationId", "Duplicate")
 
     page = FixturePage(scope.app)
     if truth and target in ("checkbox", "radio"):
@@ -1299,7 +1299,7 @@ def test_phase3_disabled_action_messages_match(owned, mode, monkeypatch):
     scope, path = owned
 
     class FixturePage(Page):
-        disabled = Button(automation_id="ParityDisabled")
+        disabled = Button("AutomationId", "ParityDisabled")
 
     page = FixturePage(scope.app)
     messages = []
@@ -1328,7 +1328,7 @@ def test_exists_actionability_fails_at_once_on_a_disabled_button(owned, mode):
     scope, path = owned
 
     class FixturePage(Page):
-        disabled = Button(automation_id="ParityDisabled")
+        disabled = Button("AutomationId", "ParityDisabled")
 
     page = FixturePage(scope.app)
     with runtime.config_scope(replace(config(path, "agent"), input_mode=mode)):
@@ -1346,7 +1346,7 @@ def test_phase2_disabled_waits_match(owned):
     scope, path = owned
 
     class FixturePage(Page):
-        disabled = Element(automation_id="ParityDisabled")
+        disabled = Element("AutomationId", "ParityDisabled")
 
     page = FixturePage(scope.app)
     messages = []
@@ -1371,7 +1371,7 @@ def test_phase3_readonly_typing_parity(owned, mode, monkeypatch):
     scope, path = owned
 
     class FixturePage(Page):
-        field = Element(automation_id="ParityReadOnly")
+        field = Element("AutomationId", "ParityReadOnly")
 
     page = FixturePage(scope.app)
     outcomes = []
@@ -1408,7 +1408,7 @@ def test_phase3_password_parity_and_redaction(owned, mode, monkeypatch, caplog):
     secret = "ParitySecret987"
 
     class FixturePage(Page):
-        password = Element(automation_id="PasswordBox")
+        password = Element("AutomationId", "PasswordBox")
 
     page = FixturePage(scope.app)
     outcomes = []
@@ -1450,7 +1450,7 @@ def test_phase3_hidden_actions_parity(owned, mode, monkeypatch):
     scope, path = owned
 
     class FixturePage(Page):
-        hidden = Element(automation_id="ParityHiddenInput")
+        hidden = Element("AutomationId", "ParityHiddenInput")
 
     page = FixturePage(scope.app)
     outcomes = []
@@ -1525,8 +1525,8 @@ def test_partly_scrolled_mouse_parity(owned, backend, mode):
     scope, path = owned
 
     class FixturePage(Page):
-        button = Element(automation_id="ParityClippedButton")
-        effect = Element(automation_id="ActionEffect")
+        button = Element("AutomationId", "ParityClippedButton")
+        effect = Element("AutomationId", "ActionEffect")
 
     page = FixturePage(scope.app)
     with runtime.config_scope(replace(config(path, "agent"), backend=backend)):
@@ -1543,9 +1543,9 @@ def test_background_window_mouse_and_keyboard(owned, backend):
     scope, path = owned
 
     class FixturePage(Page):
-        button = Element(automation_id="FancyAutomationId")
-        effect = Element(automation_id="ActionEffect")
-        source = TextBox(automation_id="BindingSource")
+        button = Element("AutomationId", "FancyAutomationId")
+        effect = Element("AutomationId", "ActionEffect")
+        source = TextBox("AutomationId", "BindingSource")
 
     page = FixturePage(scope.app)
     # A native top-level window avoids creating multiple Tcl interpreters in one run.
@@ -1646,8 +1646,8 @@ def test_xname_lookup_probe(owned):
     scope, path = owned
 
     class FixturePage(Page):
-        by_id = Element(automation_id="OnlyXName")
-        by_name = Element(where={"clr:Name": "OnlyXName"})
+        by_id = Element("AutomationId", "OnlyXName")
+        by_name = Element("WPFControlName", "OnlyXName")
 
     page = FixturePage(scope.app)
     with runtime.config_scope(replace(config(path, "agent"), backend="auto")):
@@ -1682,7 +1682,10 @@ def test_peerless_name_and_not_found_hint(owned):
         assert resolve(scope, to_locator("WPFControlName", "PeerlessMarkerName")).same_as(named)
         with pytest.raises(ElementNotFoundError) as error:
             resolve(scope, Locator(automation_id="PeerlessMarkerNamu"))
-        assert 'did you mean automation_id="PeerlessMarkerName"' in error.value.diagnostic.format()
+        assert (
+            'did you mean Element("AutomationId", "PeerlessMarkerName")'
+            in error.value.diagnostic.format()
+        )
 
 
 @pytest.mark.parametrize("backend", ["uia", "auto"])
@@ -1694,23 +1697,23 @@ def test_finders_find_helpers(owned, backend):
     scope, path = owned
 
     class FixturePage(Page):
-        effect = Element(automation_id="ActionEffect")
+        effect = Element("AutomationId", "ActionEffect")
 
     page = FixturePage(scope.app)
     with runtime.config_scope(replace(config(path, "agent"), backend=backend)):
         resolve(scope, Locator(automation_id="FancyAutomationId"))
-        assert find_child(page, "WPFControlAutomationId", "FancyAutomationId", 20).exists(timeout=5)
+        assert find_child(page, "AutomationId", "FancyAutomationId", 20).exists(timeout=5)
         if backend == "auto":
             assert find_child(
                 page,
-                ["WPFControlAutomationId", "ClrFullClassName"],
-                ["FancyAutomationId", "*Button"],
+                ["AutomationId", "ClrFullClassName"],
+                ["FancyAutomationId", re.compile(r"^.*Button$")],
                 20,
             ).exists(timeout=5)
-        assert not find_child(page, "WPFControlAutomationId", "NestedButton", 1).exists(timeout=5)
-        assert find_child(page, "WPFControlAutomationId", "NestedButton", 20).exists(timeout=5)
-        assert len(find_all_children(page, "WPFControlAutomationId", "Duplicate", 20)) == 2
-        find_child(page, "WPFControlAutomationId", "FancyAutomationId", 20).click()
+        assert not find_child(page, "AutomationId", "NestedButton", 1).exists(timeout=5)
+        assert find_child(page, "AutomationId", "NestedButton", 20).exists(timeout=5)
+        assert len(find_all_children(page, "AutomationId", "Duplicate", 20)) == 2
+        find_child(page, "AutomationId", "FancyAutomationId", 20).click()
         expect(page.effect, timeout=5).to_have_text("Clicked 1")
 
 
@@ -1721,8 +1724,8 @@ def test_managed_property_reads_real(owned):
     scope, path = owned
 
     class FixturePage(Page):
-        fancy = Element(automation_id="FancyAutomationId")
-        peerless = Element(where={"type:Is": "WinTestKit.Fixture.PeerlessMarker"})
+        fancy = Element("AutomationId", "FancyAutomationId")
+        peerless = Element("ClrInstanceOf", "WinTestKit.Fixture.PeerlessMarker")
 
     page = FixturePage(scope.app)
     with runtime.config_scope(config(path, "agent")):
@@ -1785,7 +1788,7 @@ def _main_window_page(scope):
 
     class MainWindowPage(Page):
         window = Window()
-        source = TextBox(automation_id="BindingSource")
+        source = TextBox("AutomationId", "BindingSource")
 
     return MainWindowPage(scope.app)
 

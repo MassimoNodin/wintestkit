@@ -2,30 +2,30 @@ from wintestkit import Button, Element, ListBox, Page, Window
 
 
 class SuggestionBox(Page):
-    root = Element(automation_id="SuggestionLeft")
-    suggestion = Button(name="Scoped suggestion")
+    root = Element("AutomationId", "SuggestionLeft")
+    suggestion = Button("Name", "Scoped suggestion")
 
 
 class FixturePage(Page):
-    window = Window(where={"type:FullName": "WinTestKit.Fixture.MainWindow"})
+    window = Window("ClrFullClassName", "WinTestKit.Fixture.MainWindow")
     left = SuggestionBox()
-    right = SuggestionBox(root=Element(automation_id="SuggestionRight"))
-    fixture_control = Button(automation_id="FixtureControl")
+    right = SuggestionBox(root=Element("AutomationId", "SuggestionRight"))
+    fixture_control = Button("AutomationId", "FixtureControl")
     fancy = Button(
-        automation_id="FancyAutomationId",
-        where={"type:Is": "WinTestKit.Fixture.FancyButton", "clr:DataContext.Label": "fixture"},
+        ["AutomationId", "ClrInstanceOf", "DataContext.Label"],
+        ["FancyAutomationId", "WinTestKit.Fixture.FancyButton", "fixture"],
     )
-    effect = Element(automation_id="ActionEffect")
-    content = Element(where={"clr:Name": "_mainWindowDockPanel"})
-    name_only = Element(automation_id="OnlyXName")
+    effect = Element("AutomationId", "ActionEffect")
+    content = Element("WPFControlName", "_mainWindowDockPanel")
+    name_only = Element("AutomationId", "OnlyXName")
 
     def run_fancy_action(self) -> None:
         self.fancy.click()
 
 
 class VirtualItemsPage(Page):
-    window = Window(automation_id="VirtualItemsWindow")
-    rows = ListBox(automation_id="VirtualItemsList")
+    window = Window("AutomationId", "VirtualItemsWindow")
+    rows = ListBox("AutomationId", "VirtualItemsList")
 
     def choose_row(self, label: str) -> None:
         self.rows.select(label)

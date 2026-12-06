@@ -1078,7 +1078,7 @@
     FullName: "The label chain from the process down to this object. Pass it to from_label to resolve this object in code.",
     Height: "Height of the bounding rectangle, in pixels.",
     Left: "Distance from the left edge of the containing window to this object's left edge, in pixels. A window reports its position on the screen.",
-    Name: "The label of this object among its siblings: the arguments a WPFObject or Window step of the Python library needs to select it. Objects outside that grammar show their x:Name, Name or UI Automation name.",
+    Label: "The label of this object among its siblings: the arguments a WPFObject or Window step of the Python library needs to select it. Objects outside that grammar show their x:Name, Name or UI Automation name.",
     Parent: "The object this one belongs to in the tree.",
     ScreenLeft: "Distance from the left edge of the screen to the object's left edge, in pixels.",
     ScreenTop: "Distance from the top edge of the screen to the object's top edge, in pixels.",
@@ -1797,7 +1797,7 @@
     } else if (selectedProperties?.process) {
       const process = selectedProperties.process, entry = nodes.get(selected), exe = entry?.node.info.processName || entry?.node.info.name || process.ProcessName?.value || "";
       const name = WtkTreeLabels.legacyProcessLabel(exe);
-      group("Standard", Object.entries({ Name: name, FullName: `Sys.${name}`, Parent: "Sys", Exists: true, ChildCount: entry?.loaded ? entry.children.querySelectorAll(":scope > li > .node").length : undefined, Index: process.Index?.value }).map(([name, value]) => ({ name, value: value ?? "Unknown" })));
+      group("Standard", Object.entries({ Label: name, FullName: `Sys.${name}`, Parent: "Sys", Exists: true, ChildCount: entry?.loaded ? entry.children.querySelectorAll(":scope > li > .node").length : undefined, Index: process.Index?.value }).map(([name, value]) => ({ name, value: value ?? "Unknown" })));
       group("Process", Object.entries(process).filter(([name]) => name !== "Index").map(([name, field]) => ({ name, value: field.value ?? "Unknown", tooltip: field.reason })));
     } else if (selectedProperties) {
       const p = selectedProperties, info = p.info || {}, raw = p.properties || {}, entry = nodes.get(selected), parent = nodes.get(entry?.parentId);
@@ -1841,15 +1841,15 @@
         ChildCount: entry?.node.hasChildren === false ? 0 : entry?.loaded ? (entry.children.querySelector(":scope > .tree-message button") ? `${listed}+` : listed) : undefined,
         Enabled: info.isEnabled, Exists: true, FullName: isManaged(p.source) ? legacyFullName : locatorPath,
         Height: info.rect?.height, Left: offset(info.rect?.left, windowRect?.left),
-        Name: isManaged(p.source) ? legacyOwn : (WtkTreeLabels.pasteable(ownNode) ? ownLabel : (isManaged(p.source) && raw[nameKey(p.source)]) || info.name), Parent: isManaged(p.source) ? legacyParent : actualParent?.label, ScreenLeft: info.rect?.left, ScreenTop: info.rect?.top,
+        Label: isManaged(p.source) ? legacyOwn : (WtkTreeLabels.pasteable(ownNode) ? ownLabel : (isManaged(p.source) && raw[nameKey(p.source)]) || info.name), Parent: isManaged(p.source) ? legacyParent : actualParent?.label, ScreenLeft: info.rect?.left, ScreenTop: info.rect?.top,
         Top: offset(info.rect?.top, windowRect?.top), Visible: isManaged(p.source) ? raw.Visible : undefined, VisibleOnScreen: info.isOffscreen === undefined ? undefined : !info.isOffscreen, Width: info.rect?.width,
         ClrFullClassName: raw.ClrFullClassName, [textKey(p.source)]: raw[textKey(p.source)],
         ClrClassName: raw.ClrFullClassName ? String(raw.ClrFullClassName).split(/[.+]/).pop() : undefined, [nameAlias]: raw[nameKey(p.source)] || "", WPFControlAutomationId: raw.WPFControlAutomationId, WPFControlOrdinalNo: raw.WPFControlOrdinalNo,
       };
       Object.assign(standard, Object.fromEntries(helperNames.map((name) => [name, raw[name]])));
       const helperDescription = { wItemCount: "Number of items.", wItemList: "Item text separated by |.", wListSeparator: "Separator used between item texts.", wSelectedItem: "Selected item index.", wText: "Control text.", wIsDropDownOpened: "Whether the drop-down is open.", wSelectedItems: "Selected item texts.", wFocus: "Focused item index.", wTabCount: "Number of tabs.", wFocusedTab: "Selected tab index.", wRowCount: "Number of rows.", wColumnCount: "Number of columns.", wSelection: "Selected text.", wSelectionStart: "Selection start offset.", wSelectionEnd: "Selection end offset.", wLimit: "Maximum text length.", wExpanded: "Whether the control is expanded.", wState: "Toggle state: 0, 1, or 2 for indeterminate.", wChecked: "Whether the radio button is checked.", wMin: "Minimum value.", wMax: "Maximum value.", wPosition: "Current value." };
-      const rowFor = (name) => ({ name, value: standard[name], description: [...(helperDescription[name] ? [["Meaning", helperDescription[name]]] : standardDescription(name, standard[name])), ...(templateParts && labelChain && (name === "Name" || name === "FullName") ? [["Not pasteable", "This label includes template parts, so it can't be used in code. Turn off Show template parts to copy a usable label."]] : [])], ...(name === "Parent" && actualParent ? { select: actualParent.nodeId } : {}) });
-      const names = ["ChildCount", "Enabled", "Exists", "FullName", "Height", "Left", "Name", "Parent", "ScreenLeft", "ScreenTop", "Top", "Visible", "VisibleOnScreen", "Width"];
+      const rowFor = (name) => ({ name, value: standard[name], description: [...(helperDescription[name] ? [["Meaning", helperDescription[name]]] : standardDescription(name, standard[name])), ...(templateParts && labelChain && (name === "Label" || name === "FullName") ? [["Not pasteable", "This label includes template parts, so it can't be used in code. Turn off Show template parts to copy a usable label."]] : [])], ...(name === "Parent" && actualParent ? { select: actualParent.nodeId } : {}) });
+      const names = ["ChildCount", "Enabled", "Exists", "FullName", "Height", "Left", "Label", "Parent", "ScreenLeft", "ScreenTop", "Top", "Visible", "VisibleOnScreen", "Width"];
       const indexed = (p.indexedHelpers || []).map((helper) => {
         const label = helper.name + "(" + (helper.parameters || []).map((parameter) => parameter.name).join(", ") + ")";
         const row = inputRow(helper, label, true);
@@ -1861,7 +1861,7 @@
       // The Win32 Window group already says these; each value appears once.
       const windowCovered = new Set(p.window ? ["ClassName", "NativeWindowHandle", "ProcessId"] : []);
       // Each value appears once: x:Name is Name, IsEnabled is Enabled, Bounds is the rectangle rows above.
-      const represented = new Set([...helperNames, ...names, "MappedName", "x:Name", "ControlName", "IsEnabled", "Bounds", "ClrFullClassName", "WPFControlAutomationId", textKey(p.source)]);
+      const represented = new Set([...helperNames, ...names, "Name", "MappedName", "x:Name", "ControlName", "IsEnabled", "Bounds", "ClrFullClassName", "WPFControlAutomationId", textKey(p.source)]);
       if (isManaged(p.source)) {
         // AutomationId is the UIA peer id, which can fall back to x:Name.
         const extended = Object.entries(raw).filter(([name]) => !represented.has(name)).map(([name, value]) => ({ name, value: name === "AutomationId" ? (value ?? info.automationId ?? "") : value }));

@@ -4,18 +4,18 @@ from wintestkit import Button, Element, Page
 
 
 class NumberPad(Page):
-    root = Element(automation_id="NumberPad")
+    root = Element("AutomationId", "NumberPad")
 
-    zero = Button(automation_id="num0Button")
-    one = Button(automation_id="num1Button")
-    two = Button(automation_id="num2Button")
-    three = Button(automation_id="num3Button")
-    four = Button(automation_id="num4Button")
-    five = Button(automation_id="num5Button")
-    six = Button(automation_id="num6Button")
-    seven = Button(automation_id="num7Button")
-    eight = Button(automation_id="num8Button")
-    nine = Button(automation_id="num9Button")
+    zero = Button("AutomationId", "num0Button")
+    one = Button("AutomationId", "num1Button")
+    two = Button("AutomationId", "num2Button")
+    three = Button("AutomationId", "num3Button")
+    four = Button("AutomationId", "num4Button")
+    five = Button("AutomationId", "num5Button")
+    six = Button("AutomationId", "num6Button")
+    seven = Button("AutomationId", "num7Button")
+    eight = Button("AutomationId", "num8Button")
+    nine = Button("AutomationId", "num9Button")
 
     def enter(self, number: int) -> None:
         """Press the keys of a non-negative whole number, left to right."""

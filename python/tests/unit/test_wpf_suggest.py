@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from fakes import FakeApp, FakeElement
 
+from wintestkit import Element
 from wintestkit.backends.element import WpfElement
 from wintestkit.engine import resolve as resolver
 from wintestkit.engine import suggest, wpf_resolve
@@ -35,7 +36,7 @@ def test_wpf_candidates_and_rendering() -> None:
     assert candidates[1][1].where == (("type:Is", "Demo.Button"), ("clr:Name", "SaveName"))
     assert candidates[2][1].where == (("type:Is", "Demo.Button"),)
     for _, locator in candidates:
-        assert eval(suggest.render_element_code(locator), {"Element": Locator}) == locator
+        assert eval(suggest.render_element_code(locator), {"Element": Element})._own == locator
 
 
 @pytest.mark.parametrize(
@@ -98,6 +99,11 @@ def test_wpf_selection(monkeypatch: pytest.MonkeyPatch, mode: str, expected: str
         assert result.match_count == 2
     if result.helpers:
         helper = result.helpers[-1]
-        assert eval(result.code, {"Element": Locator, helper[0]: helper[2]}) == result.locator
+        assert (
+            eval(
+                result.code, {"Element": Element, helper[0]: Element("AutomationId", "parent")}
+            ).locator()
+            == result.locator
+        )
     else:
-        assert eval(result.code, {"Element": Locator}) == result.locator
+        assert eval(result.code, {"Element": Element})._own == result.locator

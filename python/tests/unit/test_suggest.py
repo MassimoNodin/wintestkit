@@ -5,6 +5,7 @@ import re
 import pytest
 from fakes import FakeApp, FakeElement
 
+from wintestkit import Element
 from wintestkit.engine import query
 from wintestkit.engine.locator import Locator, WindowLocator
 from wintestkit.engine.resolve import Scope, resolve
@@ -63,16 +64,12 @@ def test_rendering() -> None:
         within=Locator(name="Panel"),
     )
     code = render_element_code(locator, "panel")
-    assert (
-        code
-        == 'Element(automation_id="a\\"b\\n", control_type="Button", name=re.compile("OK", re.IGNORECASE), within=panel)'
+    assert '"AutomationId"' in code and 're.compile("OK", re.IGNORECASE)' in code
+    assert render_window_code(WindowLocator(title="Demo", class_name="#32770")) == (
+        'Window(["Name", "ClassName"], ["Demo", "#32770"])'
     )
-    assert (
-        render_window_code(WindowLocator(title="Demo", class_name="#32770"))
-        == 'Window(title="Demo", class_name="#32770")'
-    )
-    evaluated = eval(code, {"Element": Locator, "panel": locator.within, "re": re})
-    assert evaluated == locator
+    evaluated = eval(code, {"Element": Element, "panel": Element("Name", "Panel"), "re": re})
+    assert evaluated.locator() == locator
 
 
 @pytest.mark.parametrize("name", ["123456", "Clock 12:30", "Day 12/30", "a" * 61, "   "])
@@ -151,10 +148,10 @@ def test_typed_declaration_for_a_known_control_type() -> None:
     edit = FakeElement("Edit", "", automation_id="Street")
     app = FakeApp([FakeElement("Window", "Demo", children=[combo, edit])])
     suggestion = suggest_locator(combo, app)
-    assert suggestion.code == 'ComboBox(automation_id="Country")'
+    assert suggestion.code == 'ComboBox("AutomationId", "Country")'
     assert suggestion.locator == Locator(automation_id="Country")
     assert resolve(Scope(app), suggestion.locator).same_as(combo)
-    assert suggest_locator(edit, app).code == 'TextBox(automation_id="Street")'
+    assert suggest_locator(edit, app).code == 'TextBox("AutomationId", "Street")'
 
 
 @pytest.mark.parametrize(
@@ -174,7 +171,7 @@ def test_typed_declaration_for_a_known_control_type() -> None:
 def test_every_built_in_type_maps_from_its_control_type(control_type: str, typed: str) -> None:
     target = FakeElement(control_type, "x", automation_id="Target")
     app = FakeApp([FakeElement("Window", "Demo", children=[target])])
-    assert suggest_locator(target, app).code == f'{typed}(automation_id="Target")'
+    assert suggest_locator(target, app).code == f'{typed}("AutomationId", "Target")'
 
 
 def test_the_control_type_stays_when_it_is_needed_for_uniqueness() -> None:
@@ -182,7 +179,7 @@ def test_the_control_type_stays_when_it_is_needed_for_uniqueness() -> None:
     label = FakeElement("Text", "OK")
     app = FakeApp([FakeElement("Window", "Demo", children=[button, label])])
     suggestion = suggest_locator(button, app)
-    assert suggestion.code == 'Button(control_type="Button", name="OK")'
+    assert suggestion.code == 'Button(["ControlType", "Name"], ["Button", "OK"])'
     assert resolve(Scope(app), suggestion.locator).same_as(button)
 
 
@@ -190,7 +187,8 @@ def test_other_control_types_stay_plain_elements() -> None:
     group = FakeElement("Group", "Panel", automation_id="Panel")
     app = FakeApp([FakeElement("Window", "Demo", children=[group])])
     assert (
-        suggest_locator(group, app).code == 'Element(automation_id="Panel", control_type="Group")'
+        suggest_locator(group, app).code
+        == 'Element(["AutomationId", "ControlType"], ["Panel", "Group"])'
     )
 
 
@@ -201,7 +199,7 @@ def test_the_typed_name_is_used_with_within_and_index() -> None:
     suggestion = suggest_locator(second, app)
     assert suggestion.strategy == "index"
     assert suggestion.code.startswith("TextBox(")
-    assert 'control_type="Edit"' in suggestion.code
+    assert '"ControlType"' in suggestion.code
     button = FakeElement("Button", "OK")
     group = FakeElement("Group", "Panel B", children=[button])
     app = FakeApp([FakeElement("Window", "Demo", children=[FakeElement("Button", "OK"), group])])
@@ -209,3 +207,19 @@ def test_the_typed_name_is_used_with_within_and_index() -> None:
     assert within.strategy == "within"
     assert within.code.startswith("Button(") and "within=panel_b" in within.code
     assert within.helpers[0][1].startswith("Element(")
+
+
+def test_generated_code_round_trips_locator() -> None:
+    cases = [
+        Locator(automation_id="save"),
+        Locator(name="OK", class_name="Button", where=(("clr:DataContext.Status", "Ready"),)),
+        Locator(where=(("type:Name@DataContext", "Order"), ("wpf:Ordinal", 2))),
+        Locator(name=re.compile("^Save.*$", re.I), index=1, within=Locator(name="Panel")),
+        Locator(name="OK", window=WindowLocator(title="Orders", process="app.exe")),
+        Locator(any_of=(Locator(name="OK"), Locator(automation_id="save"))),
+    ]
+    from wintestkit import Window
+
+    for locator in cases:
+        code = render_element_code(locator)
+        assert eval(code, {"Element": Element, "Window": Window, "re": re}).locator() == locator

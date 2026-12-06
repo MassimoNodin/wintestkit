@@ -15,7 +15,7 @@ const BASIC_KEY = new RegExp(
 export const DEFAULT_BASIC_PROPERTIES: readonly string[] = [
   "Standard/Enabled",
   "Standard/Height",
-  "Standard/Name",
+  "Standard/Label",
   "Standard/Parent",
   "Standard/Visible",
   "Standard/Width",
@@ -43,7 +43,7 @@ export function isBasicKey(value: unknown): value is string {
 /** A stored list without the entries that are not keys and without repeats; anything but a list is empty. */
 export function normalizeBasicProperties(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  return [...new Set(value.filter(isBasicKey))].slice(0, MAX_BASIC_PROPERTIES);
+  return [...new Set(value.filter(isBasicKey).map((key) => key === "Standard/Name" ? "Standard/Label" : key))].slice(0, MAX_BASIC_PROPERTIES);
 }
 
 /** The UI Automation properties the server must read with every selection for the Basic view to show them. */

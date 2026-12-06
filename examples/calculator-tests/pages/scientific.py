@@ -5,4 +5,4 @@ from wintestkit import Button
 
 
 class ScientificPage(CalculatorModePage):
-    pi = Button(automation_id="piButton")
+    pi = Button("AutomationId", "piButton")

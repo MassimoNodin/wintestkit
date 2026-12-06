@@ -24,8 +24,8 @@ pytestmark = pytest.mark.skipif(
 
 
 class FixturePage(Page):
-    control = Element(automation_id="FixtureControl")
-    password = Element(automation_id="PasswordBox")
+    control = Element("AutomationId", "FixtureControl")
+    password = Element("AutomationId", "PasswordBox")
 
 
 def configure(path, allow):

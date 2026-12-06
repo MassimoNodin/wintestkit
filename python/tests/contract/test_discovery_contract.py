@@ -63,10 +63,10 @@ def test_every_feature_validates(tmp_path: Path, validate: Validate) -> None:
             from wintestkit import Element, Elements, Page, Window
 
             class S(Page):
-                window = Window(title=re.compile("^W", re.I), process="App.exe")
-                g = Element(control_type="Group", name="G")
-                b: Element = Element(control_type="Button", name=dynamic(), within=g, window=window)
-                items = Elements(control_type="ListItem", index=None, depth=2)
+                window = Window('Name', re.compile("^W", re.I), process="App.exe")
+                g = Element(['ControlType', 'Name'], ["Group", "G"])
+                b: Element = Element(['ControlType', 'Name'], ["Button", dynamic()], within=g, window=window)
+                items = Elements('ControlType', "ListItem", index=None, depth=2)
             """,
     }
     for rel, source in files.items():

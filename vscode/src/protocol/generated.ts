@@ -103,7 +103,7 @@ export type PathSegment =
   | {
       kind: "dependency";
       ownerType: string;
-      ownerAssembly: Key;
+      ownerAssembly?: Key;
       name: Key;
     }
   | {

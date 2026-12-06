@@ -399,7 +399,7 @@
           "default": [
             "Standard/Enabled",
             "Standard/Height",
-            "Standard/Name",
+            "Standard/Label",
             "Standard/Parent",
             "Standard/Visible",
             "Standard/Width",

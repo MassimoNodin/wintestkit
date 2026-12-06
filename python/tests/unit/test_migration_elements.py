@@ -18,9 +18,9 @@ SHIFT, CTRL = 0x10, 0x11
 
 
 class OrdersPage(Page):
-    window = Window(title="Orders")
-    grid = Element(automation_id="OrderGrid")
-    save = Element(automation_id="Save")
+    window = Window("Name", "Orders")
+    grid = Element("AutomationId", "OrderGrid")
+    save = Element("AutomationId", "Save")
 
 
 @pytest.fixture(autouse=True)
