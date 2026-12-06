@@ -672,9 +672,18 @@ class WebElement(_Scope):
         self.parent = parent
         self.css = css
         self._nth = nth
+        self._declared_name: str | None = None
         self._page = parent._page  # pyright: ignore[reportPrivateUsage]
 
+    def __set_name__(self, owner: type, name: str) -> None:
+        __tracebackhide__ = True
+        self._declared_name = f"{owner.__qualname__}.{name}"
+
     # -- resolution -------------------------------------------------------------------------
+
+    def _name(self) -> str:
+        __tracebackhide__ = True
+        return self._declared_name or f"{self.css} in {self._page.target_name}"
 
     def _path(self) -> str:
         __tracebackhide__ = True
@@ -724,7 +733,7 @@ class WebElement(_Scope):
                     f"nth={index}."
                     if found
                     else (
-                        f"Couldn't find the element in {page.target_name}. Check that it's "
+                        f"Couldn't find {self._name()}. Check that it's "
                         f"present.\nDetails: {self._path()}."
                     )
                 )
@@ -740,13 +749,13 @@ class WebElement(_Scope):
             return call(milliseconds)
         except api.timeout_error as exc:
             raise WaitTimeoutError(
-                f"The element in {self._page.target_name} wasn't ready to "
+                f"{self._name()} wasn't ready to "
                 f"{action}. Check that it's visible and enabled, or wait longer."
                 f"\nDetails: {self._path()}: {_first_line(exc)}"
             ) from exc
         except api.error as exc:
             raise ActionError(
-                f"Couldn't {action} the element in {self._page.target_name}. Check "
+                f"Couldn't {action} {self._name()}. Check "
                 f"that it is ready and try again.\nDetails: {self._path()}: "
                 f"{_first_line(exc)}"
             ) from exc
@@ -886,7 +895,7 @@ class WebElement(_Scope):
                     visible = bool(target.is_visible())
                 except api.error as exc:
                     raise ActionError(
-                        f"Couldn't check the element in {self._page.target_name}. Check "
+                        f"Couldn't check {self._name()}. Check "
                         f"that it's present and try again."
                         f"\nDetails: {self._path()}: {_first_line(exc)}"
                     ) from exc

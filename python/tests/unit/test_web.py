@@ -493,6 +493,20 @@ def test_visibility_of_an_absent_element_is_false_and_never_waits(
     assert world.now == started
 
 
+def test_missing_web_element_names_its_locator(app: App, page: Page) -> None:
+    with pytest.raises(ElementNotFoundError, match=r"Couldn't find #missing in "):
+        app.web_page().find_element("#missing", timeout=0)
+
+
+def test_declared_web_element_names_its_page_attribute(app: App, page: Page) -> None:
+    class LoginPage:
+        submit = app.web_page().find_element("#submit")
+
+    page.root.children = [c for c in page.root.children if c.attrs.get("id") != "submit"]
+    with pytest.raises(ElementNotFoundError, match=r"Couldn't find .*LoginPage.submit"):
+        LoginPage.submit.click(timeout=0)
+
+
 def test_elements_chain_below_each_other(app: App, page: Page) -> None:
     form = app.web_page().find_element("#orderForm")
     assert form.find_element("#inner").get_attribute("class") == "wrap"
@@ -505,7 +519,7 @@ def test_an_unclickable_element_times_out_with_a_clear_error(
 ) -> None:
     with pytest.raises(
         WaitTimeoutError,
-        match=r"(?s)ready to click.*Details: #hidden:.*Timeout 500ms exceeded[.] [(]last step: element is not visible[)]",
+        match=r"(?s)#hidden in .* wasn.t ready to click.*Details: #hidden:.*Timeout 500ms exceeded[.] [(]last step: element is not visible[)]",
     ):
         app.web_page().find_element("#hidden").click(timeout=0.5)
 
@@ -521,7 +535,7 @@ def test_a_playwright_failure_that_is_not_a_timeout_is_an_action_error(
     monkeypatch.setattr("web_fakes.Locator.click", boom)
     with pytest.raises(
         ActionError,
-        match=r"(?s)Couldn.t click the element.*Details: #submit:.*outside of the viewport",
+        match=r"(?s)Couldn.t click #submit in .*Details: #submit:.*outside of the viewport",
     ):
         element.click()
 
