@@ -188,7 +188,7 @@ export class CheckDecorations implements vscode.Disposable {
             status === "ambiguous"
               ? "  \u26a0 " + entry.result.diagnostic?.matchCount + " matches"
               : status === "error"
-                ? "  \u2717 error"
+                ? "  \u2717 Couldn't check"
                 : "  \u2717 not found";
           options.push({
             // An empty range at the end of the line puts the text after the code, not before it.

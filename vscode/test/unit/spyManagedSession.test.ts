@@ -28,6 +28,23 @@ describe("managed Spy host", () => {
     expect(request).toHaveBeenCalledWith("inspect.managed.attach", { process: facts.process });
     mock.warning.mockReset();
   });
+  it("waits for an in-flight tree attachment before releasing it for tests", async () => {
+    const { request, inspector } = setup();
+    let finish: (value: unknown) => void = () => {};
+    request.mockImplementation(async (method) => {
+      if (method.endsWith("identify")) return { ...facts, appUnderTest: true };
+      if (method.endsWith("attach")) return new Promise(resolve => { finish = resolve; });
+      return {};
+    });
+    const attach = inspector.attachTree("window", facts.process);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith("inspect.managed.attach", { process: facts.process }));
+    const pause = inspector.pauseForTests();
+    finish(session);
+    await attach;
+    expect(await pause).toEqual(facts.process);
+    expect(request).toHaveBeenCalledWith("inspect.managed.detach", { sessionId: "s" });
+    expect(inspector.sessionInfo).toBeUndefined();
+  });
   it("keeps the proof at the host boundary and binds the exact selection before preparing a single ticket", async () => {
     const object = { sessionId: "s", objectId: "o", generation: 4 };
     const request = vi.fn(async (method: string) => {

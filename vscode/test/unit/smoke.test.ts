@@ -557,7 +557,7 @@ describe("extension scaffold", () => {
     await callback?.();
     expect(mocks.request).not.toHaveBeenCalled();
     expect(mocks.showError).toHaveBeenCalledWith(
-      "Couldn't restart Sample.exe. Check the details and try again.", "Details", "Save diagnostics",
+      "Couldn't restart Sample. Check the details and try again.", "Details", "Save diagnostics",
     );
     expect(mocks.log.error).toHaveBeenCalledWith(expect.stringContaining("executable"));
     expect(mocks.refreshStatus).toHaveBeenCalledOnce();
@@ -579,7 +579,7 @@ describe("extension scaffold", () => {
       expect(mocks.showWarning).toHaveBeenCalledWith(
         expect.stringContaining("will close all its windows and lose unsaved work"),
         { modal: true },
-        "Close Demo.exe",
+        "Close Demo",
       );
       expect(mocks.request).not.toHaveBeenCalledWith("app.close");
     },

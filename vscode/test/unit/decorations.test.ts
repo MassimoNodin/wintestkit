@@ -108,7 +108,7 @@ describe("check decorations", () => {
     const decorated = mocks.decorate.mock.calls.filter(([, options]) => options.length);
     expect(decorated.map(([, options]) => options[0].renderOptions.after.contentText)).toEqual([
       "  \u26a0 3 matches",
-      "  \u2717 error",
+      "  \u2717 Couldn't check",
     ]);
     decorations.dispose();
   });

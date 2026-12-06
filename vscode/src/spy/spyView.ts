@@ -970,23 +970,55 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     ];
     return { client, revision };
   }
-  /** Release only the session attached to this project's running application. */
+  private testRecovery?: Promise<void>;
+  private testPause?: { project: string; inspector: ManagedInspector; panel: ManagedPanel; client: JsonRpcClient; process?: ManagedProcessIdentity; count: number; ready: Promise<void> };
+  /** Keep the inspector released until every overlapping run finishes. */
   async pauseForTests(project: Project): Promise<() => Promise<void>> {
-    const inspector = this.managedInspector, panel = this.managedPanel, client = this.client;
-    const process = inspector?.sessionInfo?.process;
-    if (!inspector || !panel || !client || !process || this.project?.root.toString() !== project.root.toString()) return async () => {};
-    const status = await client.request<AppStatusResult>("app.status", {}).catch(() => undefined);
-    if (!status?.running || !status.pids.includes(process.pid) || this.managedInspector !== inspector) return async () => {};
-    await panel.pauseForTests();
+    const key = project.root.toString();
+    let pause = this.testPause;
+    if (pause && pause.project === key && pause.inspector === this.managedInspector && pause.panel === this.managedPanel) {
+      if (pause.count++ === 0) {
+        const active = pause;
+        pause.ready = pause.panel.pauseForTests().then(process => { active.process = process ?? active.process; });
+      }
+    } else {
+      const inspector = this.managedInspector, panel = this.managedPanel, client = this.client;
+      const process = inspector?.sessionInfo?.process;
+      if (!inspector || !panel || !client || this.project?.root.toString() !== key) return async () => {};
+      pause = { project: key, inspector, panel, client, process, count: 1, ready: Promise.resolve() };
+      this.testPause = pause;
+      const active = pause;
+      pause.ready = panel.pauseForTests().then(target => { active.process = target ?? active.process; });
+    }
+    const currentPause = pause;
+    try { await currentPause.ready; } catch (error) { if (this.testPause === currentPause) this.testPause = undefined; throw error; }
+    let resumed = false;
     return async () => {
-      if (this.managedInspector !== inspector || this.disposed) return;
+      if (resumed) return;
+      resumed = true;
+      if (--currentPause.count || this.testPause !== currentPause) return;
+      if (this.managedInspector !== currentPause.inspector || this.disposed) { this.testPause = undefined; return; }
+      const { client, process, inspector, panel } = currentPause;
+      const status = await client.request<AppStatusResult>("app.status", {}).catch(() => undefined);
+      if (currentPause.count || this.testPause !== currentPause) return;
+      if (this.testRecovery) await this.testRecovery;
+      if (currentPause.count || this.testPause !== currentPause) return;
       panel.resumeAfterTests();
-      const current = await client.request<AppStatusResult>("app.status", {}).catch(() => undefined);
-      if (!current?.running || !current.pids.includes(process.pid) || this.managedInspector !== inspector) return;
-      await this.recoverStale(process);
-      if (this.managedInspector !== inspector || inspector.sessionInfo) return;
+      if (this.managedInspector !== inspector) return;
+      if (!process || !status?.running || !status.pids.includes(process.pid)) {
+        await this.refresh();
+        if (!currentPause.count && this.testPause === currentPause) this.testPause = undefined;
+        return;
+      }
+      // Attach before restoring the tree: otherwise restoring a stale path can attach
+      // during recovery and leave the selected panel bound to its old handle.
       const root = this.rootNodes.find((node) => node.info.processId === process.pid);
-      if (root && await inspector.attachTree(root.nodeId, process, true)) await this.recoverStale(process, true);
+      if (root) await inspector.attachTree(root.nodeId, process, true);
+      if (currentPause.count || this.managedInspector !== inspector) return;
+      const recovery = this.recoverStale(process, !!inspector.sessionInfo);
+      this.testRecovery = recovery;
+      try { await recovery; } finally { if (this.testRecovery === recovery) this.testRecovery = undefined; }
+      if (!currentPause.count && this.testPause === currentPause) this.testPause = undefined;
     };
   }
   async refresh(): Promise<void> {
@@ -1298,12 +1330,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           if (!announce) return;
           this.loadSelectionDetails(client, picked.node.nodeId, selection);
           const choice = await vscode.window.showInformationMessage(
-            "Picked " +
-              picked.node.info.controlType +
-              ' "' +
-              picked.node.info.name +
-              '"',
-            "Open Spy",
+            "Picked " + picked.node.info.controlType + (picked.node.info.name ? ` "${picked.node.info.name}"` : ""),
+            ...(this.view?.visible ? [] : ["Open Spy"]),
           );
           if (choice)
             await vscode.commands.executeCommand("wintestkit.spy.focus");
@@ -1638,7 +1666,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   }
   /** `keepSession`: the inspector has just attached again, so only the tree and its selected handle are replaced. */
   private async recoverStale(process?: ManagedProcessIdentity, keepSession = false): Promise<void> {
-    if (this.recovering || this.disposed || !this.client || this.pickSession || this.revealing) return;
+    if (this.testPause?.count || this.recovering || this.disposed || !this.client || this.pickSession || this.revealing) return;
     this.recovering = true;
     this.recoveryFailures.clear();
     this.recoveryProcess = process ?? this.managedInspector?.sessionInfo?.process;
@@ -1866,7 +1894,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       return;
     }
     if (message.type === "propertiesReady") return;
-    if (message.type.startsWith("managed")) { await this.managedPanel?.handle(message as import("./messages").ManagedRequest); return; }
+    if (message.type.startsWith("managed")) {
+      try { await this.managedPanel?.handle(message as import("./messages").ManagedRequest); }
+      finally { if (message.type === "managedRead") this.post({ type: "managedReadComplete" }); }
+      return;
+    }
     if (message.type === "tour") {
       const setup = this.setup;
       if (setup?.tour?.phase !== "extras") return;

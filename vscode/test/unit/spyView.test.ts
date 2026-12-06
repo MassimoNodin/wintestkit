@@ -170,6 +170,43 @@ describe("Spy view bridge", () => {
     mocks.projectListeners.splice(0);
     mocks.previews.mockReset().mockResolvedValue(undefined);
   });
+  it("keeps the Spy paused for overlapping runs and restores its selection after reattachment", async () => {
+    const fixture = await create();
+    const process = { pid: 42, creationTimeUtc: "start" };
+    const inspector = { sessionInfo: { process }, attachTree: vi.fn(async () => { inspector.sessionInfo = { process }; return true; }) };
+    const panel = { pauseForTests: vi.fn(async () => { inspector.sessionInfo = undefined as never; }), resumeAfterTests: vi.fn() };
+    const host = fixture.provider as unknown as { project: unknown; client: unknown; managedInspector: unknown; managedPanel: unknown; rootNodes: unknown[]; recoverStale: (process: unknown, keep: boolean) => Promise<void> };
+    host.project = { root: { toString: () => "demo" } }; host.client = fixture.client;
+    host.managedInspector = inspector; host.managedPanel = panel;
+    host.rootNodes = [{ nodeId: "window", info: { processId: 42 } }];
+    mocks.request.mockImplementation(async (method: string) => method === "app.status" ? { running: true, pids: [42] } : {});
+    const recovery = vi.spyOn(host, "recoverStale").mockResolvedValue();
+    const project = host.project as never;
+    const first = await fixture.provider.pauseForTests(project);
+    const second = await fixture.provider.pauseForTests(project);
+    expect(panel.pauseForTests).toHaveBeenCalledOnce();
+    await first();
+    expect(panel.resumeAfterTests).not.toHaveBeenCalled();
+    expect(inspector.attachTree).not.toHaveBeenCalled();
+    await second();
+    expect(panel.resumeAfterTests).toHaveBeenCalledOnce();
+    expect(inspector.attachTree).toHaveBeenCalledWith("window", process, true);
+    expect(recovery).toHaveBeenCalledWith(process, true);
+  });
+  it("refreshes the Spy when the application closes during a run", async () => {
+    const fixture = await create();
+    const process = { pid: 42, creationTimeUtc: "start" };
+    const inspector = { sessionInfo: { process }, attachTree: vi.fn() };
+    const panel = { pauseForTests: vi.fn(async () => {}), resumeAfterTests: vi.fn() };
+    const host = fixture.provider as unknown as { project: unknown; client: unknown; managedInspector: unknown; managedPanel: unknown };
+    host.project = { root: { toString: () => "demo" } }; host.client = fixture.client; host.managedInspector = inspector; host.managedPanel = panel;
+    mocks.request.mockResolvedValue({ running: false, pids: [] });
+    const refresh = vi.spyOn(fixture.provider, "refresh").mockResolvedValue();
+    const resume = await fixture.provider.pauseForTests(host.project as never);
+    await resume();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(inspector.attachTree).not.toHaveBeenCalled();
+  });
   it("recovers a stale managed tree node once and exposes retry if recovery also fails", async () => {
     mocks.request.mockImplementation(async (method: string) => {
       if (method === "inspect.children") throw new RpcError(-32000, "stale", { code: "objectStale" });

@@ -36,7 +36,7 @@
     const data = managedSnapshot; if (!data) return;
     element("managed-panel").hidden = propertiesView || !data.visible || !selectedWpf;
     element("managed-state").textContent = data.state === "attach failed" ? "Couldn't connect" : data.state;
-    element("managed-explanation").textContent = data.failure ? attachHeader(data.failure) : (managedMessages[data.state] || "") + (data.state === "not installed" ? " " + data.install : "");
+    element("managed-explanation").textContent = data.pausedForTests ? "Paused while tests run." : data.failure ? attachHeader(data.failure) : (managedMessages[data.state] || "") + (data.state === "not installed" ? " " + data.install : "");
     element("managed-failure-actions").replaceChildren(failureButtons(data.failure));
     element("managed-install-copy").hidden = data.state !== "not installed";
     const root = element("managed-groups"), wpfRoot = element("wpf-managed-groups"); root.replaceChildren(); wpfRoot.replaceChildren();
@@ -87,7 +87,7 @@
   element("managed-install-copy").addEventListener("click", () => post("copy", { text: 'pip install "wintestkit[inspector]"' }));
   element("managed-search").addEventListener("input", renderManaged);
   element("managed-read-visible").addEventListener("click", () => { const checks = [...document.querySelectorAll("#managed-groups .managed-check:checked")].filter((check) => !check.disabled).slice(0, 32); if (checks.length) post("managedReadVisible", { memberKeys: checks.map((check) => check.dataset.key), scopes: checks.map((check) => check.dataset.scope) }); });
-  window["addEventListener"]("message", (event) => { const data = event.data; if (data?.type !== "managedPanel" || data.sequence < managedSequence) return; managedSequence = data.sequence; managedSnapshot = data; renderManaged(); renderSidebar(); });
+  window["addEventListener"]("message", (event) => { const data = event.data; if (data?.type === "managedReadComplete") { renderSidebar(); pendingReadPlace = undefined; return; } if (data?.type !== "managedPanel" || data.sequence < managedSequence) return; managedSequence = data.sequence; managedSnapshot = data; renderManaged(); renderSidebar(); });
 
   let tutorialView;
   let tutorialTarget;
@@ -659,10 +659,10 @@
     element("property-groups").hidden = !hasDetails;
     element("sidebar-inspector").hidden = !hasDetails;
     element("definitions-group").hidden = !hasDetails;
-    element("properties-empty").hidden = hasDetails;
+    element("properties-empty").hidden = hasDetails || !!detailsFailure;
     element("locator-panel").hidden = !hasDetails;
     element("selection-summary").hidden = !hasDetails && !selected;
-    element("details-empty").hidden = hasDetails;
+    element("details-empty").hidden = hasDetails || (propertiesView && !!detailsFailure);
     if (!hasDetails) {
       if (selecting || detailTasks.length)
         emptyState(
@@ -855,7 +855,7 @@
     if (entry.kind === "scalar") return scalarText(entry.value);
     return typeof entry.status === "string" ? entry.status.slice(0, 500) : "—";
   };
-  const failedProperty = (entry, summary) => entry.kind === "error" || /^\s*[✗✘]/.test(summary);
+  const failedProperty = (entry, summary) => entry.kind === "error" || (entry.kind === "unavailable" && typeof entry.status === "string" && !!entry.status.trim() && !/^(?:not available|unavailable|not supported|unsupported|unknown|n\/a)[.!]?$/i.test(entry.status.trim())) || /^\s*[✗✘]/.test(summary);
   // The described properties plus any flat value the server sent without a description.
   const propertyEntries = (properties, inspection) => {
     const byName = new Map();
@@ -1597,9 +1597,10 @@
   const scheduleSticky = () => { if (stickyFrame) return; stickyFrame = true; requestAnimationFrame(() => { stickyFrame = false; layoutStickyParents(); }); };
   document.addEventListener("scroll", scheduleSticky, { capture: true, passive: true });
   window.addEventListener("resize", scheduleSticky);
+  let pendingReadPlace;
   function renderSidebar() {
     const body = element("sidebar-rows"), empty = element("sidebar-empty");
-    const place = readerPlace();
+    const place = pendingReadPlace || readerPlace();
     const focusedKey = document.activeElement?.closest?.("tr.sidebar-row")?.dataset?.key;
     const formField = document.activeElement?.closest?.("tr.invoke-row") ? document.activeElement : undefined;
     const formFocus = formField && { id: formField.id, caret: typeof formField.selectionStart === "number" ? [formField.selectionStart, formField.selectionEnd] : undefined };
@@ -1616,11 +1617,11 @@
     // Values that timed out one by one mean the UI thread is busy even when the request itself answered.
     const busyRead = selectedWpf && !!managedSnapshot?.busyRead && !entry?.wpfBlocked && !managedSnapshot?.failure;
     const sidebarFailure = entry?.wpfBlocked || managedSnapshot?.failure;
-    status.hidden = !!managedSnapshot?.loading || !selectedWpf || (!sidebarFailure && !busyRead && !(entry?.wpfMissing || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
-    element("sidebar-attach-status").textContent = busyRead ? BUSY_READ_NOTE : entry?.wpfBlocked ? attachHeader(entry.wpfBlocked) : managedSnapshot?.failure ? attachHeader(managedSnapshot.failure) : (managedMessages[managedSnapshot?.state] || "Details are not loaded. Select an element to try again.");
+    status.hidden = !!managedSnapshot?.loading || !selectedWpf || (!sidebarFailure && !busyRead && !managedSnapshot?.pausedForTests && !(entry?.wpfMissing || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
+    element("sidebar-attach-status").textContent = managedSnapshot?.pausedForTests ? "Paused while tests run." : busyRead ? BUSY_READ_NOTE : entry?.wpfBlocked ? attachHeader(entry.wpfBlocked) : managedSnapshot?.failure ? attachHeader(managedSnapshot.failure) : (managedMessages[managedSnapshot?.state] || "Details are not loaded. Select an element to try again.");
     if (sidebarFailure?.actions?.length) element("sidebar-attach-status").append(" ", failureButtons(sidebarFailure));
-    element("wpf-details-attach").hidden = busyRead || !!sidebarFailure;
-    sidebarActions.hidden = !selectedWpf || managedSnapshot?.state !== "ready";
+    element("wpf-details-attach").hidden = !!managedSnapshot?.pausedForTests || busyRead || !!sidebarFailure;
+    sidebarActions.hidden = !selectedWpf || !!managedSnapshot?.pausedForTests || managedSnapshot?.state !== "ready";
     if (sidebarActions.hidden) sidebarActions.open = false;
     const query = sidebarSearch.value.trim().toLowerCase();
     let count = 0;
@@ -1710,7 +1711,7 @@
           if (invoke) { icon.className = "codicon codicon-play"; icon.setAttribute("aria-hidden", "true"); button.append(icon); } else button.innerHTML = ROW_ICONS.refresh;
           let pointerPlace;
           if (!invoke) button.addEventListener("pointerdown", (event) => { pointerPlace = readerPlace(); event.preventDefault(); });
-          button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { keepReaderPlace(pointerPlace); pointerPlace = undefined; post("managedRead", item.menu.address); } }); actions.append(button);
+          button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { pendingReadPlace = pointerPlace || readerPlace(); keepReaderPlace(pendingReadPlace); pointerPlace = undefined; post("managedRead", item.menu.address); } }); actions.append(button);
         }
         row.tabIndex = 0;
         if (item.link) { th.colSpan = 2; row.append(th, value); } else row.append(th, value, actions); body.append(row); count++;
@@ -1847,6 +1848,7 @@
       element(id).title = labelCopy[field] ? title : templateParts ? "This label includes template parts, so it can't be used in code. Turn off Show template parts to copy a usable label." : "This object has no label the Python library can read";
     }
     fitNameColumn();
+    layoutStickyParents();
     keepReaderPlace(place);
     layoutStickyParents();
     if (focusedKey !== undefined) rowByKey(focusedKey)?.focus({ preventScroll: true });
@@ -2970,7 +2972,7 @@
     } else if (message.type === "error") {
       revealNote = "";
       if (failureTarget === "details") { detailsFailure = message.failure; hasDetails = false; selecting = false; } else treeFailure = message.failure;
-      if (propertiesView && failureTarget === "details") renderObjectPreview(undefined, message.failure ? attachHeader(message.failure) : message.message);
+      if (propertiesView && failureTarget === "details") renderObjectPreview(undefined, undefined);
       if (propertiesView) { element("properties-view-status").textContent = message.failure ? message.failure.title + " " + message.failure.nextStep : message.message; element("properties-view-status").hidden = false; if (message.failure) element("properties-view-status").append(" ", failureButtons(message.failure)); }
       if (failureTarget === "details") detailsError = message.message || message.failure?.title || "Could not inspect this element.";
       else treeError = message.message || message.failure?.title || "Could not load the Spy tree.";

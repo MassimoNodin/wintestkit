@@ -607,7 +607,11 @@ it.each(["spy-view", "properties-view"])("shows gone element actions in %s", (su
   buttons.forEach(button => button.click());
   expect(posts).toContainEqual({ type: "errorAction", action: "refresh", failureId: "gone" });
   expect(posts).toContainEqual({ type: "errorAction", action: "pickAgain", failureId: "gone" });
-  if (surface === "properties-view") expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toBe("This element is gone (its window may have closed). Refresh the Spy tree or pick the element again.");
+  if (surface === "properties-view") {
+    expect(dom.window.document.querySelector<HTMLElement>("#properties-empty")!.hidden).toBe(true);
+    expect(dom.window.document.querySelector<HTMLElement>("#details-empty")!.hidden).toBe(true);
+    expect(dom.window.document.querySelector("#object-preview-status")?.textContent).not.toContain("This element is gone");
+  }
   send({ type: "roots", nodes: [] });
   expect(dom.window.document.querySelector("#hint")?.textContent).not.toContain("This element is gone");
   expect(dom.window.document.querySelector("#properties-view-status")?.textContent).not.toContain("This element is gone");

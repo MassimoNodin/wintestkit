@@ -64,6 +64,7 @@ export type SpyRequest =
   | { type: "openPreview"; view: "element" | "window"; dataUrl: string }
   | { type: "openDefinition"; id: string };
 export type SpyResponse =
+  | { type: "managedReadComplete" }
   | { type: "helperReadResult"; nodeId: string; name: string; value?: string | boolean | null; error?: string }
   | { type: "compatibilityBlocked"; message: string; label: string }
   | { type: "propertiesVisibility"; visible: boolean }

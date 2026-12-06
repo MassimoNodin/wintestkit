@@ -2631,6 +2631,24 @@ describe("managed sidebar layout regressions", () => {
     expect(top).toBe((net + 2) * 30);
     expect(view.errors).toEqual([]);
   });
+  it("marks unavailable properties with failure messages", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    const properties = { ...presenterProperties, uia: { properties: {}, inspection: [
+      { name: "Broken", kind: "unavailable", status: "Access denied" },
+      { name: "Missing", kind: "unavailable", status: "Not available" },
+    ] } };
+    view.send(...hostSession(), { type: "selected", nodeId: "presenter", properties });
+    expect(view.value("Broken")).toBe("\u2717 Couldn't read");
+    expect(view.doc.querySelector<HTMLElement>('[data-name="Broken"] td')?.title).toBe("Access denied");
+    expect(view.value("Missing")).toBe("Not available");
+  });
+  it("shows the paused status while tests run", () => {
+    const view = open("properties-view"); view.send(...hostSession());
+    view.send(managed({ sequence: 2, pausedForTests: true, state: "detached (idle)", object: undefined, rows: [] }));
+    expect(view.visible("#wpf-details-note")).toBe(true);
+    expect(view.text("#sidebar-attach-status")).toBe("Paused while tests run.");
+    expect(view.visibleButtons("Attach")).toHaveLength(0);
+  });
   it("keeps the reader's place when reading a sticky parent again", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
     view.send(managed({ sequence: 2, rows: [{ id: "root", member: member("Container"), value: { status: "ok", kind: "object" }, children: [{ member: member("Child"), value: { status: "ok", kind: "string", scalar: "old" } }] }] }));
@@ -2651,6 +2669,12 @@ describe("managed sidebar layout regressions", () => {
     button.click();
     expect(top).toBe(400);
     expect(view.posts).toContainEqual({ type: "managedRead", memberKey: "clr:Container" });
+    const clear = rows.replaceChildren.bind(rows);
+    rows.replaceChildren = (...nodes: (Node | string)[]) => { top = 0; clear(...nodes); };
+    view.send(managed({ sequence: 3, rows: [{ id: "root", member: member("Container"), value: { status: "ok", kind: "object" }, children: [{ member: member("Child"), value: { status: "ok", kind: "string", scalar: "old" } }] }] }));
+    expect(top).toBe(400);
+    view.send(managed({ sequence: 4, rows: [{ id: "root", member: member("Container"), value: { status: "ok", kind: "object" } }] }), { type: "managedReadComplete" });
+    expect(top).toBe(400);
   });
   it("keeps nested fields together, distinguishes duplicates, and scrolls to the parent", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());

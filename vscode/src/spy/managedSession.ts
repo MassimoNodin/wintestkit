@@ -101,6 +101,7 @@ export class ManagedInspector {
   /** What identify and attach told the host about each node and session, so a failure before identify still names its target. */
   private targets = new Map<string, { executable: string; process: { pid: number; creationTimeUtc: string } }>();
   private session?: InspectManagedAttachResult;
+  private readonly attachedProcesses = new Set<string>();
   private nodeId?: string;
   private sequence = 0;
   private handles = new Set<string>();
@@ -202,10 +203,12 @@ export class ManagedInspector {
     void pending.finally(() => this.pendingAttachments.delete(pending)).catch(() => {});
     return pending;
   }
-  async pauseForTests(): Promise<void> {
+  async pauseForTests(): Promise<{ pid: number; creationTimeUtc: string } | undefined> {
     this.pausedForTests = true;
     await Promise.allSettled([...this.pendingAttachments]);
+    const process = this.session?.process;
     await this.detach();
+    return process;
   }
   resumeAfterTests(): void { this.pausedForTests = false; }
   async attach(): Promise<InspectManagedAttachResult | undefined> {
@@ -225,9 +228,13 @@ export class ManagedInspector {
       if (this.session?.state === "ready" && identityKey(this.session.process) === identityKey(facts.process)) { this.state = "ready"; this.lastFailureKey = undefined; return this.session; }
       if (!await confirmProcess(facts) || !this.current(seq, node, oldSession)) return;
       const session = await this.client.request<InspectManagedAttachResult>("inspect.managed.attach", { process: facts.process, ...(this.capability ? { hostCapability: this.capability } : {}) });
-      if (!this.current(seq, node, oldSession)) return;
+      if (!this.current(seq, node, oldSession)) {
+        if (session.state === "ready" && this.session?.sessionId !== session.sessionId)
+          await this.client.request("inspect.managed.detach", { sessionId: session.sessionId }).catch(() => {});
+        return;
+      }
       if (session.state !== "ready") { this.fail({ message: `Inspector attachment ended in state ${session.state}`, data: { code: session.error || "attachFailed" } }, facts); return; }
-      this.flushStalls(); this.session = session; this.state = "ready"; this.lastFailureKey = undefined;
+      this.flushStalls(); this.session = session; this.attachedProcesses.add(identityKey(session.process)); this.state = "ready"; this.lastFailureKey = undefined;
       this.rememberTarget(`session:${session.sessionId}`, { executable: facts.executable, process: facts.process });
       // The selected node is a handle of the session that was detached: the tree walks again so it and its handles are new.
       if (this.nodeIsStale()) this.onReattached?.(session.process);
@@ -256,10 +263,10 @@ export class ManagedInspector {
         this.treeFailure = managedFailure({ message: "The target process changed.", data: { code: "processChanged", hint: "Refresh the object tree and try again." } });
         return false;
       }
-      if (automatic && !facts.appUnderTest && !isManagedProcessConfirmed(process)) return false;
-      if (!await confirmProcess(facts)) return false;
+      if (automatic && !facts.appUnderTest && !isManagedProcessConfirmed(process) && !this.attachedProcesses.has(identityKey(process))) return false;
+      if (!this.attachedProcesses.has(identityKey(process)) && !await confirmProcess(facts)) return false;
       const result = await this.client.request<InspectManagedAttachResult>("inspect.managed.attach", { process, ...(this.capability ? { hostCapability: this.capability } : {}) });
-      if (result.state === "ready") { this.flushStalls(); this.session = { ...result, process: { ...result.process } }; this.state = "ready"; this.failure = undefined; this.lastFailureKey = undefined; this.rememberTarget(`session:${result.sessionId}`, { executable: facts.executable, process: facts.process }); }
+      if (result.state === "ready") { this.flushStalls(); this.session = { ...result, process: { ...result.process } }; this.attachedProcesses.add(identityKey(process)); this.state = "ready"; this.failure = undefined; this.lastFailureKey = undefined; this.rememberTarget(`session:${result.sessionId}`, { executable: facts.executable, process: facts.process }); }
       if (result.state !== "ready") { this.treeFailure = this.fail({ message: `Inspector attachment ended in state ${result.state}`, data: { code: result.error || "attachFailed" } }, facts); }
       return result.state === "ready";
     } catch (error) {
@@ -269,6 +276,9 @@ export class ManagedInspector {
   }
   async reuseTreeSession(nodeId: string): Promise<void> {
     if (this.pausedForTests || !this.visible || nodeId !== this.nodeId) return;
+    return this.trackAttachment(() => this.reuseTreeSessionImpl(nodeId));
+  }
+  private async reuseTreeSessionImpl(nodeId: string): Promise<void> {
     const sequence = this.sequence, oldSession = this.session?.sessionId;
     let facts: InspectManagedIdentifyResult | undefined;
     try {
