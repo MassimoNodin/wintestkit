@@ -359,7 +359,7 @@ def test_failure_message_is_exact(
     )
     assert steps[0].status == "failed"
     assert steps[0].error is not None
-    assert steps[0].error["type"] == "AssertionError"
+    assert steps[0].error["type"] == "ExpectationError"
 
 
 def test_failure_after_custom_timeout(

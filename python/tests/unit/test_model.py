@@ -731,7 +731,7 @@ def test_resolve_error_message_carries_the_diagnostic(page: MainPage, recorder: 
     recorder.error = not_found('No element matches Button[name="Sign in"] in Window "WTK Demo"')
     with pytest.raises(ElementNotFoundError) as exc_info:
         page.sign_in.resolve(timeout=0)
-    assert str(exc_info.value).startswith("Couldn't find MainPage.sign_in.")
+    assert str(exc_info.value).startswith("Couldn't find MainPage.sign_in in DemoApp.")
     assert exc_info.value.diagnostic.message == str(exc_info.value)
 
 

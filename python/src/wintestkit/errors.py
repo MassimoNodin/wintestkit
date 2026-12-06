@@ -33,6 +33,10 @@ class WtkError(Exception):
         return {"type": type(self).__name__, "message": str(self)}
 
 
+class ExpectationError(WtkError, AssertionError):
+    """An expectation did not hold within its timeout."""
+
+
 class ConfigError(WtkError):
     """Invalid ``[tool.wintestkit]`` configuration or command-line flag."""
 

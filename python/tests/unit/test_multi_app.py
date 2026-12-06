@@ -491,7 +491,7 @@ def test_running_launch_without_window_terminates_only_its_process(
     )
     monkeypatch.setattr("wintestkit.app.subprocess.Popen", lambda *a, **kw: popen)
     monkeypatch.setattr(App, "kill", lambda self: pytest.fail("killed processes by exe name"))
-    with pytest.raises(AppError, match=r"Stub\.exe did not show a window"):
+    with pytest.raises(AppError, match=r"Stub did not show a window"):
         App.launch(stub_launch.exe, startup_timeout=0)
     assert stopped == ["terminate"]
 

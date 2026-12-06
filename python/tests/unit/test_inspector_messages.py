@@ -21,6 +21,7 @@ def test_catalogue_is_plain(code: str) -> None:
 
 def test_friendly_app_names() -> None:
     assert friendly_app("Orders", "Other.exe") == "Orders"
+    assert friendly_app("Demo.EXE") == "Demo"
     assert friendly_app(executable=r"C:\Apps\Calculator.exe") == "Calculator"
     assert friendly_app() == "the application"
     assert inspector_message("processExited", "Orders")[0] == "Orders has closed."

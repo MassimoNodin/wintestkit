@@ -76,10 +76,17 @@ def test_locator_failure_first_line_names_element(kind: str) -> None:
 
     diagnostic = Diagnostic(kind, "technical details", "locator", 'Window "Orders - Main"', 2)
     error = (AmbiguousElementError if kind == "ambiguous" else ElementNotFoundError)(diagnostic)
-    named = BoundControl.named_error(SimpleNamespace(qualname="Page.dialog"), error)
+    named = BoundControl.named_error(
+        SimpleNamespace(
+            qualname="Page.dialog",
+            page=SimpleNamespace(app=SimpleNamespace(process_name="Demo.exe")),
+        ),
+        error,
+    )
     first = str(named).splitlines()[0]
     assert "Page.dialog" in first
-    assert "Orders - Main" in first
+    assert "Demo" in first
+    assert "Orders - Main" not in first
     assert not re.search(
         r"\b(?:UIA|agent|payload|session|node|runtime id|dispatcher|deadline|budget|"
         r"peer|hwnd|COM|PID|handle|[A-Za-z]+Pattern|[A-Za-z]+Error)\b|\*\[|WPFObject\(",

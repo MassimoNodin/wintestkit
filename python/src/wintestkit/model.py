@@ -1169,8 +1169,12 @@ class BoundControl(_BoundBase):
     def named_error(self, error: LocatorError) -> LocatorError:
         __tracebackhide__ = True
         diagnostic = error.diagnostic
-        window = re.search(r'\bWindow(?: #[^ ]+)? "([^"\r\n]+)"', diagnostic.searched_in)
-        location = f" in {window.group(1)}" if window else ""
+        from wintestkit.inspector.messages import friendly_app
+
+        page = getattr(self, "page", None)
+        app = getattr(page, "app", None)
+        process = getattr(app, "process_name", None)
+        location = f" in {friendly_app(process)}" if process else ""
         if isinstance(error, AmbiguousElementError):
             first = (
                 f"{self.qualname} matches {diagnostic.match_count} elements{location}. "

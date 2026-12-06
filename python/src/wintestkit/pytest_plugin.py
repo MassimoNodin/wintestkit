@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from _pytest._code.code import ReprFileLocation, TerminalRepr
 
 from wintestkit import __version__, runtime
 from wintestkit import artifacts as artifact_files
@@ -65,6 +66,43 @@ _ENV_VARS = (
     "WTK_REPLAY_MAX_BYTES",
     "WTK_OBJECT_PREVIEWS",
 )
+
+
+class _PlainWtkRepr(TerminalRepr):
+    """Show user locations and one copy of the error, without exception chains."""
+
+    def __init__(self, excinfo: pytest.ExceptionInfo[BaseException], item: pytest.Item) -> None:
+        self.message = str(excinfo.value)
+        root = item.config.invocation_params.dir
+        self.frames: list[tuple[str, int, str, str]] = []
+        for entry in excinfo.traceback:
+            if entry.frame.f_globals.get("__name__", "").startswith(
+                ("wintestkit.", "_pytest.", "pytest.", "pluggy.")
+            ):
+                continue
+            try:
+                path = os.path.relpath(entry.path, root)
+            except ValueError:
+                path = str(entry.path)
+            try:
+                source = str(entry.statement).strip()
+            except Exception:
+                source = ""
+            self.frames.append((path, entry.lineno + 1, entry.name, source))
+        if not self.frames:
+            path, line, name = item.location
+            self.frames = [(path, (line or 0) + 1, name, "")]
+        path, line, _, _ = self.frames[-1]
+        first = self.message.splitlines()[0] if self.message else type(excinfo.value).__name__
+        self.reprcrash = ReprFileLocation(path, line, first)
+
+    def toterminal(self, tw: Any) -> None:
+        for path, line, name, source in self.frames:
+            if source:
+                tw.line(f"    {source}")
+            tw.line(f"{path}:{line}: in {name}")
+        for line in self.message.splitlines():
+            tw.line(f"E       {line}")
 
 
 def _funcarg(item: Any, name: str) -> Any:
@@ -554,16 +592,7 @@ class _Controller:
         if report.when == "setup" and run.replay is not None:
             self._replay_window(run.replay, _funcarg(item, "app"))
         if call.excinfo is not None and isinstance(call.excinfo.value, WtkError):
-            representation: Any = report.longrepr
-            if hasattr(representation, "reprcrash") and representation.reprcrash is not None:
-                representation.reprcrash.message = str(call.excinfo.value).splitlines()[0]
-                for entry in representation.reprtraceback.reprentries:
-                    if getattr(entry, "reprfileloc", None) is not None:
-                        entry.reprfileloc.message = str(call.excinfo.value).splitlines()[0]
-                    if hasattr(entry, "lines"):
-                        error_type = type(call.excinfo.value)
-                        prefix = f"{error_type.__module__}.{error_type.__name__}: "
-                        entry.lines = [str(line).replace(prefix, "", 1) for line in entry.lines]
+            report.longrepr = _PlainWtkRepr(call.excinfo, item)
         if call.excinfo is not None:
             run.exceptions[report.when or "call"] = call.excinfo
         tree_diff_enabled = bool(self.pytest_config.getoption("wtk_ui_tree_diff", False))
@@ -843,7 +872,9 @@ def _app_name(config: WtkConfig) -> str:
     settings = config.app
     if settings is None:
         return "the app"
-    return settings.process or (Path(settings.path).name if settings.path else "the app")
+    from wintestkit.inspector.messages import friendly_app
+
+    return friendly_app(settings.process, str(settings.path) if settings.path else None)
 
 
 def _app_path(config: WtkConfig) -> str:
@@ -869,21 +900,10 @@ class _AttachNotRunning(AttachNotRunningError, pytest.fail.Exception):
     """
 
     def __init__(self, process: str) -> None:
-        message = "\n".join(
-            [
-                'THE APP WAS NOT LAUNCHED: the launch mode is "attach".',
-                "",
-                "Attach mode only connects to an app that is already running; WinTestKit never "
-                "starts it.",
-                f"{process} is not running, so there was nothing to attach to and the tests did "
-                "not run.",
-                "",
-                "To fix this, either:",
-                f"  - start {process} yourself and run the tests again, or",
-                '  - switch the launch mode to "Launch for tests" (Test Target in the editor, '
-                "or launch: per-test in the settings) so WinTestKit starts the app for you.",
-            ]
-        )
+        from wintestkit.inspector.messages import friendly_app
+
+        name = friendly_app(process)
+        message = f"{name} is not running. Start it or change the launch mode."
         AttachNotRunningError.__init__(self, message)
         pytest.fail.Exception.__init__(self, message, pytrace=False)
 

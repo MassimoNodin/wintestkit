@@ -167,10 +167,8 @@ for _code in ("invalidParams", "internalError", "attachFailed"):
 
 def friendly_app(configured_name: str | None = None, executable: str | None = None) -> str:
     """Choose a display name for the relevant application."""
-    if configured_name:
-        return configured_name
-    if executable:
-        name = ntpath.basename(executable)
+    if configured_name or executable:
+        name = ntpath.basename(configured_name or executable or "")
         return name[:-4] if name.lower().endswith(".exe") else name
     return "the application"
 

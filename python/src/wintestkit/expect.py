@@ -17,6 +17,7 @@ from wintestkit.engine import actions, conditions, pseudo, table, waits
 from wintestkit.engine.resolve import wait_link
 from wintestkit.errors import (
     AmbiguousElementError,
+    ExpectationError,
     InspectorDeadlineError,
     LocatorError,
     UIAError,
@@ -267,7 +268,7 @@ class Expectation:
                 lines.extend(self._locator_error.diagnostic.format().splitlines())
             else:
                 lines.append(f"  Locator: {locator_text}")
-            raise AssertionError("\n".join(lines))
+            raise ExpectationError("\n".join(lines))
 
     # -- assertions -----------------------------------------------------------------------------
 
