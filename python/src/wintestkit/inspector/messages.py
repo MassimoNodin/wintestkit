@@ -208,6 +208,7 @@ def inspector_message(code: str, app: str | None = None) -> tuple[str, str, list
 
 def version_mismatch_title(loaded: str, installed: str) -> str:
     """Describe the direction only for versions whose ordering is understood."""
+
     def parse(version: str) -> tuple[tuple[int, ...], int, int] | None:
         match = re.fullmatch(r"(\d+(?:\.\d+)*)(?:(a|b|rc)(\d+))?", version)
         if not match:

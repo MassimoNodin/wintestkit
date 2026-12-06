@@ -568,11 +568,17 @@ def test_hello_rejects_mismatch_without_leaking_token(
     assert transport.closed
 
 
-@pytest.mark.parametrize(("version", "wording"), [("0.9", "an older"), ("2.0", "a newer"), ("unknown", "a different")])
+@pytest.mark.parametrize(
+    ("version", "wording"), [("0.9", "an older"), ("2.0", "a newer"), ("unknown", "a different")]
+)
 def test_hello_reports_version_direction(version: str, wording: str) -> None:
-    transport = ScriptedTransport(lambda request: {"id": request["id"], "result": hello(agentVersion=version)})
+    transport = ScriptedTransport(
+        lambda request: {"id": request["id"], "result": hello(agentVersion=version)}
+    )
     with pytest.raises(InspectorUnavailableError) as error:
-        InspectorClient.authenticate(transport, FACTS, "session", TOKEN, "1", deadline=time.monotonic() + 1)
+        InspectorClient.authenticate(
+            transport, FACTS, "session", TOKEN, "1", deadline=time.monotonic() + 1
+        )
     error.value.set_app("Demo")
     assert error.value.title == f"Demo is using the inspector from {wording} WinTestKit version."
 
