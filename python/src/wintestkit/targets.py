@@ -407,9 +407,9 @@ def _check_diagnostic(diagnostic: Any, bound: Any) -> str:
     while inner.within is not None:
         inner = inner.within
     if inner.kind == "window_not_found":
-        text = f"Not found: the window matched nothing: {inner.message}"
+        text = f"The window matched nothing: {inner.message}"
     elif diagnostic.kind == "within_failed":
-        text = f"Not found: the scope or root matched nothing: {inner.message}"
+        text = f"The scope or root matched nothing: {inner.message}"
     else:
         locator = getattr(bound, "locator", None)
         automation_id = getattr(locator, "automation_id", None)
@@ -422,12 +422,9 @@ def _check_diagnostic(diagnostic: Any, bound: Any) -> str:
             and not getattr(locator, "any_of", ())
             and getattr(locator, "has", None) is None
         ):
-            text = (
-                "Not found: the window matched, but no descendant has automation_id "
-                f"{automation_id!r}."
-            )
+            text = f"The window matched, but no descendant has automation_id {automation_id!r}."
         else:
-            text = f"Not found: {inner.message}."
+            text = f"{inner.message}"
     candidates = inner.candidates[:3]
     if candidates:
         names: list[str] = []

@@ -351,7 +351,8 @@ def test_failure_message_is_exact(
     with pytest.raises(AssertionError) as exc_info:
         expect(page.status).to_have_text("Welcome, admin")
     assert str(exc_info.value) == (
-        'expect(MainPage.status).to_have_text("Welcome, admin") failed after 2.0s\n'
+        'MainPage.status didn\'t satisfy "Welcome, admin" after 2 s. Check the element, or wait longer with timeout=.\n'
+        '  Check: expect(MainPage.status).to_have_text("Welcome, admin")\n'
         '  Expected: "Welcome, admin"\n'
         '  Actual: "Invalid credentials"\n'
         '  Locator: *[id="StatusText"]'
@@ -365,9 +366,9 @@ def test_failure_after_custom_timeout(
     page: MainPage, world: World, steps: list[runtime.StepRecord]
 ) -> None:
     world.text = "no"
-    with pytest.raises(AssertionError, match=r"failed after 0\.5s"):
+    with pytest.raises(AssertionError, match=r"after 0\.5 s"):
         expect(page.status, timeout=0.5).to_have_text("yes")
-    with pytest.raises(AssertionError, match=r"failed after 1\.0s"):
+    with pytest.raises(AssertionError, match=r"after 1 s"):
         expect(page.slow).to_have_text("yes")  # Element(timeout=1.0)
 
 
@@ -390,7 +391,8 @@ def test_negation_waits_for_the_opposite(
     with pytest.raises(AssertionError) as exc_info:
         expect(page.status).not_.to_have_text("Loading")
     assert str(exc_info.value).startswith(
-        'expect(MainPage.status).not_.to_have_text("Loading") failed after 2.0s\n'
+        'MainPage.status didn\'t satisfy not "Loading" after 2 s. Check the element, or wait longer with timeout=.\n'
+        '  Check: expect(MainPage.status).not_.to_have_text("Loading")\n'
         '  Expected: not "Loading"'
     )
     world.text = "Ready"
@@ -488,7 +490,8 @@ def test_count_assertion(page: MainPage, world: World, steps: list[runtime.StepR
     with pytest.raises(AssertionError) as exc_info:
         expect(page.oks, timeout=0).to_have_count(3)
     assert str(exc_info.value) == (
-        "expect(MainPage.oks).to_have_count(3) failed after 0.0s\n"
+        "MainPage.oks didn't satisfy 3 after 0 s. Check the element, or wait longer with timeout=.\n"
+        "  Check: expect(MainPage.oks).to_have_count(3)\n"
         "  Expected: 3\n"
         "  Actual: 2\n"
         '  Locator: Button[name="OK"]'
@@ -679,3 +682,19 @@ def test_property_wait_redacts_password(
         page.password.wait_for_property("Name", "private-value", timeout=0)
     assert "private-value" not in str(error.value)
     assert "private-value" not in str(steps[-1].to_dict())
+
+
+def test_wait_and_expect_name_missing_element_once(
+    page: MainPage, world: World, steps: list[runtime.StepRecord]
+) -> None:
+    world.error = not_found("Couldn't find the element. Check its locator.\nDetails: locator x")
+    with pytest.raises(ElementNotFoundError) as wait_error:
+        page.status.wait_for(timeout=0)
+    assert str(wait_error.value).splitlines()[0].startswith("Couldn't find MainPage.status")
+    assert str(wait_error.value).count("Details:") == 1
+    with pytest.raises(AssertionError) as expect_error:
+        expect(page.status, timeout=0).to_be_visible()
+    message = str(expect_error.value)
+    assert message.splitlines()[0].startswith("MainPage.status wasn't visible after 0 s.")
+    assert message.count("Details:") == 1
+    assert message.count("Locator:") == 1

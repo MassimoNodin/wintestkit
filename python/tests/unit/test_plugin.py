@@ -479,3 +479,30 @@ def test_existing_app_is_attached_once_for_session(
     result.assert_outcomes(passed=2)
     assert fake_apps == ["attach FakeApp.exe"]  # never launched, closed or killed
     assert result.stdout.str().count("attaching to the already-running") == 1
+
+
+def test_plain_wtk_crash_and_summary(pytester: pytest.Pytester) -> None:
+    pytester.makepyprojecttoml("[tool.wintestkit.inspector]\nenabled = true\n")
+    pytester.makepyfile("""
+        from wintestkit.errors import ElementNotFoundError
+        from wintestkit.engine.diagnose import Diagnostic
+        def test_missing():
+            raise ElementNotFoundError(Diagnostic(kind="not_found", message="Couldn't find MainPage.test1. Check its locator.\\nDetails: locator x", locator="x", searched_in="window", match_count=0))
+        def test_other():
+            raise ValueError("ordinary failure")
+    """)
+    result = pytester.runpytest("-p", "no:cacheprovider", "-v")
+    result.assert_outcomes(failed=2)
+    report = (pytester.path / "wtk-report" / "index.html").read_text(encoding="utf-8")
+    assert "ElementNotFoundError:'Element not found'" in report
+    assert "text:errorKind(error.type)" in report
+    assert "Couldn't find MainPage.test1" in report
+    output = result.stdout.str()
+    assert "Couldn't find MainPage.test1. Check its locator." in output
+    assert "wintestkit.errors.ElementNotFoundError:" not in output
+    assert "ValueError: ordinary failure" in output
+    assert output.count("E       Details: locator x") == 1
+    assert ":4: Couldn't find MainPage.test1. Check its locator." in output
+    assert "::test_missing - Couldn't find Main" in output
+    assert "Details: none" not in output
+    assert "test_missing" in output

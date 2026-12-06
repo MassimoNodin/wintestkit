@@ -396,6 +396,7 @@ const st={sel:null,panel:null,open:true,view:'test',frame:0,out:null,cand:0,coll
 const byId=id=>TESTS.find(t=>t.id===id);
 const cur=()=>byId(st.sel);
 const failIdx=t=>t.steps?t.steps.findIndex(s=>s.status==='failed'):-1;
+const errorKind=type=>({ElementNotFoundError:'Element not found',WindowNotFoundError:'Window not found',AmbiguousElementError:'Multiple elements found',WaitTimeoutError:'Timed out',ActionError:'Action failed',ConfigError:'Settings problem',AppError:'App problem',InspectorError:'Inspector problem'})[type]||'Test failed';
 const PANELS=[['diagnostics','Diagnostics'],['tree','UI Tree'],['output','Output'],['details','Details']];
 
 function writeHash(){const p=new URLSearchParams({t:st.sel,p:st.panel});if(!st.open)p.set('closed','1');if(st.view==='replay'){p.set('v','replay');p.set('at',st.at.toFixed(2));if(st.spacing==='steps')p.set('sp','steps')}history.replaceState(null,'',location.href.split('#')[0]+'#'+p)}
@@ -447,7 +448,7 @@ function renderMain(){
  if(test.status==='failed'){
   const index=failIdx(test),step=test.steps[index],error=test.error;
   main.append(el('div',{class:'card broke'},el('div',{},el('h3',{},svg(ICON.failed),'What broke'),
-   el('div',{class:'field'},el('p',{class:'lbl',text:'Error type'}),el('span',{class:'chip mono',text:error.type})),
+   el('div',{class:'field'},el('p',{class:'lbl',text:'Problem'}),el('span',{class:'chip',text:errorKind(error.type)})),
    el('div',{class:'field'},el('p',{class:'lbl',text:'Message'}),el('div',{text:error.message})),
    el('div',{class:'field'},el('p',{class:'lbl',text:'Failed at'}),el('div',{text:step?`Step ${index+1}: ${step.name}`:test.location?`${test.location.file}:${Number(test.location.line)+1}`:'Outside a recorded step'}),error.locator?el('code',{class:'loc mono',text:error.locator}):null),
    test.hasReplay?el('button',{class:'btn primary',onclick:()=>openReplay(Math.max(0,index))},'Open Test Replay',svg(ICON.arrow)):null),

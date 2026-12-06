@@ -553,6 +553,17 @@ class _Controller:
             ]
         if report.when == "setup" and run.replay is not None:
             self._replay_window(run.replay, _funcarg(item, "app"))
+        if call.excinfo is not None and isinstance(call.excinfo.value, WtkError):
+            representation: Any = report.longrepr
+            if hasattr(representation, "reprcrash") and representation.reprcrash is not None:
+                representation.reprcrash.message = str(call.excinfo.value).splitlines()[0]
+                for entry in representation.reprtraceback.reprentries:
+                    if getattr(entry, "reprfileloc", None) is not None:
+                        entry.reprfileloc.message = str(call.excinfo.value).splitlines()[0]
+                    if hasattr(entry, "lines"):
+                        error_type = type(call.excinfo.value)
+                        prefix = f"{error_type.__module__}.{error_type.__name__}: "
+                        entry.lines = [str(line).replace(prefix, "", 1) for line in entry.lines]
         if call.excinfo is not None:
             run.exceptions[report.when or "call"] = call.excinfo
         tree_diff_enabled = bool(self.pytest_config.getoption("wtk_ui_tree_diff", False))
@@ -671,17 +682,10 @@ class _Controller:
 
     def pytest_terminal_summary(self, terminalreporter: Any) -> None:
         if self.config.inspector.enabled:
-            identities = runtime.inspector_attached_processes()
-            terminalreporter.write_line(
-                "WinTestKit inspector checked "
-                + ("applications." if identities else "no applications.")
-                + "\nDetails: "
-                + (
-                    ", ".join(f"PID {item.pid} ({item.creation_time_utc})" for item in identities)
-                    if identities
-                    else "none"
-                )
-            )
+            count = len(runtime.inspector_attached_processes())
+            if count:
+                apps = "app" if count == 1 else "apps"
+                terminalreporter.write_line(f"WinTestKit inspector connected to {count} {apps}.")
         if self.report_path:
             label = "Report" if self.write_html else "Results"
             path = (

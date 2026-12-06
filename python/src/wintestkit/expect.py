@@ -243,17 +243,30 @@ class Expectation:
             except WaitTimeoutError:
                 pass
             outcome = latest[0] if latest else _Outcome(False, _NOT_FOUND, missing=True)
-            lines = [f"{call} failed after {budget:.1f}s"]
             expectation = wanted if wanted is not None else shown
+            condition = expectation or method.removeprefix("to_").replace("_", " ")
+            if self._negate:
+                condition = "not " + condition
+            if method == "to_be_visible" and not self._negate:
+                first = (
+                    f"{qualname} wasn't visible after {budget:g} s. "
+                    "Check that it's shown, or wait longer with timeout=."
+                )
+            else:
+                first = (
+                    f"{qualname} didn't satisfy {condition} after {budget:g} s. "
+                    "Check the element, or wait longer with timeout=."
+                )
+            lines = [first, f"  Check: {call}"]
             if expectation:
                 lines.append(f"  Expected: {'not ' if self._negate else ''}{expectation}")
             lines.append(f"  Actual: {outcome.actual}")
-            lines.append(f"  Locator: {locator_text}")
             if self._locator_error is not None:
                 if not isinstance(target, BoundElements):
                     target.explain_relocation(self._locator_error)
-                lines.append("")
-                lines.append(self._locator_error.diagnostic.format())
+                lines.extend(self._locator_error.diagnostic.format().splitlines())
+            else:
+                lines.append(f"  Locator: {locator_text}")
             raise AssertionError("\n".join(lines))
 
     # -- assertions -----------------------------------------------------------------------------

@@ -21,7 +21,7 @@ def test_pytest_header_and_attachment_summary(pytester: pytest.Pytester) -> None
     result.stdout.fnmatch_lines(
         [
             "*WinTestKit managed inspector: on-demand*",
-            "*Details: PID 1234 (2026-01-01T00:00:00.0000000Z)*",
+            "*WinTestKit inspector connected to 1 app.*",
         ]
     )
 
@@ -32,4 +32,4 @@ def test_pytest_disabled_does_not_print_inspector_report(pytester: pytest.Pytest
     result = pytester.runpytest("-p", "no:cacheprovider", "--wtk-no-report")
     result.assert_outcomes(passed=1)
     assert "WinTestKit managed inspector:" not in result.stdout.str()
-    assert "WinTestKit inspector checked" not in result.stdout.str()
+    assert "WinTestKit inspector connected" not in result.stdout.str()

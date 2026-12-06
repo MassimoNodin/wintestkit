@@ -835,6 +835,8 @@ class _BoundBase:
             )
         except LocatorError as exc:
             self.explain_relocation(exc)
+            if isinstance(self, BoundControl):
+                raise self.named_error(exc) from None
             raise
         return self
 
@@ -1179,7 +1181,9 @@ class BoundControl(_BoundBase):
                 f"Couldn't find {self.qualname}{location}. Check its locator or open the Spy "
                 "to see what's there."
             )
-        updated = replace(diagnostic, message=f"{first}\nDetails: {diagnostic.message}")
+        details = diagnostic.message.splitlines()
+        tail = details[1:] if len(details) > 1 else [f"Details: {details[0]}"]
+        updated = replace(diagnostic, message="\n".join([first, *tail]))
         return type(error)(updated)
 
     def _actionable(self, timeout: float | None) -> TargetElement:

@@ -38,7 +38,7 @@ def test_missing_has_part_and_three_candidates() -> None:
     result = resolve_bound(SimpleNamespace(resolve=fail, locator=Locator(automation_id="Wrong")), 0)
     assert (
         result.message
-        == "Not found: the window matched, but no descendant has automation_id 'Wrong'. Nearest: 'Id0' (Name0), 'Id1' (Name1), 'Id2' (Name2)."
+        == "The window matched, but no descendant has automation_id 'Wrong'. Nearest: 'Id0' (Name0), 'Id1' (Name1), 'Id2' (Name2)."
     )
 
 
