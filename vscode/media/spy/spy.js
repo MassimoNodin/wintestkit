@@ -855,7 +855,7 @@
     if (entry.kind === "scalar") return scalarText(entry.value);
     return typeof entry.status === "string" ? entry.status.slice(0, 500) : "—";
   };
-  const failedProperty = (entry, summary) => entry.kind === "error" || (entry.kind === "unavailable" && typeof entry.status === "string" && !!entry.status.trim() && !/^(?:not available|unavailable|not supported|unsupported|unknown|n\/a)[.!]?$/i.test(entry.status.trim())) || /^\s*[✗✘]/.test(summary);
+  const failedProperty = (entry, summary) => entry.kind === "error" || (entry.kind === "unavailable" && typeof entry.status === "string" && !!entry.status.trim() && !/^(?:not available|unavailable|not supported|unsupported|unknown|n\/a)[.!]?$/i.test(entry.status.trim()) && !/^not read\b/i.test(entry.status.trim())) || /^\s*[✗✘]/.test(summary);
   // The described properties plus any flat value the server sent without a description.
   const propertyEntries = (properties, inspection) => {
     const byName = new Map();

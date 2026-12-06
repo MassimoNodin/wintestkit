@@ -1003,22 +1003,27 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (currentPause.count || this.testPause !== currentPause) return;
       if (this.testRecovery) await this.testRecovery;
       if (currentPause.count || this.testPause !== currentPause) return;
-      panel.resumeAfterTests();
-      if (this.managedInspector !== inspector) return;
-      if (!process || !status?.running || !status.pids.includes(process.pid)) {
-        await this.refresh();
+      // Let the inspector attach again, but keep "Paused while tests run." until the Spy has reconnected.
+      inspector.resumeAfterTests();
+      try {
+        if (this.managedInspector !== inspector) return;
+        if (!process || !status?.running || !status.pids.includes(process.pid)) {
+          await this.refresh();
+          if (!currentPause.count && this.testPause === currentPause) this.testPause = undefined;
+          return;
+        }
+        // Attach before restoring the tree: otherwise restoring a stale path can attach
+        // during recovery and leave the selected panel bound to its old handle.
+        const root = this.rootNodes.find((node) => node.info.processId === process.pid);
+        if (root) await inspector.attachTree(root.nodeId, process, true);
+        if (currentPause.count || this.managedInspector !== inspector) return;
+        const recovery = this.recoverStale(process, !!inspector.sessionInfo);
+        this.testRecovery = recovery;
+        try { await recovery; } finally { if (this.testRecovery === recovery) this.testRecovery = undefined; }
         if (!currentPause.count && this.testPause === currentPause) this.testPause = undefined;
-        return;
+      } finally {
+        if (!currentPause.count) panel.resumeAfterTests();
       }
-      // Attach before restoring the tree: otherwise restoring a stale path can attach
-      // during recovery and leave the selected panel bound to its old handle.
-      const root = this.rootNodes.find((node) => node.info.processId === process.pid);
-      if (root) await inspector.attachTree(root.nodeId, process, true);
-      if (currentPause.count || this.managedInspector !== inspector) return;
-      const recovery = this.recoverStale(process, !!inspector.sessionInfo);
-      this.testRecovery = recovery;
-      try { await recovery; } finally { if (this.testRecovery === recovery) this.testRecovery = undefined; }
-      if (!currentPause.count && this.testPause === currentPause) this.testPause = undefined;
     };
   }
   async refresh(): Promise<void> {

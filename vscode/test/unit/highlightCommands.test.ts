@@ -57,6 +57,7 @@ vi.mock("../../src/settings/files", () => ({
 }));
 import { HighlightCommands } from "../../src/editor/highlightCommands";
 import { RpcError } from "../../src/server/jsonrpc";
+import { readConfiguration } from "../../src/settings/files";
 const discovery = JSON.parse(
   readFileSync("../python/tests/contract/fixtures/discovery.json", "utf8"),
 ) as DiscoveryResult;
@@ -218,11 +219,12 @@ describe("editor highlight commands", () => {
       durationMs: 1,
     });
     mocks.warning.mockResolvedValue("Details");
+    vi.mocked(readConfiguration).mockResolvedValueOnce({ "app.path": "C:/apps/Demo.exe" });
     await mocks.commands.get("wintestkit.highlightElement")?.(target);
     expect(mocks.warning).toHaveBeenCalledWith(
-      `Couldn't find ${target.qualname} in WTK Demo. Open the Spy to see what's there.`,
-      "Details",
+      `Couldn't find ${target.qualname} in Demo. Open the Spy to see what's there.`,
       "Open Spy",
+      "Details",
     );
     expect(mocks.log).toHaveBeenCalledWith(
       expect.stringContaining("  Locator: "),
@@ -278,7 +280,7 @@ describe("editor highlight commands", () => {
         "running",
         "error",
       ]);
-      const inlineMessage = command === "highlightElement" ? "Couldn't highlight this page element. Try again." : "Couldn't check this page element. Try again.";
+      const inlineMessage = `Couldn't ${command === "highlightElement" ? "highlight" : "check"} ${target.qualname}. Check that the app is running, then try again.`;
       expect(mocks.feedback.mock.calls[1][2].message).toBe(inlineMessage);
       expect(mocks.set).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -473,7 +475,7 @@ describe("editor highlight commands", () => {
     await mocks.commands.get("wintestkit.checkElement")?.(target);
     expect(mocks.feedback.mock.calls[1][2]).toMatchObject({
       status: "error",
-      message: "Couldn't check this page element. Try again.",
+      message: `Couldn't check ${target.qualname}. Check that the app is running, then try again.`,
     });
   });
   it("asks for a package update instead of falling back to page-wide capture on old servers", async () => {
@@ -481,7 +483,7 @@ describe("editor highlight commands", () => {
     await mocks.commands.get("wintestkit.checkElement")?.(target);
     expect(mocks.request).toHaveBeenCalledExactlyOnceWith("element.check", target);
     expect(mocks.feedback.mock.calls[1][2]).toMatchObject({
-      status: "error", message: "Couldn't check this page element. Update WinTestKit and try again.",
+      status: "error", message: `Couldn't check ${target.qualname}. Update WinTestKit and try again.`,
     });
   });
   it.each(["highlightElement", "checkElement"])(

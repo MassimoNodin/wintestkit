@@ -500,8 +500,11 @@ export class TestController implements vscode.Disposable {
         if (event.event === "session_end") ended();
       },
       (error) => {
+        // A reset or broken pipe only means the test process ended, e.g. when the run is cancelled.
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (code === "ECONNRESET" || code === "EPIPE") { this.log.info(String(error)); return; }
         this.log.error(String(error));
-        run.appendOutput(String(error) + "\r\n");
+        run.appendOutput("Lost contact with the test run. Run the tests again.\r\n");
       },
     );
     try {

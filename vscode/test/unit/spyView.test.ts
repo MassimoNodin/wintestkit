@@ -173,7 +173,7 @@ describe("Spy view bridge", () => {
   it("keeps the Spy paused for overlapping runs and restores its selection after reattachment", async () => {
     const fixture = await create();
     const process = { pid: 42, creationTimeUtc: "start" };
-    const inspector = { sessionInfo: { process }, attachTree: vi.fn(async () => { inspector.sessionInfo = { process }; return true; }) };
+    const inspector = { sessionInfo: { process }, resumeAfterTests: vi.fn(), attachTree: vi.fn(async () => { inspector.sessionInfo = { process }; return true; }) };
     const panel = { pauseForTests: vi.fn(async () => { inspector.sessionInfo = undefined as never; }), resumeAfterTests: vi.fn() };
     const host = fixture.provider as unknown as { project: unknown; client: unknown; managedInspector: unknown; managedPanel: unknown; rootNodes: unknown[]; recoverStale: (process: unknown, keep: boolean) => Promise<void> };
     host.project = { root: { toString: () => "demo" } }; host.client = fixture.client;
@@ -196,7 +196,7 @@ describe("Spy view bridge", () => {
   it("refreshes the Spy when the application closes during a run", async () => {
     const fixture = await create();
     const process = { pid: 42, creationTimeUtc: "start" };
-    const inspector = { sessionInfo: { process }, attachTree: vi.fn() };
+    const inspector = { sessionInfo: { process }, resumeAfterTests: vi.fn(), attachTree: vi.fn() };
     const panel = { pauseForTests: vi.fn(async () => {}), resumeAfterTests: vi.fn() };
     const host = fixture.provider as unknown as { project: unknown; client: unknown; managedInspector: unknown; managedPanel: unknown };
     host.project = { root: { toString: () => "demo" } }; host.client = fixture.client; host.managedInspector = inspector; host.managedPanel = panel;

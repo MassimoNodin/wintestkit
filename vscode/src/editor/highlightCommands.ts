@@ -18,10 +18,23 @@ import { CheckResultsStore } from "./decorations";
 import { formatDiagnostic, shortElement } from "./diagnostics";
 import type { ActionStatus } from "./lensModel";
 import { recoverStoppedApp } from "./appRecovery";
+import { friendlyApp } from "../appName";
+import { readConfiguration } from "../settings/files";
 
-function unresolvedMessage(qualname: string, status: string, searchedIn?: string): string {
-  const windowTitle = /^Window "([^"\r\n]+)"$/.exec(searchedIn ?? "")?.[1];
-  if (status === "not_found") return `Couldn't find ${qualname}${windowTitle ? ` in ${windowTitle}` : ""}. Open the Spy to see what's there.`;
+/** The app under test by program name, or nothing when the project has none configured. */
+async function configuredApp(root: vscode.Uri): Promise<string | undefined> {
+  const config = await readConfiguration(root).catch(() => ({}) as Record<string, unknown>);
+  return config["app.process"] || config["app.path"] ? friendlyApp(config) : undefined;
+}
+
+/** The plain next step a server error carries, if any. */
+function nextStepOf(error: unknown): string | undefined {
+  const step = error instanceof RpcError ? (error.data as { nextStep?: unknown } | undefined)?.nextStep : undefined;
+  return typeof step === "string" && step ? step : undefined;
+}
+
+function unresolvedMessage(qualname: string, status: string, app?: string): string {
+  if (status === "not_found") return `Couldn't find ${qualname}${app ? ` in ${app}` : ""}. Open the Spy to see what's there.`;
   if (status === "ambiguous") return `Found more than one match for ${qualname}. Open the Spy to see what's there.`;
   return `Couldn't check ${qualname}. Open the Spy to see what's there.`;
 }
@@ -220,9 +233,9 @@ export class HighlightCommands implements vscode.Disposable {
       else {
         this.log.info(result.diagnostic ? formatDiagnostic(result.diagnostic) : (result.message ?? "Element resolution failed"));
         const choice = await vscode.window.showWarningMessage(
-          unresolvedMessage(target.qualname, result.status, result.diagnostic?.searchedIn),
-          "Details",
+          unresolvedMessage(target.qualname, result.status, await configuredApp(project.root)),
           "Open Spy",
+          "Details",
         );
         if (choice === "Details") {
           this.log.show();
@@ -233,7 +246,7 @@ export class HighlightCommands implements vscode.Disposable {
     } catch (error) {
       const result = {
         status: "error" as const,
-        message: "Couldn't highlight this page element. Try again.",
+        message: `Couldn't highlight ${target.qualname}. ${nextStepOf(error) ?? "Check that the app is running, then try again."}`,
         durationMs: 0,
         qualname: target.qualname,
       };
@@ -283,7 +296,7 @@ export class HighlightCommands implements vscode.Disposable {
       } else {
         this.log.info(checked.diagnostic ? formatDiagnostic(checked.diagnostic) : (checked.message ?? checked.status));
         const choice = await vscode.window.showWarningMessage(
-          unresolvedMessage(target.qualname, checked.status, checked.diagnostic?.searchedIn), "Open Spy", "Details",
+          unresolvedMessage(target.qualname, checked.status, await configuredApp(project.root)), "Open Spy", "Details",
         );
         if (choice === "Open Spy") await vscode.commands.executeCommand("wintestkit.spy.focus");
         if (choice === "Details") {
@@ -295,8 +308,8 @@ export class HighlightCommands implements vscode.Disposable {
         qualname: target.qualname,
         status: "error" as const,
         message: error instanceof RpcError && error.code === -32601
-          ? "Couldn't check this page element. Update WinTestKit and try again."
-          : "Couldn't check this page element. Try again.",
+          ? `Couldn't check ${target.qualname}. Update WinTestKit and try again.`
+          : `Couldn't check ${target.qualname}. ${nextStepOf(error) ?? "Check that the app is running, then try again."}`,
         durationMs: 0,
       };
       if (located && this.checks.setFeedback(located, "check", result, pendingStatus))
