@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
+from technical_support import raises_technical
 
 from wintestkit import runtime
 from wintestkit.config import load_config
@@ -92,7 +93,7 @@ def test_defaults_and_disabled_mode_never_probe_or_create_registry(
     monkeypatch.setattr(sessions, "SessionRegistry", _unexpected_registry)
     with (
         runtime.config_scope(cfg),
-        pytest.raises(InspectorUnavailableError, match=r"inspector\.enabled"),
+        raises_technical(InspectorUnavailableError, r"inspector\.enabled"),
     ):
         runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)
 
@@ -182,7 +183,7 @@ def test_manual_on_demand_failure_cache_explicit_retry_and_timeout(
         },
     )
     with runtime.config_scope(cfg):
-        with pytest.raises(InspectorUnavailableError, match="before using"):
+        with raises_technical(InspectorUnavailableError, "before using"):
             runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)
         registry = FakeRegistry.instances[-1]
         assert registry.timeout == 0.25 and registry.attempts == 0
@@ -190,7 +191,7 @@ def test_manual_on_demand_failure_cache_explicit_retry_and_timeout(
     with runtime.config_scope(cfg):
         failures = []
         for _ in range(3):
-            with pytest.raises(InspectorUnavailableError, match="injection failed") as error:
+            with raises_technical(InspectorUnavailableError, "injection failed") as error:
                 runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)
             failures.append(error.value)
         assert len({id(error) for error in failures}) == 3
@@ -204,7 +205,7 @@ def test_manual_on_demand_failure_cache_explicit_retry_and_timeout(
             is client
         )
         registry.client = None
-        with pytest.raises(InspectorUnavailableError, match="explicitly attach"):
+        with raises_technical(InspectorUnavailableError, "explicitly attach"):
             runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)
         assert registry.attempts == 2
         runtime.close_inspector_sessions()
@@ -249,14 +250,14 @@ def test_timeout_change_does_not_clear_on_demand_failure(
     cfg = load_config(tmp_path, {"inspector.enabled": True, "inspector.attach": "on-demand"})
     with (
         runtime.config_scope(cfg),
-        pytest.raises(InspectorUnavailableError, match="injection failed"),
+        raises_technical(InspectorUnavailableError, "injection failed"),
     ):
         runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)
     old = FakeRegistry.instances[-1]
     cfg = replace(cfg, inspector=replace(cfg.inspector, request_timeout=0.25))
     with (
         runtime.config_scope(cfg),
-        pytest.raises(InspectorUnavailableError, match="injection failed"),
+        raises_technical(InspectorUnavailableError, "injection failed"),
     ):
         runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)
     assert old.closed and FakeRegistry.instances[-1].attempts == 0
@@ -353,7 +354,7 @@ def test_implicit_attach_gets_the_whole_attach_budget(
 
         monkeypatch.setattr(registry, "attach", fail)
         for _ in range(4):
-            with pytest.raises(InspectorUnavailableError, match="did not finish"):
+            with raises_technical(InspectorUnavailableError, "did not finish"):
                 runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
         # Each attempt gets the whole budget. A slow start can outlast one, so a timeout is
         # retried; after three in a row it is the process's failure and is no longer retried.
@@ -407,10 +408,10 @@ def test_caller_limited_explicit_attach_timeout_is_retried(
             raise InspectorUnavailableError(message, code=code)
 
         monkeypatch.setattr(registry, "attach", fail)
-        with pytest.raises(InspectorUnavailableError, match=message):
+        with raises_technical(InspectorUnavailableError, message):
             runtime.attach_managed(_identity(42), deadline=time.monotonic() + 0.5)
         # The explicit attempt was cut off by its caller, so the next lookup attaches again.
-        with pytest.raises(InspectorUnavailableError, match=message):
+        with raises_technical(InspectorUnavailableError, message):
             runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
         assert len(calls) == 2
 
@@ -438,7 +439,7 @@ def test_diagnostics_use_existing_sessions_without_attaching(
         assert error.value.code == "notAttached" and calls == []
         # A diagnostic spent no retry: three later lookups still try to attach.
         for _ in range(3):
-            with pytest.raises(InspectorUnavailableError, match="readiness"):
+            with raises_technical(InspectorUnavailableError, "readiness"):
                 runtime.managed_client_for(42, deadline=time.monotonic() + 0.5, target_hwnd=None)
         assert len(calls) == 3
         # An attached session is still used.

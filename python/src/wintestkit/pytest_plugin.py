@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from _pytest._code.code import ReprFileLocation, TerminalRepr
 
 from wintestkit import __version__, runtime
 from wintestkit import artifacts as artifact_files
@@ -67,6 +68,43 @@ _ENV_VARS = (
 )
 
 
+class _PlainWtkRepr(TerminalRepr):
+    """Show user locations and one copy of the error, without exception chains."""
+
+    def __init__(self, excinfo: pytest.ExceptionInfo[BaseException], item: pytest.Item) -> None:
+        self.message = str(excinfo.value)
+        root = item.config.invocation_params.dir
+        self.frames: list[tuple[str, int, str, str]] = []
+        for entry in excinfo.traceback:
+            if entry.frame.f_globals.get("__name__", "").startswith(
+                ("wintestkit.", "_pytest.", "pytest.", "pluggy.")
+            ):
+                continue
+            try:
+                path = os.path.relpath(entry.path, root)
+            except ValueError:
+                path = str(entry.path)
+            try:
+                source = str(entry.statement).strip()
+            except Exception:
+                source = ""
+            self.frames.append((path, entry.lineno + 1, entry.name, source))
+        if not self.frames:
+            path, line, name = item.location
+            self.frames = [(path, (line or 0) + 1, name, "")]
+        path, line, _, _ = self.frames[-1]
+        first = self.message.splitlines()[0] if self.message else type(excinfo.value).__name__
+        self.reprcrash = ReprFileLocation(path, line, first)
+
+    def toterminal(self, tw: Any) -> None:
+        for path, line, name, source in self.frames:
+            if source:
+                tw.line(f"    {source}")
+            tw.line(f"{path}:{line}: in {name}")
+        for line in self.message.splitlines():
+            tw.line(f"E       {line}")
+
+
 def _funcarg(item: Any, name: str) -> Any:
     """A fixture value already set up for ``item`` (``None`` when not requested)."""
     funcargs: dict[str, Any] = getattr(item, "funcargs", None) or {}
@@ -94,7 +132,8 @@ def launch_app(config: WtkConfig, progress: Callable[[str], None] | None = None)
     settings = config.app
     if settings is None or settings.path is None:
         raise ConfigError(
-            "no application to launch: set path in [tool.wintestkit.app] (or pass --wtk-app PATH)",
+            "No application is set to launch. Set the app path in the project settings "
+            "or pass --wtk-app.\nDetails: [tool.wintestkit.app] path is missing.",
             key="app.path",
         )
     name = settings.process or Path(settings.path).name
@@ -108,7 +147,9 @@ def launch_app(config: WtkConfig, progress: Callable[[str], None] | None = None)
                 return existing
             existing.close(timeout=settings.close_timeout)
             if existing.is_running():
-                raise AppError(f"{name} did not close; resolve its prompt before launching")
+                raise AppError(
+                    f"{name} did not close. Resolve its prompt before launching it again."
+                )
     return App.launch(
         settings.path,
         args=settings.args,
@@ -334,7 +375,10 @@ class _Controller:
             try:
                 self.sink = open_sink(events_url)
             except (OSError, ValueError) as exc:
-                raise pytest.UsageError(f"--wtk-events: {exc}") from exc
+                raise pytest.UsageError(
+                    f"Couldn't open the event output. Check --wtk-events and try again.\n"
+                    f"Details: {exc}"
+                ) from exc
         self.started = time.time()
         self.recorder = RunRecorder(self.config.report_dir)
         self.report_enabled = not config.getoption("wtk_no_report", False)
@@ -483,14 +527,16 @@ class _Controller:
         unknown = set(marker.kwargs) - _MARKER_KEYS
         if unknown:
             raise ConfigError(
-                f"unknown wtk marker argument(s): {', '.join(sorted(unknown))}; "
+                f"The test has an unrecognised wtk setting. Check the marker arguments.\n"
+                f"Details: unknown wtk marker argument(s): {', '.join(sorted(unknown))}; "
                 f"allowed: {', '.join(sorted(_MARKER_KEYS))}"
             )
         timeout = marker.kwargs.get("timeout")
         actionability = marker.kwargs.get("actionability")
         if actionability is not None and actionability not in ACTIONABILITY_MODES:
             raise ConfigError(
-                f"invalid actionability {actionability!r} in the wtk marker; "
+                f"The test has an invalid actionability setting. Check the wtk marker.\n"
+                f"Details: invalid actionability {actionability!r} in the wtk marker; "
                 f"allowed: {', '.join(ACTIONABILITY_MODES)}",
                 key="actionability",
             )
@@ -545,6 +591,8 @@ class _Controller:
             ]
         if report.when == "setup" and run.replay is not None:
             self._replay_window(run.replay, _funcarg(item, "app"))
+        if call.excinfo is not None and isinstance(call.excinfo.value, WtkError):
+            report.longrepr = _PlainWtkRepr(call.excinfo, item)
         if call.excinfo is not None:
             run.exceptions[report.when or "call"] = call.excinfo
         tree_diff_enabled = bool(self.pytest_config.getoption("wtk_ui_tree_diff", False))
@@ -663,15 +711,10 @@ class _Controller:
 
     def pytest_terminal_summary(self, terminalreporter: Any) -> None:
         if self.config.inspector.enabled:
-            identities = runtime.inspector_attached_processes()
-            terminalreporter.write_line(
-                "WinTestKit inspector attached: "
-                + (
-                    ", ".join(f"PID {item.pid} ({item.creation_time_utc})" for item in identities)
-                    if identities
-                    else "none"
-                )
-            )
+            count = len(runtime.inspector_attached_processes())
+            if count:
+                apps = "app" if count == 1 else "apps"
+                terminalreporter.write_line(f"WinTestKit inspector connected to {count} {apps}.")
         if self.report_path:
             label = "Report" if self.write_html else "Results"
             path = (
@@ -762,11 +805,19 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
     node: Any = request.node  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
     mode: Any = _marker_kwargs(node, "wtk").get("launch", config.launch)
     if mode not in LAUNCH_MODES:
-        raise ConfigError(f"invalid launch mode {mode!r} in the wtk marker", key="launch")
+        raise ConfigError(
+            f"The test has an invalid launch setting. Check the wtk marker.\n"
+            f"Details: invalid launch mode {mode!r}.",
+            key="launch",
+        )
     name = _app_name(config)
     if mode == "attach":
         if config.app is None:
-            raise ConfigError("no application to attach to: set [tool.wintestkit.app]", key="app")
+            raise ConfigError(
+                "No application is set to attach to. Set the app in the project settings.\n"
+                "Details: [tool.wintestkit.app] is missing.",
+                key="app",
+            )
         with runtime.step("app.attach", config.app.process_name, config.app.process_name):
             try:
                 attached = App.attach(process=config.app.process_name)
@@ -821,7 +872,9 @@ def _app_name(config: WtkConfig) -> str:
     settings = config.app
     if settings is None:
         return "the app"
-    return settings.process or (Path(settings.path).name if settings.path else "the app")
+    from wintestkit.inspector.messages import friendly_app
+
+    return friendly_app(settings.process, str(settings.path) if settings.path else None)
 
 
 def _app_path(config: WtkConfig) -> str:
@@ -847,21 +900,10 @@ class _AttachNotRunning(AttachNotRunningError, pytest.fail.Exception):
     """
 
     def __init__(self, process: str) -> None:
-        message = "\n".join(
-            [
-                'THE APP WAS NOT LAUNCHED: the launch mode is "attach".',
-                "",
-                "Attach mode only connects to an app that is already running; WinTestKit never "
-                "starts it.",
-                f"{process} is not running, so there was nothing to attach to and the tests did "
-                "not run.",
-                "",
-                "To fix this, either:",
-                f"  - start {process} yourself and run the tests again, or",
-                '  - switch the launch mode to "Launch for tests" (Test Target in the editor, '
-                "or launch: per-test in the settings) so WinTestKit starts the app for you.",
-            ]
-        )
+        from wintestkit.inspector.messages import friendly_app
+
+        name = friendly_app(process)
+        message = f"{name} is not running. Start it or change the launch mode."
         AttachNotRunningError.__init__(self, message)
         pytest.fail.Exception.__init__(self, message, pytrace=False)
 

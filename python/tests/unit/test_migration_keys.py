@@ -233,7 +233,7 @@ def test_desktop_keys_refuse_a_foreground_that_is_not_the_application(
     steps: list[runtime.StepRecord], events: list[Any]
 ) -> None:
     runtime.set_current_app(None)
-    with pytest.raises(ActionError, match="no application under test"):
+    with pytest.raises(ActionError, match="no app to send keys to"):
         keyboard.keys("^s")
     assert events == []
     assert steps[0].status == "failed"

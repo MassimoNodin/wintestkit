@@ -173,11 +173,11 @@ def test_timeout_zero_tries_once(board: FakeClipboard) -> None:
 
 def test_a_refused_write_or_read_is_a_clipboard_error_and_closes_it(board: FakeClipboard) -> None:
     board.fail_write = True
-    with pytest.raises(ClipboardError, match="could not be set"):
+    with pytest.raises(ClipboardError, match="set the clipboard text"):
         clipboard.set_text("x")
     assert not board.opened
     board.fail_read = True
-    with pytest.raises(ClipboardError, match="could not be read"):
+    with pytest.raises(ClipboardError, match="read the clipboard text"):
         clipboard.get_text()
     assert not board.opened
 

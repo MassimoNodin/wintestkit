@@ -54,7 +54,10 @@ def _pattern(el: UIAElement, name: str) -> Any:
     __tracebackhide__ = True
     pattern = _raw_pattern(el, name)
     if pattern is None:
-        raise ActionError(f"{_describe(el)} does not support the {name} pattern")
+        raise ActionError(
+            f"Couldn't perform this action on {_describe(el)}. "
+            f"Check that it supports the action.\nDetails: {name} pattern is unavailable."
+        )
     interface = getattr(com.uia_module(), f"IUIAutomation{name}Pattern")
     return pattern.QueryInterface(interface)
 
@@ -62,7 +65,10 @@ def _pattern(el: UIAElement, name: str) -> Any:
 def has_pattern(el: TargetElement, name: str) -> bool:
     __tracebackhide__ = True
     if name not in PATTERN_IDS:
-        raise ValueError(f"unknown UIA pattern {name!r}")
+        raise ValueError(
+            f"This action is not supported. Check the "
+            f"requested action.\nDetails: unknown UI Automation pattern {name!r}."
+        )
     if isinstance(el, WpfElement) and name in {
         "Invoke",
         "Toggle",
@@ -284,7 +290,10 @@ def scroll(el: TargetElement, horizontal: str = "none", vertical: str = "none") 
     el = uia_of(el)
     for amount in (horizontal, vertical):
         if amount not in _SCROLL_AMOUNTS:
-            raise ValueError(f"unknown scroll amount {amount!r}; use {sorted(_SCROLL_AMOUNTS)}")
+            raise ValueError(
+                f"The scroll amount is not recognized. Choose "
+                f"a supported amount.\nDetails: {amount!r}; use {sorted(_SCROLL_AMOUNTS)}."
+            )
     module = com.uia_module()
     pattern = _pattern(el, "Scroll")
     with com.wrap_com_errors:
@@ -403,7 +412,10 @@ def window_set_state(el: TargetElement, state: str) -> None:
     __tracebackhide__ = True
     el = uia_of(el)
     if state not in _WINDOW_STATES:
-        raise ValueError(f"unknown window state {state!r}; use {sorted(_WINDOW_STATES)}")
+        raise ValueError(
+            f"The window state is not recognized. Choose a "
+            f"supported state.\nDetails: {state!r}; use {sorted(_WINDOW_STATES)}."
+        )
     pattern = _pattern(el, "Window")
     with com.wrap_com_errors:
         pattern.SetWindowVisualState(getattr(com.uia_module(), _WINDOW_STATES[state]))

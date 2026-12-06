@@ -64,17 +64,50 @@ def read_indexed_helper(node: Any, name: str, arguments: object, deadline: float
     from wintestkit.server import RpcError
 
     if name not in INDEXED_HELPERS:
-        raise RpcError(-32602, f"Unknown helper: {name}")
+        raise RpcError(
+            -32602,
+            "This helper is not available.",
+            {
+                "title": "This helper is not available.",
+                "nextStep": "Choose another helper.",
+                "actions": ["readAgain"],
+            },
+        )
     if name not in {item["name"] for item in indexed_helpers(node)}:
-        raise RpcError(-32602, f"{name} does not apply to {node.ref.type.full_name}")
+        raise RpcError(
+            -32602,
+            f"{name} does not work with this element.",
+            {
+                "title": f"{name} does not work with this element.",
+                "nextStep": "Choose another element.",
+                "actions": ["pickAgain"],
+            },
+        )
     _, parameters, key = INDEXED_HELPERS[name]
     values_in = cast("list[object]", arguments) if isinstance(arguments, list) else None
     if values_in is None or len(values_in) != len(parameters):
+        quantity = "number" if len(parameters) == 1 else "numbers"
+        message = f"{name} needs {len(parameters)} {quantity}: {', '.join(parameters)}."
         raise RpcError(
-            -32602, f"{name} needs {len(parameters)} argument(s): {', '.join(parameters)}"
+            -32602,
+            message,
+            {
+                "title": message,
+                "nextStep": "Enter the numbers and try again.",
+                "actions": ["readAgain"],
+            },
         )
     if any(type(arg) is not int for arg in values_in):
-        raise RpcError(-32602, f"{name} arguments must be integers")
+        message = f"{name} needs whole numbers."
+        raise RpcError(
+            -32602,
+            message,
+            {
+                "title": message,
+                "nextStep": "Enter whole numbers and try again.",
+                "actions": ["readAgain"],
+            },
+        )
     segment = PathSegment(
         "object", key, arguments=tuple({"kind": "value", "text": str(arg)} for arg in values_in)
     )

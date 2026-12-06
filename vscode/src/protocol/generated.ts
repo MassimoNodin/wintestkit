@@ -377,6 +377,12 @@ export type InspectChildrenResult =
         code: string;
         hint: string;
         message?: string;
+        title?: string;
+        nextStep?: string;
+        actions?: string[];
+        app?: string;
+        pid?: number;
+        details?: Record<string, never>;
       };
     }
   | {
@@ -1872,6 +1878,7 @@ export interface CheckResult {
   message?: string;
   code?: string;
   hint?: string;
+  actions?: string[];
   durationMs: number;
   qualname: string;
 }
@@ -2226,6 +2233,7 @@ export interface ElementCheckResult {
   message?: string;
   code?: string;
   hint?: string;
+  actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
   durationMs: number;
@@ -2246,6 +2254,7 @@ export interface ElementHighlightResult {
   message?: string;
   code?: string;
   hint?: string;
+  actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
   durationMs: number;
@@ -2261,6 +2270,7 @@ export interface ElementResult {
   message?: string;
   code?: string;
   hint?: string;
+  actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
   durationMs: number;
@@ -4282,6 +4292,12 @@ export interface SpyHoverNotification {
     code: string;
     hint: string;
     message?: string;
+    title?: string;
+    nextStep?: string;
+    actions?: string[];
+    app?: string;
+    pid?: number;
+    details?: Record<string, never>;
   };
   source?: "uia";
   node: NodeInfo;
@@ -4325,6 +4341,12 @@ export interface SpyPickedNotification {
     code: string;
     hint: string;
     message?: string;
+    title?: string;
+    nextStep?: string;
+    actions?: string[];
+    app?: string;
+    pid?: number;
+    details?: Record<string, never>;
   };
   source?: "uia";
   node: NodeInfo;
@@ -4376,6 +4398,12 @@ export interface SpyRepickResult {
     code: string;
     hint: string;
     message?: string;
+    title?: string;
+    nextStep?: string;
+    actions?: string[];
+    app?: string;
+    pid?: number;
+    details?: Record<string, never>;
   };
   source?: "uia";
   node: NodeInfo;
@@ -4825,6 +4853,7 @@ export interface ElementResult1 {
   message?: string;
   code?: string;
   hint?: string;
+  actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
   durationMs: number;
@@ -4840,6 +4869,7 @@ export interface ElementResult2 {
   message?: string;
   code?: string;
   hint?: string;
+  actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
   durationMs: number;
@@ -5050,6 +5080,12 @@ export interface SpyPickedNotification1 {
     code: string;
     hint: string;
     message?: string;
+    title?: string;
+    nextStep?: string;
+    actions?: string[];
+    app?: string;
+    pid?: number;
+    details?: Record<string, never>;
   };
   source?: "uia";
   node: NodeInfo;

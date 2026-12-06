@@ -71,7 +71,10 @@ def uia_module() -> Any:
     try:
         return comtypes.client.GetModule("UIAutomationCore.dll")
     except (OSError, ImportError) as exc:
-        raise EnvironmentNotReadyError(f"UI Automation is not available: {exc}") from exc
+        raise EnvironmentNotReadyError(
+            f"Windows automation is unavailable. Check that "
+            f"Windows is ready and try again.\nDetails: {exc}"
+        ) from exc
 
 
 def get_uia() -> Any:
@@ -98,7 +101,8 @@ def get_uia() -> Any:
                 continue
             return _uia
         raise EnvironmentNotReadyError(
-            f"Could not create the UI Automation client object: {last_error}"
+            f"Windows automation could not start. Check that "
+            f"Windows is ready and try again.\nDetails: {last_error}"
         )
 
 

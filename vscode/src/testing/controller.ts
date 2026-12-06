@@ -14,7 +14,7 @@ import {
   RUN_CONTEXT_PREFIX,
   runDirectory,
 } from "../runHistory";
-import { runArguments, runProcess, replaysByDefault } from "./runner";
+import { runArguments, runProcess, replaysByDefault, withSpyPaused } from "./runner";
 import { runDebugSession } from "./debug";
 import type { Reports } from "../report";
 import { disposeRunProfiles } from "./profiles";
@@ -102,6 +102,7 @@ export class TestController implements vscode.Disposable {
       notRunning(project: Project): void;
     },
     private readonly servers?: ServerManager,
+    private readonly spy?: { pauseForTests(project: Project): Promise<() => Promise<void>> },
   ) {
     this.profile = this.controller.createRunProfile(
       "Run",
@@ -499,8 +500,11 @@ export class TestController implements vscode.Disposable {
         if (event.event === "session_end") ended();
       },
       (error) => {
+        // A reset or broken pipe only means the test process ended, e.g. when the run is cancelled.
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (code === "ECONNRESET" || code === "EPIPE") { this.log.info(String(error)); return; }
         this.log.error(String(error));
-        run.appendOutput(String(error) + "\r\n");
+        run.appendOutput("Lost contact with the test run. Run the tests again.\r\n");
       },
     );
     try {
@@ -542,7 +546,9 @@ export class TestController implements vscode.Disposable {
         ),
         reportDir,
       );
-      const code = debug
+      const code = await withSpyPaused(
+        () => this.spy?.pauseForTests(project) ?? Promise.resolve(async () => {}),
+        async () => debug
         ? await runDebugSession(
             project,
             python,
@@ -554,7 +560,9 @@ export class TestController implements vscode.Disposable {
           )
           : await runProcess(project, python, args, token, (text) =>
             run.appendOutput(text),
-          );
+          ),
+        (error) => this.log.warn(String(error)),
+      );
       if (!token.isCancellationRequested)
         await offerDoctorForRun(
           code,

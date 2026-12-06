@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 from fakes import FakeApp, FakeElement
+from technical_support import raises_technical
 
 from wintestkit import Button, Element, Elements, Window
 from wintestkit.engine import query
@@ -178,8 +179,9 @@ def test_candidate_bound() -> None:
     assert limit == 200
     groups = [FakeElement("Group", "Panel") for _ in range(limit + 1)]
     over = Scope(FakeApp([FakeElement("Window", "Main", children=groups)]))  # type: ignore[arg-type]
-    with pytest.raises(InspectorLimitError, match="200 candidates"):
+    with raises_technical(InspectorLimitError, "200 candidates", code="limitExceeded") as caught:
         resolve_all(over, group(has=OK))
+    assert str(caught.value) == "More than 200 elements match. Make the locator more specific."
     at_limit = Scope(FakeApp([FakeElement("Window", "Main", children=groups[:limit])]))  # type: ignore[arg-type]
     assert resolve_all(at_limit, group(has=OK)) == []
 

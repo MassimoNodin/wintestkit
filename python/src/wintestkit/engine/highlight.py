@@ -25,7 +25,11 @@ def outline(element: TargetElement) -> tuple[Rect, TargetElement | None]:
         if rect is not None and not rect.is_empty():
             return rect, None if current is element else current
         current = current.parent()
-    raise ActionError(f"{element.info().short()} has no on-screen rectangle to highlight")
+    raise ActionError(
+        f"Couldn't highlight the element. Bring it into view and try "
+        f"again.\nDetails: {element.info().short()} has no on-screen "
+        f"rectangle."
+    )
 
 
 def _window_rect(element: UIAElement) -> Rect | None:

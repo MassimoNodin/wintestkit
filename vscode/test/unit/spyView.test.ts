@@ -170,6 +170,43 @@ describe("Spy view bridge", () => {
     mocks.projectListeners.splice(0);
     mocks.previews.mockReset().mockResolvedValue(undefined);
   });
+  it("keeps the Spy paused for overlapping runs and restores its selection after reattachment", async () => {
+    const fixture = await create();
+    const process = { pid: 42, creationTimeUtc: "start" };
+    const inspector = { sessionInfo: { process }, resumeAfterTests: vi.fn(), attachTree: vi.fn(async () => { inspector.sessionInfo = { process }; return true; }) };
+    const panel = { pauseForTests: vi.fn(async () => { inspector.sessionInfo = undefined as never; }), resumeAfterTests: vi.fn() };
+    const host = fixture.provider as unknown as { project: unknown; client: unknown; managedInspector: unknown; managedPanel: unknown; rootNodes: unknown[]; recoverStale: (process: unknown, keep: boolean) => Promise<void> };
+    host.project = { root: { toString: () => "demo" } }; host.client = fixture.client;
+    host.managedInspector = inspector; host.managedPanel = panel;
+    host.rootNodes = [{ nodeId: "window", info: { processId: 42 } }];
+    mocks.request.mockImplementation(async (method: string) => method === "app.status" ? { running: true, pids: [42] } : {});
+    const recovery = vi.spyOn(host, "recoverStale").mockResolvedValue();
+    const project = host.project as never;
+    const first = await fixture.provider.pauseForTests(project);
+    const second = await fixture.provider.pauseForTests(project);
+    expect(panel.pauseForTests).toHaveBeenCalledOnce();
+    await first();
+    expect(panel.resumeAfterTests).not.toHaveBeenCalled();
+    expect(inspector.attachTree).not.toHaveBeenCalled();
+    await second();
+    expect(panel.resumeAfterTests).toHaveBeenCalledOnce();
+    expect(inspector.attachTree).toHaveBeenCalledWith("window", process, true);
+    expect(recovery).toHaveBeenCalledWith(process, true);
+  });
+  it("refreshes the Spy when the application closes during a run", async () => {
+    const fixture = await create();
+    const process = { pid: 42, creationTimeUtc: "start" };
+    const inspector = { sessionInfo: { process }, resumeAfterTests: vi.fn(), attachTree: vi.fn() };
+    const panel = { pauseForTests: vi.fn(async () => {}), resumeAfterTests: vi.fn() };
+    const host = fixture.provider as unknown as { project: unknown; client: unknown; managedInspector: unknown; managedPanel: unknown };
+    host.project = { root: { toString: () => "demo" } }; host.client = fixture.client; host.managedInspector = inspector; host.managedPanel = panel;
+    mocks.request.mockResolvedValue({ running: false, pids: [] });
+    const refresh = vi.spyOn(fixture.provider, "refresh").mockResolvedValue();
+    const resume = await fixture.provider.pauseForTests(host.project as never);
+    await resume();
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(inspector.attachTree).not.toHaveBeenCalled();
+  });
   it("recovers a stale managed tree node once and exposes retry if recovery also fails", async () => {
     mocks.request.mockImplementation(async (method: string) => {
       if (method === "inspect.children") throw new RpcError(-32000, "stale", { code: "objectStale" });
@@ -219,7 +256,7 @@ describe("Spy view bridge", () => {
     fixture.receive({ type: "expand", nodeId: "blocked" });
     fixture.receive({ type: "expand", nodeId: "attach" });
     await vi.waitFor(() => expect(fixture.sent).toContainEqual({ type: "wpfDetails", nodeId: "attach", missing: true }));
-    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "children", nodeId: "blocked", blocked: { code: "policy", hint: "Enable it" } })));
+    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "children", nodeId: "blocked", blocked: expect.objectContaining({ code: "policy", hint: "Enable it" }) })));
     await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "children", nodeId: "uia", nodes: [first] })));
     expect(mocks.request).toHaveBeenCalledWith("inspect.children", { nodeId: "wpf", tree: "objects", pageToken: "next" });
     fixture.provider.dispose();
@@ -239,7 +276,7 @@ describe("Spy view bridge", () => {
     const fixture = await create(undefined, undefined, undefined, true);
     fixture.receive({ type: "expand", nodeId: "window" });
     await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({
-      type: "children", nodeId: "window", nodes: [], blocked: { code: "childrenUnavailable", hint: "UI Automation failed" },
+      type: "children", nodeId: "window", nodes: [], blocked: expect.objectContaining({ code: "childrenUnavailable", hint: "UI Automation failed" }),
     })));
     fixture.provider.dispose();
   });
@@ -443,7 +480,7 @@ describe("Spy view bridge", () => {
     fixture.receive({ type: "pick" });
     await vi.waitFor(() => expect(latestSession()).toBeTypeOf("string"));
     mocks.notifications.get("spy.picked")?.({ sessionId: latestSession(), node: root, blocked: { code: "policy", hint: "Enable it" } });
-    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "children", nodeId: "window", blocked: { code: "policy", hint: "Enable it" } })));
+    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "children", nodeId: "window", blocked: expect.objectContaining({ code: "policy", hint: "Enable it" }) })));
     expect(mocks.request.mock.calls.some(([method]) => method === "inspect.properties")).toBe(false);
     fixture.provider.dispose();
   });
@@ -1181,7 +1218,7 @@ describe("Spy view bridge", () => {
         type: "tour",
         tutorial: { step: "spyProperties", spyTarget: "properties-pane" },
       });
-      expect(mocks.request.mock.calls).toEqual([["spy.stop"]]);
+      expect(mocks.request.mock.calls).toEqual([]);
       fixture.provider.dispose();
     },
   );
@@ -2811,13 +2848,20 @@ describe("Spy view bridge", () => {
         ),
       ).toBe(true),
     );
-    mocks.notifications.get("spy.cancelled")?.({ sessionId: latestSession() });
-    expect(fixture.sent.at(-1)?.picking).toBe(false);
     fixture.view.visible = false;
     fixture.visibility();
     await vi.waitFor(() =>
       expect(mocks.request).toHaveBeenCalledWith("spy.stop"),
     );
+    expect(fixture.sent.at(-1)?.picking).toBe(false);
+    // Hiding the view again with no pick running neither stops a pick nor clears the selection.
+    mocks.request.mockClear();
+    fixture.view.visible = true;
+    fixture.visibility();
+    fixture.view.visible = false;
+    fixture.visibility();
+    await Promise.resolve();
+    expect(mocks.request).not.toHaveBeenCalledWith("spy.stop");
     fixture.provider.dispose();
     expect(fixture.notificationDisposals).toHaveLength(3);
   });
@@ -2832,7 +2876,7 @@ describe("Spy view bridge", () => {
     await vi.waitFor(() =>
       expect(fixture.sent).toContainEqual({
         type: "error",
-        message: "The element is gone. Reload the objects view to refresh it.",
+        message: "This element is gone (its window may have closed). Refresh the Spy tree or pick the element again.",
       }),
     );
     expect(mocks.request).not.toHaveBeenCalledWith("inspect.refresh", expect.anything());
@@ -3174,7 +3218,7 @@ describe("Spy view bridge", () => {
     const fixture = await create();
     await fixture.provider.refresh();
     expect(fixture.sent).toContainEqual({ type: "roots", nodes: [node] });
-    expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "enumerationIncomplete", message: expect.stringContaining("Window closed") }));
+    expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "enumerationIncomplete", message: "Some items could not be loaded. Refresh the Spy tree to try again." }));
     expect(fixture.sent.some((message) => message.type === "error")).toBe(false);
     fixture.provider.dispose();
   });
@@ -3269,7 +3313,7 @@ describe("Spy view bridge", () => {
         vi.setSystemTime(1000);
         const host = fixture.provider as unknown as { recovering: boolean; childrenPage(client: unknown, nodeId: string): Promise<unknown>; handle(message: unknown): Promise<void> };
         host.recovering = true;
-        expect(await host.childrenPage(fixture.client, "window")).toEqual({ blocked: { code: "attachFailed", hint: "Inspector unavailable" } });
+        expect(await host.childrenPage(fixture.client, "window")).toEqual({ blocked: expect.objectContaining({ code: "attachFailed", hint: "Inspector unavailable" }) });
         expect(await host.childrenPage(fixture.client, "window")).toEqual({ blocked: expect.objectContaining({ code: "reattachLimited" }) });
         expect(mocks.request.mock.calls.filter(([method]) => method === "inspect.managed.attach")).toHaveLength(1);
         await host.handle({ type: "treeAttach", nodeId: "window" });
@@ -3421,6 +3465,33 @@ describe("Spy view bridge", () => {
       fixture.receive({ type: "select", nodeId: "save1", path: route });
       return vi.waitFor(() => expect(selected(fixture)).toEqual(["save1"]));
     };
+
+    it("keeps the selected properties during test resume recovery", async () => {
+      serve();
+      const fixture = await create();
+      await selectSave(fixture);
+      const host = fixture.provider as unknown as { testPause: unknown; recoverStale(): Promise<void> };
+      host.testPause = { count: 0 };
+      const start = fixture.sent.length;
+      await host.recoverStale();
+      expect(fixture.sent.slice(start)).toContainEqual(expect.objectContaining({ type: "roots", keep: true }));
+      expect(fixture.sent.slice(start)).toContainEqual({ type: "selectionPending", nodeId: "save1", keep: true });
+      fixture.provider.dispose();
+    });
+
+    it("keeps the restored selection when recovery assigns new node ids", async () => {
+      let generation = 1;
+      serve({ generation: () => generation });
+      const fixture = await create();
+      await selectSave(fixture);
+      generation = 2;
+      const host = fixture.provider as unknown as { testPause: unknown; recoverStale(): Promise<void> };
+      host.testPause = { count: 0 };
+      const start = fixture.sent.length;
+      await host.recoverStale();
+      expect(fixture.sent.slice(start)).toContainEqual({ type: "selectionPending", nodeId: "save2", previousNodeId: "save1", keep: true });
+      fixture.provider.dispose();
+    });
 
     it("rebuilds expanded paths and restores the selection after a stale session", async () => {
       let generation = 1;
@@ -3906,6 +3977,19 @@ describe("Spy view bridge", () => {
       expect(mocks.request).toHaveBeenCalledWith("inspect.preview", { nodeId });
       expect(properties.sent.some((message) => message.type === "objectPreview" && message.preview)).toBe(false);
     });
+    it("ends the preview when the selected element disappears before properties load", async () => {
+      mocks.request.mockImplementation((method: string) => method === "inspect.properties"
+        ? Promise.reject(new RpcError(-32005, "gone")) : Promise.resolve(undefined));
+      const fixture = await create();
+      const properties = await openProperties();
+      fixture.receive({ type: "select", nodeId: "control" });
+      await vi.waitFor(() => expect(properties.sent).toContainEqual({ type: "objectPreview", nodeId: "control", reason: "No preview: the element is gone." }));
+      expect(mocks.request.mock.calls.some(([method]) => method === "inspect.preview")).toBe(false);
+      await vi.waitFor(() => expect(properties.sent).toContainEqual(expect.objectContaining({
+        type: "error", message: "This element is gone (its window may have closed).",
+        failure: expect.objectContaining({ actions: ["refresh", "pickAgain"], nextStep: "Refresh the Spy tree or pick the element again." }),
+      })));
+    });
     it("explains a failed process or window capture instead of showing nothing", async () => {
       mocks.request.mockImplementation((method: string) =>
         method === "inspect.preview" ? Promise.reject(new Error("device lost")) : Promise.resolve(undefined));
@@ -3988,7 +4072,7 @@ describe("Spy view bridge", () => {
     it("rejects a malformed capture instead of forwarding it", async () => {
       const fixture = await select(() => Promise.resolve({ element: { data: "AAAA", width: 1, height: 1 }, window: {} }));
       const message = fixture.properties.sent.find((entry) => entry.type === "objectPreview");
-      expect(message).toMatchObject({ reason: "The automation server returned an invalid preview." });
+      expect(message).toMatchObject({ reason: "The preview could not be displayed. Try again." });
       expect(message).not.toHaveProperty("preview");
       fixture.provider.dispose();
     });

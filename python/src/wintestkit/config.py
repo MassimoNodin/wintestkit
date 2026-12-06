@@ -159,7 +159,10 @@ class AppConfig:
             return self.process
         if self.path is not None:
             return self.path.name
-        raise ConfigError("tool.wintestkit.app needs either 'process' or 'path'", key="app.process")
+        raise ConfigError(
+            "No application is configured. Set either process or path in [tool.wintestkit.app].",
+            key="app.process",
+        )
 
 
 @dataclass(frozen=True)
@@ -212,7 +215,9 @@ def _read_pyproject(path: Path) -> dict[str, Any] | None:
     except FileNotFoundError:
         return None
     except (tomllib.TOMLDecodeError, OSError) as exc:
-        raise ConfigError(f"cannot read {path}: {exc}") from exc
+        raise ConfigError(
+            f"Could not read {path.name}. Check the file and fix any syntax errors."
+        ) from exc
 
 
 def _wtk_table(data: Mapping[str, Any]) -> Mapping[str, Any] | None:
@@ -240,7 +245,15 @@ def find_project_root(start: Path) -> Path | None:
 
 
 def _fail(key: str, message: str) -> ConfigError:
-    return ConfigError(f"tool.wintestkit.{key}: {message}", key=key)
+    if message == "unknown key":
+        return ConfigError(
+            f"The configuration has an unknown setting: {key}. Check the spelling or remove it.",
+            key=key,
+        )
+    message = message.replace("UIA", "UI Automation").rstrip(".")
+    return ConfigError(
+        f"The setting {key} is invalid: {message}. Check the setting and try again.", key=key
+    )
 
 
 def _launch_value(value: Any) -> Any:
@@ -352,7 +365,7 @@ def _property_aliases(value: Any) -> dict[str, str]:
             try:
                 parse_managed_key(target)
             except Exception as exc:
-                raise _fail(key, f"invalid managed alias {alias!r}: {exc}") from exc
+                raise _fail(key, f"invalid managed alias {alias!r}") from exc
         elif target not in SUPPORTED:
             raise _fail(
                 key,
@@ -403,7 +416,11 @@ def _flatten(table: Mapping[str, Any]) -> dict[str, Any]:
         elif key in _TOP_LEVEL_KEYS:
             flat[key] = value
         else:
-            raise ConfigError(f"unknown key tool.wintestkit.{key}", key=key)
+            raise ConfigError(
+                f"The configuration has an unknown setting: {key}. "
+                "Check the spelling or remove it.",
+                key=key,
+            )
     return flat
 
 
@@ -415,7 +432,10 @@ def _check_override_keys(overrides: Mapping[str, Any]) -> None:
             continue
         if key.startswith("inspector.") and key[10:] in _INSPECTOR_KEYS:
             continue
-        raise ConfigError(f"unknown key tool.wintestkit.{key}", key=key)
+        raise ConfigError(
+            f"The configuration has an unknown setting: {key}. Check the spelling or remove it.",
+            key=key,
+        )
 
 
 def _environment_values(environ: Mapping[str, str]) -> dict[str, Any]:
@@ -426,19 +446,23 @@ def _environment_values(environ: Mapping[str, str]) -> dict[str, Any]:
             continue
         if key == "object_previews":
             if raw.lower() not in {"true", "false", "1", "0"}:
-                raise ConfigError(f"{variable}: expected true or false", key=key)
+                raise ConfigError(
+                    f"{variable} must be true or false. Update it and try again.", key=key
+                )
             values[key] = raw.lower() in {"true", "1"}
         elif key in {"timeout", "replay_fps"}:
             try:
                 values[key] = float(raw)
             except ValueError:
-                raise ConfigError(f"{variable}: expected a number, got {raw!r}", key=key) from None
+                raise ConfigError(
+                    f"{variable} must be a number. Update it and try again.", key=key
+                ) from None
         elif key in {"replay_max_frames", "replay_max_bytes"}:
             try:
                 values[key] = int(raw)
             except ValueError:
                 raise ConfigError(
-                    f"{variable}: expected an integer, got {raw!r}", key=key
+                    f"{variable} must be a whole number. Update it and try again.", key=key
                 ) from None
         else:
             values[key] = raw
@@ -458,9 +482,11 @@ def _yaml_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode) -> dict[str, 
     for key_node, value_node in node.value:
         key = construct(key_node)
         if not isinstance(key, str):
-            raise ConfigError("YAML configuration keys must be strings")
+            raise ConfigError(
+                "The configuration has a setting without a name. Give each setting a name."
+            )
         if key in result:
-            raise ConfigError(f"duplicate YAML configuration key: {key}")
+            raise ConfigError(f"The configuration repeats the setting {key}. Remove the duplicate.")
         if (
             key == "replay"
             and isinstance(value_node, yaml.ScalarNode)
@@ -481,12 +507,16 @@ def _read_yaml(path: Path) -> dict[str, Any]:
             value = yaml.load(handle, Loader=_ConfigLoader)
     except FileNotFoundError:
         return {}
-    except (OSError, yaml.YAMLError, ConfigError) as error:
-        raise ConfigError(f"cannot read {path}: {error}") from error
+    except (OSError, yaml.YAMLError) as error:
+        raise ConfigError(
+            f"Could not read {path.name}. Check the file and fix any syntax errors."
+        ) from error
     if value is None:
         return {}
     if not isinstance(value, dict):
-        raise ConfigError(f"{path}: expected a YAML mapping")
+        raise ConfigError(
+            f"{path.name} does not contain settings. Add settings to the file and try again."
+        )
     return cast("dict[str, Any]", value)
 
 
@@ -602,7 +632,9 @@ def load_config(start: Path | None = None, overrides: Mapping[str, Any] | None =
     app = _build_app(root, values)
     if launch == "attach" and (app is None or (app.process is None and app.path is None)):
         raise ConfigError(
-            "launch='attach' needs tool.wintestkit.app.process or app.path", key="launch"
+            "No application is configured for attach. "
+            "Set process or path in [tool.wintestkit.app].",
+            key="launch",
         )
     python_paths = _string_list("python_paths", values.get("python_paths", ["."]))
     return WtkConfig(

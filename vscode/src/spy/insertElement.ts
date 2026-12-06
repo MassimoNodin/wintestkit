@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { plainFailure } from "../plainFailure";
 import * as path from "node:path";
 import type { Projects } from "../projects";
 import type { DiscoveryStore } from "../discovery/store";
@@ -14,6 +15,7 @@ export function registerInsertElement(
   return vscode.commands.registerCommand(
     "wintestkit.spy.addToPage",
     async (suggestion: Suggestion) => {
+      let elementName = "the element";
       try {
         if (!vscode.workspace.isTrusted)
           throw new Error("Trust the workspace before adding page elements.");
@@ -112,6 +114,7 @@ export function registerInsertElement(
                 : undefined,
         });
         if (!attributeName || !project) return;
+        elementName = `${choice.page?.name ?? newPage!.className}.${attributeName}`;
         const exists = await vscode.workspace.fs.stat(uri).then(
           () => true,
           () => false,
@@ -177,10 +180,7 @@ export function registerInsertElement(
         );
         discovery.refresh(project);
       } catch (error) {
-        log.error(String(error));
-        await vscode.window.showErrorMessage(
-          error instanceof Error ? error.message : String(error),
-        );
+        await plainFailure(`Couldn't add ${elementName} to the file. Try again.`, error, log);
       }
     },
   );

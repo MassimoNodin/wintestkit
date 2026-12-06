@@ -3,7 +3,7 @@
   "publisher": "wintestkit",
   "displayName": "WinTestKit",
   "description": "UI test automation for Windows WPF apps — highlight elements, run tests, inspect UI.",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "license": "MIT",
   "repository": {
     "type": "git",

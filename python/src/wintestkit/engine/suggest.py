@@ -150,7 +150,9 @@ def render_element_code(loc: Locator, within_attr: str | None = None, kind: str 
     if loc.window is not None:
         parts.append(f"window={render_window_code(loc.window)}")
     if loc.item is not None:
-        raise ValueError("item selectors cannot be rendered as element declarations")
+        raise ValueError(
+            "Cannot create an element declaration for this item. Select an element instead."
+        )
     return f"{kind}({', '.join(parts)})"
 
 
@@ -276,10 +278,16 @@ def _top_window(element: UIAElement, app: App | None) -> UIAElement:
         if parent is None or (parent.control_type == "Pane" and parent.name == "Desktop"):
             return current
         if any(parent.same_as(prior) for prior in seen) or parent.same_as(current):
-            raise WtkError("Cannot find a window in a cyclic UI Automation tree")
+            raise WtkError(
+                "Couldn't find the element's window. Select it again.\nDetails: "
+                "The accessibility tree contains a cycle."
+            )
         seen.append(current)
         current = parent
-    raise WtkError("UI Automation ancestor chain exceeds 100 nodes")
+    raise WtkError(
+        "Couldn't find the element's window. Select it again.\nDetails: "
+        "The ancestor chain exceeds 100 nodes."
+    )
 
 
 def _window_locator(top: UIAElement, app: App | None) -> WindowLocator:
@@ -348,7 +356,7 @@ def _suggest_wpf(
         app = App.attach(pid=element.process_id)
     hwnd = element.state().window_handle
     if not hwnd:
-        raise WtkError("Cannot identify the WPF element's window")
+        raise WtkError("Couldn't find the element's window. Select it again.")
     top = _top_window(from_handle(hwnd), app)
     window = _window_locator(top, app)
 
@@ -456,7 +464,7 @@ def suggest_locator(
     el = uia_of(el)
     top = _top_window(el, app)
     if top.same_as(el):
-        raise WindowSelectedError("Select a window descendant to generate an element locator")
+        raise WindowSelectedError("Select an element inside the window to generate its locator.")
     window_locator = _window_locator(top, app)
     stable = _stable_locator(el, top, 0)
     if stable is not None:
@@ -484,7 +492,7 @@ def suggest_locator(
         matches = query_all(root, base)
         position = next((index for index, match in enumerate(matches) if match.same_as(el)), None)
         if position is None:
-            raise WtkError("Selected element is no longer present in its window")
+            raise WtkError("The selected element is no longer in its window. Select it again.")
         locator = replace(base, index=position, within=helpers[-1][2] if helpers else None)
         strategy = "index"
     within_name = helpers[-1][0] if helpers else None

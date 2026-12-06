@@ -144,7 +144,9 @@ def test_managed_cli_rejects_repeated_page_tokens_and_still_detaches(
 
     monkeypatch.setattr(FakeClient, "members", members)
     assert main(["--root", str(cli_project), "inspect", "--managed"]) != 0
-    assert "pagination did not finish" in capsys.readouterr().err
+    assert capsys.readouterr().err == (
+        "wtk: Something went wrong inside WinTestKit. Save diagnostics and report it.\n"
+    )
     assert CliRegistry.instances[-1].closed
 
 
@@ -160,7 +162,9 @@ def test_cleanup_after_managed_failures(
     if operation == "read":
         args += ["--read-managed", "type:Name"]
     assert main(args) != 0
-    assert "Install wintestkit[inspector]" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert 'pip install "wintestkit[inspector]"' in error
+    assert "supported WPF target" not in error
     assert CliRegistry.instances[-1].closed
 
 
@@ -175,7 +179,7 @@ def test_read_requires_opt_in_and_uia_only_never_probes(
     cli_project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["--root", str(cli_project), "inspect", "--read-managed", "type:Name"]) == 2
-    assert "requires --managed" in capsys.readouterr().err
+    assert "Add --managed" in capsys.readouterr().err
     monkeypatch.setattr(probe, "current_identity", _unexpected_probe)
     assert main(["--root", str(cli_project), "inspect", "--json"]) == 0
     assert "managed" not in json.loads(capsys.readouterr().out)

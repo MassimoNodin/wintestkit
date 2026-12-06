@@ -195,13 +195,13 @@ def test_a_control_without_selection_is_refused(
     world: ListWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(patterns, "has_pattern", lambda el, name: False)
-    with pytest.raises(ActionError, match="not supported"):
+    with pytest.raises(ActionError, match="select multiple items"):
         actions.select_items(world.container, ["Two"])
 
 
 def test_a_combo_box_is_refused(world: ListWorld) -> None:
     world.container.control_type = "ComboBox"
-    with pytest.raises(ActionError, match="not supported"):
+    with pytest.raises(ActionError, match="select multiple items"):
         actions.clear_selection(world.container)
 
 
@@ -251,7 +251,7 @@ def test_mouse_that_does_not_change_the_selection_is_an_error(world: ListWorld) 
         actions.select_items(world.container, ["Two", "Four"], mode="mouse")
     message = str(failure.value)
     assert "['Two', 'Four']" in message
-    assert "is []" in message
+    assert "selected []" in message
 
 
 def test_mouse_clear_selection_stops_when_a_click_changes_nothing(world: ListWorld) -> None:
@@ -503,16 +503,16 @@ def test_rows_validation_errors(page: Demo, grid_world: list[list[str]]) -> None
         expect(page.grid, timeout=0).to_have_rows([{"Nope": "x"}])
     with pytest.raises(ActionError, match="out of range"):
         expect(page.grid, timeout=0).to_have_rows([["x"]], columns=[7])
-    with pytest.raises(ActionError, match="has 2 cells but 3 columns"):
+    with pytest.raises(ActionError, match="2 cells, 3 columns"):
         expect(page.grid, timeout=0).to_have_rows([["a", "b"]])
-    with pytest.raises(ActionError, match="not among the compared columns"):
+    with pytest.raises(ActionError, match="Add it to the compared columns"):
         expect(page.grid, timeout=0).to_have_rows([{"City": "x"}], columns=["Name"])
 
 
 def test_read_grid_refuses_big_grids(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(patterns, "grid_size", lambda el: (501, 3))
     element = FakeElement("DataGrid", "grid")
-    with pytest.raises(ActionError, match="limited to 500 rows"):
+    with pytest.raises(ActionError, match="too many rows"):
         actions.read_grid(element)
 
 
@@ -798,7 +798,7 @@ def test_indexed_access_is_not_limited_to_500_rows(monkeypatch: pytest.MonkeyPat
     big = BigGrid(monkeypatch)
     monkeypatch.setattr(patterns, "grid_size", lambda el: (50_000, 2))
     assert actions.grid_data_rows(big.grid, 2)[1].element is big.rows[1]
-    with pytest.raises(ActionError, match="limited to"):
+    with pytest.raises(ActionError, match="too many rows"):
         actions.grid_data_rows(big.grid)
 
 

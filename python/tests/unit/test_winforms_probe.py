@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from technical_support import raises_technical
 
 from wintestkit import runtime
 from wintestkit.config import load_config
@@ -83,7 +84,7 @@ def test_attach_accepts_a_process_with_either_ui(
     if accepted:
         sessions._validate_facts(facts, IDENTITY)  # pyright: ignore[reportPrivateUsage]
     else:
-        with pytest.raises(InspectorUnavailableError, match="WPF/WinForms"):
+        with raises_technical(InspectorUnavailableError, "WPF/WinForms", code="unsupportedTarget"):
             sessions._validate_facts(facts, IDENTITY)  # pyright: ignore[reportPrivateUsage]
 
 

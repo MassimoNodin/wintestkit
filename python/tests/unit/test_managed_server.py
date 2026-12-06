@@ -484,8 +484,11 @@ def test_agent_errors_are_exposed_with_protocol_code(
     else:
         monkeypatch.setattr(client, "release_refs" if target == "release" else target, fail)
     error = request(server, output, f"inspect.managed.{method}", params)["error"]
-    assert error["data"]["code"] == "unsupportedTarget"
-    assert error["message"] == "Inspector operation failed"
+    data = error["data"]
+    assert data["code"] == "unsupportedTarget"
+    assert data["details"]["technical"] == "Inspector operation failed"
+    assert error["message"] == f"{data['title']} {data['nextStep']}"
+    assert "Inspector operation failed" not in error["message"]
 
 
 def test_unexpected_managed_errors_do_not_expose_target_data(
@@ -539,7 +542,8 @@ def test_disabled_attach_does_not_create_registry(
         "error"
     ]
     assert error["data"]["code"] == "inspectorDisabled"
-    assert "enabled = true" in error["data"]["hint"]
+    assert error["data"]["hint"] == "Set inspector.enabled to true in the project settings."
+    assert error["data"]["actions"] == ["openSettings"]
 
 
 def test_uia_properties_ignore_managed_aliases_without_probing(
@@ -621,7 +625,7 @@ def test_spy_wpf_children_identity_and_failures(
     assert result[2]["identity"] == result[3]["identity"] == {"type": "Test.Window"}
     assert result[0]["hasChildren"] is (tree == "visual")
     assert result[0]["nodeId"].startswith("wpf:")
-    with pytest.raises(Exception, match="does not yet support WPF"):
+    with pytest.raises(Exception, match="This element changed since the tree was loaded"):
         Server._node(server, result[0]["nodeId"])
     server._release_managed_objects()
     released = {item for call in client.calls if call[0] == "release" for item in call[1]}
@@ -750,7 +754,9 @@ def test_spy_wpf_attach_required_and_blocked(
         "result"
     ]
     assert result["blocked"]["code"] == "blockedByPolicy"
-    assert "Allow-list" in result["blocked"]["hint"]
+    assert result["blocked"]["hint"] == "Ask your IT team to allow WinTestKit's inspector folder."
+    assert result["blocked"]["actions"] == ["details", "checkSetup"]
+    assert "blockedByPolicy" not in result["blocked"]["message"]
 
 
 def test_spy_wpf_eviction_releases_handle(
@@ -813,7 +819,9 @@ def test_spy_root_source_and_uia_fallback(
             server, output, "inspect.children", {"nodeId": root["nodeId"], "tree": "visual"}
         )["result"]
         assert result["blocked"]["code"] == "inspectorDisabled"
-        assert "enabled = true" in result["blocked"]["hint"]
+        assert result["blocked"]["hint"] == (
+            "Set inspector.enabled to true in the project settings."
+        )
     if expected == "uia":
         result = rpc_request(
             server, output, "inspect.children", {"nodeId": root["nodeId"], "tree": "logical"}
@@ -1363,9 +1371,12 @@ def test_attach_errors_include_code_and_hint(
     error = request(server, output, "inspect.managed.attach", {"process": IDENTITY.to_json()})[
         "error"
     ]
-    assert error["message"] == "owned by another session"
-    assert error["data"]["code"] == "alreadyAttached"
-    assert error["data"]["hint"] == inspector_error_hint("alreadyAttached")
+    data = error["data"]
+    assert data["code"] == "alreadyAttached"
+    assert data["details"]["technical"] == "owned by another session"
+    assert error["message"] == f"{data['title']} {data['nextStep']}"
+    assert "owned by another session" not in error["message"]
+    assert data["hint"] == inspector_error_hint("alreadyAttached", app=data["app"])
 
 
 def test_non_ready_attach_reports_reason(managed_server: Any) -> None:
@@ -1375,7 +1386,8 @@ def test_non_ready_attach_reports_reason(managed_server: Any) -> None:
         "error"
     ]
     assert error["data"]["code"] == "alreadyAttached"
-    assert "faulted" in error["message"]
+    assert "faulted" in error["data"]["details"]["technical"]
+    assert "faulted" not in error["message"]
 
 
 def test_identify_names_the_process_of_a_node_whose_session_was_detached(

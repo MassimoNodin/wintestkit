@@ -1,3 +1,4 @@
+import { ACTIONS, type ErrorAction } from "../errorActionIds";
 import type {
   DefinitionError,
   DefinitionMatch,
@@ -27,6 +28,7 @@ export type ManagedRequest =
   | { type: "managedCopy"; kind: "value" | "locator" | "export"; memberKey?: string; scope?: string };
 
 export type SpyRequest =
+  | { type: "errorAction"; action: ErrorAction; failureId: string }
   | ManagedRequest
   | { type: "helperRead"; name: string; arguments: number[] }
   | { type: "showProperties" | "propertiesReady" | "upgradePackage" | "selectionRemoved" | "retryPreview" | "resetBasicProperties" }
@@ -62,13 +64,14 @@ export type SpyRequest =
   | { type: "openPreview"; view: "element" | "window"; dataUrl: string }
   | { type: "openDefinition"; id: string };
 export type SpyResponse =
+  | { type: "managedReadComplete" }
   | { type: "helperReadResult"; nodeId: string; name: string; value?: string | boolean | null; error?: string }
   | { type: "compatibilityBlocked"; message: string; label: string }
   | { type: "propertiesVisibility"; visible: boolean }
   | { type: "pickedObjectGone"; nodeId: string }
   | { type: "selectionCleared" }
-  | { type: "selectionPending"; nodeId: string }
-  | { type: "wpfDetails"; nodeId: string; missing: boolean; blocked?: { code: string; hint: string } }
+  | { type: "selectionPending"; nodeId: string; keep?: boolean; previousNodeId?: string }
+  | { type: "wpfDetails"; nodeId: string; missing: boolean; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }
   | { type: "objectPreview"; nodeId: string; preview?: PreviewImages; reason?: string }
   | { type: "selectionRestored"; nodeId: string }
   | { type: "enumerationIncomplete"; message: string; nodeId?: string }
@@ -107,10 +110,10 @@ export type SpyResponse =
       treeWidth?: number;
       showRefreshCounts?: boolean;
     }
-  | { type: "roots"; nodes: NodeInfo[] }
+  | { type: "roots"; nodes: NodeInfo[]; keep?: boolean }
   | { type: "rootsDiff"; nodes: NodeInfo[]; revision: number; refresh?: boolean }
-  | { type: "childrenDiff"; nodeId: string; nodes: NodeInfo[]; revision: number; nextPageToken?: string; blocked?: { code: string; hint: string } }
-  | { type: "children"; nodeId: string; nodes: NodeInfo[]; expanded?: boolean; append?: boolean; nextPageToken?: string; blocked?: { code: string; hint: string } }
+  | { type: "childrenDiff"; nodeId: string; nodes: NodeInfo[]; revision: number; nextPageToken?: string; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }
+  | { type: "children"; nodeId: string; nodes: NodeInfo[]; expanded?: boolean; append?: boolean; nextPageToken?: string; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }
   | {
       type: "selected";
       nodeId: string;
@@ -151,11 +154,12 @@ export type SpyResponse =
       suggestion?: Suggestion;
       ancestors: NodeInfo[];
     }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; failure?: { title: string; nextStep: string; actions: string[]; actionLabels: Record<string, string>; failureId: string } };
 
 export function parseSpyRequest(value: unknown): SpyRequest | undefined {
   if (!value || typeof value !== "object") return;
   const message = value as Record<string, unknown>;
+  if (message.type === "errorAction" && Object.keys(message).length === 3 && typeof message.action === "string" && ACTIONS.includes(message.action as ErrorAction) && typeof message.failureId === "string" && message.failureId.length > 0 && message.failureId.length <= 512) return { type: "errorAction", action: message.action as ErrorAction, failureId: message.failureId };
   if (message.type === "refreshChildren" && typeof message.nodeId === "string" && message.nodeId.length > 0 && message.nodeId.length <= 512 && Number.isSafeInteger(message.revision)) return { type: "refreshChildren", nodeId: message.nodeId, revision: message.revision as number };
   if (message.type === "refreshCounts" && [message.added, message.removed, message.kept, message.redrawn].every((n) => Number.isSafeInteger(n) && (n as number) >= 0)) return { type: "refreshCounts", added: message.added as number, removed: message.removed as number, kept: message.kept as number, redrawn: message.redrawn as number };
   if (message.type === "expandedPaths" && Array.isArray(message.paths) && message.paths.length <= 200) {

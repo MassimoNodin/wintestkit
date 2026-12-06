@@ -35,8 +35,13 @@ def _expected(test: dict[str, Any], baseline_uia: bool) -> bool:
     return (
         baseline_uia
         and error.get("type") == "InvalidLocatorError"
-        and str(error.get("message", "")).startswith("Managed key ")
-        and "requires the WPF backend" in error.get("message", "")
+        and (
+            error.get("code") == "managedKeyNeedsWpf"
+            or (
+                str(error.get("message", "")).startswith("Managed key ")
+                and "requires the WPF backend" in error.get("message", "")
+            )
+        )
     )
 
 
@@ -116,7 +121,10 @@ def run(args: argparse.Namespace) -> int:
             args.baseline_uia,
         )
     except (OSError, ValueError) as exc:
-        raise common.CommandError(f"cannot compare results: {exc}", common.EXIT_USAGE) from exc
+        raise common.CommandError(
+            "The results could not be compared. Check both results files and try again.",
+            common.EXIT_USAGE,
+        ) from exc
     if args.json:
         print(json.dumps(result, indent=2))
     else:

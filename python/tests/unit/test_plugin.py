@@ -165,7 +165,7 @@ def test_bad_config_is_a_usage_error(pytester: pytest.Pytester) -> None:
     pytester.makepyfile("def test_x(): pass")
     result = pytester.runpytest("-p", "no:cacheprovider")
     assert result.ret == pytest.ExitCode.USAGE_ERROR
-    result.stderr.fnmatch_lines(["*tool.wintestkit.launch*invalid value*"])
+    result.stderr.fnmatch_lines(["*setting launch*invalid value*"])
 
 
 def test_per_test_launches_and_closes_each_time(
@@ -213,15 +213,7 @@ def test_attach_to_a_stopped_app_explains_why_nothing_was_launched(
     project(pytester, launch="attach", tests="def test_one(app): pass")
     result = pytester.runpytest("-p", "no:cacheprovider")
     result.assert_outcomes(errors=1)
-    result.stdout.fnmatch_lines(
-        [
-            'THE APP WAS NOT LAUNCHED: the launch mode is "attach".',
-            "*never*starts it.",
-            "FakeApp.exe is not running*",
-            "*start FakeApp.exe yourself*",
-            '*"Launch for tests"*',
-        ]
-    )
+    assert "FakeApp is not running. Start it or change the launch mode." in result.stdout.str()
     # Only the explanation is shown, not a traceback into the plugin's own fixture.
     result.stdout.no_fnmatch_line("*pytest_plugin.py*")
     result.stdout.no_fnmatch_line("*yield attached*")
@@ -233,7 +225,7 @@ def test_attach_to_a_stopped_app_error_is_typed_for_the_editor() -> None:
     error = _AttachNotRunning("Calc.exe")
     info = error.to_dict()
     assert info["type"] == "AttachNotRunningError"
-    assert "Calc.exe is not running" in info["message"]
+    assert "Calc is not running" in info["message"]
     assert isinstance(error, pytest.fail.Exception)
 
 
@@ -314,9 +306,7 @@ def test_missing_app_section_is_a_clear_fixture_error(pytester: pytest.Pytester)
     pytester.makepyfile("def test_x(app): pass")
     result = pytester.runpytest("-p", "no:cacheprovider")
     result.assert_outcomes(errors=1)
-    result.stdout.fnmatch_lines(
-        ["*no application to launch: set path in [[]tool.wintestkit.app[]]*"]
-    )
+    result.stdout.fnmatch_lines(["*No application is set to launch.*"])
 
 
 def test_attach_without_an_app_section_errors(pytester: pytest.Pytester) -> None:
@@ -324,7 +314,7 @@ def test_attach_without_an_app_section_errors(pytester: pytest.Pytester) -> None
     pytester.makepyfile("def test_x(app): pass")
     result = pytester.runpytest("-p", "no:cacheprovider", "--wtk-launch=attach")
     assert result.ret != 0
-    result.stderr.fnmatch_lines(["*attach*needs*"])
+    result.stderr.fnmatch_lines(["*configured for attach*"])
 
 
 def test_page_factory_binds_a_page_class(pytester: pytest.Pytester, fake_apps: list[str]) -> None:
@@ -380,8 +370,8 @@ def test_per_test_records_a_start_step_for_every_launch(
 ) -> None:
     project(pytester, tests=TWO_TESTS)
     assert _recorded_steps(pytester) == [
-        ("app.start", "FakeApp.exe", "passed"),
-        ("app.start", "FakeApp.exe", "passed"),
+        ("app.start", "FakeApp", "passed"),
+        ("app.start", "FakeApp", "passed"),
     ]
 
 
@@ -481,3 +471,99 @@ def test_existing_app_is_attached_once_for_session(
     result.assert_outcomes(passed=2)
     assert fake_apps == ["attach FakeApp.exe"]  # never launched, closed or killed
     assert result.stdout.str().count("attaching to the already-running") == 1
+
+
+def test_plain_wtk_crash_and_summary(pytester: pytest.Pytester) -> None:
+    pytester.makepyprojecttoml("[tool.wintestkit.inspector]\nenabled = true\n")
+    pytester.makepyfile("""
+        from wintestkit.errors import ElementNotFoundError
+        from wintestkit.engine.diagnose import Diagnostic
+        def test_missing():
+            raise ElementNotFoundError(Diagnostic(kind="not_found", message="Couldn't find MainPage.test1. Check its locator.\\nDetails: locator x", locator="x", searched_in="window", match_count=0))
+        def test_other():
+            raise ValueError("ordinary failure")
+    """)
+    result = pytester.runpytest("-p", "no:cacheprovider", "-v")
+    result.assert_outcomes(failed=2)
+    report = (pytester.path / "wtk-report" / "index.html").read_text(encoding="utf-8")
+    assert "ElementNotFoundError:'Element not found'" in report
+    assert "text:errorKind(error.type)" in report
+    assert "Couldn't find MainPage.test1" in report
+    output = result.stdout.str()
+    assert "Couldn't find MainPage.test1. Check its locator." in output
+    assert "wintestkit.errors.ElementNotFoundError:" not in output
+    assert "ValueError: ordinary failure" in output
+    assert output.count("E       Details: locator x") == 1
+    assert ":4: in test_missing" in output
+    assert "::test_missing - Couldn't find Main" in output
+    assert "Details: none" not in output
+    assert "test_missing" in output
+
+
+def test_plain_errors_hide_internal_frames_and_chains_in_all_phases(
+    pytester: pytest.Pytester,
+) -> None:
+    pytester.makepyprojecttoml("[tool.wintestkit.inspector]\nenabled = true\n")
+    # Use a real module namespace so frame filtering sees an internal module.
+    pytester.makepyfile(
+        wtk_helper="""
+        from wintestkit.errors import WtkError
+        def deep(message, chained=False):
+            if chained:
+                try:
+                    raise ValueError("hidden cause")
+                except ValueError as exc:
+                    raise WtkError(message) from exc
+            raise WtkError(message)
+    """
+    )
+    helper = pytester.path / "wtk_helper.py"
+    helper.write_text('__name__ = "wintestkit.fake"\n' + helper.read_text(), encoding="utf-8")
+    (pytester.path / "test_plain.py").write_text(
+        r"""
+import pytest
+from wtk_helper import deep
+from wintestkit.errors import ExpectationError
+@pytest.fixture
+def broken():
+    deep("Setup failed. Try again.\nDetails: setup")
+def test_first():
+    deep("First failed. Try again.\nDetails: first", True)
+def test_second():
+    deep("Second failed. Try again.\nDetails: second")
+def test_setup(broken):
+    pass
+def test_expect():
+    raise ExpectationError("Check failed. Try again.\nDetails: check")
+@pytest.fixture
+def cleanup():
+    yield
+    deep("Cleanup failed. Try again.\nDetails: cleanup")
+def test_teardown(cleanup):
+    pass
+""",
+        encoding="utf-8",
+    )
+    result = pytester.runpytest("-p", "no:cacheprovider", "-q")
+    result.assert_outcomes(failed=3, errors=2, passed=1)
+    output = result.stdout.str()
+    for text in (
+        "First failed.",
+        "Second failed.",
+        "Setup failed.",
+        "Check failed.",
+        "Cleanup failed.",
+        "Details: first",
+        "Details: second",
+        "Details: setup",
+        "Details: check",
+        "Details: cleanup",
+    ):
+        assert output.count(f"E       {text}") == 1
+    assert "test_first" in output and "test_setup" in output
+    assert "hidden cause" not in output
+    assert "wtk_helper.py:" not in output
+    assert "wintestkit.errors." not in output
+    assert "AssertionError" not in output
+    report = (pytester.path / "wtk-report" / "index.html").read_text(encoding="utf-8")
+    assert "ExpectationError:'Check failed'" in report

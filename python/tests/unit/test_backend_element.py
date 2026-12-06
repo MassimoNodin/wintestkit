@@ -182,7 +182,7 @@ def test_mapping_and_delegation(setup, monkeypatch):
     assert element.get_property("Name") == "Name"
     assert element.info(with_patterns=True).patterns == ("Invoke",)
     client.state.uia_runtime_id = None
-    with pytest.raises(NoUiaPeerError, match="this operation needs one"):
+    with pytest.raises(NoUiaPeerError, match="supports the action"):
         element.as_live().as_uia()
 
 
@@ -237,7 +237,7 @@ def test_password_reads_are_redacted_on_both_backends(setup, monkeypatch):
     monkeypatch.setattr(WpfElement, "name", property(lambda self: ""))
     for element in (uia, managed):
         assert actions.get_text(element) == ""
-        with pytest.raises(ActionError, match="Cannot read a password value"):
+        with pytest.raises(ActionError, match="read the password"):
             actions.get_value(element)
 
 

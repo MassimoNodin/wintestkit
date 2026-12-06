@@ -128,9 +128,9 @@ def test_press_refuses_when_windows_denies_the_foreground(
     world: World, window: model.BoundWindow
 ) -> None:
     world.accepts_foreground = False
-    with pytest.raises(ActionError, match="Cannot activate"):
+    with pytest.raises(ActionError, match="Couldn't activate"):
         window.press("Tab")
-    with pytest.raises(ActionError, match="Cannot activate"):
+    with pytest.raises(ActionError, match="Couldn't activate"):
         window.type("abc")
     assert [entry[0] for entry in world.log] == ["bring", "bring"]
 
@@ -139,7 +139,7 @@ def test_press_refuses_a_window_of_another_process(
     world: World, window: model.BoundWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(win32, "window_pid", lambda hwnd: 2)
-    with pytest.raises(ActionError, match="refusing global input"):
+    with pytest.raises(ActionError, match="retry"):
         window.press("Tab")
     assert world.log == []
 
@@ -168,7 +168,7 @@ def test_send_keys_accepts_a_window_target(world: World, window: model.BoundWind
 
 
 def test_keyboard_refuses_without_an_application(world: World) -> None:
-    with pytest.raises(ActionError, match="no application under test"):
+    with pytest.raises(ActionError, match="no app to send keys to"):
         keyboard.press("Tab")
     assert world.log == []
 
@@ -235,7 +235,7 @@ def test_hold_refuses_foreign_foreground_and_bad_modifiers(
     runtime.set_current_app(FakeApp([]))  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="at least one modifier"), keyboard.hold(""):
         pass
-    with pytest.raises(ValueError, match="unknown modifier"), keyboard.hold("Hyper"):
+    with pytest.raises(ValueError, match="unrecognized modifier"), keyboard.hold("Hyper"):
         pass
     monkeypatch.setattr(win32, "window_pid", lambda hwnd: 2)
     world.foreground = HWND
@@ -276,9 +276,9 @@ def test_geometry_failure_when_windows_rejects_the_change(
 ) -> None:
     world.can_move = world.can_resize = False
     world.window_pos_ok = False
-    with pytest.raises(ActionError, match="cannot be moved"):
+    with pytest.raises(ActionError, match="Couldn't move"):
         window.move(1, 2)
-    with pytest.raises(ActionError, match="cannot be resized"):
+    with pytest.raises(ActionError, match="Couldn't resize"):
         window.resize(10, 10)
 
 
@@ -287,9 +287,9 @@ def test_move_and_resize_refuse_a_maximized_or_minimized_window(
     world: World, window: model.BoundWindow, state: str
 ) -> None:
     world.state = state
-    with pytest.raises(ActionError, match=f"{state} window; call restore"):
+    with pytest.raises(ActionError, match=f"window is {state}"):
         window.move(1, 2)
-    with pytest.raises(ActionError, match=f"{state} window; call restore"):
+    with pytest.raises(ActionError, match=f"window is {state}"):
         window.resize(100, 100)
     assert world.log == []
 
@@ -303,7 +303,7 @@ def test_rect_reads_the_current_bounds(world: World, window: model.BoundWindow) 
     world.dialog.rect = Rect(5, 6, 700, 500)
     assert window.rect == Rect(5, 6, 700, 500)
     world.dialog.rect = None
-    with pytest.raises(ActionError, match="no on-screen rectangle"):
+    with pytest.raises(ActionError, match="has no visible area"):
         window.rect  # noqa: B018
 
 
@@ -329,5 +329,5 @@ def test_is_active_counts_an_owned_dialog_in_front(
 
 def test_activate_fails_when_windows_refuses(world: World, window: model.BoundWindow) -> None:
     world.accepts_foreground = False
-    with pytest.raises(ActionError, match="refused to bring"):
+    with pytest.raises(ActionError, match="Couldn't bring"):
         window.activate()

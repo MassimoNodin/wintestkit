@@ -45,9 +45,9 @@ def test_parse_modifiers() -> None:
     assert input.parse_modifiers(None) == ()
     assert input.parse_modifiers("Ctrl+shift") == (CTRL, SHIFT)
     assert input.parse_modifiers("Control+Ctrl") == (CTRL,)
-    with pytest.raises(ValueError, match="unknown modifier"):
+    with pytest.raises(ValueError, match="unrecognized modifier"):
         input.parse_modifiers("Ctrl+Hyper")
-    with pytest.raises(ActionError, match="unknown modifier"):
+    with pytest.raises(ActionError, match="unrecognized modifier"):
         actions.parse_modifiers("Bogus")
 
 
@@ -296,7 +296,7 @@ def test_modifiers_reach_every_click_flavour(uia: Any) -> None:
 def test_click_keeps_the_ownership_checks(uia: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     control, calls = uia
     monkeypatch.setattr(win32, "root_window", lambda hwnd: 999)
-    with pytest.raises(ActionError, match="refusing global input"):
+    with pytest.raises(ActionError, match=r"target window|another window"):
         actions.middle_click(control, offset=(1, 1), modifiers=(CTRL,))
     assert calls == []
 
@@ -311,7 +311,7 @@ def test_drag_to_resolves_destination_in_another_window(uia: Any) -> None:
 def test_drag_source_must_belong_to_the_window(uia: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     control, calls = uia
     monkeypatch.setattr(win32, "root_window", lambda hwnd: 999)
-    with pytest.raises(ActionError, match="refusing global input"):
+    with pytest.raises(ActionError, match=r"target window|another window"):
         actions.drag_to(control, FakeElement("Button", rect=Rect(10, 10, 5, 5)))
     assert calls == []
 
@@ -345,7 +345,7 @@ def test_scroll_uses_the_centre_or_an_offset(uia: Any) -> None:
 def test_scroll_validates_the_target_point(uia: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     control, calls = uia
     monkeypatch.setattr(win32, "root_window", lambda hwnd: 999)
-    with pytest.raises(ActionError, match="refusing global input"):
+    with pytest.raises(ActionError, match=r"target window|another window"):
         actions.scroll(control, 1)
     assert calls == []
 
@@ -374,7 +374,7 @@ def test_check_reports_new_dialog_without_waiting(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(actions, "is_checked", lambda el: False)
     monkeypatch.setattr(actions, "click", lambda el, mode: windows.append(2))
     start = time.monotonic()
-    with pytest.raises(ActionError, match='dialog "Confirm"'):
+    with pytest.raises(ActionError, match=r"Details: dialog.*Confirm"):
         actions.set_checked(checkbox, True, mode="mouse", timeout=10)
     assert time.monotonic() - start < 1
 
@@ -402,7 +402,7 @@ def test_pattern_check_reports_dialog_on_inspector_work_timeout(
         raise error
 
     monkeypatch.setattr(actions, "_wpf_act", fail)
-    with pytest.raises(ActionError, match='dialog "Confirm"'):
+    with pytest.raises(ActionError, match=r"Details: dialog.*Confirm"):
         actions.set_checked(checkbox, True)
 
 
@@ -448,5 +448,5 @@ def test_pattern_check_reports_dialog_for_nested_budget_deadline(
                 raise UIAError("wrapper") from intermediate
 
     monkeypatch.setattr(actions, "_wpf_act", fail)
-    with pytest.raises(ActionError, match='toggle opened a dialog "Confirm"'):
+    with pytest.raises(ActionError, match="dialog opened"):
         actions.set_checked(checkbox, True)

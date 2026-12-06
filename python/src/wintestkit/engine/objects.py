@@ -68,9 +68,12 @@ def wpf_children(parent: WpfElement) -> list[Child]:
     found = query(parent, _ALL_CHILDREN)
     if not found.complete:
         raise InspectorLimitError(
-            "The element has more object-tree children than one query returns; "
+            "The element has too many children to list. Find the child directly instead.\n"
+            "Details: The element has more object-tree children than one query returns; "
             "address the child you want with a label or find_child",
             code="limitExceeded",
+            title="The element has more children than one search returns.",
+            next_step="Address the child with a label or find_child.",
         )
     children: list[Child] = []
     for element in found:
@@ -179,7 +182,8 @@ def _position(siblings: list[Child], element: TargetElement) -> int:
         if element.same_as(child.element):  # type: ignore[arg-type]
             return position
     raise WtkError(
-        f"{element.info().short()} was not found among its parent's children: "
+        "Couldn't find the element among its parent's children. Try again.\n"
+        f"Details: {element.info().short()} was not found among its parent's children: "
         "it may have moved or closed while its label was computed"
     )
 

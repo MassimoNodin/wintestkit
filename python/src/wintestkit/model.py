@@ -19,6 +19,7 @@ import re
 import time
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import FrameType
 from typing import (
@@ -61,6 +62,7 @@ from wintestkit.errors import (
     ElementTypeError,
     InspectorDeadlineError,
     InspectorError,
+    InvalidLocatorError,
     LocatorError,
     UIAError,
     WaitTimeoutError,
@@ -153,9 +155,15 @@ def _has_locator(has: Element[Any] | Locator | None) -> Locator | None:
     if has is None or isinstance(has, Locator):
         return has
     if not isinstance(has, Element) or isinstance(has, Elements):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise TypeError("has= must be an Element or a Locator")
+        raise TypeError(
+            "The required child is invalid. Use an element or locator.\n"
+            "Details: has= must be an Element or a Locator"
+        )
     if has.within is not None or has.window is not None:
-        raise ValueError("has= takes properties, where, any_of and depth, not within, window")
+        raise ValueError(
+            "The required child has unsupported options. Remove those options.\n"
+            "Details: has= takes properties, where, any_of and depth, not within, window"
+        )
     return has._own
 
 
@@ -827,6 +835,8 @@ class _BoundBase:
             )
         except LocatorError as exc:
             self.explain_relocation(exc)
+            if isinstance(self, BoundControl):
+                raise self.named_error(exc) from None
             raise
         return self
 
@@ -847,7 +857,9 @@ class _BoundBase:
         __tracebackhide__ = True
         bounds = self._read(lambda element: element.rect)
         if bounds is None:
-            raise ActionError(f"{self._description()} has no on-screen rectangle")
+            raise ActionError(
+                f"{self._description()} has no visible area. Make sure it is displayed."
+            )
         return bounds
 
     @property
@@ -1129,21 +1141,54 @@ class BoundControl(_BoundBase):
         __tracebackhide__ = True
         declared = type(self.definition).__name__
         return ElementTypeError(
-            f"{self.qualname} is declared as {declared} but matched control type "
+            f"{self.qualname} matched the wrong kind of control. "
+            "Check the locator or declared type.\n"
+            f"Details: {self.qualname} is declared as {declared} but matched control type "
             f"{element.control_type!r} (class {element.class_name!r}, name {element.name!r}), "
-            f"which {reason}. Fix the locator, declare it as the right type or as a plain "
-            "Element, or pass validate=False"
+            f"which {reason}. You can also pass validate=False."
         )
 
     # -- resolution and waiting -----------------------------------------------------------------
 
     def resolve_once(self) -> TargetElement:
         __tracebackhide__ = True
-        element = resolve(_scope(self.page), self.locator)
+        try:
+            element = resolve(_scope(self.page), self.locator)
+        except (ElementNotFoundError, AmbiguousElementError) as error:
+            raise self.named_error(error) from None
+        except InvalidLocatorError as error:
+            raise InvalidLocatorError(
+                f"Couldn't search for {self.qualname}. Check its locator and window.\n"
+                f"Details: {error}"
+            ) from None
         runtime.record_backend(element)
         if self.definition.validate:
             self.check_type(element)
         return element
+
+    def named_error(self, error: LocatorError) -> LocatorError:
+        __tracebackhide__ = True
+        diagnostic = error.diagnostic
+        from wintestkit.inspector.messages import friendly_app
+
+        page = getattr(self, "page", None)
+        app = getattr(page, "app", None)
+        process = getattr(app, "process_name", None)
+        location = f" in {friendly_app(process)}" if process else ""
+        if isinstance(error, AmbiguousElementError):
+            first = (
+                f"{self.qualname} matches {diagnostic.match_count} elements{location}. "
+                "Make its locator more specific."
+            )
+        else:
+            first = (
+                f"Couldn't find {self.qualname}{location}. Check its locator or open the Spy "
+                "to see what's there."
+            )
+        details = diagnostic.message.splitlines()
+        tail = details[1:] if len(details) > 1 else [f"Details: {details[0]}"]
+        updated = replace(diagnostic, message="\n".join([first, *tail]))
+        return type(error)(updated)
 
     def _actionable(self, timeout: float | None) -> TargetElement:
         """Wait for the element as the ``actionability`` setting says.
@@ -1212,17 +1257,15 @@ class BoundControl(_BoundBase):
                         raise
                 except (LocatorError, UIAError):
                     pass
+            state = unmet[0].removeprefix("to be ") if unmet[0] != "to exist" else "there"
             raise WaitTimeoutError(
                 (
-                    f"Timed out after {budget:.1f}s waiting for {self._description()} {unmet[0]}"
+                    f"{self.qualname} isn't {state} after {budget:g} s. "
+                    "Check its state, or wait longer with timeout=."
                     if budget
-                    else (
-                        f"Not found: {self._description()}"
-                        if unmet[0] == "to exist"
-                        else f"Not ready: {self._description()} was found but is not "
-                        f"{unmet[0].removeprefix('to be ')}"
-                    )
-                ),
+                    else f"{self.qualname} isn't {state}. Check its state, or wait with timeout=."
+                )
+                + f"\nDetails: waiting for {self._description()} {unmet[0]}.",
                 last_error=exc.last_error,
                 waited=exc.waited,
             ) from None
@@ -1286,13 +1329,15 @@ class BoundControl(_BoundBase):
     def _write_target(self) -> WpfElement:
         __tracebackhide__ = True
         if runtime.get_config().backend == "uia":
-            raise ActionError("Writes require the WPF backend")
+            raise ActionError("Cannot write to this element. Select the WPF backend.")
         element = self.resolve()
         if not isinstance(element, WpfElement):
             from wintestkit.engine.wpf_resolve import managed_capable, to_managed
 
             if not managed_capable(element):
-                raise ActionError("Writes require the WPF backend and a WPF or WinForms element")
+                raise ActionError(
+                    "Cannot write to this element. Select a supported element and the WPF backend."
+                )
             # An element found through UI Automation (a WinForms control, a grid row): map it to
             # its managed object; the agent applies the same allowlist to either kind.
             element = to_managed(cast(Any, element))
@@ -1324,8 +1369,9 @@ class BoundControl(_BoundBase):
                 runtime.record_audit(error.audit)
             if isinstance(error, WriteDeniedError):
                 entry = f"{element.ref.type.full_name}.{name}"
-                error.message = f"Write denied; add {entry} to inspector.writes.allow"
-                error.args = (error.message,)
+                error.set_next_step(
+                    f"Add {entry} to inspector.writes.allow in the project settings."
+                )
             raise
         runtime.record_audit(audit)
         if result is not None:
@@ -1372,7 +1418,11 @@ class BoundControl(_BoundBase):
                     "notAllowlisted",
                 )
                 runtime.record_audit(audit)
-                raise WriteDeniedError("Writes are disabled", code="writeDenied", audit=audit)
+                raise WriteDeniedError(
+                    "Cannot write to this element. Enable writes in the configuration.",
+                    code="writeDenied",
+                    audit=audit,
+                )
             element = self._write_target()
             deadline = operation_deadline(runtime.get_config().inspector.request_timeout)
             candidates: list[Member] = []
@@ -1394,7 +1444,10 @@ class BoundControl(_BoundBase):
                     break
                 token = page.next_token
             if not candidates:
-                raise ActionError(f"WPF property {name!r} was not found in the members catalog")
+                raise ActionError(
+                    f"Couldn't find property {name!r} on "
+                    f"{self._description()}. Check the property name."
+                )
             key = min(
                 candidates, key=lambda member: member.category != "dependencyProperty"
             ).member_key
@@ -1410,7 +1463,12 @@ class BoundControl(_BoundBase):
             try:
                 key = f"{name}({','.join(argument(arg).type for arg in args)})"
             except (ValueError, TypeError, OverflowError) as error:
-                raise InspectorError(str(error), code="invalidParams") from error
+                raise InspectorError(
+                    str(error),
+                    code="invalidParams",
+                    title="That call argument isn't supported.",
+                    next_step="Use text, a number, true/false, Null(type) or Enum(type, value).",
+                ) from error
             deadline = operation_deadline(runtime.get_config().inspector.request_timeout)
             return self._write(element, key, key, args, property_write=False, deadline=deadline)
 
@@ -1740,7 +1798,7 @@ class BoundControl(_BoundBase):
         parent = self.locator
         if parent.item is not None:
             raise ActionError(
-                f"{self.qualname} is a grid row or cell: it cannot be searched for children"
+                f"Cannot search {self.qualname} for children. Search the grid instead."
             )
         definition: _AnyElement = self.definition._declare_child(kind, options)
         definition.owner = self.definition.owner
@@ -2111,20 +2169,26 @@ class _GridControl(BoundControl):
         rows, columns = len(data_rows), patterns.grid_size(grid)[1]
         if rows > _MAX_FIND_ROW_ROWS:
             raise ActionError(
-                f"find_row() refuses to scan {rows} rows (limit {_MAX_FIND_ROW_ROWS}); "
-                "narrow the grid or use row(i)"
+                f"Cannot search all rows in {self.qualname}. Narrow the grid or use row(i).\n"
+                f"Details: {rows} rows; limit {_MAX_FIND_ROW_ROWS}."
             )
         if isinstance(column, str):
             names = actions.grid_headers(grid)
             found_index = actions.grid_header_index(grid, column)
             if found_index is None:
-                raise ActionError(f"{self.qualname} has no column {column!r} (columns: {names})")
+                raise ActionError(
+                    f"{self.qualname} has no column {column!r}. Check "
+                    f"the column name.\nDetails: columns: {names}."
+                )
             column_index = found_index
         else:
             visible = actions.grid_visible_columns(grid)
             column_index = visible[column] if 0 <= column < len(visible) else columns
         if not 0 <= column_index < columns:
-            raise ActionError(f"column {column!r} is out of range (grid has {columns} columns)")
+            raise ActionError(
+                f"Column {column!r} is out of range for {self.qualname}. Check the column index.\n"
+                f"Details: {columns} columns."
+            )
         for index, row in enumerate(data_rows):
             cell = row.cell(column_index)
             if match_value(value, actions.get_text(cell)):
@@ -2148,7 +2212,10 @@ def _find_row_diagnostic(bound: BoundControl, column: int | str, shown: str, row
     description = bound.locator.describe()
     return Diagnostic(
         kind="not_found",
-        message=f"No row with {column!r} = {shown!r} in {bound.qualname} ({rows} rows scanned)",
+        message=(
+            f"Couldn't find a matching row in {bound.qualname}. Check its value.\n"
+            f"Details: column {column!r}, value {shown!r}; scanned {rows} rows."
+        ),
         locator=description,
         searched_in=bound.qualname,
         match_count=0,
@@ -2224,7 +2291,9 @@ class BoundElements:
         __tracebackhide__ = True
         total = self.count()
         if total == 0:
-            raise ActionError(f"{self.qualname} matches no elements, so it has no last()")
+            raise ActionError(
+                f"{self.qualname} matches no elements. Check the locator before calling last()."
+            )
         return self.nth(total - 1)
 
     def all(self) -> list[BoundElement]:

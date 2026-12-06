@@ -188,11 +188,11 @@ export class CheckDecorations implements vscode.Disposable {
             status === "ambiguous"
               ? "  \u26a0 " + entry.result.diagnostic?.matchCount + " matches"
               : status === "error"
-                ? "  \u2717 error"
+                ? "  \u2717 Couldn't check"
                 : "  \u2717 not found";
+          const position = editor.document.lineAt(line).text.length > 100 ? entry.element.nameRange.end : { line, character: END_OF_LINE };
           options.push({
-            // An empty range at the end of the line puts the text after the code, not before it.
-            range: new vscode.Range(line, END_OF_LINE, line, END_OF_LINE),
+            range: new vscode.Range(position.line, position.character, position.line, position.character),
             hoverMessage:
               entry.result.message ?? entry.result.diagnostic?.message,
             renderOptions: { after: { contentText: text } },

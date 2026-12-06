@@ -63,9 +63,10 @@ def to_managed(element: UIAElement) -> WpfElement:
             raise InspectorMappingError(f"Element mapping is {mapping.status}", code=mapping.status)
     except InspectorError as error:
         kind = "WinForms" if is_winforms_element(element) else "WPF"
+        technical = str(error.details.get("technical", "")).rstrip(".")
         raise error.copy_with_message(
             f"{element.info().short()} cannot be read through the {kind} inspector "
-            f"({error.code}): {str(error).rstrip('.')}."
+            f"({error.code}): {technical}."
         ) from error
     return WpfElement(client, mapping.object_ref, element.process_id)
 
@@ -215,13 +216,18 @@ def route(window: UIAElement, *, force: bool = False) -> UIAElement | WpfElement
             if error.code in {"timeout", "dispatcherUnavailable", "busy"}
             else "Enable the inspector, attach to the process, or set backend: uia."
         )
-        message = f"WPF backend unavailable ({error.code}): {str(error).rstrip('.')}. {hint}"
+        technical = str(error.details.get("technical", "")).rstrip(".")
+        message = f"WPF backend unavailable ({error.code}): {technical}. {hint}"
         raise error.copy_with_message(message) from error
 
 
 def _query_budget_exhausted() -> InspectorDeadlineError:
-    error = InspectorDeadlineError("WPF query exhausted its budget", code="limitExceeded")
-    error.details = {"reason": "queryBudget"}
+    error = InspectorDeadlineError(
+        "WPF query exhausted its budget",
+        code="limitExceeded",
+        title="The search took too long.",
+    )
+    error.details["reason"] = "queryBudget"
     return error
 
 
@@ -263,7 +269,9 @@ def identity_value(element: WpfElement, name: str) -> str | None:
         return identity.scalar
     if identity.status not in {"ok", "unavailable"}:
         raise InspectorReadError(
-            f"Cannot read WPF AutomationId: {identity.status}", code="readFailed"
+            f"Cannot read WPF AutomationId: {identity.status}",
+            code="readFailed",
+            title="Can't read the element's AutomationId.",
         )
     result = values[1].value
     framework_types = {"System.Windows.FrameworkElement", "System.Windows.FrameworkContentElement"}
@@ -279,7 +287,11 @@ def identity_value(element: WpfElement, name: str) -> str | None:
         return result.scalar
     if result.status in {"unavailable", "nullIntermediate"}:
         return ""
-    raise InspectorReadError(f"Cannot read WPF Name: {result.status}", code="readFailed")
+    raise InspectorReadError(
+        f"Cannot read WPF Name: {result.status}",
+        code="readFailed",
+        title="Can't read the element's Name.",
+    )
 
 
 def query(
@@ -327,6 +339,7 @@ def query(
         raise InspectorLimitError(
             "WPF query exceeded 200 candidates for local filtering; narrow the locator",
             code="limitExceeded",
+            title="More than 200 elements match.",
         )
     elements = [
         WpfElement(root.client, ref, root.process_id)

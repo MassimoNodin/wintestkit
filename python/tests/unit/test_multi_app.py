@@ -163,7 +163,7 @@ def test_keyboard_accepts_the_foreground_of_any_app_the_test_uses(
 
 
 def test_keyboard_still_needs_an_app() -> None:
-    with pytest.raises(ActionError, match="no application under test"):
+    with pytest.raises(ActionError, match="no app to send keys to"):
         keyboard._check_foreground()  # pyright: ignore[reportPrivateUsage]
 
 
@@ -358,7 +358,7 @@ def test_launcher_adopts_new_process_or_shared_window(
         assert [w.native_window_handle for w in app.top_level_windows()] == [11]
         app.close(timeout=0)
         assert closed == [11] and handles[5] == [10]
-        with pytest.raises(ActionError, match="shared process"):
+        with pytest.raises(ActionError, match="only owns its new windows"):
             app.kill()
 
 
@@ -379,7 +379,7 @@ def test_shared_graceful_close_never_kills_process(monkeypatch: pytest.MonkeyPat
         lambda hwnd: SimpleNamespace(native_window_handle=hwnd, control_type="Window"),
     )
     monkeypatch.setattr(win32, "PostMessageW", lambda hwnd, *args: posted.append(hwnd))
-    monkeypatch.setattr(app, "kill", lambda: pytest.fail("shared process killed"))
+    monkeypatch.setattr(app, "kill", lambda: pytest.fail("only owns its new windows killed"))
     assert app.close_gracefully(exit_timeout=0, kill=True) == "running"
     assert posted == [11]
 
@@ -395,7 +395,7 @@ def test_bare_executable_resolves_on_path(monkeypatch: pytest.MonkeyPatch, tmp_p
 
 def test_missing_executable_reports_search(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("wintestkit.app.shutil.which", lambda name: None)
-    with pytest.raises(AppError, match="current directory and PATH using PATHEXT"):
+    with pytest.raises(AppError, match="current folder and PATH"):
         App.launch("missing-demo.exe")
 
 
@@ -472,7 +472,9 @@ def test_exited_stub_ignores_old_process_and_reports_timeout(stub_launch: Any) -
 
     with MonkeyPatch.context() as patch:
         patch.setattr("wintestkit.app.subprocess.Popen", launch)
-        with pytest.raises(AppError, match=r"exited.*Old.exe.*Window 12.*process="):
+        with pytest.raises(
+            AppError, match=r"closed without showing a window(?s:.*)Old.exe.*Window 12"
+        ):
             App.launch(stub_launch.exe, startup_timeout=0)
 
 
@@ -489,7 +491,7 @@ def test_running_launch_without_window_terminates_only_its_process(
     )
     monkeypatch.setattr("wintestkit.app.subprocess.Popen", lambda *a, **kw: popen)
     monkeypatch.setattr(App, "kill", lambda self: pytest.fail("killed processes by exe name"))
-    with pytest.raises(AppError, match=r"Stub\.exe did not show a window"):
+    with pytest.raises(AppError, match=r"Stub did not show a window"):
         App.launch(stub_launch.exe, startup_timeout=0)
     assert stopped == ["terminate"]
 
@@ -503,5 +505,5 @@ def test_exited_stub_reports_ambiguous_new_processes(
         return SimpleNamespace(pid=7, poll=lambda: 0)
 
     monkeypatch.setattr("wintestkit.app.subprocess.Popen", launch)
-    with pytest.raises(AppError, match=r"One.exe.*Window 11.*Two.exe.*Window 12.*process="):
+    with pytest.raises(AppError, match=r"One.exe.*Window 11.*Two.exe.*Window 12"):
         App.launch(stub_launch.exe, startup_timeout=1)

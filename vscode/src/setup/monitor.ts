@@ -274,8 +274,20 @@ export class SetupMonitor implements vscode.Disposable {
   }
 
   private async announce(problem: SetupProblem): Promise<void> {
+    const nextSteps: Record<StepId, string> = {
+      interpreter: "Select a Python interpreter.",
+      package: "Install wintestkit in the selected Python environment.",
+      machine: "Open WinTestKit for the next step.",
+      project: "Open or initialize a WinTestKit project.",
+      app: "Choose the application to test.",
+      launch: "Start the application and try again.",
+    };
+    const detail = problem.detail.trim();
+    const message = /[.!?]\s+\S/.test(detail)
+      ? detail
+      : `${detail.replace(/[.!?]?$/, ".")} ${nextSteps[problem.step]}`;
     const choice = await vscode.window.showWarningMessage(
-      `WinTestKit setup: ${problem.title} needs attention. ${problem.detail}`,
+      message,
       "Open WinTestKit",
       "Save diagnostics",
     );

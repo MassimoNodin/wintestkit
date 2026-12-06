@@ -1,5 +1,6 @@
 ﻿import vm from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setFailureOutput } from "../../src/plainFailure";
 import type * as vscode from "vscode";
 import type { Projects } from "../../src/projects";
 import type { Project } from "../../src/server/serverManager";
@@ -14,6 +15,7 @@ import { actionsFor } from "../../src/views/navigationModel";
 import type { ElementPreviews } from "../../src/editor/elementPreviews";
 
 const mocks = vi.hoisted(() => ({
+  logError: vi.fn(), showOutput: vi.fn(),
   providers: new Map<string, vscode.WebviewViewProvider>(),
   commands: new Map<string, (node: ElementNode) => Promise<void>>(),
   execute: vi.fn(),
@@ -938,6 +940,7 @@ describe("navigation view", () => {
     expect(html()).toContain("testing-iconFailed");
   });
   it("reports open and action failures", async () => {
+    setFailureOutput({ error: mocks.logError, show: mocks.showOutput, appendLine: vi.fn() } as never);
     const { tree } = createTree(hostFor());
     resolve(tree);
     const page = tree.getChildren()[0];
@@ -947,13 +950,15 @@ describe("navigation view", () => {
     mocks.show.mockRejectedValueOnce(new Error("Unable to read file"));
     mocks.listener?.({ type: "open", id: page.id });
     await vi.waitFor(() =>
-      expect(mocks.error).toHaveBeenCalledWith("Unable to read file"),
+      expect(mocks.error).toHaveBeenCalledWith("Couldn't complete that page action. Try again.", "Details", "Save diagnostics"),
     );
+    expect(mocks.logError).toHaveBeenCalledWith("Error: Unable to read file");
     mocks.error.mockClear();
     mocks.execute.mockRejectedValueOnce(new Error("Check failed"));
     mocks.listener?.({ type: "action", action: "checkPage", id: page.id });
     await vi.waitFor(() =>
-      expect(mocks.error).toHaveBeenCalledWith("Check failed"),
+      expect(mocks.error).toHaveBeenCalledWith("Couldn't complete that page action. Try again.", "Details", "Save diagnostics"),
     );
+    expect(mocks.logError).toHaveBeenCalledWith("Error: Check failed");
   });
 });

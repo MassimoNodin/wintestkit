@@ -72,4 +72,28 @@ def test_compare_rejects_invalid_or_duplicate_results(tmp_path: Path, capsys):
         encoding="utf-8",
     )
     assert main(["compare", str(path), str(path)]) == 2
-    assert "duplicate" in capsys.readouterr().err
+    assert "Check both results files" in capsys.readouterr().err
+
+
+def test_compare_managed_key_code_and_legacy_message():
+    from wintestkit.commands.compare import compare
+    from wintestkit.errors import InvalidLocatorError
+
+    new = InvalidLocatorError(
+        "Cannot search this window with a managed property. Use a WPF window.",
+        code="managedKeyNeedsWpf",
+    ).to_dict()
+    old = {
+        "type": "InvalidLocatorError",
+        "message": "Managed key clr:Name requires the WPF backend",
+    }
+
+    def run(error):
+        return {
+            "duration": 1,
+            "tests": [{"id": "item", "outcome": "failed", "duration": 1, "error": error}],
+        }
+
+    assert compare(run(old), run(new), True)["summary"]["expected_uia"] == 1
+    assert compare(run(new), run(old), True)["summary"]["expected_uia"] == 1
+    assert compare(run(new), run(old), False)["summary"]["expected_uia"] == 0

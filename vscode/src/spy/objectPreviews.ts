@@ -204,7 +204,7 @@ async function readObjectPreviewStatusOnce(projectRoot: string, definitionId: st
 
 /** Validates a live capture from the automation server before it reaches the webview. */
 export function livePreviewImages(result: unknown): PreviewImages | string {
-  if (!result || typeof result !== "object") return "The automation server returned no preview.";
+  if (!result || typeof result !== "object") return "No preview was returned. Try again.";
   const value = result as { reason?: unknown; element?: unknown; window?: unknown };
   if (typeof value.reason === "string" && !value.element && !value.window) return value.reason;
   const urls: string[] = [];
@@ -212,12 +212,12 @@ export function livePreviewImages(result: unknown): PreviewImages | string {
     const entry = image as { data?: unknown; width?: unknown; height?: unknown } | undefined;
     if (!entry || typeof entry.data !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(entry.data) ||
       !Number.isInteger(entry.width) || !Number.isInteger(entry.height))
-      return "The automation server returned an invalid preview.";
+      return "The preview could not be displayed. Try again.";
     const bytes = Buffer.from(entry.data, "base64");
     try {
       validatePreviewWebp(bytes, entry.width as number, entry.height as number);
     } catch {
-      return "The automation server returned an invalid preview.";
+      return "The preview could not be displayed. Try again.";
     }
     urls.push("data:image/webp;base64," + entry.data);
   }

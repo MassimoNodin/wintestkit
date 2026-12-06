@@ -107,7 +107,15 @@ win_libraries = _libraries
 def _failure(action: str, *, exited: bool = False) -> InspectorUnavailableError:
     error = ctypes.get_last_error()
     code = "processExited" if exited and error in (6, 87, 1168) else "accessDenied"
-    return InspectorUnavailableError(f"Cannot {action} (Windows error {error})", code=code)
+    return InspectorUnavailableError(
+        f"Cannot {action} (Windows error {error})",
+        code=code,
+        title=(
+            "{app} closed while WinTestKit was checking it."
+            if code == "processExited"
+            else "Windows didn't allow WinTestKit to check {app}."
+        ),
+    )
 
 
 def _open(pid: int) -> Any:
@@ -133,7 +141,11 @@ def _identity(handle: Any, pid: int) -> ProcessIdentity:
         raise _failure("read target creation time", exited=True)
     wait = kernel.WaitForSingleObject(handle, 0)
     if wait == 0:
-        raise InspectorUnavailableError("Target process exited", code="processExited")
+        raise InspectorUnavailableError(
+            "Target process exited",
+            code="processExited",
+            title="{app} closed while WinTestKit was checking it.",
+        )
     if wait != 258:
         raise _failure("check target process", exited=True)
     return ProcessIdentity(pid, timestamp_from_filetime((created.high << 32) | created.low))
@@ -389,7 +401,12 @@ def _framework_version(path: PureWindowsPath) -> tuple[int, int]:
         raise _failure("read CLR version")
     info = ctypes.cast(pointer, ctypes.POINTER(_FixedFileInfo)).contents
     if info.signature != 0xFEEF04BD:
-        raise InspectorUnavailableError("Invalid CLR version metadata", code="unsupportedTarget")
+        raise InspectorUnavailableError(
+            "Invalid CLR version metadata",
+            code="unsupportedTarget",
+            title="WinTestKit couldn't tell which .NET version {app} uses.",
+            next_step="Check that the application is installed correctly, then try again.",
+        )
     return info.file_version_ms >> 16, info.file_version_ms & 0xFFFF
 
 

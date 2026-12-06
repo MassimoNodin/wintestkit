@@ -91,15 +91,23 @@ def _api() -> tuple[Any, Any]:
     return kernel, security
 
 
-def _error(message: str) -> InspectorUnavailableError:
+def _private_folder_error(message: str) -> InspectorUnavailableError:
     return InspectorUnavailableError(
-        f"{message} (Windows error {ctypes.get_last_error()})", code="accessDenied"
+        message,
+        code="accessDenied",
+        title="WinTestKit couldn't create a private start-up file for the inspector.",
+        next_step="Check permissions in your local app data folder, then try again.",
+        actions=("checkSetup", "details"),
     )
+
+
+def _error(message: str) -> InspectorUnavailableError:
+    return _private_folder_error(f"{message} (Windows error {ctypes.get_last_error()})")
 
 
 def _descriptor(sid: str, *, directory: bool) -> ctypes.c_void_p:
     if not sid.startswith("S-") or any(char not in "S-0123456789" for char in sid):
-        raise InspectorUnavailableError("Invalid user SID", code="accessDenied")
+        raise _private_folder_error("Invalid user SID")
     _, security = _api()
     descriptor = ctypes.c_void_p()
     inheritance = "OICI" if directory else ""
@@ -135,35 +143,31 @@ def _verify_acl(handle: Any, sid: str) -> None:
         ctypes.byref(descriptor),
     )
     if status:
-        raise InspectorUnavailableError(
-            f"Cannot inspect bootstrap ACL (Windows error {status})", code="accessDenied"
-        )
+        raise _private_folder_error(f"Cannot inspect bootstrap ACL (Windows error {status})")
     try:
         control, revision = wintypes.WORD(), wintypes.DWORD()
         size = _AclSize()
         if not owner.value or _sid_text(owner) != sid or not dacl.value:
-            raise InspectorUnavailableError(
-                "Bootstrap owner or ACL is not private", code="accessDenied"
-            )
+            raise _private_folder_error("Bootstrap owner or ACL is not private")
         if (
             not security.GetSecurityDescriptorControl(
                 descriptor, ctypes.byref(control), ctypes.byref(revision)
             )
             or not control.value & 0x1000
         ):
-            raise InspectorUnavailableError("Bootstrap ACL is not protected", code="accessDenied")
+            raise _private_folder_error("Bootstrap ACL is not protected")
         if (
             not security.GetAclInformation(dacl, ctypes.byref(size), ctypes.sizeof(size), 2)
             or size.count != 1
         ):
-            raise InspectorUnavailableError("Bootstrap ACL is not user-only", code="accessDenied")
+            raise _private_folder_error("Bootstrap ACL is not user-only")
         ace = ctypes.c_void_p()
         if not security.GetAce(dacl, 0, ctypes.byref(ace)) or not ace.value:
             raise _error("Cannot inspect bootstrap ACL")
         ace_type = ctypes.c_ubyte.from_address(ace.value).value
         mask = wintypes.DWORD.from_address(ace.value + 4).value
         if ace_type != 0 or mask & 0x1F01FF != 0x1F01FF or _sid_text(ace.value + 8) != sid:
-            raise InspectorUnavailableError("Bootstrap ACL is not user-only", code="accessDenied")
+            raise _private_folder_error("Bootstrap ACL is not user-only")
     finally:
         kernel.LocalFree(descriptor)
 
@@ -172,18 +176,14 @@ def _no_reparse(path: Path, root: Path) -> None:
     try:
         relative = path.relative_to(root)
     except ValueError as error:
-        raise InspectorUnavailableError(
-            "Bootstrap path is outside local application data", code="accessDenied"
-        ) from error
+        raise _private_folder_error("Bootstrap path is outside local application data") from error
     current = root
     for part in (None, *relative.parts):
         if part is not None:
             current /= part
         info = current.lstat()
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-            raise InspectorUnavailableError(
-                "Bootstrap path contains a reparse point", code="accessDenied"
-            )
+            raise _private_folder_error("Bootstrap path contains a reparse point")
 
 
 def _local_app_data() -> Path:
@@ -202,7 +202,7 @@ def _local_app_data() -> Path:
     shell.SHGetFolderPathW.restype = ctypes.c_long
     buffer = ctypes.create_unicode_buffer(32768)
     if shell.SHGetFolderPathW(None, 0x1C, None, 0, buffer) != 0 or not buffer.value:
-        raise InspectorUnavailableError("Cannot locate local application data", code="accessDenied")
+        raise _private_folder_error("Cannot locate local application data")
     return Path(buffer.value)
 
 
@@ -240,7 +240,13 @@ def create_bootstrap(
     spy_invoke: bool = False,
 ) -> Bootstrap:
     if not 1 <= request_timeout_ms <= 2000 or not 1 <= idle_timeout_ms <= 300000:
-        raise InspectorUnavailableError("Invalid bootstrap timeout", code="invalidParams")
+        raise InspectorUnavailableError(
+            "Invalid bootstrap timeout",
+            code="invalidParams",
+            title="The inspector timeout settings aren't valid.",
+            next_step="Check the inspector timeouts in the project settings.",
+            actions=("openSettings", "details"),
+        )
     from wintestkit.inspector.redaction import validate_redact_names
     from wintestkit.inspector.write_policy import parse_write_allowlist
 
@@ -248,7 +254,13 @@ def create_bootstrap(
         rules = validate_redact_names(redact_names)
         _, write_allowlist = parse_write_allowlist(writes_allow)
     except ValueError as error:
-        raise InspectorUnavailableError("Invalid inspector policy", code="invalidParams") from error
+        raise InspectorUnavailableError(
+            "Invalid inspector policy",
+            code="invalidParams",
+            title="The inspector's redact or write settings aren't valid.",
+            next_step="Check them in the project settings.",
+            actions=("openSettings", "details"),
+        ) from error
     kernel, _ = _api()
     local = _local_app_data()
     _no_reparse(local, local)
@@ -259,7 +271,7 @@ def create_bootstrap(
             root.mkdir()
         _no_reparse(root, local)
         if not root.is_dir():
-            raise InspectorUnavailableError("Invalid bootstrap directory", code="accessDenied")
+            raise _private_folder_error("Invalid bootstrap directory")
     session_id = str(uuid.uuid4())
     directory = root / session_id
     path = directory / (secrets.token_hex(16) + ".json")
@@ -305,7 +317,13 @@ def create_bootstrap(
             settings["spyInvokeCapability"] = capability
         payload = json.dumps(settings, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         if len(payload) > 16384:
-            raise InspectorUnavailableError("Bootstrap exceeds size limit", code="limitExceeded")
+            raise InspectorUnavailableError(
+                "Bootstrap exceeds size limit",
+                code="limitExceeded",
+                title="The inspector's redact and write settings are too long.",
+                next_step="Shorten them in the project settings.",
+                actions=("openSettings", "details"),
+            )
         descriptor = _descriptor(sid, directory=False)
         try:
             attributes = _SecurityAttributes(ctypes.sizeof(_SecurityAttributes), descriptor, False)

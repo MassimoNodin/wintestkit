@@ -47,21 +47,33 @@ def _capture_pixels(rect: Rect, hwnd: int | None = None, crop: Rect | None = Non
     width, height = rect.width, rect.height
     screen_dc = win32.GetDC(None)
     if not screen_dc:
-        raise EnvironmentNotReadyError("could not get the screen device context")
+        raise EnvironmentNotReadyError(
+            "Couldn't capture the screen. Check that the app is visible and "
+            "try again.\nDetails: could not get the screen device context."
+        )
     memory_dc = None
     bitmap = None
     previous = None
     try:
         memory_dc = win32.CreateCompatibleDC(screen_dc)
         if not memory_dc:
-            raise EnvironmentNotReadyError("could not create the capture device context")
+            raise EnvironmentNotReadyError(
+                "Couldn't capture the screen. Check that the app is visible and "
+                "try again.\nDetails: could not create the capture device context."
+            )
         bitmap = win32.CreateCompatibleBitmap(screen_dc, width, height)
         if not bitmap:
-            raise EnvironmentNotReadyError("could not create the capture bitmap")
+            raise EnvironmentNotReadyError(
+                "Couldn't capture the screen. Check that the app is visible "
+                "and try again.\nDetails: could not create the capture bitmap."
+            )
         previous = win32.SelectObject(memory_dc, bitmap)
         if not previous or previous == ctypes.c_void_p(-1).value:
             previous = None
-            raise EnvironmentNotReadyError("could not select the capture bitmap")
+            raise EnvironmentNotReadyError(
+                "Couldn't capture the screen. Check that the app is visible "
+                "and try again.\nDetails: could not select the capture bitmap."
+            )
         if hwnd is None:
             ok = win32.BitBlt(
                 memory_dc,
@@ -86,14 +98,18 @@ def _capture_pixels(rect: Rect, hwnd: int | None = None, crop: Rect | None = Non
             ]
             clear.restype = ctypes.c_int
             if not clear(memory_dc, 0, 0, width, height, 0x00000042):
-                raise EnvironmentNotReadyError("could not clear the window capture bitmap")
+                raise EnvironmentNotReadyError(
+                    "Couldn't capture the screen. Check that the app is visible and "
+                    "try again.\nDetails: could not clear the window capture bitmap."
+                )
             print_window = win32.user32.PrintWindow
             print_window.argtypes = [win32.HWND, win32.HANDLE, ctypes.c_uint]
             print_window.restype = ctypes.c_int
             ok = print_window(hwnd, memory_dc, 2)
         if not ok:
             raise EnvironmentNotReadyError(
-                "window or screen capture failed (is the application responding?)"
+                "Couldn't capture the window or screen. Check "
+                "that the app is responding and try again."
             )
         header = win32.BITMAPINFOHEADER()
         header.biSize = ctypes.sizeof(win32.BITMAPINFOHEADER)
@@ -109,7 +125,10 @@ def _capture_pixels(rect: Rect, hwnd: int | None = None, crop: Rect | None = Non
             memory_dc, bitmap, 0, height, buffer, ctypes.byref(header), win32.DIB_RGB_COLORS
         )
         if lines != height:
-            raise EnvironmentNotReadyError("could not read the captured screen bitmap")
+            raise EnvironmentNotReadyError(
+                "Couldn't capture the screen. Check that the app is visible and "
+                "try again.\nDetails: could not read the captured screen bitmap."
+            )
     finally:
         if previous is not None:
             win32.SelectObject(memory_dc, previous)

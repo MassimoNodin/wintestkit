@@ -1,3 +1,4 @@
+import { availableActions, labelFor, runAction, type ErrorAction } from "../errorActions";
 import { CompatibilityError, UPGRADE_LABEL } from "../compatibility";
 import { ManagedPanel } from "./managedPanel";
 import { SpyTrace } from "./trace";
@@ -98,6 +99,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private currentPreview?: Extract<SpyResponse, { type: "objectPreview" }>;
   private currentTour?: Extract<SpyResponse, { type: "tour" }>;
   private previewRevision = 0;
+  private readonly treeLoadErrors = new WeakSet<object>();
   private managedSnapshot?: unknown;
   private extrasActive = false;
   private tutorialEpoch = 0;
@@ -303,7 +305,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           void this.safe(() =>
             this.tutorialActive() ? this.restoreTutorial() : this.refreshIfStale(),
           );
-        } else void this.safe(() => this.stopPick());
+        } else if (this.picking || this.pickSession) {
+          // Only a running pick stops: otherwise hiding the view (say, behind Test Results)
+          // would clear the selected element's .NET members.
+          void this.safe(() => this.stopPick());
+        }
       }),
       view.onDidDispose(() => {
         if (this.view !== view) return;
@@ -344,7 +350,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           for (const item of this.propertiesHistory) void view.webview.postMessage(item);
           if (this.currentPreview) void view.webview.postMessage(this.currentPreview);
           if (this.managedSnapshot) void view.webview.postMessage(this.managedSnapshot);
-        } else if (message.type.startsWith("managed") || PROPERTIES_REQUESTS.has(message.type)) void this.safe(() => this.handle(message));
+        } else if (message.type === "errorAction" || message.type.startsWith("managed") || PROPERTIES_REQUESTS.has(message.type)) void this.safe(() => this.handle(message));
       }),
       view.onDidChangeVisibility(() => {
         this.propertiesShowRequested = false;
@@ -470,7 +476,30 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       });
     if (closing && this.view?.visible) void this.safe(() => this.refresh());
   }
+  private failureActions = new Map<string, { failure: import("./managedSession").ManagedFailure; local: (action: ErrorAction) => Promise<void>; scope: string }>();
+  private failureSequence = 0;
+  private failurePython?: string;
+  private registerFailure(failure: import("./managedSession").ManagedFailure, local: (action: ErrorAction) => Promise<void>, scope: string): string {
+    for (const [id, entry] of this.failureActions) if (entry.scope === scope) this.failureActions.delete(id);
+    const id = String(++this.failureSequence);
+    this.failureActions.set(id, { failure, local, scope });
+    if (this.failureActions.size > 1024) this.failureActions.delete(this.failureActions.keys().next().value as string);
+    return id;
+  }
   private post(message: SpyResponse, tutorial = false, deferManagedSelection = false): void {
+    if ((message.type === "children" || message.type === "childrenDiff" || message.type === "wpfDetails") && message.blocked) {
+      const nodeId = message.nodeId;
+      const failure = managedFailure({ message: (message.blocked as { message?: string }).message || message.blocked.hint, data: message.blocked });
+      const process = this.treeProcesses.get(nodeId);
+      if (process && (failure.pid === undefined || failure.pid === process.pid)) { failure.pid ??= process.pid; failure.creationTimeUtc ??= process.creationTimeUtc; }
+      const failureId = this.registerFailure(failure, async action => {
+        if (action === "pickAgain") await this.startPick();
+        else if (action === "refresh") await this.refresh();
+        else if (action === "attach") await this.handle({ type: "treeAttach", nodeId });
+        else if (action === "retry" || action === "loadMore" || action === "readAgain") { if (this.client) await this.showChildren(this.client, nodeId); }
+      }, `tree:${message.type}:${nodeId}`);
+      message = { ...message, blocked: { ...failure, actions: availableActions(failure, { appUnderTest: !!failure.pid && this.appPids.includes(failure.pid) }), actionLabels: Object.fromEntries(availableActions(failure, { appUnderTest: !!failure.pid && this.appPids.includes(failure.pid) }).map(action => [action, labelFor(action, failure.app)])), failureId } };
+    }
     if (this.tutorialActive() && !tutorial && message.type !== "tour") return;
     if (this.disposed) return;
     if (message.type === "roots" || message.type === "rootsDiff") this.rootNodes = message.nodes;
@@ -495,7 +524,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       void this.view.webview.postMessage(message);
     }
     if (message.type === "propertiesVisibility") return;
-    if (message.type === "roots" || message.type === "selectionCleared") {
+    if ((message.type === "roots" && !message.keep) || message.type === "selectionCleared") {
       this.selectedNodeId = undefined;
       this.previewRevision++;
       this.currentPreview = undefined;
@@ -505,7 +534,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     const locatorTypes = ["suggestion", "suggestionLoading", "suggestionUnavailable"];
     if (message.type === "selectionPending" || message.type === "selected") {
-      this.propertiesHistory = this.propertiesHistory.filter((item) => !["selected", "selectionPending", "pickedObjectGone", "allProperties", "propertiesLoading", "progress", "error", "definitions", ...locatorTypes].includes(item.type));
+      if (message.type !== "selectionPending" || !message.keep) this.propertiesHistory = this.propertiesHistory.filter((item) => !["selected", "selectionPending", "pickedObjectGone", "allProperties", "propertiesLoading", "progress", "error", "definitions", ...locatorTypes].includes(item.type));
       if (message.type === "selectionPending") {
         void this.revealProperties();
         if (!deferManagedSelection) this.managedPanel?.select(message.nodeId);
@@ -749,7 +778,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     let visible = delay === 0;
     const timer = delay ? setTimeout(() => { visible = true; update(); }, delay) : undefined;
     const update = (done = false) => {
-      if (!visible || (finished && !done)) return;
+      if ((!visible && !(done && failed)) || (finished && !done)) return;
       this.post({
         type: "progress",
         taskId,
@@ -779,6 +808,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       });
     } catch (error) {
       failed = true;
+      if (target === "tree" && error && typeof error === "object") this.treeLoadErrors.add(error);
+      if (target === "details" && nodeId && nodeId === this.selectedNodeId) {
+        this.post({ type: "objectPreview", nodeId, reason: error instanceof RpcError && error.code === -32005 ? "No preview: the element is gone." : "No preview: the element could not be read. Try again." });
+      }
       if (isManagedNodeId(nodeId) && this.isStale(error) && !this.recovering && !this.pickedPoint) {
         await this.recoverStale();
         return undefined as T;
@@ -798,20 +831,31 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (error instanceof CompatibilityError && error.issue.kind === "older") {
         this.post({ type: "compatibilityBlocked", message: error.message, label: UPGRADE_LABEL });
       } else if (error instanceof RpcError && error.code === -32005) {
-        // Reloading is the user's call: the tree may be what they were reading.
-        this.post({
-          type: "error",
-          message: "The element is gone. Reload the objects view to refresh it.",
-        });
-      } else
-        this.post({
-          type: "error",
-          message: error instanceof Error ? error.message : String(error),
-        });
+        const failure = managedFailure(error);
+        failure.title = "This element is gone (its window may have closed).";
+        failure.nextStep = "Refresh the Spy tree or pick the element again.";
+        failure.actions = ["refresh", "pickAgain"];
+        const failureId = this.registerFailure(failure, async action => {
+          if (action === "refresh") await this.refresh();
+          else if (action === "pickAgain") await this.startPick();
+        }, "uia:gone");
+        this.post({ type: "error", message: failure.title, failure: { ...failure, failureId, actionLabels: Object.fromEntries(failure.actions.map(action => [action, labelFor(action as ErrorAction)])) } });
+      } else if (error && typeof error === "object" && this.treeLoadErrors.has(error)) {
+        const failure = managedFailure(error);
+        failure.title = "Could not load the Spy tree.";
+        failure.nextStep = "Try again or open Details.";
+        failure.actions = ["retry", "details"];
+        const failureId = this.registerFailure(failure, async action => {
+          if (action === "retry") await this.refresh();
+        }, "spy:load");
+        this.post({ type: "error", message: failure.title, failure: { ...failure, failureId, actionLabels: Object.fromEntries(failure.actions.map(action => [action, labelFor(action as ErrorAction)])) } });
+      } else this.post({ type: "error", message: error instanceof Error ? error.message : String(error) });
     }
   }
   private unbind(invalidatePick = true): void {
     this.cancelDetailsRetry();
+    this.failureActions.clear();
+    this.failurePython = undefined;
     this.rootNodes = [];
     const client = this.client;
     const process = this.managedInspector?.sessionInfo?.process;
@@ -877,11 +921,31 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       ? path.win32.basename(appProcess).replace(/\.exe$/i, "")
       : undefined;
     this.client = client;
+    this.failurePython = connection.python;
     this.managedInspector = new ManagedInspector(client, connection.initialized, (process) => void this.safe(() => this.recoverStale(process)), (line) => this.log.error(line), connection.hostCapability, (process) => void this.safe(() => this.recoverStale(process, true)), async (nodeId, call) => (await this.pickedCall(client, nodeId, call)).value, (line) => this.log.info(line));
     this.managedPanel = new ManagedPanel(this.managedInspector, (message) => {
       if (this.managedInspector?.visible && !this.tutorialActive()) {
+        for (const [id, entry] of this.failureActions) if (entry.scope.startsWith("panel:")) this.failureActions.delete(id);
+        const panel = message as { failure?: import("./managedSession").ManagedFailure; rows?: unknown[]; bindingObjects?: unknown[]; stylingObjects?: unknown[]; busyRead?: boolean };
+        const local = async (action: ErrorAction) => {
+          if (action === "pickAgain") await this.startPick();
+          else if (action === "refresh") await this.refresh();
+          else if (action === "attach" || action === "retry") await this.managedPanel?.handle({ type: "managedAttach" });
+          else if (action === "readAgain") await this.managedPanel?.handle({ type: "managedRefresh" });
+          else if (action === "loadMore") await this.managedPanel?.handle({ type: "managedLoadMore", group: "" });
+        };
+        if (panel.failure) panel.failure = { ...panel.failure, actions: availableActions(panel.failure, { appUnderTest: !!panel.failure.pid && this.appPids.includes(panel.failure.pid) }), actionLabels: Object.fromEntries(availableActions(panel.failure, { appUnderTest: !!panel.failure.pid && this.appPids.includes(panel.failure.pid) }).map(action => [action, labelFor(action, panel.failure!.app)])), failureId: this.registerFailure(panel.failure, local, "panel:main") } as typeof panel.failure;
+        const registerRows = (rows?: unknown[]) => rows?.forEach(item => {
+          const row = item as { id: string; expandFailure?: import("./managedSession").ManagedFailure; children?: unknown[] };
+          if (row.expandFailure) row.expandFailure = { ...row.expandFailure, actions: availableActions(row.expandFailure, { appUnderTest: !!row.expandFailure.pid && this.appPids.includes(row.expandFailure.pid) }), actionLabels: Object.fromEntries(availableActions(row.expandFailure, { appUnderTest: !!row.expandFailure.pid && this.appPids.includes(row.expandFailure.pid) }).map(action => [action, labelFor(action, row.expandFailure!.app)])), failureId: this.registerFailure(row.expandFailure, async action => {
+            if (action === "retry" || action === "readAgain" || action === "loadMore") await this.managedPanel?.retryRow(row.id, action === "loadMore");
+            else await local(action);
+          }, `panel:row:${row.id}`) } as typeof row.expandFailure;
+          registerRows(row.children);
+        });
+        registerRows(panel.rows); registerRows(panel.bindingObjects); registerRows(panel.stylingObjects);
         this.managedSnapshot = message;
-        const snapshot = message as { failure?: { code?: string }; busyRead?: boolean };
+        const snapshot = panel;
         this.managedRetryNeeded = this.isBusy(snapshot.failure?.code) || !!snapshot.busyRead;
         if (this.managedRetryNeeded) this.scheduleDetailsRetry();
         if (this.propertiesReady) void this.propertiesView?.webview.postMessage(message);
@@ -909,6 +973,62 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       }),
     ];
     return { client, revision };
+  }
+  private testRecovery?: Promise<void>;
+  private testPause?: { project: string; inspector: ManagedInspector; panel: ManagedPanel; client: JsonRpcClient; process?: ManagedProcessIdentity; count: number; ready: Promise<void> };
+  /** Keep the inspector released until every overlapping run finishes. */
+  async pauseForTests(project: Project): Promise<() => Promise<void>> {
+    const key = project.root.toString();
+    let pause = this.testPause;
+    if (pause && pause.project === key && pause.inspector === this.managedInspector && pause.panel === this.managedPanel) {
+      if (pause.count++ === 0) {
+        const active = pause;
+        pause.ready = pause.panel.pauseForTests().then(process => { active.process = process ?? active.process; });
+      }
+    } else {
+      const inspector = this.managedInspector, panel = this.managedPanel, client = this.client;
+      const process = inspector?.sessionInfo?.process;
+      if (!inspector || !panel || !client || this.project?.root.toString() !== key) return async () => {};
+      pause = { project: key, inspector, panel, client, process, count: 1, ready: Promise.resolve() };
+      this.testPause = pause;
+      const active = pause;
+      pause.ready = panel.pauseForTests().then(target => { active.process = target ?? active.process; });
+    }
+    const currentPause = pause;
+    try { await currentPause.ready; } catch (error) { if (this.testPause === currentPause) this.testPause = undefined; throw error; }
+    let resumed = false;
+    return async () => {
+      if (resumed) return;
+      resumed = true;
+      if (--currentPause.count || this.testPause !== currentPause) return;
+      if (this.managedInspector !== currentPause.inspector || this.disposed) { this.testPause = undefined; return; }
+      const { client, process, inspector, panel } = currentPause;
+      const status = await client.request<AppStatusResult>("app.status", {}).catch(() => undefined);
+      if (currentPause.count || this.testPause !== currentPause) return;
+      if (this.testRecovery) await this.testRecovery;
+      if (currentPause.count || this.testPause !== currentPause) return;
+      // Let the inspector attach again, but keep "Paused while tests run." until the Spy has reconnected.
+      inspector.resumeAfterTests();
+      try {
+        if (this.managedInspector !== inspector) return;
+        if (!process || !status?.running || !status.pids.includes(process.pid)) {
+          await this.refresh();
+          if (!currentPause.count && this.testPause === currentPause) this.testPause = undefined;
+          return;
+        }
+        // Attach before restoring the tree: otherwise restoring a stale path can attach
+        // during recovery and leave the selected panel bound to its old handle.
+        const root = this.rootNodes.find((node) => node.info.processId === process.pid);
+        if (root) await inspector.attachTree(root.nodeId, process, true);
+        if (currentPause.count || this.managedInspector !== inspector) return;
+        const recovery = this.recoverStale(process, !!inspector.sessionInfo);
+        this.testRecovery = recovery;
+        try { await recovery; } finally { if (this.testRecovery === recovery) this.testRecovery = undefined; }
+        if (!currentPause.count && this.testPause === currentPause) this.testPause = undefined;
+      } finally {
+        if (!currentPause.count) panel.resumeAfterTests();
+      }
+    };
   }
   async refresh(): Promise<void> {
     if (this.tutorialActive()) return this.ensureTutorial();
@@ -1001,7 +1121,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         this.disconnectedProcess = undefined;
       }
       if (inPlace) this.post({ type: "rootsDiff", nodes, revision, refresh: true });
-      else this.post({ type: "roots", nodes });
+      else this.post({ type: "roots", nodes, ...(this.testPause && this.recovering && this.selectedNodeId && this.recallSelection()?.length ? { keep: true } : {}) });
       if (!inPlace) this.treeProcesses.clear();
       this.loaded = true;
       this.trackNodes(client, nodes, !inPlace);
@@ -1057,14 +1177,15 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
             this.deferIcons(client, roots, revision);
             const windowNode = roots.find((root) => root.nodeId === picked.node.nodeId || root.info.processId === picked.node.info.processId);
             if (windowNode && picked.blocked) {
-              await this.managedInspector?.reportTreeFailure(windowNode.nodeId, picked.blocked);
-              this.post({ type: "wpfDetails", nodeId: windowNode.nodeId, missing: false, blocked: picked.blocked });
-              if (!wasLoaded) this.post({ type: "children", nodeId: windowNode.nodeId, nodes: [], expanded: true, blocked: picked.blocked });
+              if (picked.process) this.treeProcesses.set(windowNode.nodeId, picked.process);
+              const blocked = await this.managedInspector?.reportTreeFailure(windowNode.nodeId, picked.blocked) ?? picked.blocked;
+              this.post({ type: "wpfDetails", nodeId: windowNode.nodeId, missing: false, blocked });
+              if (!wasLoaded) this.post({ type: "children", nodeId: windowNode.nodeId, nodes: [], expanded: true, blocked });
             } else if (windowNode && picked.process) {
               this.treeProcesses.set(windowNode.nodeId, picked.process);
               if (await this.managedInspector?.attachTree(windowNode.nodeId, picked.process)) {
                 if (client === this.client && revision === this.revision) {
-                  this.post({ type: "error", message: "Inspector attached. Pick the element again to select its WPF node." });
+                  this.post({ type: "error", message: "The inspector is ready. Pick the element again." });
                   await this.startPick();
                 }
               } else if (client === this.client && revision === this.revision) {
@@ -1218,12 +1339,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           if (!announce) return;
           this.loadSelectionDetails(client, picked.node.nodeId, selection);
           const choice = await vscode.window.showInformationMessage(
-            "Picked " +
-              picked.node.info.controlType +
-              ' "' +
-              picked.node.info.name +
-              '"',
-            "Open Spy",
+            "Picked " + picked.node.info.controlType + (picked.node.info.name ? ` "${picked.node.info.name}"` : ""),
+            ...(this.view?.visible ? [] : ["Open Spy"]),
           );
           if (choice)
             await vscode.commands.executeCommand("wintestkit.spy.focus");
@@ -1308,7 +1425,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
             await this.handle({ type: "select", nodeId: current.nodeId });
             this.post({ type: "selectionRestored", nodeId: current.nodeId });
             void vscode.window.showWarningMessage("The selected object no longer exists. Spy selected its closest surviving ancestor.");
-          } else this.selectionNotFound(path);
+          } else { if (this.testPause && this.recovering) this.post({ type: "selectionCleared" }); this.selectionNotFound(path); }
           return;
         }
         current = match;
@@ -1316,12 +1433,12 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (!current || stale()) return;
       const previousPick = this.pickedPoint;
       if (previousPick) this.pickedPoint = { ...previousPick, nodeId: current.nodeId };
-      await this.handle({ type: "select", nodeId: current.nodeId }, !!previousPick);
+      await this.handle({ type: "select", nodeId: current.nodeId }, !!previousPick, !!this.testPause && this.recovering && !!this.selectedNodeId);
       this.post({ type: "selectionRestored", nodeId: current.nodeId });
     } catch (error) {
       if (!stale()) {
         this.log.error("Could not restore the selection: " + String(error));
-        if (this.recovering) this.post({ type: "error", message: "Could not restore the selected object. Refresh Spy or use Retry." });
+        if (this.recovering) this.post({ type: "error", message: "Could not restore the selection. Refresh the Spy tree or try again." });
       }
     }
   }
@@ -1553,13 +1670,12 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     const data = error.data as { nodes?: NodeInfo[]; complete?: unknown; errors?: { index: number; message: string }[] };
     if (data.complete !== false || !Array.isArray(data.nodes) || !Array.isArray(data.errors) ||
       !data.nodes.every((node) => node && typeof node.nodeId === "string" && !!node.info)) return;
-    if (current) this.post({ type: "enumerationIncomplete", nodeId, message: "Incomplete object enumeration. " +
-      data.errors.map((entry) => String(entry.index) + ": " + String(entry.message)).join("; ") });
+    if (current) this.post({ type: "enumerationIncomplete", nodeId, message: "Some items could not be loaded. Refresh the Spy tree to try again." });
     return data.nodes;
   }
   /** `keepSession`: the inspector has just attached again, so only the tree and its selected handle are replaced. */
   private async recoverStale(process?: ManagedProcessIdentity, keepSession = false): Promise<void> {
-    if (this.recovering || this.disposed || !this.client || this.pickSession || this.revealing) return;
+    if (this.testPause?.count || this.recovering || this.disposed || !this.client || this.pickSession || this.revealing) return;
     this.recovering = true;
     this.recoveryFailures.clear();
     this.recoveryProcess = process ?? this.managedInspector?.sessionInfo?.process;
@@ -1598,7 +1714,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         const key = `${result.process.pid}:${result.process.creationTimeUtc}`;
         const last = this.recoveryAttempts.get(key);
         if (this.recovering && last !== undefined && Date.now() - last < 30_000) {
-          return { blocked: { code: "reattachLimited", hint: "Automatic reattach was attempted recently. Use Retry to try again." } };
+          return { blocked: { code: "reattachLimited", hint: "Could not reconnect yet. Try again." } };
         }
         if (this.recovering) this.recoveryAttempts.set(key, Date.now());
         const attached = await this.managedInspector.attachTree(nodeId, result.process);
@@ -1620,7 +1736,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         return fallback;
       }
     }
-    if (!Array.isArray(result) && "blocked" in result) await this.managedInspector?.reportTreeFailure(nodeId, result.blocked);
+    if (!Array.isArray(result) && "blocked" in result) {
+      const failure = await this.managedInspector?.reportTreeFailure(nodeId, result.blocked);
+      if (failure) result = { blocked: failure };
+    }
     this.post({ type: "wpfDetails", nodeId, missing: false, ...(!Array.isArray(result) && "blocked" in result ? { blocked: result.blocked } : {}) });
     return result;
   }
@@ -1656,7 +1775,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       }
       if (this.isStale(error) && isManagedNodeId(nodeId) && !this.recovering) { await this.recoverStale(); return; }
       const hint = error instanceof RpcError && error.code === -32005
-        ? "The element is gone. Reload the objects view to refresh it."
+        ? "This element is gone (its window may have closed). Refresh the Spy tree or pick the element again."
         : error instanceof Error ? error.message : String(error);
       if (error instanceof RpcError && error.code === -32005) this.post({ type: "error", message: hint });
       result = { blocked: { code: "childrenUnavailable", hint } };
@@ -1668,7 +1787,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (nextPageToken) this.treeTokens.set(nodeId, nextPageToken); else this.treeTokens.delete(nodeId);
     const blocked = !Array.isArray(result) && "blocked" in result ? result.blocked :
       diff && (!nodes.length || nextPageToken || (!Array.isArray(result) && "attachRequired" in result))
-        ? { code: "childrenIncomplete", hint: "Refresh did not return a complete child list." } : undefined;
+        ? { code: "childrenIncomplete", hint: "Some items could not be loaded. Try again." } : undefined;
     if (diff) this.post({ type: "childrenDiff", nodeId, nodes, revision, nextPageToken, blocked });
     else this.post({ type: "children", nodeId, nodes, append: !!pageToken, nextPageToken, ...(expanded ? { expanded: true } : {}), blocked });
     this.trackNodes(client, nodes);
@@ -1750,7 +1869,13 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (this.generatingLocatorFor === selection) this.generatingLocatorFor = undefined;
     }
   }
-  private async handle(message: SpyRequest, restoringPick = false): Promise<void> {
+  private async handle(message: SpyRequest, restoringPick = false, keepSelection = false): Promise<void> {
+    if (message.type === "errorAction") {
+      const entry = this.failureActions.get(message.failureId);
+      if (!entry) return;
+      await runAction(message.action, { failure: entry.failure, appUnderTest: !!entry.failure.pid && this.appPids.includes(entry.failure.pid), python: this.failurePython, output: this.log, local: entry.local, isAppRunning: async () => { const result = await this.client?.request<AppStatusResult>("app.status", {}); return result?.running !== false; } });
+      return;
+    }
     if (message.type === "helperRead") {
       const client = this.client, nodeId = this.selectedNodeId, selection = this.selection;
       if (!client || !nodeId) return;
@@ -1778,7 +1903,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       return;
     }
     if (message.type === "propertiesReady") return;
-    if (message.type.startsWith("managed")) { await this.managedPanel?.handle(message as import("./messages").ManagedRequest); return; }
+    if (message.type.startsWith("managed")) {
+      try { await this.managedPanel?.handle(message as import("./messages").ManagedRequest); }
+      finally { if (message.type === "managedRead") this.post({ type: "managedReadComplete" }); }
+      return;
+    }
     if (message.type === "tour") {
       const setup = this.setup;
       if (setup?.tour?.phase !== "extras") return;
@@ -1938,8 +2067,9 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (message.type === "select") {
       if (!restoringPick) this.pickedPoint = undefined;
       this.suggestion = undefined;
+      const previousNodeId = this.selectedNodeId;
       this.selectedNodeId = message.nodeId;
-      this.post({ type: "selectionPending", nodeId: message.nodeId });
+      this.post({ type: "selectionPending", nodeId: message.nodeId, ...(keepSelection ? { keep: true, ...(previousNodeId !== message.nodeId ? { previousNodeId } : {}) } : {}) });
       this.managedPanel?.select(message.nodeId);
       if (message.path) this.rememberSelection(message.path);
     }
@@ -2117,14 +2247,16 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     } catch (error) {
       if (!current()) return;
       if (isManagedNodeId(nodeId) && this.isStale(error)) {
-        this.post({ type: "objectPreview", nodeId, reason: "Inspector session ended. Reconnecting; retry if the object cannot be restored." });
+        this.post({ type: "objectPreview", nodeId, reason: "The connection ended. Reconnecting; try again if the selection does not return." });
         await this.recoverStale(); return;
       }
       this.log.error(String(error));
       this.post({
         type: "objectPreview",
         nodeId,
-        reason: error instanceof RpcError && error.code === -32601
+        reason: error instanceof RpcError && error.code === -32005
+          ? "No preview: the element is gone."
+          : error instanceof RpcError && error.code === -32601
           ? "Previews need a newer wintestkit package in the project's Python environment."
           : "The preview could not be captured: " + (error instanceof Error ? error.message : String(error)),
       });

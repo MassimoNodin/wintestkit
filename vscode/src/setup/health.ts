@@ -93,9 +93,7 @@ export function parseDoctor(stdout: string): DoctorCheck[] | undefined {
 }
 
 function failure(check: DoctorCheck): string {
-  return check.hint
-    ? `${check.title}: ${check.detail}. ${check.hint}`
-    : `${check.title}: ${check.detail}`;
+  return check.hint ? `${check.detail} ${check.hint}` : check.detail;
 }
 
 export function machineResult(checks: readonly DoctorCheck[]): StepResult {

@@ -86,7 +86,7 @@ def test_error_names_the_token() -> None:
 
 
 def test_empty_raises() -> None:
-    with pytest.raises(ValueError, match="no keys"):
+    with pytest.raises(ValueError, match="at least one key"):
         parse_keys("   ")
 
 

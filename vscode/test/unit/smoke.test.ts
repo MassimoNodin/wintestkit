@@ -291,7 +291,7 @@ describe("extension scaffold", () => {
         ? { running: true, pids: [12], owned: true }
         : null,
     );
-    mocks.showWarning.mockResolvedValue("Close App");
+    mocks.showWarning.mockImplementation(async (_message: string, _options: unknown, action: string) => action);
     subscriptions = [];
     // VS Code throws when a command id is registered twice, which fails activation outright.
     const registered = new Set<string>();
@@ -462,8 +462,9 @@ describe("extension scaffold", () => {
     )?.[1];
     await callback?.();
     expect(mocks.request).not.toHaveBeenCalledWith("app.launch", {}, expect.any(Number));
+    expect(mocks.log.error).toHaveBeenCalledWith(expect.stringContaining("finite positive number"));
     expect(mocks.showError).toHaveBeenCalledWith(
-      expect.stringContaining("finite positive number"),
+      "Couldn't launch Demo. Check the details and try again.", "Details", "Save diagnostics",
     );
   });
 
@@ -549,15 +550,16 @@ describe("extension scaffold", () => {
   });
 
   it("does not close an attached app when restart has no executable", async () => {
-    mocks.readConfig.mockResolvedValue({ "app.process": "CalculatorApp.exe" });
+    mocks.readConfig.mockResolvedValue({ "app.process": "Sample.exe" });
     const callback = mocks.registerCommand.mock.calls.find(
       ([command]) => command === "wintestkit.restartApp",
     )?.[1];
     await callback?.();
     expect(mocks.request).not.toHaveBeenCalled();
     expect(mocks.showError).toHaveBeenCalledWith(
-      expect.stringContaining("executable"),
+      "Couldn't restart Sample. Check the details and try again.", "Details", "Save diagnostics",
     );
+    expect(mocks.log.error).toHaveBeenCalledWith(expect.stringContaining("executable"));
     expect(mocks.refreshStatus).toHaveBeenCalledOnce();
   });
 
@@ -575,9 +577,9 @@ describe("extension scaffold", () => {
       )?.[1];
       await callback?.();
       expect(mocks.showWarning).toHaveBeenCalledWith(
-        expect.stringContaining("instances WinTestKit did not start"),
+        expect.stringContaining("will close all its windows and lose unsaved work"),
         { modal: true },
-        "Close App",
+        "Close Demo",
       );
       expect(mocks.request).not.toHaveBeenCalledWith("app.close");
     },
@@ -605,12 +607,12 @@ describe("extension scaffold", () => {
 
   it("confirms a process that Launch mode did not start", async () => {
     mocks.readConfig.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe", launch: "per-test" });
-    mocks.request.mockResolvedValueOnce({ running: true, pids: [9, 10], owned: false });
+    mocks.request.mockResolvedValueOnce({ running: true, pids: [9, 10], owned: false, mainWindowTitle: "Demo [Preview]" });
     const callback = mocks.registerCommand.mock.calls.find(
       ([registered]) => registered === "wintestkit.closeApp",
     )?.[1];
     await callback?.();
-    expect(mocks.showWarning).toHaveBeenCalledWith(expect.stringContaining("close all running instances, including instances WinTestKit did not start"), { modal: true }, "Close App");
+    expect(mocks.showWarning).toHaveBeenCalledWith(expect.stringContaining("will close all its windows and lose unsaved work"), { modal: true }, "Close Demo");
     expect(mocks.request.mock.calls.map(([method]) => method)).toEqual([
       "app.status",
       "app.close",
@@ -625,7 +627,8 @@ describe("extension scaffold", () => {
     await callback?.();
     expect(mocks.showWarning).not.toHaveBeenCalled();
     expect(mocks.request).not.toHaveBeenCalled();
-    expect(mocks.showError).toHaveBeenCalledWith("Error: Unreadable config");
+    expect(mocks.showError).toHaveBeenCalledWith("Couldn't close the application. Check the details and try again.", "Details", "Save diagnostics");
+    expect(mocks.log.error).toHaveBeenCalledWith("Error: Unreadable config");
   });
 
   it("has a Windows testing manifest and configuration parser dependencies", () => {

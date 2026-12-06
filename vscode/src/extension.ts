@@ -1,4 +1,6 @@
+import { friendlyApp } from "./appName";
 import * as vscode from "vscode";
+import { plainFailure, setFailureOutput } from "./plainFailure";
 import { createLog } from "./log";
 import { saveDiagnostics } from "./diagnostics/command";
 import { onDidChangeInterpreter, runTerminal } from "./python";
@@ -91,6 +93,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     const document = vscode.window.activeTextEditor?.document.uri;
     return (document && projects.projectFor(document)) || projects.all[0];
   };
+  setFailureOutput(log);
   const status = new StatusBar(servers, currentProject);
   const configuration = new ConfigurationEditor(projects, context.extensionUri);
   const reports = new Reports(
@@ -142,7 +145,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
       (target?: vscode.Uri | vscode.TreeItem) =>
         configuration
           .open(target instanceof vscode.Uri ? target : target?.resourceUri)
-          .catch((error) => vscode.window.showErrorMessage(String(error))),
+          .catch((error) => plainFailure("Couldn't open WinTestKit settings. Try again.", error, log)),
     ),
   );
   const configWatcher = vscode.workspace.createFileSystemWatcher(
@@ -229,7 +232,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const tests = new TestController(projects, discovery, log, reports, {
     cleared: (project) => status.clearAttachFailure(project),
     notRunning: (project) => status.recordAttachFailure(project),
-  }, servers);
+  }, servers, spy);
   context.subscriptions.push(
     new PytestConflict(projects, context.workspaceState, log),
   );
@@ -290,6 +293,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     action: (project: Project) => Promise<unknown>,
     target?: vscode.TreeItem,
     propagateErrors = false,
+    failureMessage = () => "Couldn't complete that action. Try again.",
   ): Promise<void> => {
     const project = target?.resourceUri
       ? projects.projectFor(target.resourceUri)
@@ -306,7 +310,15 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     } catch (error) {
       if (propagateErrors) throw error;
       log.error(String(error));
-      await vscode.window.showErrorMessage(String(error));
+      const data = (error as { data?: { code?: unknown; title?: unknown; actions?: unknown } })?.data;
+      if (typeof data?.code === "string" && typeof data.title === "string" && Array.isArray(data.actions)) {
+        const { managedFailure } = await import("./spy/managedSession");
+        const { showFailure } = await import("./errorActions");
+        const failure = managedFailure(error);
+        const connection = await servers.get(project).catch(() => undefined);
+        const appStatus = await connection?.client.request<AppStatusResult>("app.status", {}).catch(() => undefined);
+        await showFailure(failure, { failure, appUnderTest: !!failure.pid && !!appStatus?.pids.includes(failure.pid), python: connection?.python, output: log, isAppRunning: async () => (await connection?.client.request<AppStatusResult>("app.status", {}))?.running !== false, local: async actionId => { if (actionId === "retry") await action(project); } });
+      } else await plainFailure(failureMessage(), error, log);
     } finally {
       await status.refresh();
     }
@@ -315,10 +327,13 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     methods: string[],
     target?: vscode.TreeItem,
     propagateErrors = false,
-  ) =>
-    withProject(async (project) => {
+  ) => {
+    let name = "the application";
+    const verb = methods.length > 1 ? "restart" : methods[0] === "app.close" ? "close" : "launch";
+    return withProject(async (project) => {
       const closing = methods.includes("app.close");
       const config = await readConfiguration(project.root);
+      name = friendlyApp(config);
       if (methods.length > 1) {
         if (
           typeof config["app.path"] !== "string" ||
@@ -330,19 +345,14 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
       }
       const connection = await servers.get(project);
       if (closing) {
-        const appStatus = await connection.client.request<AppStatusResult>(
-          "app.status",
-        );
-        if (config.launch === "attach" || !appStatus.owned) {
-          const name = String(
-            config["app.process"] ?? appStatus.mainWindowTitle ?? "the app",
-          ).replace(/\.exe$/i, "");
+        await connection.client.request<AppStatusResult>("app.status");
+        {
           const answer = await vscode.window.showWarningMessage(
-            `Close ${name}? This will close all running instances, including instances WinTestKit did not start. Unsaved work may be lost.`,
+            `Closing ${name} will close all its windows and lose unsaved work. Close ${name}?`,
             { modal: true },
-            "Close App",
+            `Close ${name}`,
           );
-          if (answer !== "Close App") return;
+          if (answer !== `Close ${name}`) return;
         }
       }
       const startupTimeout = appRpcTimeoutMs(
@@ -398,7 +408,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
         starting.dispose();
       }
       await spy.refreshForProject(project);
-    }, target, propagateErrors);
+    }, target, propagateErrors, () => `Couldn't ${verb} ${name}. Check the details and try again.`);
+  };
   const implemented: Record<string, (target?: vscode.TreeItem, ...args: unknown[]) => unknown> = {
     "wintestkit.chooseApp": () => setup.chooseApp(),
     "wintestkit.openSetup": () => setupMonitor.show(),
@@ -417,7 +428,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
       vscode.commands.executeCommand("workbench.view.testing.focus"),
     "wintestkit.elements.refresh": () => projects.refresh(),
     "wintestkit.showOutput": () => log.show(),
-    "wintestkit.saveDiagnostics": () => saveDiagnostics(context, currentProject()?.root, () => ({ server: currentProject() ? servers.diagnostics(currentProject()!) : "no project", spy: spy.diagnostics() })).catch((error) => vscode.window.showErrorMessage("Could not save diagnostics: " + String(error))),
+    "wintestkit.saveDiagnostics": () => saveDiagnostics(context, currentProject()?.root, () => ({ server: currentProject() ? servers.diagnostics(currentProject()!) : "no project", spy: spy.diagnostics() })).catch((error) => plainFailure("Couldn't save diagnostics. Try again.", error, log)),
     "wintestkit.openReport": () => reports.open(currentProject()),
     "wintestkit.exportReport": () => reports.exportHtml(currentProject()),
     "wintestkit.openPreviousReport": () => reports.openPrevious(),
@@ -442,14 +453,14 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     "wintestkit.restartApp": (target) =>
       changeApp(["app.close", "app.launch"], target),
     "wintestkit.refreshApp": (target) =>
-      withProject((project) => spy.refreshForProject(project), target),
+      withProject((project) => spy.refreshForProject(project), target, false, () => "Couldn't refresh the Spy. Try again."),
     "wintestkit.restartServer": () =>
-      withProject((project) => servers.restart(project)),
+      withProject((project) => servers.restart(project), undefined, false, () => "Couldn't restart WinTestKit. Try again."),
     "wintestkit.runDoctor": async (target) => {
       const folder = await setupFolder(target);
       if (folder)
         await runTerminal(folder, ["-m", "wintestkit", "--root", folder.fsPath, "doctor"]).catch(
-          (error) => vscode.window.showErrorMessage(String(error)),
+          (error) => plainFailure("Couldn't check the setup. Try again.", error, log),
         );
     },
   };

@@ -114,7 +114,9 @@ def continue_on_error(enabled: bool = True) -> Generator[None]:
 def failure_message(found: Sequence[SoftError]) -> str:
     """The text of the failure of a test with soft errors: every error, numbered."""
     count = len(found)
-    lines = [f"{count} error{'s' if count != 1 else ''} recorded during the test:"]
+    lines = [
+        f"The test recorded {count} error{'s' if count != 1 else ''}. Review the failures below:"
+    ]
     for number, error in enumerate(found, start=1):
         first, *rest = error.message.splitlines() or [""]
         lines.append(f"  {number}. {first}")

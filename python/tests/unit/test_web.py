@@ -111,7 +111,7 @@ def test_web_apis_work_without_the_extra_until_they_are_used(
     with pytest.raises(WebExtraMissingError) as error:
         app.web_page()
     assert 'pip install "wintestkit[web]"' in str(error.value)
-    assert "uv add" in str(error.value)
+    assert "support isn't installed" in str(error.value)
     with pytest.raises(WebExtraMissingError, match=r"wintestkit\[web\]"):
         app.web_pages()
     assert [(s.action, s.status) for s in steps] == [
@@ -159,7 +159,7 @@ def test_the_port_comes_from_the_call_then_the_launch_then_the_configuration(
 
 def test_no_port_anywhere_is_an_error_that_says_what_to_set(world: World, tmp_path: Path) -> None:
     runtime.set_config(load_config(tmp_path))
-    with pytest.raises(WebError, match=r"port=.*webview_debug_port"):
+    with pytest.raises(WebError, match=r"(?s)port is not set.*Details: Set webview_debug_port"):
         App("Demo.exe").web_page()
 
 
@@ -200,7 +200,7 @@ def test_url_matching(pattern: str | re.Pattern[str], url: str, expected: bool) 
 
 
 def test_a_pattern_that_is_neither_text_nor_regex_is_refused(app: App) -> None:
-    with pytest.raises(TypeError, match="url must be"):
+    with pytest.raises(TypeError, match="web page address is invalid"):
         app.web_page(42)  # type: ignore[arg-type]
 
 
@@ -263,7 +263,7 @@ def test_a_closed_port_says_how_to_open_it(world: World, app: App, config: WtkCo
     message = str(error.value)
     assert f"http://127.0.0.1:{PORT}" in message
     assert "ECONNREFUSED" in message
-    assert f"webview_debug_port={PORT}" in message and f"--remote-debugging-port={PORT}" in message
+    assert "webview_debug_port" in message
     assert world.now - started >= 2  # it waited for the configured timeout first
 
 
@@ -493,6 +493,20 @@ def test_visibility_of_an_absent_element_is_false_and_never_waits(
     assert world.now == started
 
 
+def test_missing_web_element_names_its_locator(app: App, page: Page) -> None:
+    with pytest.raises(ElementNotFoundError, match=r"Couldn't find #missing in "):
+        app.web_page().find_element("#missing", timeout=0)
+
+
+def test_declared_web_element_names_its_page_attribute(app: App, page: Page) -> None:
+    class LoginPage:
+        submit = app.web_page().find_element("#submit")
+
+    page.root.children = [c for c in page.root.children if c.attrs.get("id") != "submit"]
+    with pytest.raises(ElementNotFoundError, match=r"Couldn't find .*LoginPage.submit"):
+        LoginPage.submit.click(timeout=0)
+
+
 def test_elements_chain_below_each_other(app: App, page: Page) -> None:
     form = app.web_page().find_element("#orderForm")
     assert form.find_element("#inner").get_attribute("class") == "wrap"
@@ -505,7 +519,7 @@ def test_an_unclickable_element_times_out_with_a_clear_error(
 ) -> None:
     with pytest.raises(
         WaitTimeoutError,
-        match=r"#hidden .*not ready to click.*Timeout 500ms exceeded[.] [(]last step: element is not visible[)]",
+        match=r"(?s)#hidden in .* wasn.t ready to click.*Details: #hidden:.*Timeout 500ms exceeded[.] [(]last step: element is not visible[)]",
     ):
         app.web_page().find_element("#hidden").click(timeout=0.5)
 
@@ -519,12 +533,17 @@ def test_a_playwright_failure_that_is_not_a_timeout_is_an_action_error(
         raise FakeError("Element is outside of the viewport\nCall log: ...")
 
     monkeypatch.setattr("web_fakes.Locator.click", boom)
-    with pytest.raises(ActionError, match=r"Could not click #submit.*outside of the viewport"):
+    with pytest.raises(
+        ActionError,
+        match=r"(?s)Couldn.t click #submit in .*Details: #submit:.*outside of the viewport",
+    ):
         element.click()
 
 
 def test_an_invalid_selector_is_an_invalid_locator_error(app: App, page: Page) -> None:
-    with pytest.raises(InvalidLocatorError, match=r"selector '\(' cannot be evaluated"):
+    with pytest.raises(
+        InvalidLocatorError, match=r"(?s)web element search isn't valid.*Details: '\('"
+    ):
         app.web_page().find_element("(")
 
 
@@ -577,17 +596,17 @@ def test_a_plain_selector_reaches_into_open_shadow_roots_too(app: App, page: Pag
 
 def test_shadow_root_has_one_index(app: App, page: Page) -> None:
     host = app.web_page().find_element("#orderForm")
-    with pytest.raises(ValueError, match="only index"):
+    with pytest.raises(ValueError, match="Use index 0"):
         host.shadow_root(1)
-    with pytest.raises(ValueError, match="only index"):
+    with pytest.raises(ValueError, match="Use index 0"):
         host.shadow_root(-1)
 
 
 def test_an_element_without_an_open_shadow_root_fails_clearly(app: App, page: Page) -> None:
     web_page = app.web_page()
-    with pytest.raises(ElementNotFoundError, match=r"#plain .*no open shadow root"):
+    with pytest.raises(ElementNotFoundError, match=r"(?s)no open shadow root.*Details: #plain"):
         web_page.find_element("#plain").shadow_root(timeout=0)
-    with pytest.raises(ElementNotFoundError, match="closed one cannot be reached"):
+    with pytest.raises(ElementNotFoundError, match="content can't be reached"):
         web_page.find_element("#closed").shadow_root(timeout=0)
 
 
@@ -620,8 +639,8 @@ def test_several_matches_fail_at_once_with_an_ambiguity_error(
     with pytest.raises(AmbiguousElementError) as error:
         web_page.find_element(".row")
     assert world.now == started  # waiting cannot fix it
-    assert "3 elements match .row" in str(error.value)
-    assert "first=True, nth=i" in str(error.value)
+    assert "Found 3 matching elements" in str(error.value)
+    assert "first=True or nth=i" in str(error.value)
     assert error.value.diagnostic.kind == "ambiguous"
     assert error.value.diagnostic.match_count == 3
 
@@ -634,12 +653,14 @@ def test_first_and_nth_choose_on_purpose(app: App, page: Page) -> None:
 
 
 def test_nth_beyond_the_matches_is_not_found(app: App, page: Page, config: WtkConfig) -> None:
-    with pytest.raises(ElementNotFoundError, match=r"has 3 matches.*nth=3 does not exist"):
+    with pytest.raises(
+        ElementNotFoundError, match=r"(?s)Check its position.*Details: 3 matches.*nth=3"
+    ):
         app.web_page().find_element(".row", nth=3)
 
 
 def test_first_and_nth_together_are_refused(app: App, page: Page) -> None:
-    with pytest.raises(ValueError, match="not both"):
+    with pytest.raises(ValueError, match="cannot be used together"):
         app.web_page().find_element(".row", first=True, nth=1)
     with pytest.raises(ValueError, match="non-negative"):
         app.web_page().find_element(".row", nth=-1)
@@ -652,7 +673,7 @@ def test_nothing_matching_waits_for_the_timeout_and_names_the_selector(
     with pytest.raises(ElementNotFoundError) as error:
         app.web_page().find_element("#nothing")
     assert world.now - started >= 2
-    assert "No element matches #nothing" in str(error.value)
+    assert "Details: #nothing" in str(error.value)
     assert error.value.diagnostic.kind == "not_found"
 
 

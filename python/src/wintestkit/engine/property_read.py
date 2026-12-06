@@ -25,7 +25,10 @@ def read_property(element: TargetElement, name: str) -> Any:
         helpers = read_helpers(element, operation_deadline(config.inspector.request_timeout))
         if target in helpers:
             return helpers[target]
-        raise ActionError(f"Legacy helper {target!r} is unavailable")
+        raise ActionError(
+            f"Couldn't read this property. Check that it is "
+            f"available.\nDetails: Legacy helper {target!r} is unavailable."
+        )
     if not is_managed_key(target):
         return element.get_property(target)
     if managed_capable(element):
@@ -33,13 +36,18 @@ def read_property(element: TargetElement, name: str) -> Any:
         element = to_managed(cast(UIAElement, element))
     if config.backend == "uia" or not isinstance(element, WpfElement):
         raise InvalidLocatorError(
-            f"Managed key {target!r} requires the WPF backend; "
+            "Cannot read this property from this window. Use a WPF or WinForms window.\n"
+            f"Details: Managed key {target!r} requires the WPF backend; "
             f"backend: {config.backend}, window framework: {element.framework_id}. "
-            "Use backend: auto with a WPF window or a WinForms window."
+            "Use backend: auto with a WPF window or a WinForms window.",
+            code="managedKeyNeedsWpf",
         )
     path = parse_managed_key(target)
     if target == "type:Is":
-        raise InvalidLocatorError("type:Is is a locator predicate, not a readable property")
+        raise InvalidLocatorError(
+            "The type filter cannot be read as a property. Use it to find an "
+            "element instead.\nDetails: type:Is is a locator predicate."
+        )
     values, _ = element.client.read(
         element.ref.object_id,
         element.ref.generation,
@@ -52,14 +60,16 @@ def read_property(element: TargetElement, name: str) -> Any:
 def to_python(value: Value) -> Any:
     if value.status == "redacted":
         runtime.mark_sensitive()
-        raise ActionError("Managed property is redacted")
+        raise ActionError("This property is hidden. Use a property that can be read.")
     if value.status not in ("ok", "truncated"):
         detail = value.status
         if value.status == "exception" and value.message:
             detail += f": {value.message}"
             if value.error_message:
                 detail += f": {value.error_message}"
-        raise ActionError(f"Managed property read failed: {detail}")
+        raise ActionError(
+            f"Couldn't read this property. Check that it is available.\nDetails: {detail}"
+        )
     if value.kind == "integer":
         return int(cast(int | str, value.scalar))
     if value.kind == "number":

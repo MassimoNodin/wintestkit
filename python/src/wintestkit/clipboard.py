@@ -205,8 +205,8 @@ def _opened(timeout: float) -> Generator[ClipboardBackend]:
             holder = backend.holder()
             by = f" by {holder}" if holder else " by another process"
             raise ClipboardError(
-                f"The clipboard stayed locked{by} for {timeout:g}s ({attempts} attempts). "
-                "Close the program that holds it, or raise timeout="
+                "The clipboard is busy. Close the program using it or increase timeout=.\n"
+                f"Details: locked{by} for {timeout:g}s ({attempts} attempts)."
             )
         _sleep(_RETRY_INTERVAL)
     if attempts:
@@ -236,12 +236,11 @@ def get_text(*, secret: bool = False, timeout: float = DEFAULT_TIMEOUT) -> str:
             try:
                 text = backend.read_text()
             except OSError as exc:
-                raise ClipboardError(f"The clipboard text could not be read: {exc}") from exc
+                raise ClipboardError(
+                    f"Couldn't read the clipboard text. Try copying it again.\nDetails: {exc}"
+                ) from exc
         if text is None:
-            raise ClipboardError(
-                "The clipboard holds no text. Copy text in the application first; an image or "
-                "files on the clipboard are not text."
-            )
+            raise ClipboardError("The clipboard holds no text. Copy text in the app first.")
         record.args["length"] = len(text)
         record.args["text"] = _preview(text, secret)
         return text
@@ -262,7 +261,9 @@ def set_text(text: str, *, secret: bool = False, timeout: float = DEFAULT_TIMEOU
         try:
             backend.write_text(text)
         except OSError as exc:
-            raise ClipboardError(f"The clipboard text could not be set: {exc}") from exc
+            raise ClipboardError(
+                f"Couldn't set the clipboard text. Try again.\nDetails: {exc}"
+            ) from exc
 
 
 def clear(*, timeout: float = DEFAULT_TIMEOUT) -> None:
@@ -272,4 +273,6 @@ def clear(*, timeout: float = DEFAULT_TIMEOUT) -> None:
         try:
             backend.empty()
         except OSError as exc:
-            raise ClipboardError(f"The clipboard could not be cleared: {exc}") from exc
+            raise ClipboardError(
+                f"Couldn't clear the clipboard. Try again.\nDetails: {exc}"
+            ) from exc

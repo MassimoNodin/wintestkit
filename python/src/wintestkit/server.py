@@ -367,13 +367,58 @@ def _spy_invocation_error(exc: WtkError) -> str:
             "writeDenied": "The call was denied.",
             "invalidParams": "The call arguments are invalid.",
             "busy": "The inspector is busy; try again.",
-            "sessionStale": "The inspection session has ended.",
-        }.get(exc.code, "The inspector could not complete the call.")
+        }.get(exc.code, str(exc))
     return "The inspector could not complete the call."
 
 
 class RpcError(Exception):
     def __init__(self, code: int, message: str, data: Any = None) -> None:
+        technical = message
+        friendly: tuple[str, str, list[str]] | None = None
+        if message.startswith("unknown node id"):
+            friendly = (
+                "This element changed since the tree was loaded.",
+                "Refresh the Spy tree.",
+                ["refresh"],
+            )
+        elif message in {"Spy selection unavailable", "Spy ticket unavailable"}:
+            friendly = ("The Spy selection changed.", "Pick the element again.", ["pickAgain"])
+        elif message == "No element at the requested screen point":
+            friendly = ("There's no element at that spot.", "Pick another spot.", ["pickAgain"])
+        elif message == "Locator suggestions are not available for WinForms yet":
+            friendly = (
+                "WinForms elements don't get suggested locators yet.",
+                "Choose another element.",
+                ["pickAgain"],
+            )
+        elif message == "some elements are unavailable":
+            friendly = (
+                "Some elements are no longer available.",
+                "Refresh the Spy tree.",
+                ["refresh"],
+            )
+        elif message == "This helper needs a WPF object.":
+            friendly = ("This works only on WPF elements.", "Choose a WPF element.", ["pickAgain"])
+        elif code in {-32600, -32601, -32602} and data is None:
+            friendly = (
+                "Something went wrong inside WinTestKit.",
+                "Save diagnostics and report it.",
+                ["saveDiagnostics", "details"],
+            )
+        if friendly is not None:
+            title, next_step, actions = friendly
+            message = title
+            original_data: dict[str, Any] = (
+                cast("dict[str, Any]", data) if isinstance(data, dict) else {}
+            )
+            data = {
+                **original_data,
+                "code": "requestFailed",
+                "title": title,
+                "nextStep": next_step,
+                "actions": actions,
+                "details": {"technical": technical},
+            }
         super().__init__(message)
         self.code, self.message, self.data = code, message, data
 
@@ -721,7 +766,28 @@ class Server:
             if method == "inspect.managed.spyInvoke" and isinstance(exc, WtkError):
                 error(request_id, -32000, _spy_invocation_error(exc))
                 return
-            if isinstance(exc, RpcError):
+            from wintestkit.errors import is_stale
+
+            if method in {
+                "inspect.properties",
+                "inspect.children",
+                "inspect.highlight",
+                "inspect.preview",
+                "spy.repick",
+            } and is_stale(exc):
+                title = "This element is gone (its window may have closed)."
+                error(
+                    request_id,
+                    -32005,
+                    title,
+                    {
+                        "code": "elementGone",
+                        "title": title,
+                        "nextStep": "Refresh the Spy tree or pick the element again.",
+                        "actions": ["refresh", "pickAgain"],
+                    },
+                )
+            elif isinstance(exc, RpcError):
                 error(request_id, exc.code, exc.message, exc.data)
             elif isinstance(exc, WtkError):
                 from wintestkit.errors import InspectorError
@@ -740,16 +806,23 @@ class Server:
                 )
                 data = exc.to_dict()
                 if isinstance(exc, InspectorError):
-                    from wintestkit.inspector.hints import inspector_error_hint
-
-                    data["code"] = exc.code
-                    data["hint"] = inspector_error_hint(exc.code, exc.details, exc.method)
+                    raw_params = request.get("params")
+                    process = (
+                        cast("dict[str, Any]", raw_params).get("process")
+                        if isinstance(raw_params, dict)
+                        else None
+                    )
+                    raw_pid = (
+                        cast("dict[str, Any]", process).get("pid")
+                        if isinstance(process, dict)
+                        else None
+                    )
+                    pid = raw_pid if type(raw_pid) is int else None
+                    data.update(self._inspector_failure(exc.code, exc, pid))
                 error(
                     request_id,
                     code,
-                    data["hint"]
-                    if isinstance(exc, InspectorError) and exc.code in _APPLICATION_SLOW
-                    else str(exc),
+                    data["message"] if isinstance(exc, InspectorError) else str(exc),
                     data,
                 )
             else:
@@ -812,6 +885,47 @@ class Server:
         if self.app is None and required:
             raise AppNotRunningError("App is not running. Start it or call app.launch.")
         return self.app
+
+    def _inspector_failure(
+        self, code: str, failure: Any = None, pid: int | None = None
+    ) -> dict[str, Any]:
+        from wintestkit.inspector.hints import inspector_error_hint
+        from wintestkit.inspector.messages import friendly_app, inspector_message
+
+        app = failure.app if failure is not None else "the application"
+        if pid is not None:
+            try:
+                from wintestkit.inspector.probe import identify
+
+                facts = identify(pid)
+                configured = (
+                    self.cfg.app.process_name
+                    if self.cfg and self.cfg.app and self._is_app_under_test(facts)
+                    else None
+                )
+                app = friendly_app(executable=configured or facts.executable)
+            except Exception:
+                pass
+        title, step, actions = inspector_message(code, app)
+        details: dict[str, Any] = failure.details if failure is not None else {}
+        if failure is not None:
+            failure.set_app(app)
+            title = failure.title
+        if details.get("reason"):
+            step = inspector_error_hint(code, details, app=app)
+        result: dict[str, Any] = {
+            "code": code,
+            "title": title,
+            "nextStep": step,
+            "actions": actions,
+            "app": app,
+            "hint": step,
+            "message": " ".join(part for part in (title, step) if part),
+            "details": details,
+        }
+        if pid is not None:
+            result["pid"] = pid
+        return result
 
     def _is_app_under_test(self, facts: ProcessFacts) -> bool:
         """Match launched identities or the configured application executable."""
@@ -1598,7 +1712,6 @@ class Server:
     def _spy_resolve(self, element: Any, x: int, y: int, pick: bool, tree: str) -> _SpyTarget:
         from wintestkit import runtime
         from wintestkit.backends.element import WpfElement
-        from wintestkit.inspector.hints import inspector_error_hint
         from wintestkit.inspector.models import ManagedNode
         from wintestkit.inspector.probe import current_identity
         from wintestkit.uia import element as uia_element
@@ -1628,19 +1741,13 @@ class Server:
                     status = registry.status(identity)
                     if status.state == "faulted" and status.error:
                         fallback.extra = {
-                            "blocked": {
-                                "code": status.error,
-                                "hint": inspector_error_hint(status.error),
-                                **(
-                                    {"message": str(failure)}
-                                    if (
-                                        failure := registry.failure(identity)
-                                        if hasattr(registry, "failure")
-                                        else None
-                                    )
-                                    else {}
-                                ),
-                            }
+                            "blocked": self._inspector_failure(
+                                status.error,
+                                registry.failure(identity)
+                                if hasattr(registry, "failure")
+                                else None,
+                                identity.pid,
+                            )
                         }
                     else:
                         fallback.extra = {"attachRequired": True, "process": identity.to_json()}
@@ -1999,19 +2106,13 @@ class Server:
         from wintestkit import runtime
         from wintestkit.backends.element import WpfElement
         from wintestkit.errors import InspectorError
-        from wintestkit.inspector.hints import inspector_error_hint
         from wintestkit.inspector.probe import current_identity
 
         assert self.cfg is not None
         self._spy_tree = tree
         with runtime.config_scope(self.cfg):
             if not self.cfg.inspector.enabled:
-                return {
-                    "blocked": {
-                        "code": "inspectorDisabled",
-                        "hint": inspector_error_hint("inspectorDisabled"),
-                    }
-                }
+                return {"blocked": self._inspector_failure("inspectorDisabled")}
             if isinstance(node, WpfElement):
                 client, ref = node.client, node.ref
                 process_id = node.process_id
@@ -2024,19 +2125,13 @@ class Server:
                     session = registry.status(identity)
                     if session.state == "faulted" and session.error:
                         return {
-                            "blocked": {
-                                "code": session.error,
-                                "hint": inspector_error_hint(session.error),
-                                **(
-                                    {"message": str(failure)}
-                                    if (
-                                        failure := registry.failure(identity)
-                                        if hasattr(registry, "failure")
-                                        else None
-                                    )
-                                    else {}
-                                ),
-                            }
+                            "blocked": self._inspector_failure(
+                                session.error,
+                                registry.failure(identity)
+                                if hasattr(registry, "failure")
+                                else None,
+                                process_id,
+                            )
                         }
                     return {"attachRequired": True, "process": identity.to_json()}
                 rid, hwnd = runtime.managed_element_identity(cast("UIAElement", node))
@@ -2048,13 +2143,7 @@ class Server:
                         raise RpcError(-32005, "unknown node id: WPF window mapping is not exact")
                     ref = mapping.object_ref
                 except InspectorError as error:
-                    return {
-                        "blocked": {
-                            "code": error.code,
-                            "hint": inspector_error_hint(error.code),
-                            "message": str(error),
-                        }
-                    }
+                    return {"blocked": self._inspector_failure(error.code, error, process_id)}
                 self._remember_managed(client.session.session_id, ref.to_json())
             with self._managed_lock:
                 self._managed_clients[client.session.session_id] = client
@@ -2177,7 +2266,9 @@ class Server:
                     from wintestkit.errors import InspectorUnavailableError
 
                     raise InspectorUnavailableError(
-                        "Inspector returned an object from another session", code="sessionStale"
+                        "Inspector returned an object from another session",
+                        code="sessionStale",
+                        internal=True,
                     )
                 with self._managed_lock:
                     self._managed_objects.setdefault(session_id, {})[item["objectId"]] = item[
@@ -2193,15 +2284,23 @@ class Server:
         with self._managed_lock:
             client = self._managed_clients.get(session_id)
         if client is None or runtime.inspector_sessions().get(client.session.process) is not client:
+            lost_app = None
+            if client is not None:
+                from wintestkit.inspector.messages import process_app
+
+                lost_app = process_app(client.session.process.pid)
             with self._managed_lock:
                 if self._spy_selection and self._spy_selection[1].session_id == session_id:
                     self._clear_managed_spy()
                 self._managed_clients.pop(session_id, None)
                 self._managed_objects.pop(session_id, None)
                 self._managed_holds.pop(session_id, None)
-            raise InspectorUnavailableError(
+            lost = InspectorUnavailableError(
                 "Inspector session is no longer attached", code="sessionStale"
             )
+            if lost_app is not None:
+                lost.set_app(lost_app)
+            raise lost
         return client
 
     @staticmethod
@@ -3430,6 +3529,10 @@ class Server:
                     inspection.append(description)
                     properties[name] = _summarize(description)
                 except Exception as exc:
+                    from wintestkit.errors import is_stale
+
+                    if is_stale(exc):
+                        raise
                     inspection.append(
                         {
                             "name": name,

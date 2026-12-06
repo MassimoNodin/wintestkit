@@ -23,6 +23,12 @@ from wintestkit.server import _spy_invocation_error
         ("writeRateExceeded", None, None, "Too many calls; wait a moment."),
         ("timeout", None, None, "The call did not finish in time."),
         ("invalidParams", None, None, "The call arguments are invalid."),
+        (
+            "sessionStale",
+            None,
+            None,
+            "The connection to the application was lost. Try again; WinTestKit reconnects.",
+        ),
     ],
 )
 def test_spy_error_messages(code, reason, detail, expected):

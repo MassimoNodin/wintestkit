@@ -208,7 +208,10 @@ def test_page_check_captures_every_found_element(tmp_path, monkeypatch):
 
 def test_methods_and_nodes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     server, output, button = make_server(tmp_path, monkeypatch)
-    assert request(server, output, "discover")["error"]["message"] == "not initialized"
+    assert (
+        request(server, output, "discover")["error"]["message"]
+        == "Something went wrong inside WinTestKit."
+    )
     assert (
         request(server, output, "initialize", {"root": str(tmp_path)})["result"]["protocolVersion"]
         == 1
@@ -245,7 +248,7 @@ def test_methods_and_nodes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert request(server, output, "suggest.locator", params)["result"]["strategy"] == "name"
     window_error = request(server, output, "suggest.locator", {"nodeId": root["nodeId"]})["error"]
     assert window_error["code"] == -32006
-    assert "window descendant" in window_error["message"]
+    assert "element inside the window" in window_error["message"]
     assert (
         request(server, output, "inspect.children", {"nodeId": "stale"})["error"]["code"] == -32005
     )
@@ -829,3 +832,39 @@ def test_queue_coalescing_cancellation_status_and_bound(
     assert 4 not in responses
     assert "server busy" in responses[5]["error"]["message"]
     assert responses[6]["result"] == "app.status"
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        "inspect.properties",
+        "inspect.children",
+        "inspect.highlight",
+        "inspect.preview",
+        "spy.repick",
+    ],
+)
+def test_gone_element_rpc_paths(tmp_path, monkeypatch, method):
+    from wintestkit.errors import UIAError
+
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+
+    def gone(*args, **kwargs):
+        raise UIAError("technical detail", hresult=-2147220991)
+
+    if method == "spy.repick":
+        from wintestkit.engine import spy
+
+        monkeypatch.setattr(spy, "element_at", gone)
+    else:
+        monkeypatch.setattr(server, "_node", gone)
+    params = {"x": 1, "y": 1} if method == "spy.repick" else {"nodeId": "node"}
+    error = request(server, output, method, params)["error"]
+    assert error["code"] == -32005
+    assert error["data"] == {
+        "code": "elementGone",
+        "title": "This element is gone (its window may have closed).",
+        "nextStep": "Refresh the Spy tree or pick the element again.",
+        "actions": ["refresh", "pickAgain"],
+    }

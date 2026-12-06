@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
+from technical_support import raises_technical
 
 from wintestkit import Enum, Int32, Null, runtime
 from wintestkit.backends.element import WpfElement
@@ -174,8 +175,11 @@ def test_denial_records_audit_and_suggests_entry(setup_write, monkeypatch):
 
 def test_pre_request_failure_is_audited_without_values(setup_write):
     bound, _, _, records, _ = setup_write
-    with pytest.raises(InspectorError, match="Invalid write argument type"):
+    with raises_technical(
+        InspectorError, "Invalid write argument type", code="invalidParams"
+    ) as caught:
         bound.call("SecretMethod", {"sensitive": "private-value"})
+    assert str(caught.value).startswith("That call argument isn't supported.")
     audit = records[-1].audits[0]
     assert audit["outcome"] == "failed"
     assert audit["reason"] == "clientFailure"

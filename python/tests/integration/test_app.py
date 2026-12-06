@@ -20,5 +20,5 @@ def test_attach_errors() -> None:
 
 
 def test_launch_missing_executable_raises(tmp_path: Path) -> None:
-    with pytest.raises(AppError, match="not found"):
+    with pytest.raises(AppError, match=r"Couldn.t find the program to start"):
         App.launch(tmp_path / "missing.exe")

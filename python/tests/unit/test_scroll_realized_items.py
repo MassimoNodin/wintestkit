@@ -115,7 +115,7 @@ def test_an_item_that_cannot_be_scrolled_is_reported(monkeypatch: pytest.MonkeyP
         raise InspectorError("mapping failed", code="mappingFailed")
 
     monkeypatch.setattr(actions, "to_managed", broken)
-    with pytest.raises(ActionError, match="off-screen and cannot be scrolled into view"):
+    with pytest.raises(ActionError, match="into view"):
         actions.ensure_visible(cell)
     assert scrolled == [row]
 
@@ -125,7 +125,7 @@ def test_elements_that_are_not_wpf_items_are_not_mapped(monkeypatch: pytest.Monk
     _patterns(monkeypatch)
     monkeypatch.setattr(actions, "wpf_capable", lambda element: False)
     monkeypatch.setattr(actions, "to_managed", lambda element: pytest.fail("mapped"))
-    with pytest.raises(ActionError, match="cannot be scrolled into view"):
+    with pytest.raises(ActionError, match="into view"):
         actions.ensure_visible(cell)
 
 

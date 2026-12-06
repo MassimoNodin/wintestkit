@@ -207,6 +207,15 @@ def _split(text: str, separator: str, offset: int) -> list[str]:
 
 def parse_managed_key(key: str) -> ManagedPath:
     try:
+        return _parse_managed_key(key)
+    except InvalidLocatorError as error:
+        raise InvalidLocatorError(
+            f"The property path isn't valid. Check it in the Spy.\nDetails: {error}; path: {key!r}"
+        ) from error
+
+
+def _parse_managed_key(key: str) -> ManagedPath:
+    try:
         encoded = key.encode("utf-8")
     except UnicodeEncodeError as error:
         raise InvalidLocatorError("Managed path contains invalid Unicode") from error

@@ -97,9 +97,11 @@ def reject_managed(condition: ManagedCondition, root: UIAElement | None = None) 
     backend = runtime.get_config().backend
     framework = getattr(root, "framework_id", "unknown") if root is not None else "unknown"
     raise InvalidLocatorError(
-        f"Managed key {condition.key!r} requires the WPF backend; "
+        "Cannot search this window with a managed property. Use a WPF or WinForms window.\n"
+        f"Details: Managed key {condition.key!r} requires the WPF backend; "
         f"backend: {backend}, window framework: {framework}. "
-        "Use backend: auto with a WPF window or a WinForms window."
+        "Use backend: auto with a WPF window or a WinForms window.",
+        code="managedKeyNeedsWpf",
     )
 
 

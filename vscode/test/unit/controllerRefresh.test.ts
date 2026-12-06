@@ -9,7 +9,7 @@ vi.mock("vscode", () => ({
 }));
 vi.mock("../../src/python", () => ({ getInterpreter: vi.fn() }));
 vi.mock("../../src/testing/saveSources", () => ({ saveExecutionSources: vi.fn(async () => false) }));
-vi.mock("../../src/testing/runner", () => ({ runProcess: vi.fn(), runArguments: vi.fn(), replaysByDefault: vi.fn() }));
+vi.mock("../../src/testing/runner", () => ({ runProcess: vi.fn(), runArguments: vi.fn(), replaysByDefault: vi.fn(), withSpyPaused: async (pause: () => Promise<() => Promise<void>>, run: () => Promise<unknown>) => { const resume = await pause(); try { return await run(); } finally { await resume(); } } }));
 import { TestController } from "../../src/testing/controller";
 import { saveExecutionSources } from "../../src/testing/saveSources";
 import { runProcess } from "../../src/testing/runner";

@@ -103,18 +103,25 @@ def parse_keys(keys: str) -> list[KeyCombo]:
         for token in tokens[:-1]:
             code = _MODIFIERS.get(token.lower())
             if code is None:
-                raise ValueError(f"unknown modifier {token!r} in {combo_text!r}")
+                raise ValueError(
+                    f"The keyboard shortcut has an unrecognized "
+                    f"modifier. Check the shortcut and retry.\n"
+                    f"Details: {token!r} in {combo_text!r}."
+                )
             modifiers.append(code)
         last = tokens[-1]
         key = _key_code(last)
         if key is None:
             modifier_key = _MODIFIERS.get(last.lower())
             if modifier_key is None:
-                raise ValueError(f"unknown key {last!r} in {combo_text!r}")
+                raise ValueError(
+                    f"The keyboard shortcut has an unrecognized key. "
+                    f"Check the shortcut and retry.\nDetails: {last!r} in {combo_text!r}."
+                )
             key = modifier_key
         combos.append(KeyCombo(tuple(modifiers), key))
     if not combos:
-        raise ValueError("no keys given")
+        raise ValueError("Give at least one key to press.")
     return combos
 
 
@@ -146,8 +153,9 @@ def _send(events: list[win32.INPUT]) -> None:
     sent = win32.SendInput(len(events), array, ctypes.sizeof(win32.INPUT))
     if sent != len(events):
         raise ActionError(
-            f"input was blocked (sent {sent} of {len(events)} events); the target window may run "
-            "with higher privileges (UIPI) or the desktop may be locked"
+            f"Couldn't send input to the window. Unlock the "
+            f"screen or check the window's permissions and retry.\n"
+            f"Details: sent {sent} of {len(events)} events."
         )
 
 
@@ -218,7 +226,10 @@ def parse_modifiers(text: str | None) -> tuple[int, ...]:
     for token in text.split("+"):
         code = _MODIFIERS.get(token.strip().lower())
         if code is None:
-            raise ValueError(f"unknown modifier {token.strip()!r} in {text!r}")
+            raise ValueError(
+                f"The keyboard shortcut has an unrecognized "
+                f"modifier. Check the shortcut and retry.\nDetails: {token.strip()!r} in {text!r}."
+            )
         if code not in codes:
             codes.append(code)
     return tuple(codes)

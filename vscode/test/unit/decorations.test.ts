@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   decorate: vi.fn(),
+  line: "short",
   styles: [] as unknown[],
   styleOptions: [] as object[],
 }));
@@ -18,7 +19,7 @@ vi.mock("vscode", () => ({
   },
   DiagnosticSeverity: { Warning: 1 },
   window: {
-    visibleTextEditors: [{ document: { uri: { fsPath: "c:\\demo\\pages\\main.py" } }, setDecorations: mocks.decorate }],
+    visibleTextEditors: [{ document: { uri: { fsPath: "c:\\demo\\pages\\main.py" }, lineAt: () => ({ text: mocks.line }) }, setDecorations: mocks.decorate }],
     createTextEditorDecorationType: (options: object) => {
       mocks.styleOptions.push(options);
       const style = { dispose: vi.fn() };
@@ -97,6 +98,16 @@ describe("check decorations", () => {
     decorations.dispose();
   });
 
+  it("places long-line marks immediately after the name", () => {
+    mocks.line = "x".repeat(101);
+    mocks.decorate.mockClear();
+    const decorations = create(entry("error"));
+    const options = mocks.decorate.mock.calls.flatMap(([, list]) => list as Array<{ range: Record<string, number> }>);
+    expect(options[0].range).toMatchObject({ startLine: 4, endLine: 4, startCharacter: 6, endCharacter: 6 });
+    decorations.dispose();
+    mocks.line = "short";
+  });
+
   it("still marks ambiguous and failing elements", () => {
     mocks.decorate.mockClear();
     mocks.styles.length = 0;
@@ -108,7 +119,7 @@ describe("check decorations", () => {
     const decorated = mocks.decorate.mock.calls.filter(([, options]) => options.length);
     expect(decorated.map(([, options]) => options[0].renderOptions.after.contentText)).toEqual([
       "  \u26a0 3 matches",
-      "  \u2717 error",
+      "  \u2717 Couldn't check",
     ]);
     decorations.dispose();
   });

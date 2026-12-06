@@ -6,6 +6,7 @@ Every error is JSON-serialisable through :meth:`WtkError.to_dict`, which produce
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -30,6 +31,10 @@ class WtkError(Exception):
     def to_dict(self) -> dict[str, Any]:
         """Return the protocol ``ErrorInfo`` representation."""
         return {"type": type(self).__name__, "message": str(self)}
+
+
+class ExpectationError(WtkError, AssertionError):
+    """An expectation did not hold within its timeout."""
 
 
 class ConfigError(WtkError):
@@ -80,6 +85,16 @@ class LocatorError(WtkError):
 class InvalidLocatorError(WtkError):
     """A locator cannot be evaluated: it names a property that is neither a UIA property nor a
     configured alias, or gives a value of the wrong type for it."""
+
+    def __init__(self, message: str, *, code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        if self.code is not None:
+            result["code"] = self.code
+        return result
 
 
 class ElementNotFoundError(LocatorError):
@@ -138,6 +153,7 @@ class UIAError(WtkError):
         super().__init__(message)
         self.hresult = hresult
         self.element_gone = element_gone
+        self.read_status: str | None = None
 
 
 def is_stale(error: BaseException) -> bool:
@@ -152,7 +168,12 @@ def is_stale(error: BaseException) -> bool:
     while current is not None and seen < 4:
         if isinstance(current, InspectorError) and current.code == "objectStale":
             return True
-        if isinstance(current, UIAError) and current.element_gone:
+        hresult = getattr(current, "hresult", None)
+        if (
+            getattr(current, "element_gone", False) is True
+            or type(current).__name__ == "ElementNotAvailable"
+            or (isinstance(hresult, int) and hresult & 0xFFFFFFFF == 0x80040201)
+        ):
             return True
         current = current.__cause__
         seen += 1
@@ -170,21 +191,91 @@ class ElementTypeError(ActionError):
 class InspectorError(WtkError):
     """A managed inspector operation failed with a protocol error code."""
 
-    def __init__(self, message: str, *, code: str, audit: WriteAudit | None = None) -> None:
-        super().__init__(message)
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str,
+        audit: WriteAudit | None = None,
+        app: str | None = None,
+        title: str | None = None,
+        next_step: str | None = None,
+        actions: Sequence[str] | None = None,
+        internal: bool = False,
+        message_code: str | None = None,
+    ) -> None:
+        """Build an inspector failure.
+
+        ``message`` is the technical text and goes to ``details``. A person reads ``title`` and
+        ``next_step``, which default to the catalogue entry of ``code``; an override may use
+        ``{app}``. ``internal`` marks invalid data passed between WinTestKit's own parts.
+        ``message_code`` picks the catalogue entry when it differs from ``code``.
+        """
         self.code = code
         self.audit = audit
-        self.details: dict[str, Any] = {}
+        self.app = app or "the application"
+        self._overrides = (title, next_step)
+        self._custom_actions = list(actions) if actions is not None else None
+        self._internal = internal
+        self._message_code = message_code or code
+        self.title = self.next_step = ""
+        self.actions: list[str] = []
+        self._render()
+        super().__init__(self.message_text())
+        self.details: dict[str, Any] = {"technical": message}
         self.method = ""
 
+    def message_text(self) -> str:
+        """The plain text a person reads: the title followed by the next step."""
+        return " ".join(part for part in (self.title, self.next_step) if part)
+
+    def _render(self) -> None:
+        from wintestkit.inspector.messages import inspector_message, render_message
+
+        title, step, actions = inspector_message(
+            "internalError" if self._internal else self._message_code, self.app
+        )
+        override_title, override_step = self._overrides
+        if override_title is not None:
+            title = render_message(override_title, self.app)
+        if override_step is not None:
+            step = render_message(override_step, self.app)
+        self.title, self.next_step = title, step
+        self.actions = list(self._custom_actions if self._custom_actions is not None else actions)
+
+    def _refresh(self) -> None:
+        self._render()
+        self.message = self.message_text()
+        self.args = (self.message,)
+
+    def set_app(self, app: str) -> None:
+        """Fill the application name when it becomes known."""
+        self.app = app
+        self._refresh()
+
+    def adopt_message(self, other: InspectorError) -> None:
+        """Show the same plain message as ``other``, filled in for this error's application."""
+        self.app = other.app
+        self._overrides = other._overrides
+        self._custom_actions = other._custom_actions
+        self._internal = other._internal
+        self._message_code = other._message_code
+        self._refresh()
+
+    def set_next_step(self, next_step: str) -> None:
+        """Replace the next step with one that fits the circumstances."""
+        self._overrides = (self._overrides[0], next_step)
+        self._refresh()
+
     def copy_with_message(self, message: str) -> InspectorError:
-        """Make an independent error while preserving inspector diagnostics."""
+        """Make an independent error with technical text ``message`` and the same plain message."""
         kwargs: dict[str, Any] = {"code": self.code, "audit": self.audit}
         if isinstance(self, InspectorDeadlineError):
             kwargs["busy"] = self.busy
         result = type(self)(message, **kwargs)
-        result.details = self.details.copy()
+        result.details = {**self.details, "technical": message}
         result.method = self.method
+        result.adopt_message(self)
         return result
 
     def to_dict(self) -> dict[str, Any]:
@@ -224,9 +315,16 @@ class InspectorDeadlineError(InspectorLimitError):
     """An inspector operation exhausted its deadline."""
 
     def __init__(
-        self, message: str, *, code: str, busy: bool = False, audit: WriteAudit | None = None
+        self,
+        message: str,
+        *,
+        code: str,
+        busy: bool = False,
+        audit: WriteAudit | None = None,
+        title: str | None = None,
+        next_step: str | None = None,
     ) -> None:
-        super().__init__(message, code=code, audit=audit)
+        super().__init__(message, code=code, audit=audit, title=title, next_step=next_step)
         self.busy = busy
 
     @property

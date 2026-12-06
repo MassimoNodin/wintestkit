@@ -31,7 +31,7 @@ export const AUTO_BATCH = 25;
 export const AUTO_BUDGET_MS = 8000;
 export const AUTO_YIELD_MS = 2000;
 let panelSequence = 0;
-type Row = { expandError?: string; id: string; member: Member; autoStatus?: string; value?: Value; children?: Row[]; page?: InspectManagedMembersResult; itemPage?: InspectManagedItemsResult; item?: boolean; text?: string; binding?: { memberKey: string; path: number[]; field: BindingValueField }; styling?: { slot: string }; resource?: { scope: "local" | "application"; key: string; keyKind: "string" | "type" | "componentResourceKey" | "other"; index: number }; valueType?: string; reading?: boolean };
+type Row = { expandFailure?: import("./managedSession").ManagedFailure; expandError?: string; id: string; member: Member; autoStatus?: string; value?: Value; children?: Row[]; page?: InspectManagedMembersResult; itemPage?: InspectManagedItemsResult; item?: boolean; text?: string; binding?: { memberKey: string; path: number[]; field: BindingValueField }; styling?: { slot: string }; resource?: { scope: "local" | "application"; key: string; keyKind: "string" | "type" | "componentResourceKey" | "other"; index: number }; valueType?: string; reading?: boolean };
 /** What a resource row says until it is expanded: the listing names keys only, and reading a value creates a deferred resource in the application. */
 export const RESOURCE_PROMPT = "(expand to read)";
 /** The most event pages the Spy loads for one object (200 events each). */
@@ -72,13 +72,24 @@ export class ManagedPanel {
   private autoBudget = AUTO_BUDGET_MS;
   private makeRows(items: Member[]): Row[] { return items.map((member) => ({ id: String(++this.rowSequence), member })); }
   constructor(private inspector: ManagedInspector, private send: (message: unknown) => void) { this.publish(); }
+  private pausedForTests = false;
+  private selectionLoaded = false;
+  async pauseForTests(): Promise<{ pid: number; creationTimeUtc: string } | undefined> {
+    this.pausedForTests = true; this.epoch++; this.autoRun++; this.picking = false; this.selectionLoaded = false;
+    this.object = undefined; this.rows = []; this.page = undefined; this.canInvoke = false;
+    this.clearMethods(); this.bindings = []; this.bindingRows = []; this.clearStyling();
+    this.publish();
+    try { const process = await this.inspector.pauseForTests(); this.publish(); return process; }
+    catch (error) { this.resumeAfterTests(); throw error; }
+  }
+  resumeAfterTests(): void { this.pausedForTests = false; this.inspector.resumeAfterTests(); this.publish(); }
   private busyRead = false;
   private picking = false;
-  private publish(): void { const rows = (items: Row[]): unknown[] => items.map(({ page, itemPage, children, ...row }) => ({ ...row, ...(itemPage ? { itemPage: { nextToken: !!itemPage.nextPageToken } } : {}), ...(children ? { children: rows(children) } : {}), ...(page ? { page: { complete: page.complete, nextToken: !!page.nextToken } } : {}) })); this.send({ type: "managedPanel", visible: this.inspector.visible, loading: this.picking, state: this.picking ? "" : this.inspector.state, failure: this.picking ? undefined : this.inspector.failure, install: MANAGED_INSTALL_HINT, object: this.object, rows: rows(this.rows), page: this.page && { complete: this.page.complete, nextToken: !!this.page.nextToken, diagnostics: this.page.diagnostics }, methods: { status: this.methodsStatus, items: this.methods, canInvoke: this.canInvoke && this.inspector.state === "ready", invoking: this.invoking, invocation: this.invocation, page: this.methodsPage && { complete: this.methodsPage.complete, nextToken: !!this.methodsPage.nextToken, diagnostics: this.methodsPage.diagnostics } }, bindings: this.bindings, bindingObjects: rows(this.bindingRows), styling: this.styling, stylingObjects: rows(this.stylingRows), events: this.events, busyRead: this.busyRead, readRemaining: this.objectGroups().some(({ rows }) => rows.some((row) => this.autoEligible(row) && ((!row.value && row.autoStatus === "timed out") || row.value?.status === "timeout"))), sequence: ++panelSequence }); }
+  private publish(): void { const rows = (items: Row[]): unknown[] => items.map(({ page, itemPage, children, ...row }) => ({ ...row, ...(itemPage ? { itemPage: { nextToken: !!itemPage.nextPageToken } } : {}), ...(children ? { children: rows(children) } : {}), ...(page ? { page: { complete: page.complete, nextToken: !!page.nextToken } } : {}) })); this.send({ type: "managedPanel", visible: this.inspector.visible, loading: this.picking, pausedForTests: this.pausedForTests, selectionLoaded: this.selectionLoaded, state: this.picking ? "" : this.inspector.state, failure: this.picking || this.pausedForTests ? undefined : this.inspector.failure, install: MANAGED_INSTALL_HINT, object: this.object, rows: rows(this.rows), page: this.page && { complete: this.page.complete, nextToken: !!this.page.nextToken, diagnostics: this.page.diagnostics }, methods: { status: this.methodsStatus, items: this.methods, canInvoke: this.canInvoke && this.inspector.state === "ready", invoking: this.invoking, invocation: this.invocation, page: this.methodsPage && { complete: this.methodsPage.complete, nextToken: !!this.methodsPage.nextToken, diagnostics: this.methodsPage.diagnostics } }, bindings: this.bindings, bindingObjects: rows(this.bindingRows), styling: this.styling, stylingObjects: rows(this.stylingRows), events: this.events, busyRead: this.busyRead, readRemaining: this.objectGroups().some(({ rows }) => rows.some((row) => this.autoEligible(row) && ((!row.value && row.autoStatus === "timed out") || row.value?.status === "timeout"))), sequence: ++panelSequence }); }
   select(node?: string, wpf = false): void {
     if (this.node === node && !wpf && !this.picking) return;
     if (node && node !== this.node && this.inspector.state === "detached (idle)") this.picking = true;
-    this.busyRead = false; this.node = node; const epoch = ++this.epoch; this.canInvoke = false;
+    this.busyRead = false; this.node = node; const epoch = ++this.epoch; this.canInvoke = false; this.selectionLoaded = false;
     void this.inspector.clearSpy(); this.object = undefined; this.rows = []; this.page = undefined;
     this.clearMethods(); this.bindings = []; this.bindingRows = []; this.clearStyling();
     const selected = this.inspector.select(node); this.publish();
@@ -94,6 +105,7 @@ export class ManagedPanel {
       this.object = mapping?.status === "exact" ? mapping.object : undefined;
       this.picking = false; this.publish();
       if (node && this.object) await this.loadSelection(epoch, node, this.object);
+      if (epoch === this.epoch) { this.selectionLoaded = true; this.publish(); }
     });
   }
   /** Drop the old selection before a pick walks the tree. */
@@ -331,22 +343,22 @@ export class ManagedPanel {
   }
   private async loadChild(row: Row, epoch: number, append = false, parent?: ObjectRef, retried = false): Promise<void> {
     const object = row.value?.object, run = this.autoRun; if (!object || (!append && row.children)) return;
-    row.expandError = undefined;
+    row.expandError = undefined; row.expandFailure = undefined;
     let token = append ? row.page?.nextToken : undefined;
-    const previous = row.children;
+    const previous = row.children, previousPage = row.page, previousItemPage = row.itemPage;
     if (!append) row.children = [];
     let failure: import("./managedSession").ManagedFailure | undefined;
     for (let pages = 0; pages < 100; pages++) {
       const page = await this.inspector.members({ objectId: object.objectId, generation: object.generation, ...(token ? { pageToken: token } : {}) }, (error) => { failure = error; }, { path: this.rowPath(row), objectId: object.objectId });
       if (epoch !== this.epoch || row.value?.object !== object || this.disposed) return;
-      if (!page) { failure ||= { code: "unavailable", hint: "Could not expand this object.", message: "Could not expand this object." }; break; }
+      if (!page) { failure ||= { code: "unavailable", hint: "Could not expand this object.", message: "Could not expand this object.", title: "Could not expand this object.", nextStep: "Could not expand this object.", actions: ["retry", "details"] }; break; }
       row.page = page; row.children!.push(...this.makeRows(page.items));
       if (!page.nextToken || page.nextToken === token) break; token = page.nextToken;
     }
     if (!failure && !append) failure = await this.loadItems(row, epoch);
     if (epoch !== this.epoch || row.value?.object !== object || this.disposed) return;
     if (failure) {
-      row.children = append ? previous : undefined; row.page = undefined; row.itemPage = undefined;
+      row.children = append ? previous : undefined; row.page = append ? previousPage : undefined; row.itemPage = append ? previousItemPage : undefined;
       if (failure.code === "objectStale" && !retried && parent && !row.item && this.canRead(row) && row.member.pathSegment) {
         const path = [row.member.pathSegment] as [NonNullable<Member["pathSegment"]>];
         const response = (row.member.category === "clrField" || row.member.category === "staticField")
@@ -356,6 +368,7 @@ export class ManagedPanel {
         const fresh = response.result?.values[0]?.value;
         if (fresh?.object) { row.value = fresh; await this.loadChild(row, epoch, false, parent, true); return; }
       }
+      row.expandFailure = failure;
       row.expandError = failure.code === "objectStale" ? "The object no longer exists and could not be expanded. Try again." : failure.hint || failure.message || "Could not expand this object.";
       this.publish(); return;
     }
@@ -367,7 +380,7 @@ export class ManagedPanel {
     let failure: import("./managedSession").ManagedFailure | undefined;
     const page = await this.inspector.items({ objectId: object.objectId, generation: object.generation, ...(append && row.itemPage?.nextPageToken ? { pageToken: row.itemPage.nextPageToken } : {}) }, (error) => { failure = error; }, { path: this.rowPath(row), objectId: object.objectId });
     if (failure) return failure;
-    if (!page && epoch === this.epoch && !this.disposed) return { code: "unavailable", hint: "Could not expand this object.", message: "Could not expand this object." };
+    if (!page && epoch === this.epoch && !this.disposed) return { code: "unavailable", hint: "Could not expand this object.", message: "Could not expand this object.", title: "Could not expand this object.", nextStep: "Could not expand this object.", actions: ["retry", "details"] };
     if (epoch !== this.epoch || row.value?.object !== object || this.disposed || !page) return;
     row.itemPage = page;
     if (page.kind === "notEnumerable") return;
@@ -427,6 +440,7 @@ export class ManagedPanel {
     this.publish();
     return this.inspector.state !== "busy (retrying)" && !this.busyRead;
   }
+  async retryRow(id: string, append = false): Promise<void> { const row = this.findId(id); if (!row) return; if (append && !row.page?.nextToken && row.itemPage?.nextPageToken) { await this.loadItems(row, this.epoch, true); this.publish(); } else await this.loadChild(row, this.epoch, append); }
   async handle(message: ManagedRequest): Promise<void> {
     if (message.type === "managedReadRemaining") {
       const epoch = this.epoch, object = this.object, run = ++this.autoRun;

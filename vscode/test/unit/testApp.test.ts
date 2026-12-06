@@ -12,6 +12,7 @@ import type { ApplicationState } from "../../src/statusBar";
 import * as configurationFiles from "../../src/settings/files";
 
 const mocks = vi.hoisted(() => ({
+  error: vi.fn(),
   request: vi.fn(),
   getServer: vi.fn(),
   statusItem: { hide: vi.fn(), show: vi.fn(), dispose: vi.fn(), text: "" },
@@ -38,6 +39,7 @@ vi.mock("vscode", () => ({
   },
   window: {
     showQuickPick: vi.fn(),
+    showErrorMessage: mocks.error,
     get activeTextEditor() {
       return undefined;
     },
@@ -725,4 +727,22 @@ it("finishes the introduction before Testing replaces the sidebar", async () => 
   view.handleMessage({ type: "tour", action: "openTesting" });
   await vi.waitFor(() => expect(order).toEqual(["finish", "wintestkit.openTesting"]));
   view.dispose();
+});
+
+
+it.each(["launch", "restart", "refresh"] as const)("shows a plain %s failure with details", async (action) => {
+  const read = vi.spyOn(configurationFiles, "readConfiguration").mockResolvedValue({ "app.process": "Sample.exe" });
+  vi.mocked(vscode.commands.executeCommand).mockRejectedValueOnce(new Error("private failure"));
+  const log = { error: vi.fn(), show: vi.fn(), appendLine: vi.fn() };
+  const view = new TestAppView(
+    { all: [{ root: {}, name: "demo" }], onDidChange: () => ({ dispose() {} }) } as never,
+    { onDidChangeApplication: () => ({ dispose() {} }), refresh: vi.fn(async () => { throw new Error("private failure"); }) } as never,
+    {} as never, {} as never, undefined, undefined, undefined, log as never,
+  );
+  view.handleMessage({ type: "tile", id: action });
+  const verb = action === "refresh" ? "attach to" : action;
+  await vi.waitFor(() => expect(mocks.error).toHaveBeenCalledWith(`Couldn't ${verb} Sample. Check the details and try again.`, "Details", "Save diagnostics"));
+  expect(log.error).toHaveBeenCalledWith("Error: private failure");
+  view.dispose();
+  read.mockRestore();
 });

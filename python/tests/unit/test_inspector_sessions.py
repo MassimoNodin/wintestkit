@@ -411,7 +411,8 @@ def test_launcher_outcomes(
         )
     assert error.value.code == expected
     if reason:
-        assert str(error.value) == reason
+        assert error.value.details["technical"] == reason
+        assert reason not in str(error.value)
     assert not error_file.exists()
     if exit_code == 1:
         assert time.monotonic() - start < 1
@@ -538,7 +539,9 @@ def test_check_loaded_agent_hash_and_fallback(
     with pytest.raises(InspectorUnavailableError) as exc:
         sessions._check_loaded_agent(hello, 42, agent)
     assert exc.value.code == "agentVersionMismatch"
-    assert "loaded.dll" in str(exc.value) and str(agent) in str(exc.value)
+    technical = exc.value.details["technical"]
+    assert "loaded.dll" in technical and str(agent) in technical
+    assert "loaded.dll" not in str(exc.value) and str(agent) not in str(exc.value)
     calls = []
     monkeypatch.setattr(
         sessions, "_loaded_agent_mismatch", lambda pid, path: calls.append((pid, path)) or False

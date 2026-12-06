@@ -183,13 +183,9 @@ def test_action_errors_map_consistently(target, code, read):
         actions.is_checked(el) if read else actions.toggle(el)
     assert exc.value.element_gone == (code == "objectStale")
     assert str(exc.value) == (
-        "The UI element is no longer available"
+        "The element is no longer available. Find it again and retry."
         if code == "objectStale"
-        else (
-            "The WPF inspector did not complete reading toggle_state within its deadline"
-            if read
-            else "The WPF inspector did not complete toggle within its deadline"
-        )
+        else "The application didn't respond in time. It may be busy. Wait a moment and try again."
     )
 
 
@@ -231,14 +227,15 @@ def test_ensure_visible_translates_state_deadlines(target, monkeypatch, budgeted
     if budgeted:
         assert raised.value is error
     else:
-        assert "checking visibility" in str(raised.value)
+        assert str(raised.value) == str(error)
+        assert "checking visibility" not in str(raised.value)
 
 
 def test_agent_errors_are_not_retried_via_uia(target, monkeypatch):
     client, el = target
     monkeypatch.setattr(actions, "_short", lambda el: "target")
     client.error = InspectorError("unsupported", code="actionUnsupported")
-    with pytest.raises(ActionError, match="target does not support the Toggle pattern"):
+    with pytest.raises(ActionError, match="Toggle pattern is unavailable"):
         actions.toggle(el)
     client.error = InspectorError("stale", code="objectStale")
     with pytest.raises(UIAError) as exc:
@@ -308,7 +305,7 @@ def test_popup_mouse_safety(mouse, monkeypatch, case):
     monkeypatch.setattr(actions.win32, "bring_to_foreground", activate)
     monkeypatch.setattr(actions.win32, "root_window", lambda hwnd: 300 if case == "hit" else 123)
     if case in ("foreign", "denied", "hit"):
-        with pytest.raises(ActionError, match="refusing global input"):
+        with pytest.raises(ActionError, match=r"target window|another window"):
             actions._wpf_mouse_click(el)
         assert events == []
     else:
@@ -365,7 +362,7 @@ def test_mouse_part_and_missing_part(mouse):
 def test_mouse_rejects_foreground_change(mouse, monkeypatch):
     _client, el, _state, events = mouse
     monkeypatch.setattr(actions.win32, "GetForegroundWindow", lambda: 999)
-    with pytest.raises(ActionError, match="foreground"):
+    with pytest.raises(ActionError, match="focus"):
         actions.click(el, mode="mouse")
     assert not events
 
@@ -419,7 +416,7 @@ def test_checked_does_not_converge(target, monkeypatch):
     _client, el = target
     monkeypatch.setattr(actions, "_short", lambda el: "target")
     monkeypatch.setattr(actions, "_wpf_act", lambda *args: None)
-    with pytest.raises(ActionError, match="did not reach the On state"):
+    with pytest.raises(ActionError, match="change target to On"):
         actions.set_checked(el, True)
 
 
@@ -496,7 +493,7 @@ def test_mouse_rejects_foreign_window(mouse, monkeypatch, failure):
         monkeypatch.setattr(actions.win32, "WindowFromPoint", lambda point: 124)
         monkeypatch.setattr(actions.win32, "root_window", lambda hwnd: 123)
         monkeypatch.setattr(actions.win32, "window_pid", lambda hwnd: 99 if hwnd == 124 else 42)
-    with pytest.raises(ActionError, match="refusing global input"):
+    with pytest.raises(ActionError, match=r"target window|another window"):
         actions.click(el, mode="mouse")
     assert not events
 
@@ -527,8 +524,9 @@ def test_deadline_outside_query_budget_is_honest(target):
 
     client, el = target
     client.error = InspectorDeadlineError("deadline", code="limitExceeded")
-    with pytest.raises(UIAError, match="did not complete toggle within its deadline"):
+    with pytest.raises(UIAError, match="There are too many matches to search through") as caught:
         actions.toggle(el)
+    assert caught.value.__cause__.details["technical"] == "deadline"
 
 
 @pytest.fixture
@@ -692,7 +690,7 @@ def test_wpf_negative_and_unsupported_regex(item_target):
     with pytest.raises(ElementNotFoundError):
         actions.select(el, -1)
     assert not client.calls
-    with pytest.raises(InvalidLocatorError, match="Unsupported WPF item locator"):
+    with pytest.raises(InvalidLocatorError, match="with this locator"):
         actions.select(el, re.compile("x", re.ASCII))
 
 
@@ -809,3 +807,44 @@ def test_delegated_typing_checks_focus_before_each_input_batch(target, monkeypat
     assert client.calls == [("act_focus",)]
     assert events[:2] == ["check", "check"]
     assert events[2:] == ["check", "send"] * 3
+
+
+def test_timeout_translation_keeps_technical_request_timeout(monkeypatch):
+    from wintestkit.errors import InspectorDeadlineError, UIAError
+
+    monkeypatch.setattr(actions, "in_query_budget", lambda: False)
+    error = InspectorDeadlineError("inspector.request_timeout=0.5s", code="timeout")
+    with pytest.raises(UIAError) as caught:
+        actions._translate_wpf_error(error)
+    assert "request_timeout" not in str(caught.value)
+    assert "inspector.request_timeout=0.5s" in caught.value.__cause__.details["technical"]
+
+
+def test_combo_retries_unavailable_read(item_target, monkeypatch):
+    from wintestkit.errors import UIAError
+
+    _, el = item_target
+    calls = []
+
+    def names(_el):
+        calls.append("read")
+        if len(calls) == 1:
+            error = UIAError("read failed")
+            error.read_status = "unavailable"
+            raise error
+        return ["Item"]
+
+    monkeypatch.setattr(actions, "_wpf_item_names", names)
+    monkeypatch.setattr(actions, "_wpf_read", lambda *_args: "Expanded")
+    assert actions.combo_item_names(el) == ["Item"]
+    assert calls == ["read", "read"]
+
+
+def test_sensitive_focus_error_keeps_its_code():
+    from wintestkit import runtime
+    from wintestkit.errors import ActionError
+
+    with pytest.raises(ActionError) as caught, runtime.step("type", "target", "", secret=True):
+        raise ActionError("keyboard focus is outside the target", code="focusOutsideTarget")
+    assert caught.value.code == "focusOutsideTarget"
+    assert str(caught.value) == "keyboard focus is outside the target"

@@ -24,6 +24,7 @@ from wintestkit.errors import (
     UIAError,
     WindowNotFoundError,
 )
+from wintestkit.inspector.messages import friendly_app
 from wintestkit.uia import element, patterns, win32
 from wintestkit.uia.element import UIAElement
 
@@ -213,12 +214,17 @@ class App:
                 resolved = shutil.which(str(path))
                 if resolved is None:
                     raise AppError(
-                        f"Application executable not found: {path} (searched the current "
-                        "directory and PATH using PATHEXT)"
+                        f"Couldn't find the program to start {process or path}. Check the path in "
+                        f"[tool.wintestkit.app].\nDetails: searched "
+                        f"{path} in the current folder and PATH."
                     )
                 exe = Path(resolved)
             else:
-                raise AppError(f"Application executable not found: {exe} (searched this path)")
+                raise AppError(
+                    f"Couldn't find the program to start {friendly_app(process or exe.name)}. "
+                    "Check the path in "
+                    f"[tool.wintestkit.app].\nDetails: searched {exe}."
+                )
         process_name = process or exe.name
         baseline = frozenset(win32.pids_by_name(process_name))
         through_shell = elevated and not win32.current_process_is_elevated()
@@ -229,9 +235,10 @@ class App:
             webview_debug_port = web.check_port(webview_debug_port)
             if through_shell:
                 raise AppError(
-                    "webview_debug_port sets an environment variable, which an elevated launch "
-                    "through the shell cannot take. Start the test runner elevated, or set "
-                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<port> for "
+                    "Cannot enable web debugging for this elevated "
+                    "launch. Start the test runner elevated.\n"
+                    "Details: alternatively set WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="
+                    "--remote-debugging-port=<port> for "
                     "the whole session and pass port= to web_page()."
                 )
             web.apply_debug_port(environment, webview_debug_port)
@@ -249,7 +256,10 @@ class App:
                     creationflags=0,
                 )
             except OSError as exc:
-                raise AppError(f"Could not start {exe}: {exc}") from exc
+                raise AppError(
+                    f"Couldn't start {friendly_app(process_name)}. Check the "
+                    f"program path and try again.\nDetails: {exc}"
+                ) from exc
         app = cls(
             process_name, launched=True, popen=popen, baseline=baseline, by_name=not owned_only
         )
@@ -265,7 +275,9 @@ class App:
             # The window of an elevated process is out of reach (UIPI): only follow the process.
             if popen.poll() is not None:
                 raise AppError(
-                    f"{process_name} exited right after starting (exit code {popen.poll()})"
+                    f"{friendly_app(process_name)} closed right after it started. "
+                    "Start it by hand to see why.\n"
+                    f"Details: exit code {popen.poll()}."
                 )
             log.warning(
                 "%s runs elevated and this test runner does not: Windows blocks input, window "
@@ -296,13 +308,18 @@ class App:
         if pid is not None:
             names = {p: name for p, name in win32.list_processes()}
             if pid not in names:
-                raise AppNotRunningError(f"No process with id {pid} is running")
+                raise AppNotRunningError(
+                    f"Couldn't find the app to attach to. Check "
+                    f"that it is running.\nDetails: process id {pid}."
+                )
             return _register(cls(process or names[pid], pinned_pid=pid, by_name=False))
         if process is None:
             raise ValueError("attach() needs a process name or a pid")
         running = _running_name(process)
         if running is None:
-            raise AppNotRunningError(f"No running process named {process}")
+            raise AppNotRunningError(
+                f"Couldn't find {friendly_app(process)} running. Start it before attaching."
+            )
         return _register(cls(running))
 
     @staticmethod
@@ -312,8 +329,8 @@ class App:
         __tracebackhide__ = True
         if env:
             raise AppError(
-                "An elevated launch cannot take env: Windows starts the process with the user's "
-                "own environment. Set the variables for the whole test session instead."
+                "Cannot pass environment variables to an elevated "
+                "app. Set them for the test runner instead."
             )
         try:
             handle, pid = win32.shell_execute(
@@ -324,11 +341,13 @@ class App:
         except OSError as exc:
             if getattr(exc, "winerror", None) == win32.ERROR_CANCELLED:
                 raise AppError(
-                    f"The elevation prompt for {exe.name} was declined. It appears on the secure "
-                    "desktop, where a test cannot answer it: start the test runner from an "
-                    "elevated terminal and no prompt is shown."
+                    f"The permission prompt for {friendly_app(exe.name)} was "
+                    f"declined. Start the test runner as administrator."
                 ) from exc
-            raise AppError(f"Could not start {exe} elevated: {exc}") from exc
+            raise AppError(
+                f"Couldn't start {friendly_app(exe.name)} as administrator. Check "
+                f"its permissions and try again.\nDetails: {exc}"
+            ) from exc
         return _HandleProcess(handle, pid)
 
     def matches_process(self, name: str) -> bool:
@@ -486,11 +505,9 @@ class App:
             for pid in pids:
                 if win32.process_is_elevated(pid):
                     raise ElevationError(
-                        f"{self.process_name} (pid {pid}) runs elevated and this test runner "
-                        "does not. Windows (UIPI) blocks input, window messages and UI "
-                        "Automation from a lower-integrity process, so it cannot be driven or "
-                        "closed from here. Start the test runner from an elevated terminal "
-                        "(or run the application without elevation)."
+                        f"{friendly_app(self.process_name)} runs as administrator but the test "
+                        "runner does not. "
+                        f"Start the test runner as administrator.\nDetails: process id {pid}."
                     )
         self._drivable.update(pids)
 
@@ -535,7 +552,10 @@ class App:
         deadline = time.monotonic() + timeout
         while True:
             if not self.is_running():
-                raise AppNotRunningError(f"{self.process_name} is not running")
+                raise AppNotRunningError(
+                    f"{friendly_app(self.process_name)} is not running. "
+                    "Start it before looking for its window."
+                )
             self.ensure_drivable()
             for hwnd in win32.top_level_windows(set(self.pids)):
                 if self.new_windows_only and hwnd in self._baseline_windows:
@@ -584,9 +604,8 @@ class App:
         if force or not _same_exe(self.process_name, "explorer.exe"):
             return
         raise ActionError(
-            f"{action}: {self.process_name} is the Windows shell, which owns the desktop, the "
-            "taskbar and every File Explorer window; closing it would close all of them. "
-            "Close the one window you opened instead, or pass force=True to close them all."
+            f"Cannot close {friendly_app(self.process_name)} without closing all its windows. "
+            "Close the window you opened instead, or pass force=True."
         )
 
     def close(self, timeout: float = 10.0, *, force: bool = False) -> None:
@@ -637,7 +656,8 @@ class App:
             foreground = win32.GetForegroundWindow()
             if not foreground or win32.window_pid(foreground) not in set(self.pids):
                 raise ActionError(
-                    f"The main window of {self.process_name} could not be brought to the "
+                    f"The main window of {friendly_app(self.process_name)} could not be "
+                    "brought to the "
                     "foreground, so Alt+F4 would go to another window. Use method='wm_close'."
                 )
             uia_input.press("Alt+F4")
@@ -726,7 +746,11 @@ class App:
         """
         __tracebackhide__ = True
         if self.new_windows_only:
-            raise ActionError("Cannot kill a shared process adopted for new windows only")
+            raise ActionError(
+                f"Can't force-close {friendly_app(self.process_name)} "
+                f"because the test only owns its new windows. "
+                "Close those windows instead."
+            )
         pids = self.pids
         for pid in pids:
             subprocess.run(
@@ -817,7 +841,11 @@ class App:
                         for pid, windows in candidates.items()
                         for name, title in windows
                     )
-                    raise AppError(f"Multiple new window processes: {details}; pass process=.")
+                    raise AppError(
+                        f"Found multiple apps with new windows for "
+                        f"{friendly_app(self.process_name)}. Pass process= to choose one.\n"
+                        f"Details: {details}."
+                    )
                 if candidates:
                     pid = next(iter(candidates))
                     self.process_name = names[pid]
@@ -831,11 +859,14 @@ class App:
                         or "none"
                     )
                     raise AppError(
-                        f"{self.process_name} exited and did not show a window within "
-                        f"{startup_timeout:g}s; new windows seen: {details}. Pass process=."
+                        f"{friendly_app(self.process_name)} closed without showing "
+                        f"a window. Check the app or pass process=.\n"
+                        f"Details: waited {startup_timeout:g}s; new windows seen: {details}."
                     )
                 raise AppError(
-                    f"{self.process_name} did not show a window within {startup_timeout:g}s"
+                    f"{friendly_app(self.process_name)} did not show a window. "
+                    f"Check that the app started successfully.\n"
+                    f"Details: waited {startup_timeout:g}s."
                 )
             self._wait_for_window_change(deadline)
 

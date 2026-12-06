@@ -84,5 +84,5 @@ def test_an_elevated_process_cannot_be_driven_from_a_standard_runner() -> None:
     app = App.attach(pid=elevated[0])
     from wintestkit.errors import ElevationError
 
-    with pytest.raises(ElevationError, match="UIPI"):
+    with pytest.raises(ElevationError, match="runs as administrator but the test runner does not"):
         app.top_level_windows()

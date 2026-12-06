@@ -46,12 +46,16 @@ class ComparisonError(ValueError):
 def parse_condition(condition: str) -> Condition:
     """The canonical condition for a symbol or a name such as ``"lessOrEqual"`` (any case)."""
     if not isinstance(condition, str):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise ValueError(f"condition must be a string, not {condition!r}")
+        raise ValueError(
+            f"The condition must be text. Check the condition.\nDetails: Received {condition!r}."
+        )
     key = re.sub(r"[\s_-]+", "", condition).casefold()
     found = _NAMES.get(key)
     if found is None:
         raise ValueError(
-            f"unknown condition {condition!r}; use one of {', '.join(CONDITIONS)} or "
+            f"The condition {condition!r} is not recognised. Choose a "
+            f"supported condition.\nDetails: Use one of "
+            f"{', '.join(CONDITIONS)} or "
             "equal, notEqual, less, lessOrEqual, greater, greaterOrEqual, contains, notContains"
         )
     return found
@@ -85,23 +89,31 @@ def _contains(actual: Any, expected: Any) -> bool:
             return cast("re.Pattern[str]", expected).search(actual) is not None
         needle = expected.text if isinstance(expected, AsText) else as_text(expected)
         if needle is None:
-            raise ComparisonError(f"cannot look for {type(expected).__name__} inside text")
+            raise ComparisonError(
+                f"Can't look for this value in text. Use text or a "
+                f"number.\nDetails: Expected {type(expected).__name__}."
+            )
         return needle in actual
     if isinstance(actual, Iterable):
         return any(property_matches(item, expected) for item in cast("Iterable[Any]", actual))
-    raise ComparisonError(f"{type(actual).__name__} has no members to look in")
+    raise ComparisonError(
+        f"Can't look inside this value. Use text or a "
+        f"collection.\nDetails: Actual type {type(actual).__name__}."
+    )
 
 
 def _ordered(actual: Any, expected: Any) -> tuple[Any, Any]:
     if actual is None:
-        raise ComparisonError("the property has no value")
+        raise ComparisonError("The property has no value to compare. Check that it has been set.")
     left, right = _number(actual), _number(expected)
     if left is not None and right is not None:
         return left, right
     if isinstance(actual, str) and isinstance(expected, str):
         return actual, expected
     raise ComparisonError(
-        f"{type(actual).__name__} cannot be ordered against {type(expected).__name__}"
+        f"These values can't be ordered. Compare two numbers or two text "
+        f"values.\nDetails: {type(actual).__name__} and "
+        f"{type(expected).__name__}."
     )
 
 

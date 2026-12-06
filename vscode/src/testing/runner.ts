@@ -98,3 +98,10 @@ export async function runProcess(
     subscription.dispose();
   }
 }
+
+/** Release Spy for the entire execution, even when execution throws or is cancelled. */
+export async function withSpyPaused<T>(pause: () => Promise<() => Promise<void>>, run: () => Promise<T>, onResumeError: (error: unknown) => void): Promise<T> {
+  let resume: () => Promise<void> = async () => {};
+  try { resume = await pause(); } catch (error) { onResumeError(error); }
+  try { return await run(); } finally { await resume().catch(onResumeError); }
+}

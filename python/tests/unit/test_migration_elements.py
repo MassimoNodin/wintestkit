@@ -70,7 +70,7 @@ def test_the_size_of_an_element_is_its_current_rectangle(
 
 def test_an_element_without_a_rectangle_has_no_size(page: OrdersPage, grid: FakeElement) -> None:
     grid.rect = None
-    with pytest.raises(ActionError, match="no on-screen rectangle"):
+    with pytest.raises(ActionError, match="has no visible area"):
         _ = page.grid.width
 
 
@@ -139,7 +139,7 @@ def test_drag_from_a_point_by_a_delta_holding_shift(
 def test_drag_validates_its_modifiers_before_any_step(
     page: OrdersPage, grid: FakeElement, steps: list[Any]
 ) -> None:
-    with pytest.raises(ActionError, match="unknown modifier"):
+    with pytest.raises(ActionError, match="unrecognized modifier"):
         page.grid.drag(1, 1, 5, 5, modifiers="Hyper")
     assert steps == []
 
@@ -184,7 +184,7 @@ def test_closing_posts_the_close_request_to_the_window_of_the_element(
     actions.close_window_of(element)
     assert posted == [(77, win32.WM_CLOSE)]
     monkeypatch.setattr(win32, "window_pid", lambda hwnd: 999)
-    with pytest.raises(ActionError, match="no longer available"):
+    with pytest.raises(ActionError, match="window is unavailable"):
         actions.close_window_of(element)
     assert len(posted) == 1  # a window of another process is never closed
 

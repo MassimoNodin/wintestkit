@@ -125,7 +125,7 @@ def test_a_bound_child_follows_nth() -> None:
 def test_a_grid_row_cannot_be_searched_for_children() -> None:
     page = Checkout(APP)
     row = page.panel._derive(Locator(control_type="Group", item=ItemSelector("row", 2)))  # pyright: ignore[reportPrivateUsage]
-    with pytest.raises(ActionError, match="grid row or cell"):
+    with pytest.raises(ActionError, match=r"Cannot search .* for children"):
         row.Button(name="OK")
 
 

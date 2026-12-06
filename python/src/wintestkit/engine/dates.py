@@ -30,7 +30,8 @@ def _check_format(pattern: str) -> None:
     for token in _TOKEN.findall(pattern):
         if (token[0] == "M" and len(token) > 2) or (token[0] == "d" and len(token) > 2):
             raise ActionError(
-                f"The short date format {pattern!r} uses names, which is not supported"
+                f"Cannot use this date format. Choose a numeric "
+                f"short date format.\nDetails: {pattern!r} uses names."
             )
 
 
@@ -64,7 +65,10 @@ def parse_date(text: str, pattern: str) -> datetime.date | None:
     order = [token[0] for token in _TOKEN.findall(pattern)]
     numbers = re.findall(r"\d+", text)
     if sorted(order) != ["M", "d", "y"] or len(numbers) != 3:
-        raise ActionError(f"Cannot read {text!r} as a date in the format {pattern!r}")
+        raise ActionError(
+            f"Cannot read the date. Check the value and date "
+            f"format.\nDetails: value {text!r}, format {pattern!r}."
+        )
     parts = dict(zip(order, numbers, strict=True))
     year = int(parts["y"])
     if len(parts["y"]) <= 2:
@@ -72,4 +76,7 @@ def parse_date(text: str, pattern: str) -> datetime.date | None:
     try:
         return datetime.date(year, int(parts["M"]), int(parts["d"]))
     except ValueError as exc:
-        raise ActionError(f"Cannot read {text!r} as a date in the format {pattern!r}") from exc
+        raise ActionError(
+            f"Cannot read the date. Check the value and date "
+            f"format.\nDetails: value {text!r}, format {pattern!r}."
+        ) from exc

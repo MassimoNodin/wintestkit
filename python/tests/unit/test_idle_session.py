@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from technical_support import raises_technical
 from test_inspector_client import IDENTITY, ScriptedTransport, session
 
 from wintestkit import runtime
@@ -161,7 +162,7 @@ def test_a_session_lost_while_busy_still_needs_an_explicit_attach(
     clock.now += 10
     target.drop()
     wait_until_closed(first)
-    with pytest.raises(InspectorUnavailableError, match="explicitly attach"):
+    with raises_technical(InspectorUnavailableError, "explicitly attach", code="notAttached"):
         lookup()
     assert target.attaches == 1
     runtime.attach_managed(IDENTITY, deadline=time.monotonic() + 5)
@@ -190,7 +191,7 @@ def test_manual_attach_mode_never_attaches_on_its_own(
     clock.now += 6 * 60
     target.drop()
     wait_until_closed(first)
-    with pytest.raises(InspectorUnavailableError, match="Attach the inspector"):
+    with raises_technical(InspectorUnavailableError, "Attach the inspector", code="notAttached"):
         lookup()
     assert target.attaches == 1
 

@@ -52,8 +52,8 @@ def test_process_returns_an_app_for_the_running_exe(world: World) -> None:
 
 def test_process_raises_when_none_is_running(world: World) -> None:
     world.processes = [(11, "Other.exe")]
-    with pytest.raises(AppNotRunningError, match=r"No running process named Notepad\.exe"):
-        finders.process("Notepad.exe")
+    with pytest.raises(AppNotRunningError, match=r"Couldn.t find Demo running"):
+        finders.process("Demo.exe")
 
 
 def test_a_name_without_extension_and_any_case_is_the_same_exe(world: World) -> None:

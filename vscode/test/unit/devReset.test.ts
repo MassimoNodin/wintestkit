@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setFailureOutput } from "../../src/plainFailure";
 
 const mocks = vi.hoisted(() => ({
+  logError: vi.fn(), showOutput: vi.fn(),
   register: vi.fn(), warning: vi.fn(), information: vi.fn(), error: vi.fn(), execute: vi.fn(),
   choose: vi.fn(), plan: vi.fn(), clean: vi.fn(), trusted: true,
   documents: [] as { isDirty: boolean; uri: { scheme: string; fsPath: string } }[],
@@ -21,6 +23,7 @@ import { registerDevReset } from "../../src/setup/devReset";
 
 beforeEach(() => {
   vi.resetAllMocks();
+  setFailureOutput({ error: mocks.logError, show: mocks.showOutput, appendLine: vi.fn() } as never);
   mocks.trusted = true;
   mocks.documents = [];
   mocks.folders = [{}];
@@ -75,7 +78,8 @@ describe("development reset command", () => {
     await reset.run();
     expect(reset.update).not.toHaveBeenCalled();
     expect(mocks.execute).not.toHaveBeenCalled();
-    expect(mocks.error).toHaveBeenCalledWith("Error: backup failed");
+    expect(mocks.error).toHaveBeenCalledWith("Couldn't reset the repository. Check the output and try again.", "Details", "Save diagnostics");
+    expect(mocks.logError).toHaveBeenCalledWith("Error: backup failed");
   });
 
   it.each(["untrusted", "busy", "multi-root", "dirty"])("refuses an unsafe workspace: %s", async (reason) => {

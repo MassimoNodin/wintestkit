@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   progressDone: vi.fn(),
   show: vi.fn(),
   log: vi.fn(),
+  logError: vi.fn(),
 }));
 vi.mock("vscode", () => ({
   commands: {
@@ -56,6 +57,7 @@ vi.mock("../../src/settings/files", () => ({
 }));
 import { HighlightCommands } from "../../src/editor/highlightCommands";
 import { RpcError } from "../../src/server/jsonrpc";
+import { readConfiguration } from "../../src/settings/files";
 const discovery = JSON.parse(
   readFileSync("../python/tests/contract/fixtures/discovery.json", "utf8"),
 ) as DiscoveryResult;
@@ -67,6 +69,7 @@ const target = { file: page.file, qualname: page.elements[0].qualname };
 let commands: HighlightCommands;
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(readConfiguration).mockResolvedValue({ launch: "per-test" });
   mocks.request.mockReset();
   mocks.info.mockReset();
   mocks.feedback.mockReturnValue(true);
@@ -87,7 +90,7 @@ beforeEach(() => {
     } as unknown as CheckResultsStore,
     {
       info: mocks.log,
-      error: vi.fn(),
+      error: mocks.logError,
       show: mocks.show,
     } as unknown as vscode.LogOutputChannel,
   );
@@ -131,7 +134,7 @@ describe("editor highlight commands", () => {
         element: { controlType: "Button", name: "Sign in" },
         durationMs: 1,
       });
-    mocks.info.mockResolvedValue("Launch App");
+    mocks.info.mockResolvedValue("Start the application");
     await mocks.commands.get("wintestkit.highlightElement")?.(target);
     expect(mocks.request.mock.calls.map((call) => call[0])).toEqual([
       "element.highlight",
@@ -142,13 +145,25 @@ describe("editor highlight commands", () => {
       { resourceUri: expect.anything() },
     );
   });
+  it.each(["highlightElement", "checkElement"])('names a stopped app in %s feedback', async (command) => {
+    vi.mocked(readConfiguration).mockResolvedValue({ "app.path": "C:/apps/Demo.exe" });
+    mocks.request.mockRejectedValueOnce(new RpcError(-32002, "Not running"));
+    mocks.info.mockResolvedValue(undefined);
+    await mocks.commands.get(`wintestkit.${command}`)?.(target);
+    const action = command === "highlightElement" ? "highlight" : "check";
+    expect(mocks.feedback).toHaveBeenCalledWith(expect.anything(), action, expect.objectContaining({
+      message: `Couldn't ${action} ${target.qualname}. Demo isn't running. Start it, then try again.`,
+    }), expect.anything());
+  });
+
   it("does not retry when the staged launch command fails", async () => {
     mocks.request.mockRejectedValueOnce(new RpcError(-32002, "Not running"));
-    mocks.info.mockResolvedValue("Launch App");
+    mocks.info.mockResolvedValue("Start the application");
     mocks.executeCommand.mockRejectedValueOnce(new Error("Launch failed"));
     await mocks.commands.get("wintestkit.highlightElement")?.(target);
     expect(mocks.request).toHaveBeenCalledOnce();
-    expect(mocks.error).toHaveBeenCalledWith("Launch failed", "Show Output", "Save diagnostics");
+    expect(mocks.error).toHaveBeenCalledWith(`Couldn't highlight ${target.qualname}. Try again.`, "Details", "Save diagnostics");
+    expect(mocks.logError).toHaveBeenCalledWith("Error: Launch failed");
   });
   it.each([0, 600])(
     "cleans up highlight before an undismissed launch prompt after %s ms",
@@ -175,8 +190,8 @@ describe("editor highlight commands", () => {
       rejectRequest(new RpcError(-32002, "Not running"));
       await vi.advanceTimersByTimeAsync(0);
       expect(mocks.info).toHaveBeenCalledWith(
-        "The app isn't running.",
-        "Launch App",
+        "the application isn't running.",
+        "Start the application",
       );
       expect(mocks.feedback.mock.calls.map((call) => call[2].status)).toEqual([
         "running",
@@ -194,12 +209,12 @@ describe("editor highlight commands", () => {
     mocks.request
       .mockRejectedValueOnce(new RpcError(-32002, "Not running"))
       .mockRejectedValueOnce(new RpcError(-32002, "Not running"));
-    mocks.info.mockResolvedValue("Launch App");
+    mocks.info.mockResolvedValue("Start the application");
     await mocks.commands.get("wintestkit.highlightElement")?.(target);
     expect(mocks.info).toHaveBeenCalledOnce();
     expect(mocks.error).toHaveBeenCalledWith(
-      "The app isn't running.",
-      "Show Output",
+      `Couldn't highlight ${target.qualname}. Try again.`,
+      "Details",
       "Save diagnostics",
     );
     expect(mocks.feedback.mock.calls.map((call) => call[2].status)).toEqual([
@@ -215,12 +230,13 @@ describe("editor highlight commands", () => {
       diagnostic,
       durationMs: 1,
     });
-    mocks.warning.mockResolvedValue("Show Details");
+    mocks.warning.mockResolvedValue("Details");
+    vi.mocked(readConfiguration).mockResolvedValueOnce({ "app.path": "C:/apps/Demo.exe" });
     await mocks.commands.get("wintestkit.highlightElement")?.(target);
     expect(mocks.warning).toHaveBeenCalledWith(
-      diagnostic.message,
-      "Show Details",
+      `Couldn't find ${target.qualname} in Demo. Open the Spy to see what's there.`,
       "Open Spy",
+      "Details",
     );
     expect(mocks.log).toHaveBeenCalledWith(
       expect.stringContaining("  Locator: "),
@@ -264,7 +280,7 @@ describe("editor highlight commands", () => {
     mocks.feedback.mockReturnValueOnce(true).mockReturnValueOnce(false);
     mocks.request.mockResolvedValue({ status: "not_found", durationMs: 1, message: "Element is not on this screen" });
     await mocks.commands.get("wintestkit.checkElement")?.(target);
-    expect(mocks.warning).toHaveBeenCalledWith("Check " + target.qualname + ": Element is not on this screen");
+    expect(mocks.warning).toHaveBeenCalledWith(`Couldn't find ${target.qualname}. Open the Spy to see what's there.`, "Open Spy", "Details");
     expect(mocks.set).not.toHaveBeenCalled();
   });
   it.each(["highlightElement", "checkElement"])(
@@ -276,20 +292,22 @@ describe("editor highlight commands", () => {
         "running",
         "error",
       ]);
-      expect(mocks.feedback.mock.calls[1][2].message).toBe("Connection lost");
+      const inlineMessage = `Couldn't ${command === "highlightElement" ? "highlight" : "check"} ${target.qualname}. Check that the app is running, then try again.`;
+      expect(mocks.feedback.mock.calls[1][2].message).toBe(inlineMessage);
       expect(mocks.set).toHaveBeenCalledWith(
         expect.objectContaining({
           result: expect.objectContaining({
             status: "error",
-            message: "Connection lost",
+            message: inlineMessage,
           }),
         }),
       );
       expect(mocks.error).toHaveBeenCalledWith(
-        "Connection lost",
-        "Show Output",
+        `Couldn't ${command === "highlightElement" ? "highlight" : "check"} ${target.qualname}. Try again.`,
+        "Details",
         "Save diagnostics",
       );
+      expect(mocks.logError).toHaveBeenCalledWith("Error: Connection lost");
     },
   );
   it("keeps progress inline while highlighting is pending", async () => {
@@ -450,7 +468,8 @@ describe("editor highlight commands", () => {
     expect(mocks.clear.mock.calls.every((call) => call[1] === "check" && call[2].status === "running")).toBe(true);
     // One notification carries the reason.
     expect(mocks.error).toHaveBeenCalledOnce();
-    expect(mocks.error.mock.calls[0][0]).toBe("request timed out: page.check");
+    expect(mocks.error.mock.calls[0][0]).toBe(`Couldn't check ${page.qualname}. Try again.`);
+    expect(mocks.logError).toHaveBeenCalledWith("Error: request timed out: page.check");
   });
   it("gives a whole-page check a timeout that grows with the number of elements", async () => {
     mocks.request.mockResolvedValue({ results: [] });
@@ -468,7 +487,7 @@ describe("editor highlight commands", () => {
     await mocks.commands.get("wintestkit.checkElement")?.(target);
     expect(mocks.feedback.mock.calls[1][2]).toMatchObject({
       status: "error",
-      message: expect.stringContaining("no check result"),
+      message: `Couldn't check ${target.qualname}. Check that the app is running, then try again.`,
     });
   });
   it("asks for a package update instead of falling back to page-wide capture on old servers", async () => {
@@ -476,7 +495,7 @@ describe("editor highlight commands", () => {
     await mocks.commands.get("wintestkit.checkElement")?.(target);
     expect(mocks.request).toHaveBeenCalledExactlyOnceWith("element.check", target);
     expect(mocks.feedback.mock.calls[1][2]).toMatchObject({
-      status: "error", message: expect.stringContaining("newer wintestkit package"),
+      status: "error", message: `Couldn't check ${target.qualname}. Update WinTestKit and try again.`,
     });
   });
   it.each(["highlightElement", "checkElement"])(

@@ -291,7 +291,7 @@ def _attach_managed(
             if not explicit and identity in _inspector_failures:
                 cached = _inspector_failures[identity]
                 fresh = (
-                    cached.copy_with_message(str(cached))
+                    cached.copy_with_message(str(cached.details.get("technical", "")))
                     if isinstance(cached, InspectorError)
                     else copy(cached)
                 )
@@ -395,9 +395,8 @@ def attach_on_launch(window: UIAElement, *, deadline: float) -> ProcessIdentity 
     config = get_config().inspector
     if not config.enabled or config.attach != "on-launch":
         return None
-    from wintestkit.errors import InspectorError, InspectorUnavailableError
+    from wintestkit.errors import InspectorError
     from wintestkit.inspector import probe
-    from wintestkit.inspector.hints import inspector_error_hint
 
     facts = probe.identify(window.process_id)
     if not facts.wpf_loaded:
@@ -411,6 +410,18 @@ def attach_on_launch(window: UIAElement, *, deadline: float) -> ProcessIdentity 
             explicit=False,
         )
     except InspectorError as exc:
+        from wintestkit.inspector.messages import friendly_app
+
+        configured = get_config().app
+        executable = getattr(facts, "executable", None)
+        if configured is not None and (
+            executable is None
+            or friendly_app(executable=configured.process_name).casefold()
+            == friendly_app(executable=executable).casefold()
+        ):
+            exc.set_app(friendly_app(executable=configured.process_name))
+        elif executable:
+            exc.set_app(friendly_app(executable=executable))
         if exc.code in ("timeout", "injectionStalled"):
             log.warning(
                 "inspector attach to pid %d timed out at launch (%s); managed lookups will retry",
@@ -421,10 +432,7 @@ def attach_on_launch(window: UIAElement, *, deadline: float) -> ProcessIdentity 
             if record is not None:
                 record.args["attach_deferred"] = exc.code
             return facts.identity
-        raise InspectorUnavailableError(
-            f"{exc} ({exc.code}). {inspector_error_hint(exc.code)} Run wtk doctor --agent.",
-            code=exc.code,
-        ) from exc
+        raise exc
     finally:
         record = _current_step.get()
         if record is not None:
@@ -770,8 +778,7 @@ class _StepContext:
             if record.sensitive:
                 record.args = _redact(record.args, True)
                 if isinstance(exc, ActionError) and (
-                    exc.code == "focusUnclassified"
-                    or str(exc) == "keyboard focus is outside the target"
+                    exc.code == "focusUnclassified" or exc.code == "focusOutsideTarget"
                 ):
                     record.error = _error_info(exc)
                     _notify(record)

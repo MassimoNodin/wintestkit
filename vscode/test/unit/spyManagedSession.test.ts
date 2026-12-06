@@ -13,6 +13,38 @@ function setup() {
   return { request, inspector: new ManagedInspector({ request } as unknown as JsonRpcClient, initialized(true)) };
 }
 describe("managed Spy host", () => {
+  it("detaches for tests, blocks attachment, and can reconnect afterwards", async () => {
+    const { request, inspector } = setup();
+    mock.trusted = true;
+    request.mockImplementation(async (method) => method.endsWith("identify") ? { ...facts, appUnderTest: true } : method.endsWith("attach") ? session : { releasedCount: 1 });
+    await inspector.select("node"); await inspector.attach();
+    await inspector.pauseForTests();
+    expect(request).toHaveBeenCalledWith("inspect.managed.detach", { sessionId: "s" });
+    request.mockClear();
+    await inspector.attach();
+    expect(request).not.toHaveBeenCalled();
+    inspector.resumeAfterTests();
+    await inspector.attach();
+    expect(request).toHaveBeenCalledWith("inspect.managed.attach", { process: facts.process });
+    mock.warning.mockReset();
+  });
+  it("waits for an in-flight tree attachment before releasing it for tests", async () => {
+    const { request, inspector } = setup();
+    let finish: (value: unknown) => void = () => {};
+    request.mockImplementation(async (method) => {
+      if (method.endsWith("identify")) return { ...facts, appUnderTest: true };
+      if (method.endsWith("attach")) return new Promise(resolve => { finish = resolve; });
+      return {};
+    });
+    const attach = inspector.attachTree("window", facts.process);
+    await vi.waitFor(() => expect(request).toHaveBeenCalledWith("inspect.managed.attach", { process: facts.process }));
+    const pause = inspector.pauseForTests();
+    finish(session);
+    await attach;
+    expect(await pause).toEqual(facts.process);
+    expect(request).toHaveBeenCalledWith("inspect.managed.detach", { sessionId: "s" });
+    expect(inspector.sessionInfo).toBeUndefined();
+  });
   it("keeps the proof at the host boundary and binds the exact selection before preparing a single ticket", async () => {
     const object = { sessionId: "s", objectId: "o", generation: 4 };
     const request = vi.fn(async (method: string) => {
@@ -285,7 +317,7 @@ describe("managed Spy host", () => {
 
 
 it("extracts errors and logs each attachment attempt once", async () => {
-  expect(managedFailure({ message: "reason", data: { code: "alreadyAttached", hint: "hint" } })).toEqual({ code: "alreadyAttached", hint: "hint", message: "reason" });
+  expect(managedFailure({ message: "reason", data: { code: "alreadyAttached", hint: "hint" } })).toMatchObject({ code: "alreadyAttached", hint: "hint", message: "reason", title: "reason", nextStep: "hint", actions: ["retry", "details"] });
   expect(managedFailure({ message: "reason", data: { code: "newCode", hint: "hint" } }).code).toBe("newCode");
   expect(managedFailure({ message: "reason" }).code).toBe("attachFailed");
   const log = vi.fn();
@@ -432,14 +464,14 @@ describe("honest managed failures", () => {
     const inspector = new ManagedInspector({ request } as unknown as JsonRpcClient, initialized(true), undefined, log);
     await inspector.select("node"); await inspector.attach(); await inspector.attach();
     expect(inspector.state).toBe("blocked by policy");
-    expect(inspector.failure).toEqual({ code: "workspaceNotTrusted", hint: "Trust this workspace to attach the inspector.", message: "The workspace is not trusted" });
+    expect(inspector.failure).toMatchObject({ code: "workspaceNotTrusted", hint: "Trust this workspace to attach the inspector.", message: "The workspace is not trusted" });
     expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls[0][0]).toContain("workspaceNotTrusted: The workspace is not trusted. Trust this workspace");
     // Choosing another object keeps the reason visible until the next attach attempt.
     await inspector.select("other");
     expect(inspector.failure?.code).toBe("workspaceNotTrusted");
     expect(await inspector.attachTree("node", facts.process)).toBe(false);
-    expect(inspector.treeFailure).toEqual({ code: "workspaceNotTrusted", hint: "Trust this workspace to attach the inspector." });
+    expect(inspector.treeFailure).toMatchObject({ code: "workspaceNotTrusted", hint: "Trust this workspace to attach the inspector." });
     expect(request).not.toHaveBeenCalled();
     mock.trusted = true;
   });

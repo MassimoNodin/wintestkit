@@ -201,6 +201,7 @@ def _popup_matches(
                     raise InspectorLimitError(
                         "Cannot determine the full popup match count within the query limit",
                         code="limitExceeded",
+                        title="There are too many popup matches to count.",
                     )
             else:
                 found.extend(query_all(window, link.for_uia()))
@@ -253,9 +254,15 @@ def _window_query(root: TargetElement, link: Locator) -> list[TargetElement]:
     from wintestkit.uia.element import from_handle
 
     if link.any_of or link.has is not None:
-        raise InvalidLocatorError('tree="windows" does not support any_of or has')
+        raise InvalidLocatorError(
+            "Cannot search these windows with those options. Change the locator.\n"
+            'Details: tree="windows" does not support any_of or has'
+        )
     if link.automation_id is not None or link.control_type is not None:
-        raise InvalidLocatorError('tree="windows" accepts native window properties only')
+        raise InvalidLocatorError(
+            "Cannot search these windows with those properties. Change the locator.\n"
+            'Details: tree="windows" accepts native window properties only'
+        )
     fields = {
         "wndclass": "class_name",
         "wndcaption": "text",
@@ -275,12 +282,18 @@ def _window_query(root: TargetElement, link: Locator) -> list[TargetElement]:
     }
     for key, _ in link.where:
         if key.casefold() not in fields:
-            raise InvalidLocatorError(f'tree="windows" does not support property {key!r}')
+            raise InvalidLocatorError(
+                "Cannot search these windows with that property. Change the locator.\n"
+                f'Details: tree="windows" does not support property {key!r}'
+            )
     node = uia_of(root)
     while node is not None and not node.native_window_handle:
         node = node.parent()
     if node is None:
-        raise InvalidLocatorError('tree="windows" requires a scope with a native window handle')
+        raise InvalidLocatorError(
+            "Cannot search these windows from here. Choose a window to search within.\n"
+            'Details: tree="windows" requires a scope with a native window handle'
+        )
     backend = win32.Win32WindowBackend()
     found: list[TargetElement] = []
     name = link.name
@@ -432,9 +445,11 @@ def _match_has(
     candidates = list(queried)
     if len(candidates) > MAX_HAS_CANDIDATES:
         raise InspectorLimitError(
-            f"has= query exceeded {MAX_HAS_CANDIDATES} candidates for local filtering; "
+            "Too many elements matched to check their children. Make the locator more specific.\n"
+            f"Details: has= query exceeded {MAX_HAS_CANDIDATES} candidates for local filtering; "
             "narrow the locator",
             code="limitExceeded",
+            title="More than 200 elements match.",
         )
     kept = [candidate for candidate in candidates if _contains(candidate, link.has)]
     if use_index and link.index is not None:
@@ -595,7 +610,10 @@ def _named_after_index(
         Diagnostic(
             kind="not_found",
             message=(
-                f"{element.info().short()} is number {index + 1} among its siblings of that "
+                "Couldn't find the element. Check its locator or open the Spy "
+                "to see what's there.\n"
+                f"Details: {element.info().short()} is number {index + 1} "
+                "among its siblings of that "
                 f"class, but its name does not match {describe_matcher(expected)}"
             ),
             locator=full.describe(),
@@ -667,7 +685,10 @@ def _resolve_link(
         if link.tree == "windows":
             diagnostic = Diagnostic(
                 kind="not_found",
-                message=f"No element matches {link.describe()} in the native window tree",
+                message=(
+                    "Couldn't find the element. Check its locator or open the Spy.\n"
+                    f"Details: No element matches {link.describe()} in the native window tree"
+                ),
                 locator=full.describe(),
                 searched_in=searched_in,
                 match_count=0,

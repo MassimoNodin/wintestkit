@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import struct
 import threading
 import time
@@ -141,11 +142,11 @@ def test_dispatcher_busy_deadline_and_nonretryable(
     try:
         with pytest.raises(InspectorDeadlineError) as exc:
             client._request(method, {}, time.monotonic() + 0.13)
-        assert method in str(exc.value)
+        assert method in exc.value.details["technical"]
         assert exc.value.busy is (marked and method != "act.realizeItem")
         assert (count > 1) is retries
         if marked and method != "act.realizeItem":
-            assert "UI thread stayed busy" in str(exc.value)
+            assert "UI thread stayed busy" in exc.value.details["technical"]
     finally:
         client.close()
 
@@ -567,12 +568,28 @@ def test_hello_rejects_mismatch_without_leaking_token(
     assert transport.closed
 
 
-def test_hello_requires_correct_id_and_checks_features_per_operation() -> None:
-    transport = ScriptedTransport(lambda request: {"id": 9, "result": hello()})
-    with pytest.raises(InspectorUnavailableError, match="hello"):
+@pytest.mark.parametrize(
+    ("version", "wording"), [("0.9", "an older"), ("2.0", "a newer"), ("unknown", "a different")]
+)
+def test_hello_reports_version_direction(version: str, wording: str) -> None:
+    transport = ScriptedTransport(
+        lambda request: {"id": request["id"], "result": hello(agentVersion=version)}
+    )
+    with pytest.raises(InspectorUnavailableError) as error:
         InspectorClient.authenticate(
             transport, FACTS, "session", TOKEN, "1", deadline=time.monotonic() + 1
         )
+    error.value.set_app("Demo")
+    assert error.value.title == f"Demo is using the inspector from {wording} WinTestKit version."
+
+
+def test_hello_requires_correct_id_and_checks_features_per_operation() -> None:
+    transport = ScriptedTransport(lambda request: {"id": 9, "result": hello()})
+    with pytest.raises(InspectorUnavailableError) as error:
+        InspectorClient.authenticate(
+            transport, FACTS, "session", TOKEN, "1", deadline=time.monotonic() + 1
+        )
+    assert "hello" in error.value.details["technical"]
     transport = ScriptedTransport(
         lambda request: {"id": request["id"], "result": hello(features=[])}
     )
@@ -618,8 +635,11 @@ def test_agent_timeout_is_named_and_traced(tmp_path, monkeypatch) -> None:
     )
     client = InspectorClient(transport, session(), request_timeout=0.5)
     try:
-        with pytest.raises(InspectorDeadlineError, match=r"roots.*inspector.request_timeout=0.5s"):
+        with pytest.raises(InspectorDeadlineError) as caught:
             client._request("roots", {}, time.monotonic() + 1)
+        assert re.search(
+            r"roots.*inspector.request_timeout=0.5s", caught.value.details["technical"]
+        )
         with trace.open(newline="", encoding="utf-8") as stream:
             rows = list(csv.reader(stream))
         assert rows[0][1] == "roots"
@@ -636,8 +656,11 @@ def test_pipe_write_timeout_is_a_deadline_and_invalidates_session() -> None:
 
     client = InspectorClient(TimeoutTransport(lambda request: None), session(), request_timeout=0.5)
     try:
-        with pytest.raises(InspectorDeadlineError, match=r"roots.*inspector.request_timeout=0.5s"):
+        with pytest.raises(InspectorDeadlineError) as caught:
             client.roots(deadline=time.monotonic() + 1)
+        assert re.search(
+            r"roots.*inspector.request_timeout=0.5s", caught.value.details["technical"]
+        )
         assert client.session.state == "faulted"
     finally:
         client.close()
@@ -662,8 +685,8 @@ def test_timeout_cancels_and_discards_late_response() -> None:
         with pytest.raises(InspectorDeadlineError) as error:
             client.roots(deadline=time.monotonic() + 1)
         assert error.value.code == "timeout"
-        assert "roots" in str(error.value)
-        assert "inspector.request_timeout=0.1s" in str(error.value)
+        assert "roots" in error.value.details["technical"]
+        assert "inspector.request_timeout=0.1s" in error.value.details["technical"]
         assert cancel.wait(1)
         transport.feed({"id": 2, "result": page()})
         assert client.roots(deadline=time.monotonic() + 1).complete
@@ -1471,8 +1494,13 @@ def test_dispatcher_diagnostic_message_survives_response_mapping() -> None:
     message = "Dispatcher queue wait exceeded 500 ms (waited 512 ms)"
     _, _, error = _response({"id": 1, "error": {"code": "timeout", "message": message}})
     assert error is not None
-    assert str(error) == message
-    assert error.to_dict()["message"] == message
+    assert (
+        str(error)
+        == "The application didn't respond in time. It may be busy. Wait a moment and try again."
+    )
+    assert error.details["technical"] == message
+    assert error.to_dict()["message"] == str(error)
+    assert error.to_dict()["details"]["technical"] == message
 
 
 @pytest.mark.parametrize("reason", ["queueWait", "workTimeout", "earlierWorkRunning"])
@@ -1503,12 +1531,14 @@ def test_dispatcher_diagnostics_are_preserved_and_whitelisted(reason: str) -> No
     assert error is not None
     assert "secret" not in error.details and "dispatcherBusy" not in error.details
     hint = inspector_error_hint(error.code, error.details, "read")
+    assert str(error) == f"{error.title} {error.next_step}"
+    assert error.next_step == hint
     if reason == "queueWait":
-        assert "UI thread is busy" in hint
+        assert hint == "It may be busy. Wait a moment and try again."
     elif reason == "workTimeout":
-        assert "request read ran 2000 ms" in hint and "UI thread is busy" not in hint
+        assert hint == "Wait for the app to respond, then try again."
     else:
-        assert "request (bindings) has been running for 2500 ms" in hint
+        assert hint == "Close any open dialog, then try again."
         assert error.details["runningObjectId"] == "object-1"
 
 
@@ -1569,7 +1599,7 @@ def test_wire_timeout_has_headroom_and_preserves_server_details() -> None:
         with pytest.raises(InspectorDeadlineError) as exc:
             client._request("act.toggle", {"timeoutMs": 2000}, time.monotonic() + 10)
         assert 1 <= transport.requests[0]["params"]["timeoutMs"] <= 1700
-        assert exc.value.details == {"reason": "workTimeout", "ranMs": 1700}
+        assert _without_technical(exc.value.details) == {"reason": "workTimeout", "ranMs": 1700}
         assert exc.value.method == "act.toggle"
     finally:
         client.close()
@@ -1588,14 +1618,22 @@ def test_local_expiry_has_distinct_reason() -> None:
 
 def test_error_preserves_server_details() -> None:
     details = {"deadline": True, "extra": 3}
-    assert _error("limitExceeded", details).details == details
-    assert _error("writeDenied", details).details == details
+    assert _without_technical(_error("limitExceeded", details).details) == details
+    assert _without_technical(_error("writeDenied", details).details) == details
     from wintestkit.inspector.client import _response
 
     _, _, error = _response(
         {"id": 1, "error": {"code": "limitExceeded", "message": "expired", "details": details}}
     )
-    assert error is not None and error.details == details
+    assert error is not None
+    assert _without_technical(error.details) == details
+    assert error.details["technical"] == "expired"
+
+
+def _without_technical(details: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: value for key, value in details.items() if key not in ("technical", "agentMessage")
+    }
 
 
 def test_send_short_budget_preserves_session_and_write_has_floor(
@@ -1778,8 +1816,10 @@ def test_parent_asks_for_the_object_tree_only_when_told_to() -> None:
     try:
         assert client.parent("object", 1, deadline=time.monotonic() + 1) is None
         assert client.parent("object", 1, tree="objects", deadline=time.monotonic() + 1) is None
-        with pytest.raises(InspectorError, match="Invalid tree"):
+        with pytest.raises(InspectorError) as invalid:
             client.parent("object", 1, tree="visual", deadline=time.monotonic() + 1)  # type: ignore[arg-type]
+        assert invalid.value.details["technical"] == "Invalid tree"
+        assert invalid.value.code == "invalidParams"
     finally:
         client.close()
     assert [request["method"] for request in seen][:2] == ["tree.parent", "tree.parent"]

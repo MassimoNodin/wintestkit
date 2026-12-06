@@ -23,16 +23,15 @@ def _check_foreground() -> None:
     apps = runtime.known_apps()
     if not apps:
         raise ActionError(
-            "There is no application under test to send keys to: use wintestkit.keyboard in a "
-            "test that uses the `app` fixture (or a page bound to an App)"
+            "There's no app to send keys to. Use "
+            "wintestkit.keyboard in a test that uses the app fixture."
         )
     hwnd = win32.GetForegroundWindow()
     owner = win32.window_pid(hwnd) if hwnd else 0
     if not owner or not any(owner in app.pids for app in apps):
         names = " or ".join(dict.fromkeys(app.process_name for app in apps))
         raise ActionError(
-            f"The foreground window does not belong to {names}; refusing to send keys. "
-            "Activate one of its windows first (window.activate())"
+            f"The active window does not belong to {names}. Activate one of its windows first."
         )
 
 

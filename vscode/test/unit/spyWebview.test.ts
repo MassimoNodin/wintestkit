@@ -16,11 +16,13 @@ it("expands a WPF window and displays an attachment failure", () => {
   send({ type: "roots", nodes: [root] });
   (dom.window.document.querySelector('[data-node-id="window"] .toggle') as HTMLButtonElement).click();
   expect(posts).toContainEqual({ type: "expand", nodeId: "window" });
-  send({ type: "children", nodeId: "window", nodes: [], blocked: { code: "attachFailed", hint: "Inspector unavailable" } });
-  expect(dom.window.document.querySelector("#tree")?.textContent).toContain("Inspector unavailable");
-  const retry = [...dom.window.document.querySelectorAll("#tree button")].find((button) => button.textContent === "Retry");
+  send({ type: "children", nodeId: "window", nodes: [], blocked: { code: "attachFailed", title: "Inspector unavailable.", nextStep: "Try again.", actions: ["retry", "details"], actionLabels: { retry: "Try again", details: "Details" }, failureId: "tree-1" } });
+  expect(dom.window.document.querySelector("#tree")?.textContent).toContain("Inspector unavailable.");
+  expect(dom.window.document.querySelector("#tree")?.textContent).toContain("Try again.");
+  expect([...dom.window.document.querySelectorAll("#tree .failure-actions button")].map(button => button.textContent)).toEqual(["Try again", "Details"]);
+  const retry = [...dom.window.document.querySelectorAll("#tree button")].find((button) => button.textContent === "Try again");
   (retry as HTMLButtonElement | undefined)?.click();
-  expect(posts).toContainEqual({ type: "treeAttach", nodeId: "window" });
+  expect(posts).toContainEqual({ type: "errorAction", action: "retry", failureId: "tree-1" });
   expect(posts).toContainEqual(expect.objectContaining({ type: "expandedPaths", paths: expect.arrayContaining([[{ controlType: "Process", name: "Fixture", automationId: "process:fixture", className: "" }, { controlType: "Window", name: "Fixture", automationId: "", className: "" }]]) }));
   expect(errors).toEqual([]);
   dom.window.close();
@@ -93,14 +95,15 @@ it("offers an upgrade while compatibility blocks Spy", () => {
 });
 
 
-it("renders managed failure codes and hints", () => {
+it("renders plain managed failures and actions", () => {
   const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "properties-view"), { runScripts: "outside-only" });
   Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage() {} }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
   dom.window.eval((readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8")));
   for (const [code, state, hint] of [["alreadyAttached", "attach failed", "Another session owns the agent."], ["inspectorDisabled", "not enabled", "Enable the inspector."], ["newCode", "attach failed", "Unknown reason."]]) {
-    dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data: { type: "managedPanel", sequence: 1, visible: true, state, failure: { code, hint, message: "failure" } } }));
-    expect(dom.window.document.querySelector("#managed-state")?.textContent).toBe(`${state.charAt(0).toUpperCase() + state.slice(1)}: ${code}.`);
-    expect(dom.window.document.querySelector("#managed-explanation")?.textContent).toBe(`${hint} Run ` + "`wtk doctor --agent`" + " for details.");
+    dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data: { type: "managedPanel", sequence: 1, visible: true, state, failure: { code, title: "Could not connect.", nextStep: hint, actions: ["details"], actionLabels: { details: "Details" }, failureId: "panel-1" } } }));
+    expect(dom.window.document.querySelector("#managed-state")?.textContent).toBe(state === "attach failed" ? "Couldn't connect" : state);
+    expect(dom.window.document.querySelector("#managed-explanation")?.textContent).toBe(`Could not connect. ${hint}`);
+    expect(dom.window.document.querySelector("#managed-failure-actions button")?.textContent).toBe("Details");
   }
   dom.window.close();
 });
@@ -456,7 +459,7 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   invoke.click(); expect(posts).toContainEqual({ type: "managedInvoke", memberKey: "safe-key", arguments: [{ kind: "value", text: "9223372036854775807" }] });
   expect(doc.querySelectorAll("#sidebar-rows details")).toHaveLength(0);
   send({ type: "managedPanel", sequence: 5, visible: true, state: "ready", object: { objectId: "o", type: { fullName: "Example", assemblyName: "A", baseTypes: [] } }, rows: [], methods: { status: "error", items: [], page: { complete: false, nextToken: true } } });
-  [...doc.querySelectorAll<HTMLButtonElement>("#sidebar-rows button")].find((button) => button.textContent === "Retry methods")!.click();
+  [...doc.querySelectorAll<HTMLButtonElement>("#sidebar-rows button")].find((button) => button.textContent === "Try again")!.click();
   expect(posts).toContainEqual({ type: "managedMethods", action: "retry" });
   dom.window.close();
 });
@@ -472,8 +475,8 @@ it("offers managed row actions, tooltips, pins, and readiness controls", () => {
   send({ type: "roots", nodes: [node] });
   send({ type: "selected", nodeId: "n", properties: { source: "wpf", info: node.info, properties: {} } });
   send({ type: "managedPanel", sequence: 1, visible: true, state: "attach failed", failure: { code: "attachFailed", hint: "Try again" } });
-  expect(doc.querySelector("#wpf-details-note")?.textContent).toContain("attachFailed: Try again");
-  (doc.querySelector("#wpf-details-attach") as HTMLButtonElement).click(); expect(posts).toContainEqual({ type: "managedAttach" });
+  expect(doc.querySelector("#wpf-details-note")?.textContent).toContain("Try again");
+  expect((doc.querySelector("#wpf-details-attach") as HTMLButtonElement).hidden).toBe(true);
   const member = { memberKey: "clr:Title", name: "Title", category: "clrProperty", visibility: "public", readable: true, pathSegment: { kind: "property", name: "Title" }, declaringType: "Example", declaredType: "String" };
   const snapshot = { type: "managedPanel", sequence: 2, visible: true, state: "ready", object: { objectId: "o", type: { fullName: "Example", assemblyName: "A", baseTypes: [] } }, bindings: [{ memberKey: "clr:Title", kind: "Binding", status: "active", path: "Name" }], rows: [{ member, value: { status: "ok", kind: "string", scalar: "Hello", runtimeType: "System.String" } }, { member: { ...member, memberKey: "clr:Secret", name: "Secret", pathSegment: { kind: "property", name: "Secret" } }, value: { status: "redacted", scalar: "secret" } }] };
   send(snapshot);
@@ -582,4 +585,49 @@ it("offers no copy actions for UI Automation objects", () => {
   send({ type: "selected", nodeId: "u", properties: { source: "uia", info: uia.info, properties: {}, inspection: [] } });
   expect(doc.querySelector<HTMLButtonElement>("#sidebar-copy-chain")!.disabled).toBe(true);
   expect(doc.querySelector<HTMLButtonElement>("#sidebar-copy-code")!.disabled).toBe(true);
+});
+
+it.each(["spy-view", "properties-view"])("shows gone element actions in %s", (surface) => {
+  const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", surface), { runScripts: "outside-only" });
+  const posts: unknown[] = [];
+  Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posts.push(message) }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
+  dom.window.eval(readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8"));
+  const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
+  send({ type: "selectionPending", nodeId: "gone" });
+  send({ type: "progress", taskId: 1, target: "details", nodeId: "gone", done: true, failed: true });
+  send({ type: "objectPreview", nodeId: "gone", reason: "No preview: the element is gone." });
+  send({ type: "error", message: "This element is gone (its window may have closed).", failure: { title: "This element is gone (its window may have closed).", nextStep: "Refresh the Spy tree or pick the element again.", actions: ["refresh", "pickAgain"], actionLabels: { refresh: "Refresh", pickAgain: "Pick again" }, failureId: "gone" } });
+  const target = dom.window.document.querySelector(surface === "spy-view" ? "#details-empty" : "#properties-view-status")!;
+  expect(target.textContent).toContain("This element is gone");
+  const footer = dom.window.document.querySelector("#hint")!;
+  expect(footer.textContent).toContain("Refresh the Spy tree or pick the element again.");
+  expect([...footer.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Refresh", "Pick again"]);
+  const buttons = [...target.querySelectorAll("button")];
+  expect(buttons.map(button => button.textContent)).toEqual(["Refresh", "Pick again"]);
+  buttons.forEach(button => button.click());
+  expect(posts).toContainEqual({ type: "errorAction", action: "refresh", failureId: "gone" });
+  expect(posts).toContainEqual({ type: "errorAction", action: "pickAgain", failureId: "gone" });
+  if (surface === "properties-view") {
+    expect(dom.window.document.querySelector<HTMLElement>("#properties-empty")!.hidden).toBe(true);
+    expect(dom.window.document.querySelector<HTMLElement>("#details-empty")!.hidden).toBe(true);
+    expect(dom.window.document.querySelector("#object-preview-status")?.textContent).not.toContain("This element is gone");
+  }
+  send({ type: "roots", nodes: [] });
+  expect(dom.window.document.querySelector("#hint")?.textContent).not.toContain("This element is gone");
+  expect(dom.window.document.querySelector("#properties-view-status")?.textContent).not.toContain("This element is gone");
+  dom.window.close();
+});
+
+it("shows and clears a structured tree failure on refresh", () => {
+  const { doc, send } = spyDom("spy-view");
+  const failure = { code: "elementGone", title: "This element is gone.", nextStep: "Refresh or pick it again.", actions: ["refresh", "pickAgain"] };
+  send({ type: "progress", taskId: 1, target: "tree", done: true, failed: true });
+  send({ type: "error", message: "Not found: internal detail", failure });
+  const empty = doc.querySelector<HTMLElement>("#tree-empty")!;
+  expect(doc.querySelector("#tree-empty-title")?.textContent).toBe("This element is gone.");
+  expect(doc.querySelector("#tree-empty-description")?.textContent).toContain("Refresh or pick it again.");
+  expect([...empty.querySelectorAll(".failure-actions button")].map(button => button.textContent)).toEqual(["Refresh", "Pick again"]);
+  send({ type: "roots", nodes: [] });
+  expect(empty.textContent).not.toContain("This element is gone.");
+  expect(doc.querySelector("#hint")?.textContent).not.toContain("This element is gone.");
 });

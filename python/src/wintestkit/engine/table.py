@@ -40,13 +40,21 @@ def _title(index: int, headers: Sequence[str]) -> str:
 
 def _column_index(column: str | int, headers: Sequence[str], count: int) -> int:
     if isinstance(column, bool) or not isinstance(column, (str, int)):  # pyright: ignore[reportUnnecessaryIsInstance]
-        raise ActionError(f"A column must be a header name or an index, not {column!r}")
+        raise ActionError(
+            f"Cannot find the column. Use a header name or an index.\nDetails: received {column!r}."
+        )
     if isinstance(column, int):
         if not 0 <= column < count:
-            raise ActionError(f"Column {column} is out of range (grid has {count} columns)")
+            raise ActionError(
+                f"Column {column} is out of range. Check "
+                f"the column index.\nDetails: {count} columns."
+            )
         return column
     if column not in headers:
-        raise ActionError(f"The grid has no column {column!r} (columns: {list(headers)})")
+        raise ActionError(
+            f"The grid has no column {column!r}. Check the "
+            f"column name.\nDetails: columns: {list(headers)}."
+        )
     return list(headers).index(column)
 
 
@@ -88,18 +96,21 @@ def normalize(
                 index = _column_index(key, headers, count)
                 if index not in wanted:
                     raise ActionError(
-                        f"Expected row {number} names column {key!r}, which is not among the "
-                        "compared columns"
+                        f"Expected row {number} includes column {key!r}. "
+                        "Add it to the compared columns."
                     )
                 cells[index] = _cell(value)
             rows.append(tuple(cells.get(index) for index in wanted))
         else:
             if isinstance(row, str):
-                raise ActionError(f"Expected row {number} must be a list or a dict, not a string")
+                raise ActionError(
+                    f"Expected row {number} is a string. Use a list or a dict instead."
+                )
             if len(row) != len(wanted):
                 raise ActionError(
-                    f"Expected row {number} has {len(row)} cells but {len(wanted)} columns "
-                    "are compared"
+                    f"Expected row {number} has the wrong number "
+                    f"of cells. Match the compared columns.\n"
+                    f"Details: {len(row)} cells, {len(wanted)} columns."
                 )
             rows.append(tuple(_cell(value) for value in row))
     return Table(tuple(wanted), tuple(_title(index, headers) for index in wanted), tuple(rows))

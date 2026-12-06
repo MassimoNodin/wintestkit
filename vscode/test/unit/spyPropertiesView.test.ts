@@ -117,8 +117,50 @@ const hostSession = (): Message[] => [
   { type: "wpfDetails", nodeId: "presenter", missing: false },
   { type: "definitions", nodeId: "presenter", state: "ready", definitions: [{ kind: "element", qualname: "Page.contentSite", file: "page.py", line: 3, pages: [], pageCount: 1 }] },
   managed(),
-  { type: "objectPreview", nodeId: "presenter", reason: "The automation server returned no preview." },
+  { type: "objectPreview", nodeId: "presenter", reason: "No preview was returned. Try again." },
 ];
+
+describe("Properties during test recovery", () => {
+  it.each([400, 3000])("holds all rows and scroll %i through a changed node id and partial reads", (scrollTop) => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession());
+    Object.defineProperty(view.doc, "scrollingElement", { value: view.doc.documentElement });
+    view.doc.documentElement.scrollTop = scrollTop;
+    const rows = view.text("#sidebar-rows");
+    expect(rows).toContain("ContentTemplate");
+    view.send(managed({ sequence: 2, pausedForTests: true, object: undefined, rows: [] }));
+    expect(view.text("#sidebar-rows")).toBe(rows);
+    expect(view.doc.documentElement.scrollTop).toBe(scrollTop);
+    view.send({ type: "roots", nodes: [windowNode], keep: true },
+      { type: "selectionPending", nodeId: "presenter2", previousNodeId: "presenter", keep: true },
+      managed({ sequence: 3, pausedForTests: true, object: undefined, rows: [] }),
+      { type: "selected", nodeId: "presenter2", properties: presenterProperties });
+    expect(view.text("#sidebar-rows")).toBe(rows);
+    expect(view.text("#properties-view-status")).not.toContain("Loading properties");
+    expect(view.text("#sidebar-empty")).not.toContain("Select an object to inspect its properties.");
+    view.send({ type: "allProperties", nodeId: "presenter2", properties: presenterProperties },
+      managed({ sequence: 4, pausedForTests: false, object: undefined, rows: [] }));
+    expect(view.text("#sidebar-rows")).toBe(rows);
+    view.send(managed({ sequence: 5, rows: [{ member: member("Content"), value: { status: "ok", kind: "string", scalar: "Updated", runtimeType: "System.String" } }] }));
+    expect(view.text("#sidebar-rows")).toContain("ContentTemplate");
+    expect(view.text("#sidebar-rows")).toContain("Updated");
+    expect(view.doc.documentElement.scrollTop).toBe(scrollTop);
+    expect(view.errors).toEqual([]);
+  });
+  it("keeps the same selection visible until refreshed, and clears for another", () => {
+    const view = open("properties-view");
+    view.send(...hostSession());
+    const rows = view.text("#sidebar-rows");
+    view.send(managed({ sequence: 2, pausedForTests: true, object: undefined, rows: [] }));
+    expect(view.text("#sidebar-rows")).toBe(rows);
+    view.send({ type: "roots", nodes: [windowNode], keep: true }, { type: "selectionPending", nodeId: "presenter", keep: true });
+    expect(view.text("#sidebar-rows")).toBe(rows);
+    expect(view.text("#properties-view-status")).not.toContain("Loading properties");
+    view.send({ type: "selectionPending", nodeId: "border", keep: true });
+    expect(view.text("#properties-view-status")).toContain("Loading properties");
+    expect(view.errors).toEqual([]);
+  });
+});
 
 describe("Properties sidebar controls", () => {
   it("places the actions after the preview mode and dismisses them after use, Escape, or an outside click", () => {
@@ -314,7 +356,7 @@ describe("Properties sidebar acceptance", () => {
     for (const selector of ["#object-preview", "#preview-element", "#preview-context", "#preview-retry", "#object-preview-status"]) expect(sidebar.hiddenReason(selector), selector).toBeUndefined();
     expect(sidebar.text("#preview-element")).toBe("Element");
     expect(sidebar.text("#preview-context")).toBe("In App context");
-    expect(sidebar.text("#object-preview-status")).toContain("no preview");
+    expect(sidebar.text("#object-preview-status")).toContain("No preview");
     const panel = open("spy-view");
     panel.send(...hostSession());
     expect(panel.visible("#object-preview")).toBe(false);
@@ -418,10 +460,11 @@ describe("Properties sidebar acceptance", () => {
   });
   it("renders an expansion error and retries its address", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
-    view.send(managed({ sequence: 2, rows: [{ id: "parent", member: member("Results"), value: { status: "ok", kind: "object" }, expandError: "Object is gone" }] }));
+    view.send(managed({ sequence: 2, rows: [{ id: "parent", member: member("Results"), value: { status: "ok", kind: "object" }, expandError: "Object is gone", expandFailure: { title: "Object is gone.", nextStep: "Read again.", actions: ["readAgain", "retry", "details"], actionLabels: { readAgain: "Read again", retry: "Try again", details: "Details" }, failureId: "row-1" } }] }));
     (view.doc.querySelector('[data-name="Results"] .property-toggle') as HTMLButtonElement).click();
-    expect(view.names()).toContain("Object is gone"); expect(view.doc.querySelector('[data-name="Results"] .property-count')).toBeNull();
-    (view.visibleButtons("Retry")[0] as HTMLButtonElement).click(); expect(view.posts).toContainEqual({ type: "managedExpand", memberKey: "clr:Results" });
+    expect(view.names()).toContain("Object is gone. Read again."); expect(view.doc.querySelector('[data-name="Results"] .property-count')).toBeNull();
+    expect(view.visibleButtons("Try again")).toHaveLength(1); expect(view.visibleButtons("Details")).toHaveLength(1);
+    (view.visibleButtons("Read again")[0] as HTMLButtonElement).click(); expect(view.posts).toContainEqual({ type: "errorAction", action: "readAgain", failureId: "row-1" });
   });
   it("keeps expanded descendants in their root subgroup", () => {
     const view = open("properties-view", { sidebarShowAll: true });
@@ -504,6 +547,17 @@ describe("Properties sidebar acceptance", () => {
     expect(view.value("Content")).toBe("Getter threw InvalidOperationException: broken");
   });
 
+  it("shows a short read failure with the full message in its tooltip", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession());
+    const message = "✗ Couldn't read this value. Select the element again.";
+    view.send({ type: "allProperties", nodeId: "presenter", properties: { ...presenterProperties, uia: { properties: {}, inspection: [{ name: "Example", kind: "error", status: message }] } } });
+    const cell = view.doc.querySelector<HTMLElement>('[data-name="Example"] td')!;
+    expect(cell.textContent).toBe("✗ Couldn't read");
+    expect(cell.title).toBe(message);
+    expect(cell.classList.contains("read-failure")).toBe(true);
+  });
+
   it("copies cells and reads managed rows without a menu", () => {
     const view = open("properties-view", { sidebarShowAll: true });
     view.send(...hostSession());
@@ -555,11 +609,11 @@ describe("Properties sidebar acceptance", () => {
   it("3.9 shows one status line with one Attach button, only while the inspector is not ready, with the real reason", () => {
     const view = open("properties-view");
     view.send(...hostSession().slice(0, 9));
-    view.send(managed({ sequence: 2, state: "attach failed", rows: [], failure: { code: "attachFailed", hint: "The target runs elevated." } }));
+    view.send(managed({ sequence: 2, state: "attach failed", rows: [], failure: { code: "attachFailed", title: "Could not connect.", nextStep: "Try again.", actions: ["attach"], actionLabels: { attach: "Attach" }, failureId: "panel-1" } }));
     expect(view.hiddenReason("#wpf-details-note")).toBeUndefined();
-    expect(view.text("#wpf-details-note")).toContain("attachFailed: The target runs elevated.");
+    expect(view.text("#wpf-details-note")).toContain("Could not connect. Try again.");
     expect(view.visibleButtons("Attach")).toHaveLength(1);
-    expect(view.visibleButtons("Attach")[0]?.id).toBe("wpf-details-attach");
+    expect(view.visibleButtons("Attach")[0]?.closest(".failure-actions")).not.toBeNull();
     expect(view.visible("#managed-panel")).toBe(false);
     view.send(managed({ sequence: 3 }));
     expect(view.visible("#wpf-details-note")).toBe(false);
@@ -567,15 +621,15 @@ describe("Properties sidebar acceptance", () => {
     // The Spy panel never offers attaching from the properties area.
     const panel = open("spy-view");
     panel.send(...hostSession().slice(0, 9));
-    panel.send(managed({ sequence: 2, state: "attach failed", rows: [], failure: { code: "attachFailed", hint: "The target runs elevated." } }));
+    panel.send(managed({ sequence: 2, state: "attach failed", rows: [], failure: { code: "attachFailed", title: "Could not connect.", nextStep: "Try again.", actions: ["attach"], actionLabels: { attach: "Attach" }, failureId: "panel-1" } }));
     expect(panel.visibleButtons("Attach")).toHaveLength(0);
     expect(view.errors.concat(panel.errors)).toEqual([]);
   });
 
-  it("3.10 shows the real code and hint, then where to look, never a generic policy sentence", () => {
+  it("3.10 shows a plain status without a code", () => {
     const view = open("properties-view");
     view.send(...hostSession().slice(0, 9));
-    const header = (failure: { code: string; hint: string }) => failure.code + ": " + failure.hint + " Run `wtk doctor --agent` for details.";
+    const header = (failure: { code: string; hint: string }) => failure.hint;
     const failures = [
       { code: "accessDenied", hint: "Check the inspector payload, target permissions, and application compatibility." },
       { code: "blockedByPolicy", hint: "Allow-list the WinTestKit payload directory in your security policy." },
@@ -591,6 +645,18 @@ describe("Properties sidebar acceptance", () => {
     view.send(managed({ sequence: 9, state: "blocked by policy", rows: [] }));
     expect(view.text("#sidebar-attach-status")).toBe(header(failures[1]));
     expect(view.errors).toEqual([]);
+  });
+
+  it("shows a gone element failure even if the previous inspector state was ready", () => {
+    const view = open("properties-view"); view.send(...hostSession());
+    const failure = { code: "elementGone", title: "This element is gone.", nextStep: "Refresh or pick it again.", actions: ["refresh", "pickAgain"], actionLabels: { refresh: "Refresh", pickAgain: "Pick again" }, failureId: "gone" };
+    view.send(managed({ sequence: 2, state: "ready", failure }));
+    expect(view.visible("#wpf-details-note")).toBe(true);
+    expect(view.text("#sidebar-attach-status")).toContain("This element is gone. Refresh or pick it again.");
+    expect(view.visibleButtons("Pick again")).toHaveLength(1);
+    view.send(managed({ sequence: 3 }));
+    expect(view.visible("#wpf-details-note")).toBe(false);
+    expect(view.visibleButtons("Pick again")).toHaveLength(0);
   });
 });
 
@@ -682,6 +748,7 @@ describe("Properties sidebar review fixes", () => {
         { member: member("Slow"), autoStatus: "timed out" },
         { member: member("SlowToo"), value: { status: "timeout", kind: "unavailable" } },
         { member: member("Throws"), value: { status: "exception", kind: "unavailable", message: "System.InvalidOperationException" } },
+        { member: member("Password"), value: { status: "redacted", kind: "unavailable", redactionRule: "identity" } },
         { member: member("Cursor"), value: { status: "redacted", kind: "unavailable", redactionRule: "identity" } },
         { member: member("ApiKey"), value: { status: "redacted", kind: "unavailable", redactionRule: "key" } },
         { member: member("Gone"), autoStatus: "unavailable" },
@@ -694,8 +761,9 @@ describe("Properties sidebar review fixes", () => {
     expect(view.value("Slow")).toBe("(timed out)");
     expect(view.value("SlowToo")).toBe("(timed out)");
     expect(view.value("Throws")).toBe("Getter threw InvalidOperationException");
-    expect(view.value("Cursor")).toBe("Redacted: element has no automation peer");
-    expect(view.value("ApiKey")).toBe("Redacted (rule: key)");
+    expect(view.value("Password")).toBe("Hidden: password.");
+    expect(view.value("Cursor")).toBe("Hidden: WinTestKit can't check whether this value is secret.");
+    expect(view.value("ApiKey")).toBe("Hidden by your redaction settings.");
     expect(view.value("Gone")).toBe("(unavailable)");
     expect(view.value("Empty")).toBe('""');
     // Only a row nobody tried to read is "Not read".
@@ -867,7 +935,7 @@ describe("Properties sidebar attach flow", () => {
     view.send(detachedSnapshot(2));
     view.send({ type: "selectionPending", nodeId: "border" }, { type: "selected", nodeId: "border", properties: { ...presenterProperties, info: borderNode.info, ancestors: [windowNode] } }, { type: "wpfDetails", nodeId: "border", missing: false }, detachedSnapshot(3));
     expect(view.visible("#wpf-details-note")).toBe(true);
-    expect(view.text("#sidebar-attach-status")).toBe("detached (idle): The session is detached. Attach again to inspect.");
+    expect(view.text("#sidebar-attach-status")).toBe("The inspector disconnected. Attach again to continue.");
     expect(view.visibleButtons("Attach")).toHaveLength(1);
     expect(view.visibleButtons("Attach")[0]?.id).toBe("wpf-details-attach");
     expect(view.visible("#managed-panel")).toBe(false);
@@ -944,11 +1012,11 @@ describe("Methods tab invocation", () => {
 
   it("keeps the item but disables it, with the reason as a tooltip, when invocation cannot work", () => {
     const cases: [string, unknown[], Record<string, unknown>, string][] = [
-      ["canInvoke is false", [method()], { canInvoke: false }, "Invocation unavailable: method calls are not enabled for this session (detach, then attach again)"],
-      ["the list is loading", [method()], { status: "loading" }, "Invocation unavailable: the method list is not loaded"],
-      ["the type is unsupported", [method({ unsupportedReason: "A parameter type is not supported." })], {}, "Invocation unavailable: A parameter type is not supported."],
-      ["more than 16 parameters", [method({ parameters: Array.from({ length: 17 }, (_, index) => ({ name: `p${index}`, type: "System.Int32", isOut: false })) })], {}, "Invocation unavailable: more than 16 parameters"],
-      ["an out parameter", [method({ parameters: [{ name: "result", type: "System.Int32", isOut: true }] })], {}, "Invocation unavailable: out parameters are not supported"],
+      ["canInvoke is false", [method()], { canInvoke: false }, "This method cannot be called: method calls are off; detach and attach again."],
+      ["the list is loading", [method()], { status: "loading" }, "This method cannot be called: the method list is not loaded."],
+      ["the type is unsupported", [method({ unsupportedReason: "A parameter type is not supported." })], {}, "This method cannot be called: A parameter type is not supported."],
+      ["more than 16 parameters", [method({ parameters: Array.from({ length: 17 }, (_, index) => ({ name: `p${index}`, type: "System.Int32", isOut: false })) })], {}, "This method cannot be called: more than 16 parameters."],
+      ["an out parameter", [method({ parameters: [{ name: "result", type: "System.Int32", isOut: true }] })], {}, "This method cannot be called: out parameters are not supported."],
     ];
     for (const [name, items, extra, tooltip] of cases) {
       const view = methodsView(items, extra);
@@ -969,7 +1037,7 @@ describe("Methods tab invocation", () => {
     expect(view.text("#sidebar-rows")).not.toContain("WinTestKit.Fixture.FixtureControl");
     expect(view.value("Both()")).toBe("System.String protected internal instance");
     const description = (hidden.children[0] as HTMLElement).title;
-    for (const line of ["Declaring type: WinTestKit.Fixture.FixtureControl", "Returns: System.Void", "Access: private static", "Not supported: A parameter type is not supported.", "Invocation: Invocation unavailable: A parameter type is not supported."]) expect(description).toContain(line);
+    for (const line of ["Declaring type: WinTestKit.Fixture.FixtureControl", "Returns: System.Void", "Access: private static", "Why this method cannot be called: A parameter type is not supported.", "Invocation: This method cannot be called: A parameter type is not supported."]) expect(description).toContain(line);
     expect(view.errors).toEqual([]);
   });
 
@@ -1459,7 +1527,7 @@ describe("Binding details in the Properties sidebar", () => {
     const redacted = { status: "redacted", kind: "unavailable", redactionRule: "password" };
     const view = show([{ ...single, fallbackValue: redacted, dataItem: undefined, resolvedSource: undefined, converterParameter: undefined }]);
     toggle(bindingRow(view)).click();
-    expect(view.value("Text.FallbackValue")).toContain("Redacted");
+    expect(view.value("Text.FallbackValue")).toContain("Hidden");
     expect(view.names()).not.toContain("Text.DataItem");
   });
 
@@ -2478,6 +2546,17 @@ describe("inline managed objects", () => {
     view.type(view.doc.querySelector<HTMLInputElement>("#sidebar-search")!, ""); toggle("Container"); expect(view.names()).not.toContain("Result"); toggle("Container"); expect(view.value("Result")).toBe("(Null Object)"); expect(view.posts).toHaveLength(posts);
     expect(css).toContain(".tree-connector"); expect(css).toContain("top: var(--sticky-top, 24px)"); expect(view.errors).toEqual([]);
   });
+  it("keeps an expanded row open when it is read again", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    const rows = [{ id: "root", member: member("Container"), value: { status: "ok", kind: "object" }, children: [{ member: member("Child"), value: { status: "ok", kind: "string", scalar: "old" } }] }];
+    view.send(managed({ sequence: 2, rows }));
+    view.doc.querySelector<HTMLButtonElement>('[data-name="Container"] .property-toggle')!.click();
+    view.doc.querySelector<HTMLButtonElement>('[data-name="Container"] [aria-label="Read again"]')!.click();
+    expect(view.posts).toContainEqual(expect.objectContaining({ type: "managedRead", memberKey: "clr:Container" }));
+    view.send(managed({ sequence: 3, rows }));
+    expect(view.names()).toContain("Child");
+    expect(view.doc.querySelector('[data-name="Container"] .property-toggle')?.getAttribute("aria-expanded")).toBe("true");
+  });
   it("shows only two type facts and puts the other facts in the description", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
     const facts = ["Name", "FullName", "AssemblyName", "AssemblyQualifiedName", "BaseTypes"].map((name) => ({ member: member(name, { category: "typeMetadata", pathSegment: { kind: "type", name } }), value: { status: "ok", kind: "string", scalar: "value-" + name } }));
@@ -2593,6 +2672,51 @@ describe("managed sidebar layout regressions", () => {
     expect(keyAt(net + 2)).toBe(anchor);
     expect(top).toBe((net + 2) * 30);
     expect(view.errors).toEqual([]);
+  });
+  it("marks unavailable properties with failure messages", () => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    const properties = { ...presenterProperties, uia: { properties: {}, inspection: [
+      { name: "Broken", kind: "unavailable", status: "Access denied" },
+      { name: "Missing", kind: "unavailable", status: "Not available" },
+    ] } };
+    view.send(...hostSession(), { type: "selected", nodeId: "presenter", properties });
+    expect(view.value("Broken")).toBe("\u2717 Couldn't read");
+    expect(view.doc.querySelector<HTMLElement>('[data-name="Broken"] td')?.title).toBe("Access denied");
+    expect(view.value("Missing")).toBe("Not available");
+  });
+  it("shows the paused status while tests run", () => {
+    const view = open("properties-view"); view.send(...hostSession());
+    view.send(managed({ sequence: 2, pausedForTests: true, state: "detached (idle)", object: undefined, rows: [] }));
+    expect(view.visible("#wpf-details-note")).toBe(true);
+    expect(view.text("#sidebar-attach-status")).toBe("Paused while tests run.");
+    expect(view.visibleButtons("Attach")).toHaveLength(0);
+  });
+  it("keeps the reader's place when reading a sticky parent again", () => {
+    const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
+    view.send(managed({ sequence: 2, rows: [{ id: "root", member: member("Container"), value: { status: "ok", kind: "object" }, children: [{ member: member("Child"), value: { status: "ok", kind: "string", scalar: "old" } }] }] }));
+    view.doc.querySelector<HTMLButtonElement>('[data-name="Container"] .property-toggle')!.click();
+    const page = view.doc.documentElement;
+    Object.defineProperty(view.doc, "scrollingElement", { configurable: true, value: page });
+    let top = 400;
+    Object.defineProperty(page, "scrollTop", { configurable: true, get: () => top, set: (value: number) => { top = value; } });
+    const rows = view.doc.querySelector<HTMLElement>("#sidebar-rows")!;
+    Object.defineProperty(view.dom.window.Element.prototype, "getBoundingClientRect", { configurable: true, value(this: Element) { const index = [...rows.children].indexOf(this), y = index < 0 ? 0 : index * 30 - top; return { top: y, bottom: y + 30, left: 0, right: 0, width: 0, height: 30, x: 0, y, toJSON() { return {}; } }; } });
+    const row = view.doc.querySelector<HTMLElement>('[data-name="Container"]')!;
+    expect(row.classList.contains("managed-open")).toBe(true);
+    const button = row.querySelector<HTMLButtonElement>('[aria-label="Read again"]')!;
+    const down = new view.dom.window.MouseEvent("pointerdown", { bubbles: true, cancelable: true });
+    button.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    top = 0; // Simulate the browser moving focus to the sticky button.
+    button.click();
+    expect(top).toBe(400);
+    expect(view.posts).toContainEqual({ type: "managedRead", memberKey: "clr:Container" });
+    const clear = rows.replaceChildren.bind(rows);
+    rows.replaceChildren = (...nodes: (Node | string)[]) => { top = 0; clear(...nodes); };
+    view.send(managed({ sequence: 3, rows: [{ id: "root", member: member("Container"), value: { status: "ok", kind: "object" }, children: [{ member: member("Child"), value: { status: "ok", kind: "string", scalar: "old" } }] }] }));
+    expect(top).toBe(400);
+    view.send(managed({ sequence: 4, rows: [{ id: "root", member: member("Container"), value: { status: "ok", kind: "object" } }] }), { type: "managedReadComplete" });
+    expect(top).toBe(400);
   });
   it("keeps nested fields together, distinguishes duplicates, and scrolls to the parent", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
