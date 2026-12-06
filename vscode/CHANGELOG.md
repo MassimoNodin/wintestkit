@@ -7,6 +7,17 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+## [0.3.0rc3] - 2026-12-06
+
+Third 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc3"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc3"`) for WebView2 content.
+
+- **Plain messages:** every error and warning says what went wrong in plain words, names the app by its program name (never the window title) and gives one next step. Codes and technical text moved to a Details view and the log.
+- **Real actions instead of Retry:** inspector failures offer the action that fixes them, such as Close or Restart the app holding an outdated inspector (closed safely by process identity), Start the app, Refresh, Pick again, Read again, Reinstall inspector, Choose Python interpreter, Check setup, Open settings and Save diagnostics.
+- **Test failures:** pytest shows only the test's own lines and the message once, and the short summary is the plain first line. `expect()` failures are reported as "Check failed". Web element failures name the element as declared on its page, or its locator and page.
+- **`wtk doctor` and the command line:** plain checks and configuration errors; an unsigned prerelease inspector is no longer a warning.
+- **Spy:** elements that vanished offer Refresh and Pick again, Read again keeps your place, and confirmations have a single Cancel. Test runs from Test Explorer pause the Spy ("Paused while tests run.") and reconnect it afterwards, keeping the shown properties on screen until the new values arrive.
+- **Editor marks:** a failed check reads "✗ Couldn't check", and on long lines the mark sits after the element name so it stays visible. When the app is closed, Highlight and Check say so and ask you to start it.
+
 ## [0.3.0rc2] - 2026-12-05
 
 Second 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc2"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc2"`) for WebView2 content.
