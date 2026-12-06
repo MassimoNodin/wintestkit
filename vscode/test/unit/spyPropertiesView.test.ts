@@ -121,6 +121,32 @@ const hostSession = (): Message[] => [
 ];
 
 describe("Properties during test recovery", () => {
+  it.each([400, 3000])("holds all rows and scroll %i through a changed node id and partial reads", (scrollTop) => {
+    const view = open("properties-view", { sidebarShowAll: true });
+    view.send(...hostSession());
+    Object.defineProperty(view.doc, "scrollingElement", { value: view.doc.documentElement });
+    view.doc.documentElement.scrollTop = scrollTop;
+    const rows = view.text("#sidebar-rows");
+    expect(rows).toContain("ContentTemplate");
+    view.send(managed({ sequence: 2, pausedForTests: true, object: undefined, rows: [] }));
+    expect(view.text("#sidebar-rows")).toBe(rows);
+    expect(view.doc.documentElement.scrollTop).toBe(scrollTop);
+    view.send({ type: "roots", nodes: [windowNode], keep: true },
+      { type: "selectionPending", nodeId: "presenter2", previousNodeId: "presenter", keep: true },
+      managed({ sequence: 3, pausedForTests: true, object: undefined, rows: [] }),
+      { type: "selected", nodeId: "presenter2", properties: presenterProperties });
+    expect(view.text("#sidebar-rows")).toBe(rows);
+    expect(view.text("#properties-view-status")).not.toContain("Loading properties");
+    expect(view.text("#sidebar-empty")).not.toContain("Select an object to inspect its properties.");
+    view.send({ type: "allProperties", nodeId: "presenter2", properties: presenterProperties },
+      managed({ sequence: 4, pausedForTests: false, object: undefined, rows: [] }));
+    expect(view.text("#sidebar-rows")).toBe(rows);
+    view.send(managed({ sequence: 5, rows: [{ member: member("Content"), value: { status: "ok", kind: "string", scalar: "Updated", runtimeType: "System.String" } }] }));
+    expect(view.text("#sidebar-rows")).toContain("ContentTemplate");
+    expect(view.text("#sidebar-rows")).toContain("Updated");
+    expect(view.doc.documentElement.scrollTop).toBe(scrollTop);
+    expect(view.errors).toEqual([]);
+  });
   it("keeps the same selection visible until refreshed, and clears for another", () => {
     const view = open("properties-view");
     view.send(...hostSession());

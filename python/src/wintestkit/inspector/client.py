@@ -467,9 +467,12 @@ class InspectorClient:
                     "Inspector hello process identity mismatch", code="processReused"
                 )
             if hello.agent_version != agent_version:
+                from wintestkit.inspector.messages import version_mismatch_title
+
                 raise InspectorUnavailableError(
                     "Inspector agent version mismatch; restart the application",
                     code="agentVersionMismatch",
+                    title=version_mismatch_title(hello.agent_version, agent_version),
                 )
             if check_agent is not None:
                 check_agent(hello)

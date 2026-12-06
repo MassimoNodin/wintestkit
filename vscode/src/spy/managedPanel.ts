@@ -73,8 +73,9 @@ export class ManagedPanel {
   private makeRows(items: Member[]): Row[] { return items.map((member) => ({ id: String(++this.rowSequence), member })); }
   constructor(private inspector: ManagedInspector, private send: (message: unknown) => void) { this.publish(); }
   private pausedForTests = false;
+  private selectionLoaded = false;
   async pauseForTests(): Promise<{ pid: number; creationTimeUtc: string } | undefined> {
-    this.pausedForTests = true; this.epoch++; this.autoRun++; this.picking = false;
+    this.pausedForTests = true; this.epoch++; this.autoRun++; this.picking = false; this.selectionLoaded = false;
     this.object = undefined; this.rows = []; this.page = undefined; this.canInvoke = false;
     this.clearMethods(); this.bindings = []; this.bindingRows = []; this.clearStyling();
     this.publish();
@@ -84,11 +85,11 @@ export class ManagedPanel {
   resumeAfterTests(): void { this.pausedForTests = false; this.inspector.resumeAfterTests(); this.publish(); }
   private busyRead = false;
   private picking = false;
-  private publish(): void { const rows = (items: Row[]): unknown[] => items.map(({ page, itemPage, children, ...row }) => ({ ...row, ...(itemPage ? { itemPage: { nextToken: !!itemPage.nextPageToken } } : {}), ...(children ? { children: rows(children) } : {}), ...(page ? { page: { complete: page.complete, nextToken: !!page.nextToken } } : {}) })); this.send({ type: "managedPanel", visible: this.inspector.visible, loading: this.picking, pausedForTests: this.pausedForTests, state: this.picking ? "" : this.inspector.state, failure: this.picking || this.pausedForTests ? undefined : this.inspector.failure, install: MANAGED_INSTALL_HINT, object: this.object, rows: rows(this.rows), page: this.page && { complete: this.page.complete, nextToken: !!this.page.nextToken, diagnostics: this.page.diagnostics }, methods: { status: this.methodsStatus, items: this.methods, canInvoke: this.canInvoke && this.inspector.state === "ready", invoking: this.invoking, invocation: this.invocation, page: this.methodsPage && { complete: this.methodsPage.complete, nextToken: !!this.methodsPage.nextToken, diagnostics: this.methodsPage.diagnostics } }, bindings: this.bindings, bindingObjects: rows(this.bindingRows), styling: this.styling, stylingObjects: rows(this.stylingRows), events: this.events, busyRead: this.busyRead, readRemaining: this.objectGroups().some(({ rows }) => rows.some((row) => this.autoEligible(row) && ((!row.value && row.autoStatus === "timed out") || row.value?.status === "timeout"))), sequence: ++panelSequence }); }
+  private publish(): void { const rows = (items: Row[]): unknown[] => items.map(({ page, itemPage, children, ...row }) => ({ ...row, ...(itemPage ? { itemPage: { nextToken: !!itemPage.nextPageToken } } : {}), ...(children ? { children: rows(children) } : {}), ...(page ? { page: { complete: page.complete, nextToken: !!page.nextToken } } : {}) })); this.send({ type: "managedPanel", visible: this.inspector.visible, loading: this.picking, pausedForTests: this.pausedForTests, selectionLoaded: this.selectionLoaded, state: this.picking ? "" : this.inspector.state, failure: this.picking || this.pausedForTests ? undefined : this.inspector.failure, install: MANAGED_INSTALL_HINT, object: this.object, rows: rows(this.rows), page: this.page && { complete: this.page.complete, nextToken: !!this.page.nextToken, diagnostics: this.page.diagnostics }, methods: { status: this.methodsStatus, items: this.methods, canInvoke: this.canInvoke && this.inspector.state === "ready", invoking: this.invoking, invocation: this.invocation, page: this.methodsPage && { complete: this.methodsPage.complete, nextToken: !!this.methodsPage.nextToken, diagnostics: this.methodsPage.diagnostics } }, bindings: this.bindings, bindingObjects: rows(this.bindingRows), styling: this.styling, stylingObjects: rows(this.stylingRows), events: this.events, busyRead: this.busyRead, readRemaining: this.objectGroups().some(({ rows }) => rows.some((row) => this.autoEligible(row) && ((!row.value && row.autoStatus === "timed out") || row.value?.status === "timeout"))), sequence: ++panelSequence }); }
   select(node?: string, wpf = false): void {
     if (this.node === node && !wpf && !this.picking) return;
     if (node && node !== this.node && this.inspector.state === "detached (idle)") this.picking = true;
-    this.busyRead = false; this.node = node; const epoch = ++this.epoch; this.canInvoke = false;
+    this.busyRead = false; this.node = node; const epoch = ++this.epoch; this.canInvoke = false; this.selectionLoaded = false;
     void this.inspector.clearSpy(); this.object = undefined; this.rows = []; this.page = undefined;
     this.clearMethods(); this.bindings = []; this.bindingRows = []; this.clearStyling();
     const selected = this.inspector.select(node); this.publish();
@@ -104,6 +105,7 @@ export class ManagedPanel {
       this.object = mapping?.status === "exact" ? mapping.object : undefined;
       this.picking = false; this.publish();
       if (node && this.object) await this.loadSelection(epoch, node, this.object);
+      if (epoch === this.epoch) { this.selectionLoaded = true; this.publish(); }
     });
   }
   /** Drop the old selection before a pick walks the tree. */

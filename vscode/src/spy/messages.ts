@@ -70,7 +70,7 @@ export type SpyResponse =
   | { type: "propertiesVisibility"; visible: boolean }
   | { type: "pickedObjectGone"; nodeId: string }
   | { type: "selectionCleared" }
-  | { type: "selectionPending"; nodeId: string; keep?: boolean }
+  | { type: "selectionPending"; nodeId: string; keep?: boolean; previousNodeId?: string }
   | { type: "wpfDetails"; nodeId: string; missing: boolean; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }
   | { type: "objectPreview"; nodeId: string; preview?: PreviewImages; reason?: string }
   | { type: "selectionRestored"; nodeId: string }

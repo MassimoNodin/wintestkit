@@ -13,6 +13,13 @@
   // Managed inspection is kept separate from the UI Automation property view.
   let managedSnapshot;
   let heldManaged;
+  let testRecoveryPlace;
+  let testRecoveryFull = false;
+  let testRecoverySelected = false;
+  let testRecoveryManagedReady = false;
+  let testRecoveryTimer;
+  /** Stop holding the old Properties rows, for when the re-read after a test run fails or never finishes. */
+  function dropTestRecovery() { clearTimeout(testRecoveryTimer); testRecoveryTimer = undefined; if (!testRecoveryPlace) return; testRecoveryPlace = undefined; heldManaged = undefined; renderSidebar(); }
   let managedSequence = -1;
   const managedMessages = {
     "not enabled": "Enable the inspector in repository settings, then attach.",
@@ -88,7 +95,33 @@
   element("managed-install-copy").addEventListener("click", () => post("copy", { text: 'pip install "wintestkit[inspector]"' }));
   element("managed-search").addEventListener("input", renderManaged);
   element("managed-read-visible").addEventListener("click", () => { const checks = [...document.querySelectorAll("#managed-groups .managed-check:checked")].filter((check) => !check.disabled).slice(0, 32); if (checks.length) post("managedReadVisible", { memberKeys: checks.map((check) => check.dataset.key), scopes: checks.map((check) => check.dataset.scope) }); });
-  window["addEventListener"]("message", (event) => { const data = event.data; if (data?.type === "managedReadComplete") { renderSidebar(); pendingReadPlace = undefined; return; } if (data?.type !== "managedPanel" || data.sequence < managedSequence) return; managedSequence = data.sequence; if (data.pausedForTests && managedSnapshot?.object) heldManaged = managedSnapshot; if (heldManaged && !data.object && !data.failure) managedSnapshot = { ...data, object: heldManaged.object, rows: heldManaged.rows, page: heldManaged.page, bindings: heldManaged.bindings, bindingObjects: heldManaged.bindingObjects, styling: heldManaged.styling, stylingObjects: heldManaged.stylingObjects }; else { managedSnapshot = data; if (!data.pausedForTests) heldManaged = undefined; } renderManaged(); renderSidebar(); });
+  window["addEventListener"]("message", (event) => {
+    const data = event.data;
+    if (data?.type === "managedReadComplete") { renderSidebar(); pendingReadPlace = undefined; return; }
+    if (data?.type !== "managedPanel" || data.sequence < managedSequence) return;
+    managedSequence = data.sequence;
+    if (data.pausedForTests && !testRecoveryPlace && selectedProperties) {
+      testRecoveryPlace = { place: readerPlace(), rows: new Map([...element("sidebar-rows").querySelectorAll("tr.sidebar-row")].map(row => [row.dataset.key, row.cloneNode(true)])) };
+      heldManaged = managedSnapshot;
+      testRecoveryFull = false; testRecoverySelected = false; testRecoveryManagedReady = false; clearTimeout(testRecoveryTimer); testRecoveryTimer = undefined;
+    }
+    if (testRecoveryPlace && !data.pausedForTests && !testRecoveryTimer) testRecoveryTimer = setTimeout(dropTestRecovery, 10000);
+    if (testRecoveryPlace && data.object && data.rows?.length) testRecoveryManagedReady = true;
+    if (testRecoveryPlace && testRecoverySelected && !data.pausedForTests && data.selectionLoaded) {
+      testRecoveryManagedReady = true;
+      if (!data.object) heldManaged = undefined;
+    }
+    if (heldManaged && !data.failure) {
+      const oldRows = new Map((heldManaged.rows || []).map(row => [row.member.memberKey, row]));
+      const rows = (data.rows || []).map(row => { const old = oldRows.get(row.member.memberKey); oldRows.delete(row.member.memberKey); return old ? { ...row, value: row.value || old.value, children: row.children || old.children } : row; });
+      managedSnapshot = { ...data, object: data.object || heldManaged.object, rows: [...rows, ...oldRows.values()], page: data.page || heldManaged.page, bindings: data.bindings?.length ? data.bindings : heldManaged.bindings, bindingObjects: data.bindingObjects?.length ? data.bindingObjects : heldManaged.bindingObjects, styling: data.styling || heldManaged.styling, stylingObjects: data.stylingObjects?.length ? data.stylingObjects : heldManaged.stylingObjects };
+      if (!data.pausedForTests && testRecoveryManagedReady && !oldRows.size && (data.rows || []).every(row => row.value || row.autoStatus || !heldManaged.rows?.find(old => old.member.memberKey === row.member.memberKey && old.value))) heldManaged = undefined;
+    } else managedSnapshot = data;
+    renderManaged();
+    const recovering = !!testRecoveryPlace;
+    if (recovering) finishTestRecovery(data);
+    if (!recovering || testRecoveryPlace) renderSidebar();
+  });
 
   let tutorialView;
   let tutorialTarget;
@@ -1599,7 +1632,27 @@
   document.addEventListener("scroll", scheduleSticky, { capture: true, passive: true });
   window.addEventListener("resize", scheduleSticky);
   let pendingReadPlace;
+  function finishTestRecovery(data) {
+    if (!testRecoveryPlace || !testRecoverySelected || !testRecoveryFull || data?.pausedForTests) return;
+    if (selectedWpf && heldManaged?.object && !data?.failure && !testRecoveryManagedReady) return;
+    const saved = testRecoveryPlace;
+    testRecoveryPlace = undefined; clearTimeout(testRecoveryTimer); testRecoveryTimer = undefined;
+    pendingReadPlace = saved.place;
+    renderSidebar();
+    for (const [key, old] of saved.rows) {
+      const row = rowByKey(key);
+      if (row && row.querySelector("td")?.textContent?.trim() === "Unknown") row.querySelector("td").replaceWith(old.querySelector("td"));
+    }
+    keepReaderPlace(saved.place); pendingReadPlace = undefined;
+  }
   function renderSidebar() {
+    if (testRecoveryPlace) {
+      element("sidebar-attach-status").textContent = managedSnapshot?.pausedForTests ? "Paused while tests run." : "";
+      element("wpf-details-note").hidden = !managedSnapshot?.pausedForTests;
+      element("wpf-details-attach").hidden = true;
+      sidebarActions.hidden = true;
+      return;
+    }
     const body = element("sidebar-rows"), empty = element("sidebar-empty");
     const place = pendingReadPlace || readerPlace();
     const focusedKey = document.activeElement?.closest?.("tr.sidebar-row")?.dataset?.key;
@@ -2590,7 +2643,7 @@
       return;
     }
     if (message.type === "selectionCleared") {
-      heldManaged = undefined;
+      heldManaged = undefined; testRecoveryPlace = undefined;
       selected = undefined;
       hasDetails = false;
       selecting = false;
@@ -2601,7 +2654,7 @@
       renderStatus();
       return;
     }
-    if (message.type === "selectionPending") { if (message.keep && message.nodeId === selected) { focusSelected(message.nodeId); return; } heldManaged = undefined; if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").textContent = "Loading properties\u2026"; element("properties-view-status").hidden = false; clearProperties(); suggestion = undefined; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderStatus(); return; }
+    if (message.type === "selectionPending") { if (message.keep && selected && (message.previousNodeId || message.nodeId) === selected) { propertiesNodeId = message.nodeId; inputSelection = message.nodeId; focusSelected(message.nodeId); return; } heldManaged = undefined; testRecoveryPlace = undefined; if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").textContent = "Loading properties\u2026"; element("properties-view-status").hidden = false; clearProperties(); suggestion = undefined; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderStatus(); return; }
     if (message.type === "progress") {
       if (!message.done && message.completed === 0 && message.target === "tree")
         element("enumeration-status").hidden = true;
@@ -2659,6 +2712,7 @@
       if (inPlace) { treeRevision = message.revision; refreshRun = undefined; }
       const before = inPlace && message.refresh ? { rows: new Set([...nodes.values()].map((entry) => entry.row)), ids: new Map([...nodes].map(([id, entry]) => [id, entry.row])) } : undefined;
       if (!inPlace && !message.keep) {
+      testRecoveryPlace = undefined; heldManaged = undefined;
       refreshRun = undefined;
       element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true;
       element("object-preview").hidden = true;
@@ -2844,7 +2898,10 @@
       renderStatus();
     } else if (message.type === "allProperties") {
       if (message.nodeId !== selected) return;
-      selectedProperties = message.properties; renderSidebar();
+      selectedProperties = message.properties; testRecoveryFull = true;
+      const recovering = !!testRecoveryPlace;
+      if (recovering) finishTestRecovery(managedSnapshot);
+      if (!recovering || testRecoveryPlace) renderSidebar();
       showProperties(isManaged(message.properties.source) && message.properties.uia ? message.properties.uia : message.properties);
       if (isManaged(message.properties.source) && message.properties.uiaMapped) table("wpf-uia-properties", { "Control type": message.properties.info.controlType, "Class name": message.properties.uia?.properties?.ClassName, Patterns: message.properties.info.patterns?.join(", ") || "None", ...message.properties.uia?.properties });
       const info = message.properties.info;
@@ -2857,6 +2914,7 @@
       });
       renderStatus();
     } else if (message.type === "selected") {
+      if (testRecoveryPlace) testRecoverySelected = true;
       detailsFailure = undefined; treeFailure = undefined; treeError = "";
       element("properties-view-status").replaceChildren();
       element("properties-view-status").hidden = true;
@@ -2974,7 +3032,7 @@
       if (entry) revealLabels([entry.row]);
     } else if (message.type === "error") {
       revealNote = "";
-      if (failureTarget === "details") { detailsFailure = message.failure; hasDetails = false; selecting = false; } else treeFailure = message.failure;
+      if (failureTarget === "details") { detailsFailure = message.failure; hasDetails = false; selecting = false; dropTestRecovery(); } else treeFailure = message.failure;
       if (propertiesView && failureTarget === "details") renderObjectPreview(undefined, undefined);
       if (propertiesView) { element("properties-view-status").textContent = message.failure ? message.failure.title + " " + message.failure.nextStep : message.message; element("properties-view-status").hidden = false; if (message.failure) element("properties-view-status").append(" ", failureButtons(message.failure)); }
       if (failureTarget === "details") detailsError = message.message || message.failure?.title || "Could not inspect this element.";

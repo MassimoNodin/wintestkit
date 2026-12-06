@@ -3472,6 +3472,20 @@ describe("Spy view bridge", () => {
       fixture.provider.dispose();
     });
 
+    it("keeps the restored selection when recovery assigns new node ids", async () => {
+      let generation = 1;
+      serve({ generation: () => generation });
+      const fixture = await create();
+      await selectSave(fixture);
+      generation = 2;
+      const host = fixture.provider as unknown as { testPause: unknown; recoverStale(): Promise<void> };
+      host.testPause = { count: 0 };
+      const start = fixture.sent.length;
+      await host.recoverStale();
+      expect(fixture.sent.slice(start)).toContainEqual({ type: "selectionPending", nodeId: "save2", previousNodeId: "save1", keep: true });
+      fixture.provider.dispose();
+    });
+
     it("rebuilds expanded paths and restores the selection after a stale session", async () => {
       let generation = 1;
       serve({ branch: true, generation: () => generation });

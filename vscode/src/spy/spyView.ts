@@ -1429,7 +1429,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (!current || stale()) return;
       const previousPick = this.pickedPoint;
       if (previousPick) this.pickedPoint = { ...previousPick, nodeId: current.nodeId };
-      await this.handle({ type: "select", nodeId: current.nodeId }, !!previousPick, !!this.testPause && this.recovering && current.nodeId === this.selectedNodeId);
+      await this.handle({ type: "select", nodeId: current.nodeId }, !!previousPick, !!this.testPause && this.recovering && !!this.selectedNodeId);
       this.post({ type: "selectionRestored", nodeId: current.nodeId });
     } catch (error) {
       if (!stale()) {
@@ -2063,8 +2063,9 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (message.type === "select") {
       if (!restoringPick) this.pickedPoint = undefined;
       this.suggestion = undefined;
+      const previousNodeId = this.selectedNodeId;
       this.selectedNodeId = message.nodeId;
-      this.post({ type: "selectionPending", nodeId: message.nodeId, ...(keepSelection ? { keep: true } : {}) });
+      this.post({ type: "selectionPending", nodeId: message.nodeId, ...(keepSelection ? { keep: true, ...(previousNodeId !== message.nodeId ? { previousNodeId } : {}) } : {}) });
       this.managedPanel?.select(message.nodeId);
       if (message.path) this.rememberSelection(message.path);
     }

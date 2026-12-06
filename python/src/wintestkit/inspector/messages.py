@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ntpath
+import re
 
 CATALOGUE: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "agentVersionMismatch": (
@@ -203,3 +204,21 @@ def inspector_message(code: str, app: str | None = None) -> tuple[str, str, list
     """Return the title, next step and action IDs for an inspector code."""
     title, step, actions = CATALOGUE.get(code, _FALLBACK)
     return render_message(title, app), render_message(step, app), list(actions)
+
+
+def version_mismatch_title(loaded: str, installed: str) -> str:
+    """Describe the direction only for versions whose ordering is understood."""
+    def parse(version: str) -> tuple[tuple[int, ...], int, int] | None:
+        match = re.fullmatch(r"(\d+(?:\.\d+)*)(?:(a|b|rc)(\d+))?", version)
+        if not match:
+            return None
+        parts = tuple(int(part) for part in match[1].split("."))
+        parts = parts + (0,) * max(0, 3 - len(parts))
+        return parts, {"a": 0, "b": 1, "rc": 2, None: 3}[match[2]], int(match[3] or 0)
+
+    old, new = parse(loaded), parse(installed)
+    direction = "different"
+    if old is not None and new is not None:
+        direction = "older" if old < new else "newer" if old > new else direction
+    article = "an" if direction == "older" else "a"
+    return f"{{app}} is using the inspector from {article} {direction} WinTestKit version."
