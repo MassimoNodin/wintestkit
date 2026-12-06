@@ -246,7 +246,7 @@ export class HighlightCommands implements vscode.Disposable {
     } catch (error) {
       const result = {
         status: "error" as const,
-        message: `Couldn't highlight ${target.qualname}. ${nextStepOf(error) ?? "Check that the app is running, then try again."}`,
+        message: `Couldn't highlight ${target.qualname}. ${error instanceof AppNotRunningError ? `${await configuredApp(project.root) ?? "The app"} isn't running. Start it, then try again.` : nextStepOf(error) ?? "Check that the app is running, then try again."}`,
         durationMs: 0,
         qualname: target.qualname,
       };
@@ -309,7 +309,7 @@ export class HighlightCommands implements vscode.Disposable {
         status: "error" as const,
         message: error instanceof RpcError && error.code === -32601
           ? `Couldn't check ${target.qualname}. Update WinTestKit and try again.`
-          : `Couldn't check ${target.qualname}. ${nextStepOf(error) ?? "Check that the app is running, then try again."}`,
+          : `Couldn't check ${target.qualname}. ${error instanceof AppNotRunningError ? `${await configuredApp(project.root) ?? "The app"} isn't running. Start it, then try again.` : nextStepOf(error) ?? "Check that the app is running, then try again."}`,
         durationMs: 0,
       };
       if (located && this.checks.setFeedback(located, "check", result, pendingStatus))

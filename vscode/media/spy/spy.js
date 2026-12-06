@@ -12,6 +12,7 @@
   };
   // Managed inspection is kept separate from the UI Automation property view.
   let managedSnapshot;
+  let heldManaged;
   let managedSequence = -1;
   const managedMessages = {
     "not enabled": "Enable the inspector in repository settings, then attach.",
@@ -87,7 +88,7 @@
   element("managed-install-copy").addEventListener("click", () => post("copy", { text: 'pip install "wintestkit[inspector]"' }));
   element("managed-search").addEventListener("input", renderManaged);
   element("managed-read-visible").addEventListener("click", () => { const checks = [...document.querySelectorAll("#managed-groups .managed-check:checked")].filter((check) => !check.disabled).slice(0, 32); if (checks.length) post("managedReadVisible", { memberKeys: checks.map((check) => check.dataset.key), scopes: checks.map((check) => check.dataset.scope) }); });
-  window["addEventListener"]("message", (event) => { const data = event.data; if (data?.type === "managedReadComplete") { renderSidebar(); pendingReadPlace = undefined; return; } if (data?.type !== "managedPanel" || data.sequence < managedSequence) return; managedSequence = data.sequence; managedSnapshot = data; renderManaged(); renderSidebar(); });
+  window["addEventListener"]("message", (event) => { const data = event.data; if (data?.type === "managedReadComplete") { renderSidebar(); pendingReadPlace = undefined; return; } if (data?.type !== "managedPanel" || data.sequence < managedSequence) return; managedSequence = data.sequence; if (data.pausedForTests && managedSnapshot?.object) heldManaged = managedSnapshot; if (heldManaged && !data.object && !data.failure) managedSnapshot = { ...data, object: heldManaged.object, rows: heldManaged.rows, page: heldManaged.page, bindings: heldManaged.bindings, bindingObjects: heldManaged.bindingObjects, styling: heldManaged.styling, stylingObjects: heldManaged.stylingObjects }; else { managedSnapshot = data; if (!data.pausedForTests) heldManaged = undefined; } renderManaged(); renderSidebar(); });
 
   let tutorialView;
   let tutorialTarget;
@@ -2589,6 +2590,7 @@
       return;
     }
     if (message.type === "selectionCleared") {
+      heldManaged = undefined;
       selected = undefined;
       hasDetails = false;
       selecting = false;
@@ -2599,7 +2601,7 @@
       renderStatus();
       return;
     }
-    if (message.type === "selectionPending") { if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").textContent = "Loading properties\u2026"; element("properties-view-status").hidden = false; clearProperties(); suggestion = undefined; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderStatus(); return; }
+    if (message.type === "selectionPending") { if (message.keep && message.nodeId === selected) { focusSelected(message.nodeId); return; } heldManaged = undefined; if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").textContent = "Loading properties\u2026"; element("properties-view-status").hidden = false; clearProperties(); suggestion = undefined; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderStatus(); return; }
     if (message.type === "progress") {
       if (!message.done && message.completed === 0 && message.target === "tree")
         element("enumeration-status").hidden = true;
@@ -2650,12 +2652,13 @@
       renderStatus();
     } else if (message.type === "roots" || message.type === "rootsDiff") {
       const inPlace = message.type === "rootsDiff";
+      if (message.keep && selected) selecting = true;
       if (inPlace && message.revision < treeRevision) return;
       treeError = ""; treeFailure = undefined; revealNote = ""; hint("");
       if (inPlace && message.refresh) { detailsError = ""; detailsFailure = undefined; element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true; }
       if (inPlace) { treeRevision = message.revision; refreshRun = undefined; }
       const before = inPlace && message.refresh ? { rows: new Set([...nodes.values()].map((entry) => entry.row)), ids: new Map([...nodes].map(([id, entry]) => [id, entry.row])) } : undefined;
-      if (!inPlace) {
+      if (!inPlace && !message.keep) {
       refreshRun = undefined;
       element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true;
       element("object-preview").hidden = true;
@@ -2709,7 +2712,7 @@
         refreshRun = { revision: message.revision, before, queue: [...nodes.values()].filter((entry) => !entry.root && entry.loaded && entry.open && nodes.get(entry.parentId)?.root).map((entry) => entry.node.nodeId), pending: 0 };
         pumpRefresh();
       }
-      if (!inPlace) {
+      if (!inPlace && !message.keep) {
       for (const id of [
         "properties",
         "state-properties",

@@ -70,7 +70,7 @@ export type SpyResponse =
   | { type: "propertiesVisibility"; visible: boolean }
   | { type: "pickedObjectGone"; nodeId: string }
   | { type: "selectionCleared" }
-  | { type: "selectionPending"; nodeId: string }
+  | { type: "selectionPending"; nodeId: string; keep?: boolean }
   | { type: "wpfDetails"; nodeId: string; missing: boolean; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }
   | { type: "objectPreview"; nodeId: string; preview?: PreviewImages; reason?: string }
   | { type: "selectionRestored"; nodeId: string }
@@ -110,7 +110,7 @@ export type SpyResponse =
       treeWidth?: number;
       showRefreshCounts?: boolean;
     }
-  | { type: "roots"; nodes: NodeInfo[] }
+  | { type: "roots"; nodes: NodeInfo[]; keep?: boolean }
   | { type: "rootsDiff"; nodes: NodeInfo[]; revision: number; refresh?: boolean }
   | { type: "childrenDiff"; nodeId: string; nodes: NodeInfo[]; revision: number; nextPageToken?: string; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }
   | { type: "children"; nodeId: string; nodes: NodeInfo[]; expanded?: boolean; append?: boolean; nextPageToken?: string; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }

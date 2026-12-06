@@ -120,6 +120,22 @@ const hostSession = (): Message[] => [
   { type: "objectPreview", nodeId: "presenter", reason: "No preview was returned. Try again." },
 ];
 
+describe("Properties during test recovery", () => {
+  it("keeps the same selection visible until refreshed, and clears for another", () => {
+    const view = open("properties-view");
+    view.send(...hostSession());
+    const rows = view.text("#sidebar-rows");
+    view.send(managed({ sequence: 2, pausedForTests: true, object: undefined, rows: [] }));
+    expect(view.text("#sidebar-rows")).toBe(rows);
+    view.send({ type: "roots", nodes: [windowNode], keep: true }, { type: "selectionPending", nodeId: "presenter", keep: true });
+    expect(view.text("#sidebar-rows")).toBe(rows);
+    expect(view.text("#properties-view-status")).not.toContain("Loading properties");
+    view.send({ type: "selectionPending", nodeId: "border", keep: true });
+    expect(view.text("#properties-view-status")).toContain("Loading properties");
+    expect(view.errors).toEqual([]);
+  });
+});
+
 describe("Properties sidebar controls", () => {
   it("places the actions after the preview mode and dismisses them after use, Escape, or an outside click", () => {
     const view = open("properties-view");

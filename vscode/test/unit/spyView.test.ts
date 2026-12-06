@@ -3459,6 +3459,19 @@ describe("Spy view bridge", () => {
       return vi.waitFor(() => expect(selected(fixture)).toEqual(["save1"]));
     };
 
+    it("keeps the selected properties during test resume recovery", async () => {
+      serve();
+      const fixture = await create();
+      await selectSave(fixture);
+      const host = fixture.provider as unknown as { testPause: unknown; recoverStale(): Promise<void> };
+      host.testPause = { count: 0 };
+      const start = fixture.sent.length;
+      await host.recoverStale();
+      expect(fixture.sent.slice(start)).toContainEqual(expect.objectContaining({ type: "roots", keep: true }));
+      expect(fixture.sent.slice(start)).toContainEqual({ type: "selectionPending", nodeId: "save1", keep: true });
+      fixture.provider.dispose();
+    });
+
     it("rebuilds expanded paths and restores the selection after a stale session", async () => {
       let generation = 1;
       serve({ branch: true, generation: () => generation });

@@ -520,7 +520,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       void this.view.webview.postMessage(message);
     }
     if (message.type === "propertiesVisibility") return;
-    if (message.type === "roots" || message.type === "selectionCleared") {
+    if ((message.type === "roots" && !message.keep) || message.type === "selectionCleared") {
       this.selectedNodeId = undefined;
       this.previewRevision++;
       this.currentPreview = undefined;
@@ -530,7 +530,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     const locatorTypes = ["suggestion", "suggestionLoading", "suggestionUnavailable"];
     if (message.type === "selectionPending" || message.type === "selected") {
-      this.propertiesHistory = this.propertiesHistory.filter((item) => !["selected", "selectionPending", "pickedObjectGone", "allProperties", "propertiesLoading", "progress", "error", "definitions", ...locatorTypes].includes(item.type));
+      if (message.type !== "selectionPending" || !message.keep) this.propertiesHistory = this.propertiesHistory.filter((item) => !["selected", "selectionPending", "pickedObjectGone", "allProperties", "propertiesLoading", "progress", "error", "definitions", ...locatorTypes].includes(item.type));
       if (message.type === "selectionPending") {
         void this.revealProperties();
         if (!deferManagedSelection) this.managedPanel?.select(message.nodeId);
@@ -1117,7 +1117,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         this.disconnectedProcess = undefined;
       }
       if (inPlace) this.post({ type: "rootsDiff", nodes, revision, refresh: true });
-      else this.post({ type: "roots", nodes });
+      else this.post({ type: "roots", nodes, ...(this.testPause && this.recovering && this.selectedNodeId && this.recallSelection()?.length ? { keep: true } : {}) });
       if (!inPlace) this.treeProcesses.clear();
       this.loaded = true;
       this.trackNodes(client, nodes, !inPlace);
@@ -1421,7 +1421,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
             await this.handle({ type: "select", nodeId: current.nodeId });
             this.post({ type: "selectionRestored", nodeId: current.nodeId });
             void vscode.window.showWarningMessage("The selected object no longer exists. Spy selected its closest surviving ancestor.");
-          } else this.selectionNotFound(path);
+          } else { if (this.testPause && this.recovering) this.post({ type: "selectionCleared" }); this.selectionNotFound(path); }
           return;
         }
         current = match;
@@ -1429,7 +1429,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (!current || stale()) return;
       const previousPick = this.pickedPoint;
       if (previousPick) this.pickedPoint = { ...previousPick, nodeId: current.nodeId };
-      await this.handle({ type: "select", nodeId: current.nodeId }, !!previousPick);
+      await this.handle({ type: "select", nodeId: current.nodeId }, !!previousPick, !!this.testPause && this.recovering && current.nodeId === this.selectedNodeId);
       this.post({ type: "selectionRestored", nodeId: current.nodeId });
     } catch (error) {
       if (!stale()) {
@@ -1865,7 +1865,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (this.generatingLocatorFor === selection) this.generatingLocatorFor = undefined;
     }
   }
-  private async handle(message: SpyRequest, restoringPick = false): Promise<void> {
+  private async handle(message: SpyRequest, restoringPick = false, keepSelection = false): Promise<void> {
     if (message.type === "errorAction") {
       const entry = this.failureActions.get(message.failureId);
       if (!entry) return;
@@ -2064,7 +2064,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (!restoringPick) this.pickedPoint = undefined;
       this.suggestion = undefined;
       this.selectedNodeId = message.nodeId;
-      this.post({ type: "selectionPending", nodeId: message.nodeId });
+      this.post({ type: "selectionPending", nodeId: message.nodeId, ...(keepSelection ? { keep: true } : {}) });
       this.managedPanel?.select(message.nodeId);
       if (message.path) this.rememberSelection(message.path);
     }

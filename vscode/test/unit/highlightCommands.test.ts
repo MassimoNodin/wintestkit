@@ -69,6 +69,7 @@ const target = { file: page.file, qualname: page.elements[0].qualname };
 let commands: HighlightCommands;
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.mocked(readConfiguration).mockResolvedValue({ launch: "per-test" });
   mocks.request.mockReset();
   mocks.info.mockReset();
   mocks.feedback.mockReturnValue(true);
@@ -144,6 +145,17 @@ describe("editor highlight commands", () => {
       { resourceUri: expect.anything() },
     );
   });
+  it.each(["highlightElement", "checkElement"])('names a stopped app in %s feedback', async (command) => {
+    vi.mocked(readConfiguration).mockResolvedValue({ "app.path": "C:/apps/Demo.exe" });
+    mocks.request.mockRejectedValueOnce(new RpcError(-32002, "Not running"));
+    mocks.info.mockResolvedValue(undefined);
+    await mocks.commands.get(`wintestkit.${command}`)?.(target);
+    const action = command === "highlightElement" ? "highlight" : "check";
+    expect(mocks.feedback).toHaveBeenCalledWith(expect.anything(), action, expect.objectContaining({
+      message: `Couldn't ${action} ${target.qualname}. Demo isn't running. Start it, then try again.`,
+    }), expect.anything());
+  });
+
   it("does not retry when the staged launch command fails", async () => {
     mocks.request.mockRejectedValueOnce(new RpcError(-32002, "Not running"));
     mocks.info.mockResolvedValue("Start the application");
