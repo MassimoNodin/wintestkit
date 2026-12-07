@@ -1,11 +1,14 @@
-"""UI test automation for Windows WPF applications."""
+"""UI test automation for Windows WPF applications.
+
+PYTEST_DONT_REWRITE
+"""
 
 from __future__ import annotations
 
 import importlib
 from typing import TYPE_CHECKING, Any
 
-__version__ = "0.3.0rc3"
+__version__ = "0.3.0rc4"
 
 if TYPE_CHECKING:
     from wintestkit import clipboard as clipboard
@@ -65,11 +68,14 @@ if TYPE_CHECKING:
     from wintestkit.finders import find as find
     from wintestkit.finders import find_all_children as find_all_children
     from wintestkit.finders import find_child as find_child
+    from wintestkit.finders import find_child_ex as find_child_ex
+    from wintestkit.finders import find_ex as find_ex
     from wintestkit.managed import Decimal as Decimal
     from wintestkit.managed import Double as Double
     from wintestkit.managed import Enum as Enum
     from wintestkit.managed import Int32 as Int32
     from wintestkit.managed import Int64 as Int64
+    from wintestkit.managed import ManagedObject as ManagedObject
     from wintestkit.managed import Null as Null
     from wintestkit.managed import Single as Single
     from wintestkit.model import BoundControl as BoundControl
@@ -129,6 +135,7 @@ __all__ = [
     "Int64",
     "ListBox",
     "ListItem",
+    "ManagedObject",
     "Menu",
     "Null",
     "Page",
@@ -154,6 +161,8 @@ __all__ = [
     "find",
     "find_all_children",
     "find_child",
+    "find_child_ex",
+    "find_ex",
     "keyboard",
     "load_config",
     "log",
@@ -164,6 +173,7 @@ __all__ = [
 # Public names are imported lazily so that merely loading the pytest plugin (which happens in
 # every pytest run once wintestkit is installed) does not initialise COM or import UI Automation.
 _LAZY: dict[str, tuple[str, str]] = {
+    "ManagedObject": ("wintestkit.managed", "ManagedObject"),
     "Int32": ("wintestkit.managed", "Int32"),
     "Int64": ("wintestkit.managed", "Int64"),
     "Single": ("wintestkit.managed", "Single"),
@@ -232,6 +242,8 @@ _LAZY: dict[str, tuple[str, str]] = {
     "find": ("wintestkit.finders", "find"),
     "find_all_children": ("wintestkit.finders", "find_all_children"),
     "find_child": ("wintestkit.finders", "find_child"),
+    "find_child_ex": ("wintestkit.finders", "find_child_ex"),
+    "find_ex": ("wintestkit.finders", "find_ex"),
     "load_config": ("wintestkit.config", "load_config"),
 }
 

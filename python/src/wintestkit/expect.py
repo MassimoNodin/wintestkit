@@ -178,6 +178,8 @@ class Expectation:
         qualname = target.qualname
         has_argument = expected is not _NO_ARGUMENT
         shown = _describe(expected) if has_argument else ""
+        if method == "to_have_property" and extra is not None:
+            shown = f"{_describe(extra['name'])}, {shown}"
         call = f"expect({qualname}).{'not_.' if self._negate else ''}{method}({shown})"
         budget = self._budget()
         locator_text = describe_target(target)

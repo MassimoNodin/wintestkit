@@ -1845,6 +1845,22 @@ def test_window_move_resize_and_rect(owned):
         page.window.restore()
 
 
+def test_window_node_and_root_rect_match_uia_when_maximized(owned):
+    scope, path = owned
+    page = _main_window_page(scope)
+    with runtime.config_scope(config(path, "agent")):
+        page.window.maximize()
+        try:
+            node = scope.app.WPFObject("HwndSource: MainWindow", "WinTestKit WPF Fixture")
+            root = node.WPFObject("MainWindow", "WinTestKit WPF Fixture")
+            with runtime.config_scope(replace(config(path, "agent"), backend="uia")):
+                expected = page.window.rect
+            assert node.rect == expected
+            assert root.rect == expected
+        finally:
+            page.window.restore()
+
+
 def test_peerless_agent_parent_real(owned):
     from wintestkit.backends import WpfElement
 

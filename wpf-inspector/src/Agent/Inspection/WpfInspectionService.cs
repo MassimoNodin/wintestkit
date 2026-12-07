@@ -70,7 +70,7 @@ namespace WinTestKit.Inspector.Agent.Inspection
             ObjectRef actual = registry.Register(target, dispatcher, inspector.DescribeType(target.GetType()));
             if (actual.SessionId != handle.SessionId || actual.DispatcherId != handle.DispatcherId)
                 throw new ProtocolException(ErrorCodes.ObjectStale, "Unknown or stale object handle.");
-            return await writes.ExecuteWithResultAsync(dispatcher, target, operation, memberKey, values, deadline, timeoutMs, token, registry).ConfigureAwait(false);
+            return await writes.ExecuteWithResultAsync(dispatcher, target, operation, memberKey, values, deadline, timeoutMs, token, registry, actual).ConfigureAwait(false);
         }, ct);
 
         public Task<WriteCallResult> InvokeAsync(ObjectRef handle, string memberKey, IReadOnlyList<JsonNode> values, DateTime deadline, CancellationToken ct) => RunAsync(async token =>

@@ -1349,6 +1349,8 @@ class InspectorClient:
                     _write_scalar(item["value"])
                 elif "enum" in item:
                     _write_scalar(item["enum"])
+                elif "handle" in item:
+                    self._object_ref(ObjectRef.from_json(item["handle"]))
         except (ValueError, TypeError, OverflowError) as error:
             raise InspectorError(
                 "Invalid write arguments",

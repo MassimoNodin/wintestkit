@@ -28,6 +28,7 @@ from wintestkit.errors import (
     AmbiguousMatchWarning,
     AppNotRunningError,
     ElementNotFoundError,
+    InspectorError,
     InvalidLocatorError,
     LocatorError,
     UIAError,
@@ -61,10 +62,40 @@ def _matcher(value: Any) -> Any:
 
 def to_locator(props: str | Sequence[str], values: Any, *, depth: int | None = None) -> Locator:
     """Build an object-tree locator with a UIA fallback from shared locator names."""
+    positional_properties(props, values)  # type: ignore[arg-type]  # validate the original shape
     names = [props] if isinstance(props, str) else list(props)
-    fields = positional_properties(props, values)  # type: ignore[arg-type]
+    raw_values = [values] if isinstance(props, str) else list(values)
+    window_names = {"wndcaption", "wndclass", "controlid"}
+    if any(name.casefold() in window_names for name in names):
+        native = window_names | {"visible", "enabled", "visibleonscreen"}
+        if any(name.casefold() not in native for name in names):
+            raise InvalidLocatorError(
+                "Cannot combine native window properties with other properties. "
+                "Search in two steps."
+            )
+        return Locator(
+            where=tuple(zip(names, raw_values, strict=True)), depth=depth, tree="windows"
+        )
+    if len(names) == len(raw_values):
+        expanded_names: list[str] = []
+        expanded_values: list[Any] = []
+        from wintestkit.engine.legacy_names import LEGACY_NAMES, legacy_property
+
+        for name, value in zip(names, raw_values, strict=True):
+            if name.casefold() == "name" and not (
+                isinstance(value, str) and value.startswith("WPFObject(")
+            ):
+                pairs = [(name, value)]
+            elif name.casefold() in LEGACY_NAMES:
+                pairs = legacy_property(name, value, wildcards=False)
+            else:
+                pairs = [(name, value)]
+            expanded_names.extend(pair[0] for pair in pairs)
+            expanded_values.extend(pair[1] for pair in pairs)
+        names, raw_values = expanded_names, expanded_values
+    fields = positional_properties(names, raw_values)
     fallback_names = list(names)
-    fallback_values = [values] if isinstance(props, str) else list(values)
+    fallback_values = list(raw_values)
     for i, name in enumerate(names):
         if name == "WPFControlName":
             fallback_names[i] = "AutomationId"
@@ -164,6 +195,32 @@ def _first(locator: Locator) -> Locator:
     return first
 
 
+def _independent_match_count(candidates: list[Any]) -> int:
+    """Count matches outside the first match's subtree, with a bounded parent walk."""
+    if len(candidates) < 2:
+        return len(candidates)
+    first = candidates[0]
+    count = 1
+    remaining = 64
+    for candidate in candidates[1:]:
+        current = candidate
+        descendant = False
+        while remaining > 0:
+            remaining -= 1
+            try:
+                current = current.parent()
+            except (InspectorError, LocatorError, UIAError):
+                break
+            if current is None:
+                break
+            if first.same_as(current):
+                descendant = True
+                break
+        if not descendant:
+            count += 1
+    return count
+
+
 class _FirstElement(BoundElement):
     def __init__(self, page: Any, definition: Any, locator: Locator, *, warn: bool) -> None:
         super().__init__(page, definition, locator)
@@ -179,7 +236,7 @@ class _FirstElement(BoundElement):
                 "first. Use a more robust mapping: add identifying properties, scope it with "
                 "within=, or pass strict=True."
             )
-            log.warning(message)
+            log._report_warning(message)  # pyright: ignore[reportPrivateUsage]
             warnings.warn(message, AmbiguousMatchWarning, stacklevel=3)
 
     def resolve_once(self) -> Any:
@@ -190,7 +247,7 @@ class _FirstElement(BoundElement):
                 runtime.record_backend(element)
                 if self.definition.validate:
                     self.check_type(element)
-                self._warn(len(candidates))
+                self._warn(_independent_match_count(candidates))
                 return element
         return super().resolve_once()
 
@@ -200,10 +257,13 @@ def find_child(
     props: str | Sequence[str],
     values: Any,
     depth: int | None = 1,
+    refresh: bool = True,
     *,
     strict: bool = False,
 ) -> BoundElement:
     """Find a descendant lazily; depth 1 means direct children, None unlimited.
+
+    ``refresh`` is accepted for migration; bound elements re-resolve on every use.
 
     On WPF windows the search runs in the object tree (see ``to_locator``): depth counts its
     levels, and from an application depth 1 is the window nodes and depth 2 the root visuals.
@@ -231,9 +291,11 @@ def find_all_children(
     props: str | Sequence[str],
     values: Any,
     depth: int | None = 1,
+    refresh: bool = True,
 ) -> list[BoundElement]:
     """Snapshot matching descendants as indexed, re-resolving bound elements.
 
+    ``refresh`` has no effect: bound elements re-resolve on every use.
     Changes in tree order after this call can change what an index identifies.
     """
     result = _search(parent, to_locator(props, values, depth=depth))
@@ -241,13 +303,16 @@ def find_all_children(
 
 
 class _FindElement(_FirstElement):
-    def __init__(self, parent: BoundControl, descendant: BoundElement, locator: Locator) -> None:
+    def __init__(
+        self, parent: BoundControl, descendant: BoundElement, locator: Locator, *, strict: bool
+    ) -> None:
         super().__init__(
             descendant.page,
             descendant.definition,
             descendant.locator,
-            warn=not _explicit_ordinal(locator),
+            warn=not strict and not _explicit_ordinal(locator),
         )
+        self.strict = strict
         self.container = parent
         self.match_locator = locator
 
@@ -264,7 +329,17 @@ class _FindElement(_FirstElement):
         candidates = resolve_all(cast(Any, model)._scope(self.container.page), locator)
         if any(cast(Any, target).same_as(candidate) for candidate in candidates):
             descendants = resolve_all(cast(Any, model)._scope(self.page), self.locator)
-            self._warn(1 + len(descendants))
+            if self.strict and descendants:
+                raise AmbiguousElementError(
+                    Diagnostic(
+                        "ambiguous",
+                        "The parent and its descendants both match. Add identifying properties.",
+                        model.describe_target(self),
+                        "parent and descendants",
+                        1 + len(descendants),
+                    )
+                )
+            self._warn(_independent_match_count([target, *descendants]))
             return target
         return super().resolve_once()
 
@@ -274,21 +349,57 @@ def find(
     props: str | Sequence[str],
     values: Any,
     depth: int | None = 1,
+    refresh: bool = True,
+    *,
+    strict: bool = False,
 ) -> BoundElement:
     """Find the parent or its descendants, defaulting to a depth of 1.
 
+    ``refresh`` has no effect: bound elements re-resolve on every use.
     A bound parent is included. A Page or Scope without an element root starts at its window; on a
     WPF window the root visual is depth 1 of the object tree, so it can match; elsewhere the
     window itself cannot be included by the descendant resolver.
     """
-    child = find_child(parent, props, values, depth)
+    child = find_child(parent, props, values, depth, refresh, strict=strict)
     if isinstance(parent, PageObject):
         root = cast(Any, parent)._effective_root()
         if root is not None:
             parent = BoundElement(parent, root, cast(Any, model)._element_locator(parent, root))
     if isinstance(parent, BoundControl):
-        return _FindElement(parent, child, to_locator(props, values, depth=depth))
+        return _FindElement(parent, child, to_locator(props, values, depth=depth), strict=strict)
     return child
+
+
+def find_child_ex(
+    parent: BoundControl | PageObject | Scope | App,
+    props: str | Sequence[str],
+    values: Any,
+    depth: int | None = 1,
+    refresh: bool = True,
+    timeout_ms: float = 0,
+    *,
+    strict: bool = False,
+) -> BoundElement:
+    """Wait for a descendant and return its lazy element even if it is missing."""
+    result = find_child(parent, props, values, depth, refresh, strict=strict)
+    wait_property(result, "Exists", True, timeout_ms)
+    return result
+
+
+def find_ex(
+    parent: BoundControl | PageObject | Scope | App,
+    props: str | Sequence[str],
+    values: Any,
+    depth: int | None = 1,
+    refresh: bool = True,
+    timeout_ms: float = 0,
+    *,
+    strict: bool = False,
+) -> BoundElement:
+    """Wait for the parent or a descendant, returning its lazy element if missing."""
+    result = find(parent, props, values, depth, refresh, strict=strict)
+    wait_property(result, "Exists", True, timeout_ms)
+    return result
 
 
 # -- label steps: WPFObject(...) and Window(...) -------------------------------------------------
@@ -342,25 +453,64 @@ class _StepElement(BoundElement):
         self.origin = origin
         self.spec = spec
 
+    def named_error(self, error: LocatorError) -> LocatorError:
+        named = super().named_error(error)
+        for name in ("failed_parent", "failed_link", "failed_window_node", "failed_candidates"):
+            if hasattr(error, name):
+                setattr(named, name, getattr(error, name))
+        return named
+
     def resolve_once(self) -> Any:
         __tracebackhide__ = True
         try:
             return super().resolve_once()
         except ElementNotFoundError as error:
-            listing = self._siblings_text()
+            failed_link = getattr(error, "failed_link", None)
+            step = self
+            while failed_link is not None and step.locator != failed_link:
+                if not isinstance(step.origin, _StepElement):
+                    break
+                step = step.origin
+            listing = step._siblings_text(error)
             if listing:
                 diagnostic = replace(
-                    error.diagnostic, message=f"{error.diagnostic.message}; {listing}"
+                    error.diagnostic,
+                    message=(
+                        f"{error.diagnostic.message}; "
+                        f"failed step {labels.format_step(labels.make_step(step.spec))}; {listing}"
+                        if step.spec is not None
+                        else f"{error.diagnostic.message}; {listing}"
+                    ),
                 )
                 raise ElementNotFoundError(diagnostic) from None
             raise
 
-    def _siblings_text(self) -> str | None:
+    def _siblings_text(self, error: ElementNotFoundError) -> str | None:
         if self.origin is None or self.spec is None or diagnostics_are_quiet():
+            return None
+        parent = getattr(error, "failed_parent", None)
+        if parent is None and isinstance(self.origin, _StepElement):
             return None
         try:
             with diagnostic_query_budget(), runtime.existing_sessions_only():
-                children = _children_of_parent(self.origin)
+                candidates = getattr(error, "failed_candidates", None)
+                children = (
+                    [objects.Child(child, objects.read_node(child)) for child in candidates]
+                    if candidates is not None and not getattr(error, "failed_window_node", False)
+                    else objects.uia_children(uia_of(parent))
+                    if parent is not None and isinstance(self.spec, labels.WindowSpec)
+                    else objects.children_of(
+                        _app_of(self.origin),
+                        parent,
+                        window_node=getattr(error, "failed_window_node", False),
+                    )
+                    if parent is not None
+                    else objects.top_level_windows(_app_of(self.origin))
+                    if isinstance(self.spec, labels.WindowSpec) and isinstance(self.origin, App)
+                    else _children_of_parent(
+                        self.origin, native=isinstance(self.spec, labels.WindowSpec)
+                    )
+                )
         except WtkError:
             return None
         nodes = [child.node for child in children]
@@ -406,14 +556,17 @@ def _origin(parent: Parent) -> Parent:
     return parent
 
 
-def _children_of_parent(parent: Parent) -> list[objects.Child]:
+def _children_of_parent(parent: Parent, *, native: bool = False) -> list[objects.Child]:
     """The children of whatever a step is written below: the application, an element, a window."""
     __tracebackhide__ = True
     if isinstance(parent, App):
         return objects.children_of(parent, None)
     if isinstance(parent, BoundControl):
         node = is_window_node(parent.locator)
-        return objects.children_of(_app_of(parent), parent.resolve_once(), window_node=node)
+        resolved = parent.resolve_once()
+        if native:
+            return objects.uia_children(uia_of(resolved))
+        return objects.children_of(_app_of(parent), resolved, window_node=node)
     app = _app_of(parent)
     if isinstance(parent, BoundWindow):
         window_locator = parent.locator
@@ -423,6 +576,8 @@ def _children_of_parent(parent: Parent) -> list[objects.Child]:
         window_locator = parent.window
     root = route(resolve_window(app, window_locator))
     # On a WPF window the root visual is the (only) child of the window node.
+    if native:
+        return objects.uia_children(uia_of(root))
     return objects.children_of(app, root, window_node=isinstance(root, WpfElement))
 
 
@@ -441,7 +596,7 @@ def _object_locator(spec: labels.ObjectSpec, *, strict: bool) -> Locator:
     return Locator(where=tuple(where), tree="objects", depth=1, index=index)
 
 
-def _window_locator(spec: labels.WindowSpec, *, strict: bool) -> Locator:
+def _window_locator(spec: labels.WindowSpec, *, strict: bool, native: bool = False) -> Locator:
     if spec.index is not None:
         index: int | None = spec.index - 1
     else:
@@ -449,6 +604,7 @@ def _window_locator(spec: labels.WindowSpec, *, strict: bool) -> Locator:
     caption = _matcher(spec.caption) if spec.caption is not None else None
     return Locator(
         class_name=spec.cls,
+        tree="windows" if native else None,
         name=caption if spec.index is None else None,
         name_after_index=caption if spec.index is not None else None,
         depth=1,
@@ -478,7 +634,9 @@ def _object_step(parent: Parent, spec: labels.ObjectSpec, *, strict: bool = Fals
 
 def _window_step(parent: Parent, spec: labels.WindowSpec, *, strict: bool = False) -> Any:
     __tracebackhide__ = True
-    return _bind(parent, _window_locator(spec, strict=strict), spec)
+    return _bind(
+        parent, _window_locator(spec, strict=strict, native=not isinstance(parent, App)), spec
+    )
 
 
 def wpf_object(
@@ -521,8 +679,9 @@ def window(
     ``cls`` is the window class. ``caption`` is the raw Win32 caption (mnemonic ``&`` removed,
     wildcards allowed, ``"*"`` by default). ``index`` is 1-based among the sibling windows of the
     same class in child/z order; the caption is checked too unless it is ``""`` or ``"*"``.
-    Without an index the first window of that class whose caption matches wins. This uses UI
-    Automation, not the managed tree, so it works for Win32 dialogs and their controls.
+    Without an index the first window of that class whose caption matches wins. Steps follow
+    the Win32 child-window tree and act through UI Automation. A parent without its own HWND
+    uses its nearest enclosing HWND.
     """
     __tracebackhide__ = True
     spec = labels.window_spec(cls, caption, index)
@@ -597,6 +756,11 @@ def from_label(parent: Parent | None, label: str) -> BoundElement:
     """
     __tracebackhide__ = True
     parsed = labels.parse_label(label)
+    if parsed.process is not None and not parsed.steps:
+        raise ValueError(
+            f"The label names only the application. Use finders.process({parsed.process!r}) "
+            "or the app fixture for it."
+        )
     start: Any = parent
     if parsed.process is not None:
         current = _app_of(parent) if parent is not None else None
@@ -909,7 +1073,12 @@ def _legacy_reader(prop: str) -> Callable[[Any, TargetElement | None], Any]:
             key = next((name for name in HELPER_NAMES if name.casefold() == prop.casefold()), key)
         if not wpf and key.startswith("clr:") and key[4:] in PROPERTY_IDS:
             key = key[4:]  # a UIA property of a window that is not WPF, by its own name
-        return pseudo.read_any(target, element, key)
+        try:
+            return pseudo.read_any(target, element, key)
+        except InspectorError as error:
+            if error.code == "memberNotFound":
+                error.set_title(f"{model.describe_target(target)} has no property {prop!r}.")
+            raise
 
     return read
 

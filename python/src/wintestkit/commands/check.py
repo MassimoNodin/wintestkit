@@ -24,7 +24,12 @@ def format_results(results: list[CheckResult]) -> str:
     return "\n".join(
         f"{icons[result.status]} {result.qualname}  "
         + (
-            result.locator
+            (
+                f"{result.locator} (1 of {result.match_count} matches; "
+                f"index {result.index} picks it)"
+                if result.match_count is not None and result.match_count > 1
+                else result.locator
+            )
             if result.status == "found"
             else (result.message or result.status).replace("\n", "\n    ")
         )
@@ -35,7 +40,12 @@ def format_results(results: list[CheckResult]) -> str:
 def summary(results: list[CheckResult]) -> str:
     """``25 found, 4 broken/moved`` (plus ``, 1 errors`` for ambiguous or failed checks)."""
     count = Counter(result.status for result in results)
-    line = f"{count['found']} found, {count['not_found']} broken/moved"
+    picked = sum(
+        result.status == "found" and result.match_count is not None and result.match_count > 1
+        for result in results
+    )
+    detail = f" ({picked} picked by index from several matches)" if picked else ""
+    line = f"{count['found']} found{detail}, {count['not_found']} broken/moved"
     errors = count["ambiguous"] + count["error"]
     return f"{line}, {errors} errors" if errors else line
 

@@ -21,25 +21,25 @@ KEY_ONLY = {
     "^e": "Ctrl+E",
     "[Down]": "Down",
     "^A": "Ctrl+A",
-    "![Down]": "Alt+Down",
+    "![Down]": "Shift+Down",
     "^t": "Ctrl+T",
     "^[Del]": "Ctrl+Delete",
-    "~[F4]": "Shift+F4",
+    "~[F4]": "Alt+F4",
     "[Tab]": "Tab",
-    "![Right]": "Alt+Right",
+    "![Right]": "Shift+Right",
     "^n": "Ctrl+N",
     "[Win]": "Win",
     "^p": "Ctrl+P",
     "^c": "Ctrl+C",
     "[F5]": "F5",
-    "[Hold]![F5]": "Alt+F5",
-    "![F8]": "Alt+F8",
+    "[Hold]![F5]": "Shift+F5",
+    "![F8]": "Shift+F8",
     "^s": "Ctrl+S",
     "^i": "Ctrl+I",
     "[F11]": "F11",
     "^o": "Ctrl+O",
     "^[F4]": "Ctrl+F4",
-    "[Hold]^[Hold]![F8]": "Ctrl+Alt+F8",
+    "[Hold]^[Hold]~[F8]": "Ctrl+Alt+F8",
     "^[Right]": "Ctrl+Right",
     "^[Left]": "Ctrl+Left",
     "^[Up]": "Ctrl+Up",
@@ -85,6 +85,31 @@ def test_text_mixed_with_keys(text: str, kinds: list[str]) -> None:
     assert [segment.kind for segment in keystrings.parse_keys(text)] == kinds
 
 
+def test_doubled_prefixes_are_literal_text() -> None:
+    for text, literal in [("!!", "!"), ("~~", "~")]:
+        (segment,) = keystrings.parse_keys(text)
+        assert (segment.kind, segment.text) == ("text", literal)
+
+
+def test_mixed_text_and_shifted_digit(events: list[Any]) -> None:
+    keystrings.play_keys(keystrings.parse_keys("^a[Del]Hello!1[Enter]"))
+    assert events == [
+        (CTRL, False),
+        (0x41, False),
+        (0x41, True),
+        (CTRL, True),
+        (0x2E, False),
+        (0x2E, True),
+        "Hello",
+        (SHIFT, False),
+        (0x31, False),
+        (0x31, True),
+        (SHIFT, True),
+        (0x0D, False),
+        (0x0D, True),
+    ]
+
+
 def test_a_modifier_applies_to_the_next_key_only() -> None:
     first, second = keystrings.parse_keys("^a[Del]")
     assert first.combo is not None and first.combo.modifiers == (CTRL,)
@@ -100,7 +125,7 @@ def test_uppercase_after_a_modifier_is_the_same_key() -> None:
 
 def test_modifier_prefixes_combine() -> None:
     (segment,) = keystrings.parse_keys("^~[Tab]")
-    assert segment.combo == press.KeyCombo((CTRL, SHIFT), 0x09)
+    assert segment.combo == press.KeyCombo((CTRL, ALT), 0x09)
 
 
 # -- [Hold] ---------------------------------------------------------------------------------------
@@ -108,13 +133,13 @@ def test_modifier_prefixes_combine() -> None:
 
 def test_hold_in_front_of_a_prefix_holds_it_until_the_end() -> None:
     assert [(s.kind, s.modifiers) for s in keystrings.parse_keys("[Hold]![F5]")] == [
-        ("hold", (ALT,)),
+        ("hold", (SHIFT,)),
         ("key", ()),
     ]
 
 
 def test_hold_chain_holds_both_modifiers() -> None:
-    segments = keystrings.parse_keys("[Hold]^[Hold]![F8]")
+    segments = keystrings.parse_keys("[Hold]^[Hold]~[F8]")
     assert [s.kind for s in segments] == ["hold", "hold", "key"]
     assert [s.modifiers for s in segments[:2]] == [(CTRL,), (ALT,)]
     assert segments[2].combo == press.KeyCombo((), 0x77)
@@ -154,7 +179,7 @@ def events(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 def test_hold_chain_presses_the_modifiers_around_the_key_and_frees_them(events: list[Any]) -> None:
-    keystrings.play_keys(keystrings.parse_keys("[Hold]^[Hold]![F8]"))
+    keystrings.play_keys(keystrings.parse_keys("[Hold]^[Hold]~[F8]"))
     assert events == [
         (CTRL, False),
         (ALT, False),
@@ -167,7 +192,7 @@ def test_hold_chain_presses_the_modifiers_around_the_key_and_frees_them(events: 
 
 def test_single_hold_with_a_function_key(events: list[Any]) -> None:
     keystrings.play_keys(keystrings.parse_keys("[Hold]![F5]"))
-    assert events == [(ALT, False), (0x74, False), (0x74, True), (ALT, True)]
+    assert events == [(SHIFT, False), (0x74, False), (0x74, True), (SHIFT, True)]
 
 
 def test_a_prefix_without_hold_wraps_the_key(events: list[Any]) -> None:
@@ -191,7 +216,7 @@ def test_held_modifiers_are_freed_when_a_key_cannot_be_sent(
     monkeypatch.setattr(press, "_send", refuse)
     with pytest.raises(ActionError):
         keystrings.play_keys(keystrings.parse_keys("[Hold]![F5]"))
-    assert events[-1] == (ALT, True)
+    assert events[-1] == (SHIFT, True)
 
 
 # -- the desktop-level form -----------------------------------------------------------------------
@@ -211,7 +236,7 @@ def test_desktop_keys_send_the_migrated_grammar(
 ) -> None:
     monkeypatch.setattr(keyboard, "_check_foreground", lambda: None)
     keyboard.keys("^s")
-    keyboard.keys("[Hold]^[Hold]![F8]")
+    keyboard.keys("[Hold]^[Hold]~[F8]")
     keyboard.keys("hello[Enter]")
     keyboard.keys("^v", secret=True)
     assert events[:4] == [(CTRL, False), (0x53, False), (0x53, True), (CTRL, True)]

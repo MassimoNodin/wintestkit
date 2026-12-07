@@ -6,6 +6,28 @@ type, member, dependency-property and binding information. Managed property name
 them. Injection requires no application changes, but is **not zero-impact**. Only attach to
 applications you are authorized to instrument.
 
+## Security and endpoint protection
+
+The inspector uses a launcher based on the open-source Snoop injector to load an agent into the
+application. The launcher runs during attachment; the agent remains loaded until the application
+exits, even after disconnecting. By default attachment occurs after the first WPF window appears;
+configuration can defer it or require manual attachment. The connection uses a local named pipe
+limited to the same Windows user and session; it does not send inspection data off the machine.
+
+The agent reads the control tree, type and member information and requested values. Reading a
+property runs its application getter and can have side effects. Writes and method calls are denied
+unless allowed in the repository configuration, except that public instance methods directly marked
+`PureAttribute` can be called without an entry and may still have side effects. Attempts are audited
+without argument or property values. Password controls are protected identities, and sensitive member
+names are redacted; configure additional names as needed. See [redaction](#redaction) and
+[managed writes](#writes-and-method-calls) for details.
+
+For antivirus/EDR, AppLocker or WDAC, review and allow the staged launcher and agent under
+`<Python environment>\wintestkit-inspector\<version>-<hash>\`; if that location is not writable,
+the fallback is `%LOCALAPPDATA%\WinTestKit\inspector\<version>-<hash>\`. Only the files for
+the target architecture and runtime are copied and their hashes are verified. Builds may be signed
+or unsigned; `wtk doctor` reports signing status. Review these paths and policy with your security team.
+
 ## Reading values
 
 Use `element.get("DataContext.Label")` or `element.get("ClrFullClassName")` to read
@@ -525,6 +547,8 @@ wtk inspect --managed --read-managed 'ClrFullClassName' --json
 `--read-managed` explicitly reads a qualified path, can be repeated up to 32 times, and
 requires `--managed`. `--json` emits JSON. Inspection may expose sensitive data: protect output.
 
+A member name hidden with C# `new` resolves to the declaration on the most-derived class. Use an observed member identity to read a hidden base declaration.
+
 ## Troubleshooting
 
 For help investigating an error, [save and review local diagnostics](diagnostics.md).
@@ -547,7 +571,8 @@ For help investigating an error, [save and review local diagnostics](diagnostics
 | `attachFailed` | Check target compatibility, permissions and `wtk doctor`. |
 | `processExited`, `processReused`, `sessionStale`, `objectStale` | Reselect the live process or element and reattach. |
 | `mappingFailed` | Select a UIA element with a supported, unambiguous peer. |
-| `memberAmbiguous`, `memberNotFound` | Reinspect the element and use the observed member identity. |
+| `memberAmbiguous` | Multiple members cannot be ordered, such as unrelated interface properties or overloaded indexers. Reinspect the element and use the observed member identity. |
+| `memberNotFound` | Reinspect the element and use the observed member identity. |
 | `dispatcherUnavailable`, `timeout`, `busy` | Dispatcher diagnostics distinguish `queueWait` (the UI thread did not start the request within 500 ms), `workTimeout` (the inspector request started but exceeded its deadline), and `earlierWorkRunning` (a previous overrun is still running). Details can include `queuedMs`, `ranMs`, `runningForMs`, `runningMethod`, `runningObjectId`, `escalated` (raised to normal priority after 250 ms), and `dispatcherBusy`. Client cancellation asks cooperative work to stop; admission remains held until running work finishes, and only an overrun marks the dispatcher unavailable. The attachment remains ready; cancellation cannot stop uncooperative running code. |
 | `limitExceeded` | Narrow the locator or request fewer paths. |
 | `cancelled` | Retry if the operation is still needed. |
@@ -600,5 +625,36 @@ A client failure without an agent audit is recorded as `clientFailure` with an u
 and redacted member; the outcome of a request whose response was lost may be unknown.
 
 Pure method calls: public instance methods directly marked with an attribute named `PureAttribute` may be called without an allowlist entry. Signature, redaction, deadline and rate limits still apply; property setters always require an allowlist entry. The attribute is the author's claim, not proof: a method can still have side effects. Value-free audits identify authorization as `pure` or `allowlist`; denied attempts omit it.
+
+### Nested objects and object arguments
+
+Use `get_ref()` to keep a nested object and pass it to a method. For example:
+
+```python
+# pseudo-code
+from wintestkit import Int32
+
+column = grid.get_ref("GridApi.VisibleColumns.Item[0]")
+row = grid.get_ref("GridApi.VisibleRows.Item[0]")
+text = grid.call("GridApi.QueryCellText", Int32(1), column, row)
+grid.set_property("GridApi.VisibleRows.Item[0].IsIncluded", True)
+```
+
+Allowlist the method's declared signature and the row property, for example:
+
+```yaml
+inspector:
+  writes:
+    allow:
+      - Example.GridApi.QueryCellText(System.Int32,Example.Column,Example.Row)
+      - Example.Row.IsIncluded
+```
+
+A `ManagedObject` also has `get`, `get_ref`, `call`, and `set_property`. Its
+`type_name` and `full_type_name` identify its runtime type. If an overload declares
+a base type or interface, pass `column.as_type("Example.IColumn")` and allowlist
+that declared signature. Protected objects cannot be passed as arguments. Handles
+belong to their inspector session and are released at the end of the test or when
+no longer referenced. Read the object again after the session ends.
 
 Attached properties appear when locally set or exposed by the WPF descriptor provider. In addition, commonly used framework attached properties and public static attached-property fields in application assemblies appear when their effective value source is not Default, including values supplied by styles, templates, or inheritance. Discovery scans are bounded; an incomplete scan reports a discovery diagnostic.

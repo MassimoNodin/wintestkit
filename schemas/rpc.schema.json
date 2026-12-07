@@ -194,7 +194,8 @@
         },
         "qualname": {
           "type": "string"
-        }
+        },
+        "matchCount": { "type": "integer", "minimum": 0 }
       },
       "required": ["status", "durationMs", "qualname"],
       "additionalProperties": false

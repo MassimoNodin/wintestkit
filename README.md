@@ -37,16 +37,17 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-The intended 0.1 distribution is a public Python package and a public pre-release VS Code
-extension. Public PyPI availability is not established by a successful local build;
-until the chosen version is published, install a locally built wheel.
-Install a WinTestKit wheel from a release or your local build, together with pytest.
-Replace the wheel path with the actual file you downloaded or built:
+Install the prerelease packages from PyPI with pytest:
 
 ```powershell
-python -m pip install "C:\Downloads\wintestkit-0.1.1-py3-none-any.whl" pytest
+.\.venv\Scripts\python.exe -m pip install --pre "wintestkit[inspector]" pytest
 wtk --version
 ```
+
+`wintestkit` and `wintestkit-inspector` must have the same exact version. Pin both in
+requirements or a lock file, for example `"wintestkit[inspector]==<version>"`.
+On machines where another test tool bundles Python, `python` on PATH may point to that
+interpreter. Check `py -0p` and use the virtual environment's Python explicitly.
 
 To work directly from a checkout instead, install the Python package in editable mode in
 that same virtual environment:
@@ -61,7 +62,7 @@ If PowerShell blocks activation, you can use `.\.venv\Scripts\python.exe` and
 ### Install the VS Code extension (optional)
 
 1. In VS Code, open **Extensions**, search for **WinTestKit** and choose **Install**, then
-   **Switch to Pre-Release Version** while WinTestKit is in its 0.1 prerelease. To test a
+   **Switch to Pre-Release Version** to use the pre-release channel. To test a
    local build instead, choose **Install from VSIX...** and select the `.vsix` file.
 2. Open your `orders-tests` folder.
 3. Run **Python: Select Interpreter** and select `.venv\Scripts\python.exe`.
@@ -107,8 +108,12 @@ orders-tests/
 Shared settings go in `wintestkit.yaml`:
 
 ```yaml
+# Launch or attach for each test.
 launch: per-test
+# Default wait timeout in seconds.
 timeout: 10
+# Choose the backend automatically.
+backend: auto
 ```
 
 Machine-specific settings go in Git-ignored `wintestkit.local.yaml`:

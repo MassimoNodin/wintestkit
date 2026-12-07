@@ -10,6 +10,9 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
 {
     public class InterfaceBackingTests
     {
+        private interface IFirst { int Shared { get; } }
+        private interface ISecond { int Shared { get; } }
+        private sealed class Ambiguous : IFirst, ISecond { int IFirst.Shared => 1; int ISecond.Shared => 2; }
         private interface ISchedule { int SlotCount { get; } int this[int index] { get; } }
         private interface IGeneric<T> { T Item { get; } }
 #if NET10_0_OR_GREATER
@@ -25,6 +28,14 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
         }
         private sealed class Clash : ISchedule { public int SlotCount => 1; int ISchedule.SlotCount => 48; int ISchedule.this[int index] => index; }
         private sealed class Root { public object EngineInterface { get; } = new Engine(); }
+        [Fact] public void UnrelatedInterfacePropertiesRemainAmbiguous()
+        {
+            ValueTestSupport.Sta(() => {
+                var inspector = new ObjectInspector();
+                var error = Assert.Throws<ProtocolException>(() => inspector.ReadPath(new Ambiguous(), new[] { new PathSegment { Kind = "property", Name = "Shared" } }, new ValueTestSupport.Registry(), Dispatcher.CurrentDispatcher, CancellationToken.None));
+                Assert.Equal(ErrorCodes.MemberAmbiguous, error.Code);
+            });
+        }
         [Fact] public void ExplicitInterfacesAndBackingFieldsAreDiscoverableAndReadable()
         {
             ValueTestSupport.Sta(() => {

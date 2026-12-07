@@ -72,6 +72,7 @@ namespace WinTestKit.Inspector.Agent.Query
                         (first.Kind == "property" ? d.Property != null : d.Field != null) &&
                         (first.MemberKey == null || first.MemberKey == d.Key) &&
                         (first.DeclaringType == null || first.DeclaringType == Declaration.TypeName(d.DeclaringType))).ToArray();
+                    found = ReflectionCatalog.MostDerived(found);
                     declarations.Add(type, found);
                 }
                 if (found.Length == 0 && first.Kind == "field") return context.NoteMemberMissing();

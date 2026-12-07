@@ -176,6 +176,17 @@ def test_not_found_lists_closest_candidates(tree: Tree) -> None:
     assert diagnostic.candidates[0].info.name == "Sign in"
 
 
+def test_indexed_empty_union_lists_closest_candidates(tree: Tree) -> None:
+    locator = alternatives(
+        {"automation_id": "Nope"}, {"name": "Sign In", "control_type": "Button"}, index=2
+    )
+    with pytest.raises(ElementNotFoundError) as exc_info:
+        resolve(tree.scope, locator)
+    diagnostic = exc_info.value.diagnostic
+    assert diagnostic.kind == "not_found"
+    assert diagnostic.candidates[0].info.name == "Sign in"
+
+
 def test_wait_link_falls_back_to_polling(tree: Tree) -> None:
     locator = alternatives({"automation_id": "Ok"}, {"name": "OK"})
     assert wait_link(tree.scope, locator, "visible") == (False, None)

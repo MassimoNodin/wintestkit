@@ -98,4 +98,4 @@ def read_any(target: Any, element: TargetElement | None, name: str) -> Any:
                 "Details: child_count needs a single element or window"
             )
         return finders.child_count_of(target)  # pyright: ignore[reportArgumentType]
-    return read_property(element, name)
+    return read_property(element, name, target=target)

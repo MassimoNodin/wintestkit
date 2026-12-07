@@ -477,8 +477,6 @@ def parse_label(text: str) -> Label:
     if not text.strip():
         raise LabelSyntaxError("the label is empty", text, 0)
     label = parser.label()
-    if not label.steps:
-        raise LabelSyntaxError("the label has no WPFObject or Window step", text, len(text))
     return label
 
 

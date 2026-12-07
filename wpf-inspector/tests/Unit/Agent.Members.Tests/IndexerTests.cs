@@ -16,6 +16,8 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
             public Item this[string key] => new Item();
             public int this[Version v] => 0;
         }
+        private class BaseModel { public string this[int index] => "base"; }
+        private sealed class DerivedModel : BaseModel { public new string this[int index] => "derived"; }
         [Fact]
         public void ListsAndReadsIndexers()
         {
@@ -37,9 +39,22 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
                 var noArgs = reader.Read(new PathSegment { Kind = "property", Name = "Item", MemberKey = integer.MemberKey });
                 Assert.Equal("error", noArgs.Status); Assert.Equal("This property needs arguments.", noArgs.Message);
                 var noKey = new PathSegment { Kind = "property", Name = "Item" };
-                Assert.Equal("error", reader.Read(noKey).Status);
+                var missingArguments = reader.Read(noKey);
+                Assert.Equal("error", missingArguments.Status); Assert.Equal("This property needs arguments.", missingArguments.Message);
                 noKey.Arguments = new[] { new PathArgument { Kind = "value", Text = "2" }, new PathArgument { Kind = "value", Text = "3" } };
                 Assert.True(((JsonNumberNode)reader.Read(noKey).Scalar!).TryGetInt64(out long sum)); Assert.Equal(5, sum);
+            });
+        }
+        [Fact]
+        public void HiddenIndexerResolvesToMostDerived()
+        {
+            ValueTestSupport.Sta(() => {
+                var reader = new ValueTestSupport.Reader(new DerivedModel());
+                var segment = new PathSegment { Kind = "property", Name = "Item" };
+                var missingArguments = reader.Read(segment);
+                Assert.Equal("error", missingArguments.Status); Assert.Equal("This property needs arguments.", missingArguments.Message);
+                segment.Arguments = new[] { new PathArgument { Kind = "value", Text = "1" } };
+                Assert.Equal("derived", ((JsonStringNode)reader.Read(segment).Scalar!).Value);
             });
         }
     }

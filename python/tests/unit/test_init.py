@@ -18,15 +18,23 @@ def test_init_without_app_leaves_application_unconfigured(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize("arguments", [[], ["--app", "C:/Apps/My App.exe"]])
-def test_init_leaves_all_repository_settings_unset(tmp_path: Path, arguments: list[str]) -> None:
+def test_init_writes_repository_defaults(tmp_path: Path, arguments: list[str]) -> None:
     assert main(["init", str(tmp_path), *arguments]) == 0
     shared = yaml.safe_load((tmp_path / "wintestkit.yaml").read_text(encoding="utf-8"))
-    assert shared == {}
+    assert shared == {"launch": "per-test", "timeout": 10, "backend": "auto"}
+    text = (tmp_path / "wintestkit.yaml").read_text(encoding="utf-8")
+    assert text.count("#") == 4
+    defaults = load_config(tmp_path / "empty")
     config = tomllib.loads((tmp_path / "pyproject.toml").read_text(encoding="utf-8"))
     assert "wintestkit" not in config.get("tool", {})
     loaded = load_config(tmp_path)
     assert loaded.launch == "per-test"
     assert loaded.timeout == 10.0
+    assert (loaded.launch, loaded.timeout, loaded.backend) == (
+        defaults.launch,
+        defaults.timeout,
+        defaults.backend,
+    )
     assert loaded.screenshots == "on-failure"
 
 

@@ -9,12 +9,20 @@ import pytest
 from fakes import FakeElement
 from object_tree_fake import FakeApp, Node
 
-from wintestkit import runtime
+from wintestkit import expect, runtime
 from wintestkit.app import App
 from wintestkit.engine import query
 from wintestkit.engine.locator import is_window_node
-from wintestkit.errors import AmbiguousElementError, ElementNotFoundError
-from wintestkit.finders import find_child, from_label, to_locator, window, wpf_object
+from wintestkit.errors import AmbiguousElementError, ElementNotFoundError, InvalidLocatorError
+from wintestkit.finders import (
+    check_property,
+    find_child,
+    from_label,
+    to_locator,
+    wait_property,
+    window,
+    wpf_object,
+)
 from wintestkit.labels import LabelSyntaxError
 
 
@@ -279,6 +287,47 @@ def uia_app(monkeypatch, windows):
     return app
 
 
+def fake_hwnds(monkeypatch, roots):
+    from types import SimpleNamespace
+
+    from wintestkit.uia import element, win32
+
+    nodes = {}
+
+    def visit(node):
+        if node.native_window_handle:
+            nodes[node.native_window_handle] = node
+        for child in node.children_list:
+            visit(child)
+
+    for root in roots:
+        visit(root)
+
+    class Backend:
+        def read(self, hwnd):
+            node = nodes.get(hwnd)
+            if node is None:
+                return None
+            return SimpleNamespace(
+                class_name=node.class_name,
+                text=node.name,
+                parent=node._parent.native_window_handle if node._parent else 0,
+            )
+
+    monkeypatch.setattr(win32, "Win32WindowBackend", Backend)
+    monkeypatch.setattr(
+        win32,
+        "child_windows",
+        lambda hwnd, depth=None: [
+            child.native_window_handle
+            for child in nodes[hwnd].children_list
+            if child.native_window_handle
+        ],
+    )
+    monkeypatch.setattr(element, "from_handle", lambda hwnd: nodes[hwnd])
+    return nodes
+
+
 @pytest.fixture
 def dialogs(monkeypatch):
     """A Win32 dialog with its child windows, and a second dialog of the same class."""
@@ -286,7 +335,7 @@ def dialogs(monkeypatch):
     runtime.reset()
     monkeypatch.setattr(query, "make_condition", lambda **props: props)
     ok = FakeElement("Button", "OK", class_name="Button")
-    cancel = FakeElement("Button", "Cancel", class_name="Button")
+    cancel = FakeElement("Button", "&Cancel", class_name="Button")
     first_edit = FakeElement("Edit", "", class_name="Edit")
     second_edit = FakeElement("Edit", "hello", class_name="Edit")
     third_edit = FakeElement("Edit", "hello", class_name="Edit")
@@ -297,6 +346,7 @@ def dialogs(monkeypatch):
         children=[ok, first_edit, cancel, second_edit, third_edit],
     )
     other = FakeElement("Window", "Open", class_name="#32770")
+    fake_hwnds(monkeypatch, [save, other])
     yield SimpleNamespace_(
         app=uia_app(monkeypatch, [save, other]),
         save=save,
@@ -333,7 +383,8 @@ def test_window_from_an_application_matches_class_caption_and_index(dialogs):
 def test_window_children_count_siblings_of_the_class_in_child_order(dialogs):
     dialog = window(dialogs.app, "#32770", "Save*")
     assert dialog.window("Button", "OK").resolve_once() is dialogs.ok
-    assert dialog.Window("Button", "&Cancel").resolve_once() is dialogs.cancel  # mnemonic
+    assert dialog.Window("Button", "Cancel").resolve_once() is dialogs.cancel  # mnemonic
+    assert dialog.Window("Button", "Cancel", 2).resolve_once() is dialogs.cancel
     assert dialog.window("Button", "", 2).resolve_once() is dialogs.cancel
     assert dialog.window("Edit").resolve_once() is dialogs.edits[0]
     assert dialog.window("Edit", "hello", 2).resolve_once() is dialogs.edits[1]
@@ -429,3 +480,227 @@ def test_label_uses_name_text_and_explicit_finder_uses_full_text(fake):
         is scroll
     )
     assert fake.resolve(find_child(root_of(fake), "WPFControlText", scroll.text, None)) is scroll
+
+
+@pytest.mark.parametrize("all_matches", [False, True])
+def test_app_found_grid_navigation(fake, all_matches):
+    from wintestkit.finders import find_all_children
+
+    grid = (
+        find_all_children(fake.app, "WPFControlName", "grid", 30)[0]
+        if all_matches
+        else find_child(fake.app, "WPFControlName", "grid", 30)
+    )
+    assert fake.resolve(grid) is fake.tree["grid"]
+    assert fake.resolve(grid.WPFObject("DataGridRow", "", 2)) is fake.tree["grid"].children[1]
+    assert grid.child_count == 3
+    assert len(grid.children()) == 3
+    assert grid.parent is not None
+    assert grid.label == 'WPFObject("grid")'
+    assert fake.resolve(from_label(fake.app, grid.full_name)) is fake.tree["grid"]
+    assert (
+        fake.resolve(find_child(grid, "ClrClassName", "DataGridCell", 3))
+        is fake.tree["grid"].children[0].children[0]
+    )
+
+
+def test_native_window_hidden_from_uia_has_a_label(monkeypatch):
+    from wintestkit.engine import objects
+    from wintestkit.uia import win32
+
+    edit = FakeElement("Edit", "", class_name="Edit")
+    combo = FakeElement("ComboBox", "", class_name="ComboBox", children=[edit])
+    hidden = FakeElement("Pane", "", class_name="ComboBoxEx32", children=[combo])
+    dialog = FakeElement("Window", "Open", class_name="#32770", children=[hidden])
+    fake_hwnds(monkeypatch, [dialog])
+    # The HWND exists, but UI Automation omits it from the dialog's children.
+    monkeypatch.setattr(dialog, "children", lambda: [])
+    app = uia_app(monkeypatch, [dialog])
+    assert objects.own_step(app, hidden).kind == "Window"
+    label = 'Window("#32770", "Open", 1).Window("ComboBoxEx32", "", 1).Window("ComboBox", "", 1).Window("Edit", "", 1)'
+    assert from_label(app, label).resolve_once() is edit
+    assert (
+        from_label(
+            app,
+            ".".join(
+                __import__("wintestkit.labels", fromlist=["format_step"]).format_step(step)
+                for step in objects.label_chain(app, edit)
+            ),
+        ).resolve_once()
+        is edit
+    )
+    assert win32.child_windows(dialog.native_window_handle, depth=1) == [
+        hidden.native_window_handle
+    ]
+
+
+@pytest.mark.parametrize("prefix", ["Sys.Process", "Process"])
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_process_only_label_reports_application(fake, prefix, quote):
+    label = f"{prefix}({quote}Orders{quote})"
+    with pytest.raises(ValueError, match=r"names only the application.*finders\.process"):
+        from_label(fake.app, label)
+    with pytest.raises(ValueError, match=r"names only the application.*finders\.process"):
+        from_label(None, label)
+
+
+def test_window_node_class_finders_and_reads(fake, monkeypatch):
+    from wintestkit.engine import resolve as resolver
+    from wintestkit.engine.wpf_resolve import QueryMatches
+
+    monkeypatch.setattr(resolver, "matches_root", lambda *args: False)
+    monkeypatch.setattr(resolver, "wpf_query", lambda *args, **kwargs: QueryMatches())
+    full = "System.Windows.Interop.HwndSource"
+    node = find_child(
+        fake.app, ["Name", "ClrFullClassName"], ['WPFObject("HwndSource: MainView")', full], 20
+    )
+    assert fake.resolve(node) is fake.tree["main"]
+    assert node.get("ClrClassName") == "HwndSource"
+    assert node.get("ClrFullClassName") == full
+    assert check_property(node, "ClrClassName", "equal", "HwndSource", timeout=0)
+    assert wait_property(node, "ClrFullClassName", full, 0)
+    expect(node, timeout=0).to_have_property("ClrFullClassName", full)
+    assert fake.resolve(find_child(fake.app, "ClrFullClassName", full, 30)) is fake.tree["main"]
+    assert (
+        fake.resolve(find_child(fake.app, "ClrFullClassName", re.compile("HwndSource$"), 30))
+        is fake.tree["main"]
+    )
+    with pytest.raises(InvalidLocatorError, match="only once"):
+        find_child(
+            fake.app, ["Name", "ClrClassName"], ['WPFObject("HwndSource: MainView")', "Other"], 20
+        )
+
+
+@pytest.mark.parametrize(
+    ("property_name", "value"),
+    [("ClrClassName", "HwndSource"), ("ClrFullClassName", "System.Windows.Interop.HwndSource")],
+)
+def test_class_found_window_node_navigation(fake, monkeypatch, property_name, value):
+    from wintestkit.engine import resolve as resolver
+    from wintestkit.engine.wpf_resolve import QueryMatches
+
+    def matches_root(root, conditions):
+        return not any(c.key == "type:FullName" for c in conditions) and fake.matches_root(
+            root, conditions
+        )
+
+    def query(root, locator, **kwargs):
+        if any(key == "type:FullName" for key, _ in locator.where):
+            return QueryMatches()
+        return fake.query(root, locator, **kwargs)
+
+    monkeypatch.setattr(resolver, "matches_root", matches_root)
+    monkeypatch.setattr(resolver, "wpf_query", query)
+    node = find_child(fake.app, property_name, value, 30)
+    assert fake.resolve(node) is fake.tree["main"]
+    assert is_window_node(node.locator)
+    children = node.children()
+    assert len(children) == node.child_count == 1
+    assert fake.resolve(children[0]) is fake.tree["main"]
+    assert fake.resolve(node.WPFObject("MainView", "Main title")) is fake.tree["main"]
+    assert node.label == 'WPFObject("HwndSource: MainView", "Main title")'
+    assert node.parent is None
+    assert node.get("ClrFullClassName") == "System.Windows.Interop.HwndSource"
+    assert fake.resolve(find_child(node, "ClrClassName", "MainView", 1)) is fake.tree["main"]
+    with pytest.raises(ElementNotFoundError):
+        find_child(node, "ClrClassName", "Grid", 1).resolve_once()
+
+
+def test_regex_class_is_not_window_node():
+    from dataclasses import replace
+
+    locator = replace(to_locator("ClrFullClassName", re.compile("HwndSource$")), app_scope=True)
+    assert not is_window_node(locator)
+
+
+def test_window_search_from_parent_without_handle(dialogs):
+    from wintestkit.engine.locator import Locator
+    from wintestkit.engine.resolve import _window_query
+
+    parent = FakeElement("Pane", "virtual")
+    parent.native_window_handle = 0
+    parent._parent = dialogs.save
+    assert _window_query(parent, Locator(class_name="Button", tree="windows", depth=1)) == [
+        dialogs.ok,
+        dialogs.cancel,
+    ]
+
+
+def test_page_windows_tree_full_name_round_trips(dialogs):
+    from wintestkit import Element, Page, Window
+
+    class DialogPage(Page):
+        window = Window("Name", "Save As")
+        edit = Element("ClassName", "Edit", tree="windows", depth=1, index=1)
+
+    page = DialogPage(dialogs.app)
+    assert page.edit.resolve_once() is dialogs.edits[1]
+    assert from_label(dialogs.app, page.edit.full_name).resolve_once() is dialogs.edits[1]
+
+
+def test_long_label_chain_walks_once_and_reuses_failing_parent(monkeypatch):
+    from wintestkit.engine import resolve as resolver
+
+    node = Node("Leaf", "available")
+    for _ in range(34):
+        node = Node("Panel", "", "", node)
+    fake = FakeApp(monkeypatch, Node("MainView", "Title", "", node))
+    calls = []
+    original = resolver._app_walk
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(resolver, "_app_walk", counted)
+    monkeypatch.setattr(resolver, "_hosting_window", lambda *args: pytest.fail("mapped UIA"))
+    prefix = 'WPFObject("HwndSource: MainView", "Title").WPFObject("MainView", "Title")'
+    success = prefix + '.WPFObject("Panel", "")' * 22
+    assert fake.resolve(from_label(fake.app, success)) is not None
+    assert len(calls) == 1
+    calls.clear()
+    failing = prefix + '.WPFObject("Panel", "")' * 14
+    failing += '.WPFObject("Panel", "missing")' + '.WPFObject("Panel", "")' * 19
+    with pytest.raises(ElementNotFoundError) as raised:
+        from_label(fake.app, failing).resolve_once()
+    assert len(calls) == 1
+    assert 'children of type "Panel": #1 ""' in str(raised.value)
+    assert "missing" in str(raised.value)
+    runtime.reset()
+
+
+def test_find_child_native_window_properties(dialogs, monkeypatch):
+    from wintestkit.errors import InvalidLocatorError
+    from wintestkit.finders import find_child
+    from wintestkit.uia import win32
+
+    original = win32.Win32WindowBackend
+
+    class Backend(original):
+        def read(self, hwnd):
+            raw = super().read(hwnd)
+            if raw is not None:
+                raw.control_id = 1 if hwnd == dialogs.ok.native_window_handle else 0
+            return raw
+
+    monkeypatch.setattr(win32, "Win32WindowBackend", Backend)
+    assert find_child(dialogs.app, "WndCaption", "Open", 30).resolve_once() is dialogs.other
+    dialog = find_child(dialogs.app, "WndCaption", "Save As", 30)
+    assert find_child(dialog, "WndClass", "Edit", 10).resolve_once() is dialogs.edits[0]
+    for control_id in (1, "1"):
+        assert (
+            find_child(dialog, ["WndClass", "ControlId"], ["Button", control_id], 10).resolve_once()
+            is dialogs.ok
+        )
+    with pytest.raises(InvalidLocatorError, match="Cannot combine native window properties"):
+        find_child(dialogs.app, ["WndCaption", "ClrClassName"], ["Open", "Window"], 30)
+
+
+def test_native_caption_finds_wpf_window_and_ignores_wpf_text(dialogs):
+    from wintestkit.finders import find_child
+
+    dialogs.save.framework_id = "WPF"
+    dialogs.edits[0].name = "Open"
+    dialogs.edits[0].native_window_handle = 0  # A managed WPF element, not an HWND.
+    assert find_child(dialogs.app, "WndCaption", "Open", 30).resolve_once() is dialogs.other
+    assert find_child(dialogs.app, "WndCaption", "Save As", 30).resolve_once() is dialogs.save

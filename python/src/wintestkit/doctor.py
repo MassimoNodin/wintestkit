@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import json
 import os
 import struct
 import subprocess
@@ -403,6 +404,44 @@ def _check_comtypes_cache() -> Check:
     return Check("comtypes_cache", title, "ok", directory)
 
 
+def _inspector_signer() -> str:
+    """Verify the installed binaries and return their common signer subject."""
+    from wintestkit.inspector.payload import load_payload
+
+    payload = load_payload()
+    paths = [
+        str(payload.root / entry["path"])
+        for entry in payload.manifest["files"]
+        if Path(entry["path"]).suffix.lower() in {".exe", ".dll"}
+    ]
+    if not paths:
+        raise ValueError("No inspector binaries")
+    script = """
+$paths = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$signer = $null
+foreach ($path in $paths) {
+    $sig = Get-AuthenticodeSignature -LiteralPath $path
+    if ($sig.Status -ne 'Valid' -or -not $sig.SignerCertificate) { throw 'Invalid signature' }
+    if ($signer -and $signer.Thumbprint -ne $sig.SignerCertificate.Thumbprint) {
+        throw 'Different signers'
+    }
+    $signer = $sig.SignerCertificate
+}
+[Console]::Out.Write($signer.Subject)
+"""
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+        input=json.dumps(paths),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    if not result.stdout.strip():
+        raise ValueError("Missing signer subject")
+    return result.stdout.strip()
+
+
 def _check_inspector(cfg: WtkConfig | None) -> Check:
     """Report payload and controller facts without attaching to a target."""
     try:
@@ -421,10 +460,19 @@ def _check_inspector(cfg: WtkConfig | None) -> Check:
         status = {"installed": False, "error": str(exc)}
     enabled = cfg is not None and cfg.inspector.enabled
     mode = cfg.inspector.attach if cfg is not None else "manual"
+    signer = None
+    if status.get("signed") and status.get("matches"):
+        try:
+            signer = _inspector_signer()
+        except (InspectorUnavailableError, OSError, ValueError, subprocess.SubprocessError):
+            status["signature_error"] = "Signature verification failed"
+    signature_detail = f"valid signature, signer={signer}" if signer else "signature not checked"
+    if status.get("signature_error"):
+        signature_detail = "signature verification failed"
     detail = (
         f"installed={status.get('installed', False)}, version={status.get('version')}, "
         f"version and hashes match={status.get('matches')}, "
-        f"signed (manifest)={status.get('signed')} (signature not checked), "
+        f"signed (manifest)={status.get('signed')} ({signature_detail}), "
         f"controller architecture={status.get('controller_architecture')} "
         f"({struct.calcsize('P') * 8}-bit Python), enabled={enabled}, mode={mode}"
     )
@@ -448,7 +496,7 @@ def _check_inspector(cfg: WtkConfig | None) -> Check:
     healthy = bool(
         status.get("installed")
         and status.get("matches")
-        and (status.get("signed") or prerelease)
+        and (bool(signer) if status.get("signed") else prerelease)
         and supported
     )
     hint = None
@@ -456,6 +504,8 @@ def _check_inspector(cfg: WtkConfig | None) -> Check:
         hint = 'Install the inspector with pip install "wintestkit[inspector]".'
     elif not status.get("matches"):
         hint = "Reinstall the inspector to repair its files."
+    elif status.get("signature_error"):
+        hint = "Reinstall the inspector from a trusted source."
     elif not supported:
         hint = "Use native 64-bit x64 Python for managed inspection."
     elif not status.get("signed"):
@@ -475,7 +525,7 @@ def _check_inspector(cfg: WtkConfig | None) -> Check:
     message = (
         "The inspector is a prerelease build and isn't signed."
         if not status.get("signed")
-        else "The inspector is ready."
+        else f"The inspector signature is valid. Signer: {signer}."
     )
     return Check(
         "inspector",

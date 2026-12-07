@@ -10,11 +10,11 @@ from fakes import FakeApp, FakeElement
 
 from wintestkit import finders, model, runtime, soft
 from wintestkit.config import load_config
-from wintestkit.engine import actions, conditions, pseudo, waits
+from wintestkit.engine import actions, conditions, property_read, pseudo, waits
 from wintestkit.engine.diagnose import Diagnostic
 from wintestkit.engine.locator import Locator
 from wintestkit.engine.properties import AsText
-from wintestkit.errors import AmbiguousElementError, ElementNotFoundError
+from wintestkit.errors import AmbiguousElementError, ElementNotFoundError, InspectorError
 from wintestkit.expect import expect
 from wintestkit.model import Element, Page, Window
 
@@ -86,7 +86,7 @@ class World:
             raise not_found()
         return step
 
-    def _read_property(self, element: Any, name: str) -> Any:
+    def _read_property(self, element: Any, name: str, *, target: Any = None) -> Any:
         if name in self.managed:
             return self.managed[name]
         return element.get_property(name)
@@ -112,6 +112,31 @@ def not_found() -> ElementNotFoundError:
             match_count=0,
         )
     )
+
+
+@pytest.mark.parametrize("path", ["get", "wait", "expect", "check", "wait_property"])
+def test_missing_property_names_target_and_written_name(
+    path: str, page: OrdersPage, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pseudo, "read_property", property_read.read_property)
+
+    def missing(*args: Any, **kwargs: Any) -> Any:
+        raise InspectorError("The object has no property with that name.", code="memberNotFound")
+
+    monkeypatch.setattr(property_read, "_read_property", missing)
+    target = page.pending
+    with pytest.raises(InspectorError) as exc:
+        if path == "get":
+            target.get("clr:Absent")
+        elif path == "wait":
+            target.wait_for_property("clr:Absent", 1, timeout=0)
+        elif path == "expect":
+            expect(target, timeout=0).to_have_property("clr:Absent", 1)
+        elif path == "check":
+            finders.check_property(target, "clr:Absent", "equal", 1, timeout=0)
+        else:
+            finders.wait_property(target, "clr:Absent", 1, 0)
+    assert f"{model.describe_target(target)} has no property 'clr:Absent'." in str(exc.value)
 
 
 # -- conditions -----------------------------------------------------------------------------------
@@ -467,7 +492,7 @@ def test_a_check_waits_for_the_property(
     page: OrdersPage, world: World, clock: FakeTime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     values = iter([1, 2, 3])
-    monkeypatch.setattr(pseudo, "read_property", lambda element, name: next(values))
+    monkeypatch.setattr(pseudo, "read_property", lambda element, name, **kwargs: next(values))
     assert finders.check_property(page.pending, "Count", "equal", 3)
     assert clock.now == pytest.approx(0.2)
 
@@ -518,7 +543,7 @@ def test_wait_property_sees_a_value_that_changes(
 ) -> None:
     counts = [1, 1, 2, 3]
 
-    def read(element: Any, name: str) -> Any:
+    def read(element: Any, name: str, *, target: Any = None) -> Any:
         return counts.pop(0) if len(counts) > 1 else counts[0]
 
     monkeypatch.setattr(pseudo, "read_property", read)

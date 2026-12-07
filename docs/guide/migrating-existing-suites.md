@@ -32,9 +32,11 @@ This guide helps you migrate an existing **WPF desktop test suite** to WinTestKi
 | `<path>.ClrClassName` / `<path>.ClrFullClassName` | `Element("DataContext.ClrClassName", "OrderViewModel")`: the type of the value at the path |
 | Numbers and booleans passed as strings | `AsText("15")`: compares the managed value's invariant text; the importer uses it for number-like strings |
 | `Items.Item[0].Name` | `Items[0].Name` (both spellings are accepted) |
-| `WndClass` / `ClassName` | `ClassName` (UIA peer class) |
-| `WndCaption` | `Name` |
-| `ControlId` / `WinFormsControlName` | `AutomationId`; numeric IDs become decimal strings. The agent reads it as the control's `Name` on a WinForms control; UI Automation reports the same value |
+| `WndClass` | Native window class; searches the HWND tree |
+| `ClassName` | `ClassName` (UIA peer class) |
+| `WndCaption` | Native window caption; searches the HWND tree |
+| `ControlId` | Native window control ID; searches the HWND tree |
+| `WinFormsControlName` | `AutomationId`; the agent reads it as the control's `Name` on a WinForms control |
 | Native members of a WinForms control (an int such as `SeriesCount`, a nested `Footer.Text`) | `el.get("SeriesCount")`, `el.get("Footer.Text")`, `Element("SeriesCount", 3)`: UI Automation locates the control and the agent reads it, also inside a `WindowsFormsHost` (see [WinForms controls](managed-inspection.md#winforms-controls)) |
 | `FrameworkId` / `LocalizedControlType` | UIA properties |
 | `VisibleOnScreen` | On-screen visibility condition |
@@ -49,9 +51,10 @@ This guide helps you migrate an existing **WPF desktop test suite** to WinTestKi
 | Wildcards | Use compiled regexes for locators and finders; label chains retain wildcards |
 | Extended find / depth | `depth` counts [object-tree](#the-object-tree-model) levels on WPF windows (peer levels elsewhere); extended find uses descendant search |
 | Direct property writes / method calls | Prefer UI actions; managed writes and calls are opt-in with an allowlist and audit (see [managed inspection](managed-inspection.md#writes-and-method-calls)) |
+| Calls on nested objects, objects as arguments (e.g. `grid.Api.QueryCellText(1, column, row)`) | `row = grid.get_ref("VisibleRows.Item[0]")`, then `grid.call("Api.QueryCellText", 1, column, row)`; `set_property("A.B.Prop", value)` sets a nested property (see [nested objects](managed-inspection.md#nested-objects-and-object-arguments)) |
 | Reading object properties (e.g. `obj.DataContext.Name`) | `el.get("DataContext.Name")` |
 | `WaitProperty(prop, value, timeout_ms)` | `finders.wait_property(el, prop, value, timeout_ms)` returns `True`/`False`, see [waits](#waits); `el.wait_for_property(name, expected)` raises on timeout |
-| Inspecting objects | The Spy (`wtk spy` or the VS Code Spy view) and `wtk inspect` |
+| Inspecting objects | The Spy (`wtk spy` or the VS Code Spy view) and `wtk inspect`; `wtk inspect --objects` prints pasteable object-tree label steps with runtime types (`--window`, `--depth`, `--max-nodes`) |
 | Highlight on screen | `wtk highlight` or the **Highlight** CodeLens |
 | Test routines / script routines | pytest test functions |
 | Property checkpoints and region checks | `expect(...)` assertions; `finders.check_property` for the old names and conditions |
@@ -88,6 +91,91 @@ This guide helps you migrate an existing **WPF desktop test suite** to WinTestKi
 
 First-match finders warn on ambiguity in the report and pytest; use identifying properties, scope, or `strict=True` instead. An explicit `WPFControlOrdinalNo` suppresses the warning.
 
+## Utility objects of migrated suites
+
+| Migrated utility | Python or WinTestKit counterpart |
+|---|---|
+| `aqFile.Exists`, `aqFile.Compare` | `os.path.exists`, `filecmp.cmp(a, b, shallow=False)`. `aqFile.Compare` returns `True` for identical files; check ported comparisons. |
+| `aqFileSystem.Exists` and folder helpers | `pathlib.Path` methods such as `exists()` and `mkdir()` |
+| `aqDateTime.Now`, `AddMilliseconds` | `datetime.datetime.now()` and `datetime.timedelta(milliseconds=...)` |
+| `aqUtils.Delay` | `time.sleep()` takes seconds; prefer waits for application state. |
+| `aqString`, `aqConvert` | String methods, `int()`, `float()` and f-strings |
+| `Sys.UserName` | `getpass.getuser()` |
+| `Project.Path` | A path relative to the test root, such as `pathlib.Path(__file__).parent` or pytest's `rootdir` |
+| PDF text | `pypdf` |
+| `Sys.OleObject["Shell.Application"].ShellExecute(..., "runas", ...)` | `App.launch(path, elevated=True)` |
+| `Sys.Desktop.Keys("[Win]")` and typing a program name | `apps.launch("Orders.exe")`; keys target only the application under test. |
+| `Sys.Clipboard` | `from wintestkit import clipboard`; use `clipboard.get_text()`, `set_text()` and `clear()` |
+
+## Project settings
+
+| Migrated setting | WinTestKit and pytest |
+|---|---|
+| Auto-wait timeout | Set `timeout` in `wintestkit.yaml` (seconds). |
+| Stop on error or object-recognition error | Failures stop the test by default; use `soft` for checks that should continue and fail at the end. |
+| Unexpected-window handling | Use the [unexpected-window fixture](#unexpected-windows) to report and close new windows. |
+| Reuse an application across tests | Use the [session launcher recipe](running-tests.md#reuse-one-application-across-tests). |
+| Rerun failed test items | Install `pytest-rerunfailures` and pass `-- --reruns 2` to `wtk run`. |
+| Post a picture on error | Set `screenshots: on-failure`. |
+| Execution plan and groups | Use test files and markers, selected with `wtk run -m <marker>`. Pass a test ID more than once to run it more than once; use `-- --keep-duplicates` for duplicate directory paths. Use `@pytest.mark.skip` for disabled items. |
+| Existing routine names | Set `python_functions = ["test_*", "TC_*"]` in `[tool.pytest.ini_options]` in `pyproject.toml` to collect both patterns. |
+| Numbered parts depending on order | Keep parts in the required order in a test file; pytest normally collects them in file order. Avoid order dependencies when possible. |
+| Stop-test-case events | Use an autouse fixture with teardown; see the [close_when_done example](#closing-an-application). |
+
+### Unexpected windows
+
+WinTestKit never presses keys into unexpected windows on its own. Record the app's top-level
+windows at test start and handle new ones explicitly. Adapt this sketch to your window wrappers
+and your application's prompts; call the helper during a test if an action is refused.
+
+```python
+# pseudo-code
+@pytest.fixture
+def close_new_windows(app):
+    before = {window.native_window_handle for window in app.top_level_windows()}
+
+    def close_new():
+        for window in app.top_level_windows():
+            if window.native_window_handle not in before:
+                log.warning(f"Closing unexpected window: {window.name}")
+                app.window(window.class_name, window.name).close()  # asks it to close, like Esc
+
+    yield close_new
+    close_new()
+```
+
+Make the fixture autouse when every test should run this cleanup. Check the prompt before
+choosing how to dismiss it, particularly when it may contain unsaved work.
+
+## Suites already written in Python
+
+Plain Python, data modules, pandas and csv code can usually stay. Replace injected globals such
+as `Aliases`, `Log`, `Delay`, `Sys` and `Project` with imports and fixtures. Use
+`find_child(obj, ...)` in place of `obj.FindChild(...)`, and `el.get("DataContext.Value")`
+for native member paths. `find_child_ex` also accepts the migrated timeout argument;
+`wait_property`, `send_keys` and `log` provide the corresponding wait, key and logging helpers.
+
+Before:
+
+```python
+# pseudo-code
+item = Aliases.Orders.FindChild("WPFControlName", "Status", 10)
+Log.Message(item.DataContext.Value)
+CheckProperty(item, "WPFControlText", cmpEqual, "Ready")
+```
+
+After (with `app` supplied by a fixture):
+
+```python
+# pseudo-code
+from wintestkit import log
+from wintestkit.finders import check_property, find_child
+
+item = find_child(app, "WPFControlName", "Status", 10)
+log.message(item.get("DataContext.Value"))
+check_property(item, "WPFControlText", "cmpEqual", "Ready")
+```
+
 ## The object-tree model
 
 Existing suites search a particular tree, and `find_child`, `find_all_children`, `find` and the importer
@@ -97,7 +185,9 @@ reproduce it on WPF windows (`tree="objects"`, see [the object tree](managed-ins
   descendants move up to the nearest visible ancestor. A grid cell is a direct child of its row, a combo
   box item of its popup and a ribbon's tabs of the ribbon. Each popup is a root of its own.
 - **Depth** counts levels of that tree. From an `App`, depth 1 is the window nodes (`HwndSource: <x:Name or type>`,
-  the window title as text), depth 2 the root visuals and depth 3 their children. From a window or a page
+  the window title as text), depth 2 the root visuals and depth 3 their children. Window nodes match and report
+  `ClrClassName` `HwndSource` as well as their label form, and `ClrFullClassName`
+  `System.Windows.Interop.HwndSource`. From a window or a page
   without a root element, depth 1 is the root visual itself.
 - **First match** is the depth-first pre-order one.
 - **Ordinal** (`WPFControlOrdinalNo`) is the 1-based position among object-tree siblings of the same type,
@@ -174,7 +264,7 @@ matches, the error lists the parent's children of that type with their texts and
 window class; `caption` the raw Win32 caption, mnemonic `&` removed, wildcards allowed, `"*"` by default (`""` is an
 empty caption). `index` is 1-based among the sibling windows *of the same class* in child (z) order; the caption is
 checked too unless it is `""` or `"*"`, and a mismatch is an error naming the window that was counted. `Window(cls, index)`
-is `Window(cls, "", index)`. It uses UI Automation, not the managed tree, so it works for Win32 dialogs and their
+is `Window(cls, "", index)`. It follows the Win32 child-window tree and acts through UI Automation, so it works for Win32 dialogs and their
 controls; it does not look inside a WPF window's object tree.
 
 **`Process("name")`** and the prefix `Sys.Process("name")` start a label *string*: `from_label` uses the `parent` when it
@@ -216,6 +306,11 @@ from wintestkit.finders import find_child
 button = find_child(page, "WPFControlName", re.compile(r"^Fancy.*Id\Z", re.DOTALL), depth=20)
 ```
 
+| Existing call | WinTestKit |
+|---|---|
+| `FindChild(props, values, depth, refresh)` | `find_child(parent, props, values, depth, refresh)`; `refresh` has no effect because elements re-resolve on every use. The same applies to `find_all_children` and `find`. |
+| `FindChildEx(props, values, depth, refresh, timeout_ms)` | `find_child_ex(parent, props, values, depth, refresh, timeout_ms)` waits for the element, then returns it even if missing. Test it with `exists()`. `find_ex` includes the parent. |
+
 `find_all_children` returns indexed, re-resolving results; reordering may change their identities.
 An App search includes its top-level windows. See [property matching](property-matching.md).
 
@@ -246,7 +341,7 @@ after an error. Each has a counterpart; the ones that read like the old call are
 
 `obj.Keys(text)` is `finders.send_keys(obj, text)` (an element or a window); the desktop form `Sys.Desktop.Keys(text)` is
 `keyboard.keys(text)`, which sends to the foreground window of the application under test. Both take the same grammar:
-`^` Ctrl, `!` Alt, `~` Shift before a key, `[Name]` for named keys (`[Enter]`, `[Del]`, `[BS]`, `[Tab]`, `[Down]`, `[Win]`, `[F1]`..`[F24]`...),
+`^` Ctrl, `~` Alt, `!` Shift before a key, `[Name]` for named keys (`[Enter]`, `[Del]`, `[BS]`, `[Tab]`, `[Down]`, `[Win]`, `[F1]`..`[F24]`...),
 doubled `^ ! ~ [` for the literal character, `[Hold]` and `[Release]` for modifiers that stay down, and everything else typed as text.
 
 | String | Sends |
@@ -254,12 +349,12 @@ doubled `^ ! ~ [` for the literal character, `[Hold]` and `[Release]` for modifi
 | `[Enter]`, `[Tab]`, `[Down]`, `[F5]`, `[F11]`, `[Win]` | that key |
 | `[Del]`, `[BS]` | Delete, Backspace |
 | `^a`, `^c`, `^e`, `^i`, `^n`, `^o`, `^p`, `^s`, `^t`, `^v` | Ctrl and that letter |
-| `^A` | the same as `^a` (Ctrl+A): a capital after a modifier is the same key; add `~` for Shift |
-| `![Down]`, `![Right]`, `![F8]` | Alt and that key |
-| `~[F4]` | Shift+F4 |
+| `^A` | the same as `^a` (Ctrl+A): a capital after a modifier is the same key; add `!` for Shift |
+| `![Down]`, `![Right]`, `![F8]` | Shift and that key |
+| `~[F4]` | Alt+F4 |
 | `^[Del]`, `^[F4]`, `^[Right]`, `^[Left]`, `^[Up]`, `^[Down]` | Ctrl and that key |
-| `[Hold]![F5]` | holds Alt, presses F5, releases Alt at the end of the string |
-| `[Hold]^[Hold]![F8]` | holds Ctrl and Alt, presses F8, releases both at the end |
+| `[Hold]![F5]` | holds Shift, presses F5, releases Shift at the end of the string |
+| `[Hold]^[Hold]~[F8]` | holds Ctrl and Alt, presses F8, releases both at the end |
 | `5`, `hello` | typed text |
 | `hello[Enter]`, `^a[Del]new[Tab]`, `5[Tab]5[Tab]` | text and keys in order |
 
@@ -281,10 +376,12 @@ For example, use `IsEnabled`, `IsVisible`, `IsChecked`, `Value` and `DataContext
 
 | Old condition | WinTestKit `op` |
 |---|---|
-| `equal` | `"=="`; plain text, numbers and booleans are compared by value (`"True"` equals `True`, `"15"` equals 15) |
-| `notEqual` | `"!="` |
-| `contains` | `"contains"`: text in text, or a member of a list (`wItemList` is text: substrings) |
-| `lessOrEqual`, `greaterOrEqual` | `"<="`, `">="`: numbers (also numeric text) numerically, other text alphabetically |
+| `equal`, `cmpEqual` | `"=="`; plain text, numbers and booleans are compared by value (`"True"` equals `True`, `"15"` equals 15) |
+| `notEqual`, `cmpNotEqual` | `"!="` |
+| `contains`, `cmpContains` | `"contains"`: text in text, or a member of a list (`wItemList` is text: substrings) |
+| `lessOrEqual`, `greaterOrEqual`, `cmpLessOrEqual`, `cmpGreaterOrEqual` | `"<="`, `">="`: numbers (also numeric text) numerically, other text alphabetically |
+
+`less`, `greater` and `notContains` also accept the `cmp` prefix. Condition names are case-insensitive.
 
 `expect(el).to_have_property(name, expected, op=...)` takes the new names directly (see
 [property conditions](actions-and-assertions.md#property-conditions)); `check_property` is the migration form of it.
@@ -550,11 +647,16 @@ The export is an XML file whose root is `Root`. The importer reads these parts a
   whose `Owner` matches no node is skipped with a warning.
 - **Unknown** elements and attributes, malformed values and duplicate keys give warnings, not failures.
 
+`WndCaption`, `WndClass`, and `ControlId` search native windows, including top-level
+windows and child HWNDs. Do not combine them with managed properties such as `ClrClassName`;
+find the window first, then search inside it with a separate call.
+
 A type or name property (`ClrClassName`, `ClrFullClassName`, `RootVisual.*`, `WPFControlName`, `WndClass`, `WndCaption` and
 their kin) that holds a value of a non-string type, such as the integer `0` that real exports store for the root visual of a
 popup window, can never equal a type or a name. The importer emits a `# TODO` with the raw value instead of a locator property
 that never matches; decide by hand what identifies that window.
 
+`Id` and `Index` are source-tool identifiers; the importer emits TODOs so you can check in the Spy whether the control has members of those names.
 `ObjectIdentifier` and `ObjectGroupIndex` have no WinTestKit equivalent and are emitted as `# TODO`
 comments with their values; `FrameworkId`, `ClassName` and `LocalizedControlType` become UIA properties.
 

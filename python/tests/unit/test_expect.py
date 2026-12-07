@@ -537,8 +537,9 @@ def test_checked_selected_and_property(
         type(world.element), "get_property", lambda self, name: "StatusText", raising=False
     )
     expect(page.status).to_have_property("AutomationId", "StatusText")
-    with pytest.raises(AssertionError, match="Expected: AutomationId = "):
+    with pytest.raises(AssertionError, match="Expected: AutomationId = ") as failure:
         expect(page.status, timeout=0).to_have_property("AutomationId", "Other")
+    assert 'to_have_property("AutomationId", "Other")' in str(failure.value)
 
 
 def test_password_expectations_are_redacted(

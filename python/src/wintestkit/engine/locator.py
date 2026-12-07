@@ -647,14 +647,21 @@ class Locator:
 
 def is_window_node(link: Locator) -> bool:
     """Whether this link selects window nodes: an application-level object-tree step on the
-    type ``"HwndSource: <root visual type>"``. The node's only child is its root visual."""
+    HwndSource type or ``"HwndSource: <root visual type>"``. Its only child is the root visual."""
     from wintestkit.labels import WINDOW_NODE_PREFIX
 
     return (
         link.app_scope
         and link.tree == "objects"
         and any(
-            key == "type:Name" and isinstance(value, str) and value.startswith(WINDOW_NODE_PREFIX)
+            isinstance(value, str)
+            and (
+                (
+                    key == "type:Name"
+                    and (value == "HwndSource" or value.startswith(WINDOW_NODE_PREFIX))
+                )
+                or (key == "type:FullName" and value == "System.Windows.Interop.HwndSource")
+            )
             for key, value in link.where
         )
     )

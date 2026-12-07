@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, Literal
 
-from wintestkit.backends.element import TargetElement
+from wintestkit.backends.element import TargetElement, WpfElement
 from wintestkit.engine.locator import (
     Locator,
     WindowLocator,
@@ -105,7 +105,7 @@ class Candidate:
     def format(self, position: int) -> str:
         __tracebackhide__ = True
         info = self.info
-        text = f"  {position}. {info.short()}"
+        text = f"  {position}. {info.short() or '<unnamed element>'}"
         if info.class_name:
             text += f" [class={info.class_name}]"
         if info.rect is not None:
@@ -342,11 +342,18 @@ def diagnose_window(
 
 def _link_checks(link: Locator, info: ElementInfo) -> list[tuple[str, Any, str]]:
     __tracebackhide__ = True
+    managed = dict(info.managed_values)
+    managed["wpf:AutomationId"] = info.automation_id
     return [
         ("id", link.automation_id, info.automation_id),
         ("name", link.name, info.name),
         ("class", link.class_name, info.class_name),
         ("type", link.control_type, info.control_type),
+        *(
+            (key, value, managed[key])
+            for key, value in link.where
+            if isinstance(value, str) and key in managed
+        ),
     ]
 
 
@@ -388,13 +395,13 @@ def _name_similarity(link: Locator, info: ElementInfo) -> float:
     __tracebackhide__ = True
     best = 0.0
     for alternative in expand_alternatives(link):
-        for expected, actual in (
-            (alternative.name, info.name),
-            (alternative.automation_id, info.automation_id),
-        ):
-            if isinstance(expected, str) and actual:
-                ratio = SequenceMatcher(None, expected.lower(), actual.lower()).ratio()
-                best = max(best, ratio)
+        ratios = [
+            SequenceMatcher(None, expected.lower(), actual.lower()).ratio()
+            for prop, expected, actual in _link_checks(alternative, info)
+            if prop not in {"class", "type"} and isinstance(expected, str) and actual
+        ]
+        if ratios:
+            best = max(best, sum(ratios) / len(ratios))
     return best
 
 
@@ -410,6 +417,19 @@ def _specified_property_count(link: Locator) -> int:
                 alt.control_type,
             )
         )
+        + sum(
+            isinstance(value, str)
+            and key
+            in {
+                "clr:Name",
+                "wpf:AutomationId",
+                "wpf:Text",
+                "wpf:NameText",
+                "type:Name",
+                "type:FullName",
+            }
+            for key, value in alt.where
+        )
         for alt in expand_alternatives(link)
     )
 
@@ -420,7 +440,12 @@ def _count_text(count: int) -> str:
 
 
 def diagnose_not_found(
-    root: UIAElement, link: Locator, searched_in: str, full_locator: Locator
+    root: UIAElement | None,
+    link: Locator,
+    searched_in: str,
+    full_locator: Locator,
+    *,
+    diagnostic_elements: Sequence[TargetElement] | None = None,
 ) -> Diagnostic:
     """Explain why ``link`` matched nothing under ``root`` and list the closest elements."""
     __tracebackhide__ = True
@@ -441,12 +466,36 @@ def diagnose_not_found(
     control_types = {alt.control_type for alt in expand_alternatives(link)}
     shared_type = control_types.pop() if len(control_types) == 1 else None
     try:
-        descendants = relaxed_descendants(root, shared_type)
+        descendants = (
+            list(diagnostic_elements)
+            if diagnostic_elements is not None
+            else relaxed_descendants(root, shared_type)
+            if root is not None
+            else []
+        )
     except Exception:
         descendants = []
-    for order, element in enumerate(descendants):
-        info = _safe_info(element)
-        if info is None:
+    infos = [_safe_info(element) for element in descendants]
+    if any(
+        key in {"clr:Name", "wpf:Text", "wpf:NameText"}
+        for alt in expand_alternatives(link)
+        for key, _ in alt.where
+    ):
+        pending = [
+            (index, element, info)
+            for index, (element, info) in enumerate(zip(descendants, infos, strict=True))
+            if isinstance(element, WpfElement)
+            and info is not None
+            and not {"clr:Name", "wpf:Text", "wpf:NameText"} <= dict(info.managed_values).keys()
+        ]
+        enriched = WpfElement.diagnostic_info([(element, info) for _, element, info in pending])
+        for (index, _, _), info in zip(pending, enriched, strict=True):
+            infos[index] = info
+    for order, info in enumerate(infos):
+        element = descendants[order]
+        if info is not None and not info.control_type and isinstance(element, WpfElement):
+            info = replace(info, control_type=element.ref.type.name)
+        if info is None or not info.short().strip():
             continue
         score, mismatches = _best_score(link, info)
         if score >= 0:
@@ -458,12 +507,23 @@ def diagnose_not_found(
         Candidate(info, score, mismatches)
         for score, _, _, info, mismatches in scored[:MAX_CANDIDATES]
     )
+    filtered = next(
+        (key for key, _ in link.where if key in {"clr:Name", "wpf:Text", "wpf:NameText"}), None
+    )
+    searched = f"{len(descendants)} elements"
+    if diagnostic_elements is not None and link.tree == "objects":
+        if filtered:
+            kind = "named" if filtered == "clr:Name" else "text-bearing"
+            depth = f" within {link.depth} levels" if link.depth is not None else " at any depth"
+            searched = f"{len(descendants)} {kind} objects{depth} (first 200 at most)"
+        else:
+            searched += f" (first 200 objects within {min(link.depth or 12, 12)} levels at most)"
     message = (
         f"Couldn't find the element. Check its locator or open the Spy "
         "to see what's there.\n"
         f"Details: locator {link.describe_link(include_item=False)}; "
         f"searched in {searched_in}; "
-        f"searched {len(descendants)} elements"
+        f"searched {searched}"
     )
     if candidates:
         best = candidates[0]
@@ -563,7 +623,7 @@ def diagnose_within_failed(link: Locator, inner: Diagnostic, full_locator: Locat
         message=(
             "Couldn't find the element. Check its locator or open the Spy to see what's there.\n"
             f"Details: could not resolve {link.describe_link(include_item=False)} "
-            f"(needed by {full_locator.describe()}): {inner.message}"
+            f": {inner.message}"
         ),
         locator=full_locator.describe(),
         searched_in=inner.searched_in,

@@ -157,7 +157,7 @@ def test_find_helpers_lazy_depth_and_order(helper_tree):
     ] == [first, second]
     missing = find_child(page, "AutomationId", "Match1", 1)
     assert not missing.exists()
-    with pytest.raises(ElementNotFoundError, match="out of range"):
+    with pytest.raises(ElementNotFoundError, match=r"closest: Button #Match1"):
         missing.resolve_once()
     assert find_child(page, "AutomationId", "Match1", 2).resolve_once() is first
     with pytest.raises(AmbiguousElementError):
@@ -166,28 +166,40 @@ def test_find_helpers_lazy_depth_and_order(helper_tree):
     assert find(page.container, "AutomationId", "Match2").resolve_once() is second
 
 
-def test_first_match_warning_channels_and_once(helper_tree, monkeypatch):
-    from wintestkit import log
+@pytest.mark.parametrize("test_id", [None, "example-test"])
+def test_first_match_warning_channels_and_once(helper_tree, monkeypatch, caplog, recwarn, test_id):
+    from wintestkit import runtime
     from wintestkit.errors import AmbiguousMatchWarning
     from wintestkit.finders import find_child
 
     page, _, first, _ = helper_tree
     reports = []
-    monkeypatch.setattr(log, "warning", lambda message: reports.append(message))
-    lookup = find_child(page.container, "ClassName", "Button")
-    with pytest.warns(AmbiguousMatchWarning, match="matched 2"):
-        assert lookup.resolve_once() is first
-    lookup.resolve_once()
-    assert len(reports) == 1
-    find_child(page.container, "AutomationId", "Match1").resolve_once()
-    find_child(page.container, ["ClassName", "WPFControlOrdinalNo"], ["Button", 1]).resolve_once()
-    assert len(reports) == 1
+    monkeypatch.setattr(runtime, "current_test", lambda: test_id)
+    remove_listener = runtime.add_log_listener(reports.append)
+    try:
+        lookup = find_child(page.container, "ClassName", "Button")
+        with pytest.warns(AmbiguousMatchWarning, match="matched 2") as caught:
+            assert lookup.resolve_once() is first
+        assert caught[0].filename == __file__
+        lookup.resolve_once()
+        find_child(page.container, "AutomationId", "Match1").resolve_once()
+        find_child(
+            page.container, ["ClassName", "WPFControlOrdinalNo"], ["Button", 1]
+        ).resolve_once()
+        assert not recwarn.list
+        assert not [record for record in caplog.records if record.name == "wintestkit"]
+        assert len(reports) == (1 if test_id else 0)
+        if reports:
+            assert reports[0]["level"] == "warning"
+            assert "matched 2" in reports[0]["text"]
+    finally:
+        remove_listener()
 
 
 def test_key_parser_and_conversion():
     from wintestkit.finders import parse_keys, to_keys
 
-    segments = parse_keys("^a[Del]Hello~1[Enter]^^!!~~[[")
+    segments = parse_keys("^a[Del]Hello!1[Enter]^^!!~~[[")
     assert [segment.kind for segment in segments] == ["key", "key", "text", "key", "key", "text"]
     assert segments[-1].text == "^!~["
     assert to_keys("^a[Del]") == "Ctrl+A Delete"
@@ -522,3 +534,92 @@ def test_wpf_name_uia_mapping():
     assert isinstance(wildcard.uia_form.automation_id, re.Pattern)
     assert map_property("WPFControlName", wpf=False) == "AutomationId"
     assert map_property("WPFControlAutomationId", wpf=False) == "AutomationId"
+
+
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("cmpEqual", "=="),
+        ("CMPNotEqual", "!="),
+        ("cmpLess", "<"),
+        ("cmpLessOrEqual", "<="),
+        ("cmpGreater", ">"),
+        ("cmpGreaterOrEqual", ">="),
+        ("cmpContains", "contains"),
+        ("cmpNotContains", "not contains"),
+    ],
+)
+def test_cmp_conditions(name, expected):
+    from wintestkit.engine.conditions import parse_condition
+
+    assert parse_condition(name) == expected
+    with pytest.raises(ValueError, match="supported condition"):
+        parse_condition("cmpStartsWith")
+
+
+def test_refresh_and_extended_finders(helper_tree):
+    from wintestkit import find_child_ex, find_ex
+    from wintestkit.finders import check_property, find, find_all_children, find_child
+
+    page, group, first, _ = helper_tree
+    assert find_child(page.container, "AutomationId", "Match1", 1, False).resolve_once() is first
+    assert len(find_all_children(page.container, "ClassName", "Button", 1, False)) == 2
+    assert find(page.container, "AutomationId", "Group", 1, False).resolve_once() is group
+    assert find_child_ex(page.container, "AutomationId", "Match1", 1, True, 0).exists()
+    missing = find_ex(page.container, "AutomationId", "Missing", 1, True, 0)
+    assert not missing.exists()
+    assert check_property(missing, "Exists", "cmpEqual", False, timeout=0)
+
+
+def test_ambiguity_ignores_descendants(helper_tree, monkeypatch):
+    from fakes import FakeElement
+
+    from wintestkit.finders import _independent_match_count
+
+    first = FakeElement("Group", "Save", children=[FakeElement("Text", "Save")])
+    other = FakeElement("Group", "Save")
+    assert _independent_match_count([first, first.children()[0]]) == 1
+    assert _independent_match_count([first, first.children()[0], other]) == 2
+
+
+def test_object_tree_ambiguity_parent_walk():
+    from object_tree_fake import FakeInspector, Node
+
+    from wintestkit.finders import _independent_match_count
+
+    text = Node("TextBlock", "Save")
+    first = Node("Label", "Save", "", text)
+    other = Node("Label", "Save")
+    Node("Panel", "", "", first, other)
+    inspector = FakeInspector()
+    assert _independent_match_count([inspector.element(first), inspector.element(text)]) == 1
+    assert (
+        _independent_match_count(
+            [inspector.element(first), inspector.element(text), inspector.element(other)]
+        )
+        == 2
+    )
+
+
+def test_find_strict_includes_parent(helper_tree):
+    from wintestkit.finders import find
+
+    page, group, _, _ = helper_tree
+    assert find(page.container, "AutomationId", "Group", strict=True).resolve_once() is group
+
+
+def test_legacy_names_map_to_both_forms_without_plain_wildcards():
+    locator = to_locator(["WndCaption", "WndClass", "ControlId"], ["&Open*", "Edit?", 42], depth=2)
+    assert locator.tree == "windows"
+    assert dict(locator.where) == {"WndCaption": "&Open*", "WndClass": "Edit?", "ControlId": 42}
+    assert (locator.name, locator.class_name, locator.automation_id) == (None, None, None)
+
+
+def test_label_wildcard_uses_agent_regex_grammar():
+    from wintestkit.inspector.models import _regex_pattern
+
+    locator = to_locator("Name", 'WPFObject("HwndSource: MainWindow", "Orders (A)+.?*")')
+    pattern = dict(locator.where)["wpf:Text"]
+    _regex_pattern(pattern.pattern.replace(r"\Z", r"\z"))
+    assert pattern.fullmatch("Orders (A)+.12")
+    assert not pattern.fullmatch("Orders A+X12")

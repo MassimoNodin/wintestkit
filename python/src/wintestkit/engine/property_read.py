@@ -8,16 +8,37 @@ from wintestkit.backends.element import TargetElement, WpfElement
 from wintestkit.engine.managed import operation_deadline
 from wintestkit.engine.properties import AsText, text_matches
 from wintestkit.engine.wpf_resolve import managed_capable, to_managed
-from wintestkit.errors import ActionError, InvalidLocatorError
+from wintestkit.errors import ActionError, InspectorError, InvalidLocatorError
 from wintestkit.inspector.models import Value
 from wintestkit.inspector.paths import is_managed_key, parse_managed_key
 from wintestkit.uia.element import UIAElement
 
 
-def read_property(element: TargetElement, name: str) -> Any:
+def read_property(element: TargetElement, name: str, *, target: Any = None) -> Any:
+    try:
+        return _read_property(element, name, target=target)
+    except InspectorError as error:
+        if error.code == "memberNotFound" and target is not None:
+            from wintestkit.model import describe_target
+
+            error.set_title(f"{describe_target(target)} has no property {name!r}.")
+        raise
+
+
+def _read_property(element: TargetElement, name: str, *, target: Any = None) -> Any:
+    bound = target
     config = runtime.get_config()
     target = config.property_aliases.get(name, name)
     from wintestkit.engine.legacy_helpers import HELPER_NAMES, read_helpers
+    from wintestkit.engine.locator import is_window_node
+    from wintestkit.model import BoundControl
+
+    if isinstance(bound, BoundControl) and is_window_node(bound.locator):
+        key = {"ClrClassName": "type:Name", "ClrFullClassName": "type:FullName"}.get(target, target)
+        if key == "type:Name":
+            return "HwndSource"
+        if key == "type:FullName":
+            return "System.Windows.Interop.HwndSource"
 
     if target in HELPER_NAMES and managed_capable(element) and not isinstance(element, WpfElement):
         element = to_managed(cast(UIAElement, element))

@@ -410,14 +410,14 @@ def test_ambiguity_and_not_found_use_uia_root(setup, monkeypatch):
     client.matches = ()
     seen = []
 
-    def diagnose(diagnostic_root, link, searched_in, full):
+    def diagnose(diagnostic_root, link, searched_in, full, **kwargs):
         seen.append(diagnostic_root)
         return resolver.Diagnostic("not_found", "not found", "locator", "window", 0)
 
     monkeypatch.setattr(resolver, "diagnose_not_found", diagnose)
     with pytest.raises(ElementNotFoundError, match="not found"):
         resolver.resolve(scope, Locator(automation_id="missing"))
-    assert seen == [window]
+    assert seen == [None]
 
 
 def test_popup_uses_its_own_mapped_root(setup, monkeypatch):
@@ -764,7 +764,9 @@ def test_unreadable_candidates_are_reported_when_nothing_matches(setup, monkeypa
     monkeypatch.setattr(
         resolver,
         "diagnose_not_found",
-        lambda *args: resolver.Diagnostic("not_found", "No element matches x", "x", "window", 0),
+        lambda *args, **kwargs: resolver.Diagnostic(
+            "not_found", "No element matches x", "x", "window", 0
+        ),
     )
     scope = resolver.Scope(SimpleNamespace(top_level_windows=lambda: []))
     client.matches = ()
@@ -860,6 +862,14 @@ def test_missing_member_diagnostics_and_round_trip():
     diagnostic = Diagnostic("not_found", "No match", "*[clr:DataContext.Caption=x]", "window", 0)
     assert wpf_resolve.with_unreadable(diagnostic, result.unreadable).message == (
         "No match; 3 of 3 candidates have no member DataContext.Caption"
+    )
+    generic = Diagnostic("not_found", "No match", "*", "window", 0)
+    assert wpf_resolve.with_unreadable(generic, result.unreadable).message == (
+        "No match; 3 of 3 candidates have no such member"
+    )
+    multiple = Diagnostic("not_found", "No match", "*[clr:First=x,field:Second=y]", "window", 0)
+    assert wpf_resolve.with_unreadable(multiple, result.unreadable).message == (
+        "No match; 3 of 3 candidates have no such member"
     )
     mixed = QueryUnreadable(2, (("exception", 1), ("memberMissing", 1)))
     assert wpf_resolve.with_unreadable(diagnostic, mixed).message == (

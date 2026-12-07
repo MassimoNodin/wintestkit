@@ -165,6 +165,13 @@ def test_names_owner_and_qualname() -> None:
     assert Element("Name", "x").qualname == "<anonymous>"
 
 
+def test_anonymous_not_found_names_locator(page: MainPage) -> None:
+    target = BoundElement(page, Element("Name", "Missing"))
+    message = str(target.named_error(not_found()))
+    assert model.describe_target(target) in message
+    assert "<anonymous>" not in message
+
+
 def test_inherited_element_keeps_its_defining_owner() -> None:
     assert ExtendedPage.username.qualname == "MainPage.username"
     assert ExtendedPage.extra.qualname == "ExtendedPage.extra"

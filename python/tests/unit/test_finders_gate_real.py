@@ -295,3 +295,12 @@ def test_object_tree_keys_as_locator_options(owned):
             resolve_all(scope, Locator(automation_id="Duplicate"))[1]
         )
         assert page.second.get("wpf:Ordinal") == 2
+
+
+def test_hidden_member_path_and_condition(owned):
+    scope, path = owned
+    with runtime.config_scope(replace(config(path, "agent"), backend="auto")):
+        panel = find_child(scope.app, "Name", "schedulePanel", None)
+        assert panel.get("HiddenModel.Value") == 2
+        match = find_child(scope.app, ["Name", "HiddenModel.Value"], ["schedulePanel", 2], None)
+        assert match.exists(timeout=1)

@@ -113,10 +113,14 @@ class CheckResult(ElementResult):
 
     qualname: str = ""
     locator: str = ""
+    match_count: int | None = None
+    index: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = super().to_dict()
         data["qualname"] = self.qualname
+        if self.match_count is not None:
+            data["matchCount"] = self.match_count
         return data
 
 
@@ -614,6 +618,18 @@ def _check_page(
             bound = _bound_for(app, page_class, attribute)
             outcome = resolve_bound(bound, timeout, capture=capture)
             locator = getattr(bound, "locator", None)
+            match_count = None
+            if (
+                outcome.status == "found"
+                and locator is not None
+                and getattr(locator, "index", None) is not None
+            ):
+                from wintestkit.engine.resolve import resolve_all
+                from wintestkit.model import BoundControl, _scope  # pyright: ignore[reportPrivateUsage]
+
+                if isinstance(bound, BoundControl):
+                    with suppress(WtkError):
+                        match_count = len(resolve_all(_scope(bound.page), locator))
             results.append(
                 CheckResult(
                     status=outcome.status,
@@ -627,6 +643,8 @@ def _check_page(
                     uia=outcome.uia,
                     qualname=f"{name}.{attribute}",
                     locator=locator.describe() if locator is not None else "",
+                    match_count=match_count,
+                    index=getattr(locator, "index", None),
                 )
             )
     return results

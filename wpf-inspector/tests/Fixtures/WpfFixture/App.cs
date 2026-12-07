@@ -55,6 +55,14 @@ public class MiddleControl : BaseControl
     public override string Overridden { get { Counts.Hit("Middle.Overridden"); return "middle"; } }
 }
 public enum WriteChoice { First = 1, Second = 2 }
+public sealed class FixtureColumn { public string Name { get; set; } = "Name"; }
+public sealed class FixtureRow { public string Name { get; set; } = "Order"; public bool IsIncluded { get; set; } }
+public sealed class FixtureGridApi
+{
+    public List<FixtureColumn> VisibleColumns { get; } = new() { new FixtureColumn() };
+    public List<FixtureRow> VisibleRows { get; } = new() { new FixtureRow() };
+    public string QueryCellText(int kind, FixtureColumn column, FixtureRow row) => $"{kind}:{column.Name}:{row.Name}";
+}
 
 [Counted("fixture")]
 public sealed class FixtureControl : MiddleControl, ICustomTypeDescriptor
@@ -65,6 +73,7 @@ public sealed class FixtureControl : MiddleControl, ICustomTypeDescriptor
     public string DefaultValue { get => (string)GetValue(DefaultValueProperty); set => SetValue(DefaultValueProperty, value); }
     public string LocalValue { get => (string)GetValue(LocalValueProperty); set => SetValue(LocalValueProperty, value); }
     public double CoercedValue { get => (double)GetValue(CoercedValueProperty); set => SetValue(CoercedValueProperty, value); }
+    public FixtureGridApi GridApi { get; } = new();
     public string WritableText { get; set; } = "initial";
     public string RecordWrite(string value, long number)
     {

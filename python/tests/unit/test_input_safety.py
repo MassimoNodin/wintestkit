@@ -46,7 +46,9 @@ def test_activation_denied_never_injects(
     control, calls = target
     monkeypatch.setattr(win32, "GetForegroundWindow", lambda: 999)
     monkeypatch.setattr(win32, "bring_to_foreground", lambda hwnd: False)
-    with pytest.raises(ActionError, match=r"target window|another window"):
+    with pytest.raises(
+        ActionError, match=r"target window|another window|A window|An untitled window"
+    ):
         action(control)
     assert calls == []
 
@@ -66,7 +68,9 @@ def test_mouse_requires_live_owned_foreground_and_unobscured_point(
         monkeypatch.setattr(win32, "GetForegroundWindow", lambda: 999)
     else:
         monkeypatch.setattr(win32, "root_window", lambda hwnd: 999)
-    with pytest.raises(ActionError, match=r"target window|another window"):
+    with pytest.raises(
+        ActionError, match=r"target window|another window|A window|An untitled window"
+    ):
         actions.click(control)
     assert calls == []
 
@@ -98,7 +102,9 @@ def test_popup_mouse_safety(
     monkeypatch.setattr(win32, "bring_to_foreground", activate)
     monkeypatch.setattr(win32, "root_window", lambda hwnd: 300 if case == "hit" else 100)
     if case in ("foreign", "denied", "hit"):
-        with pytest.raises(ActionError, match=r"target window|another window"):
+        with pytest.raises(
+            ActionError, match=r"target window|another window|A window|An untitled window"
+        ):
             actions.click(control)
         assert calls == []
     else:
@@ -128,7 +134,9 @@ def test_popup_hit_timeout_never_injects(target, monkeypatch):
     monkeypatch.setattr(win32, "GetForegroundWindow", lambda: 200)
     monkeypatch.setattr(win32, "IsWindowVisible", lambda hwnd: True)
     monkeypatch.setattr(actions, "_STABLE_TIMEOUT", 0)
-    with pytest.raises(ActionError, match=r"target window|another window"):
+    with pytest.raises(
+        ActionError, match=r"target window|another window|A window|An untitled window"
+    ):
         actions._validate_point(100, control.process_id, 10, 10)
     assert calls == []
 
@@ -140,7 +148,9 @@ def test_popup_hit_rechecks_foreground(target, monkeypatch):
     monkeypatch.setattr(win32, "window_owner", lambda hwnd: 200 if hwnd == 100 else 0)
     monkeypatch.setattr(win32, "GetForegroundWindow", lambda: 999)
     monkeypatch.setattr(win32, "IsWindowVisible", lambda hwnd: True)
-    with pytest.raises(ActionError, match=r"target window|another window"):
+    with pytest.raises(
+        ActionError, match=r"target window|another window|A window|An untitled window"
+    ):
         actions._validate_point(100, control.process_id, 10, 10)
     assert calls == []
 
@@ -162,7 +172,9 @@ def test_mouse_rechecks_after_waiting_for_stability(
         monkeypatch.setattr(win32, "GetForegroundWindow", lambda: 999)
 
     monkeypatch.setattr(actions.waits, "wait_for_state", lose_foreground)
-    with pytest.raises(ActionError, match="window changed or lost focus"):
+    with pytest.raises(
+        ActionError, match=r"window changed or lost focus|A window|An untitled window"
+    ):
         actions.click(control)
     assert calls == []
 
@@ -256,5 +268,12 @@ def test_unowned_or_foreign_popup_under_the_point_is_refused(target, monkeypatch
     monkeypatch.setattr(win32, "window_owner", lambda hwnd: 0)
     monkeypatch.setattr(win32, "GetForegroundWindow", lambda: 100)
     monkeypatch.setattr(actions, "_STABLE_TIMEOUT", 0)
-    with pytest.raises(ActionError, match=r"target window|another window"):
+    with pytest.raises(
+        ActionError, match=r"target window|another window|A window|An untitled window"
+    ):
         actions._validate_mouse_target(control, 10, 10)
+
+
+@pytest.fixture(autouse=True)
+def _enabled_test_windows(monkeypatch):
+    monkeypatch.setattr(actions.win32, "IsWindowEnabled", lambda hwnd: True)

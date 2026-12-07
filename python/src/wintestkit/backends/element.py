@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any, Protocol
 
 from wintestkit.backends.mapping import map_runtime_ids, map_state_at_point
@@ -16,7 +18,7 @@ from wintestkit.errors import (
 from wintestkit.inspector.client import InspectorClient
 from wintestkit.inspector.handouts import owner_of
 from wintestkit.inspector.models import ElementState, ObjectRef
-from wintestkit.inspector.paths import PathSegment
+from wintestkit.inspector.paths import ManagedPath, PathSegment
 from wintestkit.uia.constants import CONTROL_TYPES
 from wintestkit.uia.element import ElementInfo, Rect, UIAElement
 
@@ -326,7 +328,63 @@ class WpfElement:
             self.has_keyboard_focus,
             self.runtime_id,
             tuple(self.as_uia().supported_patterns()) if with_patterns else None,
+            managed_values=(
+                ("type:Name", self.ref.type.name),
+                ("type:FullName", self.ref.type.full_name),
+            ),
         )
+
+    @staticmethod
+    def diagnostic_info(
+        candidates: Sequence[tuple[WpfElement, ElementInfo]],
+    ) -> list[ElementInfo]:
+        """Read candidate ranking values in bounded batches under one deadline."""
+        result = [info for _, info in candidates]
+        groups: dict[InspectorClient, list[tuple[int, WpfElement]]] = {}
+        for index, (element, _) in enumerate(candidates):
+            state = element._state
+            if state is not None and state.uia_runtime_id:
+                groups.setdefault(element.client, []).append((index, element))
+        paths = [
+            ManagedPath("clr:Name", (PathSegment("property", "Name"),)),
+            ManagedPath("wpf:Text", (PathSegment("object", "Text"),)),
+            ManagedPath("wpf:NameText", (PathSegment("object", "NameText"),)),
+        ]
+        deadline = operation_deadline(1)
+        for client, group in groups.items():
+            for start in range(0, len(group), 32):
+                if time.monotonic() >= deadline:
+                    return result
+                chunk = group[start : start + 32]
+                try:
+                    requests = [
+                        (state.uia_runtime_id, state.window_handle)
+                        for _, element in chunk
+                        if (state := element._state) is not None and state.uia_runtime_id
+                    ]
+                    batch = client.read_batch(requests, paths, deadline=deadline)
+                    for (index, element), candidate in zip(chunk, batch, strict=True):
+                        ref = candidate.mapping.object_ref
+                        if (
+                            candidate.mapping.status != "exact"
+                            or ref is None
+                            or ref.object_id != element.ref.object_id
+                            or ref.generation != element.ref.generation
+                        ):
+                            continue
+                        managed = list(result[index].managed_values)
+                        for key, item in zip(
+                            ("clr:Name", "wpf:Text", "wpf:NameText"),
+                            candidate.values,
+                            strict=True,
+                        ):
+                            if item.value.status == "ok" and isinstance(item.value.scalar, str):
+                                managed.append((key, item.value.scalar))
+                        result[index] = replace(result[index], managed_values=tuple(managed))
+                except Exception:
+                    # A failed diagnostic read must not mask the lookup error.
+                    continue
+        return result
 
 
 def uia_of(element: TargetElement) -> UIAElement:

@@ -307,6 +307,7 @@ GetCursorPos = _declare(user32, "GetCursorPos", _B, ctypes.POINTER(POINT))
 SetCursorPos = _declare(user32, "SetCursorPos", _B, _I, _I)
 GetSystemMetrics = _declare(user32, "GetSystemMetrics", _I, _I)
 GetForegroundWindow = _declare(user32, "GetForegroundWindow", HWND)
+GetLastActivePopup = _declare(user32, "GetLastActivePopup", HWND, HWND)
 WindowFromPoint = _declare(user32, "WindowFromPoint", HWND, POINT)
 SetForegroundWindow = _declare(user32, "SetForegroundWindow", _B, HWND)
 AllowSetForegroundWindow = _declare(user32, "AllowSetForegroundWindow", _B, _D)
@@ -456,6 +457,21 @@ GetTokenInformation = _declare(
 )
 
 # -- helpers -------------------------------------------------------------------------------------
+
+
+def process_image_name(pid: int) -> str | None:
+    """Return the executable name for one process, or None if unavailable."""
+    handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return None
+    try:
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buffer))
+        if not QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            return None
+        return os.path.basename(buffer.value) or None
+    finally:
+        CloseHandle(handle)
 
 
 def list_processes() -> list[tuple[int, str]]:

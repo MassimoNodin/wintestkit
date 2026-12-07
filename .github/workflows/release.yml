@@ -75,6 +75,11 @@ jobs:
   checks:
     needs: version
     uses: ./.github/workflows/ci.yml
+    with:
+      sign: true
+    secrets:
+      WTK_SIGN_PFX_BASE64: ${{ secrets.WTK_SIGN_PFX_BASE64 }}
+      WTK_SIGN_PFX_PASSWORD: ${{ secrets.WTK_SIGN_PFX_PASSWORD }}
 
   publish-inspector:
     needs: [version, checks]

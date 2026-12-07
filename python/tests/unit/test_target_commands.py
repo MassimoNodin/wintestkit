@@ -244,3 +244,14 @@ def test_peerless_highlight_command(command_setup, monkeypatch):
     )
     assert invoke(command_setup, "highlight", "main.py::Main.ok") == 0
     assert command_setup["flashes"][0][0][0] == Rect(1, 3, 11, 4)
+
+
+def test_check_reports_indexed_multiple_matches() -> None:
+    from wintestkit.commands.check import format_results, summary
+
+    result = CheckResult(
+        "found", 0, qualname="Main.orders", locator="Orders", match_count=3, index=0
+    )
+    assert "1 of 3 matches; index 0 picks it" in format_results([result])
+    assert summary([result]) == "1 found (1 picked by index from several matches), 0 broken/moved"
+    assert result.to_dict()["matchCount"] == 3

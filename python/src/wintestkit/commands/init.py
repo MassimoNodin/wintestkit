@@ -149,7 +149,10 @@ def run(args: argparse.Namespace) -> int:
         print(f"{'Updated' if old_ignore is not None else 'Created'} {ignore_path}")
     _write(
         root / "wintestkit.yaml",
-        "# Shared project settings. Machine paths belong in wintestkit.local.yaml.\n{}\n",
+        "# Shared project settings. Machine paths belong in wintestkit.local.yaml.\n"
+        "# Launch or attach for each test.\nlaunch: per-test\n"
+        "# Default wait timeout in seconds.\ntimeout: 10\n"
+        "# Choose the backend automatically.\nbackend: auto\n",
         force=False,
     )
     local = "# Machine-specific settings. Do not commit this file.\n" + (

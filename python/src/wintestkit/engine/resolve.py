@@ -249,7 +249,24 @@ def _text_matches(text: str, compare: Callable[[str], bool]) -> bool:
     return compare(text) or ("&" in text and compare(_without_mnemonics(text)))
 
 
-def _window_query(root: TargetElement, link: Locator) -> list[TargetElement]:
+def _diagnostic_locator(link: Locator) -> Locator:
+    __tracebackhide__ = True
+    import re
+
+    key = next(
+        (key for key, _ in link.where if key in {"clr:Name", "wpf:Text", "wpf:NameText"}), None
+    )
+    return Locator(
+        tree="objects",
+        depth=link.depth if key else min(link.depth or 12, 12),
+        where=((key, re.compile(".+")),) if key else (),
+        allow_empty=True,
+    )
+
+
+def _window_query(
+    root: TargetElement, link: Locator, *, include_root: bool = False
+) -> list[TargetElement]:
     """Search HWND descendants, then convert matching handles to ordinary UIA peers."""
     __tracebackhide__ = True
     from wintestkit.uia import win32
@@ -304,7 +321,10 @@ def _window_query(root: TargetElement, link: Locator) -> list[TargetElement]:
         __tracebackhide__ = True
         return name is None or match_value(name, text)
 
-    for hwnd in win32.child_windows(node.native_window_handle, link.depth):
+    handles = [] if link.depth == 0 else win32.child_windows(node.native_window_handle, link.depth)
+    if include_root:
+        handles = [node.native_window_handle, *handles]
+    for hwnd in handles:
         raw = backend.read(hwnd)
         if raw is None:
             continue
@@ -606,7 +626,16 @@ def _named_after_index(
     """
     __tracebackhide__ = True
     expected = link.name_after_index
-    if expected is None or match_value(expected, element.name):
+    if expected is None:
+        return element
+    name = element.name
+    if link.tree == "windows" and element.native_window_handle:
+        from wintestkit.uia import win32
+
+        raw = win32.Win32WindowBackend().read(element.native_window_handle)
+        if raw is not None:
+            name = raw.text or ""
+    if _text_matches(name, lambda text: match_value(expected, text)):
         return element
     raise ElementNotFoundError(
         Diagnostic(
@@ -629,10 +658,10 @@ def _resolve_link(
     scope: Scope,
     root: TargetElement,
     link: Locator,
-    searched_in: str,
+    searched_in: str | Callable[[], str],
     full: Locator,
     first: bool,
-    window_root: UIAElement,
+    window_root: UIAElement | Callable[[], UIAElement],
     root_level: bool = False,
 ) -> TargetElement:
     __tracebackhide__ = True
@@ -641,38 +670,53 @@ def _resolve_link(
     # WinForms control is searched, through the agent or not.
     if link.tree == "windows":
         index = link.index
-        searched_in += " in the native window tree"
+        native_tree = True
     elif is_winforms_element(root):
+        native_tree = False
         index = winforms_form(link).index
     elif isinstance(root, WpfElement):
+        native_tree = False
         index = link.index
     else:
+        native_tree = False
         index = link.for_uia().index
+    if index is not None and link.name_after_index is None:
+        if getattr(matches, "indexed", False) and matches:
+            return matches[0].as_live()
+        if not getattr(matches, "indexed", False) and index < len(matches):
+            return matches[index].as_live()
+    if index is None and len(matches) == 1:
+        return matches[0].as_live()
+    searched_in = searched_in() if callable(searched_in) else searched_in
+    if native_tree:
+        searched_in += " in the native window tree"
     if index is not None:
         if getattr(matches, "indexed", False):
             if matches:
                 return _named_after_index(matches[0].as_live(), link, index, searched_in, full)
-            # An empty indexed result: the union of any_of alternatives is shorter than the index.
+            # An empty indexed result may still have matches before the index or has= filter.
             merged = cast(_IndexedMatches, matches).merged
             prefiltered = cast(_IndexedMatches, matches).prefiltered
             if not merged and prefiltered:
                 raise ElementNotFoundError(
                     diagnose_no_has_match(prefiltered, link, searched_in, full)
                 )
-            raise ElementNotFoundError(
-                with_unreadable(
-                    diagnose_index_out_of_range(merged, link, searched_in, full),
-                    getattr(matches, "unreadable", None),
+            if merged:
+                raise ElementNotFoundError(
+                    with_unreadable(
+                        diagnose_index_out_of_range(merged, link, searched_in, full),
+                        getattr(matches, "unreadable", None),
+                    )
                 )
-            )
-        if index >= len(matches):
+        elif matches and index >= len(matches):
             raise ElementNotFoundError(
                 with_unreadable(
                     diagnose_index_out_of_range(matches, link, searched_in, full),
                     getattr(matches, "unreadable", None),
                 )
             )
-        return _named_after_index(matches[index].as_live(), link, index, searched_in, full)
+        elif matches:
+            return _named_after_index(matches[index].as_live(), link, index, searched_in, full)
     if len(matches) == 1:
         return matches[0].as_live()
     if not matches and link.has is not None and getattr(matches, "prefiltered", None):
@@ -680,10 +724,23 @@ def _resolve_link(
             diagnose_no_has_match(cast(_HasMatches, matches).prefiltered, link, searched_in, full)
         )
     if not matches:
-        try:
-            diagnostic_root = uia_of(root)
-        except NoUiaPeerError:
-            diagnostic_root = window_root
+        diagnostic_root: UIAElement | None = None
+        candidates: list[WpfElement] | None = None
+        if isinstance(root, WpfElement):
+            try:
+                candidates = list(
+                    wpf_query(
+                        root,
+                        Locator(tree="objects", depth=min(link.depth or 12, 12), allow_empty=True),
+                    )
+                )[:200]
+            except WtkError:
+                candidates = []
+        else:
+            try:
+                diagnostic_root = uia_of(root)
+            except NoUiaPeerError:
+                diagnostic_root = window_root() if callable(window_root) else window_root
         if link.tree == "windows":
             diagnostic = Diagnostic(
                 kind="not_found",
@@ -696,14 +753,24 @@ def _resolve_link(
                 match_count=0,
             )
         else:
-            diagnostic = diagnose_not_found(diagnostic_root, link, searched_in, full)
+            diagnostic = diagnose_not_found(
+                diagnostic_root, link, searched_in, full, diagnostic_elements=candidates
+            )
         if isinstance(root, WpfElement) and isinstance(link.automation_id, str):
-            hint = _wpf_id_hint(scope, root, window_root, link.automation_id)
+            hint = _wpf_id_hint(
+                scope,
+                root,
+                window_root() if callable(window_root) else window_root,
+                link.automation_id,
+            )
             if hint:
                 diagnostic = replace(diagnostic, hint=hint)
-        raise ElementNotFoundError(
+        error = ElementNotFoundError(
             with_unreadable(diagnostic, getattr(matches, "unreadable", None))
         )
+        if candidates is not None:
+            cast(Any, error).failed_candidates = candidates
+        raise error
     raise AmbiguousElementError(diagnose_ambiguous(matches, link, searched_in, full))
 
 
@@ -754,16 +821,18 @@ def _window_node_matches(
     A window node is labelled ``HwndSource: <root visual x:Name>``, or ``HwndSource: <root visual
     type>`` without an x:Name; a step may use either spelling, the x:Name first. Its text is the
     window title and its ordinal is its place among the application's window nodes with the same
-    label (with the type spelling: with the same root type). It has no other members, so any other
-    managed key cannot match it.
+    label (with the type spelling: with the same root type). Its CLR type is HwndSource.
     """
     __tracebackhide__ = True
     rest: list[ManagedCondition] = []
     ordinal = ordinals.generated
     for condition in managed:
         if condition.key == "type:Name":
-            if name and property_matches(
-                labels.window_node_type(root.ref.type.name, name), condition.value
+            if property_matches("HwndSource", condition.value) or (
+                name
+                and property_matches(
+                    labels.window_node_type(root.ref.type.name, name), condition.value
+                )
             ):
                 continue
             if not property_matches(labels.window_node_type(root.ref.type.name), condition.value):
@@ -775,6 +844,22 @@ def _window_node_matches(
                 return False
         elif condition.key in ("wpf:Text", "wpf:NameText"):
             rest.append(condition)
+        elif condition.key == "type:FullName":
+            if not property_matches("System.Windows.Interop.HwndSource", condition.value):
+                return False
+        elif condition.key == "type:Is":
+            types = (
+                "System.Windows.Interop.HwndSource",
+                "System.Windows.PresentationSource",
+                "System.Windows.Threading.DispatcherObject",
+                "System.Object",
+            )
+            if not any(
+                property_matches(candidate, condition.value)
+                for full_name in types
+                for candidate in (full_name, full_name.rsplit(".", 1)[-1])
+            ):
+                return False
         elif condition.key != "type:Name":
             return False
     return not rest or matches_root(root, rest)
@@ -791,6 +876,8 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
     forms: set[bool] = set()
     unreadable: list[Any] = []
     readiness_errors: list[InspectorUnavailableError] = []
+    diagnostic_elements: list[TargetElement] = []
+    diagnostic_roots: list[TargetElement] = []
     node_ordinals: dict[str, int] = {}
     type_ordinals: dict[str, int] = {}
     windows = scope.app.top_level_windows()
@@ -803,6 +890,12 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
             locator.for_uia()  # raises the object-tree error
         windows = wpf_windows
     for window in windows:
+        if locator.tree == "windows":
+            native_link: Locator = replace(
+                locator, depth=None if locator.depth is None else max(0, locator.depth - 1)
+            )
+            found.extend(_window_query(window, native_link, include_root=True))
+            continue
         wpf_window = window.framework_id == "WPF" and runtime.get_config().backend == "auto"
         link = locator if wpf_window else locator.for_uia()
         if wpf_window and locator.tree is None:
@@ -835,6 +928,7 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
             readiness_errors.append(error)
             continue
         objects = link.tree == "objects"
+        diagnostic_roots.append(root)
         node_name = ""
         ordinals = _NodeOrdinals(0, 0)
         if isinstance(root, WpfElement) and objects:
@@ -887,7 +981,7 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
             # Window node, then the root visual it holds, then the root visual's descendants.
             if root_matches(root, window, True):
                 candidates.append(root)
-            if (depth is None or depth >= 2) and root_matches(root, window, False):
+            if (depth is None or depth >= 2) and root_matches(root, window, False):  # pyright: ignore[reportGeneralTypeIssues]
                 candidates.append(root)
             levels = None if depth is None else depth - 2
             if (levels is None or levels >= 1) and isinstance(root, WpfElement):
@@ -929,7 +1023,7 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
         return [element.as_live() for element in found]
     # The index of the form the windows were searched with; WPF windows win in a mixed application.
     index = locator.for_uia().index if forms == {False} else locator.index
-    if index is not None:
+    if index is not None and found:
         if index < len(found):
             return [
                 _named_after_index(found[index].as_live(), locator, index, "application", locator)
@@ -949,15 +1043,30 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
     if len(found) > 1:
         raise AmbiguousElementError(diagnose_ambiguous(found, locator, "application", locator))
     if not found:
+        from wintestkit.engine.query import relaxed_descendants
+
+        for diagnostic_root in diagnostic_roots:
+            if len(diagnostic_elements) >= 200:
+                break
+            try:
+                if isinstance(diagnostic_root, WpfElement) and locator.depth == 1:
+                    nearby = [diagnostic_root]
+                elif isinstance(diagnostic_root, WpfElement):
+                    nearby = wpf_query(
+                        diagnostic_root,
+                        _diagnostic_locator(locator),
+                    )
+                else:
+                    nearby = relaxed_descendants(uia_of(diagnostic_root), None)
+                diagnostic_elements.extend(nearby[: 200 - len(diagnostic_elements)])
+            except WtkError:
+                pass
+        diagnostic = diagnose_not_found(
+            None, locator, "application", locator, diagnostic_elements=diagnostic_elements
+        )
         raise ElementNotFoundError(
             with_unreadable(
-                Diagnostic(
-                    kind="not_found",
-                    message=f"No element matches {locator.describe()} in application{readiness}",
-                    locator=locator.describe(),
-                    searched_in="application",
-                    match_count=0,
-                ),
+                replace(diagnostic, message=diagnostic.message + readiness),
                 merge_unreadable(unreadable),
             )
         )
@@ -1002,18 +1111,48 @@ def _walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetElement
         try:
             root = _app_walk(scope, replace(anchor, within=None), False)[0]
         except LocatorError as exc:
-            raise type(exc)(diagnose_within_failed(anchor, exc.diagnostic, locator)) from None
-        window_root = _hosting_window(scope, root)
-        searched_in = f"{root.info().short()} in application"
+            wrapped = type(exc)(diagnose_within_failed(anchor, exc.diagnostic, locator))
+            if isinstance(exc, ElementNotFoundError):
+                cast(Any, wrapped).failed_link = anchor
+            raise wrapped from None
+        anchor_root = root
+
+        def hosting_window() -> UIAElement:
+            __tracebackhide__ = True
+            return _hosting_window(scope, anchor_root)
+
+        window_root = hosting_window
+        context_roots: list[TargetElement] = [root]
+        context_suffix = "application"
         node_anchor = is_window_node(anchor)
     else:
         node_anchor = False
         window_root = resolve_window(scope.app, locator.window or scope.window)
         root = route(window_root)
-        searched_in = window_root.info().short()
+        context_roots = [window_root]
+        context_suffix = ""
+
+    def searched_in() -> str:
+        __tracebackhide__ = True
+        parts = [element.info().short() for element in reversed(context_roots)]
+        parts = [part for i, part in enumerate(parts) if part and (i == 0 or part != parts[i - 1])]
+        if len(parts) > 8:
+            parts = [*parts[:3], f"... ({len(parts) - 6} ancestors)", *parts[-3:]]
+        return " in ".join(part for part in (*parts, context_suffix) if part)
+
     missing = _missing_links.get()
     window_key = (
-        (window_root.native_window_handle, window_root.runtime_id) if missing is not None else ()
+        (
+            (root.ref.session_id, root.ref.object_id, root.ref.generation)
+            if isinstance(root, WpfElement)
+            else (root.native_window_handle, root.runtime_id)
+        )
+        if missing is not None and anchored >= 0
+        else (
+            (window_root.native_window_handle, window_root.runtime_id)
+            if missing is not None and not callable(window_root)
+            else ()
+        )
     )
     for position, link in enumerate(links):
         if position <= anchored:
@@ -1041,12 +1180,27 @@ def _walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetElement
                     missing[key] = exc
                 raise
         except LocatorError as exc:
+            if isinstance(exc, ElementNotFoundError):
+                cast(Any, exc).failed_parent = root
+                cast(Any, exc).failed_link = link
+                cast(Any, exc).failed_window_node = below_node or (first and link.tree == "objects")
             if last:
                 raise
-            raise type(exc)(diagnose_within_failed(link, exc.diagnostic, locator)) from None
+            wrapped = type(exc)(diagnose_within_failed(link, exc.diagnostic, locator))
+            if isinstance(exc, ElementNotFoundError):
+                if hasattr(exc, "failed_candidates"):
+                    cast(Any, wrapped).failed_candidates = cast(Any, exc).failed_candidates
+                cast(Any, wrapped).failed_parent = root
+                cast(Any, wrapped).failed_link = link
+                cast(Any, wrapped).failed_window_node = below_node or (
+                    first and link.tree == "objects"
+                )
+            raise wrapped from None
         if last:
-            return [_apply_item(element, link, searched_in, locator)]
-        searched_in = f"{element.info().short()} in {searched_in}"
+            if link.item is None:
+                return [element]
+            return [_apply_item(element, link, searched_in(), locator)]
+        context_roots.append(element)
         root = element
     raise AssertionError("a locator chain always has at least one link")  # pragma: no cover
 
@@ -1107,7 +1261,7 @@ def _wait_link(scope: Scope, locator: Locator, state: str) -> tuple[bool, Target
             root = _resolve_link(scope, root, outer, searched_in, locator, position == 0, window)
         except LocatorError as exc:
             raise type(exc)(diagnose_within_failed(outer, exc.diagnostic, locator)) from None
-        searched_in = f"{root.info().short()} in {searched_in}"
+        searched_in = " in ".join(part for part in (root.info().short(), searched_in) if part)
     if not isinstance(root, WpfElement):
         return False, None
     deadline = locator_deadline()

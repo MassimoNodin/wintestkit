@@ -168,7 +168,9 @@ try {
         if (-not $signTool) { throw 'Signing requested but Windows SDK signtool.exe was not found.' }
         foreach ($relative in $copies.Keys | Where-Object { $_ -match '\.(exe|dll)$' }) {
             $file = Join-Path $payload $relative
-            & $signTool.FullName sign /sha1 $env:WTK_SIGN_CERT_THUMBPRINT /fd SHA256 $file
+            $signArgs = @('sign', '/sha1', $env:WTK_SIGN_CERT_THUMBPRINT, '/fd', 'SHA256')
+            if ($env:WTK_SIGN_TIMESTAMP_URL) { $signArgs += @('/tr', $env:WTK_SIGN_TIMESTAMP_URL, '/td', 'SHA256') }
+            & $signTool.FullName @signArgs $file
             if ($LASTEXITCODE -ne 0 -or (Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'Valid') { throw "Signing or signature verification failed: $relative" }
         }
     }

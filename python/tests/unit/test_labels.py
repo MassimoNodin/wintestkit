@@ -122,7 +122,6 @@ def test_format_round_trips():
         ('Window("A", "t", "x")', 0, "must be an integer"),
         ('Window("A").Window("B", 0)', 12, "1-based"),
         ('Process("")', 0, "process name is empty"),
-        ('Process("x")', 12, "no WPFObject or Window step"),
         ("Process(x)", 8, "process name as a quoted string"),
         ('Sys.Window("x")', 4, "expected Process after Sys."),
     ],

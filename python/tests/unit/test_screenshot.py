@@ -77,6 +77,8 @@ def test_failure_and_step_artifacts_are_webp(
     monkeypatch.setattr(screenshot, "capture_screen", lambda: captured)
     monkeypatch.setattr(treedump, "dump", lambda *args, **kwargs: "Window")
     failure = artifacts.capture_failure(app, tmp_path)
+    assert failure.screenshots == [tmp_path / "window.webp"]
+    failure = artifacts.capture_failure(app, tmp_path, screenshots_desktop=True)
     assert failure.screenshots == [tmp_path / "window.webp", tmp_path / "desktop.webp"]
     assert failure.tree_dump == tmp_path / "tree.txt"
     step = artifacts.capture_step_screenshot(app, tmp_path, 3)
@@ -96,6 +98,6 @@ def test_failed_window_capture_does_not_prevent_desktop_artifact(
     monkeypatch.setattr(screenshot, "capture_screen", lambda: encode_webp(WIDTH, HEIGHT, PIXELS))
     monkeypatch.setattr(treedump, "dump", lambda *args, **kwargs: "Window")
     assert artifacts.capture_step_screenshot(Mock(), tmp_path, 1) is None
-    failure = artifacts.capture_failure(Mock(), tmp_path)
+    failure = artifacts.capture_failure(Mock(), tmp_path, screenshots_desktop=True)
     assert failure.screenshots == [tmp_path / "desktop.webp"]
     assert_image(failure.screenshots[0].read_bytes(), "WEBP")

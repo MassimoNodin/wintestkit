@@ -142,3 +142,21 @@ def test_local_allowlist_rejected(tmp_path):
     )
     with pytest.raises(ConfigError, match="repository"):
         load_config(tmp_path)
+
+
+def test_nested_grid_objects(owned):
+    scope, path = owned
+    cfg = configure(
+        path,
+        [
+            "WinTestKit.Fixture.FixtureGridApi.QueryCellText(System.Int32,WinTestKit.Fixture.FixtureColumn,WinTestKit.Fixture.FixtureRow)",
+            "WinTestKit.Fixture.FixtureRow.IsIncluded",
+        ],
+    )
+    with runtime.config_scope(cfg):
+        control = FixturePage(scope.app).control
+        column = control.get_ref("GridApi.VisibleColumns.Item[0]")
+        row = control.get_ref("GridApi.VisibleRows.Item[0]")
+        assert control.call("GridApi.QueryCellText", Int32(1), column, row) == "1:Name:Order"
+        control.set_property("GridApi.VisibleRows.Item[0].IsIncluded", True)
+        assert row.get("IsIncluded") is True

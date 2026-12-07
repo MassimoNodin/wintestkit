@@ -12,8 +12,12 @@ from wintestkit import runtime
 _logger = logging.getLogger("wintestkit")
 
 
-def _entry(level: str, text: str, details: dict[str, Any], **extra: Any) -> None:
-    if level == "warning":
+def _entry(
+    level: str, text: str, details: dict[str, Any], *, report_only: bool = False, **extra: Any
+) -> None:
+    if report_only:
+        pass
+    elif level == "warning":
         _logger.warning("%s", text)
     elif level == "error":
         _logger.error("%s", text)
@@ -30,6 +34,10 @@ def _entry(level: str, text: str, details: dict[str, Any], **extra: Any) -> None
                 **extra,
             }
         )
+
+
+def _report_warning(text: str) -> None:  # pyright: ignore[reportUnusedFunction]
+    _entry("warning", text, {}, report_only=True)
 
 
 def message(text: str, **details: Any) -> None:

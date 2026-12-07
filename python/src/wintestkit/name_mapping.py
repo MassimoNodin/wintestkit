@@ -43,6 +43,14 @@ _NODE_ATTRIBUTES = {"Name", "Key", "ExtendedFind"}
 _IGNORED_CHILDREN = {"Image", "TypeInfo"}
 #: Properties of a mapped object that name no property WinTestKit can compare.
 _NO_EQUIVALENT = {
+    "id": (
+        "the source tool's own identifier; check in the Spy whether the control "
+        "has a member of that name"
+    ),
+    "index": (
+        "the source tool's own identifier; check in the Spy whether the control "
+        "has a member of that name"
+    ),
     "objectidentifier": "no equivalent; compare by hand",
     "objectgroupindex": "no equivalent; compare by hand",
 }

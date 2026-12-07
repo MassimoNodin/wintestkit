@@ -32,7 +32,9 @@ LEGACY_NAMES = {
 }
 
 
-def legacy_property(name: str, value: Any, *, all_text: bool = False) -> list[tuple[str, Any]]:
+def legacy_property(
+    name: str, value: Any, *, all_text: bool = False, wildcards: bool = True
+) -> list[tuple[str, Any]]:
     """Convert one legacy property, including label steps and legacy value coercions."""
     key = name.casefold()
     if key == "exists":
@@ -79,13 +81,15 @@ def legacy_property(name: str, value: Any, *, all_text: bool = False) -> list[tu
         and value.isdecimal()
     ):
         value = int(value)
-    value = _wildcard(value)
+    if wildcards:
+        value = _wildcard(value)
     try:
         resolved = resolve_name(canonical)
     except (ValueError, InvalidLocatorError):
         resolved = ""
     if (
-        isinstance(value, str)
+        wildcards
+        and isinstance(value, str)
         and resolved.startswith("clr:")
         and (
             all_text
@@ -99,11 +103,8 @@ def legacy_property(name: str, value: Any, *, all_text: bool = False) -> list[tu
 
 
 def _wildcard(value: Any) -> Any:
-    if isinstance(value, str) and ("*" in value or "?" in value):
-        return re.compile(
-            "^"
-            + "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in value)
-            + r"\Z",
-            re.DOTALL,
-        )
+    if isinstance(value, str):
+        pattern = labels.wildcard_regex(value)
+        if pattern is not None:
+            return pattern
     return value

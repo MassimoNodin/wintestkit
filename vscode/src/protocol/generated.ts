@@ -253,6 +253,10 @@ export type Value = Value1;
  */
 export type CallArgument =
   | Scalar
+  | {
+      handle: ObjectRef;
+      type?: string;
+    }
   | ({
       [k: string]: unknown;
     } & {
@@ -1881,6 +1885,7 @@ export interface CheckResult {
   actions?: string[];
   durationMs: number;
   qualname: string;
+  matchCount?: number;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

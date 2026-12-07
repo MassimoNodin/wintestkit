@@ -606,7 +606,9 @@ class _Controller:
             return
         directory = artifact_files.artifacts_dir(self.config.report_dir, item.nodeid)
         app = _funcarg(item, "app")
-        captured = artifact_files.capture_failure(app, directory)
+        captured = artifact_files.capture_failure(
+            app, directory, screenshots_desktop=self.config.screenshots_desktop
+        )
         if tree_diff_enabled and evidence_enabled and captured.tree_dump is not None:
             diff_path = directory / "tree-diff.txt"
             if artifact_files.write_tree_diff(baseline, captured.tree_dump, diff_path):

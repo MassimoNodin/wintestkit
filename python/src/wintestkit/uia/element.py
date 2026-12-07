@@ -213,6 +213,7 @@ class ElementInfo:
     patterns: tuple[str, ...] | None = None
     #: The HWND behind the element; 0 when it has none (only windows and Win32 controls do).
     native_window_handle: int = 0
+    managed_values: tuple[tuple[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         __tracebackhide__ = True

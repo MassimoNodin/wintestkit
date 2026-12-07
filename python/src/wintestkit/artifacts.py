@@ -76,8 +76,10 @@ def capture_step_screenshot(app: App | None, directory: Path, seq: int) -> Path 
         return None
 
 
-def capture_failure(app: App | None, directory: Path) -> ArtifactSet:
-    """Capture ``window.webp``, ``desktop.webp`` and ``tree.txt``.
+def capture_failure(
+    app: App | None, directory: Path, *, screenshots_desktop: bool = False
+) -> ArtifactSet:
+    """Capture ``window.webp`` and ``tree.txt``, and optionally ``desktop.webp``.
 
     Every artifact is captured independently and best effort: one failing does not stop the
     others, and nothing here ever raises.
@@ -94,14 +96,15 @@ def capture_failure(app: App | None, directory: Path) -> ArtifactSet:
                 artifacts.add_screenshot(screenshot.save(image, directory / "window.webp"))
         except Exception:
             log.warning("could not capture the window screenshot", exc_info=True)
-    try:
-        from wintestkit.uia import screenshot
+    if screenshots_desktop:
+        try:
+            from wintestkit.uia import screenshot
 
-        artifacts.add_screenshot(
-            screenshot.save(screenshot.capture_screen(), directory / "desktop.webp")
-        )
-    except Exception:
-        log.warning("could not capture the desktop screenshot", exc_info=True)
+            artifacts.add_screenshot(
+                screenshot.save(screenshot.capture_screen(), directory / "desktop.webp")
+            )
+        except Exception:
+            log.warning("could not capture the desktop screenshot", exc_info=True)
     if window is not None:
         try:
             from wintestkit.engine import treedump

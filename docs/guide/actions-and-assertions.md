@@ -148,7 +148,7 @@ def test_mouse_mode_and_nth(main: MainPage) -> None:
 
 ### Migrated key strings
 
-Use `wintestkit.finders.send_keys(target, "^a[Del]Hello~1[Enter]")` for mixed text and keys. Prefixes `^`, `!`, and `~` select Ctrl, Alt, and Shift; doubled prefixes or `[[` are literal. `[Hold]` and `[Release]` hold and release modifiers, written after the prefix (`^[Hold]a[Release]`) or in front of it (`[Hold]^[Hold]![F8]` holds Ctrl and Alt for F8); held modifiers are released at the end of the string or on failure. The keys of the strings of migrated suites are listed in [migrating suites](migrating-existing-suites.md#keys). `to_keys(text)` converts key-only strings to `press()` syntax, or returns `None` for mixed text. Use `secret=True` for sensitive input.
+Use `wintestkit.finders.send_keys(target, "^a[Del]Hello!1[Enter]")` for mixed text and keys. Prefixes `^`, `~`, and `!` select Ctrl, Alt, and Shift; doubled prefixes or `[[` are literal. `[Hold]` and `[Release]` hold and release modifiers, written after the prefix (`^[Hold]a[Release]`) or in front of it (`[Hold]^[Hold]~[F8]` holds Ctrl and Alt for F8); held modifiers are released at the end of the string or on failure. The keys of the strings of migrated suites are listed in [migrating suites](migrating-existing-suites.md#keys). `to_keys(text)` converts key-only strings to `press()` syntax, or returns `None` for mixed text. Use `secret=True` for sensitive input.
 
 
 ## Auto-waiting
@@ -259,7 +259,8 @@ mismatches as a diff.
 
 `to_have_property(name, expected, op=...)` compares with a condition: `"=="` (default), `"!="`, `"<"`, `"<="`, `">"`, `">="`,
 `"contains"` and `"not contains"` (the names `equal`, `notEqual`, `less`, `lessOrEqual`, `greater`, `greaterOrEqual`, `contains` and `notContains`
-work too). Order compares numbers numerically, also numeric text (`"10"` is greater than 9), and other strings alphabetically;
+work too, including `cmpEqual`, `cmpNotEqual`, `cmpLess`, `cmpLessOrEqual`, `cmpGreater`,
+`cmpGreaterOrEqual`, `cmpContains` and `cmpNotContains`, in any case). Order compares numbers numerically, also numeric text (`"10"` is greater than 9), and other strings alphabetically;
 `contains` looks for text in text or a member in a list. Values that cannot be ordered fail with the reason. Besides UIA
 properties and managed keys, `name` may be a pseudo-property:
 

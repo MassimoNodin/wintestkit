@@ -1,10 +1,10 @@
 """The key-string grammar of migrated suites, parsed once and played anywhere.
 
-``^`` is Ctrl, ``!`` is Alt and ``~`` is Shift; ``[Enter]``, ``[F5]`` and the other bracketed names
+``^`` is Ctrl, ``~`` is Alt and ``!`` is Shift; ``[Enter]``, ``[F5]`` and the other bracketed names
 are single keys; a doubled ``^ ! ~ [`` is that literal character; everything else is typed text.
 A modifier prefix applies to the next key only. ``[Hold]`` keeps modifiers down until ``[Release]``
 or the end of the string, and is written either after the prefix (``^[Hold]a[Release]``) or in
-front of it (``[Hold]^[Hold]![F8]`` holds Ctrl and Alt, then presses F8).
+front of it (``[Hold]^[Hold]~[F8]`` holds Ctrl and Alt, then presses F8).
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ class KeySegment:
     modifiers: tuple[int, ...] = ()
 
 
-_PREFIXES = {"^": 0x11, "!": 0x12, "~": 0x10}
+_PREFIXES = {"^": 0x11, "!": 0x10, "~": 0x12}
 _KEY_NAMES = {
     "bs": "Backspace",
     "del": "Delete",
