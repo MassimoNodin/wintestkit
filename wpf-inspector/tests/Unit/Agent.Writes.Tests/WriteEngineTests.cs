@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
+using WinTestKit.Inspector.Agent.Contracts;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -28,6 +30,11 @@ namespace WinTestKit.Inspector.Agent.Writes.Tests
             [System.Diagnostics.Contracts.Pure] public string PureValue() => "pure-result";
             [System.Diagnostics.Contracts.Pure] public void PureGeneric<T>() { }
             public string ReturnText() => "result";
+            public string Join(long kind, Derived column, Derived row) => kind + ":" + column.Text + ":" + row.Text;
+            public Base Identity(Base value) => value;
+            public string Reveal(object value) { Calls++; return value.ToString()!; }
+            public string Pick(Base value) => "base";
+            public string Pick(Derived value) => "derived";
             public int ReturnNumber() => 42;
             public void ReturnVoid() { }
             public object ReturnProtected() => new PasswordBox();
@@ -62,6 +69,15 @@ namespace WinTestKit.Inspector.Agent.Writes.Tests
             public readonly ManualResetEventSlim Release = new ManualResetEventSlim();
             public void Wait() { Entered.Set(); Release.Wait(); }
         }
+        private sealed class CountingRegistry : IObjectRegistry
+        {
+            private readonly IObjectRegistry inner;
+            internal int Registrations;
+            internal CountingRegistry(IObjectRegistry inner) { this.inner = inner; }
+            public ObjectRef Register(object target, Dispatcher dispatcher, TypeInfoDto type) { Registrations++; return inner.Register(target, dispatcher, type); }
+            public bool TryGet(string id, long generation, out object target, out Dispatcher dispatcher) => inner.TryGet(id, generation, out target, out dispatcher);
+            public ReleaseResult Release(IReadOnlyList<ReleaseItem> items) => inner.Release(items);
+        }
         private sealed class Ui : IDisposable
         {
             private readonly Thread thread;
@@ -75,6 +91,55 @@ namespace WinTestKit.Inspector.Agent.Writes.Tests
         { await ui.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle).Task; return await engine.ExecuteAsync(ui.Dispatcher, target, op, key, values, DateTime.UtcNow.AddSeconds(60), 2000, CancellationToken.None); }
         private static WriteAudit Audit(ProtocolException error) => WriteAudit.FromJson(error.Details!.Get("audit"));
 
+        [Fact]
+        public async Task HandlesResolveForCallsAndReturnedObjects()
+        {
+            using (var ui = new Ui())
+            using (var registry = new ObjectRegistry("test", new DispatcherExecutor()))
+            using (var foreign = new ObjectRegistry("other", new DispatcherExecutor()))
+            {
+                var target = new Target(); var column = new Derived { Text = "column" }; var row = new Derived { Text = "row" };
+                var info = new ObjectInspector(Array.Empty<string>()).DescribeType(typeof(Derived));
+                var c = registry.Register(column, ui.Dispatcher, info); var r = registry.Register(row, ui.Dispatcher, info);
+                var owner = registry.Register(target, ui.Dispatcher, new ObjectInspector(Array.Empty<string>()).DescribeType(typeof(Target)));
+                JsonObjectNode Arg(ObjectRef reference, string? type = null) { var a = new JsonObjectNode(); a.Add("handle", reference.ToJson()); if (type != null) a.Add("type", new JsonStringNode(type)); return a; }
+                string derived = typeof(Derived).FullName!; string parent = typeof(Base).FullName!;
+                var engine = Engine("Join(System.Int64," + derived + "," + derived + ")", "Identity(" + parent + ")", "Pick(" + parent + ")", "Pick(" + derived + ")");
+                Task<WriteCallResult> Call(string key, params JsonNode[] args) => engine.ExecuteWithResultAsync(ui.Dispatcher, target, "call", key, args, DateTime.UtcNow.AddSeconds(60), 2000, CancellationToken.None, registry, owner);
+                var counting = new CountingRegistry(registry);
+                var result = await engine.ExecuteWithResultAsync(ui.Dispatcher, target, "call", "Join(System.Int64," + derived + "," + derived + ")", new JsonNode[] { JsonNumberNode.From(1), Arg(c), Arg(r) }, DateTime.UtcNow.AddSeconds(60), 2000, CancellationToken.None, counting, owner);
+                Assert.Equal(0, counting.Registrations);
+                Assert.Equal("1:column:row", ((JsonStringNode)result.Result.Scalar!).Value);
+                var selected = await Call("Pick(" + parent + ")", Arg(c, parent));
+                Assert.Equal("base", ((JsonStringNode)selected.Result.Scalar!).Value);
+                var returned = await Call("Identity(" + derived + ")", Arg(c));
+                Assert.NotNull(returned.Result.Object);
+                Assert.True(registry.TryGet(returned.Result.Object!.ObjectId, returned.Result.Object.Generation, out var resolved, out _));
+                Assert.Same(column, resolved);
+                var read = await ui.Dispatcher.InvokeAsync(() => new ObjectInspector(Array.Empty<string>()).ReadPath(resolved, new[] { new PathSegment { Kind = "property", Name = "Text" } }, registry, ui.Dispatcher, CancellationToken.None)).Task;
+                Assert.Equal("column", ((JsonStringNode)read.Scalar!).Value);
+                var reused = await Call("Identity(" + derived + ")", Arg(returned.Result.Object));
+                Assert.Equal(returned.Result.Object.ObjectId, reused.Result.Object!.ObjectId);
+                var password = await ui.Dispatcher.InvokeAsync(() => new PasswordBox { Password = "private" }).Task;
+                var protectedRef = registry.Register(password, ui.Dispatcher, new ObjectInspector(Array.Empty<string>()).DescribeType(typeof(PasswordBox)));
+                var protectedEngine = Engine("Reveal(System.Object)");
+                var protectedError = await Assert.ThrowsAsync<ProtocolException>(() => protectedEngine.ExecuteWithResultAsync(ui.Dispatcher, target, "call", "Reveal(System.Object)", new[] { Arg(protectedRef, "System.Object") }, DateTime.UtcNow.AddSeconds(60), 2000, CancellationToken.None, registry, owner));
+                Assert.Equal(ErrorCodes.WriteDenied, protectedError.Code);
+                Assert.Equal("protectedArgument", Audit(protectedError).Reason);
+                Assert.Equal(0, target.Calls);
+
+                Assert.Equal(ErrorCodes.MemberAmbiguous, (await Assert.ThrowsAsync<ProtocolException>(() => Call("Pick(" + derived + ")", Arg(c)))).Code);
+                var wrong = registry.Register(new object(), ui.Dispatcher, new ObjectInspector(Array.Empty<string>()).DescribeType(typeof(object)));
+                Assert.Equal(ErrorCodes.MemberNotFound, (await Assert.ThrowsAsync<ProtocolException>(() => Call("Identity(System.Object)", Arg(wrong)))).Code);
+                var deniedEngine = Engine();
+                var denied = await Assert.ThrowsAsync<ProtocolException>(() => deniedEngine.ExecuteWithResultAsync(ui.Dispatcher, target, "call", "Identity(" + derived + ")", new[] { Arg(c) }, DateTime.UtcNow.AddSeconds(60), 2000, CancellationToken.None, registry, owner));
+                Assert.Equal(ErrorCodes.WriteDenied, denied.Code);
+                var other = foreign.Register(row, ui.Dispatcher, info);
+                Assert.Equal(ErrorCodes.SessionStale, (await Assert.ThrowsAsync<ProtocolException>(() => Call("Identity(" + derived + ")", Arg(other)))).Code);
+                var stale = ObjectRef.FromJson(c.ToJson()); stale.Generation++;
+                Assert.Equal(ErrorCodes.ObjectStale, (await Assert.ThrowsAsync<ProtocolException>(() => Call("Identity(" + derived + ")", Arg(stale)))).Code);
+            }
+        }
         [Fact]
         public async Task LibraryCanCallAllowlistedProtectedAndPublicFrameworkMethods()
         {

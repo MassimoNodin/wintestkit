@@ -253,6 +253,10 @@ export type Value = Value1;
  */
 export type CallArgument =
   | Scalar
+  | {
+      handle: ObjectRef;
+      type?: string;
+    }
   | ({
       [k: string]: unknown;
     } & {
