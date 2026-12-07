@@ -143,7 +143,7 @@ def with_unreadable(diagnostic: Diagnostic, unreadable: QueryUnreadable | None) 
     if missing:
         # A missing member is a plain non-match, not an unreadable value; say how common it was.
         paths = re.findall(r"(?:clr|field):([\w.\[\]]+)=", diagnostic.locator)
-        member = f"member {paths[0]}" if len(paths) == 1 else "the searched member"
+        member = f"member {paths[0]}" if len(paths) == 1 else "such member"
         of = f" of {unreadable.checked}" if unreadable.checked is not None else ""
         plural = "candidate has" if missing == 1 and not of else "candidates have"
         message = f"{message}; {missing}{of} {plural} no {member}"

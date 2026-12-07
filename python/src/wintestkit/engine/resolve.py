@@ -1073,7 +1073,7 @@ def _walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetElement
             raise type(exc)(diagnose_within_failed(link, exc.diagnostic, locator)) from None
         if last:
             return [_apply_item(element, link, searched_in, locator)]
-        searched_in = f"{element.info().short()} in {searched_in}"
+        searched_in = " in ".join(part for part in (element.info().short(), searched_in) if part)
         root = element
     raise AssertionError("a locator chain always has at least one link")  # pragma: no cover
 
@@ -1134,7 +1134,7 @@ def _wait_link(scope: Scope, locator: Locator, state: str) -> tuple[bool, Target
             root = _resolve_link(scope, root, outer, searched_in, locator, position == 0, window)
         except LocatorError as exc:
             raise type(exc)(diagnose_within_failed(outer, exc.diagnostic, locator)) from None
-        searched_in = f"{root.info().short()} in {searched_in}"
+        searched_in = " in ".join(part for part in (root.info().short(), searched_in) if part)
     if not isinstance(root, WpfElement):
         return False, None
     deadline = locator_deadline()

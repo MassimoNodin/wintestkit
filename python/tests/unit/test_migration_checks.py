@@ -10,11 +10,11 @@ from fakes import FakeApp, FakeElement
 
 from wintestkit import finders, model, runtime, soft
 from wintestkit.config import load_config
-from wintestkit.engine import actions, conditions, pseudo, waits
+from wintestkit.engine import actions, conditions, property_read, pseudo, waits
 from wintestkit.engine.diagnose import Diagnostic
 from wintestkit.engine.locator import Locator
 from wintestkit.engine.properties import AsText
-from wintestkit.errors import AmbiguousElementError, ElementNotFoundError
+from wintestkit.errors import AmbiguousElementError, ElementNotFoundError, InspectorError
 from wintestkit.expect import expect
 from wintestkit.model import Element, Page, Window
 
@@ -112,6 +112,31 @@ def not_found() -> ElementNotFoundError:
             match_count=0,
         )
     )
+
+
+@pytest.mark.parametrize("path", ["get", "wait", "expect", "check", "wait_property"])
+def test_missing_property_names_target_and_written_name(
+    path: str, page: OrdersPage, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pseudo, "read_property", property_read.read_property)
+
+    def missing(*args: Any, **kwargs: Any) -> Any:
+        raise InspectorError("The object has no property with that name.", code="memberNotFound")
+
+    monkeypatch.setattr(property_read, "_read_property", missing)
+    target = page.pending
+    with pytest.raises(InspectorError) as exc:
+        if path == "get":
+            target.get("clr:Absent")
+        elif path == "wait":
+            target.wait_for_property("clr:Absent", 1, timeout=0)
+        elif path == "expect":
+            expect(target, timeout=0).to_have_property("clr:Absent", 1)
+        elif path == "check":
+            finders.check_property(target, "clr:Absent", "equal", 1, timeout=0)
+        else:
+            finders.wait_property(target, "clr:Absent", 1, 0)
+    assert f"{model.describe_target(target)} has no property 'clr:Absent'." in str(exc.value)
 
 
 # -- conditions -----------------------------------------------------------------------------------

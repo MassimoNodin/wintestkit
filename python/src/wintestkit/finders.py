@@ -1026,7 +1026,12 @@ def _legacy_reader(prop: str) -> Callable[[Any, TargetElement | None], Any]:
             key = next((name for name in HELPER_NAMES if name.casefold() == prop.casefold()), key)
         if not wpf and key.startswith("clr:") and key[4:] in PROPERTY_IDS:
             key = key[4:]  # a UIA property of a window that is not WPF, by its own name
-        return pseudo.read_any(target, element, key)
+        try:
+            return pseudo.read_any(target, element, key)
+        except InspectorError as error:
+            if error.code == "memberNotFound":
+                error.set_title(f"{model.describe_target(target)} has no property {prop!r}.")
+            raise
 
     return read
 

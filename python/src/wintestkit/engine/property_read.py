@@ -8,13 +8,24 @@ from wintestkit.backends.element import TargetElement, WpfElement
 from wintestkit.engine.managed import operation_deadline
 from wintestkit.engine.properties import AsText, text_matches
 from wintestkit.engine.wpf_resolve import managed_capable, to_managed
-from wintestkit.errors import ActionError, InvalidLocatorError
+from wintestkit.errors import ActionError, InspectorError, InvalidLocatorError
 from wintestkit.inspector.models import Value
 from wintestkit.inspector.paths import is_managed_key, parse_managed_key
 from wintestkit.uia.element import UIAElement
 
 
 def read_property(element: TargetElement, name: str, *, target: Any = None) -> Any:
+    try:
+        return _read_property(element, name, target=target)
+    except InspectorError as error:
+        if error.code == "memberNotFound" and target is not None:
+            from wintestkit.model import describe_target
+
+            error.set_title(f"{describe_target(target)} has no property {name!r}.")
+        raise
+
+
+def _read_property(element: TargetElement, name: str, *, target: Any = None) -> Any:
     bound = target
     config = runtime.get_config()
     target = config.property_aliases.get(name, name)

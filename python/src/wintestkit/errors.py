@@ -267,6 +267,11 @@ class InspectorError(WtkError):
         self._overrides = (self._overrides[0], next_step)
         self._refresh()
 
+    def set_title(self, title: str) -> None:
+        """Replace the title with one that fits the operation."""
+        self._overrides = (title, self._overrides[1])
+        self._refresh()
+
     def copy_with_message(self, message: str) -> InspectorError:
         """Make an independent error with technical text ``message`` and the same plain message."""
         kwargs: dict[str, Any] = {"code": self.code, "audit": self.audit}

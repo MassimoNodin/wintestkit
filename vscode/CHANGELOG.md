@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Errors:** Property and element failures identify their targets and give clearer lookup diagnostics.
+- **Test runs:** Avoid pytest assertion-rewrite warnings when starting WinTestKit.
 - **Checks:** Condition names accept the `cmp` prefix used by migrated suites.
 - **Finders:** Positional `refresh` and waiting `find_child_ex` / `find_ex` helpers support migrated searches.
 - **Finders:** Ambiguity warnings appear once and ignore matches inside the first match.

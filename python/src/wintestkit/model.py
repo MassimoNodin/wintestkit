@@ -1193,8 +1193,10 @@ class BoundControl(_BoundBase):
                 "Make its locator more specific."
             )
         else:
+            target_name = describe_target(self) if self.qualname == "<anonymous>" else self.qualname
             first = (
-                f"Couldn't find {self.qualname}{location}. Check its locator or open the Spy "
+                f"Couldn't find {target_name}{location}. "
+                "Check its locator or open the Spy "
                 "to see what's there."
             )
         details = diagnostic.message.splitlines()

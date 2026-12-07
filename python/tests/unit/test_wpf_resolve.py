@@ -861,6 +861,14 @@ def test_missing_member_diagnostics_and_round_trip():
     assert wpf_resolve.with_unreadable(diagnostic, result.unreadable).message == (
         "No match; 3 of 3 candidates have no member DataContext.Caption"
     )
+    generic = Diagnostic("not_found", "No match", "*", "window", 0)
+    assert wpf_resolve.with_unreadable(generic, result.unreadable).message == (
+        "No match; 3 of 3 candidates have no such member"
+    )
+    multiple = Diagnostic("not_found", "No match", "*[clr:First=x,field:Second=y]", "window", 0)
+    assert wpf_resolve.with_unreadable(multiple, result.unreadable).message == (
+        "No match; 3 of 3 candidates have no such member"
+    )
     mixed = QueryUnreadable(2, (("exception", 1), ("memberMissing", 1)))
     assert wpf_resolve.with_unreadable(diagnostic, mixed).message == (
         "No match; 1 candidate has no member DataContext.Caption; "

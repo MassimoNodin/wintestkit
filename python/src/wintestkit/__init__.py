@@ -1,4 +1,7 @@
-"""UI test automation for Windows WPF applications."""
+"""UI test automation for Windows WPF applications.
+
+PYTEST_DONT_REWRITE
+"""
 
 from __future__ import annotations
 

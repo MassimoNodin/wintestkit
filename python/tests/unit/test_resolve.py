@@ -212,6 +212,22 @@ def test_searched_in_for_nested_failure(demo: Demo) -> None:
     assert "closest:" in str(exc_info.value)
 
 
+def test_searched_in_skips_empty_descriptions(demo: Demo, monkeypatch: pytest.MonkeyPatch) -> None:
+    from wintestkit.uia.element import ElementInfo
+
+    original = ElementInfo.short
+    monkeypatch.setattr(
+        ElementInfo, "short", lambda info: "" if info.name == "Panel A" else original(info)
+    )
+    locator = Locator(
+        control_type="Button", name="Missing", within=Locator(control_type="Group", name="Panel A")
+    )
+    with pytest.raises(ElementNotFoundError) as exc_info:
+        resolve(demo.scope, locator)
+    assert exc_info.value.diagnostic.searched_in == 'Window "WTK Demo"'
+    assert "in  in" not in str(exc_info.value)
+
+
 def test_depth_limits_the_search(demo: Demo) -> None:
     direct = Locator(control_type="Button", name="Sign in", depth=1)
     with pytest.raises(ElementNotFoundError):
