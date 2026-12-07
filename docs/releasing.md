@@ -243,9 +243,25 @@ Build the release payload with `./scripts/build_inspector.ps1 -Configuration Rel
 -LockedRestore`, then run `./scripts/check_inspector.ps1 -Suite Package -RequireSigned` and build
 the inspector wheel with `uv build --directory inspector-payload --wheel`.
 
-Set `WTK_SIGN_CERT_THUMBPRINT` to the release signing certificate thumbprint for the build;
-Authenticode signatures are required for release executables and DLLs. The owner must approve
-the third-party inventory before publication. Complete the compatibility and release gates
-before publishing. The Release workflow publishes the CI-built inspector wheel first, then
-the core distributions, so the pinned extra can resolve. The wheel is unsigned unless signing
-is configured, and its version must equal the core version.
+The certificate owner must obtain an OV or EV code-signing certificate and add its exportable
+PFX as the repository secret `WTK_SIGN_PFX_BASE64` (base64-encoded), with its password in
+`WTK_SIGN_PFX_PASSWORD`. Set repository variable `REQUIRE_SIGNED_INSPECTOR=true` to make
+missing signing secrets fail the release. Without either secret and without that variable,
+the release keeps the unsigned prerelease behavior; a partially configured pair fails.
+Optionally set repository variable `WTK_SIGN_TIMESTAMP_URL` to an RFC 3161 timestamp server,
+for example `http://timestamp.digicert.com`. Timestamping keeps signatures verifiable after
+the certificate expires. Select a timestamp service appropriate for your certificate.
+
+The Release workflow imports the certificate into the runner's current-user store, signs and
+verifies each executable and DLL, then removes the certificate. Pull request, push and desktop
+builds remain unsigned. For a local signed build, set `WTK_SIGN_CERT_THUMBPRINT` to an installed
+certificate and optionally set `WTK_SIGN_TIMESTAMP_URL`, then add `-Sign` to the build command.
+To verify a signed wheel locally, install it with the matching core wheel in a clean environment,
+run `wtk doctor`, and run `./scripts/check_inspector_install.ps1` against the staged payload;
+the install check verifies all signatures and their common signer. The latter requires an awake
+desktop and fixture as described above.
+
+The owner must approve the third-party inventory before publication. Complete the compatibility
+and release gates before publishing. The Release workflow publishes the CI-built inspector wheel
+first, then the core distributions, so the pinned extra can resolve. Its version must equal the
+core version.

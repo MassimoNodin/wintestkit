@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from wintestkit import doctor
 from wintestkit.config import load_config
 from wintestkit.doctor import _check_inspector  # pyright: ignore[reportPrivateUsage]
 from wintestkit.errors import InspectorUnavailableError
@@ -28,6 +29,7 @@ def test_payload_status_and_controller(
     expected: str,
 ) -> None:
     monkeypatch.setattr(probe, "controller_supported", lambda: True)
+    monkeypatch.setattr(doctor, "_inspector_signer", lambda: "CN=Example")
     if not installed:
 
         def missing() -> None:
@@ -51,6 +53,31 @@ def test_payload_status_and_controller(
     assert "version=1.2.3" in description and "signed (manifest)=True" in description
     assert f"controller architecture={architecture}" in description
     assert (check.hint is not None) == (expected == "warn")
+    if expected == "ok":
+        assert check.detail == "The inspector signature is valid. Signer: CN=Example."
+
+
+def test_invalid_signed_payload_warns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(probe, "controller_supported", lambda: True)
+    monkeypatch.setattr(
+        payload,
+        "payload_status",
+        lambda: {
+            "installed": True,
+            "matches": True,
+            "version": "1",
+            "signed": True,
+            "controller_architecture": "AMD64",
+        },
+    )
+
+    def invalid() -> str:
+        raise ValueError("Invalid signature")
+
+    monkeypatch.setattr(doctor, "_inspector_signer", invalid)
+    check = _check_inspector(load_config(tmp_path))
+    assert check.status == "warn"
+    assert "signature verification failed" in check.details["description"]
 
 
 def test_extra_redaction_gap_is_visible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -120,6 +147,7 @@ def test_installed_version_mismatch_is_distinct_from_missing_payload(
 def test_controller_emulation_is_not_reported_as_supported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(doctor, "_inspector_signer", lambda: "CN=Example")
     monkeypatch.setattr(
         payload,
         "payload_status",

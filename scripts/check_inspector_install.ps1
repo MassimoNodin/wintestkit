@@ -24,6 +24,20 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Offline wheel installation failed.' }
     & uv pip check --python $python
     if ($LASTEXITCODE -ne 0) { throw 'Installed dependencies invalid.' }
+    $payloadRoot = (& $python -I -c "from wintestkit.inspector.payload import load_payload; print(load_payload().root)")
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot find installed inspector payload.' }
+    $manifest = Get-Content -Raw -LiteralPath (Join-Path $payloadRoot 'manifest.json') | ConvertFrom-Json
+    if ($manifest.signed) {
+        $signer = $null
+        $binaries = @($manifest.files | Where-Object { $_.path -match '\.(exe|dll)$' })
+        if ($binaries.Count -eq 0) { throw 'Signed payload has no binaries.' }
+        foreach ($entry in $binaries) {
+            $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $payloadRoot $entry.path)
+            if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate) { throw "Invalid inspector signature: $($entry.path)" }
+            if ($signer -and $signer -ne $signature.SignerCertificate.Thumbprint) { throw 'Inspector binaries have different signers.' }
+            $signer = $signature.SignerCertificate.Thumbprint
+        }
+    }
     $yaml = "backend: auto`ninspector:`n  enabled: true`n  attach: on-launch`napp:`n  path: '$($fixture.Replace("'", "''"))'`n  cwd: '$($fixture.Substring(0, $fixture.LastIndexOf('\')).Replace("'", "''"))'`n"
     [IO.File]::WriteAllText((Join-Path $cwd 'wintestkit.yaml'), $yaml)
     Push-Location $cwd

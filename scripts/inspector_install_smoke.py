@@ -21,7 +21,6 @@ assert not any(Path(p).resolve() == repo or repo in Path(p).resolve().parents fo
 print(f"Installed: {wintestkit.__file__}; {wintestkit_inspector.__file__}")
 payload = load_payload()
 payload.verify()
-assert not payload.signed
 cfg = load_config(
     Path.cwd(),
     {

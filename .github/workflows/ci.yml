@@ -5,6 +5,15 @@ on:
     branches: [main, master]
   pull_request:
   workflow_call:
+    inputs:
+      sign:
+        type: boolean
+        default: false
+    secrets:
+      WTK_SIGN_PFX_BASE64:
+        required: false
+      WTK_SIGN_PFX_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -111,8 +120,42 @@ jobs:
           global-json-file: wpf-inspector/global.json
       - name: Install .NET Framework developer pack
         run: choco install netfx-4.8-devpack -y
+      - name: Configure signing
+        id: signing
+        if: inputs.sign
+        shell: powershell
+        env:
+          PFX_BASE64: ${{ secrets.WTK_SIGN_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.WTK_SIGN_PFX_PASSWORD }}
+          REQUIRE_SIGNED: ${{ vars.REQUIRE_SIGNED_INSPECTOR }}
+        run: |
+          if (-not $env:PFX_BASE64 -and -not $env:PFX_PASSWORD -and $env:REQUIRE_SIGNED -ne 'true') {
+            Write-Host 'No signing certificate configured; building unsigned.'
+            exit 0
+          }
+          if (-not $env:PFX_BASE64 -or -not $env:PFX_PASSWORD) { throw 'Inspector signing requires both WTK_SIGN_PFX_BASE64 and WTK_SIGN_PFX_PASSWORD secrets.' }
+          $bytes = [Convert]::FromBase64String($env:PFX_BASE64)
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2
+          $cert.Import($bytes, $env:PFX_PASSWORD, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::PersistKeySet)
+          if (-not $cert.HasPrivateKey) { throw 'Inspector signing PFX has no private key.' }
+          $thumbprint = $cert.Thumbprint
+          Write-Host "::add-mask::$thumbprint"
+          "WTK_SIGN_CERT_THUMBPRINT=$thumbprint" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          $store = New-Object System.Security.Cryptography.X509Certificates.X509Store('My', 'CurrentUser')
+          try { $store.Open('ReadWrite'); $store.Add($cert) } finally { $store.Close(); $cert.Dispose() }
+          'enabled=true' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - name: Build payload
-        run: ./scripts/build_inspector.ps1 -Configuration Release -LockedRestore
+        env:
+          WTK_SIGN_TIMESTAMP_URL: ${{ vars.WTK_SIGN_TIMESTAMP_URL }}
+        run: |
+          if ('${{ steps.signing.outputs.enabled }}' -eq 'true') {
+            ./scripts/build_inspector.ps1 -Configuration Release -LockedRestore -Sign
+          } else {
+            ./scripts/build_inspector.ps1 -Configuration Release -LockedRestore
+          }
+      - name: Remove signing certificate
+        if: always() && env.WTK_SIGN_CERT_THUMBPRINT != ''
+        run: Remove-Item -LiteralPath "Cert:\CurrentUser\My\$env:WTK_SIGN_CERT_THUMBPRINT" -DeleteKey -Force -ErrorAction Stop
       - name: Unit tests
         run: |
           $projects = @('wpf-inspector/WinTestKit.Inspector.sln', 'wpf-inspector/tests/Unit/Agent.Session.Tests/Agent.Session.Tests.csproj', 'wpf-inspector/tests/Unit/Agent.Mapping.Tests/Agent.Mapping.Tests.csproj', 'wpf-inspector/tests/Unit/Agent.Members.Tests/Agent.Members.Tests.csproj')

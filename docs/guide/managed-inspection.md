@@ -25,8 +25,8 @@ names are redacted; configure additional names as needed. See [redaction](#redac
 For antivirus/EDR, AppLocker or WDAC, review and allow the staged launcher and agent under
 `<Python environment>\wintestkit-inspector\<version>-<hash>\`; if that location is not writable,
 the fallback is `%LOCALAPPDATA%\WinTestKit\inspector\<version>-<hash>\`. Only the files for
-the target architecture and runtime are copied and their hashes are verified. Prerelease builds are
-unsigned; `wtk doctor` reports signing status. Review these paths and policy with your security team.
+the target architecture and runtime are copied and their hashes are verified. Builds may be signed
+or unsigned; `wtk doctor` reports signing status. Review these paths and policy with your security team.
 
 ## Reading values
 

@@ -7,6 +7,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Managed inspection:** Releases can sign inspector binaries, and `wtk doctor` reports their verified signer.
 - **Managed inspection:** Hidden member names resolve to the most-derived class declaration.
 - **Errors:** Property and element failures identify their targets and give clearer lookup diagnostics.
 - **Test runs:** Avoid pytest assertion-rewrite warnings when starting WinTestKit.
