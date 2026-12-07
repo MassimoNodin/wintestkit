@@ -15,6 +15,7 @@ ENV_VARS = [
     "WTK_INPUT_MODE",
     "WTK_ACTIONABILITY",
     "WTK_SCREENSHOTS",
+    "WTK_SCREENSHOTS_DESKTOP",
     "WTK_REPLAY",
     "WTK_REPLAY_FPS",
     "WTK_REPLAY_SCOPE",
@@ -70,6 +71,7 @@ def test_defaults_without_pyproject(tmp_path: Path) -> None:
     assert config.backend == "auto"
     assert config.input_mode == "mouse"
     assert config.screenshots == "on-failure"
+    assert config.screenshots_desktop is False
     assert config.report_dir == tmp_path.resolve() / "wtk-report"
     assert config.highlight_actions is False
     assert config.highlight_color == "#FF0000"
@@ -372,3 +374,15 @@ def test_highlight_thickness_valid_range() -> None:
     from wintestkit.config import _highlight_thickness
 
     assert [_highlight_thickness(value) for value in (1, 3, 20)] == [1, 3, 20]
+
+
+def test_desktop_screenshot_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config_file = tmp_path / "wintestkit.yaml"
+    config_file.write_text("screenshots_desktop: true\n", encoding="utf-8")
+    assert load_config(tmp_path).screenshots_desktop is True
+    monkeypatch.setenv("WTK_SCREENSHOTS_DESKTOP", "false")
+    assert load_config(tmp_path).screenshots_desktop is False
+    monkeypatch.delenv("WTK_SCREENSHOTS_DESKTOP")
+    config_file.write_text('screenshots_desktop: "yes"\n', encoding="utf-8")
+    with pytest.raises(ConfigError, match="screenshots_desktop"):
+        load_config(tmp_path)

@@ -27,7 +27,9 @@ def test_webp_screenshots_flow_through_results_and_events(
     monkeypatch.setattr(screenshot, "capture_window", lambda hwnd: captured)
     monkeypatch.setattr(screenshot, "capture_screen", lambda: captured)
     monkeypatch.setattr(treedump, "dump", lambda *args, **kwargs: "Window")
-    pytester.makepyprojecttoml('[tool.wintestkit]\nscreenshots = "every-step"\n')
+    pytester.makepyprojecttoml(
+        '[tool.wintestkit]\nscreenshots = "every-step"\nscreenshots_desktop = true\n'
+    )
     pytester.makeconftest("""
 import pytest
 from unittest.mock import Mock

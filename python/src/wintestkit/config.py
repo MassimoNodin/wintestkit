@@ -82,6 +82,7 @@ _TOP_LEVEL_KEYS = {
     "input_mode",
     "actionability",
     "screenshots",
+    "screenshots_desktop",
     "report_dir",
     "highlight_actions",
     "highlight_color",
@@ -125,6 +126,7 @@ _ENV_VARS = {
     "WTK_INPUT_MODE": "input_mode",
     "WTK_ACTIONABILITY": "actionability",
     "WTK_SCREENSHOTS": "screenshots",
+    "WTK_SCREENSHOTS_DESKTOP": "screenshots_desktop",
     "WTK_REPLAY": "replay",
     "WTK_REPLAY_FPS": "replay_fps",
     "WTK_REPLAY_SCOPE": "replay_scope",
@@ -192,6 +194,7 @@ class WtkConfig:
     slow_mo_ms: int
     python_paths: tuple[Path, ...]
     property_aliases: Mapping[str, str] = field(default_factory=lambda: {})
+    screenshots_desktop: bool = False
     replay: ReplayMode = "off"
     replay_fps: float = 15.0
     replay_scope: Literal["window", "desktop"] = "window"
@@ -450,7 +453,7 @@ def _environment_values(environ: Mapping[str, str]) -> dict[str, Any]:
         raw = environ.get(variable)
         if raw is None or raw == "":
             continue
-        if key == "object_previews":
+        if key in {"object_previews", "screenshots_desktop"}:
             if raw.lower() not in {"true", "false", "1", "0"}:
                 raise ConfigError(
                     f"{variable} must be true or false. Update it and try again.", key=key
@@ -664,6 +667,9 @@ def load_config(start: Path | None = None, overrides: Mapping[str, Any] | None =
         screenshots=cast(
             "ScreenshotMode",
             _enum("screenshots", values.get("screenshots", "on-failure"), SCREENSHOT_MODES),
+        ),
+        screenshots_desktop=_boolean(
+            "screenshots_desktop", values.get("screenshots_desktop", False)
         ),
         report_dir=_resolve_path(
             root, _string("report_dir", values.get("report_dir", "wtk-report"))

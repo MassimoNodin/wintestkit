@@ -188,6 +188,16 @@ export const settingFields: SettingField[] = [
     group: "Evidence",
   },
   {
+    key: "screenshots_desktop",
+    label: "Capture the whole desktop on failure",
+    kind: "boolean",
+    description: same(
+      "Also save a screenshot of the whole desktop when a test fails. It can show other applications.",
+    ),
+    default: false,
+    group: "Evidence",
+  },
+  {
     key: "object_previews",
     label: "Save Check Element captures",
     kind: "boolean",

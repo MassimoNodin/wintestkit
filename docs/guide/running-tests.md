@@ -231,7 +231,8 @@ The report is a single HTML file that opens from disk without a server. It has s
 filter by outcome, a search box, and per test: the failure message and location, the resolution
 diagnostic, every step with its duration (the failed step is highlighted), screenshots, a link to
 the UI tree dump and captured stdout, stderr and logs. Failure artifacts are stored under
-`wtk-report/artifacts/<test>/` (`window.webp`, `desktop.webp`, `tree.txt`). Failure and step
+`wtk-report/artifacts/<test>/` (`window.webp`, `tree.txt`). Set `screenshots_desktop: true` to also capture
+`desktop.webp`, which includes all applications visible on the desktop. Failure and step
 screenshots, like replay frames, use lossless WebP with unchanged pixels and dimensions.
 Older PNG reports remain readable. Results are also saved
 as `wtk-report/results.json`.
@@ -475,3 +476,5 @@ name (use `process=` when it differs from the launcher). If a new window appears
 process instead, `app.new_windows_only` is `True`: window searches and closing are limited to
 windows opened after launch, and the shared process is never killed by close. A tab added to an
 existing window cannot be distinguished from content that was already there.
+
+Setting `replay_scope: desktop` explicitly records the whole desktop, including other applications.

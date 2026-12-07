@@ -7,6 +7,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Breaking:** Failure reports no longer capture the whole desktop by default, only the application's window; set `screenshots_desktop: true` (also in the Test Target editor) to include it.
 - **Actions:** When another window is in front of the target, the error names it: title, class and program for windows of the application under test, only the program and class for other programs.
 - **Guides:** Recipes for reusing one application across tests (start it once, start it again after a test closes it) and for closing unexpected windows in a fixture.
 - **Lookups:** Not-found errors for `find_child` and other indexed lookups list the closest candidates, ranked by x:Name, WPF text and type as well.

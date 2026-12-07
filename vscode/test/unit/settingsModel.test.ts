@@ -137,7 +137,7 @@ describe("YAML configuration editing", () => {
   it("groups evidence controls separately and bounds replay FPS like the backend", () => {
     const evidence = settingSections("shared").find((group) => group.group === "Evidence");
     expect(evidence?.fields.map((field) => field.key)).toEqual([
-      "screenshots", "object_previews", "object_previews_share", "replay", "replay_fps", "replay_scope",
+      "screenshots", "screenshots_desktop", "object_previews", "object_previews_share", "replay", "replay_fps", "replay_scope",
     ]);
     expect(settingFields.find((field) => field.key === "replay_fps")).toMatchObject({ minimum: 0, maximum: 30 });
     for (const fps of [0, -1, 30.01])
