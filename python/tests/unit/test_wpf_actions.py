@@ -939,3 +939,38 @@ def test_enabled_window_guard_unchanged(monkeypatch):
 @pytest.fixture(autouse=True)
 def _enabled_test_windows(monkeypatch):
     monkeypatch.setattr(actions.win32, "IsWindowEnabled", lambda hwnd: True)
+
+
+@pytest.mark.parametrize(
+    ("popup", "foreground", "windows", "other_pid", "named"),
+    [
+        (0, 200, [200], False, True),
+        (0, 100, [200], False, True),
+        (200, 100, [200], False, True),
+        (0, 200, [200], True, False),
+        (0, 100, [], False, False),
+    ],
+)
+def test_disabled_window_modal_candidates(
+    monkeypatch, popup, foreground, windows, other_pid, named
+):
+    monkeypatch.setattr(actions.win32, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(
+        actions.win32, "window_pid", lambda hwnd: 99 if hwnd == 200 and other_pid else 42
+    )
+    monkeypatch.setattr(
+        actions.win32, "window_owner", lambda hwnd: 100 if popup and hwnd == 200 else 0
+    )
+    monkeypatch.setattr(actions.win32, "IsWindowEnabled", lambda hwnd: hwnd == 200)
+    monkeypatch.setattr(actions.win32, "IsWindowVisible", lambda hwnd: True)
+    monkeypatch.setattr(actions.win32, "GetLastActivePopup", lambda hwnd: popup)
+    monkeypatch.setattr(actions.win32, "GetForegroundWindow", lambda: foreground)
+    monkeypatch.setattr(actions.win32, "top_level_windows", lambda pids: windows)
+    monkeypatch.setattr(actions.win32, "process_image_name", lambda pid: "Orders.exe")
+    monkeypatch.setattr(actions.win32, "window_text", lambda hwnd: "Modal title")
+    monkeypatch.setattr(actions.win32, "window_class_name", lambda hwnd: "Dialog")
+    with pytest.raises(ActionError) as raised:
+        actions._window_guard(100, 42)
+    assert ("Modal title" in str(raised.value)) == named
+    if not named:
+        assert "window is disabled" in str(raised.value)

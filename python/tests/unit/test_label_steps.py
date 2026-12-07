@@ -667,3 +667,40 @@ def test_long_label_chain_walks_once_and_reuses_failing_parent(monkeypatch):
     assert 'children of type "Panel": #1 ""' in str(raised.value)
     assert "missing" in str(raised.value)
     runtime.reset()
+
+
+def test_find_child_native_window_properties(dialogs, monkeypatch):
+    from wintestkit.errors import InvalidLocatorError
+    from wintestkit.finders import find_child
+    from wintestkit.uia import win32
+
+    original = win32.Win32WindowBackend
+
+    class Backend(original):
+        def read(self, hwnd):
+            raw = super().read(hwnd)
+            if raw is not None:
+                raw.control_id = 1 if hwnd == dialogs.ok.native_window_handle else 0
+            return raw
+
+    monkeypatch.setattr(win32, "Win32WindowBackend", Backend)
+    assert find_child(dialogs.app, "WndCaption", "Open", 30).resolve_once() is dialogs.other
+    dialog = find_child(dialogs.app, "WndCaption", "Save As", 30)
+    assert find_child(dialog, "WndClass", "Edit", 10).resolve_once() is dialogs.edits[0]
+    for control_id in (1, "1"):
+        assert (
+            find_child(dialog, ["WndClass", "ControlId"], ["Button", control_id], 10).resolve_once()
+            is dialogs.ok
+        )
+    with pytest.raises(InvalidLocatorError, match="Cannot combine native window properties"):
+        find_child(dialogs.app, ["WndCaption", "ClrClassName"], ["Open", "Window"], 30)
+
+
+def test_native_caption_finds_wpf_window_and_ignores_wpf_text(dialogs):
+    from wintestkit.finders import find_child
+
+    dialogs.save.framework_id = "WPF"
+    dialogs.edits[0].name = "Open"
+    dialogs.edits[0].native_window_handle = 0  # A managed WPF element, not an HWND.
+    assert find_child(dialogs.app, "WndCaption", "Open", 30).resolve_once() is dialogs.other
+    assert find_child(dialogs.app, "WndCaption", "Save As", 30).resolve_once() is dialogs.save

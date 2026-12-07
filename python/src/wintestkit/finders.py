@@ -65,6 +65,17 @@ def to_locator(props: str | Sequence[str], values: Any, *, depth: int | None = N
     positional_properties(props, values)  # type: ignore[arg-type]  # validate the original shape
     names = [props] if isinstance(props, str) else list(props)
     raw_values = [values] if isinstance(props, str) else list(values)
+    window_names = {"wndcaption", "wndclass", "controlid"}
+    if any(name.casefold() in window_names for name in names):
+        native = window_names | {"visible", "enabled", "visibleonscreen"}
+        if any(name.casefold() not in native for name in names):
+            raise InvalidLocatorError(
+                "Cannot combine native window properties with other properties. "
+                "Search in two steps."
+            )
+        return Locator(
+            where=tuple(zip(names, raw_values, strict=True)), depth=depth, tree="windows"
+        )
     if len(names) == len(raw_values):
         expanded_names: list[str] = []
         expanded_values: list[Any] = []

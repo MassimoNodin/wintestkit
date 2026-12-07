@@ -175,16 +175,20 @@ def _window_guard(hwnd: int, process_id: int, *, activate: bool = False) -> None
         root = owner
     if not win32.IsWindowEnabled(hwnd):
         popup = win32.GetLastActivePopup(hwnd)
-        if (
-            popup
-            and popup != hwnd
-            and win32.IsWindow(popup)
-            and win32.IsWindowVisible(popup)
-            and win32.IsWindowEnabled(popup)
-        ):
-            blocker = _blocking_window(popup, hwnd, process_id, "Target window is disabled")
-            if blocker:
-                raise blocker
+        foreground = win32.GetForegroundWindow()
+        candidates = [popup, foreground, *win32.top_level_windows({process_id})]
+        for candidate in candidates:
+            if (
+                candidate
+                and candidate != hwnd
+                and win32.IsWindow(candidate)
+                and win32.window_pid(candidate) == process_id
+                and win32.IsWindowVisible(candidate)
+                and win32.IsWindowEnabled(candidate)
+            ):
+                blocker = _blocking_window(candidate, hwnd, process_id, "Target window is disabled")
+                if blocker:
+                    raise blocker
         raise ActionError("The target window is disabled. Enable it and retry.")
     foreground = win32.GetForegroundWindow()
     if activate and foreground not in (hwnd, root):

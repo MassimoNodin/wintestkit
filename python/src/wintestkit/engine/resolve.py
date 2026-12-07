@@ -249,7 +249,24 @@ def _text_matches(text: str, compare: Callable[[str], bool]) -> bool:
     return compare(text) or ("&" in text and compare(_without_mnemonics(text)))
 
 
-def _window_query(root: TargetElement, link: Locator) -> list[TargetElement]:
+def _diagnostic_locator(link: Locator) -> Locator:
+    __tracebackhide__ = True
+    import re
+
+    key = next(
+        (key for key, _ in link.where if key in {"clr:Name", "wpf:Text", "wpf:NameText"}), None
+    )
+    return Locator(
+        tree="objects",
+        depth=link.depth if key else min(link.depth or 12, 12),
+        where=((key, re.compile(".+")),) if key else (),
+        allow_empty=True,
+    )
+
+
+def _window_query(
+    root: TargetElement, link: Locator, *, include_root: bool = False
+) -> list[TargetElement]:
     """Search HWND descendants, then convert matching handles to ordinary UIA peers."""
     __tracebackhide__ = True
     from wintestkit.uia import win32
@@ -304,7 +321,10 @@ def _window_query(root: TargetElement, link: Locator) -> list[TargetElement]:
         __tracebackhide__ = True
         return name is None or match_value(name, text)
 
-    for hwnd in win32.child_windows(node.native_window_handle, link.depth):
+    handles = [] if link.depth == 0 else win32.child_windows(node.native_window_handle, link.depth)
+    if include_root:
+        handles = [node.native_window_handle, *handles]
+    for hwnd in handles:
         raw = backend.read(hwnd)
         if raw is None:
             continue
@@ -870,6 +890,12 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
             locator.for_uia()  # raises the object-tree error
         windows = wpf_windows
     for window in windows:
+        if locator.tree == "windows":
+            native_link: Locator = replace(
+                locator, depth=None if locator.depth is None else max(0, locator.depth - 1)
+            )
+            found.extend(_window_query(window, native_link, include_root=True))
+            continue
         wpf_window = window.framework_id == "WPF" and runtime.get_config().backend == "auto"
         link = locator if wpf_window else locator.for_uia()
         if wpf_window and locator.tree is None:
@@ -955,7 +981,7 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
             # Window node, then the root visual it holds, then the root visual's descendants.
             if root_matches(root, window, True):
                 candidates.append(root)
-            if (depth is None or depth >= 2) and root_matches(root, window, False):
+            if (depth is None or depth >= 2) and root_matches(root, window, False):  # pyright: ignore[reportGeneralTypeIssues]
                 candidates.append(root)
             levels = None if depth is None else depth - 2
             if (levels is None or levels >= 1) and isinstance(root, WpfElement):
@@ -1028,9 +1054,7 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
                 elif isinstance(diagnostic_root, WpfElement):
                     nearby = wpf_query(
                         diagnostic_root,
-                        Locator(
-                            tree="objects", depth=min(locator.depth or 12, 12), allow_empty=True
-                        ),
+                        _diagnostic_locator(locator),
                     )
                 else:
                     nearby = relaxed_descendants(uia_of(diagnostic_root), None)

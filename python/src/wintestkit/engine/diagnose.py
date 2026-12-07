@@ -492,7 +492,10 @@ def diagnose_not_found(
         for (index, _, _), info in zip(pending, enriched, strict=True):
             infos[index] = info
     for order, info in enumerate(infos):
-        if info is None:
+        element = descendants[order]
+        if info is not None and not info.control_type and isinstance(element, WpfElement):
+            info = replace(info, control_type=element.ref.type.name)
+        if info is None or not info.short().strip():
             continue
         score, mismatches = _best_score(link, info)
         if score >= 0:
@@ -504,17 +507,23 @@ def diagnose_not_found(
         Candidate(info, score, mismatches)
         for score, _, _, info, mismatches in scored[:MAX_CANDIDATES]
     )
+    filtered = next(
+        (key for key, _ in link.where if key in {"clr:Name", "wpf:Text", "wpf:NameText"}), None
+    )
+    searched = f"{len(descendants)} elements"
+    if diagnostic_elements is not None and link.tree == "objects":
+        if filtered:
+            kind = "named" if filtered == "clr:Name" else "text-bearing"
+            depth = f" within {link.depth} levels" if link.depth is not None else " at any depth"
+            searched = f"{len(descendants)} {kind} objects{depth} (first 200 at most)"
+        else:
+            searched += f" (first 200 objects within {min(link.depth or 12, 12)} levels at most)"
     message = (
         f"Couldn't find the element. Check its locator or open the Spy "
         "to see what's there.\n"
         f"Details: locator {link.describe_link(include_item=False)}; "
         f"searched in {searched_in}; "
-        f"searched {len(descendants)} elements"
-        + (
-            f" (first 200 objects within {min(link.depth or 12, 12)} levels at most)"
-            if diagnostic_elements is not None and link.tree == "objects"
-            else ""
-        )
+        f"searched {searched}"
     )
     if candidates:
         best = candidates[0]
@@ -524,7 +533,7 @@ def diagnose_not_found(
             hint = f" — {names[0]} differs"
         elif len(names) == 2:
             hint = f" — {names[0]} and {names[1]} differ"
-        message += f" (closest: {best.info.short() or '<unnamed element>'}{hint})"
+        message += f" (closest: {best.info.short()}{hint})"
     return Diagnostic(
         kind="not_found",
         message=message,

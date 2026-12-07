@@ -32,9 +32,11 @@ This guide helps you migrate an existing **WPF desktop test suite** to WinTestKi
 | `<path>.ClrClassName` / `<path>.ClrFullClassName` | `Element("DataContext.ClrClassName", "OrderViewModel")`: the type of the value at the path |
 | Numbers and booleans passed as strings | `AsText("15")`: compares the managed value's invariant text; the importer uses it for number-like strings |
 | `Items.Item[0].Name` | `Items[0].Name` (both spellings are accepted) |
-| `WndClass` / `ClassName` | `ClassName` (UIA peer class) |
-| `WndCaption` | `Name` |
-| `ControlId` / `WinFormsControlName` | `AutomationId`; numeric IDs become decimal strings. The agent reads it as the control's `Name` on a WinForms control; UI Automation reports the same value |
+| `WndClass` | Native window class; searches the HWND tree |
+| `ClassName` | `ClassName` (UIA peer class) |
+| `WndCaption` | Native window caption; searches the HWND tree |
+| `ControlId` | Native window control ID; searches the HWND tree |
+| `WinFormsControlName` | `AutomationId`; the agent reads it as the control's `Name` on a WinForms control |
 | Native members of a WinForms control (an int such as `SeriesCount`, a nested `Footer.Text`) | `el.get("SeriesCount")`, `el.get("Footer.Text")`, `Element("SeriesCount", 3)`: UI Automation locates the control and the agent reads it, also inside a `WindowsFormsHost` (see [WinForms controls](managed-inspection.md#winforms-controls)) |
 | `FrameworkId` / `LocalizedControlType` | UIA properties |
 | `VisibleOnScreen` | On-screen visibility condition |
@@ -644,6 +646,10 @@ The export is an XML file whose root is `Root`. The importer reads these parts a
   names and `within=` follows the mapped tree. A node with several aliases is named by the first. An alias
   whose `Owner` matches no node is skipped with a warning.
 - **Unknown** elements and attributes, malformed values and duplicate keys give warnings, not failures.
+
+`WndCaption`, `WndClass`, and `ControlId` search native windows, including top-level
+windows and child HWNDs. Do not combine them with managed properties such as `ClrClassName`;
+find the window first, then search inside it with a separate call.
 
 A type or name property (`ClrClassName`, `ClrFullClassName`, `RootVisual.*`, `WPFControlName`, `WndClass`, `WndCaption` and
 their kin) that holds a value of a non-string type, such as the integer `0` that real exports store for the root visual of a

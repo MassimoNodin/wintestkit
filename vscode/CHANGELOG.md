@@ -7,6 +7,9 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Finders:** `WndCaption`, `WndClass` and `ControlId` match native windows only (top-level and child HWNDs), as in migrated suites; combining them with managed properties in one call is an error that says to search in two steps.
+- **Lookups:** A missed x:Name or text lookup from the application lists the closest named objects down to the lookup's depth, never unnamed ones.
+- **Actions:** Input refused because a modal dialog disables the window names that dialog also when it has no owner window.
 - **Finders:** A `find_child(app, ...)` search counts object-tree levels, as documented: 0.3.0rc3 searched some of them through UI Automation, which counts fewer levels, so depths tuned against it may need raising.
 - **Finders:** `WndCaption`, `WndClass`, `ControlId` and the other migrated property names work in `find_child` again, for WPF and native windows, and wildcard titles in `Name` label values reach the agent in a form it accepts.
 - **Lookups:** A lookup that matches nothing, also from the application, lists the closest candidates within a stated search bound, and failures of long label chains give a short message.

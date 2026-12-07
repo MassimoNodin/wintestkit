@@ -167,4 +167,32 @@ def test_app_missing_is_not_index_error(monkeypatch: Any) -> None:
     with pytest.raises(ElementNotFoundError) as raised:
         find_child(fake.app, "WPFControlName", "missing", 30).resolve_once()
     assert raised.value.diagnostic.kind == "not_found"
-    assert "first 200 objects within 12 levels" in str(raised.value)
+    assert "named objects within 30 levels (first 200 at most)" in str(raised.value)
+    assert "closest: Grid #g1" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("prop", "typo", "expected"),
+    [
+        ("WPFControlName", "OrdersGrd", "OrdersGrid"),
+        ("WPFControlText", "Order summry", "Order summary"),
+    ],
+)
+def test_app_miss_queries_named_candidates_at_requested_depth(
+    monkeypatch: Any, prop: str, typo: str, expected: str
+) -> None:
+    target = Node("Grid", "Order summary", "OrdersGrid")
+    node = target
+    for _ in range(18):
+        node = Node("Grid", "", "", node)
+    fake = FakeApp(monkeypatch, Node("MainView", "Main", "", node))
+    with pytest.raises(ElementNotFoundError) as raised:
+        find_child(fake.app, prop, typo, 30).resolve_once()
+    candidates = raised.value.diagnostic.candidates
+    assert expected in candidates[0].info.short()
+    assert all(
+        c.info.automation_id if prop == "WPFControlName" else c.info.name for c in candidates
+    )
+    diagnostic_queries = [q for q in fake.queries if q.allow_empty]
+    assert len(diagnostic_queries) == 1
+    assert diagnostic_queries[0].depth == 30

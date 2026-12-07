@@ -610,9 +610,9 @@ def test_find_strict_includes_parent(helper_tree):
 
 def test_legacy_names_map_to_both_forms_without_plain_wildcards():
     locator = to_locator(["WndCaption", "WndClass", "ControlId"], ["&Open*", "Edit?", 42], depth=2)
-    for form in (locator, locator.uia_form):
-        assert form is not None
-        assert (form.name, form.class_name, form.automation_id) == ("Open*", "Edit?", "42")
+    assert locator.tree == "windows"
+    assert dict(locator.where) == {"WndCaption": "&Open*", "WndClass": "Edit?", "ControlId": 42}
+    assert (locator.name, locator.class_name, locator.automation_id) == (None, None, None)
 
 
 def test_label_wildcard_uses_agent_regex_grammar():
