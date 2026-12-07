@@ -1,10 +1,9 @@
 """Recorded native window paths through a common Open dialog (desktop only)."""
 
-import time
-
 import pytest
 
 from wintestkit.app import App
+from wintestkit.expect import expect
 from wintestkit.finders import from_label
 from wintestkit.uia import input as keyboard
 from wintestkit.uia import win32
@@ -14,13 +13,13 @@ pytestmark = pytest.mark.integration
 
 def test_open_dialog_file_name_window_path() -> None:
     app = App.launch("notepad.exe", startup_timeout=15)
+    dialog = app.Window("#32770", "Open", 1)
     try:
-        win32.SetForegroundWindow(app.main_window().native_window_handle)
+        assert win32.bring_to_foreground(app.main_window().native_window_handle), (
+            "Could not activate Notepad"
+        )
         keyboard.press("Ctrl+O")
-        deadline = time.monotonic() + 10
-        dialog = app.Window("#32770", "Open", 1)
-        while not dialog.exists() and time.monotonic() < deadline:
-            time.sleep(0.1)
+        expect(dialog, timeout=10).to_exist()
         edit = from_label(
             app,
             'Window("#32770", "Open", 1).Window("ComboBoxEx32", "", 1)'
@@ -28,4 +27,8 @@ def test_open_dialog_file_name_window_path() -> None:
         )
         assert edit.resolve_once().class_name == "Edit"
     finally:
-        app.close(timeout=5)
+        try:
+            if dialog.exists():
+                dialog.close()
+        finally:
+            app.close(timeout=5)
