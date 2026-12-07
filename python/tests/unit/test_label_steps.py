@@ -287,6 +287,47 @@ def uia_app(monkeypatch, windows):
     return app
 
 
+def fake_hwnds(monkeypatch, roots):
+    from types import SimpleNamespace
+
+    from wintestkit.uia import element, win32
+
+    nodes = {}
+
+    def visit(node):
+        if node.native_window_handle:
+            nodes[node.native_window_handle] = node
+        for child in node.children_list:
+            visit(child)
+
+    for root in roots:
+        visit(root)
+
+    class Backend:
+        def read(self, hwnd):
+            node = nodes.get(hwnd)
+            if node is None:
+                return None
+            return SimpleNamespace(
+                class_name=node.class_name,
+                text=node.name,
+                parent=node._parent.native_window_handle if node._parent else 0,
+            )
+
+    monkeypatch.setattr(win32, "Win32WindowBackend", Backend)
+    monkeypatch.setattr(
+        win32,
+        "child_windows",
+        lambda hwnd, depth=None: [
+            child.native_window_handle
+            for child in nodes[hwnd].children_list
+            if child.native_window_handle
+        ],
+    )
+    monkeypatch.setattr(element, "from_handle", lambda hwnd: nodes[hwnd])
+    return nodes
+
+
 @pytest.fixture
 def dialogs(monkeypatch):
     """A Win32 dialog with its child windows, and a second dialog of the same class."""
@@ -294,7 +335,7 @@ def dialogs(monkeypatch):
     runtime.reset()
     monkeypatch.setattr(query, "make_condition", lambda **props: props)
     ok = FakeElement("Button", "OK", class_name="Button")
-    cancel = FakeElement("Button", "Cancel", class_name="Button")
+    cancel = FakeElement("Button", "&Cancel", class_name="Button")
     first_edit = FakeElement("Edit", "", class_name="Edit")
     second_edit = FakeElement("Edit", "hello", class_name="Edit")
     third_edit = FakeElement("Edit", "hello", class_name="Edit")
@@ -305,6 +346,7 @@ def dialogs(monkeypatch):
         children=[ok, first_edit, cancel, second_edit, third_edit],
     )
     other = FakeElement("Window", "Open", class_name="#32770")
+    fake_hwnds(monkeypatch, [save, other])
     yield SimpleNamespace_(
         app=uia_app(monkeypatch, [save, other]),
         save=save,
@@ -341,7 +383,8 @@ def test_window_from_an_application_matches_class_caption_and_index(dialogs):
 def test_window_children_count_siblings_of_the_class_in_child_order(dialogs):
     dialog = window(dialogs.app, "#32770", "Save*")
     assert dialog.window("Button", "OK").resolve_once() is dialogs.ok
-    assert dialog.Window("Button", "&Cancel").resolve_once() is dialogs.cancel  # mnemonic
+    assert dialog.Window("Button", "Cancel").resolve_once() is dialogs.cancel  # mnemonic
+    assert dialog.Window("Button", "Cancel", 2).resolve_once() is dialogs.cancel
     assert dialog.window("Button", "", 2).resolve_once() is dialogs.cancel
     assert dialog.window("Edit").resolve_once() is dialogs.edits[0]
     assert dialog.window("Edit", "hello", 2).resolve_once() is dialogs.edits[1]
@@ -461,15 +504,34 @@ def test_app_found_grid_navigation(fake, all_matches):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="native HWND siblings can be absent from the UIA tree")
-def test_native_window_hidden_from_uia_has_a_label():
+def test_native_window_hidden_from_uia_has_a_label(monkeypatch):
     from wintestkit.engine import objects
+    from wintestkit.uia import win32
 
-    dialog = FakeElement("Window", "Open", class_name="#32770")
-    hidden = FakeElement("Pane", "", class_name="ComboBoxEx32")
-    hidden._parent = dialog
-    app = type("AppStub", (), {"top_level_windows": lambda self: [dialog]})()
+    edit = FakeElement("Edit", "", class_name="Edit")
+    combo = FakeElement("ComboBox", "", class_name="ComboBox", children=[edit])
+    hidden = FakeElement("Pane", "", class_name="ComboBoxEx32", children=[combo])
+    dialog = FakeElement("Window", "Open", class_name="#32770", children=[hidden])
+    fake_hwnds(monkeypatch, [dialog])
+    # The HWND exists, but UI Automation omits it from the dialog's children.
+    monkeypatch.setattr(dialog, "children", lambda: [])
+    app = uia_app(monkeypatch, [dialog])
     assert objects.own_step(app, hidden).kind == "Window"
+    label = 'Window("#32770", "Open", 1).Window("ComboBoxEx32", "", 1).Window("ComboBox", "", 1).Window("Edit", "", 1)'
+    assert from_label(app, label).resolve_once() is edit
+    assert (
+        from_label(
+            app,
+            ".".join(
+                __import__("wintestkit.labels", fromlist=["format_step"]).format_step(step)
+                for step in objects.label_chain(app, edit)
+            ),
+        ).resolve_once()
+        is edit
+    )
+    assert win32.child_windows(dialog.native_window_handle, depth=1) == [
+        hidden.native_window_handle
+    ]
 
 
 @pytest.mark.parametrize("prefix", ["Sys.Process", "Process"])
@@ -552,3 +614,28 @@ def test_regex_class_is_not_window_node():
 
     locator = replace(to_locator("ClrFullClassName", re.compile("HwndSource$")), app_scope=True)
     assert not is_window_node(locator)
+
+
+def test_window_search_from_parent_without_handle(dialogs):
+    from wintestkit.engine.locator import Locator
+    from wintestkit.engine.resolve import _window_query
+
+    parent = FakeElement("Pane", "virtual")
+    parent.native_window_handle = 0
+    parent._parent = dialogs.save
+    assert _window_query(parent, Locator(class_name="Button", tree="windows", depth=1)) == [
+        dialogs.ok,
+        dialogs.cancel,
+    ]
+
+
+def test_page_windows_tree_full_name_round_trips(dialogs):
+    from wintestkit import Element, Page, Window
+
+    class DialogPage(Page):
+        window = Window("Name", "Save As")
+        edit = Element("ClassName", "Edit", tree="windows", depth=1, index=1)
+
+    page = DialogPage(dialogs.app)
+    assert page.edit.resolve_once() is dialogs.edits[1]
+    assert from_label(dialogs.app, page.edit.full_name).resolve_once() is dialogs.edits[1]

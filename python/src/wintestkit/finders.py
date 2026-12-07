@@ -376,7 +376,13 @@ class _StepElement(BoundElement):
             return None
         try:
             with diagnostic_query_budget(), runtime.existing_sessions_only():
-                children = _children_of_parent(self.origin)
+                children = (
+                    objects.top_level_windows(_app_of(self.origin))
+                    if isinstance(self.spec, labels.WindowSpec) and isinstance(self.origin, App)
+                    else _children_of_parent(
+                        self.origin, native=isinstance(self.spec, labels.WindowSpec)
+                    )
+                )
         except WtkError:
             return None
         nodes = [child.node for child in children]
@@ -422,14 +428,17 @@ def _origin(parent: Parent) -> Parent:
     return parent
 
 
-def _children_of_parent(parent: Parent) -> list[objects.Child]:
+def _children_of_parent(parent: Parent, *, native: bool = False) -> list[objects.Child]:
     """The children of whatever a step is written below: the application, an element, a window."""
     __tracebackhide__ = True
     if isinstance(parent, App):
         return objects.children_of(parent, None)
     if isinstance(parent, BoundControl):
         node = is_window_node(parent.locator)
-        return objects.children_of(_app_of(parent), parent.resolve_once(), window_node=node)
+        resolved = parent.resolve_once()
+        if native:
+            return objects.uia_children(uia_of(resolved))
+        return objects.children_of(_app_of(parent), resolved, window_node=node)
     app = _app_of(parent)
     if isinstance(parent, BoundWindow):
         window_locator = parent.locator
@@ -439,6 +448,8 @@ def _children_of_parent(parent: Parent) -> list[objects.Child]:
         window_locator = parent.window
     root = route(resolve_window(app, window_locator))
     # On a WPF window the root visual is the (only) child of the window node.
+    if native:
+        return objects.uia_children(uia_of(root))
     return objects.children_of(app, root, window_node=isinstance(root, WpfElement))
 
 
@@ -457,7 +468,7 @@ def _object_locator(spec: labels.ObjectSpec, *, strict: bool) -> Locator:
     return Locator(where=tuple(where), tree="objects", depth=1, index=index)
 
 
-def _window_locator(spec: labels.WindowSpec, *, strict: bool) -> Locator:
+def _window_locator(spec: labels.WindowSpec, *, strict: bool, native: bool = False) -> Locator:
     if spec.index is not None:
         index: int | None = spec.index - 1
     else:
@@ -465,6 +476,7 @@ def _window_locator(spec: labels.WindowSpec, *, strict: bool) -> Locator:
     caption = _matcher(spec.caption) if spec.caption is not None else None
     return Locator(
         class_name=spec.cls,
+        tree="windows" if native else None,
         name=caption if spec.index is None else None,
         name_after_index=caption if spec.index is not None else None,
         depth=1,
@@ -494,7 +506,9 @@ def _object_step(parent: Parent, spec: labels.ObjectSpec, *, strict: bool = Fals
 
 def _window_step(parent: Parent, spec: labels.WindowSpec, *, strict: bool = False) -> Any:
     __tracebackhide__ = True
-    return _bind(parent, _window_locator(spec, strict=strict), spec)
+    return _bind(
+        parent, _window_locator(spec, strict=strict, native=not isinstance(parent, App)), spec
+    )
 
 
 def wpf_object(
@@ -537,8 +551,9 @@ def window(
     ``cls`` is the window class. ``caption`` is the raw Win32 caption (mnemonic ``&`` removed,
     wildcards allowed, ``"*"`` by default). ``index`` is 1-based among the sibling windows of the
     same class in child/z order; the caption is checked too unless it is ``""`` or ``"*"``.
-    Without an index the first window of that class whose caption matches wins. This uses UI
-    Automation, not the managed tree, so it works for Win32 dialogs and their controls.
+    Without an index the first window of that class whose caption matches wins. Steps follow
+    the Win32 child-window tree and act through UI Automation. A parent without its own HWND
+    uses its nearest enclosing HWND.
     """
     __tracebackhide__ = True
     spec = labels.window_spec(cls, caption, index)

@@ -229,6 +229,9 @@ def dialog(monkeypatch):
     children[-1].native_window_handle = 0
     save = FakeElement("Window", "Save As", class_name="#32770", children=children)
     other = FakeElement("Window", "Open", class_name="#32770")
+    from tests.unit.test_label_steps import fake_hwnds
+
+    fake_hwnds(monkeypatch, [save, other])
     yield uia_app(monkeypatch, [save, other]), save, children
     runtime.reset()
 

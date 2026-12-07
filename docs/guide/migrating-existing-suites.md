@@ -176,7 +176,7 @@ matches, the error lists the parent's children of that type with their texts and
 window class; `caption` the raw Win32 caption, mnemonic `&` removed, wildcards allowed, `"*"` by default (`""` is an
 empty caption). `index` is 1-based among the sibling windows *of the same class* in child (z) order; the caption is
 checked too unless it is `""` or `"*"`, and a mismatch is an error naming the window that was counted. `Window(cls, index)`
-is `Window(cls, "", index)`. It uses UI Automation, not the managed tree, so it works for Win32 dialogs and their
+is `Window(cls, "", index)`. It follows the Win32 child-window tree and acts through UI Automation, so it works for Win32 dialogs and their
 controls; it does not look inside a WPF window's object tree.
 
 **`Process("name")`** and the prefix `Sys.Process("name")` start a label *string*: `from_label` uses the `parent` when it

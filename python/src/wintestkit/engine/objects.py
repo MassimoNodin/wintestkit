@@ -116,13 +116,22 @@ def _is_window(element: UIAElement) -> bool:
 def uia_children(parent: UIAElement) -> list[Child]:
     """The child windows of a window: its children that own a window handle."""
     __tracebackhide__ = True
+    from wintestkit.uia import win32
+    from wintestkit.uia.element import from_handle
+
+    node = parent
+    while node is not None and not node.native_window_handle:
+        node = node.parent()
+    if node is None:
+        return []
+    backend = win32.Win32WindowBackend()
     children: list[Child] = []
-    for child in parent.children():
-        try:
-            if _is_window(child):
-                children.append(Child(child, labels.WindowNode(child.class_name, child.name)))
-        except (WtkError, UIAError):
-            continue
+    for hwnd in win32.child_windows(node.native_window_handle, depth=1):
+        raw = backend.read(hwnd)
+        if raw is not None:
+            children.append(
+                Child(from_handle(hwnd), labels.WindowNode(raw.class_name, raw.text or ""))
+            )
     return children
 
 
@@ -171,6 +180,12 @@ def parent_of(app: App, element: TargetElement) -> TargetElement | None:
         return WpfElement(element.client, ref, element.process_id) if ref else None
     if any(window.same_as(element) for window in app.top_level_windows()):  # type: ignore[arg-type]
         return None
+    from wintestkit.uia import win32
+    from wintestkit.uia.element import from_handle
+
+    if element.native_window_handle:
+        raw = win32.Win32WindowBackend().read(element.native_window_handle)
+        return from_handle(raw.parent) if raw is not None and raw.parent else None
     node: Any = element.parent()
     while node is not None and not _is_window(node):
         node = node.parent()

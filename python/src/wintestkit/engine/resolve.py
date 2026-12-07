@@ -606,7 +606,16 @@ def _named_after_index(
     """
     __tracebackhide__ = True
     expected = link.name_after_index
-    if expected is None or match_value(expected, element.name):
+    if expected is None:
+        return element
+    name = element.name
+    if link.tree == "windows" and element.native_window_handle:
+        from wintestkit.uia import win32
+
+        raw = win32.Win32WindowBackend().read(element.native_window_handle)
+        if raw is not None:
+            name = raw.text or ""
+    if _text_matches(name, lambda text: match_value(expected, text)):
         return element
     raise ElementNotFoundError(
         Diagnostic(
