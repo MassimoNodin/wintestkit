@@ -11,7 +11,7 @@ team's own test machine:
 
 - **The suite:** Python flavour, 62 script units, about 17,800 lines, 115 enabled tests. It
   locates objects mostly with `FindChild` (441 calls) and `WPFObject` chains (148); its mapping
-  file has 407 objects and 241 aliases. TestComplete calls are concentrated in a page-object
+  file has 407 objects and 241 aliases. Calls to the source tool's API are concentrated in a page-object
   layer and an assertion wrapper (about 2,850 checks).
 - **The application:** a large .NET Framework 4.8 WPF app, 64-bit. It uses a Ribbon, Xceed
   DataGrid and AvalonDock, Infragistics controls, a custom DataGrid, a WindowsFormsHost, Win32
