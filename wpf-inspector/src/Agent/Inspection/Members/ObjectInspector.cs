@@ -304,6 +304,9 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     if (found.Length == 0 && segment.Kind == "property" && segment.MemberKey == null && segment.DeclaringType == null && segment.Arguments == null)
                         found = catalog.Where(row => row.Name == segment.Name && (row.Category == "clrField" || row.Category == "staticField")).ToArray();
                     if (found.Length == 0) throw new ProtocolException(ErrorCodes.MemberNotFound, "Member was not found");
+                    var resolved = ReflectionCatalog.MostDerived(ReflectionCatalog.Get(current!.GetType()).Where(d => found.Any(row => row.MemberKey == d.Key)).ToArray());
+                    if (resolved.Length == 1 && found.All(row => resolved.Any(d => d.Key == row.MemberKey) || ReflectionCatalog.Get(current.GetType()).Any(d => d.Key == row.MemberKey)))
+                        found = found.Where(row => row.MemberKey == resolved[0].Key).ToArray();
                     if (found.Length != 1) throw new ProtocolException(ErrorCodes.MemberAmbiguous, "Member is ambiguous");
                     selected = found[0];
                     declaration = ReflectionCatalog.Get(current!.GetType()).FirstOrDefault(d => d.Key == selected.MemberKey);
@@ -426,6 +429,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 (segment.MemberKey == null || segment.MemberKey == d.Key) &&
                 (segment.DeclaringType == null || segment.DeclaringType == Declaration.TypeName(d.DeclaringType)) &&
                 (segment.Arguments == null || d.Property?.GetIndexParameters().Length == segment.Arguments.Count)).ToArray();
+            found = ReflectionCatalog.MostDerived(found);
             if (segment.Arguments == null && found.Length > 1 && found.All(d => d.Property != null && d.Property.GetIndexParameters().Length > 0)) return new StepPlan(PlanKind.Declared, found[0]);
             if (found.Length == 1) return new StepPlan(PlanKind.Declared, found[0]);
             if (found.Length > 1) return new StepPlan(PlanKind.Slow, null);

@@ -54,7 +54,7 @@ namespace WinTestKit.Inspector.Agent.Writes
                             if (allowlist.Methods.Any(e => e.TypeFullName == typeName && e.MemberKey == key)) authorization = "allowlist";
                             else
                             {
-                                var matches = target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Where(m => MethodKey(m) == key).ToArray();
+                                var matches = ResolveMethods(target.GetType(), key);
                                 if (matches.Length != 1 || !matches[0].IsPublic || matches[0].IsStatic || matches[0].IsGenericMethod || !matches[0].GetCustomAttributesData().Any(a => a.AttributeType.Name == "PureAttribute"))
                                     throw Error(ErrorCodes.WriteDenied, Audit("denied", "notAllowlisted"));
                                 authorization = "pure";
@@ -65,7 +65,7 @@ namespace WinTestKit.Inspector.Agent.Writes
                             if (!allowlist.Properties.Any(e => e.TypeFullName == typeName && e.MemberName == name))
                                 throw Error(ErrorCodes.WriteDenied, Audit("denied", "notAllowlisted"));
                             authorization = "allowlist";
-                            var declarations = ReflectionCatalog.Get(target.GetType()).Where(d => d.Property != null && d.Name == name).ToArray();
+                            var declarations = ReflectionCatalog.MostDerived(ReflectionCatalog.Get(target.GetType()).Where(d => d.Property != null && d.Name == name).ToArray());
                             var dependencies = target is DependencyObject dep ? DependencyCatalog.Discover(dep, _ => { }, false).Where(d => d.Property.Name == name && (!d.IsAttached && d.Descriptor?.IsAttached != true || d.HasLocalValue)).ToArray() : Array.Empty<DependencyEntry>();
                             if (declarations.Length > 1 || dependencies.Length > 1)
                                 throw Error(ErrorCodes.WriteDenied, Audit("denied", "ambiguous"));
@@ -115,6 +115,11 @@ namespace WinTestKit.Inspector.Agent.Writes
         }
 
         // Method keys are metadata names plus exact CLR parameter names, e.g. Refresh(System.Boolean,System.Int64).
+        private static MethodInfo[] ResolveMethods(Type type, string key)
+        {
+            var matches = type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Where(m => MethodKey(m) == key).ToArray();
+            return matches.Where(candidate => !matches.Any(other => candidate != other && candidate.DeclaringType != other.DeclaringType && candidate.DeclaringType!.IsAssignableFrom(other.DeclaringType!))).ToArray();
+        }
         private static string MethodKey(MethodInfo method) => method.Name + "(" + string.Join(",", method.GetParameters().Select(p => TypeName(p.ParameterType))) + ")";
         private static string TypeName(Type type) => Nullable.GetUnderlyingType(type) is Type inner ? "System.Nullable`1[" + (inner.FullName ?? inner.Name) + "]" : type.FullName ?? type.Name;
         private static object? Perform(object target, string operation, string key, IReadOnlyList<JsonNode> values, out Type declared)
@@ -138,7 +143,7 @@ namespace WinTestKit.Inspector.Agent.Writes
                 if (RedactionPolicy.IsPasswordIdentity(declaration!.DeclaringType, declaration.Name)) throw Denied();
                 property.SetValue(target, InvokeScalarConverter.Scalar(values[0], property.PropertyType), null); return null;
             }
-            var matches = target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Where(m => MethodKey(m) == key).ToArray();
+            var matches = ResolveMethods(target.GetType(), key);
             if (matches.Length != 1) throw Denied();
             var method = matches[0]; var parameters = method.GetParameters();
             if (method.IsStatic || method.IsGenericMethod || parameters.Any(p => p.ParameterType.IsByRef || p.IsOut || p.IsDefined(typeof(ParamArrayAttribute), false))) throw Denied();

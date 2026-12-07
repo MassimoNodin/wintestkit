@@ -41,8 +41,12 @@ internal sealed class LaneRenderer
     public int Padding => 4;
 }
 
+public class HiddenBase { public int Value => 1; }
+public sealed class HiddenDerived : HiddenBase { public new int Value => 2; }
+
 public sealed class SchedulePanel : Border
 {
+    public HiddenDerived HiddenModel { get; } = new HiddenDerived();
     public IScheduleEngine EngineInterface { get; } = new ScheduleEngine();
     public SchedulePanel() { Name = "schedulePanel"; Child = new TextBlock { Text = "Schedule panel" }; }
 }

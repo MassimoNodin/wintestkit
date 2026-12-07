@@ -525,6 +525,8 @@ wtk inspect --managed --read-managed 'ClrFullClassName' --json
 `--read-managed` explicitly reads a qualified path, can be repeated up to 32 times, and
 requires `--managed`. `--json` emits JSON. Inspection may expose sensitive data: protect output.
 
+A member name hidden with C# `new` resolves to the declaration on the most-derived class. Use an observed member identity to read a hidden base declaration.
+
 ## Troubleshooting
 
 For help investigating an error, [save and review local diagnostics](diagnostics.md).
@@ -547,7 +549,8 @@ For help investigating an error, [save and review local diagnostics](diagnostics
 | `attachFailed` | Check target compatibility, permissions and `wtk doctor`. |
 | `processExited`, `processReused`, `sessionStale`, `objectStale` | Reselect the live process or element and reattach. |
 | `mappingFailed` | Select a UIA element with a supported, unambiguous peer. |
-| `memberAmbiguous`, `memberNotFound` | Reinspect the element and use the observed member identity. |
+| `memberAmbiguous` | Multiple members cannot be ordered, such as unrelated interface properties or overloaded indexers. Reinspect the element and use the observed member identity. |
+| `memberNotFound` | Reinspect the element and use the observed member identity. |
 | `dispatcherUnavailable`, `timeout`, `busy` | Dispatcher diagnostics distinguish `queueWait` (the UI thread did not start the request within 500 ms), `workTimeout` (the inspector request started but exceeded its deadline), and `earlierWorkRunning` (a previous overrun is still running). Details can include `queuedMs`, `ranMs`, `runningForMs`, `runningMethod`, `runningObjectId`, `escalated` (raised to normal priority after 250 ms), and `dispatcherBusy`. Client cancellation asks cooperative work to stop; admission remains held until running work finishes, and only an overrun marks the dispatcher unavailable. The attachment remains ready; cancellation cannot stop uncooperative running code. |
 | `limitExceeded` | Narrow the locator or request fewer paths. |
 | `cancelled` | Retry if the operation is still needed. |

@@ -551,16 +551,18 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
             });
         }
 
-        private class BaseHidden { public int Same => 1; }
-        private sealed class Hidden : BaseHidden { public new int Same => 2; public int Other => 3; }
+        private class BaseHidden { public int Same => 1; public int Different => 4; public int Field = 5; }
+        private sealed class Hidden : BaseHidden { public new int Same => 2; public new string Different => "derived"; public new int Field = 6; public int Other => 3; }
 
         [Fact]
-        public void HiddenNamesRequireQualificationOrAnAgreeingMemberKey()
+        public void HiddenNamesResolveToMostDerivedOrAnExactMemberKey()
         {
             Sta(() =>
             {
                 var reader = new Reader(new Hidden());
-                Assert.Equal(ErrorCodes.MemberAmbiguous, Assert.Throws<ProtocolException>(() => reader.Read(Property("Same"))).Code);
+                Assert.Equal("2", Number(reader.Read(Property("Same"))));
+                Assert.Equal("derived", ((JsonStringNode)reader.Read(Property("Different")).Scalar!).Value);
+                Assert.Equal("6", Number(reader.Read(new PathSegment { Kind = SegmentKind.Field, Name = "Field" })));
                 var members = reader.Inspector.GetMembers(new Hidden(), new List<Diagnostic>()).Where(member => member.Name == "Same").ToArray();
                 Assert.Equal(2, members.Length);
                 foreach (var member in members)

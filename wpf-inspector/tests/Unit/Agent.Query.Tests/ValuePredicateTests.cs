@@ -39,6 +39,15 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
             public string SecretValue => "not disclosed";
             public string LongValue => new string('a', 4000) + "!";
         }
+        private class HiddenBaseButton : Button { public int HiddenValue => 1; }
+        private sealed class HiddenButton : HiddenBaseButton { public new int HiddenValue => 2; }
+        [Trait("Category", "Unit")]
+        [Fact]
+        public void QueryUsesMostDerivedMember()
+        {
+            WithPredicate((inspector, registry, context) =>
+                Assert.True(PredicateFactory.Create(Equal("HiddenValue", JsonNumberNode.From(2)), inspector, registry).Matches(new HiddenButton(), context)));
+        }
         private sealed class BareFieldButton : Button
         {
             public int FieldOnly = 7;

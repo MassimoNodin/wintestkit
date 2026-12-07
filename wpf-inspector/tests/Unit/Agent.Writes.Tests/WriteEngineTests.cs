@@ -222,7 +222,7 @@ namespace WinTestKit.Inspector.Agent.Writes.Tests
             }
         }
         [Fact]
-        public async Task InheritedNamesResolveAndHidingOrMissingNamesAreDenied()
+        public async Task InheritedAndHiddenNamesResolveAndMissingNamesAreDenied()
         {
             using (var ui = new Ui())
             {
@@ -234,8 +234,9 @@ namespace WinTestKit.Inspector.Agent.Writes.Tests
                 Assert.Equal("performed", (await engine.ExecuteAsync(ui.Dispatcher, target, "setProperty", key, new JsonNode[] { new JsonStringNode("ok") }, DateTime.UtcNow.AddSeconds(60), 2000, CancellationToken.None)).Outcome);
                 Assert.Equal("ok", target.Text);
                 var hiddenKey = ReflectionCatalog.Get(typeof(Hiding)).First(d => d.Name == "Text" && d.Property != null).Key;
-                var hidden = await Assert.ThrowsAsync<ProtocolException>(() => engine.ExecuteAsync(ui.Dispatcher, new Hiding(), "setProperty", hiddenKey, new JsonNode[] { new JsonStringNode("x") }, DateTime.UtcNow.AddSeconds(60), 2000, CancellationToken.None));
-                Assert.Equal("ambiguous", Audit(hidden).Reason);
+                var hidden = new Hiding();
+                Assert.Equal("performed", (await engine.ExecuteAsync(ui.Dispatcher, hidden, "setProperty", hiddenKey, new JsonNode[] { new JsonStringNode("x") }, DateTime.UtcNow.AddSeconds(60), 2000, CancellationToken.None)).Outcome);
+                Assert.Equal("x", hidden.Text);
                 var missing = await Assert.ThrowsAsync<ProtocolException>(() => engine.ExecuteAsync(ui.Dispatcher, target, "setProperty", "clrProperty|A|T|Missing|", new JsonNode[] { new JsonStringNode("x") }, DateTime.UtcNow.AddSeconds(60), 2000, CancellationToken.None));
                 Assert.Equal("notFound", Audit(missing).Reason);
             }

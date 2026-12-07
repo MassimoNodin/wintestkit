@@ -61,10 +61,19 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             }
             foreach (PropertyInfo property in candidates)
             {
-                if (result.Exists(d => d.Name == property.Name) || candidates.FindAll(p => p.Name == property.Name).Count != 1) continue;
+                if (result.Exists(d => d.Name == property.Name && !d.DeclaringType.IsInterface)) continue;
                 result.Add(new Declaration(property));
             }
             return result.ToArray();
+        }
+
+        // Class declarations hide declarations on base classes. Declarations at the same
+        // level (such as overloaded indexers), or unrelated interfaces, remain ambiguous.
+        internal static Declaration[] MostDerived(Declaration[] declarations)
+        {
+            return Array.FindAll(declarations, candidate => !Array.Exists(declarations, other =>
+                candidate != other && !candidate.DeclaringType.IsInterface && !other.DeclaringType.IsInterface &&
+                candidate.DeclaringType != other.DeclaringType && candidate.DeclaringType.IsAssignableFrom(other.DeclaringType)));
         }
 
         internal static string? BackingPropertyName(string name)
