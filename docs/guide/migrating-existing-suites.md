@@ -129,6 +129,7 @@ for native member paths. `find_child_ex` also accepts the migrated timeout argum
 Before:
 
 ```python
+# pseudo-code
 item = Aliases.Orders.FindChild("WPFControlName", "Status", 10)
 Log.Message(item.DataContext.Value)
 CheckProperty(item, "WPFControlText", cmpEqual, "Ready")
@@ -137,6 +138,7 @@ CheckProperty(item, "WPFControlText", cmpEqual, "Ready")
 After (with `app` supplied by a fixture):
 
 ```python
+# pseudo-code
 from wintestkit import log
 from wintestkit.finders import check_property, find_child
 
