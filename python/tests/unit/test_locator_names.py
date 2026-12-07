@@ -144,27 +144,6 @@ def test_composition():
 
 
 @pytest.mark.parametrize(
-    ("key", "suggestion"),
-    [
-        ("type:Name@DataContext", "DataContext.ClrClassName"),
-        ("type:FullName@DataContext", "DataContext.ClrFullClassName"),
-        ("wpf:OrdinalNo", "WPFControlOrdinalNo"),
-        ("wpf:AutomationId", "AutomationId"),
-        ("clr:Name", "WPFControlName"),
-    ],
-)
-def test_prefix_suggestions(key, suggestion):
-    with pytest.raises(InvalidLocatorError, match=suggestion):
-        Element(key, "x")
-
-
-@pytest.mark.parametrize("key", ["field:X", "dp:X", "wpf:NameText"])
-def test_prefix_without_bare_name(key):
-    with pytest.raises(InvalidLocatorError, match="no bare name yet"):
-        Element(key, "x")
-
-
-@pytest.mark.parametrize(
     "alternatives",
     [
         [{"AutomationId": "S"}, {"Name": "x"}],
@@ -183,73 +162,6 @@ def test_alternative_may_be_a_two_item_list():
     as_lists = Element(any_of=pairs).locator().any_of
     assert as_lists == Element(any_of=[tuple(pair) for pair in pairs]).locator().any_of
     assert len(as_lists) == 2
-
-
-def declare(factory, *args, **kwargs):
-    """Call a declaration with keywords the typed signatures (and the codemod) reject."""
-    return factory(*args, **kwargs)
-
-
-PANEL = Element("Name", "x")
-
-
-@pytest.mark.parametrize(
-    ("factory", "keywords", "removed"),
-    [
-        (Element, {"automation_id": "Save"}, "automation_id="),
-        (Element, {"name": "Save"}, "name="),
-        (Element, {"control_type": "Button"}, "control_type="),
-        (Element, {"class_name": "Save"}, "class_name="),
-        (Element, {"where": {"HelpText": "Save"}}, "where="),
-        (Elements, {"name": "Save"}, "name="),
-        (Button, {"automation_id": "Save"}, "automation_id="),
-        (PANEL.Button, {"name": "OK"}, "name="),
-        (PANEL.Elements, {"where": {"HelpText": "a"}}, "where="),
-        (Window, {"title": "Orders"}, "title="),
-        (Window, {"class_name": "Main"}, "class_name="),
-        (Window, {"automation_id": "Main"}, "automation_id="),
-        (Window, {"where": {"HelpText": "a"}}, "where="),
-    ],
-)
-def test_removed_keywords_say_what_to_write(factory, keywords, removed):
-    with pytest.raises(TypeError, match="takes property names and values as lists") as caught:
-        declare(factory, **keywords)
-    assert f"Details: {removed} was removed." in str(caught.value)
-
-
-def test_removed_keyword_messages():
-    with pytest.raises(TypeError) as caught:
-        declare(Element, automation_id="Save")
-    assert str(caught.value) == (
-        'Element() takes property names and values as lists: Element("AutomationId", "Save").\n'
-        "Details: automation_id= was removed."
-    )
-    with pytest.raises(TypeError) as caught:
-        declare(Window, title="Orders")
-    assert str(caught.value) == (
-        'Window() takes property names and values as lists: Window("Name", "Orders").\n'
-        "Details: title= was removed."
-    )
-    with pytest.raises(TypeError) as caught:
-        declare(PANEL.Button, name="OK", automation_id="Ok")
-    assert str(caught.value) == (
-        'Button() takes property names and values as lists: parent.Button("Name", "OK").\n'
-        "Details: name= and automation_id= were removed."
-    )
-    with pytest.raises(TypeError, match="unexpected keyword argument 'colour'"):
-        declare(Element, "Name", "x", colour="red")
-
-
-def test_removed_keyword_on_filter():
-    class Sample(Page):
-        rows = Elements("Name", "row")
-
-    with pytest.raises(TypeError) as caught:
-        declare(Sample(SimpleNamespace()).rows.filter, name="Green")
-    assert str(caught.value) == (
-        'filter() takes property names and values as lists: items.filter("Name", "Green").\n'
-        "Details: name= was removed."
-    )
 
 
 # -- written names: description, serialization and aliases ---------------------------------------
@@ -326,7 +238,7 @@ def test_serialized_written_names_are_validated(written):
         Locator.from_dict({"name": "x", "written": written})
 
 
-def test_a_bare_name_is_an_alias_only_when_it_was_written(monkeypatch):
+def test_an_unqualified_name_is_an_alias_only_when_it_was_written(monkeypatch):
     monkeypatch.setattr(
         runtime, "get_config", lambda: SimpleNamespace(property_aliases={"Caption": "HelpText"})
     )
@@ -392,19 +304,14 @@ def test_alias_targets_are_written_names(tmp_path):
     }
 
 
-def test_a_prefixed_alias_target_names_the_bare_equivalent(tmp_path):
+@pytest.mark.parametrize("key", ["clr:DataContext.Status", "type:Name", "wpf:Text", "field:x"])
+def test_prefixed_names_are_invalid_paths(tmp_path, key):
     from wintestkit.errors import ConfigError
 
-    with pytest.raises(ConfigError) as caught:
-        load_config(
-            tmp_path, overrides={"property_aliases": {"OrderStatus": "clr:DataContext.Status"}}
-        )
-    assert str(caught.value) == (
-        "The setting property_aliases is invalid: 'OrderStatus' targets 'clr:DataContext.Status', "
-        "which has a prefix. Use 'DataContext.Status' instead. Check the setting and try again."
-    )
-    with pytest.raises(ConfigError, match="Use 'ClrClassName' instead"):
-        load_config(tmp_path, overrides={"property_aliases": {"Kind": "type:Name"}})
+    with pytest.raises(InvalidLocatorError, match="property path isn't valid"):
+        Element(key, "x")
+    with pytest.raises(ConfigError, match="Invalid character"):
+        load_config(tmp_path, overrides={"property_aliases": {"Custom": key}})
 
 
 @pytest.mark.parametrize(

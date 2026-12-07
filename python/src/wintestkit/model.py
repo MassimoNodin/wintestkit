@@ -28,7 +28,6 @@ from typing import (
     ClassVar,
     Generic,
     Literal,
-    Never,
     Self,
     TypedDict,
     TypeVar,
@@ -196,37 +195,11 @@ class ChildGroupOptions(TypedDict, total=False):
 _CHILD_FORBIDDEN = ("within", "depth", "window")
 #: An ``any_of=`` alternative: a ``(names, values)`` pair, or the same pair as a two-item list.
 _AlternativeLike = Alternative | list[Any]
-_REMOVED_ELEMENT = ("automation_id", "name", "control_type", "class_name", "where")
-_REMOVED_WINDOW = ("title", "class_name", "automation_id", "where")
-
-
-def _removed_keywords(
-    call: str, example: str, removed: Mapping[str, Any], known: Sequence[str]
-) -> None:
-    """Raise for keyword arguments a locator declaration no longer takes.
-
-    The removed property keywords get a hint toward the two-list form; any other keyword is the
-    plain ``TypeError`` Python would raise.
-    """
-    __tracebackhide__ = True
-    if not removed:
-        return
-    gone = [key for key in removed if key in known]
-    if gone:
-        shown = " and ".join(f"{key}=" for key in gone)
-        verb = "was" if len(gone) == 1 else "were"
-        raise TypeError(
-            f"{call}() takes property names and values as lists: {example}.\n"
-            f"Details: {shown} {verb} removed."
-        )
-    raise TypeError(f"{call}() got an unexpected keyword argument {next(iter(removed))!r}")
 
 
 def _child_options(kind: str, options: Mapping[str, Any]) -> dict[str, Any]:
     """The options of a child declaration, refusing the ones a child cannot take."""
     __tracebackhide__ = True
-    removed = {key: value for key, value in options.items() if key in _REMOVED_ELEMENT}
-    _removed_keywords(kind, f'parent.{kind}("Name", "OK")', removed, _REMOVED_ELEMENT)
     clash = [key for key in _CHILD_FORBIDDEN if key in options]
     if clash:
         raise TypeError(
@@ -266,10 +239,8 @@ class Window:
         *,
         process: str | None = None,
         index: int | None = None,
-        **removed: Never,
     ) -> None:
         __tracebackhide__ = True
-        _removed_keywords("Window", 'Window("Name", "Orders")', removed, _REMOVED_WINDOW)
         props = positional_properties(names, values)
         if "control_type" in props:
             raise InvalidLocatorError("Window does not support ControlType. Remove it.")
@@ -2434,11 +2405,9 @@ class BoundElements:
         names: Names | None = None,
         values: Values | None = None,
         /,
-        **removed: Never,
     ) -> BoundElements:
         """A copy of this collection narrowed by additional properties of the final link."""
         __tracebackhide__ = True
-        _removed_keywords("filter", 'items.filter("Name", "Green")', removed, _REMOVED_ELEMENT)
         changes = positional_properties(names, values)
         if "written" in changes:
             changes["written"] = (*self.locator.written, *changes["written"])
@@ -2495,15 +2464,8 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
         any_of: Sequence[_AlternativeLike] | None = None,
         has: Element[Any] | Locator | None = None,
         tree: Literal["objects", "windows"] | None = None,
-        **removed: Never,
     ) -> None:
         __tracebackhide__ = True
-        _removed_keywords(
-            type(self).__name__,
-            f'{type(self).__name__}("AutomationId", "Save")',
-            removed,
-            _REMOVED_ELEMENT,
-        )
         props = positional_properties(names, values)
         self._init(
             props.get("automation_id"),
@@ -2773,10 +2735,8 @@ class Elements(Element[BoundElement]):
         any_of: Sequence[_AlternativeLike] | None = None,
         has: Element[Any] | Locator | None = None,
         tree: Literal["objects", "windows"] | None = None,
-        **removed: Never,
     ) -> None:
         __tracebackhide__ = True
-        _removed_keywords("Elements", 'Elements("ClrClassName", "Row")', removed, _REMOVED_ELEMENT)
         props = positional_properties(names, values)
         self._init(
             props.get("automation_id"),

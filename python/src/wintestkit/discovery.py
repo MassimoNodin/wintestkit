@@ -87,8 +87,7 @@ _ELEMENT_FUNCTIONS = {
     "Elements": "elements",
     **dict.fromkeys(TYPED_ELEMENTS, "element"),
 }
-# Keyword options a declaration still takes. The property keywords (``automation_id=``, ``name=``,
-# ``title=``, ``where=`` ...) were removed: a call that uses them is an invalid declaration.
+# Keyword options for element declarations; any other keyword makes the declaration invalid.
 _LOCATOR_KEYS = {
     "index": "index",
     "depth": "depth",
@@ -883,7 +882,7 @@ def _window_data(call: ast.Call) -> tuple[dict[str, Any], bool]:
         key = _WINDOW_KEYS.get(keyword.arg or "")
         if key is None:
             if keyword.arg != "timeout":
-                dynamic = True  # a removed or unknown keyword: the declaration is invalid
+                dynamic = True  # an unknown keyword makes the declaration invalid
             continue
         value = _locator_value(key, keyword.value)
         if value is _NOT_LITERAL or (key == "index" and not isinstance(value, int | None)):

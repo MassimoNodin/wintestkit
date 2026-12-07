@@ -86,8 +86,8 @@ Aliases map custom names to written names; they cannot reuse UIA or Spy names.
 
 `any_of=[("AutomationId", "Save"), (["Name", "HelpText"], ["Send", "Submit order"])]`
 combines alternative groups. `has=Element("AutomationId", "Total")` requires a descendant.
-`tree="objects"` uses the WPF object tree. Finder helpers use the same names and values; old
-property names raise an error with a replacement. The separate object-label grammar retains wildcards.
+`tree="objects"` uses the WPF object tree. Finder helpers use the same names and values. The
+separate object-label grammar retains wildcards.
 `Window()` selects the main window.
 
 Direct children only: `ok = panel.Button("Name", "OK")`, `rows = panel.Elements("ControlType", "ListItem")`,

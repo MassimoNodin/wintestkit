@@ -350,10 +350,9 @@ def _property_aliases(value: Any) -> dict[str, str]:
     ``ClrClassName``), never with a prefix. It is stored as the key locators resolve. An alias
     must not shadow a UIA or Spy property name.
     """
-    from wintestkit.engine.names import alias_target, bare_name, is_reserved_name
+    from wintestkit.engine.names import alias_target, is_reserved_name
     from wintestkit.engine.properties import SUPPORTED
     from wintestkit.errors import InvalidLocatorError
-    from wintestkit.inspector.paths import MANAGED_PREFIXES
     from wintestkit.uia.constants import PROPERTY_IDS
 
     key = "property_aliases"
@@ -369,10 +368,6 @@ def _property_aliases(value: Any) -> dict[str, str]:
             )
         if target in value:
             raise _fail(key, f"{alias!r} chains to another alias {target!r}")
-        if target.startswith(MANAGED_PREFIXES):
-            bare = bare_name(target)
-            hint = f"Use {bare!r} instead" if bare else "It has no bare name yet"
-            raise _fail(key, f"{alias!r} targets {target!r}, which has a prefix. {hint}")
         if target in PROPERTY_IDS and target not in SUPPORTED:
             raise _fail(
                 key,

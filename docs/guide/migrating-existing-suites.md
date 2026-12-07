@@ -205,8 +205,7 @@ are not listed in one query; address the one you want with a label or `find_chil
 ## Migrating FindChild
 
 `find_child`, `find_all_children` and `find` use the same [property names](property-matching.md#property-names)
-and values as declarations. Old names such as `WndCaption`, `WndClass`, `Enabled`, `Visible` and
-`ControlId` raise an error with the replacement. Strings match exactly; use a compiled regular
+and values as declarations. Strings match exactly; use a compiled regular
 expression for a pattern. Depth counts object-tree levels on WPF windows and the first match wins.
 
 ```python
@@ -562,15 +561,6 @@ comments with their values; `FrameworkId`, `ClassName` and `LocalizedControlType
 The importer writes the new property-name and value form. It converts wildcard values to compiled
 whole-value regular expressions and number-like strings to `AsText` where needed. Review every
 generated locator. `--managed-class-names` selects managed class names and the object tree.
-
-## Convert existing Python code
-
-Run `python scripts/codemods/locator_lists.py PATH...` from the repository root. Add `--check`
-to report changes without writing them. The codemod rewrites declarations and finder calls,
-including old property names, label-style Name values, boolean strings and wildcard strings such
-as `Save*` to `re.compile(r"^Save.*\Z", re.DOTALL)`. It uses `AsText` for number-like strings.
-It skips virtual environments, hidden folders and hardlinked files, and prints calls it could not
-rewrite and non-literal values for review. Review the output and run the tests.
 
 Input is limited to 10 MiB. DTD/entity declarations and malformed XML are rejected. This parser
 does not execute XML or resolve external entities. It reads properties only from each mapped

@@ -44,8 +44,7 @@ use `*` or `?` wildcards; the separate [label grammar](migrating-existing-suites
 ## Property-name find helpers
 
 `find_child`, `find_all_children`, `find` and `to_locator` use the same names and values.
-Old names such as `WndCaption`, `WndClass`, `Enabled`, `Visible` and `ControlId` raise an error
-with a replacement. On WPF windows the finders search the [object tree](managed-inspection.md#the-object-tree):
+On WPF windows the finders search the [object tree](managed-inspection.md#the-object-tree):
 depth counts object-tree levels and the first match is in pre-order. `strict=True` requires one match.
 
 ```python

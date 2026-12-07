@@ -294,8 +294,6 @@ def test_send_keys_sequence_and_redaction(helper_tree, monkeypatch, secret, pass
 def test_native_mappings(old, new):
     from wintestkit.engine.legacy_names import legacy_property
 
-    with pytest.raises(InvalidLocatorError, match=f"Use {new} instead"):
-        to_locator(old, "value")
     assert legacy_property(old, "value")[0][0] == new
 
 
@@ -308,9 +306,6 @@ def test_migration_edges():
     assert legacy_property("DataContext.Caption.OleValue", "Pending", all_text=True) == [
         ("DataContext.Caption", AsText("Pending"))
     ]
-    old_name = "DataContext.Caption.OleValue"
-    with pytest.raises(InvalidLocatorError, match="instead"):
-        to_locator(old_name, "Pending")
     assert (
         dict(to_locator("DataContext.Caption", "Pending").where)["clr:DataContext.Caption"]
         == "Pending"

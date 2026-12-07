@@ -59,27 +59,9 @@ def _matcher(value: Any) -> Any:
     return value if pattern is None else pattern
 
 
-_OLD_NAMES = {
-    "wndclass": "ClassName",
-    "wndcaption": "Name",
-    "controlid": "AutomationId",
-    "winformscontrolname": "AutomationId",
-    "wpfcontrolautomationid": "AutomationId",
-    "visible": "IsVisible",
-    "enabled": "IsEnabled",
-    "exists": "remove it; find_child already needs the element to exist",
-}
-
-
 def to_locator(props: str | Sequence[str], values: Any, *, depth: int | None = None) -> Locator:
     """Build an object-tree locator with a UIA fallback from shared locator names."""
     names = [props] if isinstance(props, str) else list(props)
-    for name in names:
-        if isinstance(name, str):  # pyright: ignore[reportUnnecessaryIsInstance]
-            if name.casefold().endswith(".olevalue"):
-                raise InvalidLocatorError(f"Use {name[:-9]!r} instead of {name!r}.")
-            if name.casefold() in _OLD_NAMES:
-                raise InvalidLocatorError(f"Use {_OLD_NAMES[name.casefold()]} instead of {name!r}.")
     fields = positional_properties(props, values)  # type: ignore[arg-type]
     fallback_names = list(names)
     fallback_values = [values] if isinstance(props, str) else list(values)

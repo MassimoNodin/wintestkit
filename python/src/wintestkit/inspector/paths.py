@@ -195,7 +195,7 @@ def _split(text: str, separator: str, offset: int) -> list[str]:
                 raise InvalidLocatorError(f"Empty segment at position {offset + index}")
             parts.append(part)
             part = ""
-        elif char in "()*" or char.isspace():
+        elif char in "():*" or char.isspace():
             raise InvalidLocatorError(f"Invalid character {char!r} at position {offset + index}")
         else:
             part += char

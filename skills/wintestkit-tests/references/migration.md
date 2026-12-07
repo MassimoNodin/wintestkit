@@ -118,15 +118,6 @@ Ported code and Spy labels share one grammar; use it where a chain is shorter th
    `wtk run`.
 10. **Finish.** Run the pre-finish checklist in SKILL.md.
 
-## Convert existing Python locators
-
-Run `python scripts/codemods/locator_lists.py PATH...` from the repository root; add `--check`
-to report changes without writing. It rewrites declarations and finder calls, including old names,
-label-style Name values, boolean strings and wildcard values as compiled regular expressions.
-It uses `AsText` for number-like strings, skips virtual environments, hidden folders and hardlinked
-files, and prints calls it could not rewrite and non-literal values to review. The NameMapping
-importer already writes the new form.
-
 ## Find helpers and imported mappings
 
 Use `find_child(parent, props, values, depth=1)` for a lazy first match,

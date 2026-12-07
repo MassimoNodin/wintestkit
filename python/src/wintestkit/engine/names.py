@@ -6,7 +6,7 @@ from typing import Any
 
 from wintestkit.engine.properties import BUILTIN_KWARGS, SUPPORTED, WhereValue, normalize_where
 from wintestkit.errors import InvalidLocatorError
-from wintestkit.inspector.paths import MANAGED_PREFIXES, parse_managed_key
+from wintestkit.inspector.paths import parse_managed_key
 
 Names = str | list[str] | tuple[str, ...]
 Values = WhereValue | list[WhereValue] | tuple[WhereValue, ...]
@@ -50,22 +50,6 @@ def written_name(key: str) -> str:
     return key
 
 
-def bare_name(name: str) -> str | None:
-    """The written spelling of a prefixed internal key, or ``None`` when it has none yet."""
-    try:
-        return written_name(name)
-    except ValueError:
-        return None
-
-
-def prefix_hint(name: str) -> str:
-    """Tell how to write a prefixed internal key without its prefix."""
-    bare = bare_name(name)
-    if bare:
-        return f"Use {bare!r} instead of {name!r}."
-    return f"There is no bare name yet for {name!r}."
-
-
 def is_reserved_name(name: str) -> bool:
     """Whether a written name already means a UIA or Spy property."""
     from wintestkit.uia.constants import PROPERTY_IDS
@@ -100,10 +84,6 @@ def resolve_name(name: str) -> str:
     """Resolve a written name without loading configuration."""
     if not isinstance(name, str) or not name:  # pyright: ignore[reportUnnecessaryIsInstance]
         raise InvalidLocatorError("Use a non-empty property name.")
-    if name.startswith(MANAGED_PREFIXES):
-        raise InvalidLocatorError(
-            f"Write property names without a prefix.\nDetails: {prefix_hint(name)}"
-        )
     if name in BUILTIN_KWARGS:
         return BUILTIN_KWARGS[name]
     if name in SUPPORTED and name != "Value":

@@ -32,7 +32,6 @@ describe("Basic view keys", () => {
   });
 
   it("normalizes a stored list: keys only, no repeats, in order, at most the limit; anything else is empty", () => {
-    expect(normalizeBasicProperties(["Standard/Name", "Standard/Label"])).toEqual(["Standard/Label"]);
     expect(normalizeBasicProperties(["Standard/Label", "x", "Standard/Label", 5, ".NET/Content"])).toEqual(["Standard/Label", ".NET/Content"]);
     for (const value of ["Standard/Label", undefined, null, 5, { 0: "Standard/Label" }]) expect(normalizeBasicProperties(value)).toEqual([]);
     expect(normalizeBasicProperties(Array.from({ length: MAX_BASIC_PROPERTIES + 10 }, (_, index) => `Standard/P${index}`))).toHaveLength(MAX_BASIC_PROPERTIES);
