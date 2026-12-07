@@ -1,5 +1,7 @@
 using System;
 using System.Threading.Tasks;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -14,6 +16,48 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
     [Collection("WPF dispatchers")]
     public sealed class StateReaderTests
     {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect { public int Left, Top, Right, Bottom; }
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+
+        [Fact]
+        public async Task WindowRootUsesOuterFrameAndHostedRootUsesVisualBounds()
+        {
+            using (var ui = new DispatcherThread())
+            {
+                await ui.Dispatcher.InvokeAsync(() =>
+                {
+                    var window = new Window { Width = 300, Height = 200, ShowInTaskbar = false };
+                    var parameters = new HwndSourceParameters("hosted") { Width = 200, Height = 120, WindowStyle = unchecked((int)0x90000000) };
+                    using (var source = new HwndSource(parameters))
+                    {
+                        var root = new UserControl();
+                        source.RootVisual = root;
+                        try
+                        {
+                            window.Show(); window.UpdateLayout(); root.UpdateLayout();
+                            var adapter = new PeerRuntimeIdAdapter();
+                            var handle = new WindowInteropHelper(window).Handle;
+                            Assert.True(GetWindowRect(handle, out NativeRect frame));
+                            var expected = ScreenCoordinates.Physical(handle, new Rect(frame.Left, frame.Top, frame.Right - frame.Left, frame.Bottom - frame.Top));
+                            var bounds = StateReader.Read(window, new ObjectRef(), adapter).Bounds;
+                            Assert.NotNull(bounds);
+                            Assert.Equal(expected.X, bounds!.X); Assert.Equal(expected.Y, bounds.Y);
+                            Assert.Equal(expected.Width, bounds.Width); Assert.Equal(expected.Height, bounds.Height);
+                            var hosted = StateReader.Read(root, new ObjectRef(), adapter).Bounds;
+                            var start = root.PointToScreen(new Point());
+                            var end = root.PointToScreen(new Point(root.RenderSize.Width, root.RenderSize.Height));
+                            var visual = ScreenCoordinates.Physical(source.Handle, new Rect(start, end));
+                            Assert.NotNull(hosted);
+                            Assert.Equal(visual.X, hosted!.X); Assert.Equal(visual.Y, hosted.Y);
+                            Assert.Equal(visual.Width, hosted.Width); Assert.Equal(visual.Height, hosted.Height);
+                        }
+                        finally { window.Close(); }
+                    }
+                }).Task;
+            }
+        }
+
         [Fact]
         public async Task HwndHostReportsItsOwnChildHandle()
         {

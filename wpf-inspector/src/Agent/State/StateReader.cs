@@ -34,6 +34,10 @@ namespace WinTestKit.Inspector.Agent.State
             var source = visual == null ? null : PresentationSource.FromVisual(visual) as HwndSource;
             Matrix scale = source?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
             Rect? bounds = visual == null ? null : Bounds(visual);
+            // A Window root reports its HWND outer frame; other visuals retain their own bounds.
+            Rect? reportedBounds = bounds;
+            if (bounds.HasValue && visual is Window && source?.RootVisual == visual && GetWindowRect(source.Handle, out NativeRect frame))
+                reportedBounds = new Rect(frame.Left, frame.Top, frame.Right - frame.Left, frame.Bottom - frame.Top);
             bool isVisible = element?.IsVisible ?? (visual as UIElement)?.IsVisible ?? false;
             bool enabled = element?.IsEnabled ?? content?.IsEnabled ?? false;
             bool focused = element?.IsKeyboardFocused ?? content?.IsKeyboardFocused ?? false;
@@ -60,8 +64,8 @@ namespace WinTestKit.Inspector.Agent.State
                 Handle = handle,
                 WindowHandle = source == null || source.Handle == IntPtr.Zero ? (long?)null : source.Handle.ToInt64(),
                 HostedWindowHandle = target is HwndHost host && host.Handle != IntPtr.Zero ? host.Handle.ToInt64() : (long?)null,
-                Bounds = bounds.HasValue ? Dto(ScreenCoordinates.Physical(source?.Handle ?? IntPtr.Zero, bounds.Value)) : null,
-                VisibleBounds = visible ? Dto(ScreenCoordinates.Physical(source?.Handle ?? IntPtr.Zero, intersection)) : null,
+                Bounds = reportedBounds.HasValue ? Dto(ScreenCoordinates.Physical(source?.Handle ?? IntPtr.Zero, reportedBounds.Value)) : null,
+                VisibleBounds = visible ? Dto(ScreenCoordinates.Physical(source?.Handle ?? IntPtr.Zero, reportedBounds != bounds && !clipped ? reportedBounds!.Value : intersection)) : null,
                 ClickPoint = visible && visual != null ? ClickPoint(visual, source, intersection) : null,
                 Dpi = new PointDto { X = 96 * scale.M11, Y = 96 * scale.M22 },
                 Visible = visible,
@@ -199,6 +203,7 @@ namespace WinTestKit.Inspector.Agent.State
         [StructLayout(LayoutKind.Sequential)] private struct NativeRect { public int Left, Top, Right, Bottom; }
         [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { public int Size; public NativeRect Monitor, Work; public int Flags; }
         private delegate bool MonitorCallback(IntPtr monitor, IntPtr dc, ref NativeRect bounds, IntPtr data);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
         [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr dc, IntPtr clip, MonitorCallback callback, IntPtr data);
         [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
         private static bool OnMonitor(Rect rect)

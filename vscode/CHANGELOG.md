@@ -7,6 +7,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Geometry:** A WPF window's rectangle is its outer window frame, as UI Automation reports it, so offsets and bounds of windows match the UIA backend.
 - **Command line:** `wtk inspect --objects` prints the WPF object tree as pasteable label steps with runtime types, with `--window`, `--depth` and `--max-nodes`.
 - **Managed inspection:** `get_ref(path)` returns a managed object to read, call methods on, set properties on, or pass as a method argument; `call("A.B.Method", ...)` and `set_property("A.B.Prop", ...)` act on nested objects.
 - **Breaking:** Failure reports no longer capture the whole desktop by default, only the application's window; set `screenshots_desktop: true` (also in the Test Target editor) to include it.
