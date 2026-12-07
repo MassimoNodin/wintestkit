@@ -366,18 +366,23 @@ branch's Python package with the published 0.3.0rc3 agent.
 | F8 | Done: object-handle call arguments in the agent; `get_ref`, `ManagedObject`, dotted `call` / `set_property` in Python | `get_ref` works with the old agent; calls with object arguments need the new agent (not yet run live) |
 | F9 | Done: `wtk check` shows "1 of N matches; index k picks it"; one ambiguity warning per lookup | Confirmed |
 | F10 | Done as a tested recipe (session launcher + `per-test` attach); `per-session` stays removed | Not exercised live |
-| F11 | Done: refused input names the window in front (title only for the application's own windows), and input to a window disabled by a modal dialog is refused | Covered window: named; uncovered but disabled window: fixed after the re-run (not yet re-run) |
+| F11 | Done: refused input names the window in front (title only for the application's own windows); input to a window disabled by a modal dialog is refused and names the dialog, also an ownerless one | Confirmed for covered and uncovered targets behind an ownerless modal dialog |
 | F12 | Done: hidden members resolve to the most-derived declaration (agent) | Needs the new agent (not yet run live) |
 | S1-S9 | Done, except: S2 raises a clear error instead of returning the App (return type); S8 counts omitted branches, not every hidden object | S1, S2, S5, S6, S8, S9 confirmed |
 | R1 | Done: releases sign when the certificate secrets exist | Needs a certificate (user action) |
 | D1-D8 | Done (the naming decision stays open) | — |
 
-**Found by the live re-run and fixed afterwards** (not yet re-run live):
-- `WndCaption`, `WndClass` and `ControlId` in `find_child` were read as .NET paths since #24.
-- A `Name` label value with a wildcard title produced a regex the agent rejects.
+**Found by the live re-runs and fixed afterwards** (each confirmed live in a later run):
+- `WndCaption`, `WndClass` and `ControlId` in `find_child` were read as .NET paths since #24. They now
+  match native windows only (a caption finds the Win32 dialog, not WPF buttons with that text);
+  combining them with managed properties is an error.
+- A `Name` label value with a wildcard title produced a regex the agent rejects (the suite's
+  main-window helper failed); the two ported tests pass again.
 - An App-level miss said "index out of range" without candidates.
-- Long failure texts repeated themselves.
-- A click on a window disabled by a modal dialog silently succeeded.
+- Long failure texts repeated themselves: a failing 36-step chain's message went from ~7.4 KB to
+  937 characters.
+- A click on a window disabled by a modal dialog silently succeeded; it now fails and names the
+  dialog, also when the dialog has no owner window.
 
 **Behaviour changes to know when upgrading:**
 - An App-level `find_child` counts object-tree levels (rc3 used fewer UIA levels for some searches), so tuned depths may need raising.
@@ -386,6 +391,10 @@ branch's Python package with the published 0.3.0rc3 agent.
 
 **Still open:**
 - Live runs of the agent-side changes (F8 object arguments, F12, S4 window frame) and of the repository's own live suites. The pilot machine lacks the .NET SDK band that `wpf-inspector/global.json` pins.
-- A final live re-run of the fixes listed above.
+- Closest candidates for an App-level x:Name or text typo: the unit tests rank the intended object
+  first, but live the named-object query returned 73 objects without the intended one, all scored 0
+  (document order). Likely causes to check: the candidates carry no UIA state, so the batched
+  x:Name reads are skipped, and the agent query's named filter or traversal covers fewer objects than
+  expected. Window-scoped misses list the failing step's siblings correctly.
 - Plain `*` / `?` in `find_child` string values stay exact (the #24 decision: regexes, or label chains, for patterns); migrated `FindChild` calls with wildcards need a regex.
 - A window node whose root visual is not a `Window` reports the root visual's bounds.
