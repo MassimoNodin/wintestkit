@@ -16,6 +16,7 @@ from wintestkit.engine import resolve as resolver
 from wintestkit.engine.locator import Locator
 from wintestkit.engine.wpf_resolve import QueryMatches
 from wintestkit.inspector.models import ObjectRef, TypeInfo
+from wintestkit.uia.element import ElementInfo
 
 
 class Node:
@@ -163,8 +164,25 @@ class FakeApp:
         monkeypatch.setattr(
             WpfElement,
             "info",
-            lambda element, with_patterns=False: SimpleNamespace(
-                short=lambda: f"<{element.ref.type.name}>"
+            lambda element, with_patterns=False: ElementInfo(
+                self.inspector.node_of(element).name,
+                self.inspector.node_of(element).name_text or "",
+                "",
+                element.ref.type.name,
+                "WPF",
+                1,
+                None,
+                True,
+                False,
+                False,
+                "",
+                managed_values=(
+                    ("clr:Name", self.inspector.node_of(element).name),
+                    ("wpf:Text", self.inspector.node_of(element).text or ""),
+                    ("wpf:NameText", self.inspector.node_of(element).name_text or ""),
+                    ("type:Name", element.ref.type.name),
+                    ("type:FullName", element.ref.type.full_name),
+                ),
             ),
         )
 

@@ -439,26 +439,59 @@ class _StepElement(BoundElement):
         self.origin = origin
         self.spec = spec
 
+    def named_error(self, error: LocatorError) -> LocatorError:
+        named = super().named_error(error)
+        for name in ("failed_parent", "failed_link", "failed_window_node", "failed_candidates"):
+            if hasattr(error, name):
+                setattr(named, name, getattr(error, name))
+        return named
+
     def resolve_once(self) -> Any:
         __tracebackhide__ = True
         try:
             return super().resolve_once()
         except ElementNotFoundError as error:
-            listing = self._siblings_text()
+            failed_link = getattr(error, "failed_link", None)
+            step = self
+            while failed_link is not None and step.locator != failed_link:
+                if not isinstance(step.origin, _StepElement):
+                    break
+                step = step.origin
+            listing = step._siblings_text(error)
             if listing:
                 diagnostic = replace(
-                    error.diagnostic, message=f"{error.diagnostic.message}; {listing}"
+                    error.diagnostic,
+                    message=(
+                        f"{error.diagnostic.message}; "
+                        f"failed step {labels.format_step(labels.make_step(step.spec))}; {listing}"
+                        if step.spec is not None
+                        else f"{error.diagnostic.message}; {listing}"
+                    ),
                 )
                 raise ElementNotFoundError(diagnostic) from None
             raise
 
-    def _siblings_text(self) -> str | None:
+    def _siblings_text(self, error: ElementNotFoundError) -> str | None:
         if self.origin is None or self.spec is None or diagnostics_are_quiet():
+            return None
+        parent = getattr(error, "failed_parent", None)
+        if parent is None and isinstance(self.origin, _StepElement):
             return None
         try:
             with diagnostic_query_budget(), runtime.existing_sessions_only():
+                candidates = getattr(error, "failed_candidates", None)
                 children = (
-                    objects.top_level_windows(_app_of(self.origin))
+                    [objects.Child(child, objects.read_node(child)) for child in candidates]
+                    if candidates is not None and not getattr(error, "failed_window_node", False)
+                    else objects.uia_children(uia_of(parent))
+                    if parent is not None and isinstance(self.spec, labels.WindowSpec)
+                    else objects.children_of(
+                        _app_of(self.origin),
+                        parent,
+                        window_node=getattr(error, "failed_window_node", False),
+                    )
+                    if parent is not None
+                    else objects.top_level_windows(_app_of(self.origin))
                     if isinstance(self.spec, labels.WindowSpec) and isinstance(self.origin, App)
                     else _children_of_parent(
                         self.origin, native=isinstance(self.spec, labels.WindowSpec)

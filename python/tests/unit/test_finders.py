@@ -157,7 +157,7 @@ def test_find_helpers_lazy_depth_and_order(helper_tree):
     ] == [first, second]
     missing = find_child(page, "AutomationId", "Match1", 1)
     assert not missing.exists()
-    with pytest.raises(ElementNotFoundError, match="out of range"):
+    with pytest.raises(ElementNotFoundError, match=r"closest: Button #Match1"):
         missing.resolve_once()
     assert find_child(page, "AutomationId", "Match1", 2).resolve_once() is first
     with pytest.raises(AmbiguousElementError):

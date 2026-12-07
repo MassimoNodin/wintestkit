@@ -638,10 +638,10 @@ def _resolve_link(
     scope: Scope,
     root: TargetElement,
     link: Locator,
-    searched_in: str,
+    searched_in: str | Callable[[], str],
     full: Locator,
     first: bool,
-    window_root: UIAElement,
+    window_root: UIAElement | Callable[[], UIAElement],
     root_level: bool = False,
 ) -> TargetElement:
     __tracebackhide__ = True
@@ -650,38 +650,53 @@ def _resolve_link(
     # WinForms control is searched, through the agent or not.
     if link.tree == "windows":
         index = link.index
-        searched_in += " in the native window tree"
+        native_tree = True
     elif is_winforms_element(root):
+        native_tree = False
         index = winforms_form(link).index
     elif isinstance(root, WpfElement):
+        native_tree = False
         index = link.index
     else:
+        native_tree = False
         index = link.for_uia().index
+    if index is not None and link.name_after_index is None:
+        if getattr(matches, "indexed", False) and matches:
+            return matches[0].as_live()
+        if not getattr(matches, "indexed", False) and index < len(matches):
+            return matches[index].as_live()
+    if index is None and len(matches) == 1:
+        return matches[0].as_live()
+    searched_in = searched_in() if callable(searched_in) else searched_in
+    if native_tree:
+        searched_in += " in the native window tree"
     if index is not None:
         if getattr(matches, "indexed", False):
             if matches:
                 return _named_after_index(matches[0].as_live(), link, index, searched_in, full)
-            # An empty indexed result: the union of any_of alternatives is shorter than the index.
+            # An empty indexed result may still have matches before the index or has= filter.
             merged = cast(_IndexedMatches, matches).merged
             prefiltered = cast(_IndexedMatches, matches).prefiltered
             if not merged and prefiltered:
                 raise ElementNotFoundError(
                     diagnose_no_has_match(prefiltered, link, searched_in, full)
                 )
-            raise ElementNotFoundError(
-                with_unreadable(
-                    diagnose_index_out_of_range(merged, link, searched_in, full),
-                    getattr(matches, "unreadable", None),
+            if merged:
+                raise ElementNotFoundError(
+                    with_unreadable(
+                        diagnose_index_out_of_range(merged, link, searched_in, full),
+                        getattr(matches, "unreadable", None),
+                    )
                 )
-            )
-        if index >= len(matches):
+        elif matches and index >= len(matches):
             raise ElementNotFoundError(
                 with_unreadable(
                     diagnose_index_out_of_range(matches, link, searched_in, full),
                     getattr(matches, "unreadable", None),
                 )
             )
-        return _named_after_index(matches[index].as_live(), link, index, searched_in, full)
+        elif matches:
+            return _named_after_index(matches[index].as_live(), link, index, searched_in, full)
     if len(matches) == 1:
         return matches[0].as_live()
     if not matches and link.has is not None and getattr(matches, "prefiltered", None):
@@ -689,10 +704,23 @@ def _resolve_link(
             diagnose_no_has_match(cast(_HasMatches, matches).prefiltered, link, searched_in, full)
         )
     if not matches:
-        try:
-            diagnostic_root = uia_of(root)
-        except NoUiaPeerError:
-            diagnostic_root = window_root
+        diagnostic_root: UIAElement | None = None
+        candidates: list[WpfElement] | None = None
+        if isinstance(root, WpfElement):
+            try:
+                candidates = list(
+                    wpf_query(
+                        root,
+                        Locator(tree="objects", depth=min(link.depth or 12, 12), allow_empty=True),
+                    )
+                )[:50]
+            except WtkError:
+                candidates = []
+        else:
+            try:
+                diagnostic_root = uia_of(root)
+            except NoUiaPeerError:
+                diagnostic_root = window_root() if callable(window_root) else window_root
         if link.tree == "windows":
             diagnostic = Diagnostic(
                 kind="not_found",
@@ -705,14 +733,24 @@ def _resolve_link(
                 match_count=0,
             )
         else:
-            diagnostic = diagnose_not_found(diagnostic_root, link, searched_in, full)
+            diagnostic = diagnose_not_found(
+                diagnostic_root, link, searched_in, full, diagnostic_elements=candidates
+            )
         if isinstance(root, WpfElement) and isinstance(link.automation_id, str):
-            hint = _wpf_id_hint(scope, root, window_root, link.automation_id)
+            hint = _wpf_id_hint(
+                scope,
+                root,
+                window_root() if callable(window_root) else window_root,
+                link.automation_id,
+            )
             if hint:
                 diagnostic = replace(diagnostic, hint=hint)
-        raise ElementNotFoundError(
+        error = ElementNotFoundError(
             with_unreadable(diagnostic, getattr(matches, "unreadable", None))
         )
+        if candidates is not None:
+            cast(Any, error).failed_candidates = candidates
+        raise error
     raise AmbiguousElementError(diagnose_ambiguous(matches, link, searched_in, full))
 
 
@@ -1029,18 +1067,45 @@ def _walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetElement
         try:
             root = _app_walk(scope, replace(anchor, within=None), False)[0]
         except LocatorError as exc:
-            raise type(exc)(diagnose_within_failed(anchor, exc.diagnostic, locator)) from None
-        window_root = _hosting_window(scope, root)
-        searched_in = f"{root.info().short()} in application"
+            wrapped = type(exc)(diagnose_within_failed(anchor, exc.diagnostic, locator))
+            if isinstance(exc, ElementNotFoundError):
+                cast(Any, wrapped).failed_link = anchor
+            raise wrapped from None
+        anchor_root = root
+
+        def hosting_window() -> UIAElement:
+            __tracebackhide__ = True
+            return _hosting_window(scope, anchor_root)
+
+        window_root = hosting_window
+        context_roots: list[TargetElement] = [root]
+        context_suffix = "application"
         node_anchor = is_window_node(anchor)
     else:
         node_anchor = False
         window_root = resolve_window(scope.app, locator.window or scope.window)
         root = route(window_root)
-        searched_in = window_root.info().short()
+        context_roots = [window_root]
+        context_suffix = ""
+
+    def searched_in() -> str:
+        __tracebackhide__ = True
+        parts = [element.info().short() for element in reversed(context_roots)]
+        return " in ".join(part for part in (*parts, context_suffix) if part)
+
     missing = _missing_links.get()
     window_key = (
-        (window_root.native_window_handle, window_root.runtime_id) if missing is not None else ()
+        (
+            (root.ref.session_id, root.ref.object_id, root.ref.generation)
+            if isinstance(root, WpfElement)
+            else (root.native_window_handle, root.runtime_id)
+        )
+        if missing is not None and anchored >= 0
+        else (
+            (window_root.native_window_handle, window_root.runtime_id)
+            if missing is not None and not callable(window_root)
+            else ()
+        )
     )
     for position, link in enumerate(links):
         if position <= anchored:
@@ -1068,12 +1133,27 @@ def _walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetElement
                     missing[key] = exc
                 raise
         except LocatorError as exc:
+            if isinstance(exc, ElementNotFoundError):
+                cast(Any, exc).failed_parent = root
+                cast(Any, exc).failed_link = link
+                cast(Any, exc).failed_window_node = below_node or (first and link.tree == "objects")
             if last:
                 raise
-            raise type(exc)(diagnose_within_failed(link, exc.diagnostic, locator)) from None
+            wrapped = type(exc)(diagnose_within_failed(link, exc.diagnostic, locator))
+            if isinstance(exc, ElementNotFoundError):
+                if hasattr(exc, "failed_candidates"):
+                    cast(Any, wrapped).failed_candidates = cast(Any, exc).failed_candidates
+                cast(Any, wrapped).failed_parent = root
+                cast(Any, wrapped).failed_link = link
+                cast(Any, wrapped).failed_window_node = below_node or (
+                    first and link.tree == "objects"
+                )
+            raise wrapped from None
         if last:
-            return [_apply_item(element, link, searched_in, locator)]
-        searched_in = " in ".join(part for part in (element.info().short(), searched_in) if part)
+            if link.item is None:
+                return [element]
+            return [_apply_item(element, link, searched_in(), locator)]
+        context_roots.append(element)
         root = element
     raise AssertionError("a locator chain always has at least one link")  # pragma: no cover
 

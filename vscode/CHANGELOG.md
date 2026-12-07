@@ -7,7 +7,9 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Lookups:** Not-found errors for `find_child` and other indexed lookups list the closest candidates, ranked by x:Name, WPF text and type as well.
 - **Managed inspection:** Releases can sign inspector binaries, and `wtk doctor` reports their verified signer.
+- **Lookups:** Label chains on large screens avoid repeated walks and UI Automation mapping on success; a failing chain is diagnosed once.
 - **Managed inspection:** Hidden member names resolve to the most-derived class declaration.
 - **Errors:** Property and element failures identify their targets and give clearer lookup diagnostics.
 - **Test runs:** Avoid pytest assertion-rewrite warnings when starting WinTestKit.

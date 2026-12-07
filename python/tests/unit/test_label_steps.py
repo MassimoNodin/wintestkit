@@ -636,3 +636,34 @@ def test_page_windows_tree_full_name_round_trips(dialogs):
     page = DialogPage(dialogs.app)
     assert page.edit.resolve_once() is dialogs.edits[1]
     assert from_label(dialogs.app, page.edit.full_name).resolve_once() is dialogs.edits[1]
+
+
+def test_long_label_chain_walks_once_and_reuses_failing_parent(monkeypatch):
+    from wintestkit.engine import resolve as resolver
+
+    node = Node("Leaf", "available")
+    for _ in range(34):
+        node = Node("Panel", "", "", node)
+    fake = FakeApp(monkeypatch, Node("MainView", "Title", "", node))
+    calls = []
+    original = resolver._app_walk
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(resolver, "_app_walk", counted)
+    monkeypatch.setattr(resolver, "_hosting_window", lambda *args: pytest.fail("mapped UIA"))
+    prefix = 'WPFObject("HwndSource: MainView", "Title").WPFObject("MainView", "Title")'
+    success = prefix + '.WPFObject("Panel", "")' * 22
+    assert fake.resolve(from_label(fake.app, success)) is not None
+    assert len(calls) == 1
+    calls.clear()
+    failing = prefix + '.WPFObject("Panel", "")' * 14
+    failing += '.WPFObject("Panel", "missing")' + '.WPFObject("Panel", "")' * 19
+    with pytest.raises(ElementNotFoundError) as raised:
+        from_label(fake.app, failing).resolve_once()
+    assert len(calls) == 1
+    assert 'children of type "Panel": #1 ""' in str(raised.value)
+    assert "missing" in str(raised.value)
+    runtime.reset()
