@@ -80,8 +80,8 @@ describe("Elements tree model", () => {
     const [country, plain, unknown] = tree[0].children;
     expect(country.description.startsWith("ComboBox · ")).toBe(true);
     expect(country.tooltip?.startsWith("ComboBox: ")).toBe(true);
-    expect(plain.description).toBe('Button[name="plain"]');
-    expect(unknown.description).toBe('Button[name="unknown"]');
+    expect(plain.description).toBe('Button[Name="plain"]');
+    expect(unknown.description).toBe('Button[Name="unknown"]');
   });
   it("adds project roots only for multi-project workspaces", () => {
     const tree = buildTree([discovery([]), discovery([], "C:/second")]);
@@ -103,9 +103,9 @@ describe("Elements tree model", () => {
     const child = element("child", 4, "group");
     child.locator.within = { controlType: "Group", name: "group" };
     const node = buildTree([discovery([child])])[0].children[0];
-    expect(node.description).toBe('Button[name="child"]');
+    expect(node.description).toBe('Button[Name="child"]');
     expect(node.tooltip).toContain(
-      'Group[name="group"] > Button[name="child"]',
+      'Button[Name="child", within=Group[Name="group"]]',
     );
     expect(node.tooltip).toContain("main.py:5");
   });

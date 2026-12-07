@@ -115,12 +115,12 @@ def test_any_of_alternatives_cannot_hold_has() -> None:
 
 def test_describe_and_round_trip() -> None:
     locator = Locator(control_type="Group", has=OK)
-    assert locator.describe() == 'Group[has=Button[id="Ok"]]'
+    assert locator.describe() == 'Group[has=Button[AutomationId="Ok"]]'
     assert Locator.from_dict(locator.to_dict()) == locator
     assert locator.to_dict()["has"] == {"automationId": "Ok", "controlType": "Button"}
     nested = group(has=Locator(depth=2, any_of=(Locator(name="A"), Locator(name="B"))))
     assert nested.describe() == (
-        'Group[name="Panel", has=*[depth=2, any_of=(name="A" | name="B")]]'
+        'Group[Name="Panel", has=Element[depth=2, any_of=(Name="A" | Name="B")]]'
     )
     assert Locator.from_dict(nested.to_dict()) == nested
 
@@ -209,8 +209,8 @@ def test_not_found_says_candidates_lacked_the_child(tree: Tree) -> None:
         resolve(tree.scope, group(has=MISSING))
     diagnostic = exc_info.value.diagnostic
     assert diagnostic.kind == "not_found"
-    assert '4 elements matched Group[name="Panel"]' in diagnostic.message
-    assert 'but none contains Button[id="Nope"]' in diagnostic.message
+    assert '4 elements matched Group[Name="Panel"]' in diagnostic.message
+    assert 'but none contains Button[AutomationId="Nope"]' in diagnostic.message
     assert len(diagnostic.candidates) == 4
 
 

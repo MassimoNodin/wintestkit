@@ -20,7 +20,7 @@ from wintestkit.errors import ElementNotFoundError
 
 def test_pass():
     print("hello from the test")
-    with runtime.step("click", "Page.button", 'Button[name="OK"]', {"mode": "pattern"}):
+    with runtime.step("click", "Page.button", 'Button[Name="OK"]', {"mode": "pattern"}):
         pass
 
 
@@ -32,8 +32,8 @@ def test_locator_failure():
     raise ElementNotFoundError(
         Diagnostic(
             kind="not_found",
-            message='No element matches Button[name="Sign In"] in Window "WTK Demo"',
-            locator='Button[name="Sign In"]',
+            message='No element matches Button[Name="Sign In"] in Window "WTK Demo"',
+            locator='Button[Name="Sign In"]',
             searched_in='Window "WTK Demo"',
             match_count=0,
         )
@@ -202,7 +202,7 @@ def test_failure_details(stream: list[dict[str, Any]]) -> None:
     assert isinstance(assertion["location"]["line"], int)
 
     locator = ends["test_scenarios.py::test_locator_failure"]
-    assert locator["message"] == 'No element matches Button[name="Sign In"] in Window "WTK Demo"'
+    assert locator["message"] == 'No element matches Button[Name="Sign In"] in Window "WTK Demo"'
     assert locator["error"]["type"] == "ElementNotFoundError"
     assert locator["error"]["diagnostic"]["kind"] == "not_found"
     assert locator["location"]["file"].endswith("/test_scenarios.py")

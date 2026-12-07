@@ -47,8 +47,8 @@ def not_found() -> ElementNotFoundError:
     return ElementNotFoundError(
         Diagnostic(
             kind="not_found",
-            message='No element matches Button[name="x"] in Window "W"',
-            locator='Button[name="x"]',
+            message='No element matches Button[Name="x"] in Window "W"',
+            locator='Button[Name="x"]',
             searched_in='Window "W"',
             match_count=0,
         )
@@ -132,7 +132,7 @@ def test_timeout_reraises_locator_error_with_suffix(fake_time: FakeTime) -> None
     with pytest.raises(ElementNotFoundError) as exc_info:
         wait_until(fn, 10.0, description="x")
     assert str(exc_info.value) == (
-        'No element matches Button[name="x"] in Window "W" (waited 10.0s)'
+        'No element matches Button[Name="x"] in Window "W" (waited 10.0s)'
     )
     assert exc_info.value.to_dict()["message"].endswith("(waited 10.0s)")
 

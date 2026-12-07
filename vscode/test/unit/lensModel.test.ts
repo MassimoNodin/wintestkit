@@ -107,6 +107,17 @@ describe("editor lens model", () => {
   it.each(cases)("matches the Python locator format: $describe", (fixture) => {
     expect(describeLocator(fixture.locator)).toBe(fixture.describe);
   });
+  it("leads with the declared element kind, but not a generic one", () => {
+    const locator = {
+      controlType: "Edit",
+      name: "Country",
+      written: { name: "Name" },
+    };
+    expect(describeLocator(locator, "ComboBox")).toBe('ComboBox[Name="Country"]');
+    expect(describeLocator(locator, "Element")).toBe('Edit[Name="Country"]');
+    expect(describeLocator(locator, "Elements")).toBe('Edit[Name="Country"]');
+    expect(describeLocator({ name: "x" }, "Button")).toBe('Button[Name="x"]');
+  });
   it("renders all entry types including dynamic elements and decorated tests", () => {
     const result: DiscoveryResult = {
       version: 1,

@@ -55,7 +55,7 @@ def test_inspect_shows_properties_and_aliases(
 
     (tmp_path / "pyproject.toml").write_text("[tool.wintestkit]\n", encoding="utf-8")
     (tmp_path / "wintestkit.yaml").write_text(
-        "property_aliases: {ClrFullClassName: ItemStatus}\n", encoding="utf-8"
+        "property_aliases: {TypeName: ItemStatus}\n", encoding="utf-8"
     )
     button = FakeElement(
         "Button", properties={"HelpText": "Save", "ItemStatus": "Company.AddressBox"}
@@ -66,9 +66,9 @@ def test_inspect_shows_properties_and_aliases(
     assert main(["--root", str(tmp_path), "inspect", "--json"]) == 0
     values = json.loads(capsys.readouterr().out)["children"][0]["properties"]
     assert values["HelpText"] == "Save"
-    assert values["ClrFullClassName"] == "Company.AddressBox"
+    assert values["TypeName"] == "Company.AddressBox"
     assert main(["--root", str(tmp_path), "inspect"]) == 0
-    assert "ClrFullClassName: Company.AddressBox" in capsys.readouterr().out
+    assert "TypeName: Company.AddressBox" in capsys.readouterr().out
 
 
 @pytest.fixture(autouse=True)
@@ -198,7 +198,7 @@ def test_invalid_alias_or_duplicate_fails_without_search(
     monkeypatch.setattr(runtime, "get_config", lambda: SimpleNamespace(property_aliases=aliases))
     locator = Element(list(values), list(values.values())).locator()
     with pytest.raises(InvalidLocatorError):
-        resolve_where(locator.where, locator.describe())
+        resolve_where(locator.where, locator.describe(), written=locator.written)
 
 
 def test_alias_cannot_duplicate_builtin(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -225,7 +225,7 @@ def test_alias_layers_merge(tmp_path: Path) -> None:
         '[tool.wintestkit.property_aliases]\nFirst = "Name"\n', encoding="utf-8"
     )
     (tmp_path / "wintestkit.yaml").write_text(
-        "property_aliases: {ClrFullClassName: ItemStatus}", encoding="utf-8"
+        "property_aliases: {TypeName: ItemStatus}", encoding="utf-8"
     )
     (tmp_path / "wintestkit.local.yaml").write_text(
         "property_aliases: {First: HelpText}", encoding="utf-8"
@@ -233,7 +233,7 @@ def test_alias_layers_merge(tmp_path: Path) -> None:
     config = load_config(tmp_path, overrides={"property_aliases": {"Last": "ClassName"}})
     assert config.property_aliases == {
         "First": "HelpText",
-        "ClrFullClassName": "ItemStatus",
+        "TypeName": "ItemStatus",
         "Last": "ClassName",
     }
 
@@ -243,7 +243,10 @@ def test_alias_layers_merge(tmp_path: Path) -> None:
     [
         [],
         {"Name": "HelpText"},
-        {"Custom": "NotAProperty"},
+        {"Custom": "clr:DataContext.Status"},
+        {"ClrClassName": "HelpText"},
+        {"WPFControlText": "HelpText"},
+        {"Custom": "HelpTxt"},
         {"": "Name"},
         {"Custom": 7},
         {"RuntimeId": "ItemStatus"},
@@ -279,7 +282,7 @@ def test_spy_properties_include_configured_aliases(
 
     server, output, button = make_server(tmp_path, monkeypatch)
     (tmp_path / "wintestkit.yaml").write_text(
-        "property_aliases: {ClrFullClassName: ItemStatus, Contents: Value}\n", encoding="utf-8"
+        "property_aliases: {TypeName: ItemStatus, Contents: Value}\n", encoding="utf-8"
     )
     request(server, output, "initialize", {"root": str(tmp_path)})
     monkeypatch.setattr(
@@ -291,7 +294,7 @@ def test_spy_properties_include_configured_aliases(
     result = request(
         server, output, "inspect.properties", {"nodeId": node["nodeId"], "full": full}
     )["result"]
-    assert result["properties"]["ClrFullClassName"] == "Company.AddressBox"
+    assert result["properties"]["TypeName"] == "Company.AddressBox"
     assert result["properties"]["Contents"] == "contents"
 
 
@@ -351,7 +354,9 @@ class Main(Page):
     assert not result.errors
     (page,) = result.pages
     elements = {entry.name: entry for entry in page.elements}
-    assert elements["window"].locator == {"window": {"where": {"FrameworkId": "WPF"}}}
+    assert elements["window"].locator == {
+        "window": {"where": {"FrameworkId": "WPF"}, "written": {"FrameworkId": "FrameworkId"}}
+    }
     assert not elements["window"].dynamic
     assert elements["address"].locator["where"] == {
         "type:FullName": {"regex": "AddressBox$", "flags": "i"},
@@ -365,7 +370,7 @@ class Main(Page):
     assert elements["dynamic"].dynamic
     assert elements["dynamic"].locator == {}  # a pair that is not literal is dropped whole
     assert elements["partly"].dynamic
-    assert elements["partly"].locator == {"name": "Save"}
+    assert elements["partly"].locator == {"name": "Save", "written": {"name": "Name"}}
     assert elements["dynamic_window"].dynamic
 
 

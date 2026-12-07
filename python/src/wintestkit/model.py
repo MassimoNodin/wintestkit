@@ -239,6 +239,22 @@ def _child_options(kind: str, options: Mapping[str, Any]) -> dict[str, Any]:
 # -- definitions ----------------------------------------------------------------------------------
 
 
+def kind_name(owner: object) -> str:
+    """The element kind a locator description starts with: ``Button`` for a ``BoundButton``."""
+    __tracebackhide__ = True
+    for cls in type(owner).__mro__:
+        name = cls.__name__.removeprefix("Bound")
+        if not name.startswith("_"):  # a private helper subclass shows its public parent
+            return "Element" if name in ("", "Elements", "Control") else name
+    return "Element"
+
+
+def describe_target(target: Any) -> str:
+    """A bound target's locator in the written form, led by the target's element kind."""
+    __tracebackhide__ = True
+    return cast("str", target.locator.describe(kind_name(target)))
+
+
 class Window:
     """Describes a top-level window of the application under test."""
 
@@ -264,6 +280,7 @@ class Window:
             automation_id=props.get("automation_id"),
             index=index,
             where=normalize_where(props.get("where"), {}),
+            written=props.get("written", ()),
         )
         self.timeout: float | None = None  # windows use the configured default timeout
         self.name: str | None = None
@@ -1119,7 +1136,7 @@ class BoundControl(_BoundBase):
 
     def _description(self) -> str:
         __tracebackhide__ = True
-        return f"{self.qualname} {self.locator.describe()}"
+        return f"{self.qualname} {describe_target(self)}"
 
     def explain_relocation(self, exc: LocatorError) -> None:
         __tracebackhide__ = True
@@ -1131,7 +1148,7 @@ class BoundControl(_BoundBase):
 
     def __repr__(self) -> str:
         __tracebackhide__ = True
-        return f"<{type(self).__name__} {self.qualname} {self.locator.describe()}>"
+        return f"<{type(self).__name__} {self.qualname} {describe_target(self)}>"
 
     # -- type validation ------------------------------------------------------------------------
 
@@ -1348,7 +1365,7 @@ class BoundControl(_BoundBase):
         ``secret=True`` hides the arguments in logs and reports.
         """
         __tracebackhide__ = True
-        return runtime.step(action, self.qualname, self.locator.describe(), args, secret=secret)
+        return runtime.step(action, self.qualname, describe_target(self), args, secret=secret)
 
     def _write_target(self) -> WpfElement:
         __tracebackhide__ = True
@@ -2317,7 +2334,7 @@ def _find_row_diagnostic(bound: BoundControl, column: int | str, shown: str, row
     __tracebackhide__ = True
     from wintestkit.engine.diagnose import Diagnostic
 
-    description = bound.locator.describe()
+    description = describe_target(bound)
     return Diagnostic(
         kind="not_found",
         message=(
@@ -2357,11 +2374,11 @@ class BoundElements:
 
     def _description(self) -> str:
         __tracebackhide__ = True
-        return f"{self.qualname} {self.locator.describe()}"
+        return f"{self.qualname} {describe_target(self)}"
 
     def __repr__(self) -> str:
         __tracebackhide__ = True
-        return f"<BoundElements {self.qualname} {self.locator.describe()}>"
+        return f"<BoundElements {self.qualname} {describe_target(self)}>"
 
     def resolve_all(self) -> list[TargetElement]:
         __tracebackhide__ = True
@@ -2423,6 +2440,8 @@ class BoundElements:
         __tracebackhide__ = True
         _removed_keywords("filter", 'items.filter("Name", "Green")', removed, _REMOVED_ELEMENT)
         changes = positional_properties(names, values)
+        if "written" in changes:
+            changes["written"] = (*self.locator.written, *changes["written"])
         if "where" in changes:
             changes["where"] = (*self.locator.where, *changes["where"].items())
         return BoundElements(
@@ -2501,6 +2520,7 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
             any_of,
             has,
             tree,
+            props.get("written", ()),
         )
 
     def _init(
@@ -2519,6 +2539,7 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
         any_of: Sequence[_AlternativeLike] | None = None,
         has: Element[Any] | Locator | None = None,
         tree: Literal["objects", "windows"] | None = None,
+        written: tuple[tuple[str, str], ...] = (),
     ) -> None:
         __tracebackhide__ = True
         if within is not None and (
@@ -2547,6 +2568,7 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
             any_of=any_of_from_pairs(any_of),
             has=_has_locator(has),
             tree=tree,
+            written=written,
         )
         self.name: str | None = None
         self.owner: type | None = None
@@ -2732,7 +2754,7 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
 
     def __repr__(self) -> str:
         __tracebackhide__ = True
-        return f"<{type(self).__name__} {self.qualname} {self.locator().describe()}>"
+        return f"<{type(self).__name__} {self.qualname} {self.locator().describe(kind_name(self))}>"
 
 
 class Elements(Element[BoundElement]):
@@ -2770,6 +2792,7 @@ class Elements(Element[BoundElement]):
             any_of=any_of,
             has=has,
             tree=tree,
+            written=props.get("written", ()),
         )
 
     @overload  # type: ignore[override]

@@ -2240,7 +2240,7 @@ describe("Spy view bridge", () => {
     id: "pages/main.py::MainPage.save",
     qualname: "MainPage.save",
     kind: "element",
-    locator: 'Button[name="Save"]',
+    locator: 'Button[Name="Save"]',
     file: "C:/demo/pages/main.py",
     line: 12,
     range: {

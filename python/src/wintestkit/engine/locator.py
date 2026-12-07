@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 
 from wintestkit.engine.properties import AsText, Where, normalize_where
@@ -76,17 +76,72 @@ def _check_unknown_keys(kind: str, data: Mapping[str, Any], allowed: set[str]) -
         raise ValueError(f"unknown {kind} key(s): {', '.join(unknown)}")
 
 
-def describe_where(where: Where) -> list[str]:
+Written = tuple[tuple[str, str], ...]
+
+_LOCATOR_DATA_KEYS = {
+    "automation_id": "automationId",
+    "name": "name",
+    "class_name": "className",
+    "control_type": "controlType",
+}
+_WINDOW_DATA_KEYS = {"name": "title", "class_name": "className", "automation_id": "automationId"}
+
+
+def _display_name(key: str) -> str:
+    """The written spelling of an internal property key (the key itself when it has none)."""
+    from wintestkit.engine.names import written_name
+
+    try:
+        return written_name(key)
+    except ValueError:
+        return key
+
+
+def _value_text(value: Any) -> str:
+    if isinstance(value, AsText):
+        return f"AsText({json.dumps(value.text, ensure_ascii=False)})"
+    if isinstance(value, str | re.Pattern):
+        return describe_matcher(cast("Matcher", value))
+    return json.dumps(value)
+
+
+def describe_properties(properties: Sequence[tuple[str, Any]], written: Written) -> list[str]:
+    """Render ``Name="OK"`` parts: written properties in declaration order, the rest after.
+
+    ``properties`` are ``(internal key, value)`` pairs; ``written`` says how the declaration
+    spelled each key. A property nobody wrote gets the public spelling of its key.
+    """
+    remaining = list(properties)
     parts: list[str] = []
-    for key, value in where:
-        if isinstance(value, AsText):
-            rendered = f"AsText({json.dumps(value.text, ensure_ascii=False)})"
-        elif isinstance(value, str | re.Pattern):
-            rendered = describe_matcher(value)
-        else:
-            rendered = json.dumps(value)
-        parts.append(f"{key}={rendered}")
+    for key, name in written:
+        for position, (candidate, value) in enumerate(remaining):
+            if candidate == key:
+                parts.append(f"{name}={_value_text(value)}")
+                del remaining[position]
+                break
+    parts.extend(f"{_display_name(key)}={_value_text(value)}" for key, value in remaining)
     return parts
+
+
+def written_to_data(written: Written, data_keys: Mapping[str, str]) -> dict[str, str]:
+    """The ordered ``{property: written name}`` form that travels with serialized locators."""
+    data: dict[str, str] = {}
+    for key, name in written:
+        data.setdefault(data_keys.get(key, key), name)
+    return data
+
+
+def written_from_data(data: Any, data_keys: Mapping[str, str]) -> Written:
+    """Inverse of :func:`written_to_data`."""
+    if not isinstance(data, Mapping):
+        raise ValueError("written must be an object")
+    internal = {value: key for key, value in data_keys.items()}
+    pairs: list[tuple[str, str]] = []
+    for key, name in cast("Mapping[Any, Any]", data).items():
+        if not isinstance(key, str) or not isinstance(name, str) or not key or not name:
+            raise ValueError("written maps property names to non-empty names")
+        pairs.append((internal.get(key, key), name))
+    return tuple(pairs)
 
 
 def where_to_data(where: Where) -> dict[str, Any]:
@@ -145,6 +200,7 @@ class WindowLocator:
     automation_id: Matcher | None = None
     index: int | None = None
     where: Where = ()
+    written: tuple[tuple[str, str], ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
         _check_index("window index", self.index)
@@ -167,19 +223,22 @@ class WindowLocator:
             and not self.where
         )
 
-    def describe(self) -> str:
-        parts: list[str] = []
-        if self.title is not None:
-            parts.append(f"title={describe_matcher(self.title)}")
+    def describe(self, kind: str | None = None) -> str:
+        """Written form, e.g. ``Window[Name="Orders", process="app.exe"]``."""
+        properties = [
+            (key, value)
+            for key, value in (
+                ("automation_id", self.automation_id),
+                ("name", self.title),
+                ("class_name", self.class_name),
+            )
+            if value is not None
+        ]
+        parts = describe_properties([*properties, *self.where], self.written)
         if self.process is not None:
             parts.append(f"process={json.dumps(self.process, ensure_ascii=False)}")
-        if self.class_name is not None:
-            parts.append(f"class={describe_matcher(self.class_name)}")
-        if self.automation_id is not None:
-            parts.append(f"id={describe_matcher(self.automation_id)}")
         if self.index is not None:
             parts.append(f"index={self.index}")
-        parts.extend(describe_where(self.where))
         return f"Window[{', '.join(parts)}]" if parts else "Window"
 
     def to_dict(self) -> dict[str, Any]:
@@ -196,6 +255,8 @@ class WindowLocator:
             data["automationId"] = matcher_to_data(self.automation_id)
         if self.index is not None:
             data["index"] = self.index
+        if self.written:
+            data["written"] = written_to_data(self.written, _WINDOW_DATA_KEYS)
         return data
 
     @classmethod
@@ -203,7 +264,7 @@ class WindowLocator:
         _check_unknown_keys(
             "window locator",
             data,
-            {"title", "process", "className", "automationId", "index", "where"},
+            {"title", "process", "className", "automationId", "index", "where", "written"},
         )
         return cls(
             title=matcher_from_data(data["title"]) if "title" in data else None,
@@ -214,6 +275,9 @@ class WindowLocator:
             ),
             index=data.get("index"),
             where=where_from_data(data["where"]) if "where" in data else (),
+            written=written_from_data(data["written"], _WINDOW_DATA_KEYS)
+            if "written" in data
+            else (),
         )
 
 
@@ -287,6 +351,7 @@ class Locator:
     name_after_index: Matcher | None = None
     app_scope: bool = False
     allow_empty: bool = False
+    written: tuple[tuple[str, str], ...] = field(default=(), compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "where", normalize_where(dict(self.where), self.taken()))
@@ -446,29 +511,36 @@ class Locator:
             props["class_name"] = self.class_name
         return props
 
-    def describe_properties(self) -> str:
-        """The property fields alone, e.g. ``id="Ok", control_type=Button``."""
-        parts: list[str] = []
-        if self.automation_id is not None:
-            parts.append(f"id={describe_matcher(self.automation_id)}")
-        if self.name is not None:
-            parts.append(f"name={describe_matcher(self.name)}")
-        if self.class_name is not None:
-            parts.append(f"class={describe_matcher(self.class_name)}")
-        if self.control_type is not None:
-            parts.append(f"control_type={self.control_type}")
-        parts.extend(describe_where(self.where))
-        return ", ".join(parts)
+    def _property_items(self, with_control_type: bool) -> list[tuple[str, Any]]:
+        fields = [
+            ("automation_id", self.automation_id),
+            ("name", self.name),
+            ("class_name", self.class_name),
+        ]
+        if with_control_type:
+            fields.append(("control_type", self.control_type))
+        return [*((key, value) for key, value in fields if value is not None), *self.where]
 
-    def describe_link(self, include_item: bool = True, include_index: bool = True) -> str:
-        """Describe this locator alone, without its ``within`` chain or window prefix."""
-        parts: list[str] = []
-        if self.automation_id is not None:
-            parts.append(f"id={describe_matcher(self.automation_id)}")
-        if self.name is not None:
-            parts.append(f"name={describe_matcher(self.name)}")
-        if self.class_name is not None:
-            parts.append(f"class={describe_matcher(self.class_name)}")
+    def describe_properties(self) -> str:
+        """The property fields alone, e.g. ``AutomationId="Ok", ControlType="Button"``."""
+        return ", ".join(describe_properties(self._property_items(True), self.written))
+
+    def describe_link(
+        self,
+        include_item: bool = True,
+        include_index: bool = True,
+        include_within: bool = False,
+        kind: str | None = None,
+    ) -> str:
+        """Describe this locator in its written form, e.g. ``Button[Name="OK", index=1]``.
+
+        ``kind`` is the element kind the caller knows (``Button``, ``ComboBox``); the generic
+        ``Element`` and no kind fall back to the control type, then to ``Element``. The ``within``
+        chain is left out unless ``include_within`` is set; the window prefix belongs to
+        :meth:`describe`.
+        """
+        # The control type is the element kind: it names the link instead of being a property.
+        parts = describe_properties(self._property_items(False), self.written)
         if include_index and self.index is not None:
             parts.append(f"index={self.index}")
         if self.name_after_index is not None:
@@ -477,21 +549,22 @@ class Locator:
             parts.append(f"depth={self.depth}")
         if self.tree is not None:
             parts.append(f"tree={self.tree}")
-        parts.extend(describe_where(self.where))
         if self.any_of:
             alternatives = " | ".join(alt.describe_properties() for alt in self.any_of)
             parts.append(f"any_of=({alternatives})")
         if self.has is not None:
             parts.append(f"has={self.has.describe_link()}")
-        head = self.control_type or "*"
+        if include_within and self.within is not None:
+            parts.append(f"within={self.within.describe_link(include_within=True)}")
+        head = kind if kind not in (None, "Element", "Elements") else self.control_type or "Element"
         text = f"{head}[{', '.join(parts)}]" if parts else head
         if include_item and self.item is not None:
             text += f" > {self.item.describe()}"
         return text
 
-    def describe(self) -> str:
-        """Stable human-readable form, e.g. ``Group[name="A"] > Button[name="OK"]``."""
-        text = " > ".join(link.describe_link() for link in self.chain())
+    def describe(self, kind: str | None = None) -> str:
+        """Stable written form, e.g. ``Button[Name="OK", within=Group[Name="A"]]``."""
+        text = self.describe_link(include_within=True, kind=kind)
         if self.window is not None:
             text = f"{self.window.describe()} >> {text}"
         return text
@@ -524,6 +597,8 @@ class Locator:
             data["anyOf"] = [alternative.to_dict() for alternative in self.any_of]
         if self.has is not None:
             data["has"] = self.has.to_dict()
+        if self.written:
+            data["written"] = written_to_data(self.written, _LOCATOR_DATA_KEYS)
         return data
 
     @classmethod
@@ -545,6 +620,7 @@ class Locator:
                 "where",
                 "anyOf",
                 "has",
+                "written",
             },
         )
         return cls(
@@ -563,6 +639,9 @@ class Locator:
             where=where_from_data(data["where"]) if "where" in data else (),
             any_of=tuple(cls.from_dict(alt) for alt in data.get("anyOf", ())),
             has=cls.from_dict(data["has"]) if "has" in data else None,
+            written=written_from_data(data["written"], _LOCATOR_DATA_KEYS)
+            if "written" in data
+            else (),
         )
 
 
@@ -641,6 +720,7 @@ def expand_alternatives(link: Locator) -> list[Locator]:
                 any_of=(),
                 has=None,
                 index=None,
+                written=(*link.written, *alternative.written),
             )
         )
     return expanded

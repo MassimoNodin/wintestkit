@@ -33,7 +33,7 @@ def ref(name: str, type_name: str = "Control") -> ObjectRef:
 
 def test_tree_is_validated_described_and_serialized():
     locator = Locator(automation_id="x", depth=2, tree="objects")
-    assert locator.describe() == '*[id="x", depth=2, tree=objects]'
+    assert locator.describe() == 'Element[AutomationId="x", depth=2, tree=objects]'
     assert locator.to_dict() == {"automationId": "x", "depth": 2, "tree": "objects"}
     assert Locator.from_dict(locator.to_dict()) == locator
     assert "tree" not in Locator(automation_id="x").to_dict()

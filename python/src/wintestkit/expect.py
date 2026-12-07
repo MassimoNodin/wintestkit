@@ -28,6 +28,7 @@ from wintestkit.model import (
     BoundElements,
     BoundWindow,
     _scope,  # pyright: ignore[reportPrivateUsage]
+    describe_target,
     is_password_locator,
 )
 from wintestkit.uia import patterns
@@ -179,7 +180,7 @@ class Expectation:
         shown = _describe(expected) if has_argument else ""
         call = f"expect({qualname}).{'not_.' if self._negate else ''}{method}({shown})"
         budget = self._budget()
-        locator_text = target.locator.describe()
+        locator_text = describe_target(target)
         secret = self._secret or (
             isinstance(target, BoundControl) and is_password_locator(target.locator)
         )

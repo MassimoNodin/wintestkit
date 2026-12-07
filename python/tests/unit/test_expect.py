@@ -92,13 +92,13 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
 
 
 def not_found(
-    message: str = 'No element matches *[id="StatusText"] in Window "WTK Demo"',
+    message: str = 'No element matches Element[AutomationId="StatusText"] in Window "WTK Demo"',
 ) -> ElementNotFoundError:
     return ElementNotFoundError(
         Diagnostic(
             kind="not_found",
             message=message,
-            locator='*[id="StatusText"]',
+            locator='Element[AutomationId="StatusText"]',
             searched_in='Window "WTK Demo"',
             match_count=0,
         )
@@ -260,7 +260,7 @@ def test_expect_deadline_preserves_last_missing_diagnostic(page, world, steps, m
     monkeypatch.setattr(model, "resolve", resolve_then_expire)
     with pytest.raises(AssertionError) as error:
         expect(page.status, timeout=1).not_.to_be_hidden()
-    assert 'No element matches *[id="StatusText"]' in str(error.value)
+    assert 'No element matches Element[AutomationId="StatusText"]' in str(error.value)
     assert calls == 2
 
 
@@ -321,7 +321,7 @@ def test_passes_immediately(page: MainPage, world: World, steps: list[runtime.St
     assert world.resolves == 1
     assert steps[0].action == "expect.to_have_text"
     assert steps[0].target == "MainPage.status"
-    assert steps[0].locator == '*[id="StatusText"]'
+    assert steps[0].locator == 'Element[AutomationId="StatusText"]'
     assert steps[0].args == {"expected": "Ready"}
     assert steps[0].status == "passed"
 
@@ -355,7 +355,7 @@ def test_failure_message_is_exact(
         '  Check: expect(MainPage.status).to_have_text("Welcome, admin")\n'
         '  Expected: "Welcome, admin"\n'
         '  Actual: "Invalid credentials"\n'
-        '  Locator: *[id="StatusText"]'
+        '  Locator: Element[AutomationId="StatusText"]'
     )
     assert steps[0].status == "failed"
     assert steps[0].error is not None
@@ -380,7 +380,7 @@ def test_never_found_appends_the_diagnostic(
         expect(page.status).to_have_text("x")
     message = str(exc_info.value)
     assert "  Actual: <element not found>" in message
-    assert 'No element matches *[id="StatusText"] in Window "WTK Demo"' in message
+    assert 'No element matches Element[AutomationId="StatusText"] in Window "WTK Demo"' in message
     assert 'Searched in: Window "WTK Demo"' in message
 
 
@@ -494,7 +494,7 @@ def test_count_assertion(page: MainPage, world: World, steps: list[runtime.StepR
         "  Check: expect(MainPage.oks).to_have_count(3)\n"
         "  Expected: 3\n"
         "  Actual: 2\n"
-        '  Locator: Button[name="OK"]'
+        '  Locator: Button[Name="OK"]'
     )
     world.count = 0
     expect(page.oks).not_.to_have_count(2)
@@ -617,7 +617,7 @@ def test_window_target(
     expect(page.window).to_exist()
     expect(page.window).to_be_visible()
     expect(page.window).to_have_text("WTK Demo")
-    assert steps[0].locator == 'Window[title="WTK Demo"]'
+    assert steps[0].locator == 'Window[Name="WTK Demo"]'
 
 
 @pytest.mark.parametrize(

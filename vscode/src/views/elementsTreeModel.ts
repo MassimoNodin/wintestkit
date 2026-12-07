@@ -79,7 +79,7 @@ export function buildTree(discoveries: DiscoveryResult[]): ElementNode[] {
                 (typed ? typed + ": " : "") +
                 (element.kind === "window"
                   ? description
-                  : describeLocator(element.locator)) +
+                  : describeLocator(element.locator, element.elementType)) +
                 "\n" +
                 page.file +
                 ":" +

@@ -26,14 +26,14 @@ def add_parser(subparsers: Any) -> None:
 
 
 def describe_element(entry: ElementEntry) -> str:
-    """The locator of a discovered element as ``Button[name="Sign in"]`` (best effort)."""
+    """The locator of a discovered element as ``Button[Name="Sign in"]`` (best effort)."""
     from wintestkit.engine.locator import Locator, WindowLocator
 
     try:
         if entry.kind == "window":
             text = WindowLocator.from_dict(entry.locator.get("window", {})).describe()
         else:
-            text = Locator.from_dict(entry.locator).describe()
+            text = Locator.from_dict(entry.locator).describe(entry.element_type)
     except (ValueError, TypeError, KeyError):
         text = "<incomplete locator>"
     return f"{text} (dynamic)" if entry.dynamic else text

@@ -34,6 +34,7 @@ __all__ = [
     "PropertySpec",
     "Where",
     "WhereValue",
+    "display_key",
     "inspection_values",
     "matches",
     "native_value",
@@ -305,7 +306,7 @@ def _unknown(key: str, owner: str, aliases: Mapping[str, str]) -> InvalidLocator
         message += f" (did you mean {', '.join(repr(c) for c in close)}?)"
     message += f". UIA properties: {', '.join(SUPPORTED)}"
     if aliases:
-        shown = ", ".join(f"{alias} -> {target}" for alias, target in aliases.items())
+        shown = ", ".join(f"{alias} -> {display_key(target)}" for alias, target in aliases.items())
         message += f". Configured property_aliases: {shown}"
     else:
         message += (
@@ -315,35 +316,61 @@ def _unknown(key: str, owner: str, aliases: Mapping[str, str]) -> InvalidLocator
     return InvalidLocatorError(message)
 
 
+def display_key(key: str) -> str:
+    """The written spelling of an internal key, for messages."""
+    from wintestkit.engine.names import written_name
+
+    try:
+        return written_name(key)
+    except ValueError:
+        return key
+
+
+def _alias_keys(written: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Managed keys that were written as a bare name, so a configured alias may replace them."""
+    return {
+        key: name
+        for key, name in written
+        if key.startswith("clr:") and name == key[4:] and "." not in name and "[" not in name
+    }
+
+
 def resolve_where(
-    where: Where, owner: str, taken: Collection[str] = ()
+    where: Where,
+    owner: str,
+    taken: Collection[str] = (),
+    written: Iterable[tuple[str, str]] = (),
 ) -> tuple[Condition | ManagedCondition, ...]:
     """Resolve aliases and check types; ``taken`` are the properties the locator already sets.
 
-    ``owner`` is the locator description used in error messages. Reads the active configuration
-    only when a key is not a UIA property name.
+    ``owner`` is the locator description used in error messages. ``written`` pairs the internal
+    key of each property with the name the declaration wrote; a bare written name that is not a
+    UIA property may be a configured alias. Reads the active configuration only when a key could
+    be one.
     """
     __tracebackhide__ = True
     if not where:
         return ()
+    written = tuple(written)
+    bare = _alias_keys(written)
+    shown_names = dict(written)
     aliases: Mapping[str, str] | None = None
     seen: dict[str, str] = {name: name for name in taken}
     resolved: list[Condition | ManagedCondition] = []
     for key, value in where:
-        from wintestkit.engine.names import DeferredName
-
         spec = SUPPORTED.get(key)
         target = key
-        if isinstance(key, DeferredName):
+        shown = shown_names.get(key, key)
+        if key in bare:
             if aliases is None:
                 aliases = runtime.get_config().property_aliases
-            target = aliases.get(key[4:], key)
+            target = aliases.get(shown, key)
             spec = SUPPORTED.get(target)
             if spec is not None:
                 problem = _value_problem(spec.kind, value)
                 if problem is not None:
                     raise InvalidLocatorError(
-                        f"Check the value for {key[4:]} in {owner}.\nDetails: Alias of "
+                        f"Check the value for {shown} in {owner}.\nDetails: Alias of "
                         f"{spec.name}; {problem}."
                     )
                 if spec.kind == "control_type" and isinstance(value, str):
@@ -366,16 +393,17 @@ def resolve_where(
                 )
             if _value_problem(None, value) is not None:
                 raise InvalidLocatorError(
-                    f"The value for {key} must be text, a number, True/False, "
+                    f"The value for {shown} must be text, a number, True/False, "
                     f"AsText(...) or a compiled regex."
                 )
             if target in seen:
                 raise InvalidLocatorError(
                     f"{owner} sets the same property twice. Set it only "
-                    f"once.\nDetails: {target} via {seen[target]!r} and {key!r}."
+                    f"once.\nDetails: {display_key(target)} via {seen[target]!r} and {shown!r}."
                 )
-            seen[target] = key
-            resolved.append(ManagedCondition(target, path, value, key if key != target else None))
+            seen[target] = shown
+            alias = shown if key != target else None
+            resolved.append(ManagedCondition(target, path, value, alias))
             continue
         if spec is None:
             if aliases is None:
@@ -396,10 +424,10 @@ def resolve_where(
         if identity in seen:
             raise InvalidLocatorError(
                 f"{owner} sets the same property twice. Set it only "
-                f"once.\nDetails: {identity} via {seen[identity]!r} and {key!r}."
+                f"once.\nDetails: {identity} via {seen[identity]!r} and {shown!r}."
             )
-        seen[identity] = key
-        resolved.append(Condition(key, spec, value))
+        seen[identity] = shown
+        resolved.append(Condition(shown, spec, value))
     return tuple(resolved)
 
 

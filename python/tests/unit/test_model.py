@@ -184,10 +184,10 @@ def test_source_captures_the_definition_line() -> None:
 
 
 def test_repr_forms(page: MainPage) -> None:
-    assert repr(page.sign_in) == '<BoundElement MainPage.sign_in Button[name="Sign in"]>'
-    assert repr(page.oks) == '<BoundElements MainPage.oks Button[name="OK"]>'
-    assert repr(MainPage.sign_in) == '<Element MainPage.sign_in Button[name="Sign in"]>'
-    assert repr(page.window) == '<BoundWindow MainPage.window Window[title="WTK Demo"]>'
+    assert repr(page.sign_in) == '<BoundElement MainPage.sign_in Button[Name="Sign in"]>'
+    assert repr(page.oks) == '<BoundElements MainPage.oks Button[Name="OK"]>'
+    assert repr(MainPage.sign_in) == '<Element MainPage.sign_in Button[Name="Sign in"]>'
+    assert repr(page.window) == '<BoundWindow MainPage.window Window[Name="WTK Demo"]>'
 
 
 # -- locator building -----------------------------------------------------------------------------
@@ -195,13 +195,16 @@ def test_repr_forms(page: MainPage) -> None:
 
 def test_locator_is_built_with_within_chain() -> None:
     locator = MainPage.password.locator()
-    assert locator.describe() == 'Group[name="Credentials"] > Edit[class="PasswordBox"]'
+    assert locator.describe() == 'Edit[ClassName="PasswordBox", within=Group[Name="Credentials"]]'
     assert [link.control_type for link in locator.chain()] == ["Group", "Edit"]
 
 
 def test_within_window_is_ignored_and_own_window_overrides() -> None:
     assert MainPage.panel_b_ok.locator().window is None
-    assert MainPage.panel_b_ok.locator().describe() == ('Group[name="Panel B"] > Button[name="OK"]')
+    assert (
+        MainPage.panel_b_ok.locator().describe()
+        == 'Button[Name="OK", within=Group[Name="Panel B"]]'
+    )
     assert MainPage.dialog_button.locator().window == WindowLocator(title="WTK Demo - Dialog")
 
 
@@ -233,12 +236,12 @@ def test_definition_time_validation(
 
 def test_index_only_element_is_allowed() -> None:
     assert Element("ControlType", "Button", index=0).locator().index == 0
-    assert Element(index=2).locator().describe() == "*[index=2]"
+    assert Element(index=2).locator().describe() == "Element[index=2]"
 
 
 def test_regex_matchers_are_accepted() -> None:
     element = Element(["Name", "ControlType"], [re.compile("^Item"), "ListItem"])
-    assert element.locator().describe() == "ListItem[name=/^Item/]"
+    assert element.locator().describe() == "ListItem[Name=/^Item/]"
 
 
 def test_window_validation() -> None:
@@ -265,7 +268,7 @@ def test_scope_uses_the_page_window(page: MainPage, recorder: Recorder) -> None:
     scope, locator = recorder.calls[-1]
     assert scope.app is page.app
     assert scope.window == WindowLocator(title="WTK Demo")
-    assert locator.describe() == 'Button[name="Sign in"]'
+    assert locator.describe() == 'Button[Name="Sign in"]'
 
 
 def test_scope_without_window_is_none(recorder: Recorder) -> None:
@@ -279,7 +282,7 @@ def test_scope_without_window_is_none(recorder: Recorder) -> None:
 def test_page_check_reports_each_element(page: MainPage, monkeypatch: pytest.MonkeyPatch) -> None:
     def fake_resolve(scope: Any, locator: Locator) -> FakeElement:
         if locator.name == "Sign in":
-            raise not_found('No element matches Button[name="Sign in"]')
+            raise not_found('No element matches Button[Name="Sign in"]')
         return FakeElement("Button", "x")
 
     monkeypatch.setattr(model, "resolve", fake_resolve)
@@ -312,7 +315,7 @@ def test_click_emits_a_step(
     (record,) = runtime_setup
     assert record.action == "click"
     assert record.target == "MainPage.sign_in"
-    assert record.locator == 'Button[name="Sign in"]'
+    assert record.locator == 'Button[Name="Sign in"]'
     assert record.args == {"mode": "mouse", "strategy": "invoke"}
     assert record.status == "passed"
 
@@ -546,7 +549,7 @@ def test_actions_time_out_naming_the_unmet_state(
     with pytest.raises(WaitTimeoutError) as exc_info:
         page.sign_in.click(timeout=2)
     assert str(exc_info.value) == (
-        'MainPage.sign_in isn\'t enabled after 2 s. Check its state, or wait longer with timeout=.\nDetails: waiting for MainPage.sign_in Button[name="Sign in"] to be enabled.'
+        'MainPage.sign_in isn\'t enabled after 2 s. Check its state, or wait longer with timeout=.\nDetails: waiting for MainPage.sign_in Button[Name="Sign in"] to be enabled.'
     )
 
 
@@ -562,7 +565,7 @@ def test_zero_timeout_names_unactionable_state(
     with pytest.raises(WaitTimeoutError) as error:
         page.sign_in.click(timeout=0)
     assert str(error.value) == (
-        f'MainPage.sign_in isn\'t {state}. Check its state, or wait with timeout=.\nDetails: waiting for MainPage.sign_in Button[name="Sign in"] to be {state}.'
+        f'MainPage.sign_in isn\'t {state}. Check its state, or wait with timeout=.\nDetails: waiting for MainPage.sign_in Button[Name="Sign in"] to be {state}.'
     )
 
 
@@ -594,7 +597,7 @@ def test_action_deadline_preserves_disabled_state(
         page.sign_in.click(timeout=1)
     assert str(error.value) == str(uia_error.value)
     assert str(error.value) == (
-        'MainPage.sign_in isn\'t enabled after 1 s. Check its state, or wait longer with timeout=.\nDetails: waiting for MainPage.sign_in Button[name="Sign in"] to be enabled.'
+        'MainPage.sign_in isn\'t enabled after 1 s. Check its state, or wait longer with timeout=.\nDetails: waiting for MainPage.sign_in Button[Name="Sign in"] to be enabled.'
     )
     assert calls == 2
 
@@ -651,7 +654,7 @@ def test_exists_mode_fails_at_once_on_a_disabled_element(
     with pytest.raises(ActionError) as exc_info:
         page.sign_in.click(timeout=5)
     assert str(exc_info.value) == (
-        'MainPage.sign_in Button[name="Sign in"] is disabled; actions no longer wait for '
+        'MainPage.sign_in Button[Name="Sign in"] is disabled; actions no longer wait for '
         "enabled elements: wait with expect(...).to_be_enabled() or set actionability: strict"
     )
     assert not clicked
@@ -667,7 +670,7 @@ def test_exists_mode_fails_at_once_on_a_hidden_element(
     with pytest.raises(ActionError) as exc_info:
         page.sign_in.click(timeout=5)
     assert str(exc_info.value) == (
-        'MainPage.sign_in Button[name="Sign in"] is hidden (off-screen and cannot be scrolled '
+        'MainPage.sign_in Button[Name="Sign in"] is hidden (off-screen and cannot be scrolled '
         "into view); actions no longer wait for visible elements: wait with "
         "expect(...).to_be_visible() or set actionability: strict"
     )
@@ -732,7 +735,7 @@ def test_timeout_precedence(page: MainPage, recorder: Recorder) -> None:
 
 
 def test_resolve_error_message_carries_the_diagnostic(page: MainPage, recorder: Recorder) -> None:
-    recorder.error = not_found('No element matches Button[name="Sign in"] in Window "WTK Demo"')
+    recorder.error = not_found('No element matches Button[Name="Sign in"] in Window "WTK Demo"')
     with pytest.raises(ElementNotFoundError) as exc_info:
         page.sign_in.resolve(timeout=0)
     assert str(exc_info.value).startswith("Couldn't find MainPage.sign_in in DemoApp.")
@@ -892,7 +895,9 @@ def test_collection_count_waits_for_first_match(
 
 def test_filter_narrows_the_locator(page: MainPage, recorder: Recorder) -> None:
     narrowed = page.oks.filter(["ClassName", "AutomationId"], ["Button", re.compile("^ok")])
-    assert narrowed.locator.describe() == 'Button[id=/^ok/, name="OK", class="Button"]'
+    assert (
+        narrowed.locator.describe() == 'Button[Name="OK", ClassName="Button", AutomationId=/^ok/]'
+    )
     assert page.oks.locator.class_name is None  # original untouched
     narrowed.count()
     assert recorder.calls[-1][1] == narrowed.locator

@@ -308,7 +308,7 @@ def test_a_managed_where_on_a_winforms_window_is_not_matched_without_the_auto_ba
 ) -> None:
     _, app = form
     runtime.set_config(replace(load_config(tmp_path), backend="uia"))
-    with pytest.raises(InvalidLocatorError, match=r"clr:SeriesCount.*backend: uia"):
+    with pytest.raises(InvalidLocatorError, match=r"SeriesCount.*backend: uia"):
         resolve_all(Scope(app), Locator(where=(("clr:SeriesCount", 3),)))  # type: ignore[arg-type]
 
 

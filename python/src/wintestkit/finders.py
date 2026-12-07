@@ -193,7 +193,7 @@ class _FirstElement(BoundElement):
         if self._warn_ambiguity and count > 1 and test_id not in self._warned_tests:
             self._warned_tests.add(test_id)
             message = (
-                f"find_child matched {count} elements for {self.locator.describe()}; using the "
+                f"find_child matched {count} elements for {model.describe_target(self)}; using the "
                 "first. Use a more robust mapping: add identifying properties, scope it with "
                 "within=, or pass strict=True."
             )
@@ -794,7 +794,7 @@ def send_keys(
     if isinstance(target, model.BoundControl):
         secret = secret or model.is_password_locator(target.locator)
     with runtime.step(
-        "send_keys", target.qualname, target.locator.describe(), {"keys": text}, secret=True
+        "send_keys", target.qualname, model.describe_target(target), {"keys": text}, secret=True
     ) as record:
 
         def send(element: Any) -> None:
@@ -998,7 +998,7 @@ def wait_property(
     args = {"name": prop, "expected": value, "condition": op, "timeout_ms": round(budget * 1000)}
     latest: list[Any] = []
     with runtime.step(
-        "wait_property", target.qualname, target.locator.describe(), args, secret=secret
+        "wait_property", target.qualname, model.describe_target(target), args, secret=secret
     ) as record:
 
         def poll() -> bool | None:

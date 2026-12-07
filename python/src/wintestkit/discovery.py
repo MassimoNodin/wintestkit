@@ -842,6 +842,7 @@ def _positional_data(call: ast.Call, *, window: bool = False) -> tuple[dict[str,
         return {}, True
     data: dict[str, Any] = {}
     where: dict[str, Any] = {}
+    written: dict[str, str] = {}
     fields = {
         "automation_id": "automationId",
         "name": "title" if window else "name",
@@ -868,8 +869,11 @@ def _positional_data(call: ast.Call, *, window: bool = False) -> tuple[dict[str,
             data[key] = value
         else:
             where[resolved] = value
+        written.setdefault(key or resolved, name.value)
     if where:
         data["where"] = where
+    if written:
+        data["written"] = written
     return data, False
 
 

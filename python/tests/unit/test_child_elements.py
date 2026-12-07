@@ -160,18 +160,38 @@ def test_discovery_reads_child_declarations(tmp_path: Path) -> None:
     )
     (page,) = discover(tmp_path).pages
     entries = {e.name: e for e in page.elements}
-    panel = {"controlType": "Group", "name": "Shipping"}
-    assert entries["ok"].locator == {"name": "OK", "depth": 1, "within": panel}
+    panel = {
+        "controlType": "Group",
+        "name": "Shipping",
+        "written": {"controlType": "ControlType", "name": "Name"},
+    }
+    assert entries["ok"].locator == {
+        "name": "OK",
+        "depth": 1,
+        "within": panel,
+        "written": {"name": "Name"},
+    }
     assert entries["ok"].kind == "element"
     assert entries["ok"].element_type == "Button"
     assert entries["ok"].within_name == "panel"
     assert entries["ok"].dynamic is False
     assert entries["rows"].kind == "elements"
-    assert entries["rows"].locator == {"controlType": "ListItem", "depth": 1, "within": panel}
+    assert entries["rows"].locator == {
+        "controlType": "ListItem",
+        "depth": 1,
+        "within": panel,
+        "written": {"controlType": "ControlType"},
+    }
     assert entries["zip_code"].locator == {
         "name": "Zip",
         "depth": 1,
-        "within": {"name": "Address", "depth": 1, "within": panel},
+        "within": {
+            "name": "Address",
+            "depth": 1,
+            "within": panel,
+            "written": {"name": "Name"},
+        },
+        "written": {"name": "Name"},
     }
     assert entries["zip_code"].within_name == "panel"
     assert entries["zip_code"].dynamic is False
@@ -194,7 +214,8 @@ def test_discovery_reads_children_of_a_component_root(tmp_path: Path) -> None:
     assert street.locator == {
         "automationId": "Street",
         "depth": 1,
-        "within": {"className": "AddressBox"},
+        "within": {"className": "AddressBox", "written": {"className": "ClassName"}},
+        "written": {"automationId": "AutomationId"},
     }
     assert street.within_name == "root"
 
@@ -213,7 +234,7 @@ def test_discovery_does_not_mistake_a_module_call_for_a_child(tmp_path: Path) ->
     )
     (page,) = discover(tmp_path).pages
     (save,) = page.elements
-    assert save.locator == {"name": "Save"}
+    assert save.locator == {"name": "Save", "written": {"name": "Name"}}
     assert save.within_name is None
 
 

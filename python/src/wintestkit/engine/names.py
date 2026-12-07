@@ -13,10 +13,6 @@ Values = WhereValue | list[WhereValue] | tuple[WhereValue, ...]
 Alternative = tuple[Names, Values]
 
 
-class DeferredName(str):
-    """A CLR key whose bare spelling can also be a configured alias."""
-
-
 _SPY = {
     "ClrClassName": "type:Name",
     "ClrFullClassName": "type:FullName",
@@ -33,6 +29,7 @@ def written_name(key: str) -> str:
     special = {value: name for name, value in _SPY.items()}
     special.update(
         {
+            **{field: name for name, field in BUILTIN_KWARGS.items()},
             "wpf:OrdinalNo": "WPFControlOrdinalNo",
             "wpf:AutomationId": "AutomationId",
             "Value": "ValueValue",
@@ -51,6 +48,36 @@ def written_name(key: str) -> str:
     if ":" in key:
         raise ValueError(f"no bare equivalent for {key!r}")
     return key
+
+
+def bare_name(name: str) -> str | None:
+    """The written spelling of a prefixed internal key, or ``None`` when it has none yet."""
+    try:
+        return written_name(name)
+    except ValueError:
+        return None
+
+
+def prefix_hint(name: str) -> str:
+    """Tell how to write a prefixed internal key without its prefix."""
+    bare = bare_name(name)
+    if bare:
+        return f"Use {bare!r} instead of {name!r}."
+    return f"There is no bare name yet for {name!r}."
+
+
+def is_reserved_name(name: str) -> bool:
+    """Whether a written name already means a UIA or Spy property."""
+    from wintestkit.uia.constants import PROPERTY_IDS
+
+    return name in SUPPORTED or name in PROPERTY_IDS or name in _SPY
+
+
+def alias_target(name: str) -> str:
+    """Resolve the written target of a configured alias into the key locators resolve."""
+    if name in SUPPORTED:  # the UIA properties, including their ``Value`` alias
+        return name
+    return resolve_name(name)
 
 
 def _one_edit(a: str, b: str) -> bool:
@@ -74,24 +101,9 @@ def resolve_name(name: str) -> str:
     if not isinstance(name, str) or not name:  # pyright: ignore[reportUnnecessaryIsInstance]
         raise InvalidLocatorError("Use a non-empty property name.")
     if name.startswith(MANAGED_PREFIXES):
-        bare = {v: k for k, v in _SPY.items()}.get(name)
-        bare = {"wpf:OrdinalNo": "WPFControlOrdinalNo", "wpf:AutomationId": "AutomationId"}.get(
-            name, bare
+        raise InvalidLocatorError(
+            f"Write property names without a prefix.\nDetails: {prefix_hint(name)}"
         )
-        for prefix, suffix in (
-            ("type:Name@", ".ClrClassName"),
-            ("type:FullName@", ".ClrFullClassName"),
-        ):
-            if name.startswith(prefix):
-                bare = name[len(prefix) :] + suffix
-        if name.startswith("clr:") and bare is None:
-            bare = name[4:]
-        detail = (
-            f"Use {bare!r} instead of {name!r}."
-            if bare
-            else f"There is no bare name yet for {name!r}."
-        )
-        raise InvalidLocatorError(f"Write property names without a prefix.\nDetails: {detail}")
     if name in BUILTIN_KWARGS:
         return BUILTIN_KWARGS[name]
     if name in SUPPORTED and name != "Value":
@@ -113,7 +125,7 @@ def resolve_name(name: str) -> str:
                 )
     key = "clr:" + name
     parse_managed_key(key)
-    return DeferredName(key) if "." not in name and "[" not in name else key
+    return key
 
 
 def positional_properties(names: Names | None, values: Values | None) -> dict[str, Any]:
@@ -133,8 +145,10 @@ def positional_properties(names: Names | None, values: Values | None) -> dict[st
     fields: dict[str, Any] = {}
     where: dict[str, WhereValue] = {}
     seen: set[str] = set()
+    written: list[tuple[str, str]] = []
     for name, value in pairs:
         key = resolve_name(name)
+        written.append((key, name))
         identity = SUPPORTED[key].uia_name if key in SUPPORTED else key
         if identity in seen:
             raise InvalidLocatorError(
@@ -150,4 +164,5 @@ def positional_properties(names: Names | None, values: Values | None) -> dict[st
             where[key] = value
     if where:
         fields["where"] = dict(normalize_where(where, {}))
+    fields["written"] = tuple(written)
     return fields

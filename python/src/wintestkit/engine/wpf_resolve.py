@@ -305,7 +305,9 @@ def query(
     if root.ref.is_winforms:
         locator = winforms_form(locator)
     root_level = root_level and locator.tree == "objects"
-    constraints = resolve_where(locator.where, locator.describe_link(), locator.taken())
+    constraints = resolve_where(
+        locator.where, locator.describe_link(), locator.taken(), locator.written
+    )
     pushed: list[Condition | ManagedCondition] = []
     local: list[Condition] = []
     identities: dict[str, Matcher] = {}

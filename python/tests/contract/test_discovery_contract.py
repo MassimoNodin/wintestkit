@@ -34,7 +34,10 @@ def test_the_examples_project_validates(validate: Validate) -> None:
     assert {c.page_id for c in main.children} == {pane.id}
     toggle = next(e for e in pane.elements if e.name == "toggle")
     assert toggle.element_type == "Button"
-    assert toggle.locator == {"automationId": "TogglePaneButton"}
+    assert toggle.locator == {
+        "automationId": "TogglePaneButton",
+        "written": {"automationId": "AutomationId"},
+    }
     assert next(e for e in pane.elements if e.name == "standard").element_type == "ListItem"
     programmer = next(s for s in result.pages if s.name == "ProgrammerPage")
     assert {child.name for child in programmer.children} >= {"navigation", "number_pad", "radix"}

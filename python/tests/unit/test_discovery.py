@@ -310,23 +310,33 @@ def test_page_elements_and_locators(tmp_path: Path) -> None:
     assert window.kind == "window"
     assert window.id == "pages/main.py::MainPage.window"
     assert window.qualname == "MainPage.window"
-    assert window.locator == {"window": {"title": "WTK Demo"}}
+    assert window.locator == {"window": {"title": "WTK Demo", "written": {"title": "Name"}}}
     assert window.dynamic is False
 
     assert elements["credentials"].kind == "element"
-    assert elements["credentials"].locator == {"controlType": "Group", "name": "Credentials"}
+    group = {
+        "controlType": "Group",
+        "name": "Credentials",
+        "written": {"controlType": "ControlType", "name": "Name"},
+    }
+    assert elements["credentials"].locator == group
 
     username = elements["username"]
     assert username.within_name == "credentials"
     assert username.locator == {
         "controlType": "Edit",
         "className": "TextBox",
-        "within": {"controlType": "Group", "name": "Credentials"},
+        "within": group,
+        "written": {"controlType": "ControlType", "className": "ClassName"},
     }
     assert username.dynamic is False
 
     sign_in = elements["sign_in"]  # AnnAssign; control type normalized; timeout ignored
-    assert sign_in.locator == {"controlType": "Button", "name": "Sign in"}
+    assert sign_in.locator == {
+        "controlType": "Button",
+        "name": "Sign in",
+        "written": {"controlType": "ControlType", "name": "Name"},
+    }
     assert sign_in.dynamic is False
 
     items = elements["items"]
@@ -334,6 +344,7 @@ def test_page_elements_and_locators(tmp_path: Path) -> None:
     assert items.locator == {
         "controlType": "ListItem",
         "name": {"regex": "^Item \\d+$", "flags": "im"},
+        "written": {"controlType": "ControlType", "name": "Name"},
     }
 
 
@@ -373,8 +384,14 @@ def test_nested_within_chain_and_cycles(tmp_path: Path) -> None:
         "within": {
             "controlType": "Group",
             "name": "Middle",
-            "within": {"controlType": "Pane", "automationId": "Outer"},
+            "within": {
+                "controlType": "Pane",
+                "automationId": "Outer",
+                "written": {"controlType": "ControlType", "automationId": "AutomationId"},
+            },
+            "written": {"controlType": "ControlType", "name": "Name"},
         },
+        "written": {"controlType": "ControlType", "name": "Name"},
     }
     assert elements["inner"].dynamic is False
     assert elements["inner"].within_name == "middle"
@@ -429,6 +446,7 @@ def test_page_inheritance_across_files(tmp_path: Path) -> None:
     assert title.locator["within"] == {
         "controlType": "Group",
         "name": "Header",
+        "written": {"controlType": "ControlType", "name": "Name"},
     }  # from the base class
     assert next(s for s in result.pages if s.name == "Other").bases == ("wintestkit.Page",)
 
@@ -486,8 +504,15 @@ def test_dynamic_arguments(tmp_path: Path) -> None:
         assert elements[name].dynamic is True, name
         assert elements[name].locator == {}, name  # a pair that is not literal is dropped whole
     assert elements["by_unpack"].dynamic is True
-    assert elements["by_unpack"].locator == {"controlType": "Button"}
-    assert elements["negative"].locator == {"controlType": "Button", "index": -1}
+    assert elements["by_unpack"].locator == {
+        "controlType": "Button",
+        "written": {"controlType": "ControlType"},
+    }
+    assert elements["negative"].locator == {
+        "controlType": "Button",
+        "index": -1,
+        "written": {"controlType": "ControlType"},
+    }
     assert elements["unknown_keyword"].dynamic is True
 
 
@@ -515,9 +540,16 @@ def test_removed_property_keywords_make_a_declaration_dynamic(tmp_path: Path) ->
     assert elements["panel"].dynamic is True
     assert elements["panel"].locator == {"index": 1}
     assert elements["rows"].dynamic is True
-    assert elements["rows"].locator == {"controlType": "ListItem"}
+    assert elements["rows"].locator == {
+        "controlType": "ListItem",
+        "written": {"controlType": "ControlType"},
+    }
     assert elements["kept"].dynamic is False
-    assert elements["kept"].locator == {"automationId": "Kept", "index": 2}
+    assert elements["kept"].locator == {
+        "automationId": "Kept",
+        "index": 2,
+        "written": {"automationId": "AutomationId"},
+    }
 
 
 def test_regex_flag_forms(tmp_path: Path) -> None:
@@ -570,14 +602,23 @@ def test_window_references(tmp_path: Path) -> None:
     )
     (page,) = discover(tmp_path).pages
     elements = {e.name: e for e in page.elements}
-    assert elements["dialog"].locator == {"window": {"title": "Dialog", "index": 1}}
-    assert elements["inline"].locator == {"name": "Save", "window": {"className": "#32770"}}
+    dialog = {"title": "Dialog", "index": 1, "written": {"title": "Name"}}
+    assert elements["dialog"].locator == {"window": dialog}
+    assert elements["inline"].locator == {
+        "name": "Save",
+        "window": {"className": "#32770", "written": {"className": "ClassName"}},
+        "written": {"name": "Name"},
+    }
     assert elements["inline"].window_name is None
     assert elements["named"].window_name == "dialog"
-    assert elements["named"].locator["window"] == {"title": "Dialog", "index": 1}
+    assert elements["named"].locator["window"] == dialog
     assert elements["unknown"].dynamic is True
     assert elements["process"].locator == {
-        "window": {"process": "DemoApp.exe", "automationId": "W"}
+        "window": {
+            "process": "DemoApp.exe",
+            "automationId": "W",
+            "written": {"automationId": "AutomationId"},
+        }
     }
 
 
@@ -597,7 +638,12 @@ def test_within_ignores_the_referenced_elements_window(tmp_path: Path) -> None:
     button = next(e for e in page.elements if e.name == "button")
     assert button.locator == {
         "controlType": "Button",
-        "within": {"controlType": "Group", "name": "G"},
+        "within": {
+            "controlType": "Group",
+            "name": "G",
+            "written": {"controlType": "ControlType", "name": "Name"},
+        },
+        "written": {"controlType": "ControlType"},
     }
 
 
@@ -811,9 +857,16 @@ def test_built_in_typed_elements_report_their_type(tmp_path: Path) -> None:
         "caption": "Text",
     }
     assert by_name["save"].kind == "element"
-    assert by_name["save"].locator == {"automationId": "Save"}
+    assert by_name["save"].locator == {
+        "automationId": "Save",
+        "written": {"automationId": "AutomationId"},
+    }
     assert by_name["country"].dynamic is False  # validate= is not a locator property
-    assert by_name["caption"].locator == {"name": "Caption", "within": {"automationId": "P"}}
+    assert by_name["caption"].locator == {
+        "name": "Caption",
+        "within": {"automationId": "P", "written": {"automationId": "AutomationId"}},
+        "written": {"name": "Name"},
+    }
     assert "elementType" not in by_name["window"].to_dict()
     assert by_name["save"].to_dict()["elementType"] == "Button"
 
@@ -869,7 +922,11 @@ def test_user_defined_element_types_are_resolved_statically(tmp_path: Path) -> N
     assert by_name["start"].element_type == "DatePicker"
     assert by_name["start"].kind == "element"
     assert by_name["end"].element_type == "FancyDatePicker"
-    assert by_name["end"].locator == {"automationId": "End", "within": {"automationId": "Start"}}
+    assert by_name["end"].locator == {
+        "automationId": "End",
+        "within": {"automationId": "Start", "written": {"automationId": "AutomationId"}},
+        "written": {"automationId": "AutomationId"},
+    }
     assert by_name["end"].dynamic is False
     assert by_name["third"].element_type == "DatePicker"
 
@@ -938,7 +995,11 @@ def test_object_tree_option_is_a_literal_locator_key(tmp_path: Path) -> None:
     result = discover(tmp_path)
     assert result.errors == ()
     elements = {e.name: e for e in result.pages[0].elements}
-    assert elements["literal"].locator == {"automationId": "a", "tree": "objects"}
+    assert elements["literal"].locator == {
+        "automationId": "a",
+        "tree": "objects",
+        "written": {"automationId": "AutomationId"},
+    }
     assert not elements["literal"].dynamic
     assert elements["other"].dynamic
 
@@ -956,7 +1017,9 @@ def test_discovery_of_generated_positional_locators(tmp_path: Path) -> None:
     )
     (page,) = discover(tmp_path).pages
     elements = {element.name: element for element in page.elements}
-    assert elements["window"].locator == {"window": {"title": "Orders", "process": "app.exe"}}
+    assert elements["window"].locator == {
+        "window": {"title": "Orders", "process": "app.exe", "written": {"title": "Name"}}
+    }
     assert elements["save"].locator["name"] == "Save"
     assert elements["save"].locator["where"] == {"type:Name@DataContext": "Order"}
     assert not elements["save"].dynamic

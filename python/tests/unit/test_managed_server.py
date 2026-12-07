@@ -554,7 +554,7 @@ def test_uia_properties_ignore_managed_aliases_without_probing(
 
     server, output, button = make_server(tmp_path, monkeypatch)
     (tmp_path / "wintestkit.yaml").write_text(
-        "property_aliases:\n  ClrFullClassName: 'type:FullName'\n", encoding="utf-8"
+        "property_aliases:\n  Kind: ClrFullClassName\n", encoding="utf-8"
     )
     rpc_request(server, output, "initialize", {"root": str(tmp_path)})
     fake_button = cast(Any, button)

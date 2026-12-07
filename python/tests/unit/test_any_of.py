@@ -104,8 +104,8 @@ def test_expand_alternatives_merges_own_properties() -> None:
     )
     expanded = expand_alternatives(link)
     assert [alt.describe_link() for alt in expanded] == [
-        'Button[id="Ok", depth=1]',
-        'Button[name="OK", depth=1, HelpText="h"]',
+        'Button[AutomationId="Ok", depth=1]',
+        'Button[Name="OK", HelpText="h", depth=1]',
     ]
     assert all(alt.index is None and not alt.any_of for alt in expanded)
     plain = Locator(name="x")
@@ -118,7 +118,10 @@ def test_describe_and_round_trip() -> None:
         {"name": re.compile("^ok$", re.IGNORECASE), "control_type": "Button"},
         control_type="Button",
     )
-    assert locator.describe() == ('Button[any_of=(id="Ok" | name=/^ok$/i, control_type=Button)]')
+    assert (
+        locator.describe()
+        == 'Button[any_of=(AutomationId="Ok" | Name=/^ok$/i, ControlType="Button")]'
+    )
     assert Locator.from_dict(locator.to_dict()) == locator
     assert locator.to_dict()["anyOf"][0] == {"automationId": "Ok"}
 

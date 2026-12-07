@@ -302,8 +302,8 @@ def test_discover_human_tree_on_a_terminal(
     assert out[1] == "  tests/test_a.py::test_a  (line 1)"
     assert out[2] == "Pages (1)"
     assert out[3] == "  Main  pages/main.py:3"
-    assert out[4] == '    window  Window[title="App"]'
-    assert out[5] == '    ok      Button[name="OK"]'
+    assert out[4] == '    window  Window[Name="App"]'
+    assert out[5] == '    ok      Button[Name="OK"]'
     assert out[6] == "    dyn     Edit (dynamic)"
 
 
