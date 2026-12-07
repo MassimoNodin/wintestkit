@@ -395,6 +395,15 @@ locator and include the relevant output. Review evidence for sensitive data befo
 
 `wtk run --junit junit.xml` (pytest's `--junitxml`) writes JUnit XML for CI systems.
 
+## Versions and upgrades
+
+While releases are release candidates, minor releases may break APIs. Check the changelog for
+entries marked **Breaking**, and pin exact versions in requirements or lock files. Upgrade the
+Python package and VS Code extension together; `wintestkit` and `wintestkit-inspector` must match
+exactly. The extension checks the installed Python package against its supported version range and
+release channel, checks that the inspector version matches, and checks the backend protocol version.
+It reports incompatible versions and suggests an update or compatible package.
+
 ## Exit codes
 
 | Code | Meaning |

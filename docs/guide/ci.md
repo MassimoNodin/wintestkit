@@ -102,6 +102,42 @@ steps:
       artifact: ui-test-report
 ```
 
+## Jenkins
+
+Run the Windows agent as an interactive process in an auto-logged-on, unlocked session, not as
+a service. Install the project dependencies in its environment before running this pipeline.
+
+```groovy
+pipeline {
+    agent { label 'windows-ui' }
+    stages {
+        stage('UI tests') {
+            steps {
+                bat 'wtk doctor --agent'
+                bat 'wtk run --junit junit.xml'
+            }
+        }
+    }
+    post {
+        always {
+            junit 'junit.xml'
+            archiveArtifacts 'wtk-report/**'
+        }
+    }
+}
+```
+
+| Runner purpose | WinTestKit |
+|---|---|
+| Run a project or selected tests | Run `wtk run` from the project directory, or pass test paths. |
+| Select a group | `-m <marker>` selects tests by marker; `-k <expression>` selects by name. |
+| Stop after the first failure | `-x` |
+| Rerun the last failures | `--lf` |
+| Exit when done | `wtk run` exits automatically; use its [exit code](#exit-codes) for the job result. |
+| Export summary or log | `--junit junit.xml` writes JUnit; the HTML report and `results.json` go to `wtk-report/` by default. |
+| Timeout | `--timeout SECONDS` sets the default wait timeout, not a whole-run deadline. |
+| Access key | No access-key option is required or provided. |
+
 ## Artifacts
 
 Always publish `wtk-report/`, also when the run fails: it contains the HTML report, `results.json`

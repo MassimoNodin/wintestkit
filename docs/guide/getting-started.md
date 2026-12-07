@@ -1,8 +1,9 @@
 # Getting started
 
 The [repository README](../../README.md) is the step-by-step installation and first-test guide.
-Install `wintestkit[inspector]` for the default WPF backend. `backend: auto` attaches an
-agent to WPF applications and uses UI Automation for non-WPF windows; see
+Install the prerelease `wintestkit[inspector]` and pytest in a Python 3.12+ virtual
+environment as shown in the README. Pin `wintestkit` and `wintestkit-inspector` to the same
+exact version. `backend: auto` attaches an agent to WPF applications and uses UI Automation for non-WPF windows; see
 [managed inspection](managed-inspection.md) for compatibility and security.
 It covers:
 

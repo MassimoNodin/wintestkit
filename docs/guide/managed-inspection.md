@@ -6,6 +6,28 @@ type, member, dependency-property and binding information. Managed property name
 them. Injection requires no application changes, but is **not zero-impact**. Only attach to
 applications you are authorized to instrument.
 
+## Security and endpoint protection
+
+The inspector uses a launcher based on the open-source Snoop injector to load an agent into the
+application. The launcher runs during attachment; the agent remains loaded until the application
+exits, even after disconnecting. By default attachment occurs after the first WPF window appears;
+configuration can defer it or require manual attachment. The connection uses a local named pipe
+limited to the same Windows user and session; it does not send inspection data off the machine.
+
+The agent reads the control tree, type and member information and requested values. Reading a
+property runs its application getter and can have side effects. Writes and method calls are denied
+unless allowed in the repository configuration, except that public instance methods directly marked
+`PureAttribute` can be called without an entry and may still have side effects. Attempts are audited
+without argument or property values. Password controls are protected identities, and sensitive member
+names are redacted; configure additional names as needed. See [redaction](#redaction) and
+[managed writes](#writes-and-method-calls) for details.
+
+For antivirus/EDR, AppLocker or WDAC, review and allow the staged launcher and agent under
+`<Python environment>\wintestkit-inspector\<version>-<hash>\`; if that location is not writable,
+the fallback is `%LOCALAPPDATA%\WinTestKit\inspector\<version>-<hash>\`. Only the files for
+the target architecture and runtime are copied and their hashes are verified. Prerelease builds are
+unsigned; `wtk doctor` reports signing status. Review these paths and policy with your security team.
+
 ## Reading values
 
 Use `element.get("DataContext.Label")` or `element.get("ClrFullClassName")` to read

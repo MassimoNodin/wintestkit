@@ -88,6 +88,63 @@ This guide helps you migrate an existing **WPF desktop test suite** to WinTestKi
 
 First-match finders warn on ambiguity in the report and pytest; use identifying properties, scope, or `strict=True` instead. An explicit `WPFControlOrdinalNo` suppresses the warning.
 
+## Utility objects of migrated suites
+
+| Migrated utility | Python or WinTestKit counterpart |
+|---|---|
+| `aqFile.Exists`, `aqFile.Compare` | `os.path.exists`, `filecmp.cmp(a, b, shallow=False)`. `aqFile.Compare` returns `True` for identical files; check ported comparisons. |
+| `aqFileSystem.Exists` and folder helpers | `pathlib.Path` methods such as `exists()` and `mkdir()` |
+| `aqDateTime.Now`, `AddMilliseconds` | `datetime.datetime.now()` and `datetime.timedelta(milliseconds=...)` |
+| `aqUtils.Delay` | `time.sleep()` takes seconds; prefer waits for application state. |
+| `aqString`, `aqConvert` | String methods, `int()`, `float()` and f-strings |
+| `Sys.UserName` | `getpass.getuser()` |
+| `Project.Path` | A path relative to the test root, such as `pathlib.Path(__file__).parent` or pytest's `rootdir` |
+| PDF text | `pypdf` |
+| `Sys.OleObject["Shell.Application"].ShellExecute(..., "runas", ...)` | `App.launch(path, elevated=True)` |
+| `Sys.Desktop.Keys("[Win]")` and typing a program name | `apps.launch("Orders.exe")`; keys target only the application under test. |
+| `Sys.Clipboard` | `from wintestkit import clipboard`; use `clipboard.get_text()`, `set_text()` and `clear()` |
+
+## Project settings
+
+| Migrated setting | WinTestKit and pytest |
+|---|---|
+| Auto-wait timeout | Set `timeout` in `wintestkit.yaml` (seconds). |
+| Stop on error or object-recognition error | Failures stop the test by default; use `soft` for checks that should continue and fail at the end. |
+| Unexpected-window handling | Use a fixture to detect and handle expected interruption windows. |
+| Rerun failed test items | Install `pytest-rerunfailures` and pass `-- --reruns 2` to `wtk run`. |
+| Post a picture on error | Set `screenshots: on-failure`. |
+| Execution plan and groups | Use test files and markers, selected with `wtk run -m <marker>`. Pass a test ID more than once to run it more than once; use `-- --keep-duplicates` for duplicate directory paths. Use `@pytest.mark.skip` for disabled items. |
+| Existing routine names | Set `python_functions = ["test_*", "TC_*"]` in `[tool.pytest.ini_options]` in `pyproject.toml` to collect both patterns. |
+| Numbered parts depending on order | Keep parts in the required order in a test file; pytest normally collects them in file order. Avoid order dependencies when possible. |
+| Stop-test-case events | Use an autouse fixture with teardown; see the [close_when_done example](#closing-an-application). |
+
+## Suites already written in Python
+
+Plain Python, data modules, pandas and csv code can usually stay. Replace injected globals such
+as `Aliases`, `Log`, `Delay`, `Sys` and `Project` with imports and fixtures. Use
+`find_child(obj, ...)` in place of `obj.FindChild(...)`, and `el.get("DataContext.Value")`
+for native member paths. `find_child_ex` also accepts the migrated timeout argument;
+`wait_property`, `send_keys` and `log` provide the corresponding wait, key and logging helpers.
+
+Before:
+
+```python
+item = Aliases.Orders.FindChild("WPFControlName", "Status", 10)
+Log.Message(item.DataContext.Value)
+CheckProperty(item, "WPFControlText", cmpEqual, "Ready")
+```
+
+After (with `app` supplied by a fixture):
+
+```python
+from wintestkit import log
+from wintestkit.finders import check_property, find_child
+
+item = find_child(app, "WPFControlName", "Status", 10)
+log.message(item.get("DataContext.Value"))
+check_property(item, "WPFControlText", "cmpEqual", "Ready")
+```
+
 ## The object-tree model
 
 Existing suites search a particular tree, and `find_child`, `find_all_children`, `find` and the importer
