@@ -9,11 +9,11 @@ changed control is fixed in one place.
 class NoteDialog(Page):
     """The modal dialog opened by "Open dialog" (an owned WPF window)."""
 
-    window = Window(title="WTK Demo - Dialog")
+    window = Window("Name", "WTK Demo - Dialog")
 
-    note = Element(control_type="Edit")
-    save = Element(control_type="Button", name="Save")
-    cancel = Element(control_type="Button", name="Cancel")
+    note = Element("ControlType", "Edit")
+    save = Element(["ControlType", "Name"], ["Button", "Save"])
+    cancel = Element(["ControlType", "Name"], ["Button", "Cancel"])
 ```
 
 ## `Page`
@@ -29,9 +29,9 @@ The `page` fixture is a shortcut: `page(MainPage)` is `MainPage(app)`.
 ## `Window`
 
 `window = Window(...)` says which top-level window the page's elements are searched in. Its
-options are `title`, `class_name`, `automation_id`, `process`, `index` and `where`. For WPF
-windows on `backend: auto`, `where` can identify the managed window root, for example
-`Window(where={"type:FullName": "My.App.Views.CustomerWindow"})`. Without a `window`,
+properties use the same names and values as elements; search options include `process` and `index`. For WPF
+windows on `backend: auto`, a managed property can identify the window root, for example
+`Window("ClrFullClassName", "My.App.Views.CustomerWindow")`. Without a `window`,
 elements are searched in the application's main window.
 
 A page for a native message box matches the Win32 dialog class:
@@ -41,10 +41,10 @@ A page for a native message box matches the Win32 dialog class:
 class MessageBox(Page):
     """A native Win32 message box (window class ``#32770``)."""
 
-    window = Window(class_name="#32770")
+    window = Window("ClassName", "#32770")
 
-    ok = Element(control_type="Button", name="OK")
-    text = Element(control_type="Text", index=0)
+    ok = Element(["ControlType", "Name"], ["Button", "OK"])
+    text = Element("ControlType", "Text", index=0)
 ```
 
 Bound windows support `close()`, `maximize()`, `minimize()`, `restore()` and the `title` property,
@@ -53,34 +53,34 @@ and can be passed to `expect` (`expect(dialog.window).not_.to_exist()`).
 ## `Element`
 
 An element is found by its locator in the WPF tree or, for a UIA window, by UI Automation properties (a plain `Element` offers generic actions; see
-[Typed elements](#typed-elements) for declarations that offer only what a control supports):
+[Typed elements](#typed-elements) for declarations that offer only what a control supports). Pass property names and values as a pair or two matching lists; see [property names](property-matching.md#property-names):
 
 | Option | Matches |
 |---|---|
-| `automation_id` | `AutomationId` (WPF `x:Name` or `AutomationProperties.AutomationId`) |
-| `name` | `Name`: the label, content or text |
-| `control_type` | `ControlType`: `Button`, `Edit`, `CheckBox`, `ComboBox`, `List`, `DataGrid`, … |
-| `class_name` | `ClassName`: the WPF type, e.g. `TextBox`, `PasswordBox` |
+| `AutomationId` | UIA AutomationId (WPF `x:Name` or `AutomationProperties.AutomationId`) |
+| `Name` | UIA Name: the label, content or text |
+| `ControlType` | UIA ControlType: `Button`, `Edit`, `CheckBox`, `ComboBox`, `List`, `DataGrid`, … |
+| `ClassName` | UIA ClassName: the WPF type, e.g. `TextBox`, `PasswordBox` |
 | `any_of` | alternative property groups; matches their de-duplicated union |
 | `has` | require a matching descendant; see [Alternatives and required children](locators-for-wpf.md#alternatives-and-required-children) |
 | `index` | the n-th match (0-based) when several elements match |
 | `depth` | maximum search depth below the container (`1`: direct children only) |
-| `tree` | `"objects"` searches the migration [object tree](managed-inspection.md#the-object-tree) of a WPF window: `depth`, the first match and `index` follow it, and `where={"wpf:Text": ..., "wpf:Ordinal": ...}` match its text and same-type position |
+| `tree` | `"objects"` searches the migration [object tree](managed-inspection.md#the-object-tree) of a WPF window: `depth`, the first match and `index` follow it, and `WPFControlText` and `WPFControlOrdinalNo` match its text and same-type position |
 | `within` | another `Element` to search inside instead of the whole window; see also [Direct children](#direct-children) |
 | `window` | a `Window` overriding the page's window for this element |
 | `timeout` | default auto-wait for this element, in seconds |
 | `validate` | typed elements only: `False` skips the check that the match fits the type (default `True`) |
 
-`name`, `class_name`, `automation_id` (and `Window` `title`) accept a string for an exact match or
+`Name`, `ClassName` and `AutomationId` accept a string for an exact match or
 a compiled regular expression, which matches with `re.search`:
 
 ```python
 # pseudo-code
 class AnyDemoWindow(Page):
     # Regular expressions match with re.search; plain strings must match exactly.
-    window = Window(title=re.compile(r"^WTK Demo$"))
+    window = Window("Name", re.compile(r"^WTK Demo$"))
 
-    sign_in = Element(control_type="Button", name=re.compile(r"^Sign\s+in$"))
+    sign_in = Element(["ControlType", "Name"], ["Button", re.compile(r"^Sign\s+in$")])
 ```
 
 A locator must match **exactly one** element. See [Locators for WPF](locators-for-wpf.md) for why
@@ -93,12 +93,13 @@ AutomationIds: find a uniquely named container, then the control inside it.
 
 ```python
 # pseudo-code
-    # two groups that each contain an "OK" button
-    panel_a = Element(control_type="Group", name="Panel A")
-    panel_b = Element(control_type="Group", name="Panel B")
-    ok_a = Element(control_type="Button", name="OK", within=panel_a)
-    ok_b = Element(control_type="Button", name="OK", within=panel_b)
-    all_ok_buttons = Elements(control_type="Button", name="OK")
+# Partial class body.
+# two groups that each contain an "OK" button
+panel_a = Element(["ControlType", "Name"], ["Group", "Panel A"])
+panel_b = Element(["ControlType", "Name"], ["Group", "Panel B"])
+ok_a = Element(["ControlType", "Name"], ["Button", "OK"], within=panel_a)
+ok_b = Element(["ControlType", "Name"], ["Button", "OK"], within=panel_b)
+all_ok_buttons = Elements(["ControlType", "Name"], ["Button", "OK"])
 ```
 
 `within` chains can be as deep as needed; each link must itself be unique.
@@ -112,17 +113,17 @@ call the element you want to search in: `panel.Element(...)`, `panel.Button(...)
 ```python
 # pseudo-code
 class CheckoutPage(Page):
-    window = Window(title="Checkout")
+    window = Window("Name", "Checkout")
 
-    panel = Element(control_type="Group", name="Shipping")
+    panel = Element(["ControlType", "Name"], ["Group", "Shipping"])
 
-    ok = panel.Button(name="OK")                         # a direct child of panel
-    street = panel.TextBox(automation_id="Street")
-    rows = panel.Elements(control_type="ListItem")       # every direct child that matches
-    zip_code = panel.Element(name="Address").TextBox(name="Zip")  # children of a child
+    ok = panel.Button("Name", "OK")                         # a direct child of panel
+    street = panel.TextBox("AutomationId", "Street")
+    rows = panel.Elements("ControlType", "ListItem")       # every direct child that matches
+    zip_code = panel.Element("Name", "Address").TextBox("Name", "Zip")  # children of a child
 ```
 
-`panel.Button(name="OK")` is the same as `Button(name="OK", within=panel, depth=1)`, so the result is
+`panel.Button("Name", "OK")` is the same as `Button("Name", "OK", within=panel, depth=1)`, so the result is
 a normal declaration: it shows in the Page Tree under `panel`, works with `expect`, CodeLens and
 `wtk check`, and takes the same options except `within`, `depth` and `window` (a child is always
 in its parent's window). A component's `root` can have children too: `street = root.TextBox(...)`.
@@ -133,10 +134,10 @@ intent method:
 ```python
 # pseudo-code
 class CheckoutPage(Page):
-    panel = Element(control_type="Group", name="Shipping")
+    panel = Element(["ControlType", "Name"], ["Group", "Shipping"])
 
     def confirm(self) -> None:
-        self.panel.Button(name="OK").click()            # searched in panel's direct children
+        self.panel.Button("Name", "OK").click()            # searched in panel's direct children
 ```
 
 Nothing is searched until the child is used, and errors show the parent first
@@ -158,8 +159,8 @@ of bound elements, bound windows and the `App`, and every result is a lazy eleme
 ```python
 # pseudo-code
 class OrdersPage(Page):
-    window = Window(title="Orders")
-    grid = Element(automation_id="OrdersGrid")
+    window = Window("Name", "Orders")
+    grid = Element("AutomationId", "OrdersGrid")
 
     def cell(self, row: int, column: int):
         return self.grid.WPFObject("DataGridRow", "", row).WPFObject("DataGridCell", "*", column)
@@ -183,14 +184,14 @@ shorter than a locator, such as one row or cell of a grid or one item of a popup
 
 `Elements(...)` describes a group of elements matching one locator. It takes the same options as
 `Element` except `index`. A bound collection supports `count()`, `nth(i)`, `first()`, `last()`,
-`all()`, `texts()`, `filter(name=..., class_name=..., automation_id=...)`, iteration and `len()`.
+`all()`, `texts()`, `filter("Name", value)`, iteration and `len()`.
 
 ```python
 # pseudo-code
 def test_the_dropdown_items(main: MainPage) -> None:
     main.color.expand()
     assert main.color_items.texts() == ["Red", "Green", "Blue"]
-    main.color_items.filter(name="Green").first().click()
+    main.color_items.filter('Name', "Green").first().click()
     expect(main.status).to_have_text("Color: Green")
 ```
 
@@ -208,13 +209,13 @@ from wintestkit import Button, CheckBox, ComboBox, DataGrid, Page, TextBox, Wind
 
 
 class CustomerPage(Page):
-    window = Window(title="Customer")
+    window = Window("Name", "Customer")
 
-    name = TextBox(automation_id="Name")
-    vip = CheckBox(automation_id="Vip")
-    country = ComboBox(automation_id="Country")
-    orders = DataGrid(automation_id="Orders")
-    save = Button(name="Save")
+    name = TextBox("AutomationId", "Name")
+    vip = CheckBox('AutomationId', "Vip")
+    country = ComboBox('AutomationId', "Country")
+    orders = DataGrid('AutomationId', "Orders")
+    save = Button("Name", "Save")
 
 
 def test_create_a_customer(customer: CustomerPage) -> None:
@@ -274,7 +275,7 @@ is the definition (`Button`). The `within=` and `root=` options accept any eleme
 
 ### Type validation
 
-A typed element does **not** add a `control_type` filter to its locator: custom WPF controls
+A typed element does **not** add a `ControlType` filter to its locator: custom WPF controls
 often report `Custom`, and a filter would hide them. The locator finds the element exactly as
 `Element` would. Afterwards, whenever the element is resolved, WinTestKit checks that the match
 really fits the declared type, by the UI Automation **patterns** the type needs (`ComboBox`:
@@ -290,7 +291,7 @@ declare it as the right type or as a plain Element, or pass validate=False
 
 `wtk check` and `Page.check()` report the same message as a failure. For an odd control that
 legitimately lacks the patterns, switch the check off for that declaration:
-`country = ComboBox(automation_id="Country", validate=False)`.
+`country = ComboBox('AutomationId', "Country", validate=False)`.
 
 ## Custom controls
 
@@ -318,9 +319,9 @@ class DatePicker(Element[BoundDatePicker]):
 
 
 class BookingPage(Page):
-    window = Window(title="Booking")
+    window = Window("Name", "Booking")
 
-    start = DatePicker(automation_id="Start")
+    start = DatePicker('AutomationId', "Start")
 
 
 def test_booking(booking: BookingPage) -> None:
@@ -358,7 +359,7 @@ override elements:
 class SignedInPage(MainPage):
     """Inherits every element of MainPage and adds its own."""
 
-    welcome = Element(automation_id="StatusText", name=re.compile("^Welcome"))
+    welcome = Element(["AutomationId", "Name"], ["StatusText", re.compile("^Welcome")])
 ```
 
 Use this for windows that share a menu or toolbar, or for states of the same window.
@@ -375,13 +376,13 @@ once and **mount** it on every page that shows it with `name = Box()`.
 class AddressBox(Page):
     """The AddressBox user control."""
 
-    root = Element(class_name="AddressBox")
-    street = Element(control_type="Edit", name="Street")
-    city = Element(control_type="Edit", name="City")
+    root = Element("ClassName", "AddressBox")
+    street = Element(["ControlType", "Name"], ["Edit", "Street"])
+    city = Element(["ControlType", "Name"], ["Edit", "City"])
 
 
 class CustomerPage(Page):
-    window = Window(title="Customer")
+    window = Window("Name", "Customer")
 
     address = AddressBox()
 
@@ -415,14 +416,14 @@ component serves two boxes in the same window: give each mount a `root` that is 
 ```python
 # pseudo-code
 class CheckoutPage(Page):
-    window = Window(title="Checkout")
+    window = Window("Name", "Checkout")
 
-    shipping_panel = Element(control_type="Group", name="Shipping")
-    billing_panel = Element(control_type="Group", name="Billing")
+    shipping_panel = Element(["ControlType", "Name"], ["Group", "Shipping"])
+    billing_panel = Element(["ControlType", "Name"], ["Group", "Billing"])
 
-    shipping = AddressBox(root=Element(class_name="AddressBox", within=shipping_panel))
-    billing = AddressBox(root=Element(class_name="AddressBox", within=billing_panel))
-    invoice = AddressBox(window=Window(title="Invoice"))
+    shipping = AddressBox(root=Element("ClassName", "AddressBox", within=shipping_panel))
+    billing = AddressBox(root=Element("ClassName", "AddressBox", within=billing_panel))
+    invoice = AddressBox(window=Window("Name", "Invoice"))
 ```
 
 `within=` in a mount's `root` refers to elements of the page that mounts it, and follows that
@@ -435,11 +436,11 @@ When the box moves, move its mount line. The component and every test stay as th
 ```python
 # pseudo-code
 class CustomerPage(Page):
-    window = Window(title="Customer")
+    window = Window("Name", "Customer")
     # address = AddressBox()      <- removed
 
 class CustomerDetailsPage(Page):
-    window = Window(title="Customer details")
+    window = Window("Name", "Customer details")
 
     address = AddressBox()        # <- added
 ```

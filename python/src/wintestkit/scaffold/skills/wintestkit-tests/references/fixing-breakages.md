@@ -39,7 +39,7 @@ before changing the locator.
 
 | Diagnostic | Change |
 |---|---|
-| component root found in another window, hint names the mount | Move the mount line (`address = AddressBox()`) from the old page to the page of the new window. Tests that used `old.address` now use `new.address` (or keep an intent method on a flow). Alternatively `address = AddressBox(window=Window(title=...))` if the box should stay reachable from the old page. |
+| component root found in another window, hint names the mount | Move the mount line (`address = AddressBox()`) from the old page to the page of the new window. Tests that used `old.address` now use `new.address` (or keep an intent method on a flow). Alternatively `address = AddressBox(window=Window("Name", ...))` if the box should stay reachable from the old page. |
 | only one element found elsewhere | Declare that element on the page for the new window, or give it `window=Window(...)`. |
 | member found in the same window under a different container | The container locator is stale: update the component's `root` (file:line in the hint) or the element's `within=` chain. |
 | root found in the same window, member not found | The box layout changed: fix the member's locator (compare the closest candidates in the message). |

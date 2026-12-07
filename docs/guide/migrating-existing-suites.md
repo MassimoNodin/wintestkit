@@ -26,30 +26,30 @@ This guide helps you migrate an existing **WPF desktop test suite** to WinTestKi
 | Extra control types | `Slider`, `ScrollBar`, `ProgressBar`, `DatePicker`, `Expander`, `ToggleButton`, `Hyperlink`, `ToolBar`, `StatusBar` |
 | `FindChild` / `FindAllChildren` / `Find` calls | `wintestkit.finders.find_child`, `find_all_children`, `find`, or declared locators |
 | `WPFObject(...)` / `Window(...)` call chains and `Sys.Process(...)` | `.WPFObject(...)` / `.Window(...)` on `App`, elements and windows (or `wpf_object`, `window`, `from_label`): see [object labels](#object-labels-wpfobject-and-window) |
-| A `Name` property in `FindChild`, holding an object label | `find_child(parent, "Name", 'WPFObject("Button", "OK", 2)', depth)` |
+| A `Name` property in `FindChild`, holding an object label | `find_child(parent, ["ClrClassName", "WPFControlText", "WPFControlOrdinalNo"], ["Button", "OK", 2], depth)` |
 | Walking to an object's parent or children, and naming an object | `el.parent`, `el.children()`, `el.child_count`, `el.label`, `el.full_name` |
-| `ClrClassName` | `where={"type:Name": "OrderWindow"}` (managed short type name, of a WPF element or a WinForms control) |
-| `<path>.ClrClassName` / `<path>.ClrFullClassName` | `where={"type:Name@DataContext": "OrderViewModel"}`: the type of the value at the path |
-| Numbers and booleans passed as strings | `AsText("15")`: compares the managed value's invariant text; `find_child` and the importer apply it to plain string values on property paths |
-| `Items.Item[0].Name` | `clr:Items[0].Name` (both spellings are accepted) |
-| `WndClass` / `ClassName` | `class_name` (UIA peer class) |
-| `WndCaption` | `name`, with mnemonic ampersands removed |
-| `ControlId` / `WinFormsControlName` | `automation_id`; numeric IDs become decimal strings. The agent reads it as the control's `Name` on a WinForms control; UI Automation reports the same value |
-| Native members of a WinForms control (an int such as `SeriesCount`, a nested `Footer.Text`) | `el.get("clr:SeriesCount")`, `el.get("clr:Footer.Text")`, `where={"clr:SeriesCount": 3}`: UI Automation locates the control and the agent reads it, also inside a `WindowsFormsHost` (see [WinForms controls](managed-inspection.md#winforms-controls)) |
-| `FrameworkId` / `LocalizedControlType` | UIA `where` properties |
+| `ClrClassName` | `Element("ClrClassName", "OrderWindow")` (managed short type name, of a WPF element or a WinForms control) |
+| `<path>.ClrClassName` / `<path>.ClrFullClassName` | `Element("DataContext.ClrClassName", "OrderViewModel")`: the type of the value at the path |
+| Numbers and booleans passed as strings | `AsText("15")`: compares the managed value's invariant text; the importer uses it for number-like strings |
+| `Items.Item[0].Name` | `Items[0].Name` (both spellings are accepted) |
+| `WndClass` / `ClassName` | `ClassName` (UIA peer class) |
+| `WndCaption` | `Name` |
+| `ControlId` / `WinFormsControlName` | `AutomationId`; numeric IDs become decimal strings. The agent reads it as the control's `Name` on a WinForms control; UI Automation reports the same value |
+| Native members of a WinForms control (an int such as `SeriesCount`, a nested `Footer.Text`) | `el.get("SeriesCount")`, `el.get("Footer.Text")`, `Element("SeriesCount", 3)`: UI Automation locates the control and the agent reads it, also inside a `WindowsFormsHost` (see [WinForms controls](managed-inspection.md#winforms-controls)) |
+| `FrameworkId` / `LocalizedControlType` | UIA properties |
 | `VisibleOnScreen` | On-screen visibility condition |
-| `ClrFullClassName` | `where={"type:FullName": "Namespace.Type"}`; `type:Is` includes derived types |
-| `WPFControlName` | `automation_id`: peer or peerless attached AutomationId, falling back to `x:Name` with the WPF backend |
-| `WPFControlText` | `wpf:Text`, the text the element shows, on WPF windows; the UIA Name on other windows |
-| `WPFControlOrdinalNo` | `wpf:Ordinal`: 1-based position among siblings of the same runtime type, on WPF windows; a zero-based index over all matches on other windows |
-| `Visible` / `Enabled` | `clr:IsVisible` / `clr:IsEnabled` via helpers or `where` |
+| `ClrFullClassName` | `Element("ClrFullClassName", "Namespace.Type")`; `ClrInstanceOf` includes derived types |
+| `WPFControlName` | `WPFControlName`: WPF x:Name |
+| `WPFControlText` | `WPFControlText`, the text the element shows, on WPF windows; the UIA Name on other windows |
+| `WPFControlOrdinalNo` | `WPFControlOrdinalNo`: 1-based position among siblings of the same runtime type, on WPF windows; a zero-based index over all matches on other windows |
+| `Visible` / `Enabled` | `IsVisible` / `IsEnabled` |
 | `ObjectIdentifier` | No direct equivalent: inspect and choose stable properties, not an invented ID |
 | Conditional mapping (OR groups) | `any_of=[...]` |
 | Required child objects | `has=Element(...)` |
-| Wildcards | Helpers translate `*` and `?` to whole-value patterns; locators accept compiled regexes |
+| Wildcards | Use compiled regexes for locators and finders; label chains retain wildcards |
 | Extended find / depth | `depth` counts [object-tree](#the-object-tree-model) levels on WPF windows (peer levels elsewhere); extended find uses descendant search |
 | Direct property writes / method calls | Prefer UI actions; managed writes and calls are opt-in with an allowlist and audit (see [managed inspection](managed-inspection.md#writes-and-method-calls)) |
-| Reading object properties (e.g. `obj.DataContext.Name`) | `el.get("clr:DataContext.Name")` |
+| Reading object properties (e.g. `obj.DataContext.Name`) | `el.get("DataContext.Name")` |
 | `WaitProperty(prop, value, timeout_ms)` | `finders.wait_property(el, prop, value, timeout_ms)` returns `True`/`False`, see [waits](#waits); `el.wait_for_property(name, expected)` raises on timeout |
 | Inspecting objects | The Spy (`wtk spy` or the VS Code Spy view) and `wtk inspect` |
 | Highlight on screen | `wtk highlight` or the **Highlight** CodeLens |
@@ -111,7 +111,7 @@ reproduce it on WPF windows (`tree="objects"`, see [the object tree](managed-ins
 These searches need the inspector on WPF windows. On a window that is not a WPF window
 (a Win32 dialog) or with `backend: uia`, the same helper call keeps the UIA tree and the old mapping
 (`WPFControlText` is the UIA Name, an ordinal a zero-based index). Declared locators opt in with
-`Element(tree="objects", where={"wpf:Text": ..., "wpf:Ordinal": ...})`.
+`Element(["WPFControlText", "WPFControlOrdinalNo"], [..., ...], tree="objects")`.
 
 
 ## Object labels: `WPFObject` and `Window`
@@ -122,7 +122,7 @@ grammar, so a label copied from the Spy and the code of an existing suite are th
 The grammar and its meaning live in one module, `wintestkit.labels`; `wintestkit.finders` turns it into lazy elements.
 
 The Spy shows the same object tree, with the same rules: the label of a row is the lone `x:Name` when no sibling shares
-it, else the runtime type and the text (`""` for an empty text), plus the `wpf:Ordinal` only when type and text repeat
+it, else the runtime type and the text (`""` for an empty text), plus the `WPFControlOrdinalNo` only when type and text repeat
 among siblings. A WPF window is `HwndSource: <x:Name of the root visual>`, or `HwndSource: <root type>` when the root
 visual has no x:Name. The Properties view of the Spy shows the label as **Name**, the chain from the process as
 **FullName** and the parent's label as **Parent**, and its actions menu copies the chain (**Copy label chain**) or the
@@ -153,11 +153,11 @@ ordinary lazy bound element: it re-resolves on each use and supports actions, `e
 | Call | Selects |
 |---|---|
 | `WPFObject(name)` | the direct child whose x:Name (`FrameworkElement.Name`) is `name` |
-| `WPFObject(cls, text, index)` | the `index`-th (1-based, `wpf:Ordinal`) child of runtime type `cls`; `text` is checked too unless it is `""` or `"*"` |
+| `WPFObject(cls, text, index)` | the `index`-th (1-based, `WPFControlOrdinalNo`) child of runtime type `cls`; `text` is checked too unless it is `""` or `"*"` |
 | `WPFObject(cls, text)` | the first child of type `cls`, in object-tree order, whose text matches: `"*"` is any text, `""` empty text, anything else matches with `*` and `?` as wildcards |
 | `WPFObject(cls, index)` | an integer second argument is the Spy form of an empty text: `WPFObject(cls, "", index)` |
 
-`cls` is the runtime CLR short type name (`type:Name`). `"HwndSource: X"` as `cls` is a *window node*: a top-level
+`cls` is the runtime CLR short type name (`ClrClassName`). `"HwndSource: X"` as `cls` is a *window node*: a top-level
 WPF window of the application whose root visual's x:Name is `X` (or, when that root visual has no x:Name, whose short type
 name is `X`), with the window title as its text (wildcards allowed) and the index among the window nodes with the same
 label. A window whose root type is `SettingsView` and whose x:Name is `SettingsViewWindow` is
@@ -183,7 +183,8 @@ or double, backslash escapes (`\"`, `\`, `\n`, `\uXXXX`) work, whitespace is fre
 `LabelSyntaxError` with the position of the problem and a caret under it.
 
 **The `Name` property.** `find_child(parent, "Name", label_step, depth)` matches any object within `depth` whose own
-label step matches, with the semantics above: `find_child(app, "Name", 'WPFObject("HwndSource: MainView", "Orders*")', 2)`.
+label step matches, with the semantics above: `import re
+find_child(app, ["ClrClassName", "WPFControlText"], ["HwndSource: MainView", re.compile(r"^Orders.*\Z", re.DOTALL)], 2)`.
 It combines with other properties in a list (a clash such as `Name` with `ClrClassName` is an error). Only `WPFObject`
 steps are accepted; use `window()` for a `Window` step.
 
@@ -203,44 +204,21 @@ are not listed in one query; address the one you want with a label or `find_chil
 
 ## Migrating FindChild
 
-The originals below are existing JavaScript-style calls; `p` is the fixture page and
-`group` is its mapped group. The WinTestKit examples use `page` and `page.group`.
-Import `find_child`, `find_all_children`, and `find` from `wintestkit.finders`.
+`find_child`, `find_all_children` and `find` use the same [property names](property-matching.md#property-names)
+and values as declarations. Old names such as `WndCaption`, `WndClass`, `Enabled`, `Visible` and
+`ControlId` raise an error with the replacement. Strings match exactly; use a compiled regular
+expression for a pattern. Depth counts object-tree levels on WPF windows and the first match wins.
 
-| Existing call | WinTestKit call |
-| --- | --- |
-| `p.FindChild("WPFControlName", "FancyAutomationId", 20)` | `find_child(page, "WPFControlName", "FancyAutomationId", 20)` |
-| `group.FindChild("ClrFullClassName", "System.Windows.Controls.Button", 20)` | `find_child(page.group, "ClrFullClassName", "System.Windows.Controls.Button", 20)` |
-| `p.FindChild(["WPFControlName", "ClrFullClassName"], ["FancyAutomationId", "*FancyButton"], 20)` | `find_child(page, ["WPFControlName", "ClrFullClassName"], ["FancyAutomationId", "*FancyButton"], 20)` |
-| `p.FindChild("WPFControlName", "Fancy*Id", 20)` | `find_child(page, "WPFControlName", "Fancy*Id", 20)` |
-| `p.FindChild("WPFControlName", "FancyAutomationI?", 20)` | `find_child(page, "WPFControlName", "FancyAutomationI?", 20)` |
-| `p.FindChild("WPFControlName", "NestedButton", 1)` | `find_child(page, "WPFControlName", "NestedButton", 1)` |
-| `p.FindChild("WPFControlName", "NestedButton", 20)` | `find_child(page, "WPFControlName", "NestedButton", 20)` |
-| `p.FindAllChildren("WPFControlName", "Duplicate", 20).length` | `find_all_children(page, "WPFControlName", "Duplicate", 20)` |
-| `group.Find("WPFControlName", "ParityGroup", 1)` | `find(page.group, "WPFControlName", "ParityGroup", 1)` |
-| `p.FindChild("WPFControlText", "Fancy action", 20)` | `find_child(page, "WPFControlText", "Fancy action", 20)` |
-| `p.FindChild(["WPFControlName", "WPFControlOrdinalNo"], ["Duplicate", 2], 20)` | `find_child(page, ["WPFControlName", "WPFControlOrdinalNo"], ["Duplicate", 2], 20)` |
-| `p.FindChild(["WPFControlName", "Visible", "Enabled"], ["FancyAutomationId", true, true], 20)` | `find_child(page, ["WPFControlName", "Visible", "Enabled"], ["FancyAutomationId", True, True], 20)` |
-| `p.FindChild(["WPFControlName", "DataContext.Label"], ["FancyAutomationId", "fixture"], 20)` | `find_child(page, ["WPFControlName", "DataContext.Label"], ["FancyAutomationId", "fixture"], 20)` |
-| `p.FindChild("ClrFullClassName", "WinTestKit.Fixture.PeerlessMarker", 20)` | `find_child(page, "ClrFullClassName", "WinTestKit.Fixture.PeerlessMarker", 20)` |
+```python
+# pseudo-code
+import re
+from wintestkit.finders import find_child
 
-The depth-one nested lookup deliberately does not find the deeper button. Depth counts
-[object-tree](#the-object-tree-model) levels; `None` means unlimited. From a page without a root
-element depth 1 is the window's root visual, so the button inside the group is found at depth 20 but
-not at depth 1; from `page.group` its content is a direct child.
-`WPFControlText` matches the element's text (`wpf:Text`), which need not be the peer Name.
-`WPFControlOrdinalNo` accepts integers or numeric strings, is one-based and is a position among
-same-type siblings (`wpf:Ordinal`), not an index over all matches; matches that still share it are
-ordered, and the first wins.
-`find_all_children` returns indexed, re-resolving results: later tree reordering can
-change their identities. `find` includes a bound parent; rootless pages and scopes start at their window, whose root
-visual is depth 1 on WPF windows and cannot be included elsewhere. Managed properties
-require inspector access, and UIA cannot discover elements without automation peers.
-An `App` parent searches all top-level windows and their descendants; depth 1 is the window nodes, depth 2 the root visuals. Window titles accept wildcards. `Exists=True` adds no condition and `Exists=False` raises an error. A trailing `.OleValue` is stripped from property paths.
-An element found from an `App` (a dialog, a message box, a popup, any window's descendant) is a parent like
-any other: `find_child(dialog, "WndClass", "Edit", 5)` searches inside the dialog, not in the main window.
-A search skips candidates whose value cannot be read and says how many it skipped when nothing matches
-(see [unreadable candidates](managed-inspection.md#unreadable-candidates)).
+button = find_child(page, "WPFControlName", re.compile(r"^Fancy.*Id\Z", re.DOTALL), depth=20)
+```
+
+`find_all_children` returns indexed, re-resolving results; reordering may change their identities.
+An App search includes its top-level windows. See [property matching](property-matching.md).
 
 ## Operations of a migrated test
 
@@ -299,26 +277,8 @@ expected and the actual value. It returns `True` when the check passed; a failur
 (or the block is under `soft.continue_on_error()`), when it is recorded and `False` is returned. It waits like `expect` does
 (`timeout=0` looks once).
 
-| Old property | Read as |
-|---|---|
-| `WPFControlText` | `wpf:Text` on a WPF element; the UIA name on any other |
-| `Exists` | `exists` (`False` passes for a missing element) |
-| `VisibleOnScreen` | `visible_on_screen` |
-| `IsEnabled`, `Enabled` | `clr:IsEnabled` on WPF; the UIA enabled state elsewhere |
-| `IsVisible`, `Visible` | `clr:IsVisible` on WPF; on-screen visibility elsewhere |
-| `IsChecked` | `clr:IsChecked` on WPF; the toggle state elsewhere |
-| `Value` | `clr:Value` on WPF; the Value pattern elsewhere |
-| `wText` | `text`: the element's text (value, document text or name) |
-| `wItemList`, `wItemCount` | `item_list` (the items, one per line, for `contains`) and `item_count` |
-| `ChildCount` | `child_count`: the children in the object tree |
-| `WndCaption` | `name` |
-| `WPFControlName`, `ControlId`, `WndClass`, `ClassName`, `FrameworkId`, `ClrClassName`... | the UIA property or `type:` key of the same meaning |
-| `Count`, `Label`, `SeriesCount`, `DataContext.X` and every other name | the managed property `clr:<name>` (a path may be dotted) |
-| `X.OleValue` | `X`: the wrapper is dropped |
-
-`finders.map_property(name, wpf=True)` returns the name a property is read as. A name with a `:` (`clr:Header`) is used as it is.
-Properties that only exist on a native control and that UI Automation does not expose cannot be read: `clr:` keys need a WPF
-element and the inspector. For a non-WPF element only the names that are UIA properties (`HelpText`...) work.
+Checks use written property names as described in [property names](property-matching.md#property-names).
+For example, use `IsEnabled`, `IsVisible`, `IsChecked`, `Value` and `DataContext.Status`.
 
 | Old condition | WinTestKit `op` |
 |---|---|
@@ -580,8 +540,8 @@ The export is an XML file whose root is `Root`. The importer reads these parts a
 - **The top.** `Sys` is the system node and each `ProcessName` node below it a process; neither becomes
   an element. The process nodes name the applications (the generated module says which; with several
   processes each `Window` gets `process=`). The children of a process node are its top-level windows:
-  `WndCaption` is the window's `title`, `WndClass` its `class_name`, `WinFormsControlName` its
-  `automation_id`, and `RootVisual.ClrClassName`, `RootVisual.ClrFullClassName` and `RootVisual.Name` describe
+  `WndCaption` is the window's `Name`, `WndClass` its `ClassName`, `WinFormsControlName` its
+  `AutomationId`, and `RootVisual.ClrClassName`, `RootVisual.ClrFullClassName` and `RootVisual.Name` describe
   the WPF root visual (the class-name keys below, and the automation id). Everything under a window is an element.
 - **Aliases** are the `Child` elements nested directly in `LogicalNodes Name="Aliases"`; `Owner` is the
   `Key` of a mapped node. Tests use the alias names, so the generated attributes and page classes are named by
@@ -593,30 +553,24 @@ The export is an XML file whose root is `Root`. The importer reads these parts a
 
 A type or name property (`ClrClassName`, `ClrFullClassName`, `RootVisual.*`, `WPFControlName`, `WndClass`, `WndCaption` and
 their kin) that holds a value of a non-string type, such as the integer `0` that real exports store for the root visual of a
-popup window, can never equal a type or a name. The importer emits a `# TODO` with the raw value instead of a `where` entry
+popup window, can never equal a type or a name. The importer emits a `# TODO` with the raw value instead of a locator property
 that never matches; decide by hand what identifies that window.
 
 `ObjectIdentifier` and `ObjectGroupIndex` have no WinTestKit equivalent and are emitted as `# TODO`
 comments with their values; `FrameworkId`, `ClassName` and `LocalizedControlType` become UIA properties.
 
-`WPFControlName` (and `RootVisual.Name`) becomes `automation_id` (verify the AutomationId or WPF x:Name fallback in Spy).
-`ClrFullClassName` and `ClrClassName` are retained as corresponding `where` aliases by default. Configure
-the managed alias described below when the inspector is enabled, or use
-`property_aliases: {ClrFullClassName: ItemStatus}` only if the application exposes the full
-name through UIA ItemStatus. Other properties use the same mapping as `to_locator`: text, ordinal, visible,
-and enabled become corresponding locator fields or managed conditions (with `--managed-class-names`, text and
-ordinal become `wpf:Text` and `wpf:Ordinal` and the element declares `tree="objects"`; otherwise they stay
-the UIA `name` and a zero-based `index`); unknown valid names become
-`clr:` paths; their plain string values are generated as `AsText(...)` so that `"15"` matches the integer 15. `*` and `?` become compiled whole-value patterns. Unmappable properties appear as
-`# TODO` comments; an unmappable parent and its descendants require manual reconstruction.
-Review and validate every generated locator against the live app before using it.
+The importer writes the new property-name and value form. It converts wildcard values to compiled
+whole-value regular expressions and number-like strings to `AsText` where needed. Review every
+generated locator. `--managed-class-names` selects managed class names and the object tree.
 
-## Managed class names
+## Convert existing Python code
 
-With the [WPF backend](managed-inspection.md), use `wtk import-namemapping NameMapping.xml pages/imported.py --managed-class-names`
-to generate qualified managed class-name keys and object-tree text and ordinal keys. Alternatively configure
-`property_aliases: {ClrFullClassName: 'type:FullName', ClrClassName: 'type:Name'}` in `wintestkit.yaml`. Both require
-authorized attachment. Confirm values in Spy; use the ItemStatus alias above as a fallback.
+Run `python scripts/codemods/locator_lists.py PATH...` from the repository root. Add `--check`
+to report changes without writing them. The codemod rewrites declarations and finder calls,
+including old property names, label-style Name values, boolean strings and wildcard strings such
+as `Save*` to `re.compile(r"^Save.*\Z", re.DOTALL)`. It uses `AsText` for number-like strings.
+It skips virtual environments, hidden folders and hardlinked files, and prints calls it could not
+rewrite and non-literal values for review. Review the output and run the tests.
 
 Input is limited to 10 MiB. DTD/entity declarations and malformed XML are rejected. This parser
 does not execute XML or resolve external entities. It reads properties only from each mapped
@@ -647,6 +601,8 @@ A data-driven loop over a table becomes a parametrized test:
         ("", "", "Invalid credentials"),
     ],
 )
+def test_sign_in(username, password, message):
+    pass
 ```
 
 ## Suggested order

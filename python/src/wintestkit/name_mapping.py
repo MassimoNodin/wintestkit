@@ -130,7 +130,7 @@ def _literal(value: Any) -> str:
             literal = repr(pattern)
         return f"re.compile({literal}, re.DOTALL)"
     if isinstance(value, str):
-        if value.count('"') > value.count("'"):
+        if '"' in value and "'" not in value:
             return repr(value)
         return json.dumps(value, ensure_ascii=False)
     return repr(value)

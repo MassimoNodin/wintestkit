@@ -507,3 +507,11 @@ def test_imported_wildcards_are_escaped_and_anchored(tmp_path: Path) -> None:
     assert pattern.fullmatch("Save [draft]x done")
     assert not pattern.fullmatch("prefix Save [draft]x done")
     assert not pattern.fullmatch("Save draftx done")
+
+
+def test_generated_string_quote_preference():
+    from wintestkit.name_mapping import _literal
+
+    assert _literal("Save") == '"Save"'
+    assert _literal('say "hello"') == "'say \"hello\"'"
+    assert _literal("both \" and '").startswith('"')

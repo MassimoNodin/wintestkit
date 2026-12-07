@@ -12,7 +12,7 @@ No application source changes or image matching are required.
 | [Getting started](getting-started.md) | Install, create a project, write and run the first test |
 | [Pages and elements](pages-and-elements.md) | `Page`, `Window`, `Element`, `Elements`, `within`, organizing pages |
 | [Locators for WPF](locators-for-wpf.md) | Strict matching, diagnostics, locator strategies, lists, grids, dialogs |
-| [Property matching](property-matching.md) | WPF properties, `where={...}`, Property-name find helpers |
+| [Property matching](property-matching.md) | Written property names, values, and find helpers |
 | [Managed inspection](managed-inspection.md) | Agent attachment, managed properties, security and writes |
 | [Actions and assertions](actions-and-assertions.md) | Every action, auto-waiting, `expect`, timeouts |
 | [WebView2 content](webview2-content.md) | Pages, elements and shadow roots of web content hosted in the app (`wintestkit[web]`) |

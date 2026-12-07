@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import os
 import re
 import stat
@@ -53,6 +54,17 @@ KEYWORDS = {
 
 
 FINDERS = {"find_child", "find_all_children", "find", "to_locator"}
+
+
+def string_literal(value: str) -> str:
+    """Render a Python string with the same quote preference as the formatter."""
+    if '"' in value and "'" not in value:
+        return repr(value)
+    return json.dumps(value, ensure_ascii=False)
+
+
+def literal(value: object) -> str:
+    return string_literal(value) if isinstance(value, str) else repr(value)
 
 
 def convert(source: str, path: str = "<source>") -> tuple[str, list[str], int]:
@@ -164,29 +176,17 @@ def convert(source: str, path: str = "<source>") -> tuple[str, list[str], int]:
                         for canonical, item in converted:
                             if isinstance(item, re.Pattern):
                                 pattern = item.pattern
-                                if (
-                                    '"' not in pattern
-                                    and "\n" not in pattern
-                                    and "\r" not in pattern
-                                ):
-                                    literal = f'r"{pattern}"'
-                                elif (
-                                    "'" not in pattern
-                                    and "\n" not in pattern
-                                    and "\r" not in pattern
-                                ):
-                                    literal = f"r'{pattern}'"
-                                else:
-                                    literal = repr(pattern)
-                                rendered_value = f"re.compile({literal}, re.DOTALL)"
+                                pattern = pattern.replace("\\\n", r"\n").replace("\\\r", r"\r")
+                                literal_pattern = 'r"' + pattern.replace('"', r"\"") + '"'
+                                rendered_value = f"re.compile({literal_pattern}, re.DOTALL)"
                                 needs.add("re")
                             elif isinstance(item, AsText):
-                                rendered_value = f"AsText({item.text!r})"
+                                rendered_value = f"AsText({string_literal(item.text)})"
                                 needs.add("AsText")
-                            elif canonical == old and item == value:
+                            elif type(item) is type(value) and item == value:
                                 rendered_value = original(value_node)
                             else:
-                                rendered_value = repr(item)
+                                rendered_value = literal(item)
                             pairs_out.append((canonical, rendered_value))
                     else:
                         canonical = LEGACY_NAMES.get(key, old)
@@ -219,10 +219,10 @@ def convert(source: str, path: str = "<source>") -> tuple[str, list[str], int]:
                     return generic()
                 args = [cache.get(id(arg), original(arg)) for arg in node.args]
                 if len(pairs_out) == 1:
-                    args[offset : offset + 2] = [repr(pairs_out[0][0]), pairs_out[0][1]]
+                    args[offset : offset + 2] = [string_literal(pairs_out[0][0]), pairs_out[0][1]]
                 else:
                     args[offset : offset + 2] = [
-                        "[" + ", ".join(repr(k) for k, _ in pairs_out) + "]",
+                        "[" + ", ".join(string_literal(k) for k, _ in pairs_out) + "]",
                         "[" + ", ".join(v for _, v in pairs_out) + "]",
                     ]
                 args.extend(
@@ -286,8 +286,10 @@ def convert(source: str, path: str = "<source>") -> tuple[str, list[str], int]:
 
         def shape(items: list[tuple[str, str]]) -> str:
             if len(items) == 1:
-                return f"{items[0][0]!r}, {items[0][1]}"
-            return f"[{', '.join(repr(k) for k, _ in items)}], [{', '.join(v for _, v in items)}]"
+                return f"{string_literal(items[0][0])}, {items[0][1]}"
+            names = ", ".join(string_literal(k) for k, _ in items)
+            values = ", ".join(v for _, v in items)
+            return f"[{names}], [{values}]"
 
         try:
             if node.args or any(k.arg is None for k in node.keywords):

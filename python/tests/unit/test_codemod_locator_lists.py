@@ -1,5 +1,6 @@
 """Tests for the locator source codemod."""
 
+import ast
 import importlib.util
 import os
 import sys
@@ -44,7 +45,7 @@ def test_shapes_order_nested_and_alternatives():
     assert not reports and count == 2
     assert (
         result
-        == "wtk.Button(['Name', 'ValueValue'], [f(), v], within=Element('Name', \"P\"), timeout=2, any_of=[('AutomationId', \"x\"), (['Name', 'HelpText'], [\"y\", \"z\"])])"
+        == 'wtk.Button(["Name", "ValueValue"], [f(), v], within=Element("Name", "P"), timeout=2, any_of=[("AutomationId", "x"), (["Name", "HelpText"], ["y", "z"])])'
     )
     assert codemod.convert(result)[0] == result
 
@@ -53,10 +54,7 @@ def test_filter_and_window():
     result, _, _ = codemod.convert(
         'x.filter(name="A", class_name="B"); Window(title="X", process=p)'
     )
-    assert (
-        result
-        == "x.filter(['Name', 'ClassName'], [\"A\", \"B\"]); Window('Name', \"X\", process=p)"
-    )
+    assert result == 'x.filter(["Name", "ClassName"], ["A", "B"]); Window("Name", "X", process=p)'
     source = 'x.filter(name="a", other=1)'
     assert codemod.convert(source)[0] == source
 
@@ -82,13 +80,13 @@ def test_skips(source, reason):
 def test_decorated_functions_remain_intact():
     source = '@pytest.mark.parametrize("x", [1])\ndef f(x):\n    return Element(name=x)\n'
     result, _, _ = codemod.convert(source)
-    assert result == source.replace("name=x", "'Name', x")
+    assert result == source.replace("name=x", '"Name", x')
 
 
 def test_calls_in_decorators():
     source = '@mark.parametrize("x", [Element(name="A")])\ndef f(x):\n    pass\n'
     result, _, count = codemod.convert(source)
-    assert result == source.replace('name="A"', "'Name', \"A\"")
+    assert result == source.replace('name="A"', '"Name", "A"')
     assert count == 1
 
 
@@ -136,7 +134,7 @@ def test_discovery_prunes_protected_directories(tmp_path, monkeypatch, capsys):
         path.write_bytes(source)
     (tmp_path / "env2/pyvenv.cfg").write_text("", encoding="utf-8")
     assert run_codemod(monkeypatch, tmp_path) == 0
-    assert (tmp_path / paths[0]).read_bytes() == b"Button('Name', \"A\")\n"
+    assert (tmp_path / paths[0]).read_bytes() == b'Button("Name", "A")\n'
     for name in paths[1:]:
         assert (tmp_path / name).read_bytes() == source
     output = capsys.readouterr().out
@@ -176,23 +174,23 @@ def test_rewrite_replaces_file_and_preserves_crlf(tmp_path, monkeypatch):
     path.write_bytes(b'Button(name="A")\r\npass\r\n')
     inode = path.stat().st_ino
     assert run_codemod(monkeypatch, path) == 0
-    assert path.read_bytes() == b"Button('Name', \"A\")\r\npass\r\n"
+    assert path.read_bytes() == b'Button("Name", "A")\r\npass\r\n'
     assert path.stat().st_ino != inode
 
 
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        ("find_child(p, 'WndClass', 'Dialog')", "'ClassName', 'Dialog'"),
-        ("find_child(p, 'ControlId', 42)", "'AutomationId', '42'"),
-        ("find_child(p, 'Visible', 'True')", "'IsVisible', True"),
-        ("find_child(p, 'Enabled', 'False')", "'IsEnabled', False"),
-        ("find_child(p, 'VisibleOnScreen', 'True')", "'VisibleOnScreen', True"),
-        ("find_child(p, 'WPFControlOrdinalNo', '2')", "'WPFControlOrdinalNo', 2"),
-        ("find_child(p, 'DataContext.Count', '42')", "AsText('42')"),
-        ("find_child(p, 'WndCaption', '&Save && Exit')", "'Name', 'Save & Exit'"),
+        ("find_child(p, 'WndClass', 'Dialog')", "\"ClassName\", 'Dialog'"),
+        ("find_child(p, 'ControlId', 42)", '"AutomationId", "42"'),
+        ("find_child(p, 'Visible', 'True')", '"IsVisible", True'),
+        ("find_child(p, 'Enabled', 'False')", '"IsEnabled", False'),
+        ("find_child(p, 'VisibleOnScreen', 'True')", '"VisibleOnScreen", True'),
+        ("find_child(p, 'WPFControlOrdinalNo', '2')", '"WPFControlOrdinalNo", 2'),
+        ("find_child(p, 'DataContext.Count', '42')", 'AsText("42")'),
+        ("find_child(p, 'WndCaption', '&Save && Exit')", '"Name", "Save & Exit"'),
         ("find_child(p, 'WndClass', 'Dial*')", 're.compile(r"^Dial.*\\Z", re.DOTALL)'),
-        ("find_child(p, 'Name', 'WPFObject(\"Button\", \"OK\", 2)')", "'WPFControlOrdinalNo'"),
+        ("find_child(p, 'Name', 'WPFObject(\"Button\", \"OK\", 2)')", '"WPFControlOrdinalNo"'),
     ],
 )
 def test_legacy_finder_conversion_is_idempotent(tmp_path, monkeypatch, source, expected):
@@ -201,5 +199,33 @@ def test_legacy_finder_conversion_is_idempotent(tmp_path, monkeypatch, source, e
     assert run_codemod(monkeypatch, path) == 0
     result = path.read_text(encoding="utf-8")
     assert expected in result
+    assert run_codemod(monkeypatch, path) == 0
+    assert path.read_text(encoding="utf-8") == result
+
+
+def test_generated_strings_and_source_values(tmp_path, monkeypatch):
+    path = tmp_path / "quotes.py"
+    path.write_text("Button(name='Save')\nfind_child(p, 'WndCaption', '&Save')\n", encoding="utf-8")
+    assert run_codemod(monkeypatch, path) == 0
+    result = path.read_text(encoding="utf-8")
+    assert result == 'Button("Name", \'Save\')\nfind_child(p, "Name", "Save")\n'
+    assert run_codemod(monkeypatch, path) == 0
+    assert path.read_text(encoding="utf-8") == result
+    assert codemod.string_literal('say "hi"') == "'say \"hi\"'"
+    assert ast.literal_eval(codemod.string_literal("both \" and '")) == "both \" and '"
+
+
+def test_wildcard_regex_with_quotes_and_newlines(tmp_path, monkeypatch):
+    import re
+
+    path = tmp_path / "regex.py"
+    value = 'A"\\B\n*'
+    path.write_text(f"find_child(p, 'WndClass', {value!r})\n", encoding="utf-8")
+    assert run_codemod(monkeypatch, path) == 0
+    result = path.read_text(encoding="utf-8")
+    assert 're.compile(r"' in result
+    call = ast.parse(result).body[-1].value
+    pattern = eval(compile(ast.Expression(call.args[2]), "<test>", "eval"), {"re": re})
+    assert pattern.fullmatch('A"\\B\nanything')
     assert run_codemod(monkeypatch, path) == 0
     assert path.read_text(encoding="utf-8") == result

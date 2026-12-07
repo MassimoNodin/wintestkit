@@ -208,7 +208,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
 - **Labels are code.** A row's label is exactly what the Python library reads, so anything Spy shows can be
   pasted into code and resolves to the same object. A lone argument is the object's `x:Name`; otherwise the
   label is the runtime type and the text (`WPFObject("Button", "Save")`, with `""` written out for an empty
-  text), and an index (`wpf:Ordinal`, the 1-based place among siblings of the same type) is added only when
+  text), and an index (`WPFControlOrdinalNo`, the 1-based place among siblings of the same type) is added only when
   the type and text repeat among siblings. An unreadable text (redacted or a throwing getter) is told apart
   by the index alone. The Properties view shows the label as **Name**, the label chain from the process as
   **FullName** (`Process("app.exe").WPFObject(...)...`, which `from_label` reads back) and the parent's label

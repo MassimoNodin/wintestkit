@@ -380,7 +380,7 @@ uv run wtk compare .wtk-uia/results.json .wtk-auto/results.json --baseline-uia
 
 `WTK_BACKEND` overrides local and shared configuration for each process. Preserve any prior value
 and restore it instead of removing it if needed. A failing UIA run is expected when tests use
-`clr:*` or `type:*` managed keys. `--baseline-uia` marks the specific D8 InvalidLocatorError as
+managed property names. `--baseline-uia` marks the specific D8 InvalidLocatorError as
 **expected under uia**; these baseline failures are not auto regressions. Fixes can include them.
 Regressions are baseline passes that fail or error in auto and yield exit code 1. Still-failing,
 only-in-one, and other outcome changes need review too: a passing exit code alone does not prove

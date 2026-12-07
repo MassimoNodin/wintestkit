@@ -1,18 +1,18 @@
 # Managed inspection
 
 The WPF backend uses an injected agent to search and act on the WPF tree and inspect managed
-type, member, dependency-property and binding information. Managed `where` keys also work on
+type, member, dependency-property and binding information. Managed property names also work on
 `Window` selectors. They require a WPF window with `backend: auto`; the UIA backend rejects
 them. Injection requires no application changes, but is **not zero-impact**. Only attach to
 applications you are authorized to instrument.
 
 ## Reading values
 
-Use `element.get("clr:DataContext.Label")` or `element.get("type:FullName")` to read
+Use `element.get("DataContext.Label")` or `element.get("ClrFullClassName")` to read
 managed values, including on peerless elements. Configured property aliases also work. Use
 `expect(element).to_have_property(name, expected)` or `element.wait_for_property(name, expected)`
 to wait for a value; compiled regular expressions match strings. Unqualified names read UIA
-properties instead. `type:Is` is a locator predicate, not a readable value. Redacted members
+properties instead. `ClrInstanceOf` is a locator predicate, not a readable value. Redacted members
 cannot be read. As with Spy, reading managed properties executes application getters, which can
 have side effects.
 
@@ -44,7 +44,7 @@ WPF can find hidden descendants of collapsed expanders and peerless elements tha
 omit. Peerless elements require mouse actions. DataGrid row/cell reads and counts still use
 UIA Grid patterns, and mouse row selection may use a row header or pattern fallback.
 The elements `row()`, `cell()` and `find_row()` return come from UIA, but managed reads and
-`where` conditions on them (`cell.get('clr:DataContext.Name')`, `type:Name@DataContext`) go
+locator conditions on them (`cell.get('DataContext.Name')`, `DataContext.ClrClassName`) go
 through the WPF object behind them, like on any other element of a WPF window. An off-screen row,
 cell or list item that is realized is scrolled into view through its ScrollItem pattern or its
 row's, and otherwise by the agent, even when its peer does not offer the pattern.
@@ -342,37 +342,26 @@ with password characters. Other elements, including windows and panels without a
 peer, are not protected, so their bindings, text and member values are readable unless a
 redaction name matches. Add application-specific names with `redact_names`. Matching names
 may over-redact benign values, while name-based rules cannot identify every secret. Do not
-put secrets in locator `where` clauses, logs, or test data merely because redaction exists.
+put secrets in locators, logs, or test data merely because redaction exists.
 Non-secret type identity and permitted base members of protected controls remain available;
 redaction does not hide every property of a sensitive control.
 
 ## Managed locators
 
-Use qualified keys observed in Spy, for example:
+Use [written property names](property-matching.md#property-names) observed in Spy:
 
 ```python
 # pseudo-code
-Element(automation_id='Order', where={'type:FullName': 'Example.OrderView'})
-Element(where={'type:Is': 'Example.BaseView'})
-Element(automation_id='Order', where={'clr:DataContext.Status': 'Ready'})
-Element(automation_id='Order', where={'field:State': 'Ready'})
-Element(automation_id='Order', where={'dp:PresentationFramework|System.Windows.FrameworkElement::Tag': 'Ready'})
-Element(automation_id='Order', where={'clr:DataContext.Rows[3].Value': 'Ready'})
-Element(automation_id='Order', where={'type:Name@DataContext': 'OrderViewModel'})
-Element(automation_id='Order', where={'clr:DataContext.PersistId': AsText('15')})
+from wintestkit import AsText, Element
+
+order = Element(["AutomationId", "DataContext.Status"], ["Order", "Ready"])
+base = Element("ClrInstanceOf", "Example.BaseView")
+row = Element("Parent.(Grid.Row)", 2)
+amount = Element("DataContext.PersistId", AsText("15"))
 ```
 
-`type:` accepts `Name`, `FullName`, `AssemblyName`, `AssemblyQualifiedName`, or `BaseTypes`.
-`type:Is` matches a loaded type or a derived type by its exact full name and requires an agent query.
-`wpf:Text` and `wpf:Ordinal` read the text and same-type position of an element in the
-[object tree](#the-object-tree).
-`clr:` traverses properties separated by dots; `field:` starts with a field and continues
-with properties. Escape a literal dot as `\.` and a backslash as `\\` in the key (double
-backslashes again in ordinary Python string literals). `dp:` uses
-`assembly|owner-type::property` followed optionally by slash-separated property segments;
-escape literal slashes as `\/` and backslashes as `\\` in those segments. Paths allow at
-most eight segments and 1,024 UTF-8 bytes; whitespace and method calls are not
-supported. Do not guess paths or dependency owners.
+Paths read properties or fields, accept indexers and attached properties, and can execute
+application getters. `ClrInstanceOf` matches the named type or a derived type. Do not guess paths.
 
 ### WinForms controls
 
@@ -382,48 +371,42 @@ limits. This is what a suite needs when a control exposes native .NET members (a
 
 ```python
 # pseudo-code
-chart = find_child(window, "WinFormsControlName", "chart1")
-chart.get("clr:SeriesCount")                  # 3
-chart.get("clr:Footer.Text")                  # "Page 1 of 2"
-chart.get("clr:Series[1].Title")              # indexers and nested types work as on WPF
-chart.get("type:Name")                        # "SeriesChartControl"
-expect(chart).to_have_property("clr:SeriesCount", 3)
-Element(where={"type:Name": "SeriesChartControl", "clr:SeriesCount": 5})
+chart = find_child(window, "AutomationId", "chart1")
+chart.get("SeriesCount")                  # 3
+chart.get("Footer.Text")                  # "Page 1 of 2"
+chart.get("Series[1].Title")              # indexers and nested types work as on WPF
+chart.get("ClrClassName")                        # "SeriesChartControl"
+expect(chart).to_have_property("SeriesCount", 3)
+Element(["ClrClassName", "SeriesCount"], ["SeriesChartControl", 5])
 ```
 
 - **Where it works.** A control found by UI Automation in a WinForms window, in a window that holds it
-  through a WPF `WindowsFormsHost`, or by a managed `where` on either. A UI Automation element is mapped
+  through a WPF `WindowsFormsHost`, or by a managed property on either. A UI Automation element is mapped
   by its window handle (`Control.FromHandle`) and its members are read on the thread that owns the
   control. A control without a window handle of its own (a tool strip item, a control drawn by its
-  parent) cannot be mapped from a UI Automation element; find it by a managed `where` from its
+  parent) cannot be mapped from a UI Automation element; find it by a managed property from its
   parent instead.
 - **Attaching.** The first managed key attaches the agent on demand under the same rules as for a WPF
   process (same user, session and integrity; `inspector.attach: manual` refuses and says to attach
   first). A WinForms process needs no WPF UI; `wtk doctor --agent` checks it. Lookups that use only
   UI Automation properties never attach.
-- **`where` on WinForms windows.** A link with a managed key (`clr:`, `field:`, `type:`, `wpf:`) is
-  matched by the agent below the window, a control or a `WindowsFormsHost`. The search uses the UIA
-  form of the link: depth counts `Control.Controls` levels (1 is the direct children),
-  `WPFControlText` is the UIA name and `WPFControlOrdinalNo` a zero-based index over all matches. In a
-  WPF window the hosted control is one object-tree level below its `WindowsFormsHost`.
-- **Names.** `WinFormsControlName` is `automation_id`. UI Automation reports a control's `Name` as its
-  AutomationId, and the agent reads `automation_id` of a control (or tool strip item) as its `Name`, so
-  both give the same result; without the agent the UIA value is used. `ClrClassName` and
-  `ClrFullClassName` are `type:Name` and `type:FullName` of the control's runtime type. `wpf:Text`
-  is the control's `Text` and `wpf:Ordinal` its 1-based position among siblings of the same type;
-  a password box has no readable text.
+- **Managed matching.** A managed property can be searched by the agent below a window,
+  control or `WindowsFormsHost`. Depth counts `Control.Controls` levels in WinForms windows.
+- **Names.** `AutomationId` identifies the control; `ClrClassName` and `ClrFullClassName`
+  describe its runtime type. `WPFControlText` and `WPFControlOrdinalNo` describe text and position.
+
 - **Safety.** Reads execute the control's getters on its UI thread under the usual time limit; a
   getter that throws is unreadable for that candidate, not a failure of the search. A password text
   box and the names in `inspector.redact` are redacted, and a password box never matches a value.
   Writes and method calls (`set_property`, `call`) need the same allowlist entries, naming the
-  control's full type, and are audited. `dp:` keys have no meaning on WinForms.
+  control's full type, and are audited. `` keys have no meaning on WinForms.
 - **Limits.** The Spy tree does not show a hosted control below its `WindowsFormsHost` node (pick it
   with the pointer), and `parent` of a hosted control stops at the host's container.
 
 ### Indexers
 
 A property or field name can end in an indexer, `Name[3]`: the integer applies to the member's
-value, and `el.get('clr:DataContext.Rows[3].Value')` and `where` conditions read through it.
+value, and `el.get('DataContext.Rows[3].Value')` and locator conditions read through it.
 The index is a 32-bit integer of up to nine digits and counts as part of its segment, so it uses
 no extra segment and the eight-segment and 1,024-byte limits are unchanged. The .NET spelling
 `Items.Item[0].Name` means `Items[0].Name`. An indexer follows an ordinary member name and takes
@@ -434,32 +417,24 @@ The value must be an array, an `IList`/`IList<T>`, an object with a default inde
 `int` (such as a `Dictionary<int, V>`), or any other `IEnumerable`, which is enumerated up to
 the index (at most 10,000 items, within the request deadline). Multidimensional arrays are not
 indexable. A negative or out-of-range index is a read error, `index out of range`, for
-`el.get(...)` and a non-match, not an error, inside `where`. A null collection is a
-`nullIntermediate` result in `get()` and a non-match in `where`. Redaction applies to the
+`el.get(...)` and a non-match, not an error, in locators. A null collection is a
+`nullIntermediate` result in `get()` and a non-match in locators. Redaction applies to the
 member name as before.
 
 ### The type of a nested value
 
-`type:<Facet>@<path>` reads the runtime type of the value at a managed path, for example
-`type:Name@DataContext` (the short class name of the DataContext, such as `OrderViewModel`) or
-`type:FullName@DataContext.Items[0]`. `<Facet>` is one of `Name`, `FullName`, `AssemblyName`,
-`AssemblyQualifiedName` or `BaseTypes`; `<path>` uses the `clr:` syntax and counts towards the
-eight-segment limit together with the type segment (up to seven properties). It works in `where`
-(exact, regular expression, wildcards through the [find helpers](property-matching.md)) and in
-`el.get('type:Name@DataContext')`. The type is the runtime type, not the declared one. A null
-value has no type: the key is a non-match in `where` and `nullIntermediate` in `get()`.
-`type:Is` cannot be nested.
+`DataContext.ClrClassName` and `DataContext.ClrFullClassName` read the runtime type of a nested
+value. A null intermediate cannot match. See [property names](property-matching.md#property-names).
 
 ### Comparing by text
 
-Ordinary `where` values are exactly typed: `15` matches an integer, `'15'` only a string.
+Ordinary locator values are exactly typed: `15` matches an integer, `'15'` only a string.
 `AsText('15')` (`from wintestkit import AsText`) compares the managed value's invariant-culture
 text instead, for suites that supply numbers and booleans as strings: `AsText('15')` matches
 the integer 15, `AsText('True')` (any case) the boolean true, and an enum matches its name or
 its integer text. A decimal or double also matches the same number with other trailing zeros
 (`AsText('1.5')` matches `1.50m`); integers do not (`'015'` is not 15). Null never matches, and
-objects, collections and truncated strings cannot be compared. It applies to `clr:`, `field:`,
-`dp:` and `type:` keys only.
+objects, collections and truncated strings cannot be compared. It applies to managed values.
 
 ### The object tree
 
@@ -473,7 +448,7 @@ tree, which `tree="objects"` selects for any locator (`Element`, `Elements`, typ
 
 ```python
 # pseudo-code
-Element(automation_id='Save', tree='objects', depth=2, where={'wpf:Text': 'Save', 'wpf:Ordinal': 2})
+Element(["AutomationId", "WPFControlText", "WPFControlOrdinalNo"], ["Save", "Save", 2], tree="objects", depth=2)
 ```
 
 - **The tree.** The WPF visual tree, with every popup as a root of its own. An element is hidden when its
@@ -488,26 +463,26 @@ Element(automation_id='Save', tree='objects', depth=2, where={'wpf:Text': 'Save'
   (the `HwndSource` level, labelled `HwndSource: <root visual x:Name, else type>`, with the window title as its text). From
   an `App`, depth 1 is the window nodes, depth 2 the root visuals and depth 3 their children. From a window or
   a page without a root element, depth 1 is the root visual itself, so it can match. A window node matches
-  `type:Name`, `wpf:Text` and `wpf:Ordinal` (its place among the window nodes with the same label); any other managed
+  `ClrClassName`, `WPFControlText` and `WPFControlOrdinalNo` (its place among the window nodes with the same label); any other managed
   key is a member of an element, which a window node is not. A window node and the root visual below it are one element, counted
   once.
-- **`wpf:Ordinal`** is the element's 1-based position among its object-tree siblings of the same runtime
+- **`WPFControlOrdinalNo`** is the element's 1-based position among its object-tree siblings of the same runtime
   type, in visual order. The text plays no part. It reads as an integer; `AsText('2')` and regular
   expressions work as for any managed value.
-- **`wpf:Text`** is the text an element shows: a `TextBlock` (and subclasses) and `TextBoxBase`
+- **`WPFControlText`** is the text an element shows: a `TextBlock` (and subclasses) and `TextBoxBase`
   descendants give their `Text`, a `Window` its `Title`, a `HeaderedContentControl` the first non-empty of
   `Content` and `Header`, a `HeaderedItemsControl` its `Header`, a `ContentControl` or `ContentPresenter` its
   `Content`; any other class gives `''`. A value becomes text like this: a string stays as it is, an element
-  contributes its own `wpf:Text` (never its `ToString`), null is `''`, and any other object is its
+  contributes its own `WPFControlText` (never its `ToString`), null is `''`, and any other object is its
   `ToString()` if its runtime type overrides it (declared on anything but `System.Object`) and `''` otherwise.
   When a content or header value is a non-string, non-element object without a `ToString` override, the first matching content presenter in the visual subtree supplies the first non-empty visible `TextBlock` or `AccessText` text in its template. A `DataGridRow` supplies the first non-empty text from realized cells in column display order, skipping columns that are not visible. The visual walk is limited to 2,000 nodes.
 
 Reading text runs application getters and `ToString` overrides, with the same safeguards as other managed
 reads: the per-request time limit, redaction (a protected identity such as a `PasswordBox`, or a member or
 type name matching a redaction rule, gives a redacted result instead of text), and exception capture (a throwing
-`ToString` is an unreadable value with the sanitized error). A password field never matches a `wpf:Text`
-condition, so it does not fail a search that passes it. `wpf:Text` and
-`wpf:Ordinal` work in `where`, in `el.get(...)` and in aliases.
+`ToString` is an unreadable value with the sanitized error). A password field never matches a `WPFControlText`
+condition, so it does not fail a search that passes it. `WPFControlText` and
+`WPFControlOrdinalNo` work in locators, in `el.get(...)` and in aliases.
 
 Agent queries search the combined WPF tree, including elements without UIA peers.
 The agent returns at most 200 matches. A traversal that does not fit one request's time and
@@ -516,13 +491,13 @@ so very large trees are searched completely; the whole search stays within the l
 timeout, and the agent stops a single search at 250,000 elements. A query therefore either
 completes, or raises a limit error when it runs out of time or elements; 200 incomplete matches
 are returned because ambiguity is already evident.
-Within one search a path such as `clr:DataContext.Status` is evaluated once per distinct
+Within one search a path such as `DataContext.Status` is evaluated once per distinct
 intermediate object (elements sharing a DataContext read it once), type and identity conditions
 run before member reads, and per-type member lookups are cached. A path is finite, so an object
 met twice on it is not a cycle: an element that is its own DataContext (`DataContext = this`) or a view
 model that points back at its view reads normally inside a search. Managed keys require `backend: auto` and a WPF window; they are not supported by the UIA
 backend. Equality and regular expressions use the
-normal `where` matching rules; managed scalar comparison distinguishes booleans from numbers
+normal locator matching rules; managed scalar comparison distinguishes booleans from numbers
 and supports enum names or integer values. Redacted, unsupported or ambiguous values cannot
 be treated as ordinary matches. See [property matching](property-matching.md).
 
@@ -543,7 +518,7 @@ not a search: it still raises when the value cannot be read.
 
 ```powershell
 wtk inspect --managed --json
-wtk inspect --managed --read-managed 'type:FullName' --json
+wtk inspect --managed --read-managed 'ClrFullClassName' --json
 ```
 
 `--managed` explicitly attaches temporarily and lists metadata even in manual mode;

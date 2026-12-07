@@ -63,7 +63,7 @@ tests/                   intent calls (`standard.add_one_to(n)`, `open_page`) an
   into element paths only inside `expect(...)`.
 - Locators were confirmed with `uv run wtk inspect --depth 8` against Windows Calculator. Operator
   and display-control groups have an AutomationId in Standard and Scientific but only a name in
-  Programmer, so their roots use `control_type="Group"` plus `name`.
+  Programmer, so their roots use `"ControlType", "Group"` plus `Name`.
 - `uv run wtk check pages/standard.py` (and `scientific.py`, `programmer.py` with that mode
   open) resolves every element; the three navigation items exist only while the navigation pane is
   open; with the pane closed `wtk check` reports them as `✗` (broken/moved, exit 1) because they are
