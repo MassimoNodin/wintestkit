@@ -164,3 +164,9 @@ after an interrupted first run, reinstall `comtypes` in the environment.
 ### Inspector request timing
 
 Set `WTK_INSPECTOR_TRACE` to a writable CSV file path before starting Python to append inspector request timings. Each headerless row contains the UTC completion timestamp, request method, duration in seconds, and outcome code. Request parameters, values, and response contents are never recorded. Tracing is disabled by default.
+
+To print pasteable object-tree labels for the running application, use `wtk inspect --objects`.
+Each line shows one label step and its runtime type. Join the indented steps with dots after
+`Process("name")` to use the path with `from_label`. Use `--window TITLE` to select a window,
+`--depth N` to change the default depth of 8, or `--max-nodes N` to change the default limit of
+2000. A final line reports omitted branches when a limit is reached.
