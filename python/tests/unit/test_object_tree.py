@@ -339,7 +339,6 @@ def test_find_child_on_a_uia_window_uses_the_uia_form(monkeypatch):
     from wintestkit import runtime
     from wintestkit.app import App
     from wintestkit.engine import query
-    from wintestkit.errors import AmbiguousMatchWarning
 
     monkeypatch.setenv("WTK_BACKEND", "uia")
     runtime.reset()
@@ -349,8 +348,7 @@ def test_find_child_on_a_uia_window_uses_the_uia_form(monkeypatch):
     window = FakeElement("Window", "Demo", children=[ok, other])
     app = object.__new__(App)
     monkeypatch.setattr(app, "top_level_windows", lambda: [window])
-    with pytest.warns(AmbiguousMatchWarning):
-        assert find_child(app, "WPFControlText", "OK", 2).resolve_once() is ok
+    assert find_child(app, "WPFControlText", "OK", 2).resolve_once() is ok
     # A UIA ordinal is the zero-based index into all results, as before.
     ordinal = find_child(app, ["WPFControlText", "WPFControlOrdinalNo"], ["OK", 2], 2)
     assert ordinal.resolve_once() is other

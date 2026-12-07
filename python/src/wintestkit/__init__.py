@@ -65,6 +65,8 @@ if TYPE_CHECKING:
     from wintestkit.finders import find as find
     from wintestkit.finders import find_all_children as find_all_children
     from wintestkit.finders import find_child as find_child
+    from wintestkit.finders import find_child_ex as find_child_ex
+    from wintestkit.finders import find_ex as find_ex
     from wintestkit.managed import Decimal as Decimal
     from wintestkit.managed import Double as Double
     from wintestkit.managed import Enum as Enum
@@ -154,6 +156,8 @@ __all__ = [
     "find",
     "find_all_children",
     "find_child",
+    "find_child_ex",
+    "find_ex",
     "keyboard",
     "load_config",
     "log",
@@ -232,6 +236,8 @@ _LAZY: dict[str, tuple[str, str]] = {
     "find": ("wintestkit.finders", "find"),
     "find_all_children": ("wintestkit.finders", "find_all_children"),
     "find_child": ("wintestkit.finders", "find_child"),
+    "find_child_ex": ("wintestkit.finders", "find_child_ex"),
+    "find_ex": ("wintestkit.finders", "find_ex"),
     "load_config": ("wintestkit.config", "load_config"),
 }
 

@@ -259,7 +259,8 @@ mismatches as a diff.
 
 `to_have_property(name, expected, op=...)` compares with a condition: `"=="` (default), `"!="`, `"<"`, `"<="`, `">"`, `">="`,
 `"contains"` and `"not contains"` (the names `equal`, `notEqual`, `less`, `lessOrEqual`, `greater`, `greaterOrEqual`, `contains` and `notContains`
-work too). Order compares numbers numerically, also numeric text (`"10"` is greater than 9), and other strings alphabetically;
+work too, including `cmpEqual`, `cmpNotEqual`, `cmpLess`, `cmpLessOrEqual`, `cmpGreater`,
+`cmpGreaterOrEqual`, `cmpContains` and `cmpNotContains`, in any case). Order compares numbers numerically, also numeric text (`"10"` is greater than 9), and other strings alphabetically;
 `contains` looks for text in text or a member in a list. Values that cannot be ordered fail with the reason. Besides UIA
 properties and managed keys, `name` may be a pseudo-property:
 

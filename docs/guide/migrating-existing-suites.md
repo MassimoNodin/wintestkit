@@ -218,6 +218,11 @@ from wintestkit.finders import find_child
 button = find_child(page, "WPFControlName", re.compile(r"^Fancy.*Id\Z", re.DOTALL), depth=20)
 ```
 
+| Existing call | WinTestKit |
+|---|---|
+| `FindChild(props, values, depth, refresh)` | `find_child(parent, props, values, depth, refresh)`; `refresh` has no effect because elements re-resolve on every use. The same applies to `find_all_children` and `find`. |
+| `FindChildEx(props, values, depth, refresh, timeout_ms)` | `find_child_ex(parent, props, values, depth, refresh, timeout_ms)` waits for the element, then returns it even if missing. Test it with `exists()`. `find_ex` includes the parent. |
+
 `find_all_children` returns indexed, re-resolving results; reordering may change their identities.
 An App search includes its top-level windows. See [property matching](property-matching.md).
 
@@ -283,10 +288,12 @@ For example, use `IsEnabled`, `IsVisible`, `IsChecked`, `Value` and `DataContext
 
 | Old condition | WinTestKit `op` |
 |---|---|
-| `equal` | `"=="`; plain text, numbers and booleans are compared by value (`"True"` equals `True`, `"15"` equals 15) |
-| `notEqual` | `"!="` |
-| `contains` | `"contains"`: text in text, or a member of a list (`wItemList` is text: substrings) |
-| `lessOrEqual`, `greaterOrEqual` | `"<="`, `">="`: numbers (also numeric text) numerically, other text alphabetically |
+| `equal`, `cmpEqual` | `"=="`; plain text, numbers and booleans are compared by value (`"True"` equals `True`, `"15"` equals 15) |
+| `notEqual`, `cmpNotEqual` | `"!="` |
+| `contains`, `cmpContains` | `"contains"`: text in text, or a member of a list (`wItemList` is text: substrings) |
+| `lessOrEqual`, `greaterOrEqual`, `cmpLessOrEqual`, `cmpGreaterOrEqual` | `"<="`, `">="`: numbers (also numeric text) numerically, other text alphabetically |
+
+`less`, `greater` and `notContains` also accept the `cmp` prefix. Condition names are case-insensitive.
 
 `expect(el).to_have_property(name, expected, op=...)` takes the new names directly (see
 [property conditions](actions-and-assertions.md#property-conditions)); `check_property` is the migration form of it.

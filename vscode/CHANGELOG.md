@@ -7,6 +7,9 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Checks:** Condition names accept the `cmp` prefix used by migrated suites.
+- **Finders:** Positional `refresh` and waiting `find_child_ex` / `find_ex` helpers support migrated searches.
+- **Finders:** Ambiguity warnings appear once and ignore matches inside the first match.
 - **Importer:** `Id` and `Index` produce TODOs for review instead of managed locator conditions.
 - **Check:** Indexed locators report when they pick from several matches.
 - **Initialization:** New shared configuration files show the default launch, timeout and backend settings.

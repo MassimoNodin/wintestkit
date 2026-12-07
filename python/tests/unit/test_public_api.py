@@ -79,6 +79,8 @@ EXPECTED = {
     "find",
     "find_all_children",
     "find_child",
+    "find_child_ex",
+    "find_ex",
     "keyboard",
     "load_config",
     "log",

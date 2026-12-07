@@ -50,6 +50,10 @@ def parse_condition(condition: str) -> Condition:
             f"The condition must be text. Check the condition.\nDetails: Received {condition!r}."
         )
     key = re.sub(r"[\s_-]+", "", condition).casefold()
+    if key.startswith("cmp"):
+        key = key[3:]
+        if not key.isalpha():
+            key = ""
     found = _NAMES.get(key)
     if found is None:
         raise ValueError(

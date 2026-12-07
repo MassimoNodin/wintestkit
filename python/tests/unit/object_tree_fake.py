@@ -90,7 +90,7 @@ class FakeInspector:
         return tuple(values), "read"
 
     def parent(self, object_id: str, generation: int, *, tree: str | None = None, deadline: float):
-        assert tree == "objects"
+        assert tree in (None, "objects")
         parent = self.nodes[object_id].parent
         return self.ref(parent) if parent is not None else None
 

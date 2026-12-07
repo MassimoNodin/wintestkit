@@ -28,6 +28,7 @@ from wintestkit.errors import (
     AmbiguousMatchWarning,
     AppNotRunningError,
     ElementNotFoundError,
+    InspectorError,
     InvalidLocatorError,
     LocatorError,
     UIAError,
@@ -180,6 +181,32 @@ def _first(locator: Locator) -> Locator:
     return first
 
 
+def _independent_match_count(candidates: list[Any]) -> int:
+    """Count matches outside the first match's subtree, with a bounded parent walk."""
+    if len(candidates) < 2:
+        return len(candidates)
+    first = candidates[0]
+    count = 1
+    remaining = 64
+    for candidate in candidates[1:]:
+        current = candidate
+        descendant = False
+        while remaining > 0:
+            remaining -= 1
+            try:
+                current = current.parent()
+            except (InspectorError, LocatorError, UIAError):
+                break
+            if current is None:
+                break
+            if first.same_as(current):
+                descendant = True
+                break
+        if not descendant:
+            count += 1
+    return count
+
+
 class _FirstElement(BoundElement):
     def __init__(self, page: Any, definition: Any, locator: Locator, *, warn: bool) -> None:
         super().__init__(page, definition, locator)
@@ -195,7 +222,7 @@ class _FirstElement(BoundElement):
                 "first. Use a more robust mapping: add identifying properties, scope it with "
                 "within=, or pass strict=True."
             )
-            log.warning(message)
+            log._report_warning(message)  # pyright: ignore[reportPrivateUsage]
             warnings.warn(message, AmbiguousMatchWarning, stacklevel=3)
 
     def resolve_once(self) -> Any:
@@ -206,7 +233,7 @@ class _FirstElement(BoundElement):
                 runtime.record_backend(element)
                 if self.definition.validate:
                     self.check_type(element)
-                self._warn(len(candidates))
+                self._warn(_independent_match_count(candidates))
                 return element
         return super().resolve_once()
 
@@ -216,10 +243,13 @@ def find_child(
     props: str | Sequence[str],
     values: Any,
     depth: int | None = 1,
+    refresh: bool = True,
     *,
     strict: bool = False,
 ) -> BoundElement:
     """Find a descendant lazily; depth 1 means direct children, None unlimited.
+
+    ``refresh`` is accepted for migration; bound elements re-resolve on every use.
 
     On WPF windows the search runs in the object tree (see ``to_locator``): depth counts its
     levels, and from an application depth 1 is the window nodes and depth 2 the root visuals.
@@ -247,9 +277,11 @@ def find_all_children(
     props: str | Sequence[str],
     values: Any,
     depth: int | None = 1,
+    refresh: bool = True,
 ) -> list[BoundElement]:
     """Snapshot matching descendants as indexed, re-resolving bound elements.
 
+    ``refresh`` has no effect: bound elements re-resolve on every use.
     Changes in tree order after this call can change what an index identifies.
     """
     result = _search(parent, to_locator(props, values, depth=depth))
@@ -257,13 +289,16 @@ def find_all_children(
 
 
 class _FindElement(_FirstElement):
-    def __init__(self, parent: BoundControl, descendant: BoundElement, locator: Locator) -> None:
+    def __init__(
+        self, parent: BoundControl, descendant: BoundElement, locator: Locator, *, strict: bool
+    ) -> None:
         super().__init__(
             descendant.page,
             descendant.definition,
             descendant.locator,
-            warn=not _explicit_ordinal(locator),
+            warn=not strict and not _explicit_ordinal(locator),
         )
+        self.strict = strict
         self.container = parent
         self.match_locator = locator
 
@@ -280,7 +315,17 @@ class _FindElement(_FirstElement):
         candidates = resolve_all(cast(Any, model)._scope(self.container.page), locator)
         if any(cast(Any, target).same_as(candidate) for candidate in candidates):
             descendants = resolve_all(cast(Any, model)._scope(self.page), self.locator)
-            self._warn(1 + len(descendants))
+            if self.strict and descendants:
+                raise AmbiguousElementError(
+                    Diagnostic(
+                        "ambiguous",
+                        "The parent and its descendants both match. Add identifying properties.",
+                        model.describe_target(self),
+                        "parent and descendants",
+                        1 + len(descendants),
+                    )
+                )
+            self._warn(_independent_match_count([target, *descendants]))
             return target
         return super().resolve_once()
 
@@ -290,21 +335,57 @@ def find(
     props: str | Sequence[str],
     values: Any,
     depth: int | None = 1,
+    refresh: bool = True,
+    *,
+    strict: bool = False,
 ) -> BoundElement:
     """Find the parent or its descendants, defaulting to a depth of 1.
 
+    ``refresh`` has no effect: bound elements re-resolve on every use.
     A bound parent is included. A Page or Scope without an element root starts at its window; on a
     WPF window the root visual is depth 1 of the object tree, so it can match; elsewhere the
     window itself cannot be included by the descendant resolver.
     """
-    child = find_child(parent, props, values, depth)
+    child = find_child(parent, props, values, depth, refresh, strict=strict)
     if isinstance(parent, PageObject):
         root = cast(Any, parent)._effective_root()
         if root is not None:
             parent = BoundElement(parent, root, cast(Any, model)._element_locator(parent, root))
     if isinstance(parent, BoundControl):
-        return _FindElement(parent, child, to_locator(props, values, depth=depth))
+        return _FindElement(parent, child, to_locator(props, values, depth=depth), strict=strict)
     return child
+
+
+def find_child_ex(
+    parent: BoundControl | PageObject | Scope | App,
+    props: str | Sequence[str],
+    values: Any,
+    depth: int | None = 1,
+    refresh: bool = True,
+    timeout_ms: float = 0,
+    *,
+    strict: bool = False,
+) -> BoundElement:
+    """Wait for a descendant and return its lazy element even if it is missing."""
+    result = find_child(parent, props, values, depth, refresh, strict=strict)
+    wait_property(result, "Exists", True, timeout_ms)
+    return result
+
+
+def find_ex(
+    parent: BoundControl | PageObject | Scope | App,
+    props: str | Sequence[str],
+    values: Any,
+    depth: int | None = 1,
+    refresh: bool = True,
+    timeout_ms: float = 0,
+    *,
+    strict: bool = False,
+) -> BoundElement:
+    """Wait for the parent or a descendant, returning its lazy element if missing."""
+    result = find(parent, props, values, depth, refresh, strict=strict)
+    wait_property(result, "Exists", True, timeout_ms)
+    return result
 
 
 # -- label steps: WPFObject(...) and Window(...) -------------------------------------------------

@@ -560,13 +560,11 @@ def test_window_node_class_finders_and_reads(fake, monkeypatch):
     assert check_property(node, "ClrClassName", "equal", "HwndSource", timeout=0)
     assert wait_property(node, "ClrFullClassName", full, 0)
     expect(node, timeout=0).to_have_property("ClrFullClassName", full)
-    with pytest.warns(Warning, match="matched"):
-        assert fake.resolve(find_child(fake.app, "ClrFullClassName", full, 30)) is fake.tree["main"]
-    with pytest.warns(Warning, match="matched"):
-        assert (
-            fake.resolve(find_child(fake.app, "ClrFullClassName", re.compile("HwndSource$"), 30))
-            is fake.tree["main"]
-        )
+    assert fake.resolve(find_child(fake.app, "ClrFullClassName", full, 30)) is fake.tree["main"]
+    assert (
+        fake.resolve(find_child(fake.app, "ClrFullClassName", re.compile("HwndSource$"), 30))
+        is fake.tree["main"]
+    )
     with pytest.raises(InvalidLocatorError, match="only once"):
         find_child(
             fake.app, ["Name", "ClrClassName"], ['WPFObject("HwndSource: MainView")', "Other"], 20
@@ -593,9 +591,8 @@ def test_class_found_window_node_navigation(fake, monkeypatch, property_name, va
 
     monkeypatch.setattr(resolver, "matches_root", matches_root)
     monkeypatch.setattr(resolver, "wpf_query", query)
-    with pytest.warns(Warning, match="matched"):
-        node = find_child(fake.app, property_name, value, 30)
-        assert fake.resolve(node) is fake.tree["main"]
+    node = find_child(fake.app, property_name, value, 30)
+    assert fake.resolve(node) is fake.tree["main"]
     assert is_window_node(node.locator)
     children = node.children()
     assert len(children) == node.child_count == 1
