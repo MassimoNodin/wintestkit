@@ -7,6 +7,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Finders:** A `find_child(app, ...)` search counts object-tree levels, as documented: 0.3.0rc3 searched some of them through UI Automation, which counts fewer levels, so depths tuned against it may need raising.
 - **Finders:** `WndCaption`, `WndClass`, `ControlId` and the other migrated property names work in `find_child` again, for WPF and native windows, and wildcard titles in `Name` label values reach the agent in a form it accepts.
 - **Lookups:** A lookup that matches nothing, also from the application, lists the closest candidates within a stated search bound, and failures of long label chains give a short message.
 - **Actions:** Mouse and keyboard input to a window that a modal dialog disables now fails and names the dialog, instead of reporting success while Windows ignores the input.

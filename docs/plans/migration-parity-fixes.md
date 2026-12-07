@@ -1,6 +1,7 @@
 # Migration parity fixes from the first production pilot
 
-Status: proposed 2026-12-07; nothing implemented. Code references are to `master` at `1c82abcf`
+Status: implemented on `fix/migration-parity` (2026-12-08); see §10 for what was done, what was
+measured live and what is still open. Code references in §2-§9 are to `master` at `1c82abcf`
 (after #24, the property-list locators).
 
 ## 1. Source
@@ -346,3 +347,45 @@ what the first pass did not reach:
 - save prompts;
 - large virtualised grids;
 - `UIAObject` steps.
+
+## 10. Status (2026-12-08)
+
+All items were implemented on `fix/migration-parity`. They were checked with unit tests (Python,
+C#, extension) and with a live re-run of the pilot against the production application, using the
+branch's Python package with the published 0.3.0rc3 agent.
+
+| # | Outcome | Live result (pilot application) |
+|---|---|---|
+| F1 | Done: `~` is Alt, `!` is Shift | `~[F4]` closed the application |
+| F2 | Already fixed on master by #24 (a search from the App no longer switches to the UIA form); regression tests added | `label`, `full_name`, `parent`, `children()` and `WPFObject` work on elements found from the App |
+| F3 | Done: window nodes match and report `HwndSource` / `System.Windows.Interop.HwndSource`; a search by either exact class returns the window node | The dialog helper's `Name` + `ClrFullClassName` lookup resolves |
+| F4 | Done: `Window()` steps and native labels follow the Win32 child-window tree | The recorded file-dialog path resolves to the name box (0.04 s) |
+| F5 | Done: `Id` / `Index` become TODOs | 6 TODOs instead of conditions that never match |
+| F6 | Done: no UIA scans on success, one walk per failure, bounded diagnostics ranked by x:Name, text and type | Failing 36-step chain 17 s -> 0.1 s (1,442 -> 63 requests); resolving 24-step chain 427 -> 70 ms; deep read 428 -> 72 ms |
+| F7 | Not needed: the per-cell cost was F6's overhead | Grid cell read 527 -> 67 ms |
+| F8 | Done: object-handle call arguments in the agent; `get_ref`, `ManagedObject`, dotted `call` / `set_property` in Python | `get_ref` works with the old agent; calls with object arguments need the new agent (not yet run live) |
+| F9 | Done: `wtk check` shows "1 of N matches; index k picks it"; one ambiguity warning per lookup | Confirmed |
+| F10 | Done as a tested recipe (session launcher + `per-test` attach); `per-session` stays removed | Not exercised live |
+| F11 | Done: refused input names the window in front (title only for the application's own windows), and input to a window disabled by a modal dialog is refused | Covered window: named; uncovered but disabled window: fixed after the re-run (not yet re-run) |
+| F12 | Done: hidden members resolve to the most-derived declaration (agent) | Needs the new agent (not yet run live) |
+| S1-S9 | Done, except: S2 raises a clear error instead of returning the App (return type); S8 counts omitted branches, not every hidden object | S1, S2, S5, S6, S8, S9 confirmed |
+| R1 | Done: releases sign when the certificate secrets exist | Needs a certificate (user action) |
+| D1-D8 | Done (the naming decision stays open) | — |
+
+**Found by the live re-run and fixed afterwards** (not yet re-run live):
+- `WndCaption`, `WndClass` and `ControlId` in `find_child` were read as .NET paths since #24.
+- A `Name` label value with a wildcard title produced a regex the agent rejects.
+- An App-level miss said "index out of range" without candidates.
+- Long failure texts repeated themselves.
+- A click on a window disabled by a modal dialog silently succeeded.
+
+**Behaviour changes to know when upgrading:**
+- An App-level `find_child` counts object-tree levels (rc3 used fewer UIA levels for some searches), so tuned depths may need raising.
+- Failure reports no longer include a desktop screenshot unless `screenshots_desktop` is set.
+- Key strings swap `!` and `~`.
+
+**Still open:**
+- Live runs of the agent-side changes (F8 object arguments, F12, S4 window frame) and of the repository's own live suites. The pilot machine lacks the .NET SDK band that `wpf-inspector/global.json` pins.
+- A final live re-run of the fixes listed above.
+- Plain `*` / `?` in `find_child` string values stay exact (the #24 decision: regexes, or label chains, for patterns); migrated `FindChild` calls with wildcards need a regex.
+- A window node whose root visual is not a `Window` reports the root visual's bounds.
