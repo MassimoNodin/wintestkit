@@ -49,6 +49,7 @@ This guide helps you migrate an existing **WPF desktop test suite** to WinTestKi
 | Wildcards | Use compiled regexes for locators and finders; label chains retain wildcards |
 | Extended find / depth | `depth` counts [object-tree](#the-object-tree-model) levels on WPF windows (peer levels elsewhere); extended find uses descendant search |
 | Direct property writes / method calls | Prefer UI actions; managed writes and calls are opt-in with an allowlist and audit (see [managed inspection](managed-inspection.md#writes-and-method-calls)) |
+| Calls on nested objects, objects as arguments (e.g. `grid.Api.QueryCellText(1, column, row)`) | `row = grid.get_ref("VisibleRows.Item[0]")`, then `grid.call("Api.QueryCellText", 1, column, row)`; `set_property("A.B.Prop", value)` sets a nested property (see [nested objects](managed-inspection.md#nested-objects-and-object-arguments)) |
 | Reading object properties (e.g. `obj.DataContext.Name`) | `el.get("DataContext.Name")` |
 | `WaitProperty(prop, value, timeout_ms)` | `finders.wait_property(el, prop, value, timeout_ms)` returns `True`/`False`, see [waits](#waits); `el.wait_for_property(name, expected)` raises on timeout |
 | Inspecting objects | The Spy (`wtk spy` or the VS Code Spy view) and `wtk inspect` |

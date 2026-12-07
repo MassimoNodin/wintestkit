@@ -88,6 +88,30 @@ __all__ = [
     "is_password_locator",
 ]
 
+
+def _split_write_path(name: str) -> tuple[str | None, str]:
+    """Split on the last unescaped dot outside an attached property."""
+    __tracebackhide__ = True
+    from wintestkit.inspector.paths import _split
+
+    _split(name, ".", 0)
+    attached = False
+    escaped = False
+    last = -1
+    for index, char in enumerate(name):
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == "(":
+            attached = True
+        elif char == ")":
+            attached = False
+        elif char == "." and not attached:
+            last = index
+    return (name[:last], name[last + 1 :]) if last >= 0 else (None, name)
+
+
 _T = TypeVar("_T")
 if TYPE_CHECKING:
     # A defaulted type variable (PEP 696): a bare ``Element(...)`` means ``Element[BoundElement]``.
@@ -95,6 +119,7 @@ if TYPE_CHECKING:
 
     from wintestkit import controls as _controls
     from wintestkit.inspector.models import Member
+    from wintestkit.managed import ManagedObject
 
     B = _DefaultedTypeVar("B", bound="BoundControl", covariant=True, default="BoundElement")
 else:
@@ -1416,15 +1441,22 @@ class BoundControl(_BoundBase):
                     )
                 raise
 
-    def set_property(self, name: str, value: Any) -> None:
-        """Set an explicitly allowlisted property on a WPF element."""
+    def _managed_write(
+        self,
+        element: WpfElement | None,
+        name: str,
+        values: tuple[Any, ...],
+        *,
+        property_write: bool,
+    ) -> Any:
         __tracebackhide__ = True
-        with self._write_step("set_property", "setProperty"):
-            if not runtime.get_config().inspector.writes_allow:
+        action, operation = ("set_property", "setProperty") if property_write else ("call", "call")
+        with self._write_step(action, operation):
+            if property_write and not runtime.get_config().inspector.writes_allow:
                 from wintestkit.inspector.models import WriteAudit
 
                 audit = WriteAudit(
-                    "setProperty",
+                    operation,
                     "<unknown>",
                     "identity",
                     "denied",
@@ -1437,45 +1469,62 @@ class BoundControl(_BoundBase):
                     code="writeDenied",
                     audit=audit,
                 )
-            element = self._write_target()
+            if element is None:
+                element = self._write_target()
             deadline = operation_deadline(runtime.get_config().inspector.request_timeout)
-            candidates: list[Member] = []
-            token = None
-            while True:
-                page = element.client.members(
-                    element.ref.object_id,
-                    element.ref.generation,
-                    page_token=token,
-                    deadline=deadline,
-                )
-                candidates.extend(
-                    member
-                    for member in page.items
-                    if member.name == name
-                    and member.category in {"dependencyProperty", "clrProperty"}
-                )
-                if page.next_token is None:
-                    break
-                token = page.next_token
-            if not candidates:
-                raise ActionError(
-                    f"Couldn't find property {name!r} on "
-                    f"{self._description()}. Check the property name."
-                )
-            key = min(
-                candidates, key=lambda member: member.category != "dependencyProperty"
-            ).member_key
-            self._write(element, name, key, (value,), property_write=True, deadline=deadline)
+            if property_write:
+                from wintestkit.inspector.paths import parse_managed_key
 
-    def call(self, name: str, *args: Any) -> Any:
-        """Call an allowlisted or pure WPF method overload and return its value."""
-        __tracebackhide__ = True
-        with self._write_step("call", "call"):
-            element = self._write_target()
+                segment = parse_managed_key("clr:" + name).segments[0]
+                candidates: list[Member] = []
+                token = None
+                while True:
+                    page = element.client.members(
+                        element.ref.object_id,
+                        element.ref.generation,
+                        page_token=token,
+                        deadline=deadline,
+                    )
+                    candidates.extend(
+                        member
+                        for member in page.items
+                        if member.name == segment.name
+                        and (
+                            member.category in {"dependencyProperty", "clrProperty"}
+                            if segment.kind != "dependency"
+                            else member.category == "attachedProperty"
+                            and (
+                                member.declaring_type == segment.owner_type
+                                or member.declaring_type.endswith("." + str(segment.owner_type))
+                            )
+                        )
+                    )
+                    if page.next_token is None:
+                        break
+                    token = page.next_token
+                if not candidates:
+                    raise ActionError(
+                        f"Couldn't find property {name!r} on "
+                        f"{self._description()}. Check the property name."
+                    )
+                hierarchy = (element.ref.type.full_name, *element.ref.type.base_types)
+
+                def rank(member: Member) -> tuple[bool, int]:
+                    __tracebackhide__ = True
+                    try:
+                        depth = hierarchy.index(member.declaring_type)
+                    except ValueError:
+                        depth = len(hierarchy)
+                    return member.category != "dependencyProperty", depth
+
+                key = min(candidates, key=rank).member_key
+                return self._write(
+                    element, name, key, values, property_write=True, deadline=deadline
+                )
             from wintestkit.managed import argument
 
             try:
-                key = f"{name}({','.join(argument(arg).type for arg in args)})"
+                key = f"{name}({','.join(argument(arg).type for arg in values)})"
             except (ValueError, TypeError, OverflowError) as error:
                 raise InspectorError(
                     str(error),
@@ -1483,8 +1532,24 @@ class BoundControl(_BoundBase):
                     title="That call argument isn't supported.",
                     next_step="Use text, a number, true/false, Null(type) or Enum(type, value).",
                 ) from error
-            deadline = operation_deadline(runtime.get_config().inspector.request_timeout)
-            return self._write(element, key, key, args, property_write=False, deadline=deadline)
+            return self._write(element, key, key, values, property_write=False, deadline=deadline)
+
+    def set_property(self, name: str, value: Any) -> None:
+        """Set an explicitly allowlisted property on a WPF element."""
+        __tracebackhide__ = True
+        path, member = _split_write_path(name)
+        if path is not None:
+            self.get_ref(path).set_property(member, value)
+            return
+        self._managed_write(None, member, (value,), property_write=True)
+
+    def call(self, name: str, *args: Any) -> Any:
+        """Call an allowlisted or pure WPF method overload and return its value."""
+        __tracebackhide__ = True
+        path, member = _split_write_path(name)
+        if path is not None:
+            return self.get_ref(path).call(member, *args)
+        return self._managed_write(None, member, args, property_write=False)
 
     # -- actions every control has --------------------------------------------------------------
 
@@ -1679,6 +1744,13 @@ class BoundControl(_BoundBase):
         if name in PROPERTY_IDS or ":" in name or name in runtime.get_config().property_aliases:
             return self._read(lambda element: read_property(element, name, target=self))
         return self._read(lambda element: pseudo.read_any(self, element, name))
+
+    def get_ref(self, path: str) -> ManagedObject:
+        """Read a managed object reference relative to this element."""
+        __tracebackhide__ = True
+        from wintestkit.managed import ManagedObject
+
+        return ManagedObject(self._write_target(), self).get_ref(path)
 
     def wait_for_property(self, name: str, expected: Any, *, timeout: float | None = None) -> Self:
         """Wait for a property to match and return this element."""

@@ -75,6 +75,7 @@ if TYPE_CHECKING:
     from wintestkit.managed import Enum as Enum
     from wintestkit.managed import Int32 as Int32
     from wintestkit.managed import Int64 as Int64
+    from wintestkit.managed import ManagedObject as ManagedObject
     from wintestkit.managed import Null as Null
     from wintestkit.managed import Single as Single
     from wintestkit.model import BoundControl as BoundControl
@@ -134,6 +135,7 @@ __all__ = [
     "Int64",
     "ListBox",
     "ListItem",
+    "ManagedObject",
     "Menu",
     "Null",
     "Page",
@@ -171,6 +173,7 @@ __all__ = [
 # Public names are imported lazily so that merely loading the pytest plugin (which happens in
 # every pytest run once wintestkit is installed) does not initialise COM or import UI Automation.
 _LAZY: dict[str, tuple[str, str]] = {
+    "ManagedObject": ("wintestkit.managed", "ManagedObject"),
     "Int32": ("wintestkit.managed", "Int32"),
     "Int64": ("wintestkit.managed", "Int64"),
     "Single": ("wintestkit.managed", "Single"),

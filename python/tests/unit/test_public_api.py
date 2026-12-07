@@ -50,6 +50,7 @@ EXPECTED = {
     "Enum",
     "Expander",
     "Hyperlink",
+    "ManagedObject",
     "Int32",
     "Int64",
     "ListBox",

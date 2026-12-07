@@ -626,4 +626,35 @@ and redacted member; the outcome of a request whose response was lost may be unk
 
 Pure method calls: public instance methods directly marked with an attribute named `PureAttribute` may be called without an allowlist entry. Signature, redaction, deadline and rate limits still apply; property setters always require an allowlist entry. The attribute is the author's claim, not proof: a method can still have side effects. Value-free audits identify authorization as `pure` or `allowlist`; denied attempts omit it.
 
+### Nested objects and object arguments
+
+Use `get_ref()` to keep a nested object and pass it to a method. For example:
+
+```python
+# pseudo-code
+from wintestkit import Int32
+
+column = grid.get_ref("GridApi.VisibleColumns.Item[0]")
+row = grid.get_ref("GridApi.VisibleRows.Item[0]")
+text = grid.call("GridApi.QueryCellText", Int32(1), column, row)
+grid.set_property("GridApi.VisibleRows.Item[0].IsIncluded", True)
+```
+
+Allowlist the method's declared signature and the row property, for example:
+
+```yaml
+inspector:
+  writes:
+    allow:
+      - Example.GridApi.QueryCellText(System.Int32,Example.Column,Example.Row)
+      - Example.Row.IsIncluded
+```
+
+A `ManagedObject` also has `get`, `get_ref`, `call`, and `set_property`. Its
+`type_name` and `full_type_name` identify its runtime type. If an overload declares
+a base type or interface, pass `column.as_type("Example.IColumn")` and allowlist
+that declared signature. Protected objects cannot be passed as arguments. Handles
+belong to their inspector session and are released at the end of the test or when
+no longer referenced. Read the object again after the session ends.
+
 Attached properties appear when locally set or exposed by the WPF descriptor provider. In addition, commonly used framework attached properties and public static attached-property fields in application assemblies appear when their effective value source is not Default, including values supplied by styles, templates, or inheritance. Discovery scans are bounded; an incomplete scan reports a discovery diagnostic.

@@ -228,3 +228,40 @@ def test_audit_authorization_round_trip(authorization):
 def test_audit_rejects_unknown_authorization():
     with pytest.raises(ValueError):
         WriteAudit.from_json({**audit("call"), "authorization": "other"})
+
+
+def test_object_arguments_on_wire():
+    from wintestkit.backends.element import WpfElement
+    from wintestkit.managed import ManagedObject
+
+    transport = ScriptedTransport(
+        lambda req: {
+            "id": req["id"],
+            "result": {
+                "audit": audit("call"),
+                "result": {
+                    "status": "ok",
+                    "kind": "null",
+                    "declaredType": "System.Void",
+                    "runtimeType": "",
+                    "scalar": None,
+                },
+            },
+        }
+    )
+    client = InspectorClient(transport, session())
+    try:
+        obj = ManagedObject(WpfElement(client, REF, 1), None)
+        client.write_call(
+            REF,
+            "M(T,Base)",
+            [obj, obj.as_type("Base")],
+            timeout_ms=500,
+            deadline=time.monotonic() + 1,
+        )
+        assert transport.requests[0]["params"]["arguments"] == [
+            {"type": "T", "handle": REF.to_json()},
+            {"type": "Base", "handle": REF.to_json()},
+        ]
+    finally:
+        client.close()

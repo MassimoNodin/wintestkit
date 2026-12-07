@@ -1,5 +1,13 @@
+# pyright: reportPrivateUsage=false
 import math
 import struct
+import weakref
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from wintestkit.backends.element import WpfElement
+    from wintestkit.inspector.models import ObjectRef
+    from wintestkit.model import BoundControl
 from dataclasses import dataclass
 from decimal import Decimal as PythonDecimal
 from enum import Enum as PythonEnum
@@ -70,6 +78,9 @@ def Null(type_name: object) -> ManagedArgument:
 
 
 def argument(value: object) -> ManagedArgument:
+    if isinstance(value, ManagedObject):
+        value._check()
+        return ManagedArgument(value.full_type_name, value, "handle")
     if isinstance(value, ManagedArgument):
         return value
     if value is None:
@@ -91,4 +102,116 @@ def argument(value: object) -> ManagedArgument:
 
 def encode_argument(value: object) -> dict[str, object]:
     arg = argument(value)
+    if arg.kind == "handle":
+        assert isinstance(arg.value, ManagedObject)
+        arg.value._check()
+        return {"type": arg.type, "handle": arg.value._element.ref.to_json()}
     return {"type": arg.type, arg.kind: arg.value}
+
+
+_objects: weakref.WeakSet["ManagedObject"] = weakref.WeakSet()
+
+
+class ManagedObject:
+    """A leased managed object in the current inspector session."""
+
+    def __init__(self, element: "WpfElement", owner: "BoundControl") -> None:
+        self._element = element
+        self._owner = owner
+        self._released = False
+        _objects.add(self)
+
+    def _check(self) -> None:
+        __tracebackhide__ = True
+        from wintestkit.errors import InspectorError
+
+        if self._released or self._element.client._closed:
+            raise InspectorError(
+                "This object is no longer available. Read it again from the element.",
+                code="objectStale",
+            )
+
+    @property
+    def type_name(self) -> str:
+        return self._element.ref.type.name
+
+    @property
+    def full_type_name(self) -> str:
+        return self._element.ref.type.full_name
+
+    def as_type(self, type_name: str) -> ManagedArgument:
+        if not type_name:
+            raise ValueError("Provide a declared CLR type name")
+        self._check()
+        return ManagedArgument(type_name, self, "handle")
+
+    def _read(self, path: str) -> Any:
+        __tracebackhide__ = True
+        from wintestkit import runtime
+        from wintestkit.engine.managed import operation_deadline
+        from wintestkit.inspector.paths import is_managed_key, parse_managed_key
+
+        self._check()
+        path = runtime.get_config().property_aliases.get(path, path)
+        key = path if is_managed_key(path) else "clr:" + path
+        parsed = parse_managed_key(key)
+        ref = self._element.ref
+        values, _ = self._element.client.read(
+            ref.object_id,
+            ref.generation,
+            [parsed.segments],
+            deadline=operation_deadline(runtime.get_config().inspector.request_timeout),
+        )
+        return values[0].value
+
+    def get(self, path: str) -> Any:
+        from wintestkit.engine.property_read import to_python
+
+        return to_python(self._read(path))
+
+    def get_ref(self, path: str) -> "ManagedObject":
+        return _from_value(self._read(path), self._element, self._owner)
+
+    def call(self, name: str, *args: Any) -> Any:
+        self._check()
+        from wintestkit.model import _split_write_path
+
+        path, member = _split_write_path(name)
+        if path is not None:
+            return self.get_ref(path).call(member, *args)
+        return self._owner._managed_write(self._element, member, args, property_write=False)
+
+    def set_property(self, name: str, value: Any) -> None:
+        self._check()
+        from wintestkit.model import _split_write_path
+
+        path, member = _split_write_path(name)
+        if path is not None:
+            self.get_ref(path).set_property(member, value)
+            return
+        self._owner._managed_write(self._element, member, (value,), property_write=True)
+
+    def __repr__(self) -> str:
+        return f"<object {self.full_type_name}>"
+
+
+def _from_value(value: Any, element: "WpfElement", owner: "BoundControl") -> ManagedObject:
+    __tracebackhide__ = True
+    from wintestkit.backends.element import WpfElement
+    from wintestkit.engine.property_read import to_python
+    from wintestkit.errors import ActionError
+
+    if value.status != "ok":
+        to_python(value)
+    ref: ObjectRef | None = value.object_ref
+    if ref is None:
+        raise ActionError("This value is not an object. Choose an object property.")
+    return ManagedObject(WpfElement(element.client, ref, element._process_id), owner)
+
+
+def release_test_objects() -> None:
+    for obj in list(_objects):
+        if not obj._released:
+            obj._released = True
+            obj._element.release()
+            obj._element.client.flush_releases()

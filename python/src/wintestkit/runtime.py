@@ -585,6 +585,9 @@ def end_test() -> None:
     global _current_test
     with _lock:
         _current_test = None
+    managed = sys.modules.get("wintestkit.managed")
+    if managed is not None:
+        managed.release_test_objects()
     web = sys.modules.get("wintestkit.web")
     if web is not None:  # only a test that used WebView2 content has connections to close
         web.close_all()
