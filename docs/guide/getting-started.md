@@ -17,8 +17,7 @@ Project initialization creates or extends `.gitignore` without replacing existin
 It ignores `wintestkit.local.yaml`, `wintestkit.local.toml`, `.venv/`, `__pycache__/`,
 `.pytest_cache/`, `.ruff_cache/`, `wtk-report/` and `wtk-results/`.
 Rerunning initialization adds missing rules without duplicating them. The new
-`wintestkit.yaml` starts empty, with no repository-level overrides; built-in defaults apply
-until you explicitly enable settings. `--app` writes the executable path to ignored `wintestkit.local.yaml`.
+`wintestkit.yaml` contains the default launch mode, timeout and backend, ready to change. `--app` writes the executable path to ignored `wintestkit.local.yaml`.
 Existing configuration is preserved. In VS Code, use the gear in **Test Target** to edit
 these YAML files with the configuration form.
 

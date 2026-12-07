@@ -7,6 +7,9 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Importer:** `Id` and `Index` produce TODOs for review instead of managed locator conditions.
+- **Check:** Indexed locators report when they pick from several matches.
+- **Initialization:** New shared configuration files show the default launch, timeout and backend settings.
 - **Windows:** Window steps and native window labels follow the Win32 child-window tree, including windows hidden from UI Automation.
 - **Labels:** A process-only label gives a clear error pointing to `finders.process`.
 - **Window nodes:** Match and report `ClrClassName` `HwndSource` and `ClrFullClassName` `System.Windows.Interop.HwndSource`, as in migrated suites; a search by either class name returns the window node, whose only child is the root visual.

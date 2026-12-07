@@ -107,8 +107,12 @@ orders-tests/
 Shared settings go in `wintestkit.yaml`:
 
 ```yaml
+# Launch or attach for each test.
 launch: per-test
+# Default wait timeout in seconds.
 timeout: 10
+# Choose the backend automatically.
+backend: auto
 ```
 
 Machine-specific settings go in Git-ignored `wintestkit.local.yaml`:
