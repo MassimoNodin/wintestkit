@@ -713,7 +713,7 @@ def _resolve_link(
                         root,
                         Locator(tree="objects", depth=min(link.depth or 12, 12), allow_empty=True),
                     )
-                )[:50]
+                )[:200]
             except WtkError:
                 candidates = []
         else:
@@ -856,6 +856,8 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
     forms: set[bool] = set()
     unreadable: list[Any] = []
     readiness_errors: list[InspectorUnavailableError] = []
+    diagnostic_elements: list[TargetElement] = []
+    diagnostic_roots: list[TargetElement] = []
     node_ordinals: dict[str, int] = {}
     type_ordinals: dict[str, int] = {}
     windows = scope.app.top_level_windows()
@@ -900,6 +902,7 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
             readiness_errors.append(error)
             continue
         objects = link.tree == "objects"
+        diagnostic_roots.append(root)
         node_name = ""
         ordinals = _NodeOrdinals(0, 0)
         if isinstance(root, WpfElement) and objects:
@@ -994,7 +997,7 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
         return [element.as_live() for element in found]
     # The index of the form the windows were searched with; WPF windows win in a mixed application.
     index = locator.for_uia().index if forms == {False} else locator.index
-    if index is not None:
+    if index is not None and found:
         if index < len(found):
             return [
                 _named_after_index(found[index].as_live(), locator, index, "application", locator)
@@ -1014,15 +1017,32 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
     if len(found) > 1:
         raise AmbiguousElementError(diagnose_ambiguous(found, locator, "application", locator))
     if not found:
+        from wintestkit.engine.query import relaxed_descendants
+
+        for diagnostic_root in diagnostic_roots:
+            if len(diagnostic_elements) >= 200:
+                break
+            try:
+                if isinstance(diagnostic_root, WpfElement) and locator.depth == 1:
+                    nearby = [diagnostic_root]
+                elif isinstance(diagnostic_root, WpfElement):
+                    nearby = wpf_query(
+                        diagnostic_root,
+                        Locator(
+                            tree="objects", depth=min(locator.depth or 12, 12), allow_empty=True
+                        ),
+                    )
+                else:
+                    nearby = relaxed_descendants(uia_of(diagnostic_root), None)
+                diagnostic_elements.extend(nearby[: 200 - len(diagnostic_elements)])
+            except WtkError:
+                pass
+        diagnostic = diagnose_not_found(
+            None, locator, "application", locator, diagnostic_elements=diagnostic_elements
+        )
         raise ElementNotFoundError(
             with_unreadable(
-                Diagnostic(
-                    kind="not_found",
-                    message=f"No element matches {locator.describe()} in application{readiness}",
-                    locator=locator.describe(),
-                    searched_in="application",
-                    match_count=0,
-                ),
+                replace(diagnostic, message=diagnostic.message + readiness),
                 merge_unreadable(unreadable),
             )
         )
@@ -1091,6 +1111,9 @@ def _walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetElement
     def searched_in() -> str:
         __tracebackhide__ = True
         parts = [element.info().short() for element in reversed(context_roots)]
+        parts = [part for i, part in enumerate(parts) if part and (i == 0 or part != parts[i - 1])]
+        if len(parts) > 8:
+            parts = [*parts[:3], f"... ({len(parts) - 6} ancestors)", *parts[-3:]]
         return " in ".join(part for part in (*parts, context_suffix) if part)
 
     missing = _missing_links.get()

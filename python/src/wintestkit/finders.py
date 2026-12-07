@@ -68,16 +68,19 @@ def to_locator(props: str | Sequence[str], values: Any, *, depth: int | None = N
     if len(names) == len(raw_values):
         expanded_names: list[str] = []
         expanded_values: list[Any] = []
-        from wintestkit.engine.legacy_names import legacy_property
+        from wintestkit.engine.legacy_names import LEGACY_NAMES, legacy_property
 
         for name, value in zip(names, raw_values, strict=True):
-            if name == "Name" and isinstance(value, str) and value.startswith("WPFObject("):
-                pairs = legacy_property(name, value)
-                expanded_names.extend(pair[0] for pair in pairs)
-                expanded_values.extend(pair[1] for pair in pairs)
+            if name.casefold() == "name" and not (
+                isinstance(value, str) and value.startswith("WPFObject(")
+            ):
+                pairs = [(name, value)]
+            elif name.casefold() in LEGACY_NAMES:
+                pairs = legacy_property(name, value, wildcards=False)
             else:
-                expanded_names.append(name)
-                expanded_values.append(value)
+                pairs = [(name, value)]
+            expanded_names.extend(pair[0] for pair in pairs)
+            expanded_values.extend(pair[1] for pair in pairs)
         names, raw_values = expanded_names, expanded_values
     fields = positional_properties(names, raw_values)
     fallback_names = list(names)

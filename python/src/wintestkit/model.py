@@ -1218,7 +1218,13 @@ class BoundControl(_BoundBase):
                 "Make its locator more specific."
             )
         else:
-            target_name = describe_target(self) if self.qualname == "<anonymous>" else self.qualname
+            target_name = (
+                self.locator.describe_link()
+                if self.qualname == "<anonymous>" and len(self.locator.chain()) > 6
+                else describe_target(self)
+                if self.qualname == "<anonymous>"
+                else self.qualname
+            )
             first = (
                 f"Couldn't find {target_name}{location}. "
                 "Check its locator or open the Spy "

@@ -606,3 +606,20 @@ def test_find_strict_includes_parent(helper_tree):
 
     page, group, _, _ = helper_tree
     assert find(page.container, "AutomationId", "Group", strict=True).resolve_once() is group
+
+
+def test_legacy_names_map_to_both_forms_without_plain_wildcards():
+    locator = to_locator(["WndCaption", "WndClass", "ControlId"], ["&Open*", "Edit?", 42], depth=2)
+    for form in (locator, locator.uia_form):
+        assert form is not None
+        assert (form.name, form.class_name, form.automation_id) == ("Open*", "Edit?", "42")
+
+
+def test_label_wildcard_uses_agent_regex_grammar():
+    from wintestkit.inspector.models import _regex_pattern
+
+    locator = to_locator("Name", 'WPFObject("HwndSource: MainWindow", "Orders (A)+.?*")')
+    pattern = dict(locator.where)["wpf:Text"]
+    _regex_pattern(pattern.pattern.replace(r"\Z", r"\z"))
+    assert pattern.fullmatch("Orders (A)+.12")
+    assert not pattern.fullmatch("Orders A+X12")

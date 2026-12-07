@@ -503,7 +503,7 @@ def test_imported_wildcards_are_escaped_and_anchored(tmp_path: Path) -> None:
     element = elements_of(run(code, tmp_path)["Main"])["Save"]
     pattern = element._own.name
     assert isinstance(pattern, re.Pattern)
-    assert pattern.pattern == "^" + re.escape("Save [draft]") + "..*" + r"\Z"
+    assert pattern.pattern == r"^Save \[draft\]..*\Z"
     assert pattern.fullmatch("Save [draft]x done")
     assert not pattern.fullmatch("prefix Save [draft]x done")
     assert not pattern.fullmatch("Save draftx done")

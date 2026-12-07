@@ -105,7 +105,7 @@ class Candidate:
     def format(self, position: int) -> str:
         __tracebackhide__ = True
         info = self.info
-        text = f"  {position}. {info.short()}"
+        text = f"  {position}. {info.short() or '<unnamed element>'}"
         if info.class_name:
             text += f" [class={info.class_name}]"
         if info.rect is not None:
@@ -510,6 +510,11 @@ def diagnose_not_found(
         f"Details: locator {link.describe_link(include_item=False)}; "
         f"searched in {searched_in}; "
         f"searched {len(descendants)} elements"
+        + (
+            f" (first 200 objects within {min(link.depth or 12, 12)} levels at most)"
+            if diagnostic_elements is not None and link.tree == "objects"
+            else ""
+        )
     )
     if candidates:
         best = candidates[0]
@@ -519,7 +524,7 @@ def diagnose_not_found(
             hint = f" — {names[0]} differs"
         elif len(names) == 2:
             hint = f" — {names[0]} and {names[1]} differ"
-        message += f" (closest: {best.info.short()}{hint})"
+        message += f" (closest: {best.info.short() or '<unnamed element>'}{hint})"
     return Diagnostic(
         kind="not_found",
         message=message,
@@ -609,7 +614,7 @@ def diagnose_within_failed(link: Locator, inner: Diagnostic, full_locator: Locat
         message=(
             "Couldn't find the element. Check its locator or open the Spy to see what's there.\n"
             f"Details: could not resolve {link.describe_link(include_item=False)} "
-            f"(needed by {full_locator.describe()}): {inner.message}"
+            f": {inner.message}"
         ),
         locator=full_locator.describe(),
         searched_in=inner.searched_in,

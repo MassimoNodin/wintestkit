@@ -130,3 +130,13 @@ def test_failed_batch_keeps_diagnostic_and_uses_one_deadline() -> None:
     assert time.monotonic() - started < 1
     assert diagnostic.candidates
     assert client.read_batch.call_count == 1
+
+
+def test_empty_diagnostic_has_no_closest_label() -> None:
+    from wintestkit.engine.diagnose import diagnose_not_found
+    from wintestkit.engine.locator import Locator
+
+    link = Locator(name="Missing", tree="objects", depth=30)
+    diagnostic = diagnose_not_found(None, link, "window", link, diagnostic_elements=[])
+    assert "closest:" not in diagnostic.message
+    assert "first 200 objects within 12 levels" in diagnostic.message

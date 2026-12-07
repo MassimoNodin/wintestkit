@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Finders:** `WndCaption`, `WndClass`, `ControlId` and the other migrated property names work in `find_child` again, for WPF and native windows, and wildcard titles in `Name` label values reach the agent in a form it accepts.
+- **Lookups:** A lookup that matches nothing, also from the application, lists the closest candidates within a stated search bound, and failures of long label chains give a short message.
 - **Actions:** Mouse and keyboard input to a window that a modal dialog disables now fails and names the dialog, instead of reporting success while Windows ignores the input.
 - **Managed inspection:** When a call with object arguments is not allowed, the hint asks for the method's declared parameter types as the Spy shows them.
 - **Geometry:** A WPF window's rectangle is its outer window frame, as UI Automation reports it, so offsets and bounds of windows match the UIA backend.

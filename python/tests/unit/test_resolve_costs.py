@@ -150,3 +150,21 @@ def test_indexed_miss_avoids_uia(monkeypatch: Any) -> None:
 def reset_runtime() -> Any:
     yield
     runtime.reset()
+
+
+def test_long_chain_failure_message_is_compact(monkeypatch: Any) -> None:
+    fake, _, _ = chain_fake(monkeypatch)
+    with pytest.raises(ElementNotFoundError) as raised:
+        from_label(fake.app, chain_label(missing=True)).resolve_once()
+    message = str(raised.value)
+    assert len(message) < 2500
+    assert message.count('WPFObject("missing")') <= 1
+    assert 'in Window "Main" in Window "Main"' not in message
+
+
+def test_app_missing_is_not_index_error(monkeypatch: Any) -> None:
+    fake, _, _ = chain_fake(monkeypatch)
+    with pytest.raises(ElementNotFoundError) as raised:
+        find_child(fake.app, "WPFControlName", "missing", 30).resolve_once()
+    assert raised.value.diagnostic.kind == "not_found"
+    assert "first 200 objects within 12 levels" in str(raised.value)
