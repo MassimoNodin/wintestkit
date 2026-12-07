@@ -335,6 +335,7 @@ def test_managed_object_denial_and_hidden_property(setup_write, monkeypatch):
     bound, target, calls, records, _ = setup_write
     target.client._closed = False
     obj = ManagedObject(target, bound)
+    monkeypatch.setattr(ManagedObject, "_check", lambda self: None)
     monkeypatch.setattr(
         runtime,
         "get_config",
@@ -372,3 +373,26 @@ def test_managed_object_denial_and_hidden_property(setup_write, monkeypatch):
     )
     obj.set_property("Prop", 1)
     assert calls[-1] == ("property", "derived", 1)
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_denied_handle_call_uses_declared_signature_hint(setup_write, monkeypatch, explicit):
+    from wintestkit.managed import ManagedObject
+
+    bound, target, _, _, audit = setup_write
+    obj = ManagedObject(target, bound)
+    monkeypatch.setattr(ManagedObject, "_check", lambda self: None)
+    monkeypatch.setattr(
+        target.client,
+        "write_call",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            WriteDeniedError("denied", code="writeDenied", audit=audit)
+        ),
+    )
+    value = obj.as_type("System.Object") if explicit else obj
+    with pytest.raises(WriteDeniedError) as caught:
+        bound.call("Submit", value)
+    message = str(caught.value)
+    assert "declared parameter types as shown in the Spy" in message
+    assert "Called with:" in message
+    assert "System.Object" in message if explicit else target.ref.type.full_name in message

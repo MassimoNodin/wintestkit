@@ -1408,9 +1408,17 @@ class BoundControl(_BoundBase):
                 runtime.record_audit(error.audit)
             if isinstance(error, WriteDeniedError):
                 entry = f"{element.ref.type.full_name}.{name}"
-                error.set_next_step(
-                    f"Add {entry} to inspector.writes.allow in the project settings."
-                )
+                from wintestkit.managed import argument
+
+                if not property_write and any(argument(value).kind == "handle" for value in values):
+                    error.set_next_step(
+                        "Add the method's declared parameter types as shown in the Spy to "
+                        f"inspector.writes.allow in the project settings. Called with: {entry}."
+                    )
+                else:
+                    error.set_next_step(
+                        f"Add {entry} to inspector.writes.allow in the project settings."
+                    )
             raise
         runtime.record_audit(audit)
         if result is not None:

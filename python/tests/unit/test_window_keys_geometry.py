@@ -38,6 +38,7 @@ class World:
         monkeypatch.setattr(model, "resolve_window", lambda app, locator: self.dialog)
         monkeypatch.setattr(actions, "_top_level_hwnd", lambda element: HWND)
         monkeypatch.setattr(win32, "IsWindow", lambda hwnd: True)
+        monkeypatch.setattr(win32, "IsWindowEnabled", lambda hwnd: True)
         monkeypatch.setattr(win32, "window_pid", self._pid)
         monkeypatch.setattr(win32, "window_owner", lambda hwnd: 0)
         monkeypatch.setattr(win32, "GetForegroundWindow", lambda: self.foreground)

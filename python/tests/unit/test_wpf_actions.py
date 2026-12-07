@@ -910,3 +910,32 @@ def test_blocking_window_unavailable_falls_back(monkeypatch, hwnd):
     else:
         with pytest.raises(ActionError, match="Couldn't activate the target window"):
             actions._window_guard(100, 42, activate=True)
+
+
+@pytest.mark.parametrize("popup", [0, 200])
+def test_disabled_window_reports_modal_or_disabled(monkeypatch, popup):
+    monkeypatch.setattr(actions.win32, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(actions.win32, "window_pid", lambda hwnd: 42)
+    monkeypatch.setattr(actions.win32, "window_owner", lambda hwnd: 0)
+    monkeypatch.setattr(actions.win32, "IsWindowEnabled", lambda hwnd: hwnd == 200)
+    monkeypatch.setattr(actions.win32, "IsWindowVisible", lambda hwnd: True)
+    monkeypatch.setattr(actions.win32, "GetLastActivePopup", lambda hwnd: popup)
+    monkeypatch.setattr(actions.win32, "process_image_name", lambda pid: "Orders.exe")
+    monkeypatch.setattr(actions.win32, "window_text", lambda hwnd: "Options")
+    monkeypatch.setattr(actions.win32, "window_class_name", lambda hwnd: "Dialog")
+    with pytest.raises(ActionError, match="Options.*Dialog" if popup else "window is disabled"):
+        actions._window_guard(100, 42)
+
+
+def test_enabled_window_guard_unchanged(monkeypatch):
+    monkeypatch.setattr(actions.win32, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(actions.win32, "window_pid", lambda hwnd: 42)
+    monkeypatch.setattr(actions.win32, "window_owner", lambda hwnd: 0)
+    monkeypatch.setattr(actions.win32, "IsWindowEnabled", lambda hwnd: True)
+    monkeypatch.setattr(actions.win32, "GetForegroundWindow", lambda: 100)
+    actions._window_guard(100, 42)
+
+
+@pytest.fixture(autouse=True)
+def _enabled_test_windows(monkeypatch):
+    monkeypatch.setattr(actions.win32, "IsWindowEnabled", lambda hwnd: True)

@@ -258,3 +258,8 @@ def test_unowned_or_foreign_popup_under_the_point_is_refused(target, monkeypatch
     monkeypatch.setattr(actions, "_STABLE_TIMEOUT", 0)
     with pytest.raises(ActionError, match=r"target window|another window|A window"):
         actions._validate_mouse_target(control, 10, 10)
+
+
+@pytest.fixture(autouse=True)
+def _enabled_test_windows(monkeypatch):
+    monkeypatch.setattr(actions.win32, "IsWindowEnabled", lambda hwnd: True)

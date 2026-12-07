@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Actions:** Mouse and keyboard input to a window that a modal dialog disables now fails and names the dialog, instead of reporting success while Windows ignores the input.
+- **Managed inspection:** When a call with object arguments is not allowed, the hint asks for the method's declared parameter types as the Spy shows them.
 - **Geometry:** A WPF window's rectangle is its outer window frame, as UI Automation reports it, so offsets and bounds of windows match the UIA backend.
 - **Command line:** `wtk inspect --objects` prints the WPF object tree as pasteable label steps with runtime types, with `--window`, `--depth` and `--max-nodes`.
 - **Managed inspection:** `get_ref(path)` returns a managed object to read, call methods on, set properties on, or pass as a method argument; `call("A.B.Method", ...)` and `set_property("A.B.Prop", ...)` act on nested objects.

@@ -450,3 +450,8 @@ def test_pattern_check_reports_dialog_for_nested_budget_deadline(
     monkeypatch.setattr(actions, "_wpf_act", fail)
     with pytest.raises(ActionError, match="dialog opened"):
         actions.set_checked(checkbox, True)
+
+
+@pytest.fixture(autouse=True)
+def _enabled_test_windows(monkeypatch):
+    monkeypatch.setattr(actions.win32, "IsWindowEnabled", lambda hwnd: True)
