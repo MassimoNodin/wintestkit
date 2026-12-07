@@ -116,3 +116,33 @@ def test_every_element_below_the_root_round_trips(app):
             assert child.parent is not None and child.parent.resolve().same_as(element.resolve())
             pending.append(child)
     assert seen > 10
+
+
+def test_app_found_grid_navigation_matches_window(app):
+    from wintestkit.finders import find_all_children
+
+    expected = find_child(main_view(app), "AutomationId", "ParityGrid", 30)
+    candidates = [find_child(app, "AutomationId", "ParityGrid", 30)]
+    candidates.extend(find_all_children(app, "AutomationId", "ParityGrid", 30))
+    assert len(candidates) == 2
+    for grid in candidates:
+        assert grid.resolve().same_as(expected.resolve())
+        assert (
+            grid.WPFObject("DataGridRow", "", 2)
+            .resolve()
+            .same_as(expected.WPFObject("DataGridRow", "", 2).resolve())
+        )
+        assert grid.child_count == expected.child_count
+        assert [child.label for child in grid.children()] == [
+            child.label for child in expected.children()
+        ]
+        assert grid.label == expected.label
+        assert grid.full_name == expected.full_name
+        assert grid.parent is not None and expected.parent is not None
+        assert grid.parent.resolve().same_as(expected.parent.resolve())
+        assert from_label(app, grid.full_name).resolve().same_as(grid.resolve())
+        assert (
+            find_child(grid, "ClrClassName", "DataGridCell", 20)
+            .resolve()
+            .same_as(find_child(expected, "ClrClassName", "DataGridCell", 20).resolve())
+        )

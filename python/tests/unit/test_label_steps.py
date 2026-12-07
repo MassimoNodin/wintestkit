@@ -429,3 +429,36 @@ def test_label_uses_name_text_and_explicit_finder_uses_full_text(fake):
         is scroll
     )
     assert fake.resolve(find_child(root_of(fake), "WPFControlText", scroll.text, None)) is scroll
+
+
+@pytest.mark.parametrize("all_matches", [False, True])
+def test_app_found_grid_navigation(fake, all_matches):
+    from wintestkit.finders import find_all_children
+
+    grid = (
+        find_all_children(fake.app, "WPFControlName", "grid", 30)[0]
+        if all_matches
+        else find_child(fake.app, "WPFControlName", "grid", 30)
+    )
+    assert fake.resolve(grid) is fake.tree["grid"]
+    assert fake.resolve(grid.WPFObject("DataGridRow", "", 2)) is fake.tree["grid"].children[1]
+    assert grid.child_count == 3
+    assert len(grid.children()) == 3
+    assert grid.parent is not None
+    assert grid.label == 'WPFObject("grid")'
+    assert fake.resolve(from_label(fake.app, grid.full_name)) is fake.tree["grid"]
+    assert (
+        fake.resolve(find_child(grid, "ClrClassName", "DataGridCell", 3))
+        is fake.tree["grid"].children[0].children[0]
+    )
+
+
+@pytest.mark.xfail(strict=True, reason="native HWND siblings can be absent from the UIA tree")
+def test_native_window_hidden_from_uia_has_a_label():
+    from wintestkit.engine import objects
+
+    dialog = FakeElement("Window", "Open", class_name="#32770")
+    hidden = FakeElement("Pane", "", class_name="ComboBoxEx32")
+    hidden._parent = dialog
+    app = type("AppStub", (), {"top_level_windows": lambda self: [dialog]})()
+    assert objects.own_step(app, hidden).kind == "Window"
