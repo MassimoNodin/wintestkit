@@ -19,6 +19,53 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
     [Trait("Category", "Unit")]
     public sealed class ValueTests
     {
+        private class FieldBase { public int Shared = 8; }
+        private sealed class BareMembers : FieldBase
+        {
+            public new int Shared => 9;
+            public int Number = 7;
+            private int Hidden = 3;
+            public int HiddenValue => Hidden;
+            public int Secret = 5;
+            public FieldChild DataContext { get; } = new FieldChild();
+        }
+        private sealed class FieldChild
+        {
+            public int _x = 7;
+        }
+
+        [Fact]
+        public void BareMembersPreferPropertiesAndApplyFieldPolicies()
+        {
+            Sta(() =>
+            {
+                var reader = new Reader(new BareMembers(), "Secret");
+                Assert.Equal("7", Number(reader.Read(Property("Number"))));
+                Assert.Equal("7", Number(reader.Read(Property("DataContext"), Property("_x"))));
+                Assert.Equal("9", Number(reader.Read(Property("Shared"))));
+                Assert.Equal(reader.Read(Field("Hidden")).Status, reader.Read(Property("Hidden")).Status);
+                Assert.Equal("notReadable", reader.Read(Property("Hidden")).Status);
+                Assert.Equal(reader.Read(Field("Secret")).Status, reader.Read(Property("Secret")).Status);
+                Assert.Equal("redacted", reader.Read(Property("Secret")).Status);
+            });
+        }
+
+        [Fact]
+        public void AttachedPropertyNamesResolveWithoutAssembly()
+        {
+            Sta(() =>
+            {
+                var button = new Button();
+                Grid.SetRow(button, 4);
+                var reader = new Reader(button);
+                PathSegment Attached(string owner) => new PathSegment { Kind = "dependency", Name = "Row", OwnerType = owner };
+                Assert.Equal("4", Number(reader.Read(Attached("Grid"))));
+                Assert.Equal("4", Number(reader.Read(Attached(typeof(Grid).FullName!))));
+                Assert.Equal("0", Number(new Reader(new Button()).Read(Attached("Grid"))));
+                Assert.Throws<ProtocolException>(() => reader.Read(Attached("MissingOwner")));
+            });
+        }
+
         private sealed class Holder
         {
             public object? Value { get; set; }

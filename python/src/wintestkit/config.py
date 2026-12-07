@@ -344,35 +344,41 @@ def _string_dict(key: str, value: Any) -> dict[str, str]:
 
 
 def _property_aliases(value: Any) -> dict[str, str]:
-    """Alias -> UIA property name; an alias must not shadow a real UIA property name."""
+    """Alias -> property, written as a locator property name.
+
+    A target is written like a name in a declaration (``HelpText``, ``DataContext.Status``,
+    ``ClrClassName``), never with a prefix. It is stored as the key locators resolve. An alias
+    must not shadow a UIA or Spy property name.
+    """
+    from wintestkit.engine.names import alias_target, is_reserved_name
     from wintestkit.engine.properties import SUPPORTED
+    from wintestkit.errors import InvalidLocatorError
     from wintestkit.uia.constants import PROPERTY_IDS
 
     key = "property_aliases"
     if not isinstance(value, Mapping):
-        raise _fail(key, f"expected a table of alias: UIA property name, got {value!r}")
+        raise _fail(key, f"expected a table of alias: property name, got {value!r}")
     aliases: dict[str, str] = {}
     for alias, target in cast("Mapping[Any, Any]", value).items():
         if not isinstance(alias, str) or not alias or not isinstance(target, str):
-            raise _fail(key, f"expected alias: UIA property name pairs, got {alias!r}: {target!r}")
-        if alias in SUPPORTED or alias in PROPERTY_IDS:
-            raise _fail(key, f"{alias!r} is a UIA property name and cannot be used as an alias")
+            raise _fail(key, f"expected alias: property name pairs, got {alias!r}: {target!r}")
+        if is_reserved_name(alias):
+            raise _fail(
+                key, f"{alias!r} is a UIA or Spy property name and cannot be used as an alias"
+            )
         if target in value:
             raise _fail(key, f"{alias!r} chains to another alias {target!r}")
-        if target.startswith(("type:", "clr:", "field:", "dp:", "wpf:")):
-            from wintestkit.inspector.paths import parse_managed_key
-
-            try:
-                parse_managed_key(target)
-            except Exception as exc:
-                raise _fail(key, f"invalid managed alias {alias!r}") from exc
-        elif target not in SUPPORTED:
+        if target in PROPERTY_IDS and target not in SUPPORTED:
             raise _fail(
                 key,
                 f"{alias!r} maps to unsupported property {target!r}; "
                 f"supported: {', '.join(SUPPORTED)}",
             )
-        aliases[alias] = target
+        try:
+            aliases[alias] = alias_target(target)
+        except InvalidLocatorError as exc:
+            detail = str(exc).partition("Details: ")[2] or str(exc)
+            raise _fail(key, f"{alias!r} maps to {target!r}, which is invalid. {detail}") from exc
     return aliases
 
 

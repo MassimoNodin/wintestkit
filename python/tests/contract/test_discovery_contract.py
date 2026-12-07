@@ -34,7 +34,10 @@ def test_the_examples_project_validates(validate: Validate) -> None:
     assert {c.page_id for c in main.children} == {pane.id}
     toggle = next(e for e in pane.elements if e.name == "toggle")
     assert toggle.element_type == "Button"
-    assert toggle.locator == {"automationId": "TogglePaneButton"}
+    assert toggle.locator == {
+        "automationId": "TogglePaneButton",
+        "written": {"automationId": "AutomationId"},
+    }
     assert next(e for e in pane.elements if e.name == "standard").element_type == "ListItem"
     programmer = next(s for s in result.pages if s.name == "ProgrammerPage")
     assert {child.name for child in programmer.children} >= {"navigation", "number_pad", "radix"}
@@ -63,10 +66,10 @@ def test_every_feature_validates(tmp_path: Path, validate: Validate) -> None:
             from wintestkit import Element, Elements, Page, Window
 
             class S(Page):
-                window = Window(title=re.compile("^W", re.I), process="App.exe")
-                g = Element(control_type="Group", name="G")
-                b: Element = Element(control_type="Button", name=dynamic(), within=g, window=window)
-                items = Elements(control_type="ListItem", index=None, depth=2)
+                window = Window('Name', re.compile("^W", re.I), process="App.exe")
+                g = Element(['ControlType', 'Name'], ["Group", "G"])
+                b: Element = Element(['ControlType', 'Name'], ["Button", dynamic()], within=g, window=window)
+                items = Elements('ControlType', "ListItem", index=None, depth=2)
             """,
     }
     for rel, source in files.items():

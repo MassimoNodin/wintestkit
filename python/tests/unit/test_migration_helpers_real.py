@@ -18,15 +18,15 @@ pytestmark = pytest.mark.skipif(
 
 
 class FixturePage(Page):
-    fancy = Button(automation_id="FancyAutomationId")
-    effect = Text(automation_id="ActionEffect")
-    pointer = Element(automation_id="ParityPointer")
-    pointer_effect = Element(automation_id="ParityInteractionEffect")
-    rows = ListBox(automation_id="ParityList")
-    combo = ComboBox(automation_id="ParityCombo")
-    disabled = Button(automation_id="ParityDisabled")
-    source = TextBox(automation_id="BindingSource")
-    missing = Element(automation_id="NoSuchElement", timeout=0.5)
+    fancy = Button("AutomationId", "FancyAutomationId")
+    effect = Text("AutomationId", "ActionEffect")
+    pointer = Element("AutomationId", "ParityPointer")
+    pointer_effect = Element("AutomationId", "ParityInteractionEffect")
+    rows = ListBox("AutomationId", "ParityList")
+    combo = ComboBox("AutomationId", "ParityCombo")
+    disabled = Button("AutomationId", "ParityDisabled")
+    source = TextBox("AutomationId", "BindingSource")
+    missing = Element("AutomationId", "NoSuchElement", timeout=0.5)
 
 
 @pytest.fixture

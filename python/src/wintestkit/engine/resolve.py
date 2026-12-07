@@ -100,7 +100,7 @@ def resolve_window(app: App, wl: WindowLocator | None) -> UIAElement:
     __tracebackhide__ = True
     if wl is None or wl.is_empty():
         return app.main_window()
-    constraints = resolve_where(wl.where, wl.describe(), wl.taken())
+    constraints = resolve_where(wl.where, wl.describe(), wl.taken(), wl.written)
     uia = [c for c in constraints if isinstance(c, Condition)]
     managed = [c for c in constraints if not isinstance(c, Condition)]
     source = app
@@ -228,7 +228,9 @@ def _query_root(root: TargetElement, link: Locator) -> TargetElement:
         (link.tree == "objects" and not is_winforms_element(root))
         or any(
             isinstance(condition, ManagedCondition)
-            for condition in resolve_where(link.where, link.describe_link(), link.taken())
+            for condition in resolve_where(
+                link.where, link.describe_link(), link.taken(), link.written
+            )
         )
     ):
         return to_managed(cast(UIAElement, root))
@@ -590,8 +592,8 @@ def _wpf_id_hint(
     if best is None:
         return None
     location = f" in window {quote(best[2])}" if best[2] else ""
-    key = "clr:Name" if best[3] else "automation_id"
-    return f"did you mean {key}={quote(best[1])}{location}?"
+    key = "WPFControlName" if best[3] else "AutomationId"
+    return f"did you mean Element({quote(key)}, {quote(best[1])}){location}?"
 
 
 def _named_after_index(
@@ -803,15 +805,15 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
     for window in windows:
         wpf_window = window.framework_id == "WPF" and runtime.get_config().backend == "auto"
         link = locator if wpf_window else locator.for_uia()
-        if wpf_window and (locator.uia_form is not None or locator.tree is None):
+        if wpf_window and locator.tree is None:
             uia_link = locator.for_uia()
             uia_constraints = resolve_where(
-                uia_link.where, uia_link.describe_link(), uia_link.taken()
+                uia_link.where, uia_link.describe_link(), uia_link.taken(), uia_link.written
             )
             if all(isinstance(c, Condition) for c in uia_constraints):
                 link = uia_link
         forms.add(wpf_window and link is locator)
-        constraints = resolve_where(link.where, link.describe_link(), link.taken())
+        constraints = resolve_where(link.where, link.describe_link(), link.taken(), link.written)
         managed = [c for c in constraints if not isinstance(c, Condition)]
         uia = [c for c in constraints if isinstance(c, Condition)]
         # A WinForms window is searched through the agent only when the link has managed keys.
@@ -1087,7 +1089,7 @@ def _wait_link(scope: Scope, locator: Locator, state: str) -> tuple[bool, Target
         # One wire query cannot express alternatives or has= filters: poll normally.
         return False, None
     try:
-        constraints = resolve_where(link.where, link.describe_link(), link.taken())
+        constraints = resolve_where(link.where, link.describe_link(), link.taken(), link.written)
         # Probe translation before resolving the window; unsupported filters keep polling.
         translate(link, tuple(constraints), None, root_level=len(links) == 1)
     except UnsupportedQuery:

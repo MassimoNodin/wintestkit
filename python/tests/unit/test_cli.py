@@ -27,11 +27,12 @@ def project(tmp_path: Path) -> Path:
     pages = tmp_path / "pages"
     pages.mkdir()
     (pages / "main.py").write_text(
-        "from wintestkit import Element, Page, Window\n\n"
+        "from wintestkit import Element, Page, Window\n"
+        "\n"
         "class Main(Page):\n"
-        '    window = Window(title="App")\n'
-        '    ok = Element(control_type="Button", name="OK")\n'
-        '    dyn = Element(control_type="Edit", name=NAME)\n',
+        "    window = Window('Name', \"App\")\n"
+        "    ok = Element(['ControlType', 'Name'], [\"Button\", \"OK\"])\n"
+        "    dyn = Element('ControlType', \"Edit\", **OPTIONS)\n",
         encoding="utf-8",
     )
     return tmp_path
@@ -301,8 +302,8 @@ def test_discover_human_tree_on_a_terminal(
     assert out[1] == "  tests/test_a.py::test_a  (line 1)"
     assert out[2] == "Pages (1)"
     assert out[3] == "  Main  pages/main.py:3"
-    assert out[4] == '    window  Window[title="App"]'
-    assert out[5] == '    ok      Button[name="OK"]'
+    assert out[4] == '    window  Window[Name="App"]'
+    assert out[5] == '    ok      Button[Name="OK"]'
     assert out[6] == "    dyn     Edit (dynamic)"
 
 

@@ -400,7 +400,7 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   send({ type: "children", nodeId: "win", nodes: [child], expanded: true });
   send({ type: "selected", nodeId: "child", properties: { source: "wpf", info: child.info, properties: { ClrFullClassName: "Example.Button", Visible: "True", Custom: "custom value" }, uiaMapped: false } });
   const names = () => [...doc.querySelectorAll<HTMLTableRowElement>("#sidebar-rows tr[data-name]")].map((row) => row.dataset.name);
-  expect(names()).toEqual(["Enabled", "Height", "Name", "Parent", "Visible", "Width", "ClrClassName", "ClrFullClassName", "WPFControlName", "WPFControlOrdinalNo", "WPFControlText"]);
+  expect(names()).toEqual(["Enabled", "Height", "Label", "Parent", "Visible", "Width", "ClrClassName", "ClrFullClassName", "WPFControlName", "WPFControlOrdinalNo", "WPFControlText"]);
   expect(doc.querySelector('[data-name="WPFControlText"] td')?.textContent).toBe("Unknown");
   send({ type: "definitions", nodeId: "child", state: "ready", definitions: [{ kind: "element", qualname: "Page.save", file: "page.py", line: 1, pages: [], pageCount: 1 }] });
   expect(doc.querySelector('[data-name="MappedName"]')).toBeNull();
@@ -413,7 +413,7 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   const chain = 'Sys.Process("Fixture").Window("").WPFObject("Button", "Save", 1)';
   expect(doc.querySelector('[data-name="FullName"] td')?.textContent).toBe(chain);
   expect(posts).toContainEqual({ type: "generateLocator", nodeId: "child" });
-  const locator = { unique: true, strategy: "automationId", helpers: [], window: { code: "Window(title='Fixture')" }, code: "Button(automation_id='save')" };
+  const locator = { unique: true, strategy: "automationId", helpers: [], window: { code: "Window('Name', 'Fixture')" }, code: "Button('AutomationId', 'save')" };
   send({ type: "suggestion", nodeId: "child", suggestion: locator });
   // A suggested locator does not replace the label chain.
   expect(doc.querySelector('[data-name="FullName"] td')?.textContent).toBe(chain);
@@ -560,7 +560,7 @@ it("copies the label chain and a from_label snippet of the selected object", () 
   (doc.querySelector("#sidebar-mode") as HTMLInputElement).click();
   const chain = 'Process("App.exe").WPFObject("HwndSource: MainWindow", "Say \\"hi\\"").WPFObject("MainWindow").WPFObject("Button", "it\'s", 2)';
   expect(doc.querySelector('[data-name="FullName"] td')?.textContent).toBe('Sys.Process("App").WPFObject("HwndSource: MainWindow").WPFObject("MainWindow").WPFObject("Button", "it\'s", 2)');
-  expect(doc.querySelector('[data-name="Name"] td')?.textContent).toBe('WPFObject("Button", "it\'s", 2)');
+  expect(doc.querySelector('[data-name="Label"] td')?.textContent).toBe('WPFObject("Button", "it\'s", 2)');
   expect(doc.querySelector('[data-name="Parent"] td')?.textContent).toBe('WPFObject("MainWindow")');
   const chainItem = doc.querySelector<HTMLButtonElement>("#sidebar-copy-chain")!, codeItem = doc.querySelector<HTMLButtonElement>("#sidebar-copy-code")!;
   expect([chainItem.disabled, codeItem.disabled]).toEqual([false, false]);

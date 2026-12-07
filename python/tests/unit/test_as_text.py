@@ -57,7 +57,7 @@ def test_accepted_only_for_managed_keys():
 
 def test_locator_description_and_data_round_trip():
     locator = Locator(automation_id="a", where=(("clr:Id", AsText('1"2')), ("clr:Other", "x")))
-    assert 'clr:Id=AsText("1\\"2")' in locator.describe()
+    assert 'Id=AsText("1\\"2")' in locator.describe()
     data = locator.to_dict()
     assert data["where"]["clr:Id"] == {"asText": '1"2'}
     assert Locator.from_dict(data) == locator

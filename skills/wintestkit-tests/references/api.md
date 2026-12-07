@@ -66,51 +66,38 @@ from wintestkit import Button, Element, Elements, Page, Window
 
 
 class P(Page):
-    window = Window(title="Customer")  # title, class_name, automation_id, process, index
-    save = Button(automation_id="Save")  # typed
-    panel = Element(control_type="Group", name="Shipping")
-    ok = Element(control_type="Button", name="OK", within=panel)
-    rows = Elements(control_type="ListItem", within=panel)  # texts(), count(), nth(i), filter(...)
+    window = Window("Name", "Customer")  # Name identifies the window; process and index are options
+    save = Button("AutomationId", "Save")  # typed
+    panel = Element(["ControlType", "Name"], ["Group", "Shipping"])
+    ok = Element(["ControlType", "Name"], ["Button", "OK"], within=panel)
+    # texts(), count(), nth(i), filter(...)
+    rows = Elements("ControlType", "ListItem", within=panel)
 ```
 
-Element options: `automation_id`, `name`, `control_type`, `class_name`, `index`, `depth`, `within`,
-`window`, `timeout`, `validate` (typed elements only), `where`, `any_of`, `has`, `tree`. Windows and `Elements` also accept
-`where={"HelpText": "Save", "ItemStatus": re.compile(r"AddressBox$")}`. Entries AND together;
-boolean/numeric properties require boolean/numeric values. With `backend: auto`, WPF uses its
-managed tree; other windows use UIA. Qualified keys such as `type:FullName`, `type:Is`, `clr:`,
-`field:` and `dp:` require WPF and fail under `backend: uia`. `property_aliases` can map names
-to qualified or UIA keys. Use paths observed in Spy and never put secrets in `where`. Managed
-reads execute application code. Do not duplicate a property via a keyword and `where`.
-`tree="objects"` (any `Element`, `Elements`, typed element or child) searches the migration object tree of a
-WPF window instead: the visual tree without control-template parts and items-panel elements (their visible
-descendants move up to the nearest visible ancestor), each popup its own root. `depth`, the first match and
-`index` follow it (from an `App`, depth 1 is window nodes labelled `HwndSource: <root x:Name, else type>` and depth 2 the root
-visuals; from a window, depth 1 is the root visual). `wpf:Text` (the element's text: `Text` of text blocks and
-text boxes, `Title` of windows, `Content` then `Header` of headered content controls, `Header` of headered
-items controls, `Content` of other content controls; else `''`) and `wpf:Ordinal` (1-based position among
-same-type object-tree siblings) match on it; both work in `where` and `el.get(...)`. When a content or header value is a non-string, non-element object without a `ToString` override, the first matching content presenter in the visual subtree supplies the first non-empty visible `TextBlock` or `AccessText` text in its template. A `DataGridRow` supplies the first non-empty text from realized cells in column display order, skipping columns that are not visible. The visual walk is limited to 2,000 nodes.
-Object labels: `app.WPFObject(cls, text, index)`/`.Window(cls, caption, index)` (also `.wpf_object`/`.window`, `finders.from_label(parent, 'WPFObject("A").Window("B")')`) select direct object-tree children and Win32 child windows as migrated suites write them; `el.parent`, `el.children()`, `el.child_count`, `el.label`, `el.full_name` navigate (see references/migration.md).
-Strings match exactly; a compiled regex
-matches with `re.search`. Managed values are exactly typed; `AsText("15")` compares a managed value's invariant text instead (15, `True`). Managed paths accept indexers (`clr:Rows[3].Value`) and `type:Name@DataContext` reads the runtime type of a nested value. `window = Window()` with no arguments means the application's main window.
+Pass one property name and value or two matching lists. Options are `index`, `depth`, `within`,
+`window`, `timeout`, `validate`, `any_of`, `has`, and `tree`; `Window` also accepts `process`.
+Names are case-sensitive: `AutomationId`, `Name`, `ClassName`, `ControlType`, `ClrClassName`,
+`ClrFullClassName`, `ClrInstanceOf`, `WPFControlName`, `WPFControlText`, `WPFControlOrdinalNo`,
+and paths such as `DataContext.Status` or `(Grid.Row)`. UIA wins for `Name`, `IsEnabled`,
+`Orientation`, and `Culture`; `Value` is the .NET value and `ValueValue` is the UIA value.
+Strings are exact, compiled regular expressions use `re.search`, and numbers and booleans are
+typed. `AsText("15")` compares managed values by text. No locator wildcards are supported.
+Aliases map custom names to written names; they cannot reuse UIA or Spy names.
 
-`any_of=[{"automation_id": "Save"}, {"name": "Save"}]` ORs non-empty
-property groups (at least two when provided), each merged with the element's properties; conflicts raise at definition time.
-Matches form a de-duplicated union in alternative order; strict matching and `index` apply to the
-union. Keys other than the four locator fields are `where` properties. `has=Element(...)` or a
-`Locator` requires a matching descendant before strict matching and `index`. The child may use
-properties, `where`, `any_of` and `depth`, but not `index`, `within`, `window`, item selectors or
-nested `has`; it needs a property. Typed elements used as `has` do not add a control type. More
-than 200 outer candidates raises `InspectorLimitError`; narrow the locator. If none contains the
-child, the diagnostic says `but none contains`. Waits for either form poll.
+`any_of=[("AutomationId", "Save"), (["Name", "HelpText"], ["Send", "Submit order"])]`
+combines alternative groups. `has=Element("AutomationId", "Total")` requires a descendant.
+`tree="objects"` uses the WPF object tree. Finder helpers use the same names and values. The
+separate object-label grammar retains wildcards.
+`Window()` selects the main window.
 
-Direct children only: `ok = panel.Button(name="OK")`, `rows = panel.Elements(control_type="ListItem")`,
-`zip_code = panel.Element(name="Address").TextBox(name="Zip")`; any typed element works. It is
+Direct children only: `ok = panel.Button("Name", "OK")`, `rows = panel.Elements("ControlType", "ListItem")`,
+`zip_code = panel.Element("Name", "Address").TextBox("Name", "Zip")`; any typed element works. It is
 `within=panel, depth=1` (no `within`, `depth` or `window` option) and is a normal declaration. A bound
-element does the same on the fly (`self.panel.Button(name="OK").click()`), but that child is not a
+element does the same on the fly (`self.panel.Button("Name", "OK").click()`), but that child is not a
 declared member of the page. A component root can have children too: `street = root.TextBox(...)`.
 
-Component mounts: `address = AddressBox()`, `AddressBox(root=Element(class_name="AddressBox",
-within=shipping_panel))`, `AddressBox(window=Window(title="Invoice"))`. `AddressBox(app)` also works
+Component mounts: `address = AddressBox()`, `AddressBox(root=Element("ClassName", "AddressBox",
+within=shipping_panel))`, `AddressBox(window=Window("Name", "Invoice"))`. `AddressBox(app)` also works
 on its own. A page may also declare a `root`: its own elements are then searched inside it, but
 mounted components are still searched in the window.
 
@@ -220,7 +207,7 @@ class DatePicker(Element[BoundDatePicker]):
     """A date picker."""
 ```
 
-Use `DatePicker(automation_id="Start")` like any element. `self.perform(timeout, act)` waits for the
+Use `DatePicker('AutomationId', "Start")` like any element. `self.perform(timeout, act)` waits for the
 element according to actionability and calls `act(uia_element)`; `self.step(name, args,
 secret=False)` logs the action. Other type rules: `accepted_control_types`, or override
 `check_type(element)` and raise `self.type_mismatch(element, "reason")`. To extend a built-in:

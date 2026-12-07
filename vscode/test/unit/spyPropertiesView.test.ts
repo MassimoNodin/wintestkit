@@ -386,7 +386,7 @@ describe("Properties sidebar acceptance", () => {
   });
 
   it("3.3 shows the default rows and remembers the choice", () => {
-    const basic = ["Enabled", "Height", "Name", "Parent", "Visible", "Width", "ClrClassName", "ClrFullClassName", "WPFControlName", "WPFControlOrdinalNo", "WPFControlText"];
+    const basic = ["Enabled", "Height", "Label", "Parent", "Visible", "Width", "ClrClassName", "ClrFullClassName", "WPFControlName", "WPFControlOrdinalNo", "WPFControlText"];
     const view = open("properties-view");
     view.send(...hostSession());
     expect(view.names()).toEqual(basic);
@@ -415,7 +415,7 @@ describe("Properties sidebar acceptance", () => {
     expect(new Set(names).size).toBe(names.length);
     // Name is the label (the x:Name is its argument), Enabled is IsEnabled, the rectangle rows are Bounds, and the type is shown once.
     for (const duplicate of ["x:Name", "IsEnabled", "Bounds", "Type", "Managed type", "CLR Name", "CLR IsEnabled"]) expect(names, duplicate).not.toContain(duplicate);
-    expect(view.value("Name")).toBe('WPFObject("contentSite")');
+    expect(view.value("Label")).toBe('WPFObject("contentSite")');
     expect(names.filter((name) => name === "ClrFullClassName")).toHaveLength(1);
     expect(view.doc.body.textContent?.match(/System\.Windows\.Controls\.ContentPresenter/g)?.length).toBeGreaterThan(0);
     const classCells = [...view.doc.querySelectorAll<HTMLTableCellElement>("#sidebar-rows td")].filter((cell) => cell.textContent === "System.Windows.Controls.ContentPresenter");
@@ -521,7 +521,7 @@ describe("Properties sidebar acceptance", () => {
     expect(view.value("FullName")).toBe(chain);
     expect(view.value("Parent")).toBe('WPFObject("Border", "", 1)');
     // A suggested locator is a different thing: it does not replace the label chain.
-    view.send({ type: "suggestion", nodeId: "presenter", suggestion: { unique: true, strategy: "automationId", helpers: [], window: { code: "Window(title='Fixture')" }, code: "WPFObject('contentSite')" } });
+    view.send({ type: "suggestion", nodeId: "presenter", suggestion: { unique: true, strategy: "automationId", helpers: [], window: { code: "Window('Name', 'Fixture')" }, code: "WPFObject('contentSite')" } });
     expect(view.value("FullName")).toBe(chain);
     (view.doc.querySelector('[data-name="Parent"] td button') as HTMLButtonElement).click();
     expect(view.posts).toContainEqual(expect.objectContaining({ type: "select", nodeId: "border" }));
@@ -900,12 +900,12 @@ describe("Properties sidebar review fixes", () => {
   it("7. copies a row clicked on its name cell, through the table body, after a redraw", () => {
     const view = open("properties-view");
     view.send(...hostSession());
-    const stale = view.doc.querySelector('[data-name="Name"]') as HTMLElement;
+    const stale = view.doc.querySelector('[data-name="Label"]') as HTMLElement;
     // A redraw replaces the rows; the handlers belong to the table body, so a click on the new row still counts.
     view.send(managed({ sequence: 2 }));
     expect(stale.isConnected).toBe(false);
-    (view.doc.querySelector('[data-name="Name"] th') as HTMLElement).click();
-    expect(view.posts).toContainEqual({ type: "copy", text: "Name" });
+    (view.doc.querySelector('[data-name="Label"] th') as HTMLElement).click();
+    expect(view.posts).toContainEqual({ type: "copy", text: "Label" });
     expect(view.text("#copy-toast")).toBe("Name copied");
   });
 
@@ -1412,7 +1412,7 @@ describe("Properties sidebar for a WinForms object", () => {
     const view = open("properties-view");
     view.send(...session());
     for (const selector of ["#sidebar-tab-properties", "#sidebar-tab-fields", "#sidebar-tab-methods", "#sidebar-search", "#sidebar-mode"]) expect(view.hiddenReason(selector), selector).toBeUndefined();
-    expect(view.value("Name")).toBe('WinFormsObject("button1")');
+    expect(view.value("Label")).toBe('WinFormsObject("button1")');
     expect(view.value("ClrFullClassName")).toBe("System.Windows.Forms.Button");
     expect(view.value("WinFormsControlText")).toBe("OK");
     (view.doc.querySelector('[data-sidebar-tab="fields"]') as HTMLButtonElement).click();
@@ -1902,9 +1902,9 @@ describe("Basic view pins", () => {
 
   it("shows exactly the stored rows that exist for the object, grouped as the full list is", () => {
     const view = open("properties-view");
-    view.send(...hostSession(), { ...basicState, basicProperties: ["Standard/Name", "Extended/AutomationId", ".NET/Content", "Win32 Window/Text", "UI Automation/ClassName", "Standard/Missing"] });
+    view.send(...hostSession(), { ...basicState, basicProperties: ["Standard/Label", "Extended/AutomationId", ".NET/Content", "Win32 Window/Text", "UI Automation/ClassName", "Standard/Missing"] });
     expect(view.headings()).toEqual(["Standard", "Extended", ".NET", "UI Automation"]);
-    expect(view.names()).toEqual(["Name", "AutomationId", "Content", "ClassName"]);
+    expect(view.names()).toEqual(["Label", "AutomationId", "Content", "ClassName"]);
     expect(view.value("Content")).toBe("Hello");
     view.send({ ...basicState, basicProperties: [] });
     expect(view.names()).toEqual([]);
@@ -1915,8 +1915,8 @@ describe("Basic view pins", () => {
 
   it("ignores entries of the stored list that are not keys", () => {
     const view = open("properties-view");
-    view.send(...hostSession(), { ...basicState, basicProperties: ["Standard/Name", "bogus", 5, "Elsewhere/Name", "Standard/Name"] });
-    expect(view.names()).toEqual(["Name"]);
+    view.send(...hostSession(), { ...basicState, basicProperties: ["Standard/Label", "bogus", 5, "Elsewhere/Name", "Standard/Label"] });
+    expect(view.names()).toEqual(["Label"]);
   });
 
   it("puts a pin to the left of every name: highlighted for Basic rows, plain for the others, in the Advanced view", () => {
@@ -1988,7 +1988,7 @@ describe("Basic view pins", () => {
     // Pinning is not copying.
     expect(view.posts.some((post) => post.type === "copy")).toBe(false);
     toggleMode(view);
-    expect(view.names()).toEqual(["Enabled", "Height", "Name", "Parent", "Visible", "Width", "ClrClassName", "ClrFullClassName", "Content", "WPFControlName", "WPFControlOrdinalNo", "WPFControlText"]);
+    expect(view.names()).toEqual(["Enabled", "Height", "Label", "Parent", "Visible", "Width", "ClrClassName", "ClrFullClassName", "Content", "WPFControlName", "WPFControlOrdinalNo", "WPFControlText"]);
     // The host keeps the list and sends it back: the same answer, no change.
     view.send({ ...basicState, basicProperties: [...DEFAULT_BASIC_PROPERTIES, ".NET/Content"] });
     expect(view.names()).toContain("Content");
@@ -2063,7 +2063,7 @@ describe("Basic view pins", () => {
     expect(pinOf(view, "Enabled")!.getAttribute("aria-pressed")).toBe("true");
     expect(reset.disabled).toBe(true);
     toggleMode(view);
-    expect(view.names().slice(0, 6)).toEqual(["Enabled", "Height", "Name", "Parent", "Visible", "Width"]);
+    expect(view.names().slice(0, 6)).toEqual(["Enabled", "Height", "Label", "Parent", "Visible", "Width"]);
     (view.doc.querySelector('[data-sidebar-tab="fields"]') as HTMLButtonElement).click();
     expect(view.visible("#sidebar-reset-basic")).toBe(false);
     expect(view.errors).toEqual([]);
@@ -2512,7 +2512,7 @@ describe("inline managed paths", () => {
     const widthTip = view.doc.querySelector<HTMLElement>('[data-name="Width"].nested th')!.title;
     expect(widthTip).toContain("Path: Lanes[0].Width");
     expect(widthTip).not.toContain("Test key");
-    expect(tooltip(view, "Label")).toContain("Test key: clr:DataContext.Label");
+    expect((view.doc.querySelector<HTMLElement>('#sidebar-rows [data-name="Label"].nested th')?.title ?? "")).toContain("Test key: clr:DataContext.Label");
     expect(tooltip(view, "Child")).not.toContain("Test key");
   });
 });
@@ -2746,7 +2746,7 @@ describe("Process properties", () => {
       process: { ProcessName: { value: "demo" }, Id: { value: 42 }, UserName: { reason: "Access denied" } },
     } });
     expect(view.headings()).toEqual(["Standard", "Process"]);
-    expect(view.value("Name")).toBe('Process("Fixture")');
+    expect(view.value("Label")).toBe('Process("Fixture")');
     expect(view.value("FullName")).toBe('Sys.Process("Fixture")');
     expect(view.value("Parent")).toBe("Sys");
     expect(view.value("Exists")).toBe("true");

@@ -87,22 +87,14 @@ _ELEMENT_FUNCTIONS = {
     "Elements": "elements",
     **dict.fromkeys(TYPED_ELEMENTS, "element"),
 }
+# Keyword options for element declarations; any other keyword makes the declaration invalid.
 _LOCATOR_KEYS = {
-    "automation_id": "automationId",
-    "name": "name",
-    "control_type": "controlType",
-    "class_name": "className",
     "index": "index",
     "depth": "depth",
     "tree": "tree",
-    "where": "where",
 }
 _WINDOW_KEYS = {
-    "title": "title",
     "process": "process",
-    "where": "where",
-    "class_name": "className",
-    "automation_id": "automationId",
     "index": "index",
 }
 _MATCHER_KEYS = {"automationId", "name", "className", "title"}
@@ -808,54 +800,89 @@ def _matcher(node: ast.expr) -> Any:
     return value if isinstance(value, str) or value is None else _NOT_LITERAL
 
 
-def _where_data(node: ast.expr) -> Any:
-    if isinstance(node, ast.Constant) and node.value is None:
-        return None
-    if not isinstance(node, ast.Dict):
-        return _NOT_LITERAL
-    data: dict[str, Any] = {}
-    for key_node, value_node in zip(node.keys, node.values, strict=True):
-        if key_node is None:
+def _where_value(node: ast.expr) -> Any:
+    """A literal property value of a ``where`` entry: text, number, bool or a regex matcher."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str | bool | int | float):
+        return node.value
+    if isinstance(node, ast.UnaryOp):
+        try:
+            value = ast.literal_eval(node)
+        except (ValueError, TypeError, SyntaxError):
             return _NOT_LITERAL
-        key = _literal(key_node)
-        if not isinstance(key, str) or not key:
-            return _NOT_LITERAL
-        if isinstance(value_node, ast.Constant) and isinstance(
-            value_node.value, str | bool | int | float
-        ):
-            value = value_node.value
-        elif isinstance(value_node, ast.UnaryOp):
-            try:
-                value = ast.literal_eval(value_node)
-            except (ValueError, TypeError, SyntaxError):
-                return _NOT_LITERAL
-            if not isinstance(value, int | float):
-                return _NOT_LITERAL
-        else:
-            value = _matcher(value_node)
-            if value is _NOT_LITERAL or value is None:
-                return _NOT_LITERAL
-        if key == "ControlType" and isinstance(value, str):
-            with contextlib.suppress(ValueError):
-                value = normalize_control_type(value)
-        data[key] = value
-    return data
+        return value if isinstance(value, int | float) else _NOT_LITERAL
+    value = _matcher(node)
+    return _NOT_LITERAL if value is None else value
 
 
 def _locator_value(key: str, node: ast.expr) -> Any:
-    if key == "where":
-        return _where_data(node)
     return _matcher(node) if key in _MATCHER_KEYS else _literal(node)
 
 
-def _window_data(call: ast.Call) -> tuple[dict[str, Any], bool]:
+def _positional_data(call: ast.Call, *, window: bool = False) -> tuple[dict[str, Any], bool]:
+    """Read literal positional locator properties without evaluating source code."""
+    if not call.args:
+        return {}, False
+    if len(call.args) != 2:
+        return {}, True
+    from wintestkit.engine.names import resolve_name
+    from wintestkit.errors import InvalidLocatorError
+
+    names, values = call.args
+    if isinstance(names, ast.Constant) and isinstance(names.value, str):
+        pairs = [(names, values)]
+    elif (
+        isinstance(names, ast.List | ast.Tuple)
+        and isinstance(values, ast.List | ast.Tuple)
+        and len(names.elts) == len(values.elts)
+        and names.elts
+    ):
+        pairs = list(zip(names.elts, values.elts, strict=True))
+    else:
+        return {}, True
     data: dict[str, Any] = {}
-    dynamic = False
+    where: dict[str, Any] = {}
+    written: dict[str, str] = {}
+    fields = {
+        "automation_id": "automationId",
+        "name": "title" if window else "name",
+        "class_name": "className",
+        "control_type": "controlType",
+    }
+    for name, value_node in pairs:
+        if not isinstance(name, ast.Constant) or not isinstance(name.value, str):
+            return {}, True
+        try:
+            resolved = resolve_name(name.value)
+        except InvalidLocatorError:
+            return {}, True
+        key = fields.get(resolved)
+        value = _locator_value(key, value_node) if key else _where_value(value_node)
+        if value is _NOT_LITERAL or value is None:  # None is not a valid property value
+            return {}, True
+        if key:
+            if key in data or (window and key == "controlType"):
+                return {}, True
+            if key == "controlType" and isinstance(value, str):
+                with contextlib.suppress(ValueError):  # keep the text as written
+                    value = normalize_control_type(value)
+            data[key] = value
+        else:
+            where[resolved] = value
+        written.setdefault(key or resolved, name.value)
+    if where:
+        data["where"] = where
+    if written:
+        data["written"] = written
+    return data, False
+
+
+def _window_data(call: ast.Call) -> tuple[dict[str, Any], bool]:
+    data, dynamic = _positional_data(call, window=True)
     for keyword in call.keywords:
         key = _WINDOW_KEYS.get(keyword.arg or "")
         if key is None:
             if keyword.arg != "timeout":
-                dynamic = dynamic or keyword.arg is None or keyword.arg not in _WINDOW_KEYS
+                dynamic = True  # an unknown keyword makes the declaration invalid
             continue
         value = _locator_value(key, keyword.value)
         if value is _NOT_LITERAL or (key == "index" and not isinstance(value, int | None)):
@@ -880,6 +907,7 @@ def _build(
         if data:
             built.locator["window"] = data
         return built
+    built.locator, built.dynamic = _positional_data(call)
     receiver = _child_receiver(call, cls, index)
     if receiver is not None:  # ``panel.Button(...)``: a direct child of ``panel``
         _resolve_child_parent(receiver, built, cls, index, visiting, own_name)
@@ -908,9 +936,6 @@ def _build(
             ):
                 built.dynamic = True
             elif value is not None:
-                if key == "controlType" and isinstance(value, str):
-                    with contextlib.suppress(ValueError):  # keep the text as written
-                        value = normalize_control_type(value)
                 built.locator[key] = value
         else:
             built.dynamic = True  # unknown keyword: cannot be sure the locator is complete

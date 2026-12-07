@@ -29,17 +29,17 @@ from wintestkit.uia import patterns
 
 
 class Widgets(Page):
-    window = Window(title="Demo")
+    window = Window("Name", "Demo")
 
-    volume = Slider(automation_id="Volume")
-    scroll = ScrollBar(automation_id="Scroll")
-    progress = ProgressBar(automation_id="Progress")
-    start = DatePicker(automation_id="Start")
-    details = Expander(automation_id="Details")
-    bold = ToggleButton(automation_id="Bold")
-    link = Hyperlink(automation_id="Link")
-    tools = ToolBar(automation_id="Tools")
-    status = StatusBar(automation_id="Status")
+    volume = Slider("AutomationId", "Volume")
+    scroll = ScrollBar("AutomationId", "Scroll")
+    progress = ProgressBar("AutomationId", "Progress")
+    start = DatePicker("AutomationId", "Start")
+    details = Expander("AutomationId", "Details")
+    bold = ToggleButton("AutomationId", "Bold")
+    link = Hyperlink("AutomationId", "Link")
+    tools = ToolBar("AutomationId", "Tools")
+    status = StatusBar("AutomationId", "Status")
 
 
 class FakeTime:
@@ -144,8 +144,8 @@ def test_toggle_button_needs_the_toggle_pattern_and_a_button_still_accepts_it(
     from wintestkit.controls import Button
 
     class Declared(Page):
-        window = Window(title="Demo")
-        b = Button(automation_id="B")
+        window = Window("Name", "Demo")
+        b = Button("AutomationId", "B")
 
     assert Declared(FakeApp([FakeElement("Window", "Demo")])).b.resolve() is world.element  # type: ignore[arg-type]
 

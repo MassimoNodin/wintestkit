@@ -28,10 +28,10 @@ pytestmark = pytest.mark.skipif(
 
 
 class MatrixPage(Page):
-    noop = Element(automation_id="NestedButton")
-    button = Element(automation_id="FancyAutomationId")
-    source = TextBox(automation_id="BindingSource")
-    bound = Element(automation_id="ElementNameBinding")
+    noop = Element("AutomationId", "NestedButton")
+    button = Element("AutomationId", "FancyAutomationId")
+    source = TextBox("AutomationId", "BindingSource")
+    bound = Element("AutomationId", "ElementNameBinding")
 
 
 @pytest.mark.parametrize("runtime_name", ["net48", "net8", "net10"])

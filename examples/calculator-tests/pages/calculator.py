@@ -13,8 +13,8 @@ class CalculatorWindow(Page):
     window = Window()
 
     navigation = NavigationPane()
-    heading = Text(automation_id="Header")
-    result = Text(automation_id="CalculatorResults")
+    heading = Text("AutomationId", "Header")
+    result = Text("AutomationId", "CalculatorResults")
 
 
 class CalculatorModePage(CalculatorWindow):

@@ -166,7 +166,7 @@ def _range_dict(range_: Any) -> dict[str, Any]:
 def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
     """Import the project's pages and index every definition reachable from them."""
     from wintestkit.discovery import discover
-    from wintestkit.model import BoundWindow, Elements, scope_window
+    from wintestkit.model import BoundWindow, Elements, kind_name, scope_window
     from wintestkit.targets import TargetError
 
     catalogue = Catalogue()
@@ -223,7 +223,7 @@ def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
                             qualname=qualname,
                             kind=kind,
                             element_type=None if window else type(definition).__name__,
-                            locator=locator.describe(),
+                            locator=locator.describe(kind_name(definition)),
                             file=file_path.as_posix(),
                             line=int(source[1]) if source else 1,
                             range=(

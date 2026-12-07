@@ -7,6 +7,9 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Locators:** Insert Element and Copy as code write property names and values; Spy tooltips show written names.
+- **Spy:** The Standard row previously named Name is now Label.
+
 ## [0.3.0rc3] - 2026-12-06
 
 Third 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc3"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc3"`) for WebView2 content.

@@ -14,10 +14,10 @@ build instructions are in the repository release guide.
 from wintestkit import Element, Page, Window, expect
 
 class MainPage(Page):
-    window = Window(title="Contoso Orders")
-    username = Element(control_type="Edit", class_name="TextBox")
-    sign_in = Element(control_type="Button", name="Sign in")
-    status = Element(automation_id="StatusText")
+    window = Window("Name", "Contoso Orders")
+    username = Element(["ControlType", "ClassName"], ["Edit", "TextBox"])
+    sign_in = Element(["ControlType", "Name"], ["Button", "Sign in"])
+    status = Element("AutomationId", "StatusText")
 
 def test_sign_in(app):
     main = MainPage(app)

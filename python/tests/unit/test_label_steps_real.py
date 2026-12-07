@@ -7,6 +7,7 @@ fixture (``WTK_INSPECTOR_REAL=1``) and a desktop, so it is skipped by default.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import replace
 
 import pytest
@@ -45,12 +46,17 @@ def test_window_node_and_root_visual(app):
     assert node.parent is None and node.child_count == 1
     assert root.parent is not None and root.parent.label == node.label
     # The Name property finds the same node within two levels from the application.
-    by_name = find_child(app, "Name", 'WPFObject("HwndSource: MainWindow", "WinTestKit*")', 2)
+    by_name = find_child(
+        app,
+        ["ClrClassName", "WPFControlText"],
+        ["HwndSource: MainWindow", re.compile("^WinTestKit.*$", re.DOTALL)],
+        2,
+    )
     assert by_name.resolve().same_as(node.resolve())
 
 
 def test_list_items_by_text_and_ordinal(app):
-    box = find_child(main_view(app), "WPFControlAutomationId", "ParityList", 20)
+    box = find_child(main_view(app), "AutomationId", "ParityList", 20)
     items = box.children()
     # The ScrollContentPresenter creates an untemplated AdornerLayer alongside the items.
     assert [item.label for item in items] == [
@@ -77,7 +83,7 @@ def test_list_items_by_text_and_ordinal(app):
 
 
 def test_grid_row_and_cell_chain(app):
-    grid = find_child(main_view(app), "WPFControlAutomationId", "ParityGrid", 20)
+    grid = find_child(main_view(app), "AutomationId", "ParityGrid", 20)
     row = grid.wpf_object("DataGridRow", "", 2)
     cell = row.wpf_object("DataGridCell", "*", 2)
     assert cell.get("wpf:Text") == "Two"
@@ -88,7 +94,7 @@ def test_grid_row_and_cell_chain(app):
 
 
 def test_combo_popup_is_a_window_node(app):
-    combo = find_child(main_view(app), "WPFControlAutomationId", "ParityCombo", 20)
+    combo = find_child(main_view(app), "AutomationId", "ParityCombo", 20)
     combo.click()
     popup = app.wpf_object("HwndSource: PopupRoot", "")
     root = popup.wpf_object("PopupRoot", "")

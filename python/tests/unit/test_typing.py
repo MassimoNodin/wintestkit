@@ -45,17 +45,17 @@ class DatePicker(Element[BoundDatePicker]):
 
 
 class Form(Page):
-    window = Window(title="Form")
-    root = Element(class_name="Form")
+    window = Window('Name', "Form")
+    root = Element('ClassName', "Form")
 
-    save = Button(automation_id="Save", within=root)
-    name = TextBox(automation_id="Name")
-    agree = CheckBox(automation_id="Agree")
-    country = ComboBox(automation_id="Country")
-    grid = DataGrid(automation_id="Grid")
-    born = DatePicker(automation_id="Born")
-    plain = Element(automation_id="Plain")
-    many = Elements(automation_id="Many")
+    save = Button('AutomationId', "Save", within=root)
+    name = TextBox('AutomationId', "Name")
+    agree = CheckBox('AutomationId', "Agree")
+    country = ComboBox('AutomationId', "Country")
+    grid = DataGrid('AutomationId', "Grid")
+    born = DatePicker('AutomationId', "Born")
+    plain = Element('AutomationId', "Plain")
+    many = Elements('AutomationId', "Many")
 
 
 def test(form: Form) -> None:

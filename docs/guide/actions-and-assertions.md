@@ -238,7 +238,7 @@ once, `expect` keeps checking until the timeout.
 | `to_contain_text(expected)` | its text contains `expected` |
 | `to_have_value(expected)` | its Value pattern value equals `expected` (or matches a regex) |
 | `to_have_count(n)` | an `Elements` collection has `n` members |
-| `to_have_property(name, expected, op="==")` | a UIA property, managed key (`clr:`, `wpf:Text`) or [pseudo-property](#property-conditions) meets the condition against `expected` (or matches a compiled regex) |
+| `to_have_property(name, expected, op="==")` | a UIA property, managed key (``, `WPFControlText`) or [pseudo-property](#property-conditions) meets the condition against `expected` (or matches a compiled regex) |
 | `to_have_rows(expected, columns=None, ordered=True)` | a grid has the expected rows and cells |
 
 ```python
@@ -275,8 +275,8 @@ properties and managed keys, `name` may be a pseudo-property:
 ```python
 # pseudo-code
 expect(main.orders).to_have_property("item_count", 3, op=">=")
-expect(main.total).to_have_property("clr:DataContext.Total", 100, op="<=")
-expect(main.title).to_have_property("wpf:Text", "Orders", op="contains")
+expect(main.total).to_have_property("DataContext.Total", 100, op="<=")
+expect(main.title).to_have_property("WPFControlText", "Orders", op="contains")
 expect(main.dialog).to_have_property("exists", False)
 ```
 

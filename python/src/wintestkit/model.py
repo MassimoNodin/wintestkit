@@ -48,10 +48,11 @@ from wintestkit.engine.locator import (
     Locator,
     Matcher,
     WindowLocator,
-    any_of_from_mappings,
+    any_of_from_pairs,
     match_value,
 )
 from wintestkit.engine.managed import diagnostic_query_budget, operation_deadline, query_budget
+from wintestkit.engine.names import Alternative, Names, Values, positional_properties
 from wintestkit.engine.properties import WhereValue, normalize_where
 from wintestkit.engine.resolve import Scope, resolve, resolve_all, resolve_window, wait_link
 from wintestkit.engine.waits import State
@@ -174,15 +175,10 @@ class ChildOptions(TypedDict, total=False):
     children of its parent, in the parent's window.
     """
 
-    automation_id: Matcher
-    name: Matcher
-    control_type: str
-    class_name: Matcher
     index: int
     timeout: float
     validate: bool
-    where: Mapping[str, WhereValue]
-    any_of: Sequence[Mapping[str, Any]]
+    any_of: Sequence[_AlternativeLike]
     has: Element[Any] | Locator
     tree: Literal["objects", "windows"]
 
@@ -190,18 +186,15 @@ class ChildOptions(TypedDict, total=False):
 class ChildGroupOptions(TypedDict, total=False):
     """Options of ``parent.Elements(...)``: like ``ChildOptions`` without ``index``/``validate``."""
 
-    automation_id: Matcher
-    name: Matcher
-    control_type: str
-    class_name: Matcher
     timeout: float
-    where: Mapping[str, WhereValue]
-    any_of: Sequence[Mapping[str, Any]]
+    any_of: Sequence[_AlternativeLike]
     has: Element[Any] | Locator
     tree: Literal["objects", "windows"]
 
 
 _CHILD_FORBIDDEN = ("within", "depth", "window")
+#: An ``any_of=`` alternative: a ``(names, values)`` pair, or the same pair as a two-item list.
+_AlternativeLike = Alternative | list[Any]
 
 
 def _child_options(kind: str, options: Mapping[str, Any]) -> dict[str, Any]:
@@ -219,27 +212,46 @@ def _child_options(kind: str, options: Mapping[str, Any]) -> dict[str, Any]:
 # -- definitions ----------------------------------------------------------------------------------
 
 
+def kind_name(owner: object) -> str:
+    """The element kind a locator description starts with: ``Button`` for a ``BoundButton``."""
+    __tracebackhide__ = True
+    for cls in type(owner).__mro__:
+        name = cls.__name__.removeprefix("Bound")
+        if not name.startswith("_"):  # a private helper subclass shows its public parent
+            return "Element" if name in ("", "Elements", "Control") else name
+    return "Element"
+
+
+def describe_target(target: Any) -> str:
+    """A bound target's locator in the written form, led by the target's element kind."""
+    __tracebackhide__ = True
+    return cast("str", target.locator.describe(kind_name(target)))
+
+
 class Window:
     """Describes a top-level window of the application under test."""
 
     def __init__(
         self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
         *,
-        title: Matcher | None = None,
         process: str | None = None,
-        class_name: Matcher | None = None,
-        automation_id: Matcher | None = None,
         index: int | None = None,
-        where: Mapping[str, WhereValue] | None = None,
     ) -> None:
         __tracebackhide__ = True
+        props = positional_properties(names, values)
+        if "control_type" in props:
+            raise InvalidLocatorError("Window does not support ControlType. Remove it.")
         self.locator = WindowLocator(
-            title=title,
+            title=props.get("name"),
             process=process,
-            class_name=class_name,
-            automation_id=automation_id,
+            class_name=props.get("class_name"),
+            automation_id=props.get("automation_id"),
             index=index,
-            where=normalize_where(where, {}),
+            where=normalize_where(props.get("where"), {}),
+            written=props.get("written", ()),
         )
         self.timeout: float | None = None  # windows use the configured default timeout
         self.name: str | None = None
@@ -1095,7 +1107,7 @@ class BoundControl(_BoundBase):
 
     def _description(self) -> str:
         __tracebackhide__ = True
-        return f"{self.qualname} {self.locator.describe()}"
+        return f"{self.qualname} {describe_target(self)}"
 
     def explain_relocation(self, exc: LocatorError) -> None:
         __tracebackhide__ = True
@@ -1107,7 +1119,7 @@ class BoundControl(_BoundBase):
 
     def __repr__(self) -> str:
         __tracebackhide__ = True
-        return f"<{type(self).__name__} {self.qualname} {self.locator.describe()}>"
+        return f"<{type(self).__name__} {self.qualname} {describe_target(self)}>"
 
     # -- type validation ------------------------------------------------------------------------
 
@@ -1324,7 +1336,7 @@ class BoundControl(_BoundBase):
         ``secret=True`` hides the arguments in logs and reports.
         """
         __tracebackhide__ = True
-        return runtime.step(action, self.qualname, self.locator.describe(), args, secret=secret)
+        return runtime.step(action, self.qualname, describe_target(self), args, secret=secret)
 
     def _write_target(self) -> WpfElement:
         __tracebackhide__ = True
@@ -1790,9 +1802,11 @@ class BoundControl(_BoundBase):
     WPFObject = wpf_object
     Window = window
 
-    # -- children: ``page.panel.Button(name="OK")`` searches the direct children of ``panel`` -----
+    # -- children: ``page.panel.Button("Name", "OK")`` searches ``panel``'s direct children ------
 
-    def _bind_child(self, kind: str, options: Mapping[str, Any]) -> Any:
+    def _bind_child(
+        self, names: Names | None, values: Values | None, kind: str, options: Mapping[str, Any]
+    ) -> Any:
         """A direct child of this element, bound on the fly (nothing is searched yet)."""
         __tracebackhide__ = True
         parent = self.locator
@@ -1800,7 +1814,7 @@ class BoundControl(_BoundBase):
             raise ActionError(
                 f"Cannot search {self.qualname} for children. Search the grid instead."
             )
-        definition: _AnyElement = self.definition._declare_child(kind, options)
+        definition: _AnyElement = self.definition._declare_child(names, values, kind, options)
         definition.owner = self.definition.owner
         definition.name = f"{self.definition.name}.{kind}"
         definition.ad_hoc = True
@@ -1811,59 +1825,141 @@ class BoundControl(_BoundBase):
             return BoundElements(self.page, definition, locator)
         return type(definition)._bound(self.page, definition, locator)
 
-    def Element(self, **options: Unpack[ChildOptions]) -> BoundElement:
+    def Element(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> BoundElement:
         """A control that is a direct child of this element."""
         __tracebackhide__ = True
-        return cast("BoundElement", self._bind_child("Element", options))
+        return cast("BoundElement", self._bind_child(names, values, "Element", options))
 
-    def Elements(self, **options: Unpack[ChildGroupOptions]) -> BoundElements:
+    def Elements(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildGroupOptions],
+    ) -> BoundElements:
         """All the direct children of this element that match."""
         __tracebackhide__ = True
-        return cast("BoundElements", self._bind_child("Elements", options))
+        return cast("BoundElements", self._bind_child(names, values, "Elements", options))
 
-    def Button(self, **options: Unpack[ChildOptions]) -> _controls.BoundButton:
+    def Button(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.BoundButton:
         __tracebackhide__ = True
-        return cast("_controls.BoundButton", self._bind_child("Button", options))
+        return cast("_controls.BoundButton", self._bind_child(names, values, "Button", options))
 
-    def CheckBox(self, **options: Unpack[ChildOptions]) -> _controls.BoundCheckBox:
+    def CheckBox(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.BoundCheckBox:
         __tracebackhide__ = True
-        return cast("_controls.BoundCheckBox", self._bind_child("CheckBox", options))
+        return cast("_controls.BoundCheckBox", self._bind_child(names, values, "CheckBox", options))
 
-    def ComboBox(self, **options: Unpack[ChildOptions]) -> _controls.BoundComboBox:
+    def ComboBox(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.BoundComboBox:
         __tracebackhide__ = True
-        return cast("_controls.BoundComboBox", self._bind_child("ComboBox", options))
+        return cast("_controls.BoundComboBox", self._bind_child(names, values, "ComboBox", options))
 
-    def DataGrid(self, **options: Unpack[ChildOptions]) -> _controls.BoundDataGrid:
+    def DataGrid(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.BoundDataGrid:
         __tracebackhide__ = True
-        return cast("_controls.BoundDataGrid", self._bind_child("DataGrid", options))
+        return cast("_controls.BoundDataGrid", self._bind_child(names, values, "DataGrid", options))
 
-    def ListBox(self, **options: Unpack[ChildOptions]) -> _controls.BoundListBox:
+    def ListBox(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.BoundListBox:
         __tracebackhide__ = True
-        return cast("_controls.BoundListBox", self._bind_child("ListBox", options))
+        return cast("_controls.BoundListBox", self._bind_child(names, values, "ListBox", options))
 
-    def ListItem(self, **options: Unpack[ChildOptions]) -> _controls.BoundListItem:
+    def ListItem(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.BoundListItem:
         __tracebackhide__ = True
-        return cast("_controls.BoundListItem", self._bind_child("ListItem", options))
+        return cast("_controls.BoundListItem", self._bind_child(names, values, "ListItem", options))
 
-    def RadioButton(self, **options: Unpack[ChildOptions]) -> _controls.BoundRadioButton:
+    def RadioButton(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.BoundRadioButton:
         __tracebackhide__ = True
-        return cast("_controls.BoundRadioButton", self._bind_child("RadioButton", options))
+        return cast(
+            "_controls.BoundRadioButton", self._bind_child(names, values, "RadioButton", options)
+        )
 
-    def TabControl(self, **options: Unpack[ChildOptions]) -> _controls.BoundTabControl:
+    def TabControl(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.BoundTabControl:
         __tracebackhide__ = True
-        return cast("_controls.BoundTabControl", self._bind_child("TabControl", options))
+        return cast(
+            "_controls.BoundTabControl", self._bind_child(names, values, "TabControl", options)
+        )
 
-    def Text(self, **options: Unpack[ChildOptions]) -> _controls.BoundText:
+    def Text(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.BoundText:
         __tracebackhide__ = True
-        return cast("_controls.BoundText", self._bind_child("Text", options))
+        return cast("_controls.BoundText", self._bind_child(names, values, "Text", options))
 
-    def TextBox(self, **options: Unpack[ChildOptions]) -> _controls.BoundTextBox:
+    def TextBox(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.BoundTextBox:
         __tracebackhide__ = True
-        return cast("_controls.BoundTextBox", self._bind_child("TextBox", options))
+        return cast("_controls.BoundTextBox", self._bind_child(names, values, "TextBox", options))
 
-    def TreeView(self, **options: Unpack[ChildOptions]) -> _controls.BoundTreeView:
+    def TreeView(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.BoundTreeView:
         __tracebackhide__ = True
-        return cast("_controls.BoundTreeView", self._bind_child("TreeView", options))
+        return cast("_controls.BoundTreeView", self._bind_child(names, values, "TreeView", options))
 
 
 # Each mixin below holds the actions of one family of controls. ``BoundElement`` combines them all;
@@ -2209,7 +2305,7 @@ def _find_row_diagnostic(bound: BoundControl, column: int | str, shown: str, row
     __tracebackhide__ = True
     from wintestkit.engine.diagnose import Diagnostic
 
-    description = bound.locator.describe()
+    description = describe_target(bound)
     return Diagnostic(
         kind="not_found",
         message=(
@@ -2249,11 +2345,11 @@ class BoundElements:
 
     def _description(self) -> str:
         __tracebackhide__ = True
-        return f"{self.qualname} {self.locator.describe()}"
+        return f"{self.qualname} {describe_target(self)}"
 
     def __repr__(self) -> str:
         __tracebackhide__ = True
-        return f"<BoundElements {self.qualname} {self.locator.describe()}>"
+        return f"<BoundElements {self.qualname} {describe_target(self)}>"
 
     def resolve_all(self) -> list[TargetElement]:
         __tracebackhide__ = True
@@ -2306,22 +2402,17 @@ class BoundElements:
 
     def filter(
         self,
-        *,
-        name: Matcher | None = None,
-        class_name: Matcher | None = None,
-        automation_id: Matcher | None = None,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
     ) -> BoundElements:
         """A copy of this collection narrowed by additional properties of the final link."""
         __tracebackhide__ = True
-        changes = {
-            key: value
-            for key, value in (
-                ("name", name),
-                ("class_name", class_name),
-                ("automation_id", automation_id),
-            )
-            if value is not None
-        }
+        changes = positional_properties(names, values)
+        if "written" in changes:
+            changes["written"] = (*self.locator.written, *changes["written"])
+        if "where" in changes:
+            changes["where"] = (*self.locator.where, *changes["where"].items())
         return BoundElements(
             self.page, self.definition, dataclasses.replace(self.locator, **changes)
         )
@@ -2360,38 +2451,38 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
 
     def __init__(
         self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
         *,
-        automation_id: Matcher | None = None,
-        name: Matcher | None = None,
-        control_type: str | None = None,
-        class_name: Matcher | None = None,
         index: int | None = None,
         depth: int | None = None,
         within: _AnyElement | None = None,
         window: Window | None = None,
         timeout: float | None = None,
         validate: bool = True,
-        where: Mapping[str, WhereValue] | None = None,
-        any_of: Sequence[Mapping[str, Any]] | None = None,
+        any_of: Sequence[_AlternativeLike] | None = None,
         has: Element[Any] | Locator | None = None,
         tree: Literal["objects", "windows"] | None = None,
     ) -> None:
         __tracebackhide__ = True
+        props = positional_properties(names, values)
         self._init(
-            automation_id,
-            name,
-            control_type,
-            class_name,
+            props.get("automation_id"),
+            props.get("name"),
+            props.get("control_type"),
+            props.get("class_name"),
             index,
             depth,
             within,
             window,
             timeout,
             validate,
-            where,
+            props.get("where"),
             any_of,
             has,
             tree,
+            props.get("written", ()),
         )
 
     def _init(
@@ -2407,9 +2498,10 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
         timeout: float | None,
         validate: bool = True,
         where: Mapping[str, WhereValue] | None = None,
-        any_of: Sequence[Mapping[str, Any]] | None = None,
+        any_of: Sequence[_AlternativeLike] | None = None,
         has: Element[Any] | Locator | None = None,
         tree: Literal["objects", "windows"] | None = None,
+        written: tuple[tuple[str, str], ...] = (),
     ) -> None:
         __tracebackhide__ = True
         if within is not None and (
@@ -2435,9 +2527,10 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
             index=index,
             depth=depth,
             where=normalize_where(where, {}),
-            any_of=any_of_from_mappings(any_of),
+            any_of=any_of_from_pairs(any_of),
             has=_has_locator(has),
             tree=tree,
+            written=written,
         )
         self.name: str | None = None
         self.owner: type | None = None
@@ -2457,68 +2550,152 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
             return "<anonymous>"
         return f"{self.owner.__qualname__}.{self.name}"
 
-    # -- children: ``panel.Button(name="OK")`` is ``Button(name="OK", within=panel, depth=1)`` ----
+    # -- children: ``panel.Button("Name", "OK")`` is ``Button(..., within=panel, depth=1)`` ------
 
-    def _declare_child(self, kind: str, options: Mapping[str, Any]) -> Any:
+    def _declare_child(
+        self, names: Names | None, values: Values | None, kind: str, options: Mapping[str, Any]
+    ) -> Any:
         __tracebackhide__ = True
         from wintestkit import controls
 
         factory = {"Element": Element, "Elements": Elements}.get(kind) or getattr(controls, kind)
-        return factory(**_child_options(kind, options), within=self, depth=1)
+        return factory(names, values, **_child_options(kind, options), within=self, depth=1)
 
-    def Element(self, **options: Unpack[ChildOptions]) -> _PlainElement:
+    def Element(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _PlainElement:
         """A control that is a direct child of this element."""
         __tracebackhide__ = True
-        return cast("_PlainElement", self._declare_child("Element", options))
+        return cast("_PlainElement", self._declare_child(names, values, "Element", options))
 
-    def Elements(self, **options: Unpack[ChildGroupOptions]) -> _ElementGroup:
+    def Elements(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildGroupOptions],
+    ) -> _ElementGroup:
         """All the direct children of this element that match."""
         __tracebackhide__ = True
-        return cast("_ElementGroup", self._declare_child("Elements", options))
+        return cast("_ElementGroup", self._declare_child(names, values, "Elements", options))
 
-    def Button(self, **options: Unpack[ChildOptions]) -> _controls.Button:
+    def Button(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.Button:
         __tracebackhide__ = True
-        return cast("_controls.Button", self._declare_child("Button", options))
+        return cast("_controls.Button", self._declare_child(names, values, "Button", options))
 
-    def CheckBox(self, **options: Unpack[ChildOptions]) -> _controls.CheckBox:
+    def CheckBox(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.CheckBox:
         __tracebackhide__ = True
-        return cast("_controls.CheckBox", self._declare_child("CheckBox", options))
+        return cast("_controls.CheckBox", self._declare_child(names, values, "CheckBox", options))
 
-    def ComboBox(self, **options: Unpack[ChildOptions]) -> _controls.ComboBox:
+    def ComboBox(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.ComboBox:
         __tracebackhide__ = True
-        return cast("_controls.ComboBox", self._declare_child("ComboBox", options))
+        return cast("_controls.ComboBox", self._declare_child(names, values, "ComboBox", options))
 
-    def DataGrid(self, **options: Unpack[ChildOptions]) -> _controls.DataGrid:
+    def DataGrid(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.DataGrid:
         __tracebackhide__ = True
-        return cast("_controls.DataGrid", self._declare_child("DataGrid", options))
+        return cast("_controls.DataGrid", self._declare_child(names, values, "DataGrid", options))
 
-    def ListBox(self, **options: Unpack[ChildOptions]) -> _controls.ListBox:
+    def ListBox(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.ListBox:
         __tracebackhide__ = True
-        return cast("_controls.ListBox", self._declare_child("ListBox", options))
+        return cast("_controls.ListBox", self._declare_child(names, values, "ListBox", options))
 
-    def ListItem(self, **options: Unpack[ChildOptions]) -> _controls.ListItem:
+    def ListItem(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.ListItem:
         __tracebackhide__ = True
-        return cast("_controls.ListItem", self._declare_child("ListItem", options))
+        return cast("_controls.ListItem", self._declare_child(names, values, "ListItem", options))
 
-    def RadioButton(self, **options: Unpack[ChildOptions]) -> _controls.RadioButton:
+    def RadioButton(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.RadioButton:
         __tracebackhide__ = True
-        return cast("_controls.RadioButton", self._declare_child("RadioButton", options))
+        return cast(
+            "_controls.RadioButton", self._declare_child(names, values, "RadioButton", options)
+        )
 
-    def TabControl(self, **options: Unpack[ChildOptions]) -> _controls.TabControl:
+    def TabControl(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.TabControl:
         __tracebackhide__ = True
-        return cast("_controls.TabControl", self._declare_child("TabControl", options))
+        return cast(
+            "_controls.TabControl", self._declare_child(names, values, "TabControl", options)
+        )
 
-    def Text(self, **options: Unpack[ChildOptions]) -> _controls.Text:
+    def Text(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.Text:
         __tracebackhide__ = True
-        return cast("_controls.Text", self._declare_child("Text", options))
+        return cast("_controls.Text", self._declare_child(names, values, "Text", options))
 
-    def TextBox(self, **options: Unpack[ChildOptions]) -> _controls.TextBox:
+    def TextBox(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.TextBox:
         __tracebackhide__ = True
-        return cast("_controls.TextBox", self._declare_child("TextBox", options))
+        return cast("_controls.TextBox", self._declare_child(names, values, "TextBox", options))
 
-    def TreeView(self, **options: Unpack[ChildOptions]) -> _controls.TreeView:
+    def TreeView(
+        self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
+        **options: Unpack[ChildOptions],
+    ) -> _controls.TreeView:
         __tracebackhide__ = True
-        return cast("_controls.TreeView", self._declare_child("TreeView", options))
+        return cast("_controls.TreeView", self._declare_child(names, values, "TreeView", options))
 
     def locator(self, *, include_window: bool = True) -> Locator:
         """The locator for this element, including its ``within`` chain and window override."""
@@ -2539,7 +2716,7 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
 
     def __repr__(self) -> str:
         __tracebackhide__ = True
-        return f"<{type(self).__name__} {self.qualname} {self.locator().describe()}>"
+        return f"<{type(self).__name__} {self.qualname} {self.locator().describe(kind_name(self))}>"
 
 
 class Elements(Element[BoundElement]):
@@ -2547,35 +2724,35 @@ class Elements(Element[BoundElement]):
 
     def __init__(
         self,
+        names: Names | None = None,
+        values: Values | None = None,
+        /,
         *,
-        automation_id: Matcher | None = None,
-        name: Matcher | None = None,
-        control_type: str | None = None,
-        class_name: Matcher | None = None,
         depth: int | None = None,
         within: _AnyElement | None = None,
         window: Window | None = None,
         timeout: float | None = None,
-        where: Mapping[str, WhereValue] | None = None,
-        any_of: Sequence[Mapping[str, Any]] | None = None,
+        any_of: Sequence[_AlternativeLike] | None = None,
         has: Element[Any] | Locator | None = None,
         tree: Literal["objects", "windows"] | None = None,
     ) -> None:
         __tracebackhide__ = True
+        props = positional_properties(names, values)
         self._init(
-            automation_id,
-            name,
-            control_type,
-            class_name,
+            props.get("automation_id"),
+            props.get("name"),
+            props.get("control_type"),
+            props.get("class_name"),
             None,
             depth,
             within,
             window,
             timeout,
-            where=where,
+            where=props.get("where"),
             any_of=any_of,
             has=has,
             tree=tree,
+            written=props.get("written", ()),
         )
 
     @overload  # type: ignore[override]

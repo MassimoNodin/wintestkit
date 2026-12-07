@@ -18,7 +18,7 @@ HWND = 100
 
 
 class DemoPage(Page):
-    window = Window(title="WTK Demo")
+    window = Window("Name", "WTK Demo")
 
 
 class World:

@@ -8,7 +8,14 @@ from typing import Any
 from wintestkit import runtime
 from wintestkit.engine.locator import Locator, expand_alternatives
 from wintestkit.engine.managed import ManagedCondition
-from wintestkit.engine.properties import Condition, matches, native_value, read, resolve_where
+from wintestkit.engine.properties import (
+    Condition,
+    display_key,
+    matches,
+    native_value,
+    read,
+    resolve_where,
+)
 from wintestkit.errors import InvalidLocatorError
 from wintestkit.uia import com
 from wintestkit.uia.constants import CONTROL_TYPES, TreeScope
@@ -68,7 +75,9 @@ def query_all(root: UIAElement, locator: Locator) -> list[UIAElement]:
         for alternative in expand_alternatives(locator):
             union.extend(query_all(root, alternative))
         return _unique(union)
-    constraints = resolve_where(locator.where, locator.describe_link(), locator.taken())
+    constraints = resolve_where(
+        locator.where, locator.describe_link(), locator.taken(), locator.written
+    )
     uia = [c for c in constraints if isinstance(c, Condition)]
     managed = [c for c in constraints if not isinstance(c, Condition)]
     if managed:
@@ -98,7 +107,8 @@ def reject_managed(condition: ManagedCondition, root: UIAElement | None = None) 
     framework = getattr(root, "framework_id", "unknown") if root is not None else "unknown"
     raise InvalidLocatorError(
         "Cannot search this window with a managed property. Use a WPF or WinForms window.\n"
-        f"Details: Managed key {condition.key!r} requires the WPF backend; "
+        f"Details: Managed key {condition.alias or display_key(condition.key)!r} requires "
+        f"the WPF backend; "
         f"backend: {backend}, window framework: {framework}. "
         "Use backend: auto with a WPF window or a WinForms window.",
         code="managedKeyNeedsWpf",

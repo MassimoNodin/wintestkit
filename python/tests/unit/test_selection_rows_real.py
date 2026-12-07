@@ -24,10 +24,10 @@ SelectionPage = type(
     "SelectionPage",
     (Page,),
     {
-        "window": Window(automation_id="ControlsWindow"),
-        "effect": Text(automation_id="ControlsEffect"),
-        "multi": ListBox(automation_id="MultiList"),
-        "grid": DataGrid(automation_id="RowsGrid"),
+        "window": Window("AutomationId", "ControlsWindow"),
+        "effect": Text("AutomationId", "ControlsEffect"),
+        "multi": ListBox("AutomationId", "MultiList"),
+        "grid": DataGrid("AutomationId", "RowsGrid"),
     },
 )
 

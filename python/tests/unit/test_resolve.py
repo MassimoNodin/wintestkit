@@ -97,7 +97,7 @@ def test_ambiguous_message_and_candidates(demo: Demo) -> None:
     assert diagnostic.kind == "ambiguous"
     assert str(exc_info.value).startswith("The locator matches 2 elements.")
     assert diagnostic.match_count == 2
-    assert diagnostic.locator == 'Button[name="OK"]'
+    assert diagnostic.locator == 'Button[Name="OK"]'
     assert diagnostic.searched_in == 'Window "WTK Demo"'
     assert len(diagnostic.candidates) == 2
     assert diagnostic.candidates[0].mismatches == ()
@@ -142,7 +142,7 @@ def test_index_out_of_range_message(demo: Demo) -> None:
     assert exc_info.value.diagnostic.kind == "index_out_of_range"
     assert str(exc_info.value) == (
         "The requested element is out of range. Check its position or open the Spy.\n"
-        'Details: index=5 is out of range: 2 elements match Button[name="OK"] in Window "WTK Demo"'
+        'Details: index=5 is out of range: 2 elements match Button[Name="OK"] in Window "WTK Demo"'
     )
 
 
@@ -190,7 +190,7 @@ def test_within_failure_wraps_inner_diagnostic(demo: Demo) -> None:
     assert str(exc_info.value).startswith("Couldn't find the element.")
     assert diagnostic.within is not None
     assert diagnostic.within.kind == "not_found"
-    assert diagnostic.locator == 'Group[name="Panel C"] > Button[name="OK"]'
+    assert diagnostic.locator == 'Button[Name="OK", within=Group[Name="Panel C"]]'
 
 
 def test_within_ambiguous_keeps_error_type(demo: Demo) -> None:
@@ -356,8 +356,8 @@ def test_a_page_check_searches_a_missing_scope_root_once(
             assert exc_info.value.diagnostic.kind == "within_failed"
             assert exc_info.value.diagnostic.within is not None
             assert exc_info.value.diagnostic.within.kind == "not_found"
-    assert searches.count('Group[name="Panel C"]') == 1
+    assert searches.count('Group[Name="Panel C"]') == 1
     # The memory ends with the check: a later resolution searches again.
     with pytest.raises(ElementNotFoundError):
         resolve(demo.scope, first)
-    assert searches.count('Group[name="Panel C"]') == 2
+    assert searches.count('Group[Name="Panel C"]') == 2

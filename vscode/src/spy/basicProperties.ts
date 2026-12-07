@@ -15,7 +15,7 @@ const BASIC_KEY = new RegExp(
 export const DEFAULT_BASIC_PROPERTIES: readonly string[] = [
   "Standard/Enabled",
   "Standard/Height",
-  "Standard/Name",
+  "Standard/Label",
   "Standard/Parent",
   "Standard/Visible",
   "Standard/Width",

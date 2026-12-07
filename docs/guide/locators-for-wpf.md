@@ -13,17 +13,16 @@ Managed getters can execute application code; do not put secrets in locators. Se
 import re
 from wintestkit import Element, Window
 
-window = Window(where={"type:FullName": "Company.Views.OrdersWindow"})
-save = Element(automation_id="SaveButton")
-order = Element(where={"type:Is": "Company.Views.OrderView",
-                       "clr:DataContext.Status": "Ready"})
-address = Element(where={"type:FullName": re.compile(r"^Company\.Controls\..*Box$")})
+window = Window("ClrFullClassName", "Company.Views.OrdersWindow")
+save = Element("AutomationId", "SaveButton")
+order = Element(["ClrInstanceOf", "DataContext.Status"], ["Company.Views.OrderView", "Ready"])
+address = Element("ClrFullClassName", re.compile(r"^Company\.Controls\..*Box$"))
 ```
 
-With `backend: auto`, `automation_id` uses the peer's AutomationId, or the attached AutomationId on a peerless element, falling back to `x:Name` when empty. With `backend: uia`, it uses only the ID exposed by UIA; a custom peer may suppress WPF's usual name fallback. The `WPFControlName` property maps to this field. If one element's ID equals another's name, the locator is ambiguous.
-An explicit AutomationId can differ from `x:Name`. `type:FullName` is the CLR type including namespace; `type:Is` also matches
+With `backend: auto`, `AutomationId` uses the peer's AutomationId, or the attached AutomationId on a peerless element, falling back to `x:Name` when empty. With `backend: uia`, it uses only the ID exposed by UIA; a custom peer may suppress WPF's usual name fallback. `WPFControlName` matches x:Name only. If one element's ID equals another's name, the locator is ambiguous.
+An explicit AutomationId can differ from `x:Name`. `ClrFullClassName` is the CLR type including namespace; `ClrInstanceOf` also matches
 derived types. See [Property-name find helpers](property-matching.md#property-name-find-helpers) for
-`ClrFullClassName`, `*` and `?` wildcards.
+`ClrFullClassName` and regular expressions.
 
 ## Strict matching
 
@@ -36,12 +35,12 @@ locator:
 # pseudo-code
 def test_an_ambiguous_locator_fails_fast_with_a_clear_message(main: MainPage) -> None:
     class Ambiguous(MainPage):
-        either_ok = Element(control_type="Button", name="OK")
+        either_ok = Element(["ControlType", "Name"], ["Button", "OK"])
 
     with pytest.raises(AmbiguousElementError) as error:
         Ambiguous(main.app).either_ok.click()
     assert str(error.value) == (
-        '2 elements match Button[name="OK"] in Window "WTK Demo"; '
+        '2 elements match Button[Name="OK"] in Window "WTK Demo"; '
         "add within= or index= to pick one"
     )
 ```
@@ -57,23 +56,19 @@ container must contain a particular descendant:
 
 ```python
 # pseudo-code
-    submit = Element(control_type="Button", any_of=[
-        {"automation_id": "Submit"}, {"name": "Send", "HelpText": "Submit order"},
-    ])
-    order = Element(control_type="Group", has=Element(automation_id="OrderTotal"))
+# Partial class body.
+submit = Element("ControlType", "Button", any_of=[
+    ("AutomationId", "Submit"), (["Name", "HelpText"], ["Send", "Submit order"]),
+])
+order = Element("ControlType", "Group", has=Element("AutomationId", "OrderTotal"))
 ```
 
-A non-empty `any_of` takes at least two non-empty property dictionaries. `automation_id`, `name`,
-`control_type` and `class_name` are locator fields; other keys are `where` properties.
-Each group is ANDed with the element's own properties. Conflicting values raise `ValueError`
-at definition time. Matches are combined in alternative order and de-duplicated; strict matching
-and `index` apply to the whole union, not each group. Waits poll for these locators.
+A non-empty `any_of` takes at least two `(names, values)` pairs. Each group is combined
+with the element's properties. Matches are de-duplicated before strict matching and `index`.
+`has` accepts a descendant locator with properties, `any_of` and `depth`, but no nested `has`,
+`index`, `within`, or `window`. A typed child does not add a control type; specify `ControlType`
+when needed.
 
-`has` accepts an `Element` or `Locator` describing a matching descendant. It may use properties,
-`where`, `any_of` and `depth`, but not `index`, `within`, `window`, an item selector or nested
-`has`. It needs at least one property. A typed element used as `has=`, such as
-`Button(automation_id="OK")`, does not add a control type: specify `control_type="Button"`
-explicitly if needed. Candidates are filtered before strict matching and `index`; waits poll.
 If more than 200 candidates need filtering, `InspectorLimitError` reports
 `has= query exceeded 200 candidates for local filtering; narrow the locator`. If candidates
 match the outer properties but none contains the child, the not-found diagnostic says
@@ -81,10 +76,14 @@ match the outer properties but none contains the child, the not-found diagnostic
 
 ## Reading diagnostics
 
+Errors and `wtk check` print the written property names, for example
+`Button[Name="OK"]`, `Element[AutomationId="Save", DataContext.Status="Ready", index=2]`,
+and `Window[Name="Orders", process="app.exe"]`.
+
 A not-found failure lists the closest candidates and how each differs:
 
 ```text
-No element matches Button[name="Sign In"] in Window "WTK Demo" (closest: Button "Sign in" — name differs) (waited 1.0s)
+No element matches Button[Name="Sign In"] in Window "WTK Demo" (closest: Button "Sign in" — name differs) (waited 1.0s)
 ```
 
 The HTML report and the VS Code test results show the full diagnostic as a table (candidate,
@@ -96,11 +95,11 @@ show the same diagnostic without running a test.
 
 Prefer, in this order:
 
-1. **`automation_id`**: stable and language-independent. On the WPF backend this also matches
+1. **`AutomationId`**: stable and language-independent. On the WPF backend this also matches
    `x:Name` when no AutomationId is set, including on peerless elements.
-2. **`name`** with **`control_type`**: the visible label (`Button "Sign in"`). It changes with the
+2. **`Name`** with **`ControlType`**: the visible label (`Button "Sign in"`). It changes with the
    UI language and wording.
-3. **`class_name`**: the WPF type (`TextBox`, `PasswordBox`, `ComboBox`). Useful for unlabeled
+3. **`ClassName`**: the WPF type (`TextBox`, `PasswordBox`, `ComboBox`). Useful for unlabeled
    inputs.
 4. **`within`**: scope the search to a uniquely identifiable container (a `GroupBox`, panel, tab or
    dialog).
@@ -111,18 +110,19 @@ When an application exposes few AutomationIds, its page definition can combine t
 
 ```python
 # pseudo-code
-    # asynchronous loading
-    load = Element(control_type="Button", name="Load")
-    continue_button = Element(control_type="Button", name="Continue")
-    data_loaded = Element(control_type="Text", name="Data loaded")
+# Partial class body.
+# asynchronous loading
+load = Element(["ControlType", "Name"], ["Button", "Load"])
+continue_button = Element(["ControlType", "Name"], ["Button", "Continue"])
+data_loaded = Element(["ControlType", "Name"], ["Text", "Data loaded"])
 
-    # choices
-    color = Element(automation_id="ColorCombo")
-    color_items = Elements(control_type="ListItem", within=color)
+# choices
+color = Element("AutomationId", "ColorCombo")
+color_items = Elements("ControlType", "ListItem", within=color)
 
-    # virtualized list and grid
-    items = Element(control_type="List", class_name="ListBox")
-    products = Element(control_type="DataGrid")
+# virtualized list and grid
+items = Element(["ControlType", "ClassName"], ["List", "ListBox"])
+products = Element("ControlType", "DataGrid")
 ```
 
 Use the Spy (`wtk spy` or the VS Code Spy view): its suggested locator follows the same order and
@@ -131,9 +131,9 @@ is checked for uniqueness before it is shown.
 ## Applications without AutomationIds
 
 - Find a container with a unique name (`Group "Credentials"`), then use `within=` for controls
-  inside it. Unlabeled `TextBox`es next to a label are usually unique by `class_name` inside their
+  inside it. Unlabeled `TextBox`es next to a label are usually unique by `ClassName` inside their
   group.
-- Use a regular expression for names that contain changing data: `name=re.compile(r"^Order \d+")`.
+- Use a regular expression for names that contain changing data: `"Name", re.compile(r"^Order \d+")`.
 - If two identical controls differ only by position, `index=` within the smallest container is the
   most robust choice.
 
@@ -144,11 +144,12 @@ declaration to navigate menu levels, or open a context menu from its owner:
 
 ```python
 # pseudo-code
-    menu = Menu(automation_id="MainMenu")
+# Partial class body.
+menu = Menu('AutomationId', "MainMenu")
 
-    # after binding the page
-    main.menu.click_path("File|Reset")
-    main.document.open_context_menu().click_path("Edit|Copy")
+# after binding the page
+main.menu.click_path("File|Reset")
+main.document.open_context_menu().click_path("Edit|Copy")
 ```
 
 Paths also accept lists of names or compiled regex segments; see [Menus and trees](actions-and-assertions.md#menus-and-trees).

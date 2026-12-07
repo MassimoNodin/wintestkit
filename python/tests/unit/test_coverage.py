@@ -16,17 +16,17 @@ from wintestkit import Button, Element, Page, Window
 
 
 class Base(Page):
-    window = Window(title="Demo")
-    ok = Element(control_type="Button", name="OK")
-    shared = Button(automation_id="Shared", validate=False)
+    window = Window('Name', "Demo")
+    ok = Element(['ControlType', 'Name'], ["Button", "OK"])
+    shared = Button('AutomationId', "Shared", validate=False)
 
 
 class Main(Base):
-    save = Button(automation_id="Save", validate=False)
-    duplicate = Element(name="Dup")
-    missing = Element(name="Nope")
-    pattern = Element(name=re.compile("^Pat"))
-    where = Element(where={"HelpText": "tip"})
+    save = Button('AutomationId', "Save", validate=False)
+    duplicate = Element('Name', "Dup")
+    missing = Element('Name', "Nope")
+    pattern = Element('Name', re.compile("^Pat"))
+    where = Element('HelpText', "tip")
 
 
 class Other(Base):
@@ -313,7 +313,7 @@ def test_editing_a_page_file_rebuilds_the_catalogue(
     server, output, nodes = _project(tmp_path, monkeypatch)
     assert _definitions(server, output, nodes["unrelated"]) == []
     source = PAGES.replace(
-        'missing = Element(name="Nope")', 'extra = Element(name="Nothing points here")'
+        "missing = Element('Name', \"Nope\")", "extra = Element('Name', \"Nothing points here\")"
     )
     (tmp_path / "page.py").write_text(source, encoding="utf-8")
     assert server.loader is not None

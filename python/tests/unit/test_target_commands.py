@@ -173,7 +173,7 @@ def test_check_json_and_exit_status(
     status: str,
     code: int,
 ) -> None:
-    result = CheckResult(status, 0, qualname="Main.ok", locator='Button[name="OK"]')
+    result = CheckResult(status, 0, qualname="Main.ok", locator='Button[Name="OK"]')
     monkeypatch.setattr(targets, "check_page", lambda *args: [result])
     assert invoke(command_setup, "check", "main.py::Main", "--json") == code
     assert json.loads(capsys.readouterr().out) == {"results": [result.to_dict()]}
@@ -217,10 +217,10 @@ def test_check_human_output_and_no_pages(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    result = CheckResult("found", 0, qualname="Main.ok", locator='Button[name="OK"]')
+    result = CheckResult("found", 0, qualname="Main.ok", locator='Button[Name="OK"]')
     monkeypatch.setattr(targets, "check_page", lambda *args: [result])
     assert invoke(command_setup, "check", "main.py") == 0
-    assert 'Button[name="OK"]' in capsys.readouterr().out
+    assert 'Button[Name="OK"]' in capsys.readouterr().out
     monkeypatch.setattr(targets.ModuleLoader, "pages_in", lambda *args: {})
     assert invoke(command_setup, "check", "main.py") == 2
 

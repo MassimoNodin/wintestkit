@@ -51,8 +51,10 @@ def make_server(
         "[tool.wintestkit]\n[tool.wintestkit.app]\nprocess = 'Demo.exe'\n", encoding="utf-8"
     )
     (tmp_path / "page.py").write_text(
-        "from wintestkit import Page, Element\nprint('user module print')\n"
-        "class Main(Page):\n    ok = Element(control_type='Button', name='OK')\n",
+        "from wintestkit import Page, Element\n"
+        "print('user module print')\n"
+        "class Main(Page):\n"
+        "    ok = Element(['ControlType', 'Name'], ['Button', 'OK'])\n",
         encoding="utf-8",
     )
     button = RpcElement("Button", "OK")

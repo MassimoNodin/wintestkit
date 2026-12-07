@@ -66,62 +66,100 @@ const matcher = (value: Matcher): string =>
   typeof value === "string"
     ? JSON.stringify(value)
     : "/" + value.regex + "/" + (value.flags ?? "");
-const whereParts = (where: LocatorData["where"]): string[] =>
-  Object.entries(where ?? {}).map(
-    ([key, value]) =>
-      key +
-      "=" +
-      (typeof value === "boolean" || typeof value === "number"
-        ? JSON.stringify(value)
-        : typeof value === "object" && "asText" in value
-          ? "AsText(" + JSON.stringify(value.asText) + ")"
-          : matcher(value)),
-  );
-export function describeWindow(window: WindowLocatorData): string {
+type WhereData = NonNullable<LocatorData["where"]>;
+const valueText = (value: WhereData[string] | Matcher): string =>
+  typeof value === "boolean" || typeof value === "number"
+    ? JSON.stringify(value)
+    : typeof value === "object" && "asText" in value
+      ? "AsText(" + JSON.stringify(value.asText) + ")"
+      : matcher(value);
+// The public spelling of a property nobody wrote down (see written_name in names.py).
+const FALLBACK_NAMES: Record<string, string> = {
+  automationId: "AutomationId",
+  name: "Name",
+  title: "Name",
+  className: "ClassName",
+  controlType: "ControlType",
+};
+type Property = [key: string, value: string];
+/** Written properties in declaration order, the others after them in their usual order. */
+function propertyParts(
+  properties: Property[],
+  written: Record<string, string> | undefined,
+): string[] {
   const parts: string[] = [];
-  if (window.title !== undefined) parts.push("title=" + matcher(window.title));
-  if (window.automationId !== undefined)
-    parts.push("id=" + matcher(window.automationId));
-  if (window.className !== undefined)
-    parts.push("class=" + matcher(window.className));
+  const pending = [...properties];
+  for (const [key, name] of Object.entries(written ?? {})) {
+    const at = pending.findIndex(([candidate]) => candidate === key);
+    if (at < 0) continue;
+    parts.push(name + "=" + pending[at][1]);
+    pending.splice(at, 1);
+  }
+  for (const [key, value] of pending)
+    parts.push(
+      (FALLBACK_NAMES[key] ?? key.replace(/^clr:/, "")) + "=" + value,
+    );
+  return parts;
+}
+const whereProperties = (where: LocatorData["where"]): Property[] =>
+  Object.entries(where ?? {}).map(([key, value]) => [key, valueText(value)]);
+const matcherProperty = (
+  key: string,
+  value: Matcher | undefined,
+): Property[] => (value === undefined ? [] : [[key, matcher(value)]]);
+export function describeWindow(window: WindowLocatorData): string {
+  const parts = propertyParts(
+    [
+      ...matcherProperty("automationId", window.automationId),
+      ...matcherProperty("title", window.title),
+      ...matcherProperty("className", window.className),
+      ...whereProperties(window.where),
+    ],
+    window.written,
+  );
   if (window.process !== undefined)
     parts.push("process=" + JSON.stringify(window.process));
   if (window.index !== undefined) parts.push("index=" + window.index);
-  parts.push(...whereParts(window.where));
   return "Window" + (parts.length ? "[" + parts.join(", ") + "]" : "");
 }
+const locatorProperties = (
+  locator: LocatorData,
+  withControlType: boolean,
+): Property[] => [
+  ...matcherProperty("automationId", locator.automationId),
+  ...matcherProperty("name", locator.name),
+  ...matcherProperty("className", locator.className),
+  ...(withControlType && locator.controlType !== undefined
+    ? [["controlType", JSON.stringify(locator.controlType)] as Property]
+    : []),
+  ...whereProperties(locator.where),
+];
 const alternativeParts = (alternative: LocatorData): string =>
-  [
-    ...(alternative.automationId !== undefined
-      ? ["id=" + matcher(alternative.automationId)]
-      : []),
-    ...(alternative.name !== undefined
-      ? ["name=" + matcher(alternative.name)]
-      : []),
-    ...(alternative.className !== undefined
-      ? ["class=" + matcher(alternative.className)]
-      : []),
-    ...(alternative.controlType !== undefined
-      ? ["control_type=" + alternative.controlType]
-      : []),
-    ...whereParts(alternative.where),
-  ].join(", ");
-function describeLink(locator: LocatorData): string {
-  const parts: string[] = [];
-  if (locator.automationId !== undefined)
-    parts.push("id=" + matcher(locator.automationId));
-  if (locator.name !== undefined) parts.push("name=" + matcher(locator.name));
-  if (locator.className !== undefined)
-    parts.push("class=" + matcher(locator.className));
+  propertyParts(locatorProperties(alternative, true), alternative.written).join(
+    ", ",
+  );
+function describeLink(
+  locator: LocatorData,
+  includeWithin = false,
+  kind?: string,
+): string {
+  // The control type is the element kind: it names the link instead of being a property.
+  const parts = propertyParts(
+    locatorProperties(locator, false),
+    locator.written,
+  );
   if (locator.index !== undefined) parts.push("index=" + locator.index);
   if (locator.depth !== undefined) parts.push("depth=" + locator.depth);
   if (locator.tree !== undefined) parts.push("tree=" + locator.tree);
-  parts.push(...whereParts(locator.where));
   if (locator.anyOf?.length)
     parts.push("any_of=(" + locator.anyOf.map(alternativeParts).join(" | ") + ")");
   if (locator.has) parts.push("has=" + describeLink(locator.has));
+  if (includeWithin && locator.within)
+    parts.push("within=" + describeLink(locator.within, true));
   let result =
-    (locator.controlType ?? "*") +
+    (kind && kind !== "Element" && kind !== "Elements"
+      ? kind
+      : (locator.controlType ?? "Element")) +
     (parts.length ? "[" + parts.join(", ") + "]" : "");
   if (locator.item) {
     const item = locator.item;
@@ -132,11 +170,12 @@ function describeLink(locator: LocatorData): string {
   }
   return result;
 }
-export function describeLocator(locator: LocatorData): string {
-  let result = describeLink(locator);
-  if (locator.within) result = describeLocator(locator.within) + " > " + result;
-  if (locator.window) result = describeWindow(locator.window) + " >> " + result;
-  return result;
+/** ``kind`` is the element type the declaration knows (``Button``); generic kinds are ignored. */
+export function describeLocator(locator: LocatorData, kind?: string): string {
+  const result = describeLink(locator, true, kind);
+  return locator.window
+    ? describeWindow(locator.window) + " >> " + result
+    : result;
 }
 const normalize = (value: string): string => {
   const resolved =
@@ -189,7 +228,7 @@ export function buildLenses(
       const tooltip =
         element.kind === "window"
           ? describeWindow(element.locator.window ?? {})
-          : describeLocator(element.locator);
+          : describeLocator(element.locator, element.elementType);
       add(
         element.range.start.line,
         actionLabel("highlight", status?.highlight) ||

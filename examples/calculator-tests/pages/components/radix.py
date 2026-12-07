@@ -4,12 +4,12 @@ from wintestkit import Element, Page, RadioButton
 
 
 class RadixSelection(Page):
-    root = Element(automation_id="ProgrammerOperators")
+    root = Element("AutomationId", "ProgrammerOperators")
 
-    hexadecimal = RadioButton(automation_id="hexButton")
-    decimal = RadioButton(automation_id="decimalButton")
-    octal = RadioButton(automation_id="octolButton")
-    binary = RadioButton(automation_id="binaryButton")
+    hexadecimal = RadioButton("AutomationId", "hexButton")
+    decimal = RadioButton("AutomationId", "decimalButton")
+    octal = RadioButton("AutomationId", "octolButton")
+    binary = RadioButton("AutomationId", "binaryButton")
 
     def use_hexadecimal(self) -> None:
         self.hexadecimal.select()

@@ -3,6 +3,8 @@ Name property and the label chains of the Spy resolve, and how navigation round-
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from fakes import FakeElement
 from object_tree_fake import FakeApp, Node
@@ -11,7 +13,6 @@ from wintestkit import runtime
 from wintestkit.app import App
 from wintestkit.engine import query
 from wintestkit.engine.locator import is_window_node
-from wintestkit.engine.properties import AsText
 from wintestkit.errors import AmbiguousElementError, ElementNotFoundError
 from wintestkit.finders import find_child, from_label, to_locator, window, wpf_object
 from wintestkit.labels import LabelSyntaxError
@@ -219,56 +220,53 @@ def test_results_are_lazy_and_resolve_again(fake, list_box):
 
 
 def test_name_matches_any_object_within_depth_by_its_label_step(fake):
-    found = find_child(fake.app, "Name", 'WPFObject("HwndSource: MainView", "Title*")', 2)
+    found = find_child(
+        fake.app,
+        ["ClrClassName", "WPFControlText"],
+        ["HwndSource: MainView", re.compile("^Title.*$", re.DOTALL)],
+        2,
+    )
     assert not found.exists()
-    found = find_child(fake.app, "Name", 'WPFObject("HwndSource: MainView", "Main*")', 2)
+    found = find_child(
+        fake.app,
+        ["ClrClassName", "WPFControlText"],
+        ["HwndSource: MainView", re.compile("^Main.*$", re.DOTALL)],
+        2,
+    )
     assert fake.resolve(found) is fake.tree["main"]
     # Deeper objects, with the same rules as the step.
     assert (
-        fake.resolve(find_child(fake.app, "Name", 'WPFObject("Button", "Cancel")', 4))
+        fake.resolve(
+            find_child(fake.app, ["ClrClassName", "WPFControlText"], ["Button", "Cancel"], 4)
+        )
         is (fake.tree["cancel"])
     )
-    assert not find_child(fake.app, "Name", 'WPFObject("Button", "Cancel")', 3).exists()
-    assert fake.resolve(find_child(fake.app, "Name", 'WPFObject("ok")', 4)) is fake.tree["ok"]
-    by_ordinal = find_child(fake.app, "Name", 'WPFObject("ListBoxItem", "Beta", 4)', None)
+    assert not find_child(
+        fake.app, ["ClrClassName", "WPFControlText"], ["Button", "Cancel"], 3
+    ).exists()
+    assert fake.resolve(find_child(fake.app, "WPFControlName", "ok", 4)) is fake.tree["ok"]
+    by_ordinal = find_child(
+        fake.app,
+        ["ClrClassName", "WPFControlText", "WPFControlOrdinalNo"],
+        ["ListBoxItem", "Beta", 4],
+        None,
+    )
     assert fake.resolve(by_ordinal) is fake.tree["list"].children[3]
-    empty = find_child(fake.app, "Name", "WPFObject('ListBoxItem', '')", None)
+    empty = find_child(fake.app, ["ClrClassName", "WPFControlText"], ["ListBoxItem", ""], None)
     assert fake.resolve(empty) is fake.tree["list"].children[2]
     # From an element, depth counts below it.
     list_node = root_of(fake)
     assert (
-        fake.resolve(find_child(list_node, "Name", 'WPFObject("Button", "OK")', 2))
+        fake.resolve(find_child(list_node, ["ClrClassName", "WPFControlText"], ["Button", "OK"], 2))
         is (fake.tree["ok"])
     )
 
 
-def test_name_combines_with_other_properties_and_reports_conflicts():
-    locator = to_locator(
-        ["Name", "WPFControlName", "Visible"], ['WPFObject("Button", "OK", 2)', "ident", True]
-    )
-    where = dict(locator.where)
-    assert where["type:Name"] == "Button" and where["wpf:Ordinal"] == 2
-    assert where["wpf:NameText"] == "OK" and where["clr:IsVisible"] is True
-    assert where["clr:Name"] == AsText("ident")
-    # The UIA form: the type, and the text and zero-based index as UIA fields.
-    uia = locator.uia_form
-    assert uia is not None and uia.index == 1 and uia.name == "OK"
-    assert dict(uia.where)["type:Name"] == "Button"
-    with pytest.raises(ValueError, match="Name and WPFControlText both set name"):
-        to_locator(["Name", "WPFControlText"], ['WPFObject("Button", "OK")', "x"])
-    named = to_locator(["Name", "WPFControlName"], ['WPFObject("A", "t")', "ident"])
-    assert (
-        dict(named.where)["clr:Name"] == AsText("ident")
-        and dict(named.where)["wpf:NameText"] == "t"
-    )
-    assert dict(to_locator("Name", 'WPFObject("save")').where) == {"clr:Name": "save"}
-    for bad in ("WPFObject(", "Button", 'Window("Edit")', 7, 'WPFObject("A").WPFObject("B")'):
-        with pytest.raises(ValueError):
-            to_locator("Name", bad)
-    with pytest.raises(ValueError, match="both set"):
-        to_locator(["Name", "ClrClassName"], ['WPFObject("A", "t")', "B"])
-    with pytest.raises(ValueError, match="duplicate property"):
-        to_locator(["Name", "name"], ['WPFObject("A")', 'WPFObject("B")'])
+def test_finder_name_and_other_properties_are_exact():
+    locator = to_locator(["Name", "WPFControlName", "IsVisible"], ["OK", "ident", True])
+    assert locator.name == "OK"
+    assert dict(locator.where) == {"clr:Name": "ident", "clr:IsVisible": True}
+    assert locator.uia_form.name == "OK"
 
 
 # -- window steps -------------------------------------------------------------------------------
@@ -383,7 +381,7 @@ def test_steps_below_a_bound_window_or_a_page(fake, monkeypatch):
     monkeypatch.setattr(finders, "route", fake.route)
 
     class MainPage(Page):
-        window = Window(title="Main*")
+        window = Window("Name", "Main*")
 
     page = MainPage(fake.app)
     # Below a window, the root visual is the first object-tree level.
@@ -425,7 +423,9 @@ def test_label_uses_name_text_and_explicit_finder_uses_full_text(fake):
         is scroll
     )
     assert (
-        fake.resolve(find_child(fake.app, "Name", 'WPFObject("ScrollViewer", "", 1)', None))
+        fake.resolve(
+            find_child(fake.app, ["ClrClassName", "WPFControlOrdinalNo"], ["ScrollViewer", 1], None)
+        )
         is scroll
     )
     assert fake.resolve(find_child(root_of(fake), "WPFControlText", scroll.text, None)) is scroll

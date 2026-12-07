@@ -16,7 +16,7 @@ import pytest
 from fakes import FakeApp, FakeElement
 from technical_support import raises_technical
 
-from wintestkit import finders, runtime
+from wintestkit import AsText, finders, runtime
 from wintestkit.backends.element import WpfElement
 from wintestkit.config import load_config
 from wintestkit.engine import query, wpf_resolve
@@ -263,8 +263,8 @@ def test_migrated_properties_on_a_winforms_window_use_the_uia_forms(
     _, app = form
     client = agent_for(monkeypatch, winforms_ref("chart"))
     locator = finders.to_locator(
-        ["WinFormsControlName", "ClrClassName", "SeriesCount", "WPFControlText"],
-        ["chart1", "SeriesChart", "3", "Revenue"],
+        ["AutomationId", "ClrClassName", "SeriesCount", "WPFControlText"],
+        ["chart1", "SeriesChart", AsText("3"), "Revenue"],
     )
     assert resolve(Scope(app), locator).ref.object_id == "chart"  # type: ignore[arg-type,union-attr]
     wire = {
@@ -299,7 +299,7 @@ def test_a_link_without_managed_keys_stays_in_the_uia_tree(
         resolver, "to_managed", lambda element: pytest.fail("a plain lookup must not attach")
     )
     monkeypatch.setattr(wpf_resolve.runtime, "managed_client_for", lambda *a, **k: pytest.fail())
-    locator = finders.to_locator("WinFormsControlName", "chart1")
+    locator = finders.to_locator("AutomationId", "chart1")
     assert resolve(Scope(app), locator).automation_id == "chart1"  # type: ignore[arg-type]
 
 
@@ -308,7 +308,7 @@ def test_a_managed_where_on_a_winforms_window_is_not_matched_without_the_auto_ba
 ) -> None:
     _, app = form
     runtime.set_config(replace(load_config(tmp_path), backend="uia"))
-    with pytest.raises(InvalidLocatorError, match=r"clr:SeriesCount.*backend: uia"):
+    with pytest.raises(InvalidLocatorError, match=r"SeriesCount.*backend: uia"):
         resolve_all(Scope(app), Locator(where=(("clr:SeriesCount", 3),)))  # type: ignore[arg-type]
 
 
@@ -342,7 +342,7 @@ def test_an_application_wide_search_reaches_winforms_windows_with_managed_keys(
     root = WpfElement(client, winforms_ref("form", "Demo.MainForm"), 1)
     monkeypatch.setattr(resolver, "route", lambda candidate, *, force=False: root)
     monkeypatch.setattr(resolver, "matches_root", lambda element, conditions: False)
-    locator = replace(finders.to_locator("SeriesCount", "3"), app_scope=True)
+    locator = replace(finders.to_locator("SeriesCount", AsText("3")), app_scope=True)
     (found,) = resolve_all(Scope(app), locator)  # type: ignore[arg-type]
     assert found.ref.object_id == "chart"  # type: ignore[union-attr]
     assert window is not None

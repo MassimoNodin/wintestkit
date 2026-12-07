@@ -35,9 +35,9 @@ from wintestkit.uia.element import Rect
 
 
 class Declaring:
-    submit = Element(automation_id="Submit")
-    rows = Elements(control_type="Button")
-    main = Window(title="Example")
+    submit = Element("AutomationId", "Submit")
+    rows = Elements("ControlType", "Button")
+    main = Window("Name", "Example")
 
 
 class Inherited(Declaring):
@@ -297,7 +297,7 @@ def test_window_check_off_screen_reports_the_reason(preview, monkeypatch):
 
 
 def test_window_check_with_a_sensitive_title_locator_is_skipped(preview, monkeypatch):
-    monkeypatch.setattr(Declaring.main, "locator", Window(title="Enter password").locator)
+    monkeypatch.setattr(Declaring.main, "locator", Window("Name", "Enter password").locator)
     directory, manifest = check_window(preview, monkeypatch)
     assert manifest is None
     assert "locator looks sensitive" in (directory / "status.json").read_text("utf-8")

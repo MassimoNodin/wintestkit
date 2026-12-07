@@ -49,7 +49,8 @@ class PathSegment:
             if kind == "property":
                 allowed.add("arguments")
         elif kind == "dependency":
-            required = allowed = {"kind", "name", "ownerType", "ownerAssembly"}
+            required = {"kind", "name", "ownerType"}
+            allowed = required | {"ownerAssembly"}
         elif kind in ("type", "uia", "object"):
             required = allowed = {"kind", "name"}
         else:
@@ -171,6 +172,7 @@ def _split(text: str, separator: str, offset: int) -> list[str]:
     parts: list[str] = []
     part = ""
     index = 0
+    in_attached = False
     while index < len(text):
         char = text[index]
         if char == "\\":
@@ -178,20 +180,36 @@ def _split(text: str, separator: str, offset: int) -> list[str]:
                 raise InvalidLocatorError(f"Invalid escape at position {offset + index}: {char!r}")
             index += 1
             part += text[index]
-        elif char == separator:
+        elif char == "(" and separator == ".":
+            if part or in_attached:
+                raise InvalidLocatorError("Invalid attached property")
+            in_attached = True
+            part += char
+        elif char == ")" and separator == ".":
+            if not in_attached:
+                raise InvalidLocatorError("Unbalanced attached property")
+            in_attached = False
+            part += char
+        elif char == separator and not in_attached:
             if not part:
                 raise InvalidLocatorError(f"Empty segment at position {offset + index}")
             parts.append(part)
             part = ""
-        elif char in "()*" or char.isspace():
+        elif char in "():*" or char.isspace():
             raise InvalidLocatorError(f"Invalid character {char!r} at position {offset + index}")
         else:
             part += char
         index += 1
+    if in_attached:
+        raise InvalidLocatorError("Unbalanced attached property")
     if not part:
         raise InvalidLocatorError(f"Empty segment at position {offset + len(text)}")
     parts.append(part)
     for part in parts:
+        if "(" in part or ")" in part:
+            if not re.fullmatch(r"\((?:[A-Za-z_][\w]*\.)+[A-Za-z_][\w]*\)", part):
+                raise InvalidLocatorError(f"Invalid attached property {part!r}")
+            continue
         if part.isdecimal():
             raise InvalidLocatorError(f"Integer index {part!r} is not allowed")
         if ("[" in part or "]" in part) and not re.fullmatch(r"[^\[\]]+\[-?[0-9]{1,9}\]", part):
@@ -273,10 +291,17 @@ def _parse_managed_key(key: str) -> ManagedPath:
             segments.extend(PathSegment("property", name) for name in _split(nested, "/", start))
     else:
         names = _split(body, ".", offset)
-        segments = [
-            PathSegment("field" if prefix == "field" and i == 0 else "property", name)
-            for i, name in enumerate(names)
-        ]
+        # clr: paths preserve binding syntax; (Namespace.Owner.Property) becomes
+        # a dependency segment whose owner assembly is resolved by the agent.
+        segments: list[PathSegment] = []
+        for i, name in enumerate(names):
+            if name.startswith("("):
+                owner, member = name[1:-1].rsplit(".", 1)
+                segments.append(PathSegment("dependency", member, owner_type=owner))
+            else:
+                segments.append(
+                    PathSegment("field" if prefix == "field" and i == 0 else "property", name)
+                )
     if len(segments) > 8:
         raise InvalidLocatorError("Managed path exceeds 8 segments")
     return ManagedPath(key, tuple(segments))

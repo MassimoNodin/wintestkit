@@ -272,9 +272,9 @@ def test_launch_close_stress(tmp_path, monkeypatch):
 
 
 class StressPage(Page):
-    button = Element(automation_id="FancyAutomationId")
-    noop_button = Element(automation_id="NestedButton")
-    source = TextBox(automation_id="BindingSource")
+    button = Element("AutomationId", "FancyAutomationId")
+    noop_button = Element("AutomationId", "NestedButton")
+    source = TextBox("AutomationId", "BindingSource")
 
 
 def latency(scope):

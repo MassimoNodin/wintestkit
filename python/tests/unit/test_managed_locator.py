@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 from fakes import FakeApp, FakeElement
 
-from wintestkit import runtime
+from wintestkit import Element, runtime
 from wintestkit.backends.element import WpfElement
 from wintestkit.config import load_config
 from wintestkit.engine import query
@@ -33,15 +33,22 @@ def setup(tmp_path):
 
 @pytest.mark.parametrize("backend,framework", [("uia", "WPF"), ("auto", "Win32")])
 @pytest.mark.parametrize(
-    "key", ["clr:Value", "type:Is", "field:Value", "type:FullName", "dp:Asm|Owner::Value"]
+    ("key", "shown"),
+    [
+        ("clr:Value", "Value"),
+        ("type:Is", "ClrInstanceOf"),
+        ("field:Value", "field:Value"),
+        ("type:FullName", "ClrFullClassName"),
+        ("dp:Asm|Owner::Value", "dp:Asm|Owner::Value"),
+    ],
 )
-def test_managed_keys_rejected_by_uia(monkeypatch, tmp_path, backend, framework, key):
+def test_managed_keys_rejected_by_uia(monkeypatch, tmp_path, backend, framework, key, shown):
     root = FakeElement("Window")
     root.framework_id = framework
     runtime.set_config(replace(load_config(tmp_path), backend=backend))
     with pytest.raises(
         InvalidLocatorError,
-        match=rf"{key}.*backend: {backend}.*{framework}.*backend: auto.*WPF window",
+        match=rf"{re.escape(shown)}.*backend: {backend}.*{framework}.*backend: auto.*WPF window",
     ):
         query.query_all(root, Locator(where=((key, "Example"),)))
 
@@ -54,7 +61,7 @@ def test_resolution_rejects_managed_without_attaching(monkeypatch, tmp_path, bac
     monkeypatch.setattr(
         runtime, "managed_client_for", lambda *args, **kwargs: pytest.fail("attached")
     )
-    with pytest.raises(InvalidLocatorError, match=rf"clr:Value.*backend: {backend}.*{framework}"):
+    with pytest.raises(InvalidLocatorError, match=rf"Value.*backend: {backend}.*{framework}"):
         resolve_all(Scope(FakeApp([window])), Locator(where=(("clr:Value", "Example"),)))
 
 
@@ -87,25 +94,38 @@ def test_managed_window_selector_filters_before_index(monkeypatch, tmp_path):
 
 def test_managed_window_selector_uia_rejected_even_without_candidates(tmp_path):
     runtime.set_config(replace(load_config(tmp_path), backend="uia"))
-    with pytest.raises(InvalidLocatorError, match=r"clr:Value.*backend: uia.*backend: auto"):
+    with pytest.raises(InvalidLocatorError, match=r"Value.*backend: uia.*backend: auto"):
         resolve_window(FakeApp([]), WindowLocator(where=(("clr:Value", "Example"),)))
 
 
-def test_managed_aliases_are_explicit_and_uia_aliases_unchanged(tmp_path):
+def test_aliases_are_written_names_resolved_in_the_declaration(tmp_path):
     cfg = load_config(
-        tmp_path, {"property_aliases": {"ClrFullClassName": "type:FullName", "Hint": "HelpText"}}
+        tmp_path,
+        {
+            "property_aliases": {
+                "Kind": "ClrFullClassName",
+                "Hint": "HelpText",
+                "Status": "DataContext.Status",
+            }
+        },
     )
+    assert cfg.property_aliases == {
+        "Kind": "type:FullName",
+        "Hint": "HelpText",
+        "Status": "clr:DataContext.Status",
+    }
     with runtime.config_scope(cfg):
-        managed, uia = resolve_where(
-            (("ClrFullClassName", "Demo.Control"), ("Hint", "help")), "owner"
-        )
+        locator = Element(["Kind", "Hint", "Status"], ["Demo.Control", "help", "Ready"]).locator()
+        managed, uia, status = resolve_where(locator.where, "owner", written=locator.written)
         assert isinstance(managed, ManagedCondition)
-        assert managed.key == "type:FullName" and managed.alias == "ClrFullClassName"
+        assert managed.key == "type:FullName" and managed.alias == "Kind"
+        assert status.key == "clr:DataContext.Status" and status.alias == "Status"
         assert uia.spec.uia_name == "HelpText"
+        twice = Element(["Kind", "ClrFullClassName"], ["A", "A"]).locator()
         with pytest.raises(InvalidLocatorError, match="twice"):
-            resolve_where((("ClrFullClassName", "A"), ("type:FullName", "A")), "owner")
+            resolve_where(twice.where, "owner", written=twice.written)
     with pytest.raises(ConfigError):
-        load_config(tmp_path, {"property_aliases": {"A": "B", "B": "type:FullName"}})
+        load_config(tmp_path, {"property_aliases": {"A": "B", "B": "ClrFullClassName"}})
 
 
 @pytest.mark.parametrize(

@@ -10,7 +10,7 @@ describe("native failure relocation action", () => {
     appendRelocationAction(markdown, {
       kind: "not_found",
       message: "Element not found",
-      locator: "Button(automation_id='equals')",
+      locator: "Button('AutomationId', 'equals')",
       searchedIn: "Calculator",
       matchCount: 0,
       candidates: [],

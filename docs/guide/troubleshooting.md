@@ -48,7 +48,7 @@ checks marked *quick* before every run.
 The failure message lists the closest candidates and which property differs:
 
 ```text
-No element matches Button[name="Sign In"] in Window "WTK Demo" (closest: Button "Sign in" — name differs) (waited 1.0s)
+No element matches Button[Name="Sign In"] in Window "WTK Demo" (closest: Button "Sign in" — name differs) (waited 1.0s)
 ```
 
 - Compare the locator with the closest candidate; names are case-sensitive and must match exactly

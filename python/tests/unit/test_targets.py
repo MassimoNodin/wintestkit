@@ -19,14 +19,14 @@ from wintestkit.targets import ModuleLoader, Target, TargetError, parse_target
 SOURCE = (
     "from wintestkit import Page, Window, Element, Elements\n"
     "class Main(Page):\n"
-    "    window = Window(title='Demo')\n"
-    "    ok = Element(name='OK')\n"
-    "    many = Elements(name='OK')\n"
+    "    window = Window('Name', 'Demo')\n"
+    "    ok = Element('Name', 'OK')\n"
+    "    many = Elements('Name', 'OK')\n"
     "class Child(Main):\n"
     "    ok = None\n"
-    "    extra = Element(name='Extra')\n"
+    "    extra = Element('Name', 'Extra')\n"
     "class Bare(Page):\n"
-    "    button = Element(name='Button')\n"
+    "    button = Element('Name', 'Button')\n"
 )
 
 
@@ -231,8 +231,10 @@ def test_explicit_check_resolves_only_requested_member_once(
 ) -> None:
     loader, file = project
     file.write_text(
-        SOURCE + "class Address(Page):\n    street = Element(name='Street')\n"
-        "class Mounted(Page):\n    address = Address()\n",
+        SOURCE + "class Address(Page):\n"
+        "    street = Element('Name', 'Street')\n"
+        "class Mounted(Page):\n"
+        "    address = Address()\n",
         encoding="utf-8",
     )
     element = FakeElement("Button", "OK")

@@ -210,6 +210,12 @@
         "index": {
           "type": "integer",
           "minimum": 0
+        },
+        "written": {
+          "type": "object",
+          "description": "How the declaration spelled each property, in the order it wrote them: property key to written name.",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "type": "string", "minLength": 1 }
         }
       },
       "required": [],
@@ -325,6 +331,12 @@
         },
         "has": {
           "$ref": "common.schema.json#/$defs/LocatorData"
+        },
+        "written": {
+          "type": "object",
+          "description": "How the declaration spelled each property, in the order it wrote them: property key to written name.",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "type": "string", "minLength": 1 }
         }
       },
       "required": [],

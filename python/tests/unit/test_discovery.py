@@ -33,7 +33,7 @@ def test_legacy_screen_base_is_not_discovered(tmp_path: Path) -> None:
         "pages/legacy.py",
         "from wintestkit import Screen, Element\n"
         "class Legacy(Screen):\n"
-        "    button = Element(name='Save')\n",
+        "    button = Element('Name', 'Save')\n",
     )
     result = discover(tmp_path)
     assert result.errors == ()
@@ -282,11 +282,11 @@ from wintestkit import Element, Elements, Page, Window
 
 
 class MainPage(Page):
-    window = Window(title="WTK Demo")
-    credentials = Element(control_type="Group", name="Credentials")
-    username = Element(control_type="Edit", class_name="TextBox", within=credentials)
-    sign_in: Element = Element(control_type="button", name="Sign in", timeout=5)
-    items = Elements(control_type="ListItem", name=re.compile(r"^Item \\d+$", re.IGNORECASE | re.M))
+    window = Window('Name', "WTK Demo")
+    credentials = Element(['ControlType', 'Name'], ["Group", "Credentials"])
+    username = Element(['ControlType', 'ClassName'], ["Edit", "TextBox"], within=credentials)
+    sign_in: Element = Element(['ControlType', 'Name'], ["button", "Sign in"], timeout=5)
+    items = Elements(['ControlType', 'Name'], ["ListItem", re.compile(r"^Item \\d+$", re.IGNORECASE | re.M)])
 """
 
 
@@ -310,23 +310,33 @@ def test_page_elements_and_locators(tmp_path: Path) -> None:
     assert window.kind == "window"
     assert window.id == "pages/main.py::MainPage.window"
     assert window.qualname == "MainPage.window"
-    assert window.locator == {"window": {"title": "WTK Demo"}}
+    assert window.locator == {"window": {"title": "WTK Demo", "written": {"title": "Name"}}}
     assert window.dynamic is False
 
     assert elements["credentials"].kind == "element"
-    assert elements["credentials"].locator == {"controlType": "Group", "name": "Credentials"}
+    group = {
+        "controlType": "Group",
+        "name": "Credentials",
+        "written": {"controlType": "ControlType", "name": "Name"},
+    }
+    assert elements["credentials"].locator == group
 
     username = elements["username"]
     assert username.within_name == "credentials"
     assert username.locator == {
         "controlType": "Edit",
         "className": "TextBox",
-        "within": {"controlType": "Group", "name": "Credentials"},
+        "within": group,
+        "written": {"controlType": "ControlType", "className": "ClassName"},
     }
     assert username.dynamic is False
 
     sign_in = elements["sign_in"]  # AnnAssign; control type normalized; timeout ignored
-    assert sign_in.locator == {"controlType": "Button", "name": "Sign in"}
+    assert sign_in.locator == {
+        "controlType": "Button",
+        "name": "Sign in",
+        "written": {"controlType": "ControlType", "name": "Name"},
+    }
     assert sign_in.dynamic is False
 
     items = elements["items"]
@@ -334,6 +344,7 @@ def test_page_elements_and_locators(tmp_path: Path) -> None:
     assert items.locator == {
         "controlType": "ListItem",
         "name": {"regex": "^Item \\d+$", "flags": "im"},
+        "written": {"controlType": "ControlType", "name": "Name"},
     }
 
 
@@ -357,12 +368,12 @@ def test_nested_within_chain_and_cycles(tmp_path: Path) -> None:
         from wintestkit import Element, Page
 
         class Chain(Page):
-            outer = Element(control_type="Pane", automation_id="Outer")
-            middle = Element(control_type="Group", name="Middle", within=outer)
-            inner = Element(control_type="Button", name="Inner", within=middle)
-            loop_a = Element(name="A", within=loop_b)
-            loop_b = Element(name="B", within=loop_a)
-            missing = Element(name="M", within=nowhere)
+            outer = Element(['ControlType', 'AutomationId'], ["Pane", "Outer"])
+            middle = Element(['ControlType', 'Name'], ["Group", "Middle"], within=outer)
+            inner = Element(['ControlType', 'Name'], ["Button", "Inner"], within=middle)
+            loop_a = Element('Name', "A", within=loop_b)
+            loop_b = Element('Name', "B", within=loop_a)
+            missing = Element('Name', "M", within=nowhere)
         """,
     )
     (page,) = discover(tmp_path).pages
@@ -373,8 +384,14 @@ def test_nested_within_chain_and_cycles(tmp_path: Path) -> None:
         "within": {
             "controlType": "Group",
             "name": "Middle",
-            "within": {"controlType": "Pane", "automationId": "Outer"},
+            "within": {
+                "controlType": "Pane",
+                "automationId": "Outer",
+                "written": {"controlType": "ControlType", "automationId": "AutomationId"},
+            },
+            "written": {"controlType": "ControlType", "name": "Name"},
         },
+        "written": {"controlType": "ControlType", "name": "Name"},
     }
     assert elements["inner"].dynamic is False
     assert elements["inner"].within_name == "middle"
@@ -392,7 +409,7 @@ def test_page_inheritance_across_files(tmp_path: Path) -> None:
         from wintestkit import Element, Page
 
         class BasePage(Page):
-            header = Element(control_type="Group", name="Header")
+            header = Element(['ControlType', 'Name'], ["Group", "Header"])
         """,
     )
     write(
@@ -403,7 +420,7 @@ def test_page_inheritance_across_files(tmp_path: Path) -> None:
         import wintestkit
 
         class ChildPage(BasePage):
-            title = Element(control_type="Text", within=header)
+            title = Element('ControlType', "Text", within=header)
 
         class Other(wintestkit.Page):
             pass
@@ -429,6 +446,7 @@ def test_page_inheritance_across_files(tmp_path: Path) -> None:
     assert title.locator["within"] == {
         "controlType": "Group",
         "name": "Header",
+        "written": {"controlType": "ControlType", "name": "Name"},
     }  # from the base class
     assert next(s for s in result.pages if s.name == "Other").bases == ("wintestkit.Page",)
 
@@ -442,7 +460,7 @@ def test_nested_page_classes_have_dotted_qualnames(tmp_path: Path) -> None:
 
         class Outer:
             class Inner(Page):
-                button = Element(control_type="Button", name="Go")
+                button = Element(['ControlType', 'Name'], ["Button", "Go"])
         """,
     )
     (page,) = discover(tmp_path).pages
@@ -462,15 +480,15 @@ def test_dynamic_arguments(tmp_path: Path) -> None:
         NAME = "x"
 
         class Dyn(Page):
-            by_variable = Element(control_type="Button", name=NAME)
-            by_fstring = Element(control_type="Button", name=f"Item {NAME}")
-            by_call = Element(control_type="Button", name=make_name())
-            by_unpack = Element(control_type="Button", **OPTIONS)
-            literal_none = Element(control_type="Button", name=None)
-            negative = Element(control_type="Button", index=-1)
-            regex_dynamic = Element(control_type="Button", name=re.compile(PATTERN))
-            regex_bad_flags = Element(control_type="Button", name=re.compile("a", FLAGS))
-            unknown_keyword = Element(control_type="Button", whatever=1)
+            by_variable = Element(['ControlType', 'Name'], ["Button", NAME])
+            by_fstring = Element(['ControlType', 'Name'], ["Button", f"Item {NAME}"])
+            by_call = Element(['ControlType', 'Name'], ["Button", make_name()])
+            by_unpack = Element("ControlType", "Button", **OPTIONS)
+            literal_none = Element(['ControlType', 'Name'], ["Button", None])
+            negative = Element('ControlType', "Button", index=-1)
+            regex_dynamic = Element(['ControlType', 'Name'], ["Button", re.compile(PATTERN)])
+            regex_bad_flags = Element(['ControlType', 'Name'], ["Button", re.compile("a", FLAGS)])
+            unknown_keyword = Element('ControlType', "Button", whatever=1)
         """,
     )
     (page,) = discover(tmp_path).pages
@@ -479,16 +497,59 @@ def test_dynamic_arguments(tmp_path: Path) -> None:
         "by_variable",
         "by_fstring",
         "by_call",
-        "by_unpack",
+        "literal_none",
         "regex_dynamic",
         "regex_bad_flags",
     ):
         assert elements[name].dynamic is True, name
-        assert elements[name].locator == {"controlType": "Button"}, name
-    assert elements["literal_none"].dynamic is False
-    assert elements["literal_none"].locator == {"controlType": "Button"}
-    assert elements["negative"].locator == {"controlType": "Button", "index": -1}
+        assert elements[name].locator == {}, name  # a pair that is not literal is dropped whole
+    assert elements["by_unpack"].dynamic is True
+    assert elements["by_unpack"].locator == {
+        "controlType": "Button",
+        "written": {"controlType": "ControlType"},
+    }
+    assert elements["negative"].locator == {
+        "controlType": "Button",
+        "index": -1,
+        "written": {"controlType": "ControlType"},
+    }
     assert elements["unknown_keyword"].dynamic is True
+
+
+def test_removed_property_keywords_make_a_declaration_dynamic(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "pages/old.py",
+        """
+        from wintestkit import Button, Element, Elements, Page, Window
+
+        class Old(Page):
+            window = Window(title="Orders", process="app.exe")
+            save = Button(automation_id="Save")
+            panel = Element(name="Panel", index=1)
+            rows = Elements("ControlType", "ListItem", where={"HelpText": "x"})
+            kept = Button("AutomationId", "Kept", index=2)
+        """,
+    )
+    (page,) = discover(tmp_path).pages
+    elements = {e.name: e for e in page.elements}
+    assert elements["window"].dynamic is True
+    assert elements["window"].locator == {"window": {"process": "app.exe"}}
+    assert elements["save"].dynamic is True
+    assert elements["save"].locator == {}
+    assert elements["panel"].dynamic is True
+    assert elements["panel"].locator == {"index": 1}
+    assert elements["rows"].dynamic is True
+    assert elements["rows"].locator == {
+        "controlType": "ListItem",
+        "written": {"controlType": "ControlType"},
+    }
+    assert elements["kept"].dynamic is False
+    assert elements["kept"].locator == {
+        "automationId": "Kept",
+        "index": 2,
+        "written": {"automationId": "AutomationId"},
+    }
 
 
 def test_regex_flag_forms(tmp_path: Path) -> None:
@@ -501,12 +562,12 @@ def test_regex_flag_forms(tmp_path: Path) -> None:
         from wintestkit import Element, Page
 
         class Rx(Page):
-            a = Element(name=re.compile("a"))
-            b = Element(name=re.compile("b", re.I))
-            c = Element(name=re.compile("c", re.IGNORECASE | re.MULTILINE | re.DOTALL | re.VERBOSE))
-            d = Element(name=re.compile("d", flags=re.S | re.A))
-            e = Element(name=compile("e", re.X))
-            f = Element(class_name=re.compile("f", re.U), control_type="Edit")
+            a = Element('Name', re.compile("a"))
+            b = Element('Name', re.compile("b", re.I))
+            c = Element('Name', re.compile("c", re.IGNORECASE | re.MULTILINE | re.DOTALL | re.VERBOSE))
+            d = Element('Name', re.compile("d", flags=re.S | re.A))
+            e = Element('Name', compile("e", re.X))
+            f = Element(['ClassName', 'ControlType'], [re.compile("f", re.U), "Edit"])
         """,
     )
     (page,) = discover(tmp_path).pages
@@ -531,24 +592,33 @@ def test_window_references(tmp_path: Path) -> None:
         from wintestkit import Element, Page, Window
 
         class Dialogs(Page):
-            window = Window(title="Main")
-            dialog = Window(title="Dialog", index=1)
-            inline = Element(name="Save", window=Window(class_name="#32770"))
-            named = Element(name="Cancel", window=dialog)
-            unknown = Element(name="X", window=somewhere.window)
-            process = Window(process="DemoApp.exe", automation_id="W")
+            window = Window('Name', "Main")
+            dialog = Window('Name', "Dialog", index=1)
+            inline = Element('Name', "Save", window=Window('ClassName', "#32770"))
+            named = Element('Name', "Cancel", window=dialog)
+            unknown = Element('Name', "X", window=somewhere.window)
+            process = Window('AutomationId', "W", process="DemoApp.exe")
         """,
     )
     (page,) = discover(tmp_path).pages
     elements = {e.name: e for e in page.elements}
-    assert elements["dialog"].locator == {"window": {"title": "Dialog", "index": 1}}
-    assert elements["inline"].locator == {"name": "Save", "window": {"className": "#32770"}}
+    dialog = {"title": "Dialog", "index": 1, "written": {"title": "Name"}}
+    assert elements["dialog"].locator == {"window": dialog}
+    assert elements["inline"].locator == {
+        "name": "Save",
+        "window": {"className": "#32770", "written": {"className": "ClassName"}},
+        "written": {"name": "Name"},
+    }
     assert elements["inline"].window_name is None
     assert elements["named"].window_name == "dialog"
-    assert elements["named"].locator["window"] == {"title": "Dialog", "index": 1}
+    assert elements["named"].locator["window"] == dialog
     assert elements["unknown"].dynamic is True
     assert elements["process"].locator == {
-        "window": {"process": "DemoApp.exe", "automationId": "W"}
+        "window": {
+            "process": "DemoApp.exe",
+            "automationId": "W",
+            "written": {"automationId": "AutomationId"},
+        }
     }
 
 
@@ -560,15 +630,20 @@ def test_within_ignores_the_referenced_elements_window(tmp_path: Path) -> None:
         from wintestkit import Element, Page, Window
 
         class W(Page):
-            group = Element(control_type="Group", name="G", window=Window(title="Other"))
-            button = Element(control_type="Button", within=group)
+            group = Element(['ControlType', 'Name'], ["Group", "G"], window=Window('Name', "Other"))
+            button = Element('ControlType', "Button", within=group)
         """,
     )
     (page,) = discover(tmp_path).pages
     button = next(e for e in page.elements if e.name == "button")
     assert button.locator == {
         "controlType": "Button",
-        "within": {"controlType": "Group", "name": "G"},
+        "within": {
+            "controlType": "Group",
+            "name": "G",
+            "written": {"controlType": "ControlType", "name": "Name"},
+        },
+        "written": {"controlType": "ControlType"},
     }
 
 
@@ -582,11 +657,11 @@ def test_non_element_assignments_are_ignored(tmp_path: Path) -> None:
         class Misc(Page):
             timeout = 5
             helper = make_helper()
-            a = b = Element(name="multi")
-            ok = Element(name="ok")
+            a = b = Element('Name', "multi")
+            ok = Element('Name', "ok")
 
             def method(self):
-                inner = Element(name="in function")
+                inner = Element('Name', "in function")
         """,
     )
     (page,) = discover(tmp_path).pages
@@ -677,8 +752,10 @@ def test_discover_file_analyses_one_file(tmp_path: Path) -> None:
         tmp_path,
         path,
         "from wintestkit import Element, Page\n"
-        "class S(Page):\n    b = Element(name='x')\n"
-        "def test_a():\n    pass\n",
+        "class S(Page):\n"
+        "    b = Element('Name', 'x')\n"
+        "def test_a():\n"
+        "    pass\n",
     )
     assert [t.id for t in tests] == ["tests/test_one.py::test_a"]
     assert [s.id for s in pages] == ["tests/test_one.py::S"]
@@ -692,7 +769,7 @@ def test_utf16_columns_for_non_bmp_characters(tmp_path: Path) -> None:
     write(
         tmp_path,
         "pages.py",
-        'from wintestkit import Element, Page\nclass S(Page):\n    e = Element(name="😀"); f = Element(name="b")\n',
+        "from wintestkit import Element, Page\nclass S(Page):\n    e = Element('Name', \"😀\"); f = Element('Name', \"b\")\n",
     )
     result = discover(tmp_path)
     (page,) = result.pages
@@ -700,7 +777,8 @@ def test_utf16_columns_for_non_bmp_characters(tmp_path: Path) -> None:
     assert first.range.start.character == 4
     # "    e = Element(name="😀"); " — the emoji counts as two UTF-16 code units
     assert (
-        second.range.start.character == len('    e = Element(name="😀"); '.encode("utf-16-le")) // 2
+        second.range.start.character
+        == len("    e = Element('Name', \"😀\"); ".encode("utf-16-le")) // 2
     )
 
 
@@ -719,8 +797,8 @@ def test_performance_of_500_files(tmp_path: Path) -> None:
             from wintestkit import Element, Page
 
             class Page{i}(Page):
-                a = Element(control_type="Button", name="A{i}")
-                b = Element(control_type="Edit", within=a)
+                a = Element(["ControlType", "Name"], ["Button", "A{i}"])
+                b = Element("ControlType", "Edit", within=a)
 
             def test_one_{i}():
                 pass
@@ -760,12 +838,12 @@ def test_built_in_typed_elements_report_their_type(tmp_path: Path) -> None:
         from wintestkit import Button, ComboBox, Element, Elements, Page, Text, Window
 
         class Typed(Page):
-            window = Window(title="Demo")
-            plain = Element(automation_id="P")
-            many = Elements(control_type="ListItem")
-            save = Button(automation_id="Save", timeout=3)
-            country = ComboBox(automation_id="Country", validate=False)
-            caption: Text = Text(name="Caption", within=plain)
+            window = Window('Name', "Demo")
+            plain = Element('AutomationId', "P")
+            many = Elements('ControlType', "ListItem")
+            save = Button('AutomationId', "Save", timeout=3)
+            country = ComboBox('AutomationId', "Country", validate=False)
+            caption: Text = Text('Name', "Caption", within=plain)
         """,
     )
     (page,) = discover(tmp_path).pages
@@ -779,9 +857,16 @@ def test_built_in_typed_elements_report_their_type(tmp_path: Path) -> None:
         "caption": "Text",
     }
     assert by_name["save"].kind == "element"
-    assert by_name["save"].locator == {"automationId": "Save"}
+    assert by_name["save"].locator == {
+        "automationId": "Save",
+        "written": {"automationId": "AutomationId"},
+    }
     assert by_name["country"].dynamic is False  # validate= is not a locator property
-    assert by_name["caption"].locator == {"name": "Caption", "within": {"automationId": "P"}}
+    assert by_name["caption"].locator == {
+        "name": "Caption",
+        "within": {"automationId": "P", "written": {"automationId": "AutomationId"}},
+        "written": {"name": "Name"},
+    }
     assert "elementType" not in by_name["window"].to_dict()
     assert by_name["save"].to_dict()["elementType"] == "Button"
 
@@ -821,12 +906,12 @@ def test_user_defined_element_types_are_resolved_statically(tmp_path: Path) -> N
             pass
 
         class Booking(Page):
-            window = Window(title="Booking")
-            start = DatePicker(automation_id="Start")
-            end = FancyDatePicker(automation_id="End", within=start)
-            third = controls.DatePicker(name="Third")
+            window = Window('Name', "Booking")
+            start = DatePicker('AutomationId', "Start")
+            end = FancyDatePicker("AutomationId", "End", within=start)
+            third = controls.DatePicker('Name', "Third")
             other = NotAnElement()
-            unknown = Mystery(name="x")
+            unknown = Mystery("Name", "x")
         """,
     )
     result = discover(tmp_path)
@@ -837,7 +922,11 @@ def test_user_defined_element_types_are_resolved_statically(tmp_path: Path) -> N
     assert by_name["start"].element_type == "DatePicker"
     assert by_name["start"].kind == "element"
     assert by_name["end"].element_type == "FancyDatePicker"
-    assert by_name["end"].locator == {"automationId": "End", "within": {"automationId": "Start"}}
+    assert by_name["end"].locator == {
+        "automationId": "End",
+        "within": {"automationId": "Start", "written": {"automationId": "AutomationId"}},
+        "written": {"automationId": "AutomationId"},
+    }
     assert by_name["end"].dynamic is False
     assert by_name["third"].element_type == "DatePicker"
 
@@ -856,9 +945,9 @@ def test_a_user_subclass_of_a_built_in_type_and_of_elements(tmp_path: Path) -> N
             pass
 
         class Own(Page):
-            window = Window(title="Own")
-            state = StateCombo(automation_id="State")
-            rows = Rows(control_type="ListItem")
+            window = Window('Name', "Own")
+            state = StateCombo("AutomationId", "State")
+            rows = Rows("ControlType", "ListItem")
         """,
     )
     (page,) = discover(tmp_path).pages
@@ -875,11 +964,11 @@ def test_a_component_mount_is_not_mistaken_for_an_element(tmp_path: Path) -> Non
         from wintestkit import Button, Element, Page, Window
 
         class Box(Page):
-            root = Element(class_name="Box")
-            ok = Button(name="OK")
+            root = Element('ClassName', "Box")
+            ok = Button('Name', "OK")
 
         class Home(Page):
-            window = Window(title="Home")
+            window = Window('Name', "Home")
             box = Box()
         """,
     )
@@ -899,13 +988,38 @@ def test_object_tree_option_is_a_literal_locator_key(tmp_path: Path) -> None:
         from wintestkit import Element, Page
 
         class Tree(Page):
-            literal = Element(automation_id="a", tree="objects")
-            other = Element(automation_id="b", tree="uia")
+            literal = Element('AutomationId', "a", tree="objects")
+            other = Element('AutomationId', "b", tree="uia")
         """,
     )
     result = discover(tmp_path)
     assert result.errors == ()
     elements = {e.name: e for e in result.pages[0].elements}
-    assert elements["literal"].locator == {"automationId": "a", "tree": "objects"}
+    assert elements["literal"].locator == {
+        "automationId": "a",
+        "tree": "objects",
+        "written": {"automationId": "AutomationId"},
+    }
     assert not elements["literal"].dynamic
     assert elements["other"].dynamic
+
+
+def test_discovery_of_generated_positional_locators(tmp_path: Path) -> None:
+    from wintestkit.engine.locator import Locator, WindowLocator
+    from wintestkit.engine.suggest import render_element_code, render_window_code
+
+    window = render_window_code(WindowLocator(title="Orders", process="app.exe"))
+    button = render_element_code(Locator(name="Save", where=(("type:Name@DataContext", "Order"),)))
+    write(
+        tmp_path,
+        "pages/generated.py",
+        f"from wintestkit import Page, Window, Element\nclass Orders(Page):\n    window = {window}\n    save = {button}\n",
+    )
+    (page,) = discover(tmp_path).pages
+    elements = {element.name: element for element in page.elements}
+    assert elements["window"].locator == {
+        "window": {"title": "Orders", "process": "app.exe", "written": {"title": "Name"}}
+    }
+    assert elements["save"].locator["name"] == "Save"
+    assert elements["save"].locator["where"] == {"type:Name@DataContext": "Order"}
+    assert not elements["save"].dynamic

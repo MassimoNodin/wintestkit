@@ -44,7 +44,7 @@ Rules:
 - Moving a box to another window = moving **one mount line** to the other page. The component and
   the tests do not change.
 - A mount can override the component: `AddressBox(root=Element(...))` (second instance in the same
-  window, told apart with `within=` on a page element) and `AddressBox(window=Window(title=...))`
+  window, told apart with `within=` on a page element) and `AddressBox(window=Window("Name", ...))`
   (a box that always lives in another window).
 - A single control that is not worth a box (a title text, one toggle) is just an element on the page.
 - Put behaviour in **intent methods** on pages and components; put cross-window behaviour in flows.
@@ -66,7 +66,7 @@ from wintestkit import Button, CheckBox, ComboBox, Element, Page, TextBox, Windo
   type, and for anything unusual. `Elements` is for repeated items (`texts()`, `count()`).
 - For a **custom WPF control** with its own behaviour, write a type once (see
   [API cheat sheet](references/api.md#custom-controls)) instead of scattering `Element` calls.
-- A typed element does not add a `control_type` filter, so custom controls reporting `Custom` still
+- A typed element does not add a `ControlType` filter, so custom controls reporting `Custom` still
   match. Use `validate=False` only for a control that truly lacks the patterns.
 
 **Naming:** name an element after what the user sees or what it is for, never after its locator:
@@ -78,29 +78,29 @@ Name intent methods with a verb the user would say: `set_address`, `add_item`, `
 Every locator must match **exactly one** element (ambiguity fails immediately; there is no
 self-healing). Choose, in this order:
 
-1. `automation_id` (WPF `x:Name` or `AutomationProperties.AutomationId`): stable, language-independent.
-2. `name` plus `control_type`: the visible label; changes with language and wording.
-3. `class_name`: the short WPF type (`TextBox`, `PasswordBox`).
+1. `AutomationId` (WPF `x:Name` or `AutomationProperties.AutomationId`): stable, language-independent.
+2. `Name` plus `ControlType`: the visible label; changes with language and wording.
+3. `ClassName`: the short WPF type (`TextBox`, `PasswordBox`).
 4. The **component root** (or, for a lone element, `within=` on a uniquely identifiable container).
    When only the direct children of a container should match, use `panel.Button(...)` /
    `panel.Element(...)` (see the API cheat sheet) instead of `within=` with `depth=1`.
 5. `index=`: last resort; breaks when controls are added or reordered.
 
-`name`, `class_name`, `automation_id` accept a string (exact) or a compiled regex (`re.search`).
+`Name`, `ClassName`, `AutomationId` accept a string (exact) or a compiled regex (`re.search`).
 Confirm every locator in the Spy (`wtk spy`, Ctrl+Click) or with `wtk inspect` (see below); never
 guess from the existing mapping alone.
 
-With `backend: auto`, use observed WPF `type:FullName`, `type:Is` and managed paths.
-Managed keys fail under `backend: uia`; keep secrets out of `where`. Reads run application code; timeouts cannot stop getters.
+With `backend: auto`, use observed WPF `ClrFullClassName`, `ClrInstanceOf` and managed paths.
+Managed keys fail under `backend: uia`; keep secrets out of locators. Reads run application code; timeouts cannot stop getters.
 
 ### Mapping existing properties
 
 | Existing concept | WinTestKit |
 |---|---|
-| `WPFControlName` | `where={"clr:Name": value}`: the WPF x:Name |
-| `ClrFullClassName` | `where={"type:FullName": "My.App.Views.AddressBox"}`; use `type:Is` to include derived types. `class_name` is only the short peer class name. |
-| `WPFControlText` | `where={"wpf:Text": ...}` with `tree="objects"` (the shown text, not the peer Name); `Content` / `Caption` map to `name` |
-| `WPFControlOrdinalNo` | `where={"wpf:OrdinalNo": n}` (1-based column display position for grid cells and headers, otherwise among same-type siblings); other index properties use `index` (0-based; check the base) |
+| `WPFControlName` | `WPFControlName`: the WPF x:Name |
+| `ClrFullClassName` | `Element("ClrFullClassName", "My.App.Views.AddressBox")`; use `ClrInstanceOf` to include derived types. `ClassName` is the short peer class name. |
+| `WPFControlText` | `WPFControlText` with `tree="objects"` (the shown text, not the peer Name); `Content` / `Caption` map to `Name` |
+| `WPFControlOrdinalNo` | `WPFControlOrdinalNo` (1-based position among same-type siblings); other index properties use `index` (0-based; check the base) |
 | the deep mapped parent chain | **not copied**. The component root replaces it |
 
 Never reproduce a deep mapped hierarchy as a `within=` chain. One component root says where
@@ -117,9 +117,9 @@ from wintestkit import Element, Page, TextBox
 class AddressBox(Page):
     """The AddressBox user control."""
 
-    root = Element(class_name="AddressBox")
-    street = TextBox(automation_id="Street")
-    city = TextBox(automation_id="City")
+    root = Element("ClassName", "AddressBox")
+    street = TextBox("AutomationId", "Street")
+    city = TextBox("AutomationId", "City")
 
     def set_address(self, street: str, city: str) -> None:
         self.street.type(street)
@@ -133,11 +133,11 @@ from wintestkit import Button, Page, Text, Window
 
 
 class CustomerPage(Page):
-    window = Window(title="Customer")
+    window = Window("Name", "Customer")
 
     address = AddressBox()
-    save = Button(automation_id="Save")
-    status = Text(automation_id="Status")
+    save = Button("AutomationId", "Save")
+    status = Text("AutomationId", "Status")
 
     def fill_in(self, street: str, city: str) -> None:
         self.address.set_address(street, city)
@@ -148,10 +148,10 @@ class CustomerPage(Page):
 
 Parts common to several pages of one window (a window with modes) go in a base page; subclasses inherit its elements and mounts
 (`class CalculatorModePage(CalculatorWindow)`).
-Use `Element(automation_id=..., timeout=...)` only for known slow controls.
+Use `Element("AutomationId", ..., timeout=...)` only for known slow controls.
 
 Verify roots **in every window or mode where the component is mounted**: the same box can have an
-`automation_id` in one place and only a `name` in another (Calculator's operator keys do).
+`AutomationId` in one place and only a `Name` in another (Calculator's operator keys do).
 
 ## Tests call intent, assert with `expect`
 
@@ -291,8 +291,8 @@ understood, and never use found-elsewhere elements through a workaround.
       on elements in tests; every action is an intent method or a flow.
 - [ ] No `getattr` / `setattr` / string-built attribute names for elements, anywhere.
 - [ ] No `time.sleep`, no polling loops; waits are `expect`, `wait_for` or the built-in auto-wait.
-- [ ] Locators are `automation_id` first; no `index=` without a comment; no copied mapping
-      hierarchy; `class_name` is the short type name.
+- [ ] Locators are `AutomationId` first; no `index=` without a comment; no copied mapping
+      hierarchy; `ClassName` is the short type name.
 - [ ] Names say what the user sees or what it is for; docstrings on pages and components.
 - [ ] Tests are independent (a reset fixture), parametrized instead of copied, and keep their
       original scenarios and expected values.

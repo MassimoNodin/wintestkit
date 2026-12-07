@@ -48,11 +48,11 @@ ControlsPage = type(
     "ControlsPage",
     (Page,),
     {
-        "window": Window(automation_id="ControlsWindow"),
-        "effect": Element(automation_id="ControlsEffect"),
-        "drag_source": Element(automation_id="DragSource"),
-        "drop_target": Element(automation_id="DropTarget"),
-        **{automation_id: Element(automation_id=automation_id) for automation_id in ELEMENT_IDS},
+        "window": Window("AutomationId", "ControlsWindow"),
+        "effect": Element("AutomationId", "ControlsEffect"),
+        "drag_source": Element("AutomationId", "DragSource"),
+        "drop_target": Element("AutomationId", "DropTarget"),
+        **{automation_id: Element("AutomationId", automation_id) for automation_id in ELEMENT_IDS},
     },
 )
 

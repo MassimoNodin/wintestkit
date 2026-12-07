@@ -24,7 +24,7 @@ def test_mounted_boxes(app: App) -> None:
 
 def test_finders_helper(app: App) -> None:
     page = FixturePage(app)
-    expect(find_child(page, "WPFControlAutomationId", "FancyAutomationId", depth=20)).to_exist()
+    expect(find_child(page, "AutomationId", "FancyAutomationId", depth=20)).to_exist()
 
 
 def test_virtualized_selection(app: App) -> None:

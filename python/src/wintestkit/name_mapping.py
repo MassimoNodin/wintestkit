@@ -16,10 +16,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from wintestkit.engine.legacy_names import legacy_property
 from wintestkit.engine.locator import Locator
+from wintestkit.engine.names import written_name
 from wintestkit.engine.properties import AsText
+from wintestkit.errors import InvalidLocatorError
 from wintestkit.finders import to_locator
-from wintestkit.labels import LabelSyntaxError
 from wintestkit.model import PageObject
 
 MAX_XML_BYTES = 10 * 1024 * 1024
@@ -57,7 +59,7 @@ _TEXT_PROPERTIES = {
     "wndcaption",
 }
 
-Value = str | int | bool
+Value = str | int | bool | re.Pattern[str]
 
 
 class _SafeTreeBuilder(ET.TreeBuilder):
@@ -119,12 +121,30 @@ def _literal(value: Any) -> str:
     if isinstance(value, AsText):
         return f"AsText({_literal(value.text)})"
     if isinstance(value, re.Pattern):
-        return f"re.compile({_literal(cast(re.Pattern[str], value).pattern)}, re.DOTALL)"
+        pattern = cast(re.Pattern[str], value).pattern
+        if '"' not in pattern and "\n" not in pattern and "\r" not in pattern:
+            literal = f'r"{pattern}"'
+        elif "'" not in pattern and "\n" not in pattern and "\r" not in pattern:
+            literal = f"r'{pattern}'"
+        else:
+            literal = repr(pattern)
+        return f"re.compile({literal}, re.DOTALL)"
     if isinstance(value, str):
-        if value.count('"') > value.count("'"):
+        if '"' in value and "'" not in value:
             return repr(value)
         return json.dumps(value, ensure_ascii=False)
     return repr(value)
+
+
+def _arguments(properties: list[tuple[str, Any]]) -> list[str]:
+    if len(properties) == 1:
+        return [_literal(properties[0][0]), _literal(properties[0][1])]
+    if properties:
+        return [
+            "[" + ", ".join(_literal(k) for k, _ in properties) + "]",
+            "[" + ", ".join(_literal(v) for _, v in properties) + "]",
+        ]
+    return []
 
 
 # -- reading the export ------------------------------------------------------------------------
@@ -334,24 +354,17 @@ def _translate(node: _Node, *, window: bool) -> _Declaration:
         if window and mapped.casefold() in _TEXT_AND_ORDINAL:
             todos.append((name, value, "a window has no text or ordinal among its siblings"))
             continue
-        converted: Any = value
-        if mapped.casefold() == "wpfcontrolordinalno" and isinstance(value, str):
-            try:
-                converted = int(value)
-            except ValueError:
-                todos.append((name, value, None))
-                continue
         try:
-            to_locator([*names, mapped], [*values, converted], depth=1)
-        except LabelSyntaxError as exc:
-            reason = f'Name takes a label step such as WPFObject("Button", "OK", 2): {exc.reason}'
-            todos.append((name, value, reason))
+            pairs = legacy_property(mapped, value, all_text=True)
+            candidate_names = [*names, *(key for key, _ in pairs)]
+            candidate_values = [*values, *(item for _, item in pairs)]
+            if candidate_names:
+                to_locator(candidate_names, candidate_values, depth=1)
+        except (ValueError, InvalidLocatorError) as exc:
+            todos.append((name, value, " ".join(str(exc).splitlines())))
             continue
-        except ValueError as exc:
-            todos.append((name, value, str(exc)))
-            continue
-        names.append(mapped)
-        values.append(converted)
+        names.extend(key for key, _ in pairs)
+        values.extend(item for _, item in pairs)
     return _Declaration(names, values, todos)
 
 
@@ -442,17 +455,17 @@ class _Generator:
             form = locator.uia_form or locator
             where = list(form.where) if self.managed else self.class_todos(lines, label, form.where)
             self.note(form, where)
-            for key, field_name in (
-                ("name", "title"),
-                ("class_name", "class_name"),
-                ("automation_id", "automation_id"),
-            ):
-                value = getattr(form, key)
-                if value is not None:
-                    arguments.append(f"{field_name}={_literal(value)}")
-            if where:
-                items = ", ".join(f"{_literal(key)}: {_literal(value)}" for key, value in where)
-                arguments.append("where={" + items + "}")
+            properties = [
+                (name, value)
+                for field, name in (
+                    ("name", "Name"),
+                    ("class_name", "ClassName"),
+                    ("automation_id", "AutomationId"),
+                )
+                if (value := getattr(form, field)) is not None
+            ]
+            properties.extend((written_name(key), value) for key, value in where)
+            arguments.extend(_arguments(properties))
         else:
             self.todo(lines, f"{label}: the window has no mapped properties; it is the main window")
         if process is not None and len(self.processes) > 1:
@@ -517,20 +530,19 @@ class _Generator:
                 ]
             self.note(form, where)
             lines.append(f"    {alias} = Element(")
-            for key in ("automation_id", "name", "class_name", "index"):
-                if native and key == "automation_id":
-                    continue
-                value = getattr(form, key)
-                if key == "index" and value is None:
-                    value = 0  # NameMapping uses the first object that matches
-                if value is not None:
-                    lines.append(f"        {key}={_literal(value)},")
-            if where:
-                lines.append("        where={")
-                lines.extend(
-                    f"            {_literal(key)}: {_literal(value)}," for key, value in where
+            properties = [
+                (name, value)
+                for field, name in (
+                    ("automation_id", "AutomationId"),
+                    ("name", "Name"),
+                    ("class_name", "ClassName"),
                 )
-                lines.append("        },")
+                if not (native and field == "automation_id")
+                and (value := getattr(form, field)) is not None
+            ]
+            properties.extend((written_name(key), value) for key, value in where)
+            lines.extend(f"        {argument}," for argument in _arguments(properties))
+            lines.append(f"        index={form.index if form.index is not None else 0},")
             if native:
                 lines.append('        tree="windows",')
             elif managed:

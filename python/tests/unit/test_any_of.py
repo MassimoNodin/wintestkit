@@ -10,7 +10,7 @@ from wintestkit import Button, Element, Elements
 from wintestkit.engine import query
 from wintestkit.engine.locator import Locator, expand_alternatives
 from wintestkit.engine.resolve import Scope, resolve, resolve_all, wait_link
-from wintestkit.errors import AmbiguousElementError, ElementNotFoundError
+from wintestkit.errors import AmbiguousElementError, ElementNotFoundError, InvalidLocatorError
 
 
 @pytest.fixture(autouse=True)
@@ -45,27 +45,32 @@ def alternatives(*mappings: dict[str, Any], **fields: Any) -> Locator:
 # -- construction and validation ------------------------------------------------------------------
 
 
-def test_elements_accept_any_of_dicts() -> None:
-    element = Element(any_of=[{"automation_id": "Ok"}, {"name": "OK", "ClassName": "Button"}])
+def test_elements_accept_any_of_pairs() -> None:
+    element = Element(any_of=[("AutomationId", "Ok"), (["Name", "ClassName"], ["OK", "Button"])])
     first, second = element._own.any_of
     assert first.automation_id == "Ok"
     assert second.name == "OK"
-    assert second.where == (("ClassName", "Button"),)
+    assert second.class_name == "Button"
     assert not element._own.is_empty()
-    assert Elements(control_type="Button", any_of=[{"name": "A"}, {"name": "B"}])._own.any_of
-    button = Button(any_of=[{"automation_id": "A"}, {"clr:Name": "B"}])
+    assert Elements("ControlType", "Button", any_of=[("Name", "A"), ("Name", "B")])._own.any_of
+    button = Button(any_of=[("AutomationId", "A"), ("WPFControlName", "B")])
     assert button._own.any_of[1].where == (("clr:Name", "B"),)
 
 
 @pytest.mark.parametrize(
-    "bad",
+    ("bad", "error"),
     [
-        [{"name": "A"}],
-        [{"name": "A"}, {}],
+        ([("Name", "A")], ValueError),
+        ([("Name", "A"), ()], TypeError),
+        ([("Name", "A"), ("Name", "B", "C")], TypeError),
+        ([("Name", "A"), ("Name", ["B"])], InvalidLocatorError),
+        ([("Name", "A"), ([], [])], InvalidLocatorError),
+        ([{"Name": "A"}, {"Name": "B"}], TypeError),
+        ([{"name": "A"}, {}], TypeError),
     ],
 )
-def test_invalid_alternatives_are_rejected(bad: list[dict[str, Any]]) -> None:
-    with pytest.raises((ValueError, TypeError)):
+def test_invalid_alternatives_are_rejected(bad: list[Any], error: type[Exception]) -> None:
+    with pytest.raises(error):
         Element(any_of=bad)
 
 
@@ -99,8 +104,8 @@ def test_expand_alternatives_merges_own_properties() -> None:
     )
     expanded = expand_alternatives(link)
     assert [alt.describe_link() for alt in expanded] == [
-        'Button[id="Ok", depth=1]',
-        'Button[name="OK", depth=1, HelpText="h"]',
+        'Button[AutomationId="Ok", depth=1]',
+        'Button[Name="OK", HelpText="h", depth=1]',
     ]
     assert all(alt.index is None and not alt.any_of for alt in expanded)
     plain = Locator(name="x")
@@ -113,7 +118,10 @@ def test_describe_and_round_trip() -> None:
         {"name": re.compile("^ok$", re.IGNORECASE), "control_type": "Button"},
         control_type="Button",
     )
-    assert locator.describe() == ('Button[any_of=(id="Ok" | name=/^ok$/i, control_type=Button)]')
+    assert (
+        locator.describe()
+        == 'Button[any_of=(AutomationId="Ok" | Name=/^ok$/i, ControlType="Button")]'
+    )
     assert Locator.from_dict(locator.to_dict()) == locator
     assert locator.to_dict()["anyOf"][0] == {"automationId": "Ok"}
 

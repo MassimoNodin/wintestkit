@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Reflection;
+using System.Linq;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
@@ -76,6 +77,19 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     if (entry.Key == key) return entry;
                 }
             return null;
+        }
+
+        internal static DependencyEntry? Resolve(DependencyObject target, WinTestKit.Inspector.Protocol.PathSegment segment)
+        {
+            var candidates = Discover(target, _ => { }).Select(x => x.Property).ToList();
+            if (segment.OwnerAssembly == null) lock (Gate) candidates.AddRange(Attached.Keys);
+            var matches = candidates.Distinct().Where(property => property.Name == segment.Name &&
+                (Declaration.TypeName(property.OwnerType) == segment.OwnerType ||
+                 segment.OwnerAssembly == null && property.OwnerType.Name == segment.OwnerType) &&
+                (segment.OwnerAssembly == null || Declaration.AssemblyName(property.OwnerType) == segment.OwnerAssembly)).ToArray();
+            if (matches.Length > 1)
+                throw new ProtocolException(ErrorCodes.MemberAmbiguous, "Dependency property owner is ambiguous: " + string.Join(", ", matches.Select(p => Declaration.TypeName(p.OwnerType)).Distinct().OrderBy(x => x, StringComparer.Ordinal)));
+            return matches.Length == 0 ? null : new DependencyEntry(matches[0]);
         }
 
         internal static IReadOnlyList<DependencyEntry> Discover(DependencyObject target, Action<Exception> onFailure, bool includeNonLocalAttached = true)

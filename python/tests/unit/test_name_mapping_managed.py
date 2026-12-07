@@ -7,70 +7,7 @@ from wintestkit.name_mapping import convert
 
 SAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "name_mapping_sample.xml"
 
-EXPECTED = '''"""Generated from NameMapping; review locators before use.
-
-Processes: App. Attach or launch the application, then use these pages.
-
-Managed class names and the object tree (tree="objects", wpf:Text and wpf:Ordinal) require the WPF inspector.
-Each element takes the first match (index=0 unless the mapping gives an ordinal), as NameMapping does.
-"""
-
-import re
-
-from wintestkit import AsText, Element, Page, Window
-
-
-class MainWindow(Page):
-    window = Window(automation_id="MainWindow")
-
-    MainView = Element(
-        name=re.compile("^.*\\\\Z", re.DOTALL),
-        index=0,
-        where={
-            "type:Name": "MainWindow",
-        },
-        tree="objects",
-    )
-    SaveButton = Element(
-        index=0,
-        where={
-            "type:FullName": "System.Windows.Controls.Button",
-            "wpf:Text": "Save",
-            "wpf:OrdinalNo": 1,
-        },
-        tree="objects",
-        within=MainView,
-    )
-    NameBox = Element(
-        index=0,
-        where={
-            "clr:Name": AsText("NameBox"),
-            "clr:IsVisible": True,
-        },
-        tree="objects",
-        within=MainView,
-    )
-
-
-class OrdersDialog(Page):
-    window = Window(
-        title="Orders",
-        class_name="#32770",
-    )
-
-    # TODO OrdersGrid: 'ObjectIdentifier' = 'OrdersGrid' (no equivalent; compare by hand)
-    # TODO OrdersGrid: 'ObjectGroupIndex' = 1 (no equivalent; compare by hand)
-    OrdersGrid = Element(
-        class_name="Company.Controls.OrdersGrid",
-        index=0,
-        where={
-            "FrameworkId": "WPF",
-            "LocalizedControlType": "table",
-        },
-        tree="objects",
-        depth=1,
-    )
-'''
+EXPECTED = '"""Generated from NameMapping; review locators before use.\n\nProcesses: App. Attach or launch the application, then use these pages.\n\nManaged class names and the object tree (tree="objects", wpf:Text and wpf:Ordinal) require the WPF inspector.\nEach element takes the first match (index=0 unless the mapping gives an ordinal), as NameMapping does.\n"""\n\nimport re\n\nfrom wintestkit import AsText, Element, Page, Window\n\n\nclass MainWindow(Page):\n    window = Window(\n        "AutomationId",\n        "MainWindow",\n    )\n\n    MainView = Element(\n        ["Name", "ClrClassName"],\n        [re.compile(r"^.*\\Z", re.DOTALL), "MainWindow"],\n        index=0,\n        tree="objects",\n    )\n    SaveButton = Element(\n        ["ClrFullClassName", "WPFControlText", "WPFControlOrdinalNo"],\n        ["System.Windows.Controls.Button", "Save", 1],\n        index=0,\n        tree="objects",\n        within=MainView,\n    )\n    NameBox = Element(\n        ["WPFControlName", "IsVisible"],\n        [AsText("NameBox"), True],\n        index=0,\n        tree="objects",\n        within=MainView,\n    )\n\n\nclass OrdersDialog(Page):\n    window = Window(\n        ["Name", "ClassName"],\n        ["Orders", "#32770"],\n    )\n\n    # TODO OrdersGrid: \'ObjectIdentifier\' = \'OrdersGrid\' (no equivalent; compare by hand)\n    # TODO OrdersGrid: \'ObjectGroupIndex\' = 1 (no equivalent; compare by hand)\n    OrdersGrid = Element(\n        ["ClassName", "FrameworkId", "LocalizedControlType"],\n        ["Company.Controls.OrdersGrid", "WPF", "table"],\n        index=0,\n        tree="objects",\n        depth=1,\n    )\n'
 
 
 def test_managed_flag_output_is_golden(tmp_path: Path) -> None:
@@ -88,4 +25,4 @@ def test_non_wpf_dialog_children_use_plain_locators(tmp_path: Path) -> None:
     source.write_text(xml, encoding="utf-8")
     dialog = convert(source, managed_class_names=True).split("class OrdersDialog(Page):")[1]
     assert 'tree="objects"' not in dialog
-    assert '"FrameworkId": "Win32"' in dialog
+    assert '"FrameworkId"' in dialog and '"Win32"' in dialog

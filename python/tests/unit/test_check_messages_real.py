@@ -31,8 +31,8 @@ def test_check_messages(tmp_path: Path, target: Any, name: str, enabled: bool) -
         "from wintestkit import Page, Window, Element\n"
         "class FixturePage(Page):\n"
         "    window = Window()\n"
-        "    missing = Element(automation_id='NoSuchButton')\n"
-        "    content = Element(where={'clr:Name': '_mainWindowDockPanel'})\n",
+        "    missing = Element('AutomationId', 'NoSuchButton')\n"
+        "    content = Element('WPFControlName', '_mainWindowDockPanel')\n",
         encoding="utf-8",
     )
     output = io.BytesIO()

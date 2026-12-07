@@ -37,9 +37,7 @@ class FakeClient:
 )
 def test_managed_scalar_and_alias(tmp_path: Any, kind: str, scalar: Any, expected: Any) -> None:
     runtime.reset()
-    runtime.set_config(
-        load_config(tmp_path, {"property_aliases": {"Alias": "clr:DataContext.Label"}})
-    )
+    runtime.set_config(load_config(tmp_path, {"property_aliases": {"Alias": "DataContext.Label"}}))
     value = Value("ok", kind, "T", "T", scalar=scalar)
     client = FakeClient(value)
     element = object.__new__(WpfElement)

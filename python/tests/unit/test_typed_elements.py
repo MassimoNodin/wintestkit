@@ -53,21 +53,21 @@ from wintestkit.uia import patterns
 
 
 class Typed(Page):
-    window = Window(title="Demo")
+    window = Window("Name", "Demo")
 
-    save = Button(automation_id="Save")
-    name = TextBox(automation_id="Name")
-    agree = CheckBox(automation_id="Agree")
-    male = RadioButton(automation_id="Male")
-    country = ComboBox(automation_id="Country")
-    colors = ListBox(automation_id="Colors")
-    nav = ListItem(automation_id="Nav")
-    grid = DataGrid(automation_id="Grid")
-    tree = TreeView(automation_id="Tree")
-    tabs = TabControl(automation_id="Tabs")
-    caption = Text(automation_id="Caption")
-    loose = ComboBox(automation_id="Loose", validate=False)
-    generic = Element(automation_id="Generic")
+    save = Button("AutomationId", "Save")
+    name = TextBox("AutomationId", "Name")
+    agree = CheckBox("AutomationId", "Agree")
+    male = RadioButton("AutomationId", "Male")
+    country = ComboBox("AutomationId", "Country")
+    colors = ListBox("AutomationId", "Colors")
+    nav = ListItem("AutomationId", "Nav")
+    grid = DataGrid("AutomationId", "Grid")
+    tree = TreeView("AutomationId", "Tree")
+    tabs = TabControl("AutomationId", "Tabs")
+    caption = Text("AutomationId", "Caption")
+    loose = ComboBox("AutomationId", "Loose", validate=False)
+    generic = Element("AutomationId", "Generic")
 
 
 class FakeTime:
@@ -261,9 +261,9 @@ def test_typed_locator_has_no_control_type_filter() -> None:
 
 def test_typed_elements_work_as_within_and_root() -> None:
     class Inner(Page):
-        panel = Element(automation_id="Panel")
-        ok = Button(name="OK", within=panel)
-        box = ComboBox(automation_id="B", within=ok)
+        panel = Element("AutomationId", "Panel")
+        ok = Button("Name", "OK", within=panel)
+        box = ComboBox("AutomationId", "B", within=ok)
 
     assert Inner.ok.within is Inner.panel
     assert Inner.box.locator().within is not None
@@ -516,9 +516,9 @@ class DatePicker(Element[BoundDatePicker]):
 
 
 class Calendar(Page):
-    window = Window(title="Demo")
-    start = DatePicker(automation_id="Start")
-    end = DatePicker(automation_id="End", validate=False)
+    window = Window("Name", "Demo")
+    start = DatePicker("AutomationId", "Start")
+    end = DatePicker("AutomationId", "End", validate=False)
 
 
 @pytest.fixture
@@ -575,8 +575,8 @@ def test_a_custom_check_type_hook_replaces_the_rule(world: World) -> None:
         pass
 
     class P(Page):
-        window = Window(title="Demo")
-        one = Strict(automation_id="One")
+        window = Window("Name", "Demo")
+        one = Strict("AutomationId", "One")
 
     one = P(FakeApp([FakeElement("Window", "Demo")])).one  # type: ignore[arg-type]
     with pytest.raises(ElementTypeError, match="is not a Strict control"):
@@ -590,8 +590,8 @@ def test_subclassing_a_builtin_type_keeps_its_binding(world: World) -> None:
         pass
 
     class P(Page):
-        window = Window(title="Demo")
-        box = FancyCombo(automation_id="Box")
+        window = Window("Name", "Demo")
+        box = FancyCombo("AutomationId", "Box")
 
     assert type(P(FakeApp([FakeElement("Window", "Demo")])).box) is BoundComboBox  # type: ignore[arg-type]
 
@@ -601,16 +601,16 @@ def test_unparameterized_subclass_of_element_is_generic(world: World) -> None:
         pass
 
     class P(Page):
-        window = Window(title="Demo")
-        thing = Legacy(automation_id="T")
+        window = Window("Name", "Demo")
+        thing = Legacy("AutomationId", "T")
 
     assert type(P(FakeApp([FakeElement("Window", "Demo")])).thing) is BoundElement  # type: ignore[arg-type]
 
 
 def test_elements_collections_are_unchanged() -> None:
     class P(Page):
-        window = Window(title="Demo")
-        items = Elements(control_type="ListItem")
+        window = Window("Name", "Demo")
+        items = Elements("ControlType", "ListItem")
 
     assert type(P(FakeApp([FakeElement("Window", "Demo")])).items) is model.BoundElements  # type: ignore[arg-type]
 

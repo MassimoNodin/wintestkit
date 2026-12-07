@@ -22,7 +22,7 @@ describe("Basic view keys", () => {
     expect(DEFAULT_BASIC_PROPERTIES.every(isBasicKey)).toBe(true);
     expect(new Set(DEFAULT_BASIC_PROPERTIES).size).toBe(DEFAULT_BASIC_PROPERTIES.length);
     expect(DEFAULT_BASIC_PROPERTIES.filter((key) => key.startsWith("Standard/"))).toEqual(
-      ["Enabled", "Height", "Name", "Parent", "Visible", "Width"].map((name) => `Standard/${name}`),
+      ["Enabled", "Height", "Label", "Parent", "Visible", "Width"].map((name) => `Standard/${name}`),
     );
     expect(DEFAULT_BASIC_PROPERTIES.filter((key) => key.startsWith("Win32 Window/"))).toEqual(
       ["Window Class", "Control ID", "Text", "Handle", "Styles"].map((name) => `Win32 Window/${name}`),
@@ -32,13 +32,13 @@ describe("Basic view keys", () => {
   });
 
   it("normalizes a stored list: keys only, no repeats, in order, at most the limit; anything else is empty", () => {
-    expect(normalizeBasicProperties(["Standard/Name", "x", "Standard/Name", 5, ".NET/Content"])).toEqual(["Standard/Name", ".NET/Content"]);
-    for (const value of ["Standard/Name", undefined, null, 5, { 0: "Standard/Name" }]) expect(normalizeBasicProperties(value)).toEqual([]);
+    expect(normalizeBasicProperties(["Standard/Label", "x", "Standard/Label", 5, ".NET/Content"])).toEqual(["Standard/Label", ".NET/Content"]);
+    for (const value of ["Standard/Label", undefined, null, 5, { 0: "Standard/Label" }]) expect(normalizeBasicProperties(value)).toEqual([]);
     expect(normalizeBasicProperties(Array.from({ length: MAX_BASIC_PROPERTIES + 10 }, (_, index) => `Standard/P${index}`))).toHaveLength(MAX_BASIC_PROPERTIES);
   });
 
   it("names the UI Automation properties the server must read, skipping names it cannot", () => {
-    expect(basicUiaNames(["Standard/Name", "UI Automation/HelpText", "UI Automation/not a name", "UI Automation/Orientation", ".NET/HelpText"])).toEqual(["HelpText", "Orientation"]);
+    expect(basicUiaNames(["Standard/Label", "UI Automation/HelpText", "UI Automation/not a name", "UI Automation/Orientation", ".NET/HelpText"])).toEqual(["HelpText", "Orientation"]);
     expect(basicUiaNames(DEFAULT_BASIC_PROPERTIES)).toEqual([]);
   });
 });

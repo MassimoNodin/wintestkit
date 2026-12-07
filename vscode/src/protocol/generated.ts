@@ -103,7 +103,7 @@ export type PathSegment =
   | {
       kind: "dependency";
       ownerType: string;
-      ownerAssembly: Key;
+      ownerAssembly?: Key;
       name: Key;
     }
   | {
@@ -2164,6 +2164,12 @@ export interface LocatorData {
    */
   anyOf?: [LocatorData, LocatorData, ...LocatorData[]];
   has?: LocatorData;
+  /**
+   * How the declaration spelled each property, in the order it wrote them: property key to written name.
+   */
+  written?: {
+    [k: string]: string;
+  };
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2178,6 +2184,12 @@ export interface WindowLocatorData {
   className?: Matcher;
   automationId?: Matcher;
   index?: number;
+  /**
+   * How the declaration spelled each property, in the order it wrote them: property key to written name.
+   */
+  written?: {
+    [k: string]: string;
+  };
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

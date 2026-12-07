@@ -86,7 +86,7 @@ def test_ok():
     print("captured output")
     print("captured error", file=sys.stderr)
     with step("group"):
-        with runtime.step("click", "Main.button", "Button[id=ok]", {}):
+        with runtime.step("click", "Main.button", "Button[AutomationId=ok]", {}):
             log.message("nested message", detail="value")
             logging.warning("captured warning")
 def test_failure():

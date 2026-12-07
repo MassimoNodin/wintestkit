@@ -23,7 +23,7 @@ from wintestkit.errors import (
 
 
 class FakeDiagnostic:
-    message = 'No element matches Button[name="x"]'
+    message = 'No element matches Button[Name="x"]'
 
     def to_dict(self) -> dict[str, Any]:
         return {"kind": "not_found", "message": self.message}

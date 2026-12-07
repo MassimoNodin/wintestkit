@@ -1,44 +1,80 @@
 [
   {
     "locator": {
-      "where": { "HelpText": "Save", "IsEnabled": true, "RangeValueValue": 2.5 }
+      "where": {
+        "HelpText": "Save",
+        "IsEnabled": true,
+        "RangeValueValue": 2.5
+      }
     },
-    "describe": "*[HelpText=\"Save\", IsEnabled=true, RangeValueValue=2.5]"
+    "describe": "Element[HelpText=\"Save\", IsEnabled=true, RangeValueValue=2.5]"
   },
   {
     "locator": {
-      "where": { "ClrFullClassName": { "regex": "AddressBox$", "flags": "i" } },
-      "window": { "where": { "FrameworkId": "WPF" } }
+      "where": {
+        "ClrFullClassName": {
+          "regex": "AddressBox$",
+          "flags": "i"
+        }
+      },
+      "window": {
+        "where": {
+          "FrameworkId": "WPF"
+        }
+      }
     },
-    "describe": "Window[FrameworkId=\"WPF\"] >> *[ClrFullClassName=/AddressBox$/i]"
+    "describe": "Window[FrameworkId=\"WPF\"] >> Element[ClrFullClassName=/AddressBox$/i]"
   },
   {
-    "locator": { "controlType": "Button", "name": "Sign in" },
-    "describe": "Button[name=\"Sign in\"]"
+    "locator": {
+      "controlType": "Button",
+      "name": "Sign in"
+    },
+    "describe": "Button[Name=\"Sign in\"]"
   },
   {
-    "locator": { "controlType": "Edit", "className": "TextBox", "index": 0 },
-    "describe": "Edit[class=\"TextBox\", index=0]"
+    "locator": {
+      "controlType": "Edit",
+      "className": "TextBox",
+      "index": 0
+    },
+    "describe": "Edit[ClassName=\"TextBox\", index=0]"
   },
   {
-    "locator": { "automationId": "StatusText" },
-    "describe": "*[id=\"StatusText\"]"
+    "locator": {
+      "automationId": "StatusText"
+    },
+    "describe": "Element[AutomationId=\"StatusText\"]"
   },
   {
-    "locator": { "controlType": "Text", "name": { "regex": "invalid", "flags": "i" } },
-    "describe": "Text[name=/invalid/i]"
+    "locator": {
+      "controlType": "Text",
+      "name": {
+        "regex": "invalid",
+        "flags": "i"
+      }
+    },
+    "describe": "Text[Name=/invalid/i]"
   },
   {
-    "locator": { "controlType": "ListItem", "name": { "regex": "^Item \\d+$" } },
-    "describe": "ListItem[name=/^Item \\d+$/]"
+    "locator": {
+      "controlType": "ListItem",
+      "name": {
+        "regex": "^Item \\d+$"
+      }
+    },
+    "describe": "ListItem[Name=/^Item \\d+$/]"
   },
   {
     "locator": {
       "controlType": "Edit",
       "className": "PasswordBox",
-      "within": { "controlType": "Group", "name": "Credentials" }
+      "within": {
+        "controlType": "Group",
+        "name": "Credentials"
+      }
     },
-    "describe": "Group[name=\"Credentials\"] > Edit[class=\"PasswordBox\"]"
+    "describe": "Edit[ClassName=\"PasswordBox\", within=Group[Name=\"Credentials\"]]"
   },
   {
     "locator": {
@@ -47,27 +83,44 @@
       "within": {
         "controlType": "Group",
         "name": "Panel B",
-        "within": { "controlType": "Pane", "automationId": "Content" }
+        "within": {
+          "controlType": "Pane",
+          "automationId": "Content"
+        }
       }
     },
-    "describe": "Pane[id=\"Content\"] > Group[name=\"Panel B\"] > Button[name=\"OK\"]"
+    "describe": "Button[Name=\"OK\", within=Group[Name=\"Panel B\", within=Pane[AutomationId=\"Content\"]]]"
   },
   {
-    "locator": { "controlType": "DataGrid", "item": { "kind": "row", "row": 3 } },
+    "locator": {
+      "controlType": "DataGrid",
+      "item": {
+        "kind": "row",
+        "row": 3
+      }
+    },
     "describe": "DataGrid > row(3)"
   },
   {
     "locator": {
       "controlType": "DataGrid",
       "automationId": "ProductsGrid",
-      "item": { "kind": "cell", "row": 5, "column": "Name" }
+      "item": {
+        "kind": "cell",
+        "row": 5,
+        "column": "Name"
+      }
     },
-    "describe": "DataGrid[id=\"ProductsGrid\"] > cell(5, \"Name\")"
+    "describe": "DataGrid[AutomationId=\"ProductsGrid\"] > cell(5, \"Name\")"
   },
   {
     "locator": {
       "controlType": "DataGrid",
-      "item": { "kind": "cell", "row": 2, "column": 1 }
+      "item": {
+        "kind": "cell",
+        "row": 2,
+        "column": 1
+      }
     },
     "describe": "DataGrid > cell(2, 1)"
   },
@@ -75,29 +128,42 @@
     "locator": {
       "controlType": "Button",
       "name": "Save",
-      "window": { "title": "WTK Demo - Dialog" }
+      "window": {
+        "title": "WTK Demo - Dialog"
+      }
     },
-    "describe": "Window[title=\"WTK Demo - Dialog\"] >> Button[name=\"Save\"]"
+    "describe": "Window[Name=\"WTK Demo - Dialog\"] >> Button[Name=\"Save\"]"
   },
   {
     "locator": {
       "controlType": "Button",
       "name": "OK",
-      "window": { "className": "#32770" }
+      "window": {
+        "className": "#32770"
+      }
     },
-    "describe": "Window[class=\"#32770\"] >> Button[name=\"OK\"]"
+    "describe": "Window[ClassName=\"#32770\"] >> Button[Name=\"OK\"]"
   },
   {
-    "locator": { "controlType": "Button", "index": 1 },
+    "locator": {
+      "controlType": "Button",
+      "index": 1
+    },
     "describe": "Button[index=1]"
   },
   {
-    "locator": { "index": 0 },
-    "describe": "*[index=0]"
+    "locator": {
+      "index": 0
+    },
+    "describe": "Element[index=0]"
   },
   {
-    "locator": { "controlType": "Button", "name": "Go", "depth": 2 },
-    "describe": "Button[name=\"Go\", depth=2]"
+    "locator": {
+      "controlType": "Button",
+      "name": "Go",
+      "depth": 2
+    },
+    "describe": "Button[Name=\"Go\", depth=2]"
   },
   {
     "locator": {
@@ -108,45 +174,77 @@
       "index": 2,
       "depth": 3
     },
-    "describe": "CheckBox[id=\"A\", name=\"B\", class=\"C\", index=2, depth=3]"
+    "describe": "CheckBox[AutomationId=\"A\", Name=\"B\", ClassName=\"C\", index=2, depth=3]"
   },
   {
-    "locator": { "name": "Say \"hi\"\\now" },
-    "describe": "*[name=\"Say \\\"hi\\\"\\\\now\"]"
+    "locator": {
+      "name": "Say \"hi\"\\now"
+    },
+    "describe": "Element[Name=\"Say \\\"hi\\\"\\\\now\"]"
   },
   {
-    "locator": { "name": "héllo ✓" },
-    "describe": "*[name=\"héllo ✓\"]"
+    "locator": {
+      "name": "héllo ✓"
+    },
+    "describe": "Element[Name=\"héllo ✓\"]"
   },
   {
     "locator": {
       "controlType": "Button",
-      "name": { "regex": "a.b", "flags": "ims" },
-      "window": { "process": "DemoApp.exe", "title": { "regex": "^WTK" }, "index": 1 }
+      "name": {
+        "regex": "a.b",
+        "flags": "ims"
+      },
+      "window": {
+        "process": "DemoApp.exe",
+        "title": {
+          "regex": "^WTK"
+        },
+        "index": 1
+      }
     },
-    "describe": "Window[title=/^WTK/, process=\"DemoApp.exe\", index=1] >> Button[name=/a.b/ims]"
+    "describe": "Window[Name=/^WTK/, process=\"DemoApp.exe\", index=1] >> Button[Name=/a.b/ims]"
   },
   {
-    "locator": { "controlType": "Edit", "window": {}, "className": "TextBox" },
-    "describe": "Window >> Edit[class=\"TextBox\"]"
+    "locator": {
+      "controlType": "Edit",
+      "window": {},
+      "className": "TextBox"
+    },
+    "describe": "Window >> Edit[ClassName=\"TextBox\"]"
   },
   {
     "locator": {
       "controlType": "Button",
       "anyOf": [
-        { "automationId": "Ok" },
-        { "name": { "regex": "^ok$", "flags": "i" }, "controlType": "Button" },
-        { "where": { "HelpText": "Confirm" } }
+        {
+          "automationId": "Ok"
+        },
+        {
+          "name": {
+            "regex": "^ok$",
+            "flags": "i"
+          },
+          "controlType": "Button"
+        },
+        {
+          "where": {
+            "HelpText": "Confirm"
+          }
+        }
       ]
     },
-    "describe": "Button[any_of=(id=\"Ok\" | name=/^ok$/i, control_type=Button | HelpText=\"Confirm\")]"
+    "describe": "Button[any_of=(AutomationId=\"Ok\" | Name=/^ok$/i, ControlType=\"Button\" | HelpText=\"Confirm\")]"
   },
   {
     "locator": {
       "controlType": "Group",
-      "has": { "controlType": "Button", "automationId": "Ok" }
+      "has": {
+        "controlType": "Button",
+        "automationId": "Ok"
+      }
     },
-    "describe": "Group[has=Button[id=\"Ok\"]]"
+    "describe": "Group[has=Button[AutomationId=\"Ok\"]]"
   },
   {
     "locator": {
@@ -155,24 +253,116 @@
       "depth": 1,
       "has": {
         "depth": 2,
-        "anyOf": [{ "automationId": "A" }, { "name": "B", "controlType": "Button" }]
+        "anyOf": [
+          {
+            "automationId": "A"
+          },
+          {
+            "name": "B",
+            "controlType": "Button"
+          }
+        ]
       }
     },
-    "describe": "Group[name=\"Panel\", depth=1, has=*[depth=2, any_of=(id=\"A\" | name=\"B\", control_type=Button)]]"
+    "describe": "Group[Name=\"Panel\", depth=1, has=Element[depth=2, any_of=(AutomationId=\"A\" | Name=\"B\", ControlType=\"Button\")]]"
   },
   {
     "locator": {
-      "where": { "clr:PersistId": { "asText": "15" }, "clr:Name": "x" }
+      "where": {
+        "clr:PersistId": {
+          "asText": "15"
+        },
+        "clr:Name": "x"
+      },
+      "written": {
+        "clr:PersistId": "PersistId",
+        "clr:Name": "WPFControlName"
+      }
     },
-    "describe": "*[clr:PersistId=AsText(\"15\"), clr:Name=\"x\"]"
+    "describe": "Element[PersistId=AsText(\"15\"), WPFControlName=\"x\"]"
   },
   {
     "locator": {
       "automationId": "Row",
       "depth": 2,
       "tree": "objects",
-      "where": { "wpf:Text": "OK", "wpf:Ordinal": 2 }
+      "where": {
+        "wpf:Text": "OK",
+        "wpf:Ordinal": 2
+      },
+      "written": {
+        "automationId": "AutomationId",
+        "wpf:Text": "WPFControlText",
+        "wpf:Ordinal": "WPFControlOrdinalNo"
+      }
     },
-    "describe": "*[id=\"Row\", depth=2, tree=objects, wpf:Text=\"OK\", wpf:Ordinal=2]"
+    "describe": "Element[AutomationId=\"Row\", WPFControlText=\"OK\", WPFControlOrdinalNo=2, depth=2, tree=objects]"
+  },
+  {
+    "locator": {
+      "where": {
+        "type:Name": "DataGridRow",
+        "clr:DataContext.Status": "Ready"
+      },
+      "written": {
+        "clr:DataContext.Status": "DataContext.Status",
+        "type:Name": "ClrClassName"
+      }
+    },
+    "describe": "Element[DataContext.Status=\"Ready\", ClrClassName=\"DataGridRow\"]"
+  },
+  {
+    "locator": {
+      "controlType": "Button",
+      "name": "OK",
+      "written": {
+        "name": "Name",
+        "controlType": "ControlType"
+      }
+    },
+    "describe": "Button[Name=\"OK\"]"
+  },
+  {
+    "locator": {
+      "controlType": "Button",
+      "automationId": "Save",
+      "name": "Save",
+      "written": {
+        "name": "Name",
+        "automationId": "AutomationId"
+      },
+      "index": 2,
+      "within": {
+        "controlType": "Group",
+        "name": "Toolbar",
+        "written": {
+          "name": "Name"
+        }
+      }
+    },
+    "describe": "Button[Name=\"Save\", AutomationId=\"Save\", index=2, within=Group[Name=\"Toolbar\"]]"
+  },
+  {
+    "locator": {
+      "controlType": "Edit",
+      "where": {
+        "clr:PersistId": {
+          "asText": "15"
+        }
+      },
+      "written": {
+        "clr:PersistId": "PersistId"
+      },
+      "window": {
+        "className": "Dialog",
+        "title": "Orders",
+        "process": "app.exe",
+        "written": {
+          "className": "ClassName",
+          "title": "Name"
+        }
+      }
+    },
+    "describe": "Window[ClassName=\"Dialog\", Name=\"Orders\", process=\"app.exe\"] >> Edit[PersistId=AsText(\"15\")]"
   }
 ]

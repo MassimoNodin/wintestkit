@@ -18,7 +18,7 @@ const range = (line: number, end = line) => ({
 });
 const suggestion: Suggestion = {
   locator: { controlType: "Button", name: "OK" },
-  code: 'Element(control_type="Button", name="OK")',
+  code: 'Element(["ControlType", "Name"], ["Button", "OK"])',
   attributeName: "ok",
   helpers: [],
   unique: true,
@@ -88,9 +88,15 @@ const insert = (
   return updated;
 };
 describe("Spy element insertion", () => {
+  it("indents a multiline positional suggestion", () => {
+    const source = "from wintestkit import Page\n\nclass Main(Page):\n    pass\n";
+    const code = 'Element(\n    ["Name", "ClrFullClassName"],\n    ["Save", "Example.LongControlName"],\n)';
+    const updated = insert(source, page(source), { ...suggestion, code });
+    expect(updated).toContain('    ok = Element(\n        ["Name", "ClrFullClassName"],\n        ["Save", "Example.LongControlName"],\n    )');
+  });
   it("appends after multiline declarations and extends imports", () => {
     const source =
-      'from wintestkit import Page, Window\n\nclass Main(Page):\n    window = Window(title="Demo")\n    button = Element(\n        name="Other",\n    )\n\n    def helper(self):\n        return self.button\n';
+      'from wintestkit import Page, Window\n\nclass Main(Page):\n    window = Window("Name", "Demo")\n    button = Element(\n        "Name", "Other",\n    )\n\n    def helper(self):\n        return self.button\n';
     const multiline = entry("button", 4);
     multiline.range.end.line = 6;
     const updated = insert(
@@ -99,15 +105,15 @@ describe("Spy element insertion", () => {
     );
     expect(updated).toContain("from wintestkit import Page, Window, Element");
     expect(updated).toContain(
-      '    )\n    ok = Element(control_type="Button", name="OK")\n\n    def helper',
+      '    )\n    ok = Element(["ControlType", "Name"], ["Button", "OK"])\n\n    def helper',
     );
   });
   it("imports the typed element a suggestion declares", () => {
     const source =
-      'from wintestkit import Page, Window\n\nclass Main(Page):\n    window = Window(title="Demo")\n';
+      'from wintestkit import Page, Window\n\nclass Main(Page):\n    window = Window("Name", "Demo")\n';
     const typed = {
       ...suggestion,
-      code: 'ComboBox(automation_id="Country", within=Element(name="Text (1)"))',
+      code: 'ComboBox("AutomationId", "Country", within=Element("Name", "Text (1)"))',
       attributeName: "country",
     };
     const updated = insert(source, page(source, [entry("window", 3)]), typed);
@@ -121,22 +127,22 @@ describe("Spy element insertion", () => {
       'from wintestkit import Page\n\nclass Main(Page):\n    """A page.\n    More detail.\n    """\n    pass\n';
     const updated = insert(source, page(source), {
       ...suggestion,
-      window: { code: 'Window(title="Demo")', locator: { title: "Demo" } },
+      window: { code: 'Window("Name", "Demo")', locator: { title: "Demo" } },
     });
     expect(updated).toContain(
-      '    """\n    window = Window(title="Demo")\n    ok = Element',
+      '    """\n    window = Window("Name", "Demo")\n    ok = Element',
     );
   });
   it("reuses equivalent helpers with different locator key order", () => {
     const source =
-      'from wintestkit import Page, Element\n\nclass Main(Page):\n    container = Element(name="Panel", control_type="Group")\n';
+      'from wintestkit import Page, Element\n\nclass Main(Page):\n    container = Element(["Name", "ControlType"], ["Panel", "Group"])\n';
     const next = {
       ...suggestion,
-      code: 'Element(name="OK", within=panel)',
+      code: 'Element("Name", "OK", within=panel)',
       helpers: [
         {
           attributeName: "panel",
-          code: 'Element(control_type="Group", name="Panel")',
+          code: 'Element(["ControlType", "Name"], ["Group", "Panel"])',
           locator: { name: "Panel", controlType: "Group" },
         },
       ],
@@ -148,19 +154,19 @@ describe("Spy element insertion", () => {
       ]),
       next,
     );
-    expect(updated).toContain('ok = Element(name="OK", within=container)');
+    expect(updated).toContain('ok = Element("Name", "OK", within=container)');
     expect(updated).not.toContain("panel =");
   });
   it("renames colliding helper attributes and rewrites within references", () => {
     const source =
-      'from wintestkit import Page, Element\n\nclass Main(Page):\n    panel = Element(name="Other")\n';
+      'from wintestkit import Page, Element\n\nclass Main(Page):\n    panel = Element("Name", "Other")\n';
     const next = {
       ...suggestion,
-      code: 'Element(name="OK", within=panel)',
+      code: 'Element("Name", "OK", within=panel)',
       helpers: [
         {
           attributeName: "panel",
-          code: 'Element(name="Panel")',
+          code: 'Element("Name", "Panel")',
           locator: { name: "Panel" },
         },
       ],
@@ -170,13 +176,13 @@ describe("Spy element insertion", () => {
       page(source, [entry("panel", 3, { name: "Other" })]),
       next,
     );
-    expect(updated).toContain('panel_2 = Element(name="Panel")');
+    expect(updated).toContain('panel_2 = Element("Name", "Panel")');
     expect(updated).toContain("within=panel_2");
   });
   it("adds regex imports once and handles parenthesized imports", () => {
     const source =
       "from wintestkit import (\n    Page,\n    Element,\n)\n\nclass Main(Page):\n    pass\n";
-    const next = { ...suggestion, code: 'Element(name=re.compile("OK.*"))' };
+    const next = { ...suggestion, code: 'Element("Name", re.compile("OK.*"))' };
     const updated = insert(source, page(source), next);
     expect(updated).toContain("import re\n");
     expect(updated.match(/from wintestkit import/g)).toHaveLength(1);

@@ -4,7 +4,7 @@ from wintestkit import Button, Element, Page
 
 
 class DisplayControls(Page):
-    root = Element(control_type="Group", name="Display controls")
+    root = Element(["ControlType", "Name"], ["Group", "Display controls"])
 
-    clear = Button(automation_id="clearButton")
-    backspace = Button(automation_id="backSpaceButton")
+    clear = Button("AutomationId", "clearButton")
+    backspace = Button("AutomationId", "backSpaceButton")

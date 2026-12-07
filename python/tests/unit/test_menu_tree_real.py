@@ -23,12 +23,12 @@ MenuTreePage = type(
     "MenuTreePage",
     (Page,),
     {
-        "window": Window(automation_id="ControlsWindow"),
-        "effect": Text(automation_id="ControlsEffect"),
-        "menu": Menu(automation_id="ControlsMenu"),
-        "target": Button(automation_id="ContextTarget"),
-        "tree": TreeView(automation_id="ControlsTree"),
-        "popup": ContextMenu(class_name="ContextMenu"),
+        "window": Window("AutomationId", "ControlsWindow"),
+        "effect": Text("AutomationId", "ControlsEffect"),
+        "menu": Menu("AutomationId", "ControlsMenu"),
+        "target": Button("AutomationId", "ContextTarget"),
+        "tree": TreeView("AutomationId", "ControlsTree"),
+        "popup": ContextMenu("ClassName", "ContextMenu"),
     },
 )
 

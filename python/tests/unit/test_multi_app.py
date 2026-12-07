@@ -208,14 +208,14 @@ def uia_backend(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class MainPage(Page):
-    window = Window(title="Main")
-    save = Element(control_type="Button", name="Save")
+    window = Window("Name", "Main")
+    save = Element(["ControlType", "Name"], ["Button", "Save"])
 
 
 class ToolPage(Page):
-    window = Window(title="Tool")
-    save = Element(control_type="Button", name="Save")
-    run = Element(control_type="Button", name="Run")
+    window = Window("Name", "Tool")
+    save = Element(["ControlType", "Name"], ["Button", "Save"])
+    run = Element(["ControlType", "Name"], ["Button", "Run"])
 
 
 def test_pages_bound_to_different_apps_resolve_and_act_in_their_own_app(

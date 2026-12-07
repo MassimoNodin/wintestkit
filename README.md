@@ -156,10 +156,10 @@ configured application's UI Automation tree. The CLI Spy does not launch your ap
 
 Choose the most stable property the control exposes, in this order:
 
-1. `automation_id`: stable and language-independent.
-2. `control_type` with `name`: the visible label. It changes with the UI language and wording.
-3. `class_name`: the short WPF type (`TextBox`, `ComboBox`). Useful for unlabeled inputs.
-4. `where={...}`: managed WPF paths such as `type:FullName` and `clr:DataContext.Status`, or supported UIA properties.
+1. `AutomationId`: stable and language-independent.
+2. `ControlType` with `Name`: the visible label. It changes with the UI language and wording.
+3. `ClassName`: the short WPF type (`TextBox`, `ComboBox`). Useful for unlabeled inputs.
+4. Property names such as `ClrFullClassName` and `DataContext.Status`, or supported UIA properties.
 5. `within=`: scope the search to a uniquely identifiable container.
 6. `index=`: the n-th of several matches. Use it last, because it breaks when controls are reordered.
 
@@ -177,12 +177,12 @@ from wintestkit import Element, Page, Window
 
 
 class MainPage(Page):
-    window = Window(title="Contoso Orders")
+    window = Window("Name", "Contoso Orders")
 
-    username = Element(automation_id="UsernameTextBox")
-    password = Element(automation_id="PasswordTextBox")
-    sign_in = Element(control_type="Button", name="Sign in")
-    status = Element(automation_id="StatusText")
+    username = Element("AutomationId", "UsernameTextBox")
+    password = Element("AutomationId", "PasswordTextBox")
+    sign_in = Element(["ControlType", "Name"], ["Button", "Sign in"])
+    status = Element("AutomationId", "StatusText")
 ```
 
 **These names and IDs are illustrative.** Replace the title and locators with values from
@@ -190,10 +190,7 @@ Spy for your own application. Do not assume it exposes these AutomationIds.
 
 ### Match other UI Automation properties
 
-Use `where={...}` on `Element`, typed elements such as `Button`, `Elements` and `Window`. Every
-entry must match, alongside `name=`, `automation_id=` and `class_name=`. Strings are exact,
-compiled regexes use `re.search`, and boolean and numeric properties need real `True`/`False` and
-numbers.
+Pass one property name and value, or matching lists of names and values. All must match. Strings are exact; compiled regular expressions use `re.search`.
 
 ```python
 import re
@@ -201,21 +198,21 @@ from wintestkit import Button, Element, Page, Window
 
 
 class MainPage(Page):
-    window = Window(where={"FrameworkId": "WPF"}, title="Contoso Orders")
+    window = Window(["FrameworkId", "Name"], ["WPF", "Contoso Orders"])
 
-    save = Button(where={"HelpText": "Save", "IsEnabled": True})
-    address = Element(where={"ItemStatus": re.compile(r"\.AddressBox$")})
+    save = Button(["HelpText", "IsEnabled"], ["Save", True])
+    address = Element("ItemStatus", re.compile(r"\.AddressBox$"))
 ```
 
-A typed element such as `Button` does not add a `control_type` filter to its locator. It finds the
+A typed element such as `Button` does not add a `ControlType` filter to its locator. It finds the
 control exactly as `Element` would, then checks that the match fits the type. Add
-`control_type=` yourself when you want to filter on it.
+`ControlType` yourself when you want to filter on it.
 
-`class_name` is the short peer class name (`TextBox`), not the full .NET type. On the
+`ClassName` is the short peer class name (`TextBox`), not the full .NET type. On the
 default WPF backend, match the full CLR type directly, including its namespace:
 
 ```python
-Element(where={"type:FullName": "Company.Controls.AddressBox"})
+Element("ClrFullClassName", "Company.Controls.AddressBox")
 ```
 
 See [property matching](docs/guide/property-matching.md) for managed paths, aliases and
@@ -234,7 +231,7 @@ In VS Code, use the **Highlight** and **Check** CodeLens actions above your page
 drawing the outline. If Windows denies that, the outline is still drawn.
 See [pages and elements](docs/guide/pages-and-elements.md),
 [locator strategies](docs/guide/locators-for-wpf.md) for nested controls, lists and dialogs, and
-[property matching](docs/guide/property-matching.md) for `where=` and property aliases.
+[property matching](docs/guide/property-matching.md) for property names and aliases.
 
 ## 6. Create a basic test suite
 

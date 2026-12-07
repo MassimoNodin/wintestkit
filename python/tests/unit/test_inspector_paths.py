@@ -102,3 +102,17 @@ def test_property_argument_round_trip():
     assert PathSegment.from_json(wire).to_json() == wire
     with pytest.raises(ValueError):
         PathSegment.from_json({"kind": "field", "name": "Item", "arguments": []})
+
+
+@pytest.mark.parametrize(
+    ("key", "owner", "names"),
+    [
+        ("clr:(Grid.Row)", "Grid", ["Row"]),
+        ("clr:Parent.(Grid.Row)", "Grid", ["Parent", "Row"]),
+        ("clr:(System.Windows.Controls.Grid.Row)", "System.Windows.Controls.Grid", ["Row"]),
+    ],
+)
+def test_attached_paths(key, owner, names):
+    path = parse_managed_key(key)
+    assert [segment.name for segment in path.segments] == names
+    assert path.segments[-1].to_json() == {"kind": "dependency", "name": "Row", "ownerType": owner}

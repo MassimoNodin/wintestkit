@@ -33,12 +33,12 @@ def test_seq_numbers_restart_per_test() -> None:
     records, _ = collect()
     runtime.begin_test("tests/test_a.py::test_one")
     assert runtime.current_test() == "tests/test_a.py::test_one"
-    with step("click", "A.b", 'Button[name="b"]'):
+    with step("click", "A.b", 'Button[Name="b"]'):
         pass
-    with step("click", "A.c", 'Button[name="c"]'):
+    with step("click", "A.c", 'Button[Name="c"]'):
         pass
     runtime.begin_test("tests/test_a.py::test_two")
-    with step("click", "A.b", 'Button[name="b"]'):
+    with step("click", "A.b", 'Button[Name="b"]'):
         pass
     assert [r.seq for r in records] == [1, 2, 1]
     runtime.end_test()
@@ -47,12 +47,12 @@ def test_seq_numbers_restart_per_test() -> None:
 
 def test_record_fields_and_to_dict() -> None:
     records, _ = collect()
-    with step("type", "MainPage.username", 'Edit[class="TextBox"]', {"text": "admin"}):
+    with step("type", "MainPage.username", 'Edit[ClassName="TextBox"]', {"text": "admin"}):
         pass
     (record,) = records
     assert record.action == "type"
     assert record.target == "MainPage.username"
-    assert record.locator == 'Edit[class="TextBox"]'
+    assert record.locator == 'Edit[ClassName="TextBox"]'
     assert record.status == "passed"
     assert record.error is None
     assert record.start > 1_700_000_000

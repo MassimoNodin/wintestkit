@@ -79,7 +79,7 @@ namespace WinTestKit.Inspector.Agent.Query
                 {
                     if (target is System.ComponentModel.ICustomTypeDescriptor)
                     {
-                        if (System.ComponentModel.TypeDescriptor.GetProperties(target)[first.Name] == null) return context.NoteMemberMissing();
+                        if (System.ComponentModel.TypeDescriptor.GetProperties(target)[first.Name] == null && !ReflectionCatalog.Get(type).Any(d => d.Name == first.Name && d.Field != null)) return context.NoteMemberMissing();
                     }
                     else
                     {
@@ -88,7 +88,7 @@ namespace WinTestKit.Inspector.Agent.Query
                             present = System.ComponentModel.TypeDescriptor.GetProperties(type)[first.Name] != null;
                             descriptorNames.Add(type, present);
                         }
-                        if (!present) return context.NoteMemberMissing();
+                        if (!present && !ReflectionCatalog.Get(type).Any(d => d.Name == first.Name && d.Field != null)) return context.NoteMemberMissing();
                     }
                 }
                 if (found.Length > 1) throw new ProtocolException(ErrorCodes.MemberAmbiguous, "Member is ambiguous");
@@ -108,10 +108,6 @@ namespace WinTestKit.Inspector.Agent.Query
                     return MatchesValue(ValueSerializer.Serialize(raw, d.ValueType, registry, dispatcher), context);
                 }
             }
-            if (first.Kind == "dependency" && (!(target is DependencyObject dependency) || !DependencyCatalog.Discover(dependency, _ => { }).Any(entry =>
-                entry.Property.Name == first.Name && Declaration.TypeName(entry.Property.OwnerType) == first.OwnerType &&
-                Declaration.AssemblyName(entry.Property.OwnerType) == first.OwnerAssembly &&
-                (first.MemberKey == null || entry.Key == first.MemberKey)))) return false;
             // A WinForms control reads its identity itself (WinFormsNative.ReadUia); only a WPF element needs a peer.
             if (first.Kind == "uia" && first.Name != "automation_id" && !WinFormsNative.IsWinFormsObject(target))
             {

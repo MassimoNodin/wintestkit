@@ -212,7 +212,7 @@ binding kind are `string` properties validated against the closed sets in the pl
   params of plan section 6 minus nothing (they include `sessionId`). `request.cancel`:
   `{requestId}` → `{accepted}`. `session.close`: `{}` → `{closed: true}`.
 * `PathSegment` JSON: property/field `{kind, name, declaringType?, memberKey?}`;
-  dependency `{kind:"dependency", ownerType, ownerAssembly, name}`; type `{kind:"type", name}`
+  dependency `{kind:"dependency", ownerType, ownerAssembly?, name}` (when assembly is omitted, ownerType is a short or full owner name resolved against registered dependency properties); type `{kind:"type", name}`
   where name is one of `Name`, `FullName`, `AssemblyName`, `AssemblyQualifiedName`,
   `BaseTypes`.
 * `ValueDto` extra optional fields (plan section 9): `numericValue`, `typeInfo`, `arrayRank`,

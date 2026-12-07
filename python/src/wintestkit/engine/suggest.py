@@ -6,10 +6,11 @@ import json
 import keyword
 import re
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from wintestkit.backends.element import TargetElement, WpfElement, uia_of
 from wintestkit.engine.locator import Locator, Matcher, WindowLocator
+from wintestkit.engine.names import written_name
 from wintestkit.engine.query import query_all
 from wintestkit.errors import WtkError
 
@@ -128,23 +129,58 @@ def _render_matcher(value: Matcher) -> str:
     return f"re.compile({json.dumps(value.pattern, ensure_ascii=False)}{suffix})"
 
 
+def _properties(loc: Locator) -> list[tuple[str, Any]]:
+    fields = (
+        ("automation_id", "AutomationId"),
+        ("control_type", "ControlType"),
+        ("name", "Name"),
+        ("class_name", "ClassName"),
+    )
+    return [
+        (name, value) for field, name in fields if (value := getattr(loc, field)) is not None
+    ] + [(written_name(key), value) for key, value in loc.where]
+
+
+def _value(value: Any) -> str:
+    return (
+        _render_matcher(cast(Matcher, value))
+        if isinstance(value, (str, re.Pattern))
+        else repr(value)
+    )
+
+
+def _pair(properties: list[tuple[str, Any]]) -> str:
+    if len(properties) == 1:
+        return f"{_value(properties[0][0])}, {_value(properties[0][1])}"
+    names = ", ".join(_value(name) for name, _ in properties)
+    values = ", ".join(_value(value) for _, value in properties)
+    return f"[{names}], [{values}]"
+
+
+def _render_call(kind: str, properties: list[tuple[str, Any]], parts: list[str]) -> str:
+    result = f"{kind}({', '.join(parts)})"
+    if len(result) > 100 and len(properties) > 1:
+        names, values = _pair(properties).split("], [", 1)
+        rest = ", ".join(parts[1:])
+        return (
+            f"{kind}(\n    {names}],\n    [{values}," + (f"\n    {rest}," if rest else "") + "\n)"
+        )
+    return result
+
+
 def render_element_code(loc: Locator, within_attr: str | None = None, kind: str = "Element") -> str:
-    parts: list[str] = []
-    for key in ("automation_id", "control_type", "name", "class_name", "index", "depth"):
+    properties = _properties(loc)
+    parts = [_pair(properties)] if properties else []
+    for key in ("index", "depth", "tree"):
         value = getattr(loc, key)
         if value is not None:
-            rendered = str(value) if isinstance(value, int) else _render_matcher(value)
-            parts.append(f"{key}={rendered}")
-    if loc.where:
+            parts.append(f"{key}={_value(value)}")
+    if loc.any_of:
         parts.append(
-            "where={"
-            + ", ".join(
-                f"{json.dumps(key, ensure_ascii=False)}: "
-                + (_render_matcher(value) if isinstance(value, (str, re.Pattern)) else repr(value))
-                for key, value in loc.where
-            )
-            + "}"
+            "any_of=[" + ", ".join(f"({_pair(_properties(alt))})" for alt in loc.any_of) + "]"
         )
+    if loc.has is not None:
+        parts.append(f"has={render_element_code(loc.has)}")
     if loc.within is not None:
         parts.append(f"within={within_attr or render_element_code(loc.within)}")
     if loc.window is not None:
@@ -153,17 +189,26 @@ def render_element_code(loc: Locator, within_attr: str | None = None, kind: str 
         raise ValueError(
             "Cannot create an element declaration for this item. Select an element instead."
         )
-    return f"{kind}({', '.join(parts)})"
+    return _render_call(kind, properties, parts)
 
 
 def render_window_code(wl: WindowLocator) -> str:
-    parts: list[str] = []
-    for key in ("title", "process", "class_name", "automation_id", "index"):
+    properties: list[tuple[str, Any]] = [
+        (name, value)
+        for name, value in (
+            ("Name", wl.title),
+            ("ClassName", wl.class_name),
+            ("AutomationId", wl.automation_id),
+        )
+        if value is not None
+    ]
+    properties.extend((written_name(key), value) for key, value in wl.where)
+    parts = [_pair(properties)] if properties else []
+    for key in ("process", "index"):
         value = getattr(wl, key)
         if value is not None:
-            rendered = str(value) if isinstance(value, int) else _render_matcher(value)
-            parts.append(f"{key}={rendered}")
-    return f"Window({', '.join(parts)})"
+            parts.append(f"{key}={_value(value)}")
+    return _render_call("Window", properties, parts)
 
 
 def _usable_name(name: str) -> bool:

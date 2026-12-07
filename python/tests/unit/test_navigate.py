@@ -286,11 +286,11 @@ def test_missing_segment_names_it_and_its_siblings(ui: Ui) -> None:
 
 
 class TreePage(Page):
-    window = Window(title="Demo")
-    tree = TreeView(automation_id="Tree")
-    generic = Element(automation_id="Generic")
-    menu = Menu(automation_id="Menu")
-    popup = ContextMenu(automation_id="Popup")
+    window = Window("Name", "Demo")
+    tree = TreeView("AutomationId", "Tree")
+    generic = Element("AutomationId", "Generic")
+    menu = Menu("AutomationId", "Menu")
+    popup = ContextMenu("AutomationId", "Popup")
 
 
 @pytest.fixture
