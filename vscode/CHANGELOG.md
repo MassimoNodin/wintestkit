@@ -7,6 +7,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Breaking:** Key strings now read `~` as Alt and `!` as Shift, as in migrated suites. Swap the two in strings written for the earlier mapping.
 - **Locators:** Insert Element and Copy as code write property names and values; Spy tooltips show written names.
 - **Spy:** The Standard row previously named Name is now Label.
 

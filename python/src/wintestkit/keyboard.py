@@ -50,7 +50,7 @@ def keys(text: str, *, secret: bool = False) -> None:
     """Send a migrated key string (``"^s"``, ``"[Hold]![F5]"``) to the foreground window.
 
     The grammar is the one of ``finders.send_keys`` (see ``wintestkit.keystrings``): ``^`` Ctrl,
-    ``!`` Alt, ``~`` Shift, ``[Enter]``-style names, ``[Hold]`` and ``[Release]``. This is the
+    ``~`` Alt, ``!`` Shift, ``[Enter]``-style names, ``[Hold]`` and ``[Release]``. This is the
     global form: the keys go to whatever has focus in the foreground window, which must belong
     to the application under test.
     """

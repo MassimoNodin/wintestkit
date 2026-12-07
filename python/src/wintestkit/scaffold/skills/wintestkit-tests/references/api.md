@@ -234,7 +234,7 @@ test or module; `soft.errors()` lists the recorded errors.
 Use `secret=True` to redact all step or message details; sensitive picture
 targets are skipped.
 
-`wintestkit.finders.send_keys(target, text, secret=False, timeout=None)` sends migrated key strings (`^a[Del]hello[Enter]`, `[Hold]^[Hold]![F8]`); `keyboard.keys(text, secret=False)` sends the same grammar to the foreground window; `parse_keys(text)` parses segments and `to_keys(text)` converts key-only strings to `press()` syntax.
+`wintestkit.finders.send_keys(target, text, secret=False, timeout=None)` sends migrated key strings (`^` Ctrl, `~` Alt, `!` Shift; for example `^a[Del]hello[Enter]`, `[Hold]^[Hold]~[F8]`); `keyboard.keys(text, secret=False)` sends the same grammar to the foreground window; `parse_keys(text)` parses segments and `to_keys(text)` converts key-only strings to `press()` syntax.
 
 Migration helpers (`wintestkit.finders`): `check_property(el, prop, condition, value, timeout=None, soft=False) -> bool` runs an old property check (`WPFControlText`, `Exists`, `VisibleOnScreen`, `wText`, `wItemList`, `wItemCount`, `ChildCount`, `WndCaption`, `Enabled`, `DataContext.X`... with `equal`, `notEqual`, `contains`, `lessOrEqual`, `greaterOrEqual`) as an `expect` assertion; `wait_property(el, prop, value, timeout_ms=None, condition="equal") -> bool` waits and returns `True`/`False` without raising; `map_property(name, wpf=True)` shows what a name is read as.
 

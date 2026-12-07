@@ -148,7 +148,7 @@ def test_mouse_mode_and_nth(main: MainPage) -> None:
 
 ### Migrated key strings
 
-Use `wintestkit.finders.send_keys(target, "^a[Del]Hello~1[Enter]")` for mixed text and keys. Prefixes `^`, `!`, and `~` select Ctrl, Alt, and Shift; doubled prefixes or `[[` are literal. `[Hold]` and `[Release]` hold and release modifiers, written after the prefix (`^[Hold]a[Release]`) or in front of it (`[Hold]^[Hold]![F8]` holds Ctrl and Alt for F8); held modifiers are released at the end of the string or on failure. The keys of the strings of migrated suites are listed in [migrating suites](migrating-existing-suites.md#keys). `to_keys(text)` converts key-only strings to `press()` syntax, or returns `None` for mixed text. Use `secret=True` for sensitive input.
+Use `wintestkit.finders.send_keys(target, "^a[Del]Hello!1[Enter]")` for mixed text and keys. Prefixes `^`, `~`, and `!` select Ctrl, Alt, and Shift; doubled prefixes or `[[` are literal. `[Hold]` and `[Release]` hold and release modifiers, written after the prefix (`^[Hold]a[Release]`) or in front of it (`[Hold]^[Hold]~[F8]` holds Ctrl and Alt for F8); held modifiers are released at the end of the string or on failure. The keys of the strings of migrated suites are listed in [migrating suites](migrating-existing-suites.md#keys). `to_keys(text)` converts key-only strings to `press()` syntax, or returns `None` for mixed text. Use `secret=True` for sensitive input.
 
 
 ## Auto-waiting

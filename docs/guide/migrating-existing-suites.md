@@ -246,7 +246,7 @@ after an error. Each has a counterpart; the ones that read like the old call are
 
 `obj.Keys(text)` is `finders.send_keys(obj, text)` (an element or a window); the desktop form `Sys.Desktop.Keys(text)` is
 `keyboard.keys(text)`, which sends to the foreground window of the application under test. Both take the same grammar:
-`^` Ctrl, `!` Alt, `~` Shift before a key, `[Name]` for named keys (`[Enter]`, `[Del]`, `[BS]`, `[Tab]`, `[Down]`, `[Win]`, `[F1]`..`[F24]`...),
+`^` Ctrl, `~` Alt, `!` Shift before a key, `[Name]` for named keys (`[Enter]`, `[Del]`, `[BS]`, `[Tab]`, `[Down]`, `[Win]`, `[F1]`..`[F24]`...),
 doubled `^ ! ~ [` for the literal character, `[Hold]` and `[Release]` for modifiers that stay down, and everything else typed as text.
 
 | String | Sends |
@@ -254,12 +254,12 @@ doubled `^ ! ~ [` for the literal character, `[Hold]` and `[Release]` for modifi
 | `[Enter]`, `[Tab]`, `[Down]`, `[F5]`, `[F11]`, `[Win]` | that key |
 | `[Del]`, `[BS]` | Delete, Backspace |
 | `^a`, `^c`, `^e`, `^i`, `^n`, `^o`, `^p`, `^s`, `^t`, `^v` | Ctrl and that letter |
-| `^A` | the same as `^a` (Ctrl+A): a capital after a modifier is the same key; add `~` for Shift |
-| `![Down]`, `![Right]`, `![F8]` | Alt and that key |
-| `~[F4]` | Shift+F4 |
+| `^A` | the same as `^a` (Ctrl+A): a capital after a modifier is the same key; add `!` for Shift |
+| `![Down]`, `![Right]`, `![F8]` | Shift and that key |
+| `~[F4]` | Alt+F4 |
 | `^[Del]`, `^[F4]`, `^[Right]`, `^[Left]`, `^[Up]`, `^[Down]` | Ctrl and that key |
-| `[Hold]![F5]` | holds Alt, presses F5, releases Alt at the end of the string |
-| `[Hold]^[Hold]![F8]` | holds Ctrl and Alt, presses F8, releases both at the end |
+| `[Hold]![F5]` | holds Shift, presses F5, releases Shift at the end of the string |
+| `[Hold]^[Hold]~[F8]` | holds Ctrl and Alt, presses F8, releases both at the end |
 | `5`, `hello` | typed text |
 | `hello[Enter]`, `^a[Del]new[Tab]`, `5[Tab]5[Tab]` | text and keys in order |
 

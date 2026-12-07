@@ -187,7 +187,7 @@ def test_first_match_warning_channels_and_once(helper_tree, monkeypatch):
 def test_key_parser_and_conversion():
     from wintestkit.finders import parse_keys, to_keys
 
-    segments = parse_keys("^a[Del]Hello~1[Enter]^^!!~~[[")
+    segments = parse_keys("^a[Del]Hello!1[Enter]^^!!~~[[")
     assert [segment.kind for segment in segments] == ["key", "key", "text", "key", "key", "text"]
     assert segments[-1].text == "^!~["
     assert to_keys("^a[Del]") == "Ctrl+A Delete"
