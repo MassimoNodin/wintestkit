@@ -437,3 +437,22 @@ def test_page_missing_scope_cache_only_for_immediate_checks(
     monkeypatch.setattr(targets, "_check_page", check)
     loader, file = project
     targets.check_page(SimpleNamespace(), loader, file, timeout=timeout)
+
+
+def test_page_check_counts_unindexed_matches(project, monkeypatch):
+    from wintestkit.engine import resolve as resolver
+
+    loader, file = project
+    file.write_text(
+        SOURCE.replace("Element('Name', 'OK')", "Element('Name', 'OK', index=0)"), encoding="utf-8"
+    )
+    element = FakeElement("Button", "OK")
+    monkeypatch.setattr(model.BoundElement, "resolve", lambda *args: element)
+    monkeypatch.setattr(model.BoundWindow, "resolve", lambda *args: element)
+    monkeypatch.setattr(model, "_scope", lambda page: None)
+    monkeypatch.setattr(resolver, "resolve_all", lambda scope, locator: [element] * 3)
+    results = targets.check_page(SimpleNamespace(), loader, file, "Main")
+    result = next(item for item in results if item.qualname == "Main.ok")
+    assert result.status == "found"
+    assert result.match_count == 3
+    assert result.to_dict()["matchCount"] == 3

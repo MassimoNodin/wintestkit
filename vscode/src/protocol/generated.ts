@@ -1881,6 +1881,7 @@ export interface CheckResult {
   actions?: string[];
   durationMs: number;
   qualname: string;
+  matchCount?: number;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
