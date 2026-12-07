@@ -7,38 +7,25 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
-- **Finders:** `WndCaption`, `WndClass` and `ControlId` match native windows only (top-level and child HWNDs), as in migrated suites; combining them with managed properties in one call is an error that says to search in two steps.
-- **Lookups:** A missed x:Name or text lookup from the application lists the closest named objects down to the lookup's depth, never unnamed ones.
-- **Actions:** Input refused because a modal dialog disables the window names that dialog also when it has no owner window.
-- **Finders:** A `find_child(app, ...)` search counts object-tree levels, as documented: 0.3.0rc3 searched some of them through UI Automation, which counts fewer levels, so depths tuned against it may need raising.
-- **Finders:** `WndCaption`, `WndClass`, `ControlId` and the other migrated property names work in `find_child` again, for WPF and native windows, and wildcard titles in `Name` label values reach the agent in a form it accepts.
-- **Lookups:** A lookup that matches nothing, also from the application, lists the closest candidates within a stated search bound, and failures of long label chains give a short message.
-- **Actions:** Mouse and keyboard input to a window that a modal dialog disables now fails and names the dialog, instead of reporting success while Windows ignores the input.
-- **Managed inspection:** When a call with object arguments is not allowed, the hint asks for the method's declared parameter types as the Spy shows them.
-- **Geometry:** A WPF window's rectangle is its outer window frame, as UI Automation reports it, so offsets and bounds of windows match the UIA backend.
-- **Command line:** `wtk inspect --objects` prints the WPF object tree as pasteable label steps with runtime types, with `--window`, `--depth` and `--max-nodes`.
-- **Managed inspection:** `get_ref(path)` returns a managed object to read, call methods on, set properties on, or pass as a method argument; `call("A.B.Method", ...)` and `set_property("A.B.Prop", ...)` act on nested objects.
-- **Breaking:** Failure reports no longer capture the whole desktop by default, only the application's window; set `screenshots_desktop: true` (also in the Test Target editor) to include it.
-- **Actions:** When another window is in front of the target, the error names it: title, class and program for windows of the application under test, only the program and class for other programs.
-- **Guides:** Recipes for reusing one application across tests (start it once, start it again after a test closes it) and for closing unexpected windows in a fixture.
-- **Lookups:** Not-found errors for `find_child` and other indexed lookups list the closest candidates, ranked by x:Name, WPF text and type as well.
-- **Managed inspection:** Releases can sign inspector binaries, and `wtk doctor` reports their verified signer.
-- **Lookups:** Label chains on large screens avoid repeated walks and UI Automation mapping on success; a failing chain is diagnosed once.
-- **Managed inspection:** Hidden member names resolve to the most-derived class declaration.
-- **Errors:** Property and element failures identify their targets and give clearer lookup diagnostics.
-- **Test runs:** Avoid pytest assertion-rewrite warnings when starting WinTestKit.
-- **Checks:** Condition names accept the `cmp` prefix used by migrated suites.
-- **Finders:** Positional `refresh` and waiting `find_child_ex` / `find_ex` helpers support migrated searches.
-- **Finders:** Ambiguity warnings appear once and ignore matches inside the first match.
-- **Importer:** `Id` and `Index` produce TODOs for review instead of managed locator conditions.
-- **Check:** Indexed locators report when they pick from several matches.
-- **Initialization:** New shared configuration files show the default launch, timeout and backend settings.
-- **Windows:** Window steps and native window labels follow the Win32 child-window tree, including windows hidden from UI Automation.
-- **Labels:** A process-only label gives a clear error pointing to `finders.process`.
-- **Window nodes:** Match and report `ClrClassName` `HwndSource` and `ClrFullClassName` `System.Windows.Interop.HwndSource`, as in migrated suites; a search by either class name returns the window node, whose only child is the root visual.
-- **Breaking:** Key strings now read `~` as Alt and `!` as Shift, as in migrated suites. Swap the two in strings written for the earlier mapping.
-- **Locators:** Insert Element and Copy as code write property names and values; Spy tooltips show written names.
-- **Spy:** The Standard row previously named Name is now Label.
+## [0.3.0rc4] - 2026-12-08
+
+Fourth 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc4"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc4"`) for WebView2 content.
+
+- **Breaking, locators:** elements and windows take a property name and value, or a list of names and a matching list of values, such as `Button("AutomationId", "Save")` or `Element(["ClrClassName", "DataContext.Status"], ["DataGridRow", "Ready"])`. The `automation_id=`, `name=`, `class_name=`, `control_type=`, `where=` and `title=` keywords, the dict form of `any_of`, wildcard values and the `clr:`, `type:`, `wpf:`, `field:` and `dp:` prefixes are gone; patterns are regular expressions. Spy names such as `ClrClassName` and `WPFControlText`, bare .NET paths, private fields and attached properties such as `(Grid.Row)` work directly, and `property_aliases` targets use the same names. Errors, `wtk check`, reports and tooltips show the written names; Insert Element, Copy as code and the NameMapping importer write the new form, and the Spy's Standard row Name is now Label.
+- **Breaking, key strings:** `~` is Alt and `!` is Shift, as in migrated suites. Swap the two in strings written for the earlier mapping.
+- **Breaking, failure screenshots:** reports capture only the application's window by default; set `screenshots_desktop: true` (also in the Test Target editor) to include the whole desktop.
+- **Breaking, App-level searches:** `find_child(app, ...)` counts object-tree levels, as documented. 0.3.0rc3 searched some of them through UI Automation, which counts fewer levels, so depths tuned against it may need raising.
+- **Object tree:** `WndCaption`, `WndClass` and `ControlId` match native windows only, top-level and child; combining them with managed properties in one call is an error that says to search in two steps. `Window()` steps and native-window labels follow the Win32 child-window tree, including windows hidden from UI Automation. Window nodes match and report `HwndSource` and `System.Windows.Interop.HwndSource`, and their only child is the root visual.
+- **Finders:** conditions accept the `cmp` prefix, `refresh` can be passed by position, and `find_child_ex` / `find_ex` wait for the element. Ambiguity warnings appear once and ignore matches inside the first match. A process-only label points to `finders.process`, and wildcard titles in `Name` label values reach the agent in a form it accepts.
+- **Speed:** label chains on large screens no longer repeat walks or map to UI Automation on success, and a failing chain is diagnosed once.
+- **Not-found errors:** a lookup that matches nothing, also from the application, lists the closest candidates within a stated search bound, ranked by x:Name, WPF text and type as well. Misses from the application list only named objects down to the lookup's depth. Long label chains fail with a short message, and property and element failures name their targets.
+- **Managed inspection:** `get_ref(path)` returns a managed object to read, call methods on, set properties on, or pass as a method argument, and `call("A.B.Method", ...)` and `set_property("A.B.Prop", ...)` act on nested objects. When a call with object arguments is not allowed, the hint asks for the method's declared parameter types as the Spy shows them. Members hidden with `new` resolve to the most-derived declaration.
+- **Actions:** when another window is in front of the target, the error names it: title, class and program for windows of the application under test, only the program and class for others. Mouse and keyboard input to a window that a modal dialog disables fails and names the dialog, also when the dialog has no owner, instead of reporting success while Windows ignores the input.
+- **Geometry:** a WPF window's rectangle is its outer frame, as UI Automation reports it, so window offsets and bounds match the UIA backend.
+- **Command line:** `wtk inspect --objects` prints the WPF object tree as pasteable label steps with runtime types, with `--window`, `--depth` and `--max-nodes`. `wtk check` reports when an indexed locator picks from several matches, `wtk init` writes the default launch, timeout and backend settings, and the NameMapping importer writes TODOs for `Id` and `Index`.
+- **Signing:** releases can sign the inspector binaries, and `wtk doctor` reports their verified signer.
+- **Test runs:** no pytest assertion-rewrite warnings when WinTestKit starts.
+- **Guides:** PyPI install steps, tables mapping a migrated suite's utility objects and project settings, a section for suites already written in Python, a Jenkins pipeline, a security note for IT, versioning and upgrades, and recipes for reusing one application across tests and for closing unexpected windows in a fixture.
 
 ## [0.3.0rc3] - 2026-12-06
 
