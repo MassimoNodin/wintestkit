@@ -305,7 +305,7 @@ def test_popup_mouse_safety(mouse, monkeypatch, case):
     monkeypatch.setattr(actions.win32, "bring_to_foreground", activate)
     monkeypatch.setattr(actions.win32, "root_window", lambda hwnd: 300 if case == "hit" else 123)
     if case in ("foreign", "denied", "hit"):
-        with pytest.raises(ActionError, match=r"target window|another window"):
+        with pytest.raises(ActionError, match=r"target window|another window|A window"):
             actions._wpf_mouse_click(el)
         assert events == []
     else:
@@ -362,7 +362,7 @@ def test_mouse_part_and_missing_part(mouse):
 def test_mouse_rejects_foreground_change(mouse, monkeypatch):
     _client, el, _state, events = mouse
     monkeypatch.setattr(actions.win32, "GetForegroundWindow", lambda: 999)
-    with pytest.raises(ActionError, match="focus"):
+    with pytest.raises(ActionError, match=r"focus|A window"):
         actions.click(el, mode="mouse")
     assert not events
 
@@ -493,7 +493,7 @@ def test_mouse_rejects_foreign_window(mouse, monkeypatch, failure):
         monkeypatch.setattr(actions.win32, "WindowFromPoint", lambda point: 124)
         monkeypatch.setattr(actions.win32, "root_window", lambda hwnd: 123)
         monkeypatch.setattr(actions.win32, "window_pid", lambda hwnd: 99 if hwnd == 124 else 42)
-    with pytest.raises(ActionError, match=r"target window|another window"):
+    with pytest.raises(ActionError, match=r"target window|another window|A window"):
         actions.click(el, mode="mouse")
     assert not events
 
@@ -848,3 +848,65 @@ def test_sensitive_focus_error_keeps_its_code():
         raise ActionError("keyboard focus is outside the target", code="focusOutsideTarget")
     assert caught.value.code == "focusOutsideTarget"
     assert str(caught.value) == "keyboard focus is outside the target"
+
+
+def test_blocking_window_is_named(monkeypatch):
+    monkeypatch.setattr(actions.win32, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(actions.win32, "window_pid", lambda hwnd: 42)
+    monkeypatch.setattr(actions.win32, "window_owner", lambda hwnd: 0)
+    monkeypatch.setattr(actions.win32, "GetForegroundWindow", lambda: 200)
+    monkeypatch.setattr(actions.win32, "bring_to_foreground", lambda hwnd: False)
+    monkeypatch.setattr(actions.win32, "process_image_name", lambda pid: "Orders.exe")
+    monkeypatch.setattr(actions.win32, "window_text", lambda hwnd: "Save changes?")
+    monkeypatch.setattr(actions.win32, "window_class_name", lambda hwnd: "#32770")
+    with pytest.raises(ActionError, match=r"(?s)Save changes.*#32770.*Orders.exe.*Details:"):
+        actions._window_guard(100, 42, activate=True)
+
+
+@pytest.mark.parametrize("blocker_pid", [42, 99])
+@pytest.mark.parametrize("path", ["activation", "foreground", "mouse", "activate_window"])
+def test_blocking_window_privacy(monkeypatch, blocker_pid, path):
+    monkeypatch.setattr(actions.win32, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(
+        actions.win32, "window_pid", lambda hwnd: 42 if hwnd == 100 else blocker_pid
+    )
+    monkeypatch.setattr(actions.win32, "window_owner", lambda hwnd: 0)
+    monkeypatch.setattr(actions.win32, "GetForegroundWindow", lambda: 200)
+    monkeypatch.setattr(actions.win32, "bring_to_foreground", lambda hwnd: False)
+    monkeypatch.setattr(
+        actions.win32, "process_image_name", lambda pid: "Orders.exe" if pid == 42 else "Other.exe"
+    )
+    titles = []
+    monkeypatch.setattr(
+        actions.win32, "window_text", lambda hwnd: titles.append(hwnd) or "Private title"
+    )
+    monkeypatch.setattr(actions.win32, "window_class_name", lambda hwnd: "Dialog")
+    monkeypatch.setattr(actions.win32, "WindowFromPoint", lambda point: 200)
+    monkeypatch.setattr(actions.win32, "root_window", lambda hwnd: hwnd)
+    monkeypatch.setattr(actions, "_window_target", lambda el: (100, 42))
+    with pytest.raises(ActionError) as caught:
+        if path == "mouse":
+            actions._validate_point(100, 42, 5, 5)
+        elif path == "activate_window":
+            actions.activate_window(None)
+        else:
+            actions._window_guard(100, 42, activate=path == "activation")
+    message = str(caught.value)
+    assert ("Private title" in message) == (blocker_pid == 42)
+    assert titles == ([200] if blocker_pid == 42 else [])
+    assert ("Orders.exe" if blocker_pid == 42 else "Other.exe") in message
+    assert "Dialog" in message and "0xc8" in message and str(blocker_pid) in message
+
+
+@pytest.mark.parametrize("hwnd", [0, 100, 200])
+def test_blocking_window_unavailable_falls_back(monkeypatch, hwnd):
+    monkeypatch.setattr(actions.win32, "IsWindow", lambda handle: handle == 100)
+    monkeypatch.setattr(actions.win32, "window_pid", lambda handle: 42)
+    monkeypatch.setattr(actions.win32, "window_owner", lambda handle: 0)
+    monkeypatch.setattr(actions.win32, "GetForegroundWindow", lambda: hwnd)
+    monkeypatch.setattr(actions.win32, "bring_to_foreground", lambda handle: False)
+    if hwnd == 100:
+        assert actions._blocking_window(hwnd, 100, 42, "test") is None
+    else:
+        with pytest.raises(ActionError, match="Couldn't activate the target window"):
+            actions._window_guard(100, 42, activate=True)

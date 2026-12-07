@@ -166,6 +166,45 @@ def reset_app(main: MainPage) -> None:
 Other options: close open dialogs and navigate home, restore test data through an API or
 database, or `attach` to a running app when you need to inspect it by hand.
 
+## Reuse one application across tests
+
+With `launch: per-test` and `app.close_existing: false`, the `app` fixture attaches to an
+already running copy and leaves it open. Start and own that copy with session fixtures. The
+function fixture starts it again if an earlier test closed it, before `app` is set up:
+
+```python
+# pseudo-code
+import pytest
+from wintestkit import App, load_config
+
+@pytest.fixture(scope="session", autouse=True)
+def shared_launcher():
+    settings = load_config().app
+    assert settings is not None and settings.path is not None
+    owned = []
+
+    def ensure_running():
+        if not owned or not owned[-1].is_running():
+            owned.append(App.launch(settings.path, args=settings.args, cwd=settings.cwd,
+                                    env=settings.env, process=settings.process))
+        return owned[-1]
+
+    ensure_running()
+    yield ensure_running
+    for application in reversed(owned):
+        application.close(timeout=settings.close_timeout)
+
+@pytest.fixture(autouse=True)
+def ensure_shared_app(shared_launcher):
+    shared_launcher()
+```
+
+The function fixture requests the session fixture as well. Ensure no copy is already running
+before the session starts. Use the
+[conditional close fixture](migrating-existing-suites.md#closing-an-application) to close a dirty
+app after a test; the next test starts a replacement. Keep numbered parts that depend on earlier
+state in one file, in order: pytest normally runs a file's tests in definition order.
+
 ## Fixtures and markers
 
 | Fixture | Scope | Provides |

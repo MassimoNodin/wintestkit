@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Actions:** When another window is in front of the target, the error names it: title, class and program for windows of the application under test, only the program and class for other programs.
+- **Guides:** Recipes for reusing one application across tests (start it once, start it again after a test closes it) and for closing unexpected windows in a fixture.
 - **Lookups:** Not-found errors for `find_child` and other indexed lookups list the closest candidates, ranked by x:Name, WPF text and type as well.
 - **Managed inspection:** Releases can sign inspector binaries, and `wtk doctor` reports their verified signer.
 - **Lookups:** Label chains on large screens avoid repeated walks and UI Automation mapping on success; a failing chain is diagnosed once.

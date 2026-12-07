@@ -296,7 +296,7 @@ def test_modifiers_reach_every_click_flavour(uia: Any) -> None:
 def test_click_keeps_the_ownership_checks(uia: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     control, calls = uia
     monkeypatch.setattr(win32, "root_window", lambda hwnd: 999)
-    with pytest.raises(ActionError, match=r"target window|another window"):
+    with pytest.raises(ActionError, match=r"target window|another window|A window"):
         actions.middle_click(control, offset=(1, 1), modifiers=(CTRL,))
     assert calls == []
 
@@ -311,7 +311,7 @@ def test_drag_to_resolves_destination_in_another_window(uia: Any) -> None:
 def test_drag_source_must_belong_to_the_window(uia: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     control, calls = uia
     monkeypatch.setattr(win32, "root_window", lambda hwnd: 999)
-    with pytest.raises(ActionError, match=r"target window|another window"):
+    with pytest.raises(ActionError, match=r"target window|another window|A window"):
         actions.drag_to(control, FakeElement("Button", rect=Rect(10, 10, 5, 5)))
     assert calls == []
 
@@ -345,7 +345,7 @@ def test_scroll_uses_the_centre_or_an_offset(uia: Any) -> None:
 def test_scroll_validates_the_target_point(uia: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     control, calls = uia
     monkeypatch.setattr(win32, "root_window", lambda hwnd: 999)
-    with pytest.raises(ActionError, match=r"target window|another window"):
+    with pytest.raises(ActionError, match=r"target window|another window|A window"):
         actions.scroll(control, 1)
     assert calls == []
 

@@ -110,13 +110,39 @@ First-match finders warn on ambiguity in the report and pytest; use identifying 
 |---|---|
 | Auto-wait timeout | Set `timeout` in `wintestkit.yaml` (seconds). |
 | Stop on error or object-recognition error | Failures stop the test by default; use `soft` for checks that should continue and fail at the end. |
-| Unexpected-window handling | Use a fixture to detect and handle expected interruption windows. |
+| Unexpected-window handling | Use the [unexpected-window fixture](#unexpected-windows) to report and close new windows. |
+| Reuse an application across tests | Use the [session launcher recipe](running-tests.md#reuse-one-application-across-tests). |
 | Rerun failed test items | Install `pytest-rerunfailures` and pass `-- --reruns 2` to `wtk run`. |
 | Post a picture on error | Set `screenshots: on-failure`. |
 | Execution plan and groups | Use test files and markers, selected with `wtk run -m <marker>`. Pass a test ID more than once to run it more than once; use `-- --keep-duplicates` for duplicate directory paths. Use `@pytest.mark.skip` for disabled items. |
 | Existing routine names | Set `python_functions = ["test_*", "TC_*"]` in `[tool.pytest.ini_options]` in `pyproject.toml` to collect both patterns. |
 | Numbered parts depending on order | Keep parts in the required order in a test file; pytest normally collects them in file order. Avoid order dependencies when possible. |
 | Stop-test-case events | Use an autouse fixture with teardown; see the [close_when_done example](#closing-an-application). |
+
+### Unexpected windows
+
+WinTestKit never presses keys into unexpected windows on its own. Record the app's top-level
+windows at test start and handle new ones explicitly. Adapt this sketch to your window wrappers
+and your application's prompts; call the helper during a test if an action is refused.
+
+```python
+# pseudo-code
+@pytest.fixture
+def close_new_windows(app):
+    before = {window.native_window_handle for window in app.top_level_windows()}
+
+    def close_new():
+        for window in app.top_level_windows():
+            if window.native_window_handle not in before:
+                log.warning(f"Closing unexpected window: {window.name}")
+                app.window(window.class_name, window.name).close()  # asks it to close, like Esc
+
+    yield close_new
+    close_new()
+```
+
+Make the fixture autouse when every test should run this cleanup. Check the prompt before
+choosing how to dismiss it, particularly when it may contain unsaved work.
 
 ## Suites already written in Python
 

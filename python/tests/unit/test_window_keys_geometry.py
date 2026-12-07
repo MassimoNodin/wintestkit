@@ -128,9 +128,9 @@ def test_press_refuses_when_windows_denies_the_foreground(
     world: World, window: model.BoundWindow
 ) -> None:
     world.accepts_foreground = False
-    with pytest.raises(ActionError, match="Couldn't activate"):
+    with pytest.raises(ActionError, match=r"Couldn't activate|A window"):
         window.press("Tab")
-    with pytest.raises(ActionError, match="Couldn't activate"):
+    with pytest.raises(ActionError, match=r"Couldn't activate|A window"):
         window.type("abc")
     assert [entry[0] for entry in world.log] == ["bring", "bring"]
 
@@ -329,5 +329,5 @@ def test_is_active_counts_an_owned_dialog_in_front(
 
 def test_activate_fails_when_windows_refuses(world: World, window: model.BoundWindow) -> None:
     world.accepts_foreground = False
-    with pytest.raises(ActionError, match="Couldn't bring"):
+    with pytest.raises(ActionError, match=r"Couldn't bring|A window"):
         window.activate()

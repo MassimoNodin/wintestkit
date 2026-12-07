@@ -567,3 +567,32 @@ def test_teardown(cleanup):
     assert "AssertionError" not in output
     report = (pytester.path / "wtk-report" / "index.html").read_text(encoding="utf-8")
     assert "ExpectationError:'Check failed'" in report
+
+
+def test_existing_app_is_attached_until_closed_then_fresh_app_is_owned(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, fake_apps: list[str]
+) -> None:
+    from wintestkit.uia import win32
+
+    running = FakeApp(fake_apps, False, "existing")
+    monkeypatch.setattr(win32, "pids_by_name", lambda name: [1] if running.running else [])
+    monkeypatch.setattr(App, "attach", classmethod(lambda cls, **kwargs: running))
+    project(
+        pytester,
+        tests="""
+        def test_one(app):
+            assert not app.launched
+
+        def test_two(app):
+            assert not app.launched
+            app.close()
+
+        def test_three(app):
+            assert app.launched
+        """,
+    )
+    steps: list[str] = []
+    runtime.add_step_listener(lambda record: steps.append(record.action))
+    pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=3)
+    assert steps.count("app.start") == 3
+    assert fake_apps == ["close existing", "launch 1 FakeApp.exe", "close launched-1"]

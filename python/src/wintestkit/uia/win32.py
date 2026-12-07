@@ -458,6 +458,21 @@ GetTokenInformation = _declare(
 # -- helpers -------------------------------------------------------------------------------------
 
 
+def process_image_name(pid: int) -> str | None:
+    """Return the executable name for one process, or None if unavailable."""
+    handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return None
+    try:
+        buffer = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buffer))
+        if not QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            return None
+        return os.path.basename(buffer.value) or None
+    finally:
+        CloseHandle(handle)
+
+
 def list_processes() -> list[tuple[int, str]]:
     """Return ``(pid, exe name)`` for every running process."""
     snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)

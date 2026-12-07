@@ -137,6 +137,29 @@ def _wpf_act(
         raise
 
 
+def _blocking_window(hwnd: int, target: int, process_id: int, details: str) -> ActionError | None:
+    """Describe a different, still-valid window when its identity is available."""
+    __tracebackhide__ = True
+    if not hwnd or hwnd == target or not win32.IsWindow(hwnd):
+        return None
+    try:
+        pid = win32.window_pid(hwnd)
+        program = win32.process_image_name(pid) or "unknown program"
+        cls = win32.window_class_name(hwnd) or "unknown class"
+        if pid == process_id:
+            title = win32.window_text(hwnd) or "Untitled"
+            description = f"A window {quote(title)} ({cls}) of {program}"
+        else:
+            description = f"A window of {program} ({cls})"
+        return ActionError(
+            f"{description} is in front of the target. "
+            f"Close it or handle it in a fixture.\nDetails: {details}; window handle {hwnd:#x}, "
+            f"process ID {pid}."
+        )
+    except (OSError, ValueError):
+        return None
+
+
 def _window_guard(hwnd: int, process_id: int, *, activate: bool = False) -> None:
     """Validate the target and its owner chain before allowing global input."""
     __tracebackhide__ = True
@@ -155,11 +178,15 @@ def _window_guard(hwnd: int, process_id: int, *, activate: bool = False) -> None
         raised = win32.bring_to_foreground(root)
         foreground = win32.GetForegroundWindow()
         if not raised and foreground not in (hwnd, root):
-            raise ActionError(
+            raise _blocking_window(
+                foreground, root, process_id, "Activation failed"
+            ) or ActionError(
                 "Couldn't activate the target window. Bring it to the front and retry."
             )
     if foreground not in (hwnd, root):
-        raise ActionError(error)
+        raise _blocking_window(
+            foreground, root, process_id, "Foreground window changed"
+        ) or ActionError(error)
 
 
 def _wpf_window(el: WpfElement, *, activate: bool = False) -> int:
@@ -438,8 +465,9 @@ def activate_window(el: TargetElement) -> None:
     if win32.GetForegroundWindow() == hwnd:
         return
     raised = win32.bring_to_foreground(hwnd)
-    if not raised and win32.GetForegroundWindow() != hwnd:
-        raise ActionError(
+    foreground = win32.GetForegroundWindow()
+    if not raised and foreground != hwnd:
+        raise _blocking_window(foreground, hwnd, process_id, "Activation failed") or ActionError(
             f"Couldn't bring {_short(el)} to the front. Bring its window to the front and retry."
         )
 
@@ -822,7 +850,10 @@ def _validate_point(hwnd: int, process_id: int, x: int, y: int) -> None:
             or win32.root_window(hit) != win32.window_owner(hwnd)
             or not win32.IsWindowVisible(hwnd)
         ):
-            raise ActionError(
+            blocking = win32.root_window(hit) if hit else 0
+            raise _blocking_window(
+                blocking, hwnd, process_id, "Mouse hit-test landed outside the target"
+            ) or ActionError(
                 "Couldn't click because another window covers the target. "
                 "Bring the target window to the front and retry."
             )
