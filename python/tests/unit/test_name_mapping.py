@@ -515,3 +515,23 @@ def test_generated_string_quote_preference():
     assert _literal("Save") == '"Save"'
     assert _literal('say "hello"') == "'say \"hello\"'"
     assert _literal("both \" and '").startswith('"')
+
+
+@pytest.mark.parametrize("prop", ["Id", "INDEX", "index", "id"])
+def test_internal_identifiers_are_todos(tmp_path: Path, prop: str) -> None:
+    child = node("Adapter", "{A}", (prop, "42"), ("WPFControlName", "Orders"))
+    window = node("Main", "{W}", ("Name", "Main"), children=child)
+    result = convert_detailed(write(tmp_path, export(window)), managed_class_names=True)
+    assert f"'{prop}' = '42'" in result.code
+    assert "source tool's own identifier" in result.code
+    assert "check in the Spy" in result.code
+    assert f'"{prop}",' not in result.code
+    assert '"Orders"' in result.code
+
+
+def test_identifier_only_uses_existing_empty_locator_fallback(tmp_path: Path) -> None:
+    child = node("Adapter", "{A}", ("Index", "2"))
+    window = node("Main", "{W}", ("Name", "Main"), children=child)
+    code = convert(write(tmp_path, export(window)), managed_class_names=True)
+    assert "# TODO Adapter: 'Index' = '2'" in code
+    ast.parse(code)

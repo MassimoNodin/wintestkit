@@ -557,6 +557,7 @@ their kin) that holds a value of a non-string type, such as the integer `0` that
 popup window, can never equal a type or a name. The importer emits a `# TODO` with the raw value instead of a locator property
 that never matches; decide by hand what identifies that window.
 
+`Id` and `Index` are source-tool identifiers; the importer emits TODOs so you can check in the Spy whether the control has members of those names.
 `ObjectIdentifier` and `ObjectGroupIndex` have no WinTestKit equivalent and are emitted as `# TODO`
 comments with their values; `FrameworkId`, `ClassName` and `LocalizedControlType` become UIA properties.
 
