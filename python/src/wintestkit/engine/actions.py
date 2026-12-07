@@ -147,8 +147,15 @@ def _blocking_window(hwnd: int, target: int, process_id: int, details: str) -> A
         program = win32.process_image_name(pid) or "unknown program"
         cls = win32.window_class_name(hwnd) or "unknown class"
         if pid == process_id:
-            title = win32.window_text(hwnd) or "Untitled"
-            description = f"A window {quote(title)} ({cls}) of {program}"
+            title = win32.window_text(hwnd)
+            if not title:
+                with contextlib.suppress(Exception):
+                    title = element.from_handle(hwnd).name
+            description = (
+                f"A window {quote(title)} ({cls}) of {program}"
+                if title
+                else f"An untitled window ({cls}) of {program}"
+            )
         else:
             description = f"A window of {program} ({cls})"
         return ActionError(

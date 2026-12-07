@@ -305,7 +305,9 @@ def test_popup_mouse_safety(mouse, monkeypatch, case):
     monkeypatch.setattr(actions.win32, "bring_to_foreground", activate)
     monkeypatch.setattr(actions.win32, "root_window", lambda hwnd: 300 if case == "hit" else 123)
     if case in ("foreign", "denied", "hit"):
-        with pytest.raises(ActionError, match=r"target window|another window|A window"):
+        with pytest.raises(
+            ActionError, match=r"target window|another window|A window|An untitled window"
+        ):
             actions._wpf_mouse_click(el)
         assert events == []
     else:
@@ -362,7 +364,7 @@ def test_mouse_part_and_missing_part(mouse):
 def test_mouse_rejects_foreground_change(mouse, monkeypatch):
     _client, el, _state, events = mouse
     monkeypatch.setattr(actions.win32, "GetForegroundWindow", lambda: 999)
-    with pytest.raises(ActionError, match=r"focus|A window"):
+    with pytest.raises(ActionError, match=r"focus|A window|An untitled window"):
         actions.click(el, mode="mouse")
     assert not events
 
@@ -493,7 +495,9 @@ def test_mouse_rejects_foreign_window(mouse, monkeypatch, failure):
         monkeypatch.setattr(actions.win32, "WindowFromPoint", lambda point: 124)
         monkeypatch.setattr(actions.win32, "root_window", lambda hwnd: 123)
         monkeypatch.setattr(actions.win32, "window_pid", lambda hwnd: 99 if hwnd == 124 else 42)
-    with pytest.raises(ActionError, match=r"target window|another window|A window"):
+    with pytest.raises(
+        ActionError, match=r"target window|another window|A window|An untitled window"
+    ):
         actions.click(el, mode="mouse")
     assert not events
 
@@ -861,6 +865,51 @@ def test_blocking_window_is_named(monkeypatch):
     monkeypatch.setattr(actions.win32, "window_class_name", lambda hwnd: "#32770")
     with pytest.raises(ActionError, match=r"(?s)Save changes.*#32770.*Orders.exe.*Details:"):
         actions._window_guard(100, 42, activate=True)
+
+
+@pytest.mark.parametrize(
+    ("caption", "uia_name", "expected"),
+    [
+        ("", "Save changes?", 'A window "Save changes?" (Dialog) of Orders.exe'),
+        ("", "", "An untitled window (Dialog) of Orders.exe"),
+        ("Caption", "UIA title", 'A window "Caption" (Dialog) of Orders.exe'),
+    ],
+)
+def test_blocking_window_title(monkeypatch, caption, uia_name, expected):
+    monkeypatch.setattr(actions.win32, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(actions.win32, "window_pid", lambda hwnd: 42)
+    monkeypatch.setattr(actions.win32, "process_image_name", lambda pid: "Orders.exe")
+    monkeypatch.setattr(actions.win32, "window_class_name", lambda hwnd: "Dialog")
+    monkeypatch.setattr(actions.win32, "window_text", lambda hwnd: caption)
+    calls = []
+    monkeypatch.setattr(
+        actions.element,
+        "from_handle",
+        lambda hwnd: calls.append(hwnd) or SimpleNamespace(name=uia_name),
+    )
+
+    error = actions._blocking_window(200, 100, 42, "Activation failed")
+    assert str(error) == (
+        f"{expected} is in front of the target. Close it or handle it in a fixture.\n"
+        "Details: Activation failed; window handle 0xc8, process ID 42."
+    )
+    assert calls == ([] if caption else [200])
+
+
+def test_blocking_window_uia_failure_is_untitled(monkeypatch):
+    monkeypatch.setattr(actions.win32, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(actions.win32, "window_pid", lambda hwnd: 42)
+    monkeypatch.setattr(actions.win32, "process_image_name", lambda pid: "Orders.exe")
+    monkeypatch.setattr(actions.win32, "window_class_name", lambda hwnd: "Dialog")
+    monkeypatch.setattr(actions.win32, "window_text", lambda hwnd: "")
+
+    def fail(hwnd):
+        raise RuntimeError("UIA unavailable")
+
+    monkeypatch.setattr(actions.element, "from_handle", fail)
+    assert str(actions._blocking_window(200, 100, 42, "test")).startswith(
+        "An untitled window (Dialog) of Orders.exe"
+    )
 
 
 @pytest.mark.parametrize("blocker_pid", [42, 99])
