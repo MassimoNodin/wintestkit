@@ -61,10 +61,26 @@ def _matcher(value: Any) -> Any:
 
 def to_locator(props: str | Sequence[str], values: Any, *, depth: int | None = None) -> Locator:
     """Build an object-tree locator with a UIA fallback from shared locator names."""
+    positional_properties(props, values)  # type: ignore[arg-type]  # validate the original shape
     names = [props] if isinstance(props, str) else list(props)
-    fields = positional_properties(props, values)  # type: ignore[arg-type]
+    raw_values = [values] if isinstance(props, str) else list(values)
+    if len(names) == len(raw_values):
+        expanded_names: list[str] = []
+        expanded_values: list[Any] = []
+        from wintestkit.engine.legacy_names import legacy_property
+
+        for name, value in zip(names, raw_values, strict=True):
+            if name == "Name" and isinstance(value, str) and value.startswith("WPFObject("):
+                pairs = legacy_property(name, value)
+                expanded_names.extend(pair[0] for pair in pairs)
+                expanded_values.extend(pair[1] for pair in pairs)
+            else:
+                expanded_names.append(name)
+                expanded_values.append(value)
+        names, raw_values = expanded_names, expanded_values
+    fields = positional_properties(names, raw_values)
     fallback_names = list(names)
-    fallback_values = [values] if isinstance(props, str) else list(values)
+    fallback_values = list(raw_values)
     for i, name in enumerate(names):
         if name == "WPFControlName":
             fallback_names[i] = "AutomationId"
@@ -597,6 +613,11 @@ def from_label(parent: Parent | None, label: str) -> BoundElement:
     """
     __tracebackhide__ = True
     parsed = labels.parse_label(label)
+    if parsed.process is not None and not parsed.steps:
+        raise ValueError(
+            f"The label names only the application. Use finders.process({parsed.process!r}) "
+            "or the app fixture for it."
+        )
     start: Any = parent
     if parsed.process is not None:
         current = _app_of(parent) if parent is not None else None

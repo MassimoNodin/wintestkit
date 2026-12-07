@@ -86,7 +86,7 @@ class World:
             raise not_found()
         return step
 
-    def _read_property(self, element: Any, name: str) -> Any:
+    def _read_property(self, element: Any, name: str, *, target: Any = None) -> Any:
         if name in self.managed:
             return self.managed[name]
         return element.get_property(name)
@@ -467,7 +467,7 @@ def test_a_check_waits_for_the_property(
     page: OrdersPage, world: World, clock: FakeTime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     values = iter([1, 2, 3])
-    monkeypatch.setattr(pseudo, "read_property", lambda element, name: next(values))
+    monkeypatch.setattr(pseudo, "read_property", lambda element, name, **kwargs: next(values))
     assert finders.check_property(page.pending, "Count", "equal", 3)
     assert clock.now == pytest.approx(0.2)
 
@@ -518,7 +518,7 @@ def test_wait_property_sees_a_value_that_changes(
 ) -> None:
     counts = [1, 1, 2, 3]
 
-    def read(element: Any, name: str) -> Any:
+    def read(element: Any, name: str, *, target: Any = None) -> Any:
         return counts.pop(0) if len(counts) > 1 else counts[0]
 
     monkeypatch.setattr(pseudo, "read_property", read)

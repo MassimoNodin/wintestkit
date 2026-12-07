@@ -14,10 +14,20 @@ from wintestkit.inspector.paths import is_managed_key, parse_managed_key
 from wintestkit.uia.element import UIAElement
 
 
-def read_property(element: TargetElement, name: str) -> Any:
+def read_property(element: TargetElement, name: str, *, target: Any = None) -> Any:
+    bound = target
     config = runtime.get_config()
     target = config.property_aliases.get(name, name)
     from wintestkit.engine.legacy_helpers import HELPER_NAMES, read_helpers
+    from wintestkit.engine.locator import is_window_node
+    from wintestkit.model import BoundControl
+
+    if isinstance(bound, BoundControl) and is_window_node(bound.locator):
+        key = {"ClrClassName": "type:Name", "ClrFullClassName": "type:FullName"}.get(target, target)
+        if key == "type:Name":
+            return "HwndSource"
+        if key == "type:FullName":
+            return "System.Windows.Interop.HwndSource"
 
     if target in HELPER_NAMES and managed_capable(element) and not isinstance(element, WpfElement):
         element = to_managed(cast(UIAElement, element))

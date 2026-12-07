@@ -9,12 +9,20 @@ import pytest
 from fakes import FakeElement
 from object_tree_fake import FakeApp, Node
 
-from wintestkit import runtime
+from wintestkit import expect, runtime
 from wintestkit.app import App
 from wintestkit.engine import query
 from wintestkit.engine.locator import is_window_node
-from wintestkit.errors import AmbiguousElementError, ElementNotFoundError
-from wintestkit.finders import find_child, from_label, to_locator, window, wpf_object
+from wintestkit.errors import AmbiguousElementError, ElementNotFoundError, InvalidLocatorError
+from wintestkit.finders import (
+    check_property,
+    find_child,
+    from_label,
+    to_locator,
+    wait_property,
+    window,
+    wpf_object,
+)
 from wintestkit.labels import LabelSyntaxError
 
 
@@ -462,3 +470,85 @@ def test_native_window_hidden_from_uia_has_a_label():
     hidden._parent = dialog
     app = type("AppStub", (), {"top_level_windows": lambda self: [dialog]})()
     assert objects.own_step(app, hidden).kind == "Window"
+
+
+@pytest.mark.parametrize("prefix", ["Sys.Process", "Process"])
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_process_only_label_reports_application(fake, prefix, quote):
+    label = f"{prefix}({quote}Orders{quote})"
+    with pytest.raises(ValueError, match=r"names only the application.*finders\.process"):
+        from_label(fake.app, label)
+    with pytest.raises(ValueError, match=r"names only the application.*finders\.process"):
+        from_label(None, label)
+
+
+def test_window_node_class_finders_and_reads(fake, monkeypatch):
+    from wintestkit.engine import resolve as resolver
+    from wintestkit.engine.wpf_resolve import QueryMatches
+
+    monkeypatch.setattr(resolver, "matches_root", lambda *args: False)
+    monkeypatch.setattr(resolver, "wpf_query", lambda *args, **kwargs: QueryMatches())
+    full = "System.Windows.Interop.HwndSource"
+    node = find_child(
+        fake.app, ["Name", "ClrFullClassName"], ['WPFObject("HwndSource: MainView")', full], 20
+    )
+    assert fake.resolve(node) is fake.tree["main"]
+    assert node.get("ClrClassName") == "HwndSource"
+    assert node.get("ClrFullClassName") == full
+    assert check_property(node, "ClrClassName", "equal", "HwndSource", timeout=0)
+    assert wait_property(node, "ClrFullClassName", full, 0)
+    expect(node, timeout=0).to_have_property("ClrFullClassName", full)
+    with pytest.warns(Warning, match="matched"):
+        assert fake.resolve(find_child(fake.app, "ClrFullClassName", full, 30)) is fake.tree["main"]
+    with pytest.warns(Warning, match="matched"):
+        assert (
+            fake.resolve(find_child(fake.app, "ClrFullClassName", re.compile("HwndSource$"), 30))
+            is fake.tree["main"]
+        )
+    with pytest.raises(InvalidLocatorError, match="only once"):
+        find_child(
+            fake.app, ["Name", "ClrClassName"], ['WPFObject("HwndSource: MainView")', "Other"], 20
+        )
+
+
+@pytest.mark.parametrize(
+    ("property_name", "value"),
+    [("ClrClassName", "HwndSource"), ("ClrFullClassName", "System.Windows.Interop.HwndSource")],
+)
+def test_class_found_window_node_navigation(fake, monkeypatch, property_name, value):
+    from wintestkit.engine import resolve as resolver
+    from wintestkit.engine.wpf_resolve import QueryMatches
+
+    def matches_root(root, conditions):
+        return not any(c.key == "type:FullName" for c in conditions) and fake.matches_root(
+            root, conditions
+        )
+
+    def query(root, locator, **kwargs):
+        if any(key == "type:FullName" for key, _ in locator.where):
+            return QueryMatches()
+        return fake.query(root, locator, **kwargs)
+
+    monkeypatch.setattr(resolver, "matches_root", matches_root)
+    monkeypatch.setattr(resolver, "wpf_query", query)
+    with pytest.warns(Warning, match="matched"):
+        node = find_child(fake.app, property_name, value, 30)
+        assert fake.resolve(node) is fake.tree["main"]
+    assert is_window_node(node.locator)
+    children = node.children()
+    assert len(children) == node.child_count == 1
+    assert fake.resolve(children[0]) is fake.tree["main"]
+    assert fake.resolve(node.WPFObject("MainView", "Main title")) is fake.tree["main"]
+    assert node.label == 'WPFObject("HwndSource: MainView", "Main title")'
+    assert node.parent is None
+    assert node.get("ClrFullClassName") == "System.Windows.Interop.HwndSource"
+    assert fake.resolve(find_child(node, "ClrClassName", "MainView", 1)) is fake.tree["main"]
+    with pytest.raises(ElementNotFoundError):
+        find_child(node, "ClrClassName", "Grid", 1).resolve_once()
+
+
+def test_regex_class_is_not_window_node():
+    from dataclasses import replace
+
+    locator = replace(to_locator("ClrFullClassName", re.compile("HwndSource$")), app_scope=True)
+    assert not is_window_node(locator)

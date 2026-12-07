@@ -1675,7 +1675,7 @@ class BoundControl(_BoundBase):
         from wintestkit.uia.constants import PROPERTY_IDS
 
         if name in PROPERTY_IDS or ":" in name or name in runtime.get_config().property_aliases:
-            return self._read(lambda element: read_property(element, name))
+            return self._read(lambda element: read_property(element, name, target=self))
         return self._read(lambda element: pseudo.read_any(self, element, name))
 
     def wait_for_property(self, name: str, expected: Any, *, timeout: float | None = None) -> Self:
@@ -1695,7 +1695,7 @@ class BoundControl(_BoundBase):
                 element = self.resolve_once()
                 record.sensitive = True
                 record.set_arguments(args, secret=secret or classifier.is_password(element))
-                actual = read_property(element, name)
+                actual = read_property(element, name, target=self)
                 latest[:] = [actual]
                 return True if property_matches(actual, expected) else None
 

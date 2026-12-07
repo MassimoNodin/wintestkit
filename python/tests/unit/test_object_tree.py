@@ -407,3 +407,44 @@ def test_app_not_found_reports_unreadable_candidates(app_walk, monkeypatch, inde
     locator = Locator(where=(("clr:Name", "absent"),), depth=2, index=index, app_scope=True)
     with pytest.raises(ElementNotFoundError, match="4 candidates could not be read"):
         resolver._walk(app_walk.scope, locator, False)
+
+
+def test_window_node_class_conditions(app_walk):
+    def nodes(**where):
+        return Locator(where=tuple(where.items()), tree="objects", depth=1)
+
+    assert walk(app_walk, nodes(**{"type:Name": "HwndSource"})) == ["main", "dialog"]
+    assert walk(app_walk, nodes(**{"type:FullName": "System.Windows.Interop.HwndSource"})) == [
+        "main",
+        "dialog",
+    ]
+    assert walk(
+        app_walk,
+        nodes(
+            **{
+                "type:Name": "HwndSource: Dialog",
+                "type:FullName": "System.Windows.Interop.HwndSource",
+            }
+        ),
+    ) == ["dialog"]
+    assert walk(app_walk, nodes(**{"type:FullName": "Fixture.Dialog"})) == []
+
+
+def test_window_node_base_type_matching(app_walk):
+    for name in ("HwndSource", "PresentationSource", "DispatcherObject", "System.Object"):
+        locator = Locator(where=(("type:Is", name),), tree="objects", depth=1)
+        assert walk(app_walk, locator) == ["main", "dialog"]
+    locator = Locator(where=(("type:Is", "Other"),), tree="objects", depth=1)
+    assert walk(app_walk, locator) == []
+
+
+def test_window_node_name_combination_and_clash():
+    locator = to_locator(
+        ["Name", "ClrFullClassName"],
+        ['WPFObject("HwndSource: SettingsDialogWindow")', "System.Windows.Interop.HwndSource"],
+        depth=20,
+    )
+    assert ("type:Name", "HwndSource: SettingsDialogWindow") in locator.where
+    assert ("type:FullName", "System.Windows.Interop.HwndSource") in locator.where
+    with pytest.raises(InvalidLocatorError, match="only once"):
+        to_locator(["Name", "ClrClassName"], ['WPFObject("HwndSource: Settings")', "Other"])

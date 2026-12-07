@@ -13,8 +13,8 @@ from dataclasses import replace
 import pytest
 from test_wpf_query_gate_real import config
 
-from wintestkit import runtime
-from wintestkit.finders import find_child, from_label
+from wintestkit import expect, runtime
+from wintestkit.finders import check_property, find_child, from_label, wait_property
 
 pytest_plugins = ["test_wpf_query_gate_real"]
 
@@ -146,3 +146,39 @@ def test_app_found_grid_navigation_matches_window(app):
             .resolve()
             .same_as(find_child(expected, "ClrClassName", "DataGridCell", 20).resolve())
         )
+
+
+def test_window_node_clr_classes(app):
+    node = app.wpf_object("HwndSource: MainWindow", TITLE)
+    found = find_child(
+        app,
+        ["Name", "ClrFullClassName"],
+        ['WPFObject("HwndSource: MainWindow")', "System.Windows.Interop.HwndSource"],
+        20,
+    )
+    assert found.resolve().same_as(node.resolve())
+    assert find_child(app, "ClrFullClassName", "System.Windows.Interop.HwndSource", 30).exists()
+    assert node.get("ClrClassName") == "HwndSource"
+    assert node.get("ClrFullClassName") == "System.Windows.Interop.HwndSource"
+    assert check_property(node, "ClrClassName", "equal", "HwndSource")
+    assert wait_property(node, "ClrFullClassName", "System.Windows.Interop.HwndSource", 0)
+    expect(node).to_have_property("ClrFullClassName", "System.Windows.Interop.HwndSource")
+    assert main_view(app).get("ClrFullClassName") != "System.Windows.Interop.HwndSource"
+
+
+@pytest.mark.parametrize(
+    ("property_name", "value"),
+    [("ClrClassName", "HwndSource"), ("ClrFullClassName", "System.Windows.Interop.HwndSource")],
+)
+def test_class_found_window_node_navigation(app, property_name, value):
+    node = find_child(app, property_name, value, 30)
+    root = main_view(app)
+    children = node.children()
+    assert len(children) == node.child_count == 1
+    assert children[0].resolve().same_as(root.resolve())
+    assert node.WPFObject("MainWindow", TITLE).resolve().same_as(root.resolve())
+    assert node.label == f'WPFObject("HwndSource: MainWindow", "{TITLE}")'
+    assert node.parent is None
+    assert node.get("ClrFullClassName") == "System.Windows.Interop.HwndSource"
+    assert find_child(node, "ClrClassName", "MainWindow", 1).resolve().same_as(root.resolve())
+    assert root.get("ClrFullClassName") != "System.Windows.Interop.HwndSource"

@@ -97,7 +97,9 @@ reproduce it on WPF windows (`tree="objects"`, see [the object tree](managed-ins
   descendants move up to the nearest visible ancestor. A grid cell is a direct child of its row, a combo
   box item of its popup and a ribbon's tabs of the ribbon. Each popup is a root of its own.
 - **Depth** counts levels of that tree. From an `App`, depth 1 is the window nodes (`HwndSource: <x:Name or type>`,
-  the window title as text), depth 2 the root visuals and depth 3 their children. From a window or a page
+  the window title as text), depth 2 the root visuals and depth 3 their children. Window nodes match and report
+  `ClrClassName` `HwndSource` as well as their label form, and `ClrFullClassName`
+  `System.Windows.Interop.HwndSource`. From a window or a page
   without a root element, depth 1 is the root visual itself.
 - **First match** is the depth-first pre-order one.
 - **Ordinal** (`WPFControlOrdinalNo`) is the 1-based position among object-tree siblings of the same type,

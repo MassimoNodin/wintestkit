@@ -754,16 +754,18 @@ def _window_node_matches(
     A window node is labelled ``HwndSource: <root visual x:Name>``, or ``HwndSource: <root visual
     type>`` without an x:Name; a step may use either spelling, the x:Name first. Its text is the
     window title and its ordinal is its place among the application's window nodes with the same
-    label (with the type spelling: with the same root type). It has no other members, so any other
-    managed key cannot match it.
+    label (with the type spelling: with the same root type). Its CLR type is HwndSource.
     """
     __tracebackhide__ = True
     rest: list[ManagedCondition] = []
     ordinal = ordinals.generated
     for condition in managed:
         if condition.key == "type:Name":
-            if name and property_matches(
-                labels.window_node_type(root.ref.type.name, name), condition.value
+            if property_matches("HwndSource", condition.value) or (
+                name
+                and property_matches(
+                    labels.window_node_type(root.ref.type.name, name), condition.value
+                )
             ):
                 continue
             if not property_matches(labels.window_node_type(root.ref.type.name), condition.value):
@@ -775,6 +777,22 @@ def _window_node_matches(
                 return False
         elif condition.key in ("wpf:Text", "wpf:NameText"):
             rest.append(condition)
+        elif condition.key == "type:FullName":
+            if not property_matches("System.Windows.Interop.HwndSource", condition.value):
+                return False
+        elif condition.key == "type:Is":
+            types = (
+                "System.Windows.Interop.HwndSource",
+                "System.Windows.PresentationSource",
+                "System.Windows.Threading.DispatcherObject",
+                "System.Object",
+            )
+            if not any(
+                property_matches(candidate, condition.value)
+                for full_name in types
+                for candidate in (full_name, full_name.rsplit(".", 1)[-1])
+            ):
+                return False
         elif condition.key != "type:Name":
             return False
     return not rest or matches_root(root, rest)
