@@ -129,8 +129,9 @@ first match is the pre-order one, `WPFControlText` is the object text and `WPFCo
 windows keep UIA (`name`, zero-based global `index`, peer levels). Verify AutomationId and text in Spy.
 
 The importer does not yet convert OR groups; add `any_of` manually. Actions default to
-`actionability: exists`: disabled or hidden, unscrollable elements fail immediately. Use
-`expect(x).to_be_enabled()` or `actionability: strict` to wait for enabled and visible.
+`actionability: strict`: they wait for the element to be enabled and visible (a drop-down entry
+while its popup opens, a button enabled after validation) before any input, so no explicit wait is
+needed before a click. With `actionability: exists`, disabled or hidden elements fail immediately.
 
 The importer emits parent-scoped `Element` declarations with `within=` and `depth=1`, or
 unlimited/default depth for extended find. It assumes nested mapped items and accepts either

@@ -7,6 +7,14 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+## [0.3.0rc6] - 2026-12-08
+
+Sixth 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc6"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc6"`) for WebView2 content.
+
+- **Breaking, action waiting:** actions wait by default, up to their timeout, until the element exists, is enabled and is visible: `actionability: strict` is now the default, also in the **Action waiting** setting. A mouse action on an element that is still hidden after scrolling it, such as a drop-down entry while its popup slides open, waits for it as well; `strict` used to let list items, grid rows and cells through without waiting. All of this happens before any input is sent, so the action runs once, and a failure names the condition that never held, such as `stayed hidden for 10.0 s`. Set `actionability: exists` to fail at once on disabled or hidden elements as before; its error for an element without a visible area now says to wait with `expect(...).to_be_visible()`.
+- **Editor marks:** a failed check no longer adds "✗ Couldn't check" at the end of the line; the warning underline and its hover still say what went wrong.
+- **Spy:** selecting or expanding an element no longer blurs the whole object tree behind "Reloading objects…" while its children load; the row shows its own progress line. The overlay is kept for loading or refreshing the whole tree.
+
 ## [0.3.0rc5] - 2026-12-08
 
 Fifth 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc5"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc5"`) for WebView2 content.

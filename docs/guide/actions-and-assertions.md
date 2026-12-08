@@ -158,7 +158,7 @@ On WPF, supported waits use agent-side events to recheck conditions; other cases
 
 | Call | Waits until | Then |
 |---|---|---|
-| Actions (`click`, `type`, `select`, ...) | the element exists by default (`actionability: exists`) | checks enabled and visible, then acts; if it disappears during the action it is found again and the action retried once |
+| Actions (`click`, `type`, `select`, ...) | the element exists, is enabled and is visible (default `actionability: strict`) | acts once; if it disappears before any input is sent it is found again and the action retried once |
 | `scroll_into_view()` | the element exists | scrolls |
 | Reads (`text`, `value`, `is_enabled()`, `is_checked()`, `selected_items()`, `row_count()`, …) | the element exists | returns the current value |
 | `exists(timeout=0)` | by default, doesn't wait | `True`/`False` |
@@ -167,12 +167,24 @@ On WPF, supported waits use agent-side events to recheck conditions; other cases
 | `wait_for(state)` | the state is reached: `attached`, `detached`, `visible`, `hidden`, `enabled`, `disabled` or `stable` | returns the element |
 | `expect(...)` | the assertion holds | passes, or fails with the last observed value |
 
-With the default `actionability: exists`, a disabled element fails immediately with
+With the default `actionability: strict`, every action waits, up to its timeout, until the element
+exists, is enabled and is visible, and a mouse action also waits for it to stop moving. Off-screen
+items in a scrolling container are scrolled into view first. An element that is still hidden after
+that is waited for too: a drop-down entry while its popup slides open, or an item the layout
+hasn't caught up with. All of this happens before any input is sent, so the action itself runs once
+and a failure means the condition never held:
+
+- `<element> isn't enabled after 10 s. Check its state, or wait longer with timeout=.`
+- `Couldn't click <element> because it stayed hidden for 10.0 s. Check what covers or clips it, or wait longer with timeout=.`
+
+Set `actionability: exists` to wait only for the element to exist and fail at once otherwise. A
+disabled element then fails immediately with
 `<element> is disabled; actions no longer wait for enabled elements: wait with expect(...).to_be_enabled() or set actionability: strict`.
 An off-screen element that cannot be scrolled into view fails immediately with
-`<element> is hidden (off-screen and cannot be scrolled into view); actions no longer wait for visible elements: wait with expect(...).to_be_visible() or set actionability: strict`.
-Off-screen scrollable items are scrolled into view. Set `actionability: strict` to wait for the
-element to be enabled and visible as well. Use `expect(x).to_be_enabled()` for an explicit wait.
+`<element> is hidden (off-screen and cannot be scrolled into view); actions no longer wait for visible elements: wait with expect(...).to_be_visible() or set actionability: strict`,
+and a mouse action on an element still hidden after scrolling it fails with
+`Couldn't click <element> because it has no visible area. Wait with expect(...).to_be_visible(), or set actionability: strict to wait for it.`
+Use `expect(x).to_be_enabled()` or `expect(x).to_be_visible()` for an explicit wait.
 
 An ambiguous locator never waits; it fails immediately (see
 [strict matching](locators-for-wpf.md#strict-matching)).

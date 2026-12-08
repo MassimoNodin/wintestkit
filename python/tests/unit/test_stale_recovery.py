@@ -207,6 +207,9 @@ class Performer:
     def _maybe_highlight(self, element: Any) -> None:
         return None
 
+    def _timeout(self, per_call: float | None) -> float:
+        return 10.0 if per_call is None else per_call
+
     perform = model.BoundControl.perform
 
 

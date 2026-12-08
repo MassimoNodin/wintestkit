@@ -186,9 +186,9 @@ export const settingFields: SettingField[] = [
     label: "Action waiting",
     kind: "select",
     description: same(
-      "Exists: actions wait only for the element to exist, and fail at once when it is disabled or hidden. Strict: actions also wait for it to be enabled and visible.",
+      "Strict (default): actions wait for the element to exist, be enabled and be visible, up to the timeout, before any input is sent. Exists: actions wait only for the element to exist, and fail at once when it is disabled or hidden.",
     ),
-    default: "exists",
+    default: "strict",
     choices: ["exists", "strict"],
     group: "Test runs",
   },

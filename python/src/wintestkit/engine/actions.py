@@ -12,7 +12,8 @@ import logging
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
+from contextvars import ContextVar
 from typing import Any, Literal
 
 from wintestkit import runtime
@@ -265,6 +266,62 @@ def wpf_input_guard(el: WpfElement, on_password: Callable[[], None] | None = Non
 
 
 # -- visibility and focus -------------------------------------------------------------------------
+
+#: Until when a mouse action may wait for its element to get a visible area; ``None``: no waiting.
+_reveal_deadline: ContextVar[float | None] = ContextVar("wintestkit_reveal_deadline", default=None)
+
+
+@contextlib.contextmanager
+def revealing(deadline: float | None) -> Generator[None]:
+    """Let mouse actions inside wait until ``deadline`` for their element to become visible.
+
+    An element can exist with no visible area for a moment: a drop-down entry while its popup
+    slides open, an item a scroll is still bringing in. ``actionability: strict`` sets the action's
+    deadline here; the wait happens before any input is sent, so the action itself runs once.
+    """
+    __tracebackhide__ = True
+    token = _reveal_deadline.set(deadline)
+    try:
+        yield
+    finally:
+        _reveal_deadline.reset(token)
+
+
+def _await_reveal[T](el: TargetElement, poll: Callable[[], T | None], hidden: ActionError) -> T:
+    """Poll until ``poll`` returns a value (the element has a visible area), within the deadline.
+
+    Without a deadline (``actionability: exists``) ``hidden`` is raised at once. ``poll`` returns
+    ``None`` while the element is hidden; its other errors (the element went away) propagate.
+    """
+    __tracebackhide__ = True
+    deadline = _reveal_deadline.get()
+    remaining = 0.0 if deadline is None else deadline - time.monotonic()
+    if remaining <= 0:
+        raise hidden
+    started = time.monotonic()
+    try:
+        return waits.wait_until(
+            poll,
+            remaining,
+            description=f"{_short(el)} to be visible",
+            interval=waits.STABLE_INTERVAL,
+            retry_on=(),
+        )
+    except waits.WaitTimeoutError:
+        raise ActionError(
+            f"Couldn't click {_short(el)} because it stayed hidden for "
+            f"{time.monotonic() - started:.1f} s. Check what covers or clips it, or wait longer "
+            "with timeout=."
+        ) from hidden
+
+
+def _hidden_error(el: TargetElement) -> ActionError:
+    """Why a mouse action can't use an element that has no visible area."""
+    __tracebackhide__ = True
+    return ActionError(
+        f"Couldn't click {_short(el)} because it has no visible area. Wait with "
+        "expect(...).to_be_visible(), or set actionability: strict to wait for it."
+    )
 
 
 def ensure_visible(el: TargetElement) -> None:
@@ -689,16 +746,26 @@ def _wpf_mouse_target(
                 x, y = round(rect.x + rect.width / 2), round(rect.y + rect.height / 2)
                 if rect.x <= x < rect.x + rect.width and rect.y <= y < rect.y + rect.height:
                     return x, y
-        raise ActionError(
-            f"Couldn't click {_short(el)} because it has no "
-            f"visible area. Make it visible and retry."
-        )
+        raise _hidden_error(el)
+
+    def revealed() -> ElementState | None:
+        __tracebackhide__ = True
+        state = read()
+        try:
+            target(state)
+        except ActionError:
+            return None
+        return state
 
     first = read()
     if first.offscreen or (role is None and first.click_point is None and first.clipped):
         _wpf_act(el, "scroll_into_view" if "ScrollItem" in _wpf_patterns(el) else "bring_into_view")
         first = read()
-    target(first)
+    try:
+        target(first)
+    except ActionError as hidden:
+        # Still hidden after the scroll: a popup sliding open, a layout that hasn't caught up.
+        first = _await_reveal(el, revealed, hidden)
     if guard:
         _wpf_window(el, activate=True)
 
@@ -799,7 +866,18 @@ def _mouse_target(
     el: UIAElement, offset: Offset | None = None, *, guard: bool = True
 ) -> tuple[int, int]:
     __tracebackhide__ = True
-    ensure_visible(el)
+    try:
+        ensure_visible(el)
+    except ActionError as hidden:
+
+        def revealed() -> bool | None:
+            __tracebackhide__ = True
+            rect = el.rect
+            return (
+                True if not el.is_offscreen and rect is not None and not rect.is_empty() else None
+            )
+
+        _await_reveal(el, revealed, hidden)
     if guard:
         _foreground(el)
     waits.wait_for_state(lambda: el, "stable", _STABLE_TIMEOUT, f"{_short(el)} to stop moving")

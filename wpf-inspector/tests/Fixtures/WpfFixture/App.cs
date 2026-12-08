@@ -502,6 +502,25 @@ public sealed class MainWindow : Window
                 var duplicateWindow = new Window { Title = "Duplicate items", Width = 300, Height = 250, Content = duplicateList };
                 AutomationProperties.SetAutomationId(duplicateWindow, "DuplicateItemsWindow");
                 duplicateWindow.Show(); break;
+            case "openSliding":
+                // A drop-down that slides open the way a combo box does with Windows' animation on,
+                // but slower: its list moves down inside a clipping border, so the top entry shows last.
+                var choices = Id(new ListBox { Height = 90, Width = 160, ItemsSource = new[] { "Top choice", "Middle choice", "Bottom choice" } }, "SlideChoices");
+                var slide = new TranslateTransform(0, -90); choices.RenderTransform = slide;
+                var opener = Id(new Button { Content = "Open choices", Width = 160 }, "SlideOpener");
+                var chosen = Id(new TextBlock { Text = "Nothing chosen" }, "SlideResult");
+                var slidePopup = new Popup { Child = new Border { ClipToBounds = true, Background = Brushes.White, Child = choices }, PlacementTarget = opener, Placement = PlacementMode.Bottom, StaysOpen = true };
+                choices.SelectionChanged += (_, _) => { if (choices.SelectedItem != null) chosen.Text = "Chose " + choices.SelectedItem; };
+                opener.Click += (_, _) =>
+                {
+                    choices.SelectedItem = null;
+                    slidePopup.IsOpen = true;
+                    slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-90, 0, TimeSpan.FromMilliseconds(value == 0 ? 3000 : value)));
+                };
+                var slidePanel = new StackPanel(); slidePanel.Children.Add(opener); slidePanel.Children.Add(chosen); slidePanel.Children.Add(slidePopup);
+                var slideWindow = new Window { Title = "Sliding choices", Width = 300, Height = 300, Content = slidePanel };
+                AutomationProperties.SetAutomationId(slideWindow, "SlidingWindow");
+                slideWindow.Show(); break;
             case "openVirtualItems":
                 var items = Enumerable.Range(0, 5000).Select(index => new VirtualItem { Id = index, Name = "Item " + index, Enabled = index % 2 == 0 }).ToArray();
                 var list = Id(new ListBox { Height = 250, ItemsSource = items, DisplayMemberPath = "Name" }, "VirtualItemsList");

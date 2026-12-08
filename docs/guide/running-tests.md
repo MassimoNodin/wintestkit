@@ -22,7 +22,7 @@ wtk run -- -p no:cacheprovider --maxfail=3  # raw pytest arguments after --
 | `TESTS` | Test ids or paths |
 | `--launch {per-test,attach}` | How to get the application (see below) |
 | `--timeout SECONDS` | Default auto-wait |
-| `--actionability {exists,strict}` | Wait for existence only (default), or also enabled and visible before actions |
+| `--actionability {exists,strict}` | Before actions, wait for the element to exist, be enabled and be visible (`strict`, default), or only to exist (`exists`) |
 | `--app PATH` | Application executable |
 | `--input-mode {pattern,mouse}` | Default click strategy |
 | `--screenshots {off,on-failure,every-step}` | When to capture screenshots |
@@ -54,7 +54,7 @@ Shared `wintestkit.yaml` (commit this):
 ```yaml
 launch: per-test
 timeout: 10
-actionability: exists
+actionability: strict
 backend: auto
 input_mode: mouse
 inspector:
@@ -243,8 +243,8 @@ state in one file, in order: pytest normally runs a file's tests in definition o
 | `wtk_config` | session | The effective `WtkConfig` |
 
 `@pytest.mark.wtk(launch=..., timeout=..., actionability=...)` overrides the launch mode,
-default timeout or action waiting for one test. For example, `@pytest.mark.wtk(actionability="strict")`
-waits for enabled and visible elements. The marker overrides the project setting for that test;
+default timeout or action waiting for one test. For example, `@pytest.mark.wtk(actionability="exists")`
+makes actions on disabled or hidden elements fail at once instead of waiting. The marker overrides the project setting for that test;
 otherwise actionability follows the configuration precedence above. Use ordinary pytest markers and paths to organize suites (`wtk run -m smoke`,
 `wtk run tests/orders`).
 

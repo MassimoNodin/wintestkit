@@ -631,14 +631,16 @@
     const detailTasks = active.filter((task) => task.target === "details");
     const query = element("search").value.trim();
     element("tree-empty").hidden = treeHasMatches || treeTasks.length > 0;
-    // While the tree loads or reloads, blur it and say what is happening on top of it.
-    const reloading = treeTasks.length > 0;
+    // While the tree loads or reloads, blur it and say what is happening on top of it. Loading one row's
+    // children (an expanded row, or ChildCount for a selected one) shows only on that row.
+    const overlayTasks = treeTasks.filter((task) => !nodes.get(task.nodeId)?.loading);
+    const reloading = overlayTasks.length > 0;
     element("tree-stage").dataset.busy = String(reloading);
     element("tree-overlay").hidden = !reloading;
     if (reloading) {
-      const current = treeTasks.at(-1);
-      const completed = treeTasks.reduce((sum, task) => sum + task.completed, 0);
-      const total = treeTasks.reduce((sum, task) => sum + task.total, 0);
+      const current = overlayTasks.at(-1);
+      const completed = overlayTasks.reduce((sum, task) => sum + task.completed, 0);
+      const total = overlayTasks.reduce((sum, task) => sum + task.total, 0);
       element("tree-overlay-title").textContent = nodes.size
         ? "Reloading objects…"
         : "Loading objects…";

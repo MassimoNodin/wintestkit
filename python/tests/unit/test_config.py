@@ -377,9 +377,9 @@ def test_backend_invalid_yaml(tmp_path: Path, value: str) -> None:
         load_config(tmp_path)
 
 
-def test_actionability_defaults_to_exists(tmp_path: Path) -> None:
+def test_actionability_defaults_to_strict(tmp_path: Path) -> None:
     write_pyproject(tmp_path, "[tool.wintestkit]\n")
-    assert load_config(tmp_path).actionability == "exists"
+    assert load_config(tmp_path).actionability == "strict"
 
 
 def test_actionability_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
