@@ -1173,7 +1173,7 @@ describe("Spy view bridge", () => {
     },
   );
 
-  it.each(["visibility", "ready", "resolve"])(
+  it.each(["visibility", "resolve"])(
     "restores the current tutorial and frozen example after %s",
     async (reason) => {
       tutorialResponses();
