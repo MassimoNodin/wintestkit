@@ -631,3 +631,21 @@ it("shows and clears a structured tree failure on refresh", () => {
   expect(empty.textContent).not.toContain("This element is gone.");
   expect(doc.querySelector("#hint")?.textContent).not.toContain("This element is gone.");
 });
+
+it("covers the tree only for whole-tree loads, not one row's children", () => {
+  const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "spy-view"), { runScripts: "outside-only" });
+  Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage() {} }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
+  dom.window.eval((readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8")));
+  const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
+  const overlay = () => dom.window.document.getElementById("tree-overlay") as HTMLElement;
+  send({ type: "roots", nodes: [{ nodeId: "window", source: "wpf", hasChildren: true, info: { controlType: "Window", name: "Fixture", processId: 42 } }] });
+  (dom.window.document.querySelector('[data-node-id="window"] .toggle') as HTMLButtonElement).click();
+  send({ type: "progress", taskId: 1, title: "Loading children", phase: "Reading child controls", completed: 1, total: 2, done: false, nodeId: "window", target: "tree" });
+  expect(overlay().hidden).toBe(true);
+  expect(dom.window.document.querySelector('[data-node-id="window"]')?.getAttribute("aria-busy")).toBe("true");
+  send({ type: "progress", taskId: 1, done: true, nodeId: "window", target: "tree" });
+  send({ type: "progress", taskId: 2, title: "Loading objects", phase: "Reading root windows", completed: 1, total: 2, done: false, target: "tree" });
+  expect(overlay().hidden).toBe(false);
+  expect(dom.window.document.getElementById("tree-overlay-title")?.textContent).toBe("Reloading objects…");
+  dom.window.close();
+});

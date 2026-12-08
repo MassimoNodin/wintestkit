@@ -62,7 +62,7 @@ describe("check decorations", () => {
   it("shows the check message in the hover", () => {
     mocks.decorate.mockClear();
     const message = "Not found: `clr:Name` needs the inspector; alreadyAttached. Close the other session.";
-    const decorations = create(entry("error", { message, code: "alreadyAttached", hint: "Close the other session.", diagnostic: { message: "old" } }));
+    const decorations = create(entry("not_found", { message, code: "alreadyAttached", hint: "Close the other session.", diagnostic: { message: "old" } }));
     expect(mocks.decorate.mock.calls.flatMap(([, list]) => list)).toContainEqual(expect.objectContaining({ hoverMessage: message }));
     decorations.dispose();
   });
@@ -70,7 +70,7 @@ describe("check decorations", () => {
   it("draws no gutter icon for any status", () => {
     mocks.styleOptions.length = 0;
     create(entry("found")).dispose();
-    expect(mocks.styleOptions).toHaveLength(3);
+    expect(mocks.styleOptions).toHaveLength(2);
     for (const options of mocks.styleOptions) {
       expect(options).not.toHaveProperty("gutterIconPath");
       expect(options).not.toHaveProperty("gutterIconSize");
@@ -81,7 +81,7 @@ describe("check decorations", () => {
     mocks.decorate.mockClear();
     mocks.styles.length = 0;
     const decorations = create(entry("found"));
-    expect(mocks.styles).toHaveLength(3); // there is no style for a passing element
+    expect(mocks.styles).toHaveLength(2); // no style for a passing element or a failed check
     for (const [, options] of mocks.decorate.mock.calls) expect(options).toEqual([]);
     decorations.dispose();
   });
@@ -101,14 +101,14 @@ describe("check decorations", () => {
   it("places long-line marks immediately after the name", () => {
     mocks.line = "x".repeat(101);
     mocks.decorate.mockClear();
-    const decorations = create(entry("error"));
+    const decorations = create(entry("not_found"));
     const options = mocks.decorate.mock.calls.flatMap(([, list]) => list as Array<{ range: Record<string, number> }>);
     expect(options[0].range).toMatchObject({ startLine: 4, endLine: 4, startCharacter: 6, endCharacter: 6 });
     decorations.dispose();
     mocks.line = "short";
   });
 
-  it("still marks ambiguous and failing elements", () => {
+  it("marks ambiguous elements but leaves failed checks to the warning", () => {
     mocks.decorate.mockClear();
     mocks.styles.length = 0;
     const decorations = create(
@@ -119,7 +119,6 @@ describe("check decorations", () => {
     const decorated = mocks.decorate.mock.calls.filter(([, options]) => options.length);
     expect(decorated.map(([, options]) => options[0].renderOptions.after.contentText)).toEqual([
       "  \u26a0 3 matches",
-      "  \u2717 Couldn't check",
     ]);
     decorations.dispose();
   });

@@ -137,7 +137,7 @@ export class CheckDecorations implements vscode.Disposable {
     // Only problems are marked, with inline text and no gutter icon. A passing element is left
     // unmarked; the "Check: Found" CodeLens still reports it.
     this.styles = Object.fromEntries(
-      ["not_found", "ambiguous", "error"].map((status) => [
+      ["not_found", "ambiguous"].map((status) => [
         status,
         vscode.window.createTextEditorDecorationType({
           after: { color: new vscode.ThemeColor("editorCodeLens.foreground") },
@@ -187,9 +187,7 @@ export class CheckDecorations implements vscode.Disposable {
           const text =
             status === "ambiguous"
               ? "  \u26a0 " + entry.result.diagnostic?.matchCount + " matches"
-              : status === "error"
-                ? "  \u2717 Couldn't check"
-                : "  \u2717 not found";
+              : "  \u2717 not found";
           const position = editor.document.lineAt(line).text.length > 100 ? entry.element.nameRange.end : { line, character: END_OF_LINE };
           options.push({
             range: new vscode.Range(position.line, position.character, position.line, position.character),
