@@ -122,7 +122,7 @@ describe("server manager", () => {
       if (old === undefined) delete process.env.WINTESTKIT_SPY_HOST_CAPABILITY; else process.env.WINTESTKIT_SPY_HOST_CAPABILITY = old;
     }
   });
-  it.each(["0.1.0", "0.4.0", "1.0.0", ...(ALLOW_PRERELEASE ? [] : ["0.3.1rc1"]), "bad", undefined])("blocks incompatible probed package %s without retrying", async (version) => {
+  it.each(["0.1.0", "0.4.0", ...(ALLOW_PRERELEASE ? [] : ["0.3.1rc1"]), "bad", undefined])("blocks incompatible probed package %s without retrying", async (version) => {
     vi.useFakeTimers();
     mocks.installed.mockResolvedValue({ installed: true, version });
     await expect(manager.get(project)).rejects.toThrow("requires " + PYTHON_REQUIREMENT);

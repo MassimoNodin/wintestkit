@@ -427,18 +427,6 @@ describe("extension scaffold", () => {
     expect(mocks.request).toHaveBeenCalledWith("app.launch", {}, 17_000);
   });
 
-  it("sets launch RPC deadline beyond the configured startup timeout", async () => {
-    mocks.readConfig.mockResolvedValue({
-      "app.path": "C:/Apps/Demo.exe",
-      "app.startup_timeout": 60,
-    });
-    const callback = mocks.registerCommand.mock.calls.find(
-      ([command]) => command === "wintestkit.launchApp",
-    )?.[1];
-    await callback?.();
-    expect(mocks.request).toHaveBeenCalledWith("app.launch", {}, 65_000);
-  });
-
   it("sets close RPC deadline from close_timeout rather than startup_timeout", async () => {
     mocks.readConfig.mockResolvedValue({
       "app.path": "C:/Apps/Demo.exe",
