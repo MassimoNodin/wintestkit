@@ -7,8 +7,11 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
-- **Companion processes:** `app.companions` lists other programs that belong to the application under test, such as a window it opens from a separate .exe. The Spy's **Show Only Selected App** lists and picks their windows after the app's own (marked with a link), the Test Target view lists them under the application tile with their process IDs, and closing the app closes them too; only an app WinTestKit launched has its companions killed when they will not close, and copies running before the launch are left alone. Choose them from the running programs with **Companion processes…** in the application menu, a click on a companion row, or **Choose…** beside the new **Companion processes** setting. `app.status` reports them, and `App.launch` / `App.attach` take `companions=`.
+## [0.3.0rc5] - 2026-12-08
 
+Fifth 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc5"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc5"`) for WebView2 content.
+
+- **Companion processes:** `app.companions` lists other programs that belong to the application under test, such as a window it opens from a separate .exe. The Spy's **Show Only Selected App** lists and picks their windows after the app's own (marked with a link), the Test Target view lists them under the application tile with their process IDs, and closing the app closes them too; only an app WinTestKit launched has its companions killed when they will not close, and copies running before the launch are left alone. Choose them from the running programs with **Companion processes…** in the application menu, a click on a companion row, or **Choose…** beside the new **Companion processes** setting. `app.status` reports them, and `App.launch` / `App.attach` take `companions=`.
 - **Spy:** **Pick element** picks from what the tree shows. With **Show Only Selected App** it picks only from the app under test, and a Ctrl+Click in another app picks nothing and offers **Show Other Apps**, which also widens the running picker; with other apps shown it picks from any app. `wtk spy` says the same in the terminal. A control picked in another program gets a suggested window with `process="<program>.exe"`, verified against that program's windows.
 
 ## [0.3.0rc4] - 2026-12-08
