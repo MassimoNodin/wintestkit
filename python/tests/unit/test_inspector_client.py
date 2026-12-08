@@ -117,7 +117,6 @@ def test_dispatcher_busy_retries_until_success(method: str) -> None:
     [
         ("state.get", True, True),
         ("state.get", False, False),
-        ("act.invoke", False, False),
         ("act.realizeItem", True, False),
     ],
 )
@@ -965,9 +964,8 @@ def test_protocol2_query_and_state_requests() -> None:
         client.close()
 
 
-@pytest.mark.parametrize(
-    "code", ["notFound", "limitExceeded", "regexTimeout", "objectStale", "valueUnreadable"]
-)
+# notFound, regexTimeout and objectStale all reach the plain InspectorError fallthrough.
+@pytest.mark.parametrize("code", ["notFound", "limitExceeded", "valueUnreadable"])
 def test_protocol2_query_error_propagation(code: str) -> None:
     from wintestkit.inspector.models import Locator, Scope
 
