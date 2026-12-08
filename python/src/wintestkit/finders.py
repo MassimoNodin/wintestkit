@@ -453,6 +453,35 @@ class _StepElement(BoundElement):
         self.origin = origin
         self.spec = spec
 
+    def _unnamed(self) -> bool:
+        """Whether the test has no name for this element (it was not declared on a page)."""
+        __tracebackhide__ = True
+        name = BoundElement.qualname.fget(self)  # type: ignore[attr-defined]
+        return self.spec is not None and (name.endswith(".?") or name == "<anonymous>")
+
+    @property
+    def qualname(self) -> str:
+        """``Home.grid.WPFObject("DataGridColumnHeader", "Price")``: the steps under their parent.
+
+        A long chain of steps keeps its first and last two (``A.….Y.Z``).
+        """
+        __tracebackhide__ = True
+        name = super().qualname
+        if not self._unnamed():
+            return name
+        steps: list[str] = []
+        node: Any = self
+        while isinstance(node, _StepElement) and node._unnamed():
+            assert node.spec is not None
+            steps.insert(0, labels.format_step(labels.make_step(node.spec)))
+            node = node.origin
+        parent = getattr(node, "qualname", None)
+        if not isinstance(parent, str) or parent == "<anonymous>":
+            parent = name[:-2] if name.endswith(".?") else None
+        if len(steps) > 3:
+            steps = [steps[0], "…", *steps[-2:]]
+        return ".".join([parent.removesuffix(".root"), *steps] if parent else steps)
+
     def named_error(self, error: LocatorError) -> LocatorError:
         named = super().named_error(error)
         for name in ("failed_parent", "failed_link", "failed_window_node", "failed_candidates"):
@@ -473,16 +502,20 @@ class _StepElement(BoundElement):
                 step = step.origin
             listing = step._siblings_text(error)
             if listing:
+                # The headline already names this step when the test has no name for it.
+                named = step is self and self._unnamed()
                 diagnostic = replace(
                     error.diagnostic,
                     message=(
                         f"{error.diagnostic.message}; "
                         f"failed step {labels.format_step(labels.make_step(step.spec))}; {listing}"
-                        if step.spec is not None
+                        if step.spec is not None and not named
                         else f"{error.diagnostic.message}; {listing}"
                     ),
                 )
-                raise ElementNotFoundError(diagnostic) from None
+                replacement = ElementNotFoundError(diagnostic)
+                replacement.subject = error.subject
+                raise replacement from None
             raise
 
     def _siblings_text(self, error: ElementNotFoundError) -> str | None:

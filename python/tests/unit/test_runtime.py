@@ -308,3 +308,27 @@ def test_picture_skips_sensitive_locator(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(model, "is_password_locator", lambda _: True)
     log.picture(Target())
     assert entries[0]["skipped"] is True
+
+
+def test_a_failure_reported_by_a_step_is_recognised_through_later_exceptions() -> None:
+    seen: list[runtime.StepRecord] = []
+    remove = runtime.add_step_listener(seen.append)
+    try:
+        with pytest.raises(ValueError) as raised, runtime.step("click", "Page.ok", ""):
+            raise ValueError("boom")
+        assert runtime.reported_by_step(raised.value)
+        try:
+            try:
+                raise raised.value
+            except ValueError:
+                raise KeyError("wrapped") from None
+        except KeyError as wrapped:
+            assert runtime.reported_by_step(wrapped)  # raised while handling the step's failure
+        assert not runtime.reported_by_step(RuntimeError("elsewhere"))
+        record = runtime.record_failure(
+            "find", "Page.grid", "Grid[]", {"type": "X", "message": "m"}, start=5.0, duration=-1
+        )
+        assert seen[-1] is record
+        assert (record.status, record.duration, record.seq) == ("failed", 0.0, seen[0].seq + 1)
+    finally:
+        remove()

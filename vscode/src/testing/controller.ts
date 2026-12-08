@@ -14,7 +14,8 @@ import {
   RUN_CONTEXT_PREFIX,
   runDirectory,
 } from "../runHistory";
-import { runArguments, runProcess, replaysByDefault, withSpyPaused } from "./runner";
+import { runArguments, runProcess, replaysByDefault, snapshotEnvironment, withSpyPaused } from "./runner";
+import { BASIC_SETTING, DEFAULT_BASIC_PROPERTIES, normalizeBasicProperties } from "../spy/basicProperties";
 import { runDebugSession } from "./debug";
 import type { Reports } from "../report";
 import { disposeRunProfiles } from "./profiles";
@@ -558,9 +559,20 @@ export class TestController implements vscode.Disposable {
             token,
             sessionEnded,
           )
-          : await runProcess(project, python, args, token, (text) =>
-            run.appendOutput(text),
-          ),
+          : await runProcess(
+              project,
+              python,
+              args,
+              token,
+              (text) => run.appendOutput(text),
+              snapshotEnvironment(
+                normalizeBasicProperties(
+                  vscode.workspace
+                    .getConfiguration("wintestkit.spy")
+                    .get<unknown>(BASIC_SETTING, [...DEFAULT_BASIC_PROPERTIES]),
+                ),
+              ),
+            ),
         (error) => this.log.warn(String(error)),
       );
       if (!token.isCancellationRequested)

@@ -33,6 +33,13 @@ export function runArguments(
     ...nodeids,
   ];
 }
+/**
+ * The environment that hands the user's Spy Basic view to a run, so a failing test's WPF object
+ * snapshot captures the same rows (the variable the Python side reads).
+ */
+export function snapshotEnvironment(basicProperties: readonly string[]): Record<string, string> {
+  return { WTK_SNAPSHOT_PROPERTIES: JSON.stringify(basicProperties) };
+}
 /** Testing-tab runs record a replay unless the project, environment or extra args choose a mode. */
 export function replaysByDefault(
   configured: Record<string, unknown>,
@@ -64,6 +71,7 @@ export async function runProcess(
   args: string[],
   token: vscode.CancellationToken,
   output: (text: string) => void,
+  extraEnv: Record<string, string> = {},
 ): Promise<number | null> {
   if (token.isCancellationRequested) return null;
   if (!vscode.workspace.isTrusted)
@@ -71,7 +79,7 @@ export async function runProcess(
   const child = spawn(python, args, {
     cwd: project.root.fsPath,
     windowsHide: true,
-    env: { ...process.env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" },
+    env: { ...process.env, ...extraEnv, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" },
   });
   const subscription = token.onCancellationRequested(() =>
     killProcessTree(child),

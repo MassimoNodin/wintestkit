@@ -1,4 +1,4 @@
-"""Failure artifacts: screenshots and a UI tree dump captured when a test fails."""
+"""Failure artifacts: screenshots, a UI tree dump and a WPF object snapshot of a failed test."""
 
 from __future__ import annotations
 
@@ -36,6 +36,7 @@ class ArtifactSet:
     screenshots: list[Path] = field(default_factory=lambda: [])
     tree_dump: Path | None = None
     tree_diff: Path | None = None
+    objects_snapshot: Path | None = None
 
     def add_screenshot(self, path: Path) -> None:
         if path not in self.screenshots:
@@ -79,7 +80,10 @@ def capture_step_screenshot(app: App | None, directory: Path, seq: int) -> Path 
 def capture_failure(
     app: App | None, directory: Path, *, screenshots_desktop: bool = False
 ) -> ArtifactSet:
-    """Capture ``window.webp`` and ``tree.txt``, and optionally ``desktop.webp``.
+    """Capture ``window.webp``, ``tree.txt`` and ``objects.json``, and optionally ``desktop.webp``.
+
+    ``objects.json`` is the WPF object tree with the Spy's Basic-view rows, taken through the
+    inspector sessions the test already has (none: no snapshot).
 
     Every artifact is captured independently and best effort: one failing does not stop the
     others, and nothing here ever raises.
@@ -123,6 +127,13 @@ def capture_failure(
             artifacts.tree_dump = tree_path
         except Exception:
             log.warning("could not dump the UI tree", exc_info=True)
+    if app is not None:
+        try:
+            from wintestkit.engine import snapshot
+
+            artifacts.objects_snapshot = snapshot.write_snapshot(app, directory / "objects.json")
+        except Exception:
+            log.warning("could not take the WPF object snapshot", exc_info=True)
     return artifacts
 
 

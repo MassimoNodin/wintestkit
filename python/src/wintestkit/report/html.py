@@ -9,6 +9,12 @@ from pathlib import Path
 from typing import Any
 
 TREE_TEXT_LIMIT = 512 * 1024
+OBJECTS_LIMIT = 4 * 1024 * 1024
+
+
+def _inside(root: Path, relative: str) -> Path | None:
+    source = (root / relative).resolve()
+    return source if source.is_relative_to(root) else None
 
 
 def render(results: dict[str, Any], directory: Path | None = None) -> str:
@@ -16,18 +22,24 @@ def render(results: dict[str, Any], directory: Path | None = None) -> str:
         results = copy.deepcopy(results)
         root = directory.resolve()
         for test in results.get("tests", []):
-            if not test.get("treeDump"):
-                continue
-            try:
-                source = (root / test["treeDump"]).resolve()
-                if not source.is_relative_to(root):
-                    continue
-                with source.open("rb") as stream:
-                    content = stream.read(TREE_TEXT_LIMIT + 1)
-                test["treeText"] = content[:TREE_TEXT_LIMIT].decode("utf-8", "replace")
-                test["treeTextTruncated"] = len(content) > TREE_TEXT_LIMIT
-            except (OSError, ValueError):
-                continue
+            if test.get("treeDump"):
+                try:
+                    source = _inside(root, test["treeDump"])
+                    if source is not None:
+                        with source.open("rb") as stream:
+                            content = stream.read(TREE_TEXT_LIMIT + 1)
+                        test["treeText"] = content[:TREE_TEXT_LIMIT].decode("utf-8", "replace")
+                        test["treeTextTruncated"] = len(content) > TREE_TEXT_LIMIT
+                except (OSError, ValueError):
+                    pass
+            if test.get("objectsSnapshot"):
+                # The WPF object snapshot is embedded whole or not at all: half a tree misleads.
+                try:
+                    source = _inside(root, test["objectsSnapshot"])
+                    if source is not None and source.stat().st_size <= OBJECTS_LIMIT:
+                        test["objectsTree"] = json.loads(source.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    pass
     template = files("wintestkit.report").joinpath("template.html").read_text(encoding="utf-8")
     data = json.dumps(results, ensure_ascii=False).replace("</", "<\\/").replace("<", "\\u003c")
     return template.replace("__WTK_DATA__", data)

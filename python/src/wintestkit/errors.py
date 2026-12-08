@@ -70,7 +70,14 @@ class AttachNotRunningError(AppNotRunningError):
 
 
 class LocatorError(WtkError):
-    """An element or window locator could not be resolved to exactly one element."""
+    """An element or window locator could not be resolved to exactly one element.
+
+    ``subject`` is the name the test knows the element by (``Home.address.street``), when the
+    lookup was made through a page object; ``waited`` is how long it was waited for, in seconds.
+    """
+
+    subject: str | None = None
+    waited: float = 0.0
 
     def __init__(self, diagnostic: Diagnostic) -> None:
         super().__init__(diagnostic.message)

@@ -1,6 +1,11 @@
 from dataclasses import replace
 
-from wintestkit.engine.diagnose import _best_score, _name_similarity, _specified_property_count
+from wintestkit.engine.diagnose import (
+    NOT_READ,
+    _best_score,
+    _name_similarity,
+    _specified_property_count,
+)
 from wintestkit.engine.locator import Locator
 from wintestkit.uia.element import ElementInfo
 
@@ -140,3 +145,32 @@ def test_empty_diagnostic_has_no_closest_label() -> None:
     diagnostic = diagnose_not_found(None, link, "window", link, diagnostic_elements=[])
     assert "closest:" not in diagnostic.message
     assert "first 200 objects within 12 levels" in diagnostic.message
+
+
+def test_an_unread_wpf_text_is_a_mismatch_not_a_match() -> None:
+    """A header whose text could not be read must not look like a full match of the locator."""
+    header = ElementInfo(
+        "",
+        "Label (Wavelength nm)",
+        "HeaderItem",
+        "DataGridColumnHeader",
+        "WPF",
+        1,
+        None,
+        True,
+        False,
+        False,
+        "",
+        managed_values=(("type:Name", "DataGridColumnHeader"),),
+    )
+    link = Locator(where=(("type:Name", "DataGridColumnHeader"), ("wpf:NameText", "Force Through")))
+    score, mismatches = _best_score(link, header)
+    assert score == 1
+    assert [(m.property, m.expected, m.actual) for m in mismatches] == [
+        ("wpf:NameText", '"Force Through"', NOT_READ)
+    ]
+    # Without the WPF text, ranking falls back to the UI Automation name the user sees.
+    intended = replace(header, name="Force Through")
+    assert _name_similarity(link, intended) > _name_similarity(link, header)
+    empty = replace(header, managed_values=(*header.managed_values, ("wpf:NameText", "")))
+    assert [(m.property, m.actual) for m in _best_score(link, empty)[1]] == [("wpf:NameText", '""')]

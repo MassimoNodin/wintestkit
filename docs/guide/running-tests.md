@@ -259,12 +259,26 @@ Report: C:/work/orders-tests/wtk-report/index.html
 The report is a single HTML file that opens from disk without a server. It has summary chips that
 filter by outcome, a search box, and per test: the failure message and location, the resolution
 diagnostic, every step with its duration (the failed step is highlighted), screenshots, a link to
-the UI tree dump and captured stdout, stderr and logs. Failure artifacts are stored under
-`wtk-report/artifacts/<test>/` (`window.webp`, `tree.txt`). Set `screenshots_desktop: true` to also capture
+the UI tree dump and captured stdout, stderr and logs. A failure outside any step, such as an
+element lookup or a plain `assert`, is listed as the failed step, and the failure names the line of
+your code where it happened and the calls that led there, each with a button that opens it in the
+editor. Failure artifacts are stored under
+`wtk-report/artifacts/<test>/` (`window.webp`, `tree.txt`, `objects.json`). Set `screenshots_desktop: true` to also capture
 `desktop.webp`, which includes all applications visible on the desktop. Failure and step
 screenshots, like replay frames, use lossless WebP with unchanged pixels and dimensions.
 Older PNG reports remain readable. Results are also saved
 as `wtk-report/results.json`.
+
+For a WPF application with an inspector session, a failure also saves `objects.json`: the WPF
+object tree (the tree `WPFObject` steps and `tree="objects"` locators search) with the rows of your
+Spy **Basic view** for every object, such as `WPFControlText`, `WPFControlName`, the label, size
+and state. The report's **UI Tree** panel shows it as **WPF objects**, marks the object the failed
+lookup searched in, and shows the selected object's rows. Runs started from VS Code use your
+`wintestkit.spy.basicProperties` setting; other runs use the default Basic view, or the JSON list
+of row keys in the `WTK_SNAPSHOT_PROPERTIES` environment variable. The snapshot reuses the test's
+inspector session (it never attaches one), stops after 8 seconds or 3,000 objects and then says it
+is truncated, never keeps the text of an object named like a password or secret, and leaves out UI
+Automation rows.
 
 `wtk run --no-report` (plain pytest: `--wtk-no-report`) disables automatic failure
 and step screenshots, UI tree evidence, replays and saved-object previews, as well
