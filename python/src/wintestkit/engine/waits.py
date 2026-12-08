@@ -98,6 +98,7 @@ def wait_until[T](
         suffix = f" (waited {timeout:.1f}s)" if timeout else ""
         last_error.message += suffix
         last_error.args = (last_error.message,)
+        last_error.waited = _clock() - start
         raise last_error
     # Descriptions may include a locator after the test author's element name.
     import re

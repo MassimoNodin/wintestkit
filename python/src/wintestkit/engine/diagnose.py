@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -340,7 +341,15 @@ def diagnose_window(
     )
 
 
-def _link_checks(link: Locator, info: ElementInfo) -> list[tuple[str, Any, str]]:
+# WPF text values a diagnosis reads for every candidate; one it could not read is reported as such,
+# not taken as matching.
+_DIAGNOSED_TEXT = frozenset({"clr:Name", "wpf:Text", "wpf:NameText"})
+NOT_READ = "(not read)"
+
+
+def _link_checks(link: Locator, info: ElementInfo) -> list[tuple[str, Any, str | None]]:
+    """``(property, expected, actual)`` for each property the link compares; ``actual`` is ``None``
+    for a WPF text value that could not be read for this element."""
     __tracebackhide__ = True
     managed = dict(info.managed_values)
     managed["wpf:AutomationId"] = info.automation_id
@@ -350,9 +359,9 @@ def _link_checks(link: Locator, info: ElementInfo) -> list[tuple[str, Any, str]]
         ("class", link.class_name, info.class_name),
         ("type", link.control_type, info.control_type),
         *(
-            (key, value, managed[key])
+            (key, value, managed.get(key))
             for key, value in link.where
-            if isinstance(value, str) and key in managed
+            if isinstance(value, str | re.Pattern) and (key in managed or key in _DIAGNOSED_TEXT)
         ),
     ]
 
@@ -364,6 +373,9 @@ def _score_link(link: Locator, info: ElementInfo) -> tuple[int, tuple[Mismatch, 
     mismatches: list[Mismatch] = []
     for prop, expected, actual in _link_checks(link, info):
         if expected is None:
+            continue
+        if actual is None:
+            mismatches.append(Mismatch(prop, describe_matcher(expected), NOT_READ))
             continue
         if prop == "type":
             ok = expected == actual
@@ -395,11 +407,16 @@ def _name_similarity(link: Locator, info: ElementInfo) -> float:
     __tracebackhide__ = True
     best = 0.0
     for alternative in expand_alternatives(link):
-        ratios = [
-            SequenceMatcher(None, expected.lower(), actual.lower()).ratio()
-            for prop, expected, actual in _link_checks(alternative, info)
-            if prop not in {"class", "type"} and isinstance(expected, str) and actual
-        ]
+        ratios: list[float] = []
+        for prop, expected, actual in _link_checks(alternative, info):
+            if prop in {"class", "type"} or not isinstance(expected, str):
+                continue
+            if not actual and prop in {"wpf:Text", "wpf:NameText"}:
+                # An unread or empty WPF text (a header holding an object, say): the UI Automation
+                # name usually shows what the user sees.
+                actual = info.name
+            if actual:
+                ratios.append(SequenceMatcher(None, expected.lower(), actual.lower()).ratio())
         if ratios:
             best = max(best, sum(ratios) / len(ratios))
     return best
@@ -514,7 +531,11 @@ def diagnose_not_found(
     if diagnostic_elements is not None and link.tree == "objects":
         if filtered:
             kind = "named" if filtered == "clr:Name" else "text-bearing"
-            depth = f" within {link.depth} levels" if link.depth is not None else " at any depth"
+            depth = (
+                f" within {link.depth} level{'' if link.depth == 1 else 's'}"
+                if link.depth is not None
+                else " at any depth"
+            )
             searched = f"{len(descendants)} {kind} objects{depth} (first 200 at most)"
         else:
             searched += f" (first 200 objects within {min(link.depth or 12, 12)} levels at most)"

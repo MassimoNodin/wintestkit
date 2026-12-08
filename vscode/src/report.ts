@@ -66,6 +66,29 @@ export async function waitForFile(
   return false;
 }
 
+interface ReportMessage {
+  type?: unknown;
+  theme?: unknown;
+  file?: unknown;
+  line?: unknown;
+}
+
+/** Opens a source file the report links to (where a test failed) at a 1-based line, beside the report. */
+export async function openReportSource(file: unknown, line: unknown): Promise<void> {
+  if (typeof file !== "string" || !path.isAbsolute(file)) return;
+  const row = typeof line === "number" && Number.isInteger(line) && line > 0 ? line - 1 : 0;
+  const position = new vscode.Position(row, 0);
+  try {
+    await vscode.window.showTextDocument(vscode.Uri.file(file), {
+      viewColumn: vscode.ViewColumn.Beside,
+      selection: new vscode.Range(position, position),
+      preview: false,
+    });
+  } catch (error) {
+    void vscode.window.showErrorMessage(`Cannot open ${file}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 export function failureMessage(failed: number): string {
   return `${failed} ${failed === 1 ? "test" : "tests"} failed.`;
 }
@@ -200,9 +223,10 @@ export class Reports {
           localResourceRoots: [vscode.Uri.file(dir)],
         },
       );
-      panel.webview.onDidReceiveMessage((message: { type?: unknown; theme?: unknown }) => {
+      panel.webview.onDidReceiveMessage((message: ReportMessage) => {
         if (message?.type === "wtk-theme" && isReportTheme(message.theme))
           void this.state?.update(REPORT_THEME_KEY, message.theme);
+        else if (message?.type === "wtk-open") void openReportSource(message.file, message.line);
         else if (message?.type === "wtk-export")
           void this.exportHtml().catch((error) =>
             vscode.window.showErrorMessage(`Cannot export the report: ${String(error)}`),

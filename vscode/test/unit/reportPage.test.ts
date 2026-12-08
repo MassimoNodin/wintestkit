@@ -7,6 +7,7 @@ import {
   buildReportHtml,
   readResults,
   scriptSafeJson,
+  OBJECTS_LIMIT,
   TREE_TEXT_LIMIT,
 } from "../../src/reportPage";
 
@@ -96,6 +97,26 @@ describe("report page built from results.json", () => {
     expect(tests[1].treeTextTruncated).toBe(true);
     expect((tests[1].treeText as string).length).toBe(TREE_TEXT_LIMIT);
     for (const untouched of tests.slice(2)) expect(untouched).not.toHaveProperty("treeText");
+  });
+
+  it("embeds each WPF object snapshot whole, only from inside the report folder", async () => {
+    await mkdir(path.join(dir, "artifacts"));
+    const snapshot = { version: 1, columns: [], objects: 1, processes: [{ pid: 1, roots: [{ t: "Window", l: "WPFObject(\"Window\")" }] }] };
+    await writeFile(path.join(dir, "artifacts", "objects.json"), JSON.stringify(snapshot));
+    await writeFile(path.join(dir, "artifacts", "big.json"), JSON.stringify({ pad: "x".repeat(OBJECTS_LIMIT) }));
+    await writeFile(path.join(dir, "artifacts", "bad.json"), "{");
+    await save({
+      version: 1,
+      tests: [
+        { id: "a", objectsSnapshot: "artifacts/objects.json" },
+        { id: "b", objectsSnapshot: "artifacts/big.json" },
+        { id: "c", objectsSnapshot: "artifacts/bad.json" },
+        { id: "d", objectsSnapshot: "../outside.json" },
+      ],
+    });
+    const tests = embedded(await buildReportHtml(dir, "<script type=\"application/json\" id=\"wtk-data\">__WTK_DATA__</script>")).tests;
+    expect(tests[0].objectsTree).toEqual(snapshot);
+    for (const left of tests.slice(1)) expect(left).not.toHaveProperty("objectsTree");
   });
 
   it("rejects missing or unsupported results", async () => {

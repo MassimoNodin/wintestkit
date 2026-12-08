@@ -107,6 +107,39 @@ tr.failed td.n{color:var(--red)}
 tr.notrun td{color:var(--faint)}
 .stepsub{display:block;font-weight:400;font-size:12px;color:var(--muted);font-family:var(--mono)}
 tr.failed .stepsub{color:var(--red);opacity:.85}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.chip.soft{background:var(--soft);color:var(--muted)}
+.headline{font-size:16px;font-weight:600;margin:0 0 4px;overflow-wrap:anywhere}
+.advice{color:var(--muted);margin:0 0 14px}
+.facts{display:grid;grid-template-columns:88px minmax(0,1fr);gap:9px 14px;margin:0 0 14px;font-size:13.5px}
+.facts>dt{color:var(--muted);font-weight:600}
+.facts>dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.facts .mono{font-size:12.5px}
+.where{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.where+.where{margin-top:10px}
+.where .path{font-family:var(--mono);font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
+.where.caller .path{font-weight:400}
+.where .fn{color:var(--muted)}
+.where .code{flex-basis:100%;display:block;font-family:var(--mono);font-size:12.5px;background:var(--soft);border-left:3px solid var(--red);padding:5px 9px;border-radius:0 5px 5px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.where.caller .code{border-left-color:var(--line)}
+.btn.sm{padding:2px 8px;font-size:12px;gap:5px}
+.locs{display:flex;flex-direction:column;gap:3px}
+.locs code{font-family:var(--mono);font-size:12.5px;overflow-wrap:anywhere}
+.locs code+code{color:var(--muted)}
+details.full{margin:0 0 16px}
+details.full summary{cursor:pointer;color:var(--muted);font-size:13px}
+details.full pre{margin:8px 0 0;font-family:var(--mono);font-size:12px;background:var(--soft);padding:8px 10px;border-radius:5px;max-height:260px;overflow:auto}
+.steps table{table-layout:fixed}
+.steps td{overflow:hidden}
+.stepname{display:block;overflow-wrap:anywhere}
+.stepsub.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stepsub.bad{color:var(--red)}
+tr.failed .why{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font-weight:400;font-size:12.5px;margin-top:4px}
+tr.failed .why .mono{font-size:12px;overflow-wrap:anywhere;min-width:0}
+.btn.sm.inline{color:var(--ink);font-weight:400;padding:1px 7px}
+.broke.noshot{grid-template-columns:minmax(0,1fr)}
+.cmp .kv{grid-template-columns:minmax(0,1fr);gap:1px;padding:4px 0 0;font-size:12.5px}
+.cmp .kv dd{overflow-wrap:anywhere;word-break:normal;margin-bottom:4px}
 .skipbox{padding:18px}
 .passnote{padding:14px 18px;color:var(--muted);border-top:1px solid var(--line)}
 
@@ -166,6 +199,10 @@ tr.failed .stepsub{color:var(--red);opacity:.85}
 .tnode .aid{color:var(--faint);font-family:var(--mono);font-size:11.5px}
 .tnode .flag{font-size:12px;color:var(--faint)}
 .tnode .target{display:flex;margin-left:auto;font-size:11.5px;color:var(--blue);font-weight:500}
+.tnode.scope{box-shadow:inset 3px 0 var(--blue);font-weight:600}
+.ttree.wpf{max-height:min(58vh,640px);overflow:auto;margin-bottom:12px}
+.tnote{font-size:12.5px;margin:0 0 8px}
+.pgroup{font-size:12px;font-weight:600;color:var(--muted);padding:8px 14px 0;text-transform:uppercase;letter-spacing:.04em}
 mark{background:#ffe58a;color:#000;border-radius:2px}
 
 /* output */
@@ -345,6 +382,104 @@ const ICON={
 
 
 
+/* ---------- source links ---------- */
+/* A source position is {file, absoluteFile, line} with a zero-based line, as the run records it. */
+const slash=value=>String(value||'').replace(/\\/g,'/');
+function testSource(test){
+  let file=test.absoluteFile;
+  if(!file&&RUN.root&&!test.file.startsWith('../'))file=slash(RUN.root).replace(/\/$/,'')+'/'+test.file;
+  return file?{absoluteFile:file,file:test.file,line:test.line-1,function:test.name}:null;
+}
+function displayPath(frame){
+  const file=slash(frame.absoluteFile),root=slash(RUN.root).replace(/\/$/,'');
+  if(file&&root&&file.toLowerCase().startsWith(root.toLowerCase()+'/'))return file.slice(root.length+1);
+  return file||slash(frame.file).replace(/^(\.\.\/)+/,'');
+}
+const sourceText=frame=>`${displayPath(frame)}:${Number(frame.line||0)+1}`;
+/* In VS Code the extension opens the file beside the report; a saved report links with vscode:// URLs. */
+function openSource(frame,label='Open',className='btn sm'){
+  const file=slash(frame?.absoluteFile);if(!file)return null;
+  const line=Number(frame.line||0)+1,title=`Open ${sourceText(frame)} in the editor`;
+  if(theme.inVsCode)return el('button',{class:className,type:'button',title,onclick:event=>{event.stopPropagation();theme.post({type:'wtk-open',file,line})}},svg(ICON.code),label);
+  return el('a',{class:className,title,onclick:event=>event.stopPropagation(),href:'vscode://file/'+encodeURI(file).replace(/#/g,'%23').replace(/\?/g,'%3F')+':'+line},svg(ICON.code),label);
+}
+
+/* ---------- failure summary ---------- */
+/* Calls back for each character outside quoted strings, with its bracket depth; false stops. */
+function scan(value,callback){let depth=0,quoted=false;
+  for(let i=0;i<value.length;i++){const c=value[i];
+    if(quoted){if(c==='\\')i++;else if(c==='"')quoted=false;continue}
+    if(c==='"'){quoted=true;continue}
+    if('[({'.includes(c))depth++;else if('])}'.includes(c))depth--;
+    if(callback(i,depth)===false)return}}
+function findTop(value,needle,depth=0){let found=-1;scan(value,(i,d)=>{if(d===depth&&value.startsWith(needle,i)){found=i;return false}});return found}
+function splitTop(value,separator='; '){const parts=[];let start=0;
+  scan(value,(i,d)=>{if(d===0&&value.startsWith(separator,i)){parts.push(value.slice(start,i));start=i+separator.length}});
+  parts.push(value.slice(start));return parts.map(part=>part.trim()).filter(Boolean)}
+/* `Window[…] >> Kind[a, within=Kind[b]]` as the element first, then each ancestor it is searched in. */
+function locatorLines(locator){
+  let value=String(locator||''),windowPart='';const lines=[];
+  const arrow=findTop(value,' >> ');if(arrow>=0){windowPart=value.slice(0,arrow);value=value.slice(arrow+4)}
+  for(let guard=0;value&&guard<12;guard++){
+    const at=findTop(value,', within=',1);
+    if(at<0||!value.endsWith(']')){lines.push(value);break}
+    lines.push(value.slice(0,at)+']');value=value.slice(at+9,-1)}
+  if(windowPart)lines.push(windowPart);
+  return lines}
+const NOT_READ='(not read)';
+const WAITED=/\s*\(waited (\d+(?:\.\d+)?)s\)\s*$/;
+function mismatchText(mismatch){
+  return mismatch.actual===NOT_READ?`${mismatch.property} could not be read (wanted ${mismatch.expected})`:`${mismatch.property} is ${mismatch.actual}, wanted ${mismatch.expected}`}
+function describeCandidate(candidate){const info=candidate?.info||{};
+  return [info.controlType||'Element',info.name?JSON.stringify(info.name):'',info.automationId?'#'+info.automationId:''].filter(Boolean).join(' ')}
+/* The failure in a few lines: what happened, what to try, and the facts that explain it. */
+function summarize(test){
+  const error=test.error,diagnostic=test.diagnostic,full=text(error.message||test.message||'').replace(/\r\n/g,'\n');
+  let message=full,waited=null;
+  const lines=message.split('\n'),first=lines[0]||'',w=first.match(WAITED)||message.match(WAITED);
+  if(w){waited=Number(w[1]);message=message.replace(WAITED,'')}
+  const at=message.indexOf('\nDetails: ');
+  const head=(at>=0?message.slice(0,at):message.split('\n')[0]).replace(WAITED,'');
+  const rest=at>=0?message.slice(at+10):message.split('\n').slice(1).join('\n');
+  const sentence=head.match(/^(.+?[.!?])\s+([A-Z][\s\S]*)$/);
+  const summary={headline:sentence?sentence[1]:head,advice:sentence?sentence[2]:'',waited,full,facts:[]};
+  if(!diagnostic){if(rest.trim())summary.facts.push(['Details',rest.trim()]);return summary}
+  const facts={};
+  for(const part of splitTop(rest.split('\n')[0])){
+    if(/^locator /.test(part)||/^searched in /.test(part))continue;
+    if(/^searched \d/.test(part)){facts.Searched=part.replace(/^searched /,'').replace(/\s*\(closest: .*\)$/,'');continue}
+    if(/^failed step /.test(part)){facts['Failed step']=part.replace(/^failed step /,'');continue}
+    if(/^(children|the parent has no)/.test(part)){facts['Found there']=part;continue}
+    (facts.Details||=[]).push(part)}
+  summary.facts.push(['Looked for',locatorLines(diagnostic.locator||error.locator)]);
+  if(diagnostic.searchedIn)summary.facts.push(['In',diagnostic.searchedIn]);
+  if(facts['Found there'])summary.facts.push(['Found there',facts['Found there']]);
+  if(facts.Searched)summary.facts.push(['Searched',facts.Searched]);
+  const candidates=diagnostic.candidates||[];
+  if(diagnostic.kind==='ambiguous')summary.facts.push(['Matches',`${diagnostic.matchCount} elements: `+candidates.slice(0,3).map(describeCandidate).join(', ')+(diagnostic.matchCount>3?', …':'')]);
+  else if(candidates.length){const best=candidates[0],differs=(best.mismatches||[]).map(mismatchText);
+    summary.facts.push(['Closest',describeCandidate(best)+(differs.length?' — '+differs.join('; '):'')])}
+  if(facts['Failed step'])summary.facts.push(['Failed step',facts['Failed step']]);
+  if(facts.Details)summary.facts.push(['Details',facts.Details.join('; ')]);
+  if(diagnostic.hint)summary.facts.push(['Hint',diagnostic.hint]);
+  return summary}
+/* Where it failed: the deepest project frame first, then the calls that led there. */
+function failureFrames(test){
+  const location=test.location;if(!location)return [];
+  const frames=Array.isArray(location.frames)&&location.frames.length?location.frames:[location];
+  return frames.slice().reverse()}
+function whereView(test){
+  const frames=failureFrames(test);
+  if(!frames.length){const own=testSource(test);return own?el('div',{class:'where'},el('span',{class:'path',text:sourceText(own)}),openSource(own)):el('span',{class:'muted',text:'Outside the test code'})}
+  const shown=frames.slice(0,3);
+  return el('div',{},...shown.map((frame,index)=>el('div',{class:'where'+(index?' caller':'')},
+    index?el('span',{class:'muted',text:'called from'}):null,
+    el('span',{class:'path',text:sourceText(frame)}),frame.function?el('span',{class:'fn',text:'in '+frame.function}):null,openSource(frame),
+    frame.code?el('code',{class:'code',text:frame.code}):null)),
+    frames.length>shown.length?el('div',{class:'muted',text:`and ${frames.length-shown.length} more call${frames.length-shown.length>1?'s':''}`}):null)}
+function factValue(label,value){
+  if(Array.isArray(value)&&label==='Looked for')return el('div',{class:'locs'},...value.map((line,index)=>el('code',{},index?(index===value.length-1&&/^Window\b/.test(line)?'in ':'within '):'',line)));
+  return el('span',{class:label==='Closest'||label==='Found there'||label==='Failed step'?'mono':null,text:Array.isArray(value)?value.join('\n'):value})}
 const DATA=JSON.parse(document.getElementById('wtk-data').textContent);
 const RUN={started:DATA.startedAt,finished:DATA.finishedAt,duration:DATA.duration||0,env:DATA.environment||{},root:DATA.root||'',command:DATA.command};
 const status=value=>value==='error'?'failed':['passed','failed','skipped','not_run'].includes(value)?value:'skipped';
@@ -365,6 +500,10 @@ const TESTS=(Array.isArray(DATA.tests)?DATA.tests:[]).map((raw,index)=>{
   while(diagnostic?.within&&!diagnostic.candidates?.length)diagnostic=diagnostic.within;
   error.kind=diagnostic?.kind||error.kind||(/assert/i.test(error.type)?'assertion':'unknown');
   error.locator=diagnostic?.locator||error.locator||failed?.loc||'';
+  const summary=summarize({error,diagnostic,message:raw.message});
+  /* Older runs did not list a failure outside any step (a lookup, a read, an assert): add its row. */
+  if((raw.outcome==='failed'||raw.outcome==='error')&&!failed&&raw.error)
+    steps.push({seq:Math.max(0,...steps.map(step=>Number(step.seq)||0))+1,action:'',target:'',status:'failed',name:summary.headline,loc:error.locator,dur:0,shot:null,error:raw.error,synthetic:true});
   const frames=(raw.replay?.frames||[]).filter(frame=>typeof frame.path==='string');
   const replayStart=raw.replay?.startedAt;
   let elapsed=0;
@@ -377,7 +516,7 @@ const TESTS=(Array.isArray(DATA.tests)?DATA.tests:[]).map((raw,index)=>{
   });
 
   return {...raw,id:raw.id||'test-'+index,file:(raw.id?.split('::')[0]||raw.file||'Unknown file').replace(/\\/g,'/'),status:status(raw.outcome),dur:Number(raw.duration)||0,
-    frames,line:Number(raw.line||0)+1,name:raw.name||raw.id||'Unnamed test',steps,error,diagnostic,hasReplay:frames.length>0,
+    frames,line:Number(raw.line||0)+1,name:raw.name||raw.id||'Unnamed test',steps,error,diagnostic,summary,hasReplay:frames.length>0,
     failureShot:raw.screenshots?.[0]||failed?.screenshot||failed?.shot,skip:text(raw.message)||'No skip reason was recorded.',
     entries:Array.isArray(raw.log)?raw.log:[],
     out:Object.fromEntries(['stdout','stderr','log'].map(key=>[key,text(key==='log'?(raw.capturedLog||(!Array.isArray(raw.log)?raw.log:'')):raw[key]).replace(/\r\n/g,'\n').replace(/\n$/,'').split('\n').filter((line,i,all)=>line||all.length>1)]))};
@@ -385,18 +524,14 @@ const TESTS=(Array.isArray(DATA.tests)?DATA.tests:[]).map((raw,index)=>{
 const FILES=[];
 for(const test of TESTS){let group=FILES.find(group=>group.file===test.file);if(!group){group={file:test.file,tests:[]};FILES.push(group)}group.tests.push(test)}
 function properties(rows,className='kv'){return el('dl',{class:className},...rows.flatMap(([label,value,bad])=>[el('dt',{text:label}),el('dd',{text:text(value)||'\u2014',class:bad?'bad':null})]))}
-function editorLink(test){
-  let file=test.absoluteFile;
-  if(!file&&RUN.root&&!test.file.startsWith('../'))file=RUN.root.replace(/[\\/]$/,'')+'/'+test.file;
-  if(!file)return null;
-  return 'vscode://file/'+encodeURI(file.replace(/\\/g,'/')).replace(/#/g,'%23').replace(/\?/g,'%3F')+':'+test.line;
-}
 /* ---------- state ---------- */
-const st={sel:null,panel:null,open:true,view:'test',frame:0,out:null,cand:0,collapsed:new Set(),q:'',treeSel:null,treeQ:'',playing:null,at:0,speed:1,spacing:'time'};
+const st={sel:null,panel:null,open:true,view:'test',frame:0,out:null,cand:0,collapsed:new Set(),q:'',treeSel:null,treeQ:'',treeKind:null,wpfOpen:null,playing:null,at:0,speed:1,spacing:'time'};
 const byId=id=>TESTS.find(t=>t.id===id);
 const cur=()=>byId(st.sel);
 const failIdx=t=>t.steps?t.steps.findIndex(s=>s.status==='failed'):-1;
-const errorKind=type=>({ExpectationError:'Check failed',ElementNotFoundError:'Element not found',WindowNotFoundError:'Window not found',AmbiguousElementError:'Multiple elements found',WaitTimeoutError:'Timed out',ActionError:'Action failed',ConfigError:'Settings problem',AppError:'App problem',InspectorError:'Inspector problem'})[type]||'Test failed';
+const errorKind=type=>({ExpectationError:'Check failed',AssertionError:'Assertion failed',ElementNotFoundError:'Element not found',WindowNotFoundError:'Window not found',AmbiguousElementError:'Multiple elements found',InvalidLocatorError:'Invalid locator',ElementTypeError:'Wrong kind of control',WaitTimeoutError:'Timed out',ActionError:'Action failed',ConfigError:'Settings problem',AppError:'App problem',AppNotRunningError:'App not running',InspectorError:'Inspector problem'})[type]||'Test failed';
+const shortType=name=>String(name||'').split(/[.+]/).pop();
+const auditText=audit=>`${audit.operation==='setProperty'?'set':'call'} ${shortType(audit.typeFullName)}.${String(audit.memberKey||'').replace(/\bSystem\./g,'')} · ${audit.outcome}${audit.reason?' — '+audit.reason:''}`;
 const PANELS=[['diagnostics','Diagnostics'],['tree','UI Tree'],['output','Output'],['details','Details']];
 
 function writeHash(){const p=new URLSearchParams({t:st.sel,p:st.panel});if(!st.open)p.set('closed','1');if(st.view==='replay'){p.set('v','replay');p.set('at',st.at.toFixed(2));if(st.spacing==='steps')p.set('sp','steps')}history.replaceState(null,'',location.href.split('#')[0]+'#'+p)}
@@ -440,17 +575,22 @@ function renderNav(){
 
 function renderMain(){
  const test=cur(),main=$('#main');main.replaceChildren();main.scrollTop=0;
- const link=editorLink(test);
+ const own=testSource(test);
  main.append(el('div',{class:'title'},el('h1',{text:test.name}),el('span',{class:'badge '+test.status},svg(ICON[test.status]),test.outcome==='error'?'Error':test.status[0].toUpperCase()+test.status.slice(1)),
    el('div',{class:'actions'},el('button',{class:'btn',onclick:event=>copy(`pytest "${test.id}"`,event.currentTarget)},svg(ICON.copy),'Copy rerun command'),
-    link?el('a',{class:'btn',href:link},svg(ICON.code),'Open in VS Code'):null)));
+    own?openSource(own,'Open test','btn'):null)));
  main.append(el('div',{class:'meta'},el('span',{text:'File: '+test.file+':'+test.line}),el('span',{text:'Duration: '+fmt(test.dur)}),test.markers?.length?el('span',{text:'Markers: '+test.markers.join(', ')}):null));
  if(test.status==='failed'){
-  const index=failIdx(test),step=test.steps[index],error=test.error;
-  main.append(el('div',{class:'card broke'},el('div',{},el('h3',{},svg(ICON.failed),'What broke'),
-   el('div',{class:'field'},el('p',{class:'lbl',text:'Problem'}),el('span',{class:'chip',text:errorKind(error.type)})),
-   el('div',{class:'field'},el('p',{class:'lbl',text:'Message'}),el('div',{text:error.message})),
-   el('div',{class:'field'},el('p',{class:'lbl',text:'Failed at'}),el('div',{text:step?`Step ${index+1}: ${step.name}`:test.location?`${test.location.file}:${Number(test.location.line)+1}`:'Outside a recorded step'}),error.locator?el('code',{class:'loc mono',text:error.locator}):null),
+  const index=failIdx(test),step=test.steps[index],error=test.error,summary=test.summary;
+  const facts=[...summary.facts];
+  if('expected' in error||'actual' in error)facts.unshift(['Expected',text(error.expected)],['Actual',text(error.actual)]);
+  main.append(el('div',{class:'card broke'+(test.failureShot?'':' noshot')},el('div',{},el('h3',{},svg(ICON.failed),'What broke'),
+   el('div',{class:'chips'},el('span',{class:'chip',text:errorKind(error.type)}),summary.waited!=null?el('span',{class:'chip soft',text:`waited ${summary.waited.toFixed(1)} s`}):null,
+    step?el('span',{class:'chip soft',text:`step ${index+1} of ${test.steps.length}`}):null),
+   el('p',{class:'headline',text:summary.headline}),summary.advice?el('p',{class:'advice',text:summary.advice}):null,
+   el('dl',{class:'facts'},el('dt',{text:'Where'}),el('dd',{},whereView(test)),
+    ...facts.flatMap(([label,value])=>[el('dt',{text:label}),el('dd',{},factValue(label,value))])),
+   summary.full!==summary.headline?el('details',{class:'full'},el('summary',{text:'Full error message'}),el('pre',{text:summary.full})):null,
    test.hasReplay?el('button',{class:'btn primary',onclick:()=>openReplay(Math.max(0,index))},'Open Test Replay',svg(ICON.arrow)):null),
    test.failureShot?el('div',{class:'shotbox'},image(test.failureShot,'Screen at the moment of failure'),el('div',{class:'shotcap',text:'Screen at the moment of failure'})):null));
  }
@@ -465,29 +605,35 @@ function renderMain(){
  const body=el('tbody');
  const bySeq=new Map(test.steps.map(step=>[step.seq,step]));
  const depth=item=>{let n=0,p=item.parent,seen=new Set();while(p!=null&&bySeq.has(p)&&!seen.has(p)){seen.add(p);n++;p=bySeq.get(p).parent}return n};
- const timeline=[...test.steps.map((step,index)=>({step,index,time:step.start||0})),...test.entries.map(entry=>({entry,time:entry.timestamp||0}))].sort((a,b)=>a.time-b.time);
+ const timeline=[...test.steps.map((step,index)=>({step,index,time:step.synthetic?Infinity:step.start||0})),...test.entries.map(entry=>({entry,time:entry.timestamp||0}))].sort((a,b)=>a.time-b.time);
  timeline.forEach(({step,index,entry})=>{
   if(entry){const img=entry.picture?image(entry.picture,entry.text):null;const link=img?el('a',{href:img.getAttribute('src'),target:'_blank',rel:'noopener'},img):null;
    body.append(el('tr',{class:entry.level==='warning'?'warning':entry.level==='error'?'error':''},el('td',{}),el('td',{}),el('td',{style:`padding-left:${12+depth(entry)*20}px`},el('span',{text:(entry.level==='warning'?'Warning: ':entry.level==='error'?'Error: ':'')+entry.text}),entry.skipped?el('span',{class:'stepsub',text:'Picture skipped'}):null,Object.keys(entry.details||{}).length?el('span',{class:'stepsub',text:text(entry.details)}):null,link),el('td',{})));return}
-  body.append(el('tr',{class:step.status+(step.shot?' click':''),tabindex:step.shot?'0':null,onclick:step.shot?()=>openReplay(index):null},el('td',{class:'n',text:index+1}),el('td',{class:'st'},svg(ICON[step.status])),el('td',{style:`padding-left:${12+depth(step)*20}px`},step.name,step.loc?el('span',{class:'stepsub',text:step.loc}):null,...(step.audits||[]).map(audit=>el('span',{class:'stepsub',text:[audit.operation,audit.typeFullName,audit.memberKey,audit.outcome,audit.authorization||'',audit.reason||'',audit.timestampUtc].join(' | ')}))),el('td',{class:'d',text:step.status==='not_run'?'Not run':fmt(step.dur)})));
+  const failure=step.status==='failed'&&index===failIdx(test),frame=failure?failureFrames(test)[0]:null;
+  const why=failure?el('span',{class:'why'},`${errorKind((step.error||test.error).type)}`,test.summary.waited!=null?` after ${test.summary.waited.toFixed(1)} s`:'',
+    frame?' at ':'',frame?el('span',{class:'mono',text:sourceText(frame)}):null,frame?openSource(frame,'Open','btn sm inline'):null):null;
+  body.append(el('tr',{class:step.status+(step.shot?' click':''),tabindex:step.shot?'0':null,onclick:step.shot?()=>openReplay(index):null},el('td',{class:'n',text:index+1}),el('td',{class:'st'},svg(ICON[step.status])),el('td',{style:`padding-left:${12+depth(step)*20}px`},
+    el('span',{class:'stepname',title:step.name,text:step.name}),step.loc?el('span',{class:'stepsub one',title:step.loc,text:step.loc}):null,...(step.audits||[]).map(audit=>el('span',{class:'stepsub one'+(audit.outcome==='performed'?'':' bad'),title:[audit.operation,audit.typeFullName,audit.memberKey,audit.outcome,audit.authorization||'',audit.reason||'',audit.timestampUtc].filter(Boolean).join(' · '),text:auditText(audit)})),why),
+    el('td',{class:'d',text:step.status==='not_run'?'Not run':step.synthetic?'–':fmt(step.dur)})));
  });
- main.append(el('div',{class:'card'},el('h3',{text:'Test Steps'}),timeline.length?el('table',{},el('thead',{},el('tr',{},...['#','Status','Step','Duration'].map(label=>el('th',{text:label})))),body):el('div',{class:'passnote',text:'No steps were recorded.'})));
+ main.append(el('div',{class:'card steps'},el('h3',{text:'Test Steps'}),timeline.length?el('table',{},el('thead',{},el('tr',{},...[['#','n'],['Status','st'],['Step',''],['Duration','d']].map(([label,className])=>el('th',{class:className||null,text:label})))),body):el('div',{class:'passnote',text:'No steps were recorded.'})));
 }
 function diagView(test,panel){
  if(test.status!=='failed')return nothing(panel,test.status==='passed'?'This test passed, so there is nothing to diagnose.':'This test was skipped.');
  const error=test.error,diagnostic=test.diagnostic;
  if(diagnostic){
-  panel.append(properties([['Problem',diagnostic.message],['Searched',diagnostic.searchedIn],['Matches',diagnostic.matchCount]],'kv soft'));
+  panel.append(properties([['Problem',test.summary.headline],['Searched in',diagnostic.searchedIn],['Matches',diagnostic.matchCount]],'kv soft'));
   const suggestion=diagnostic.suggestion||error.suggestion;
   if(diagnostic.hint||suggestion){const code=typeof suggestion==='string'?suggestion:suggestion?.code;panel.append(el('div',{class:'hint'},text(diagnostic.hint),code?el('code',{class:'loc mono',text:code}):null,code?el('button',{class:'btn',onclick:event=>copy(code,event.currentTarget)},svg(ICON.copy),'Copy locator'):null))}
   panel.append(el('div',{class:'sec',text:diagnostic.kind==='ambiguous'?'Elements that matched':'Closest matches'}));
   (diagnostic.candidates||[]).forEach((candidate,index)=>{
    const info=candidate.info||{},mismatches=candidate.mismatches||[],score=Number(candidate.score)||0;
    const percent=Math.max(0,Math.min(100,Math.round(score/Math.max(1,score+mismatches.length)*100)));
-   const rows=[['Name',info.name,'name'],['AutomationId',info.automationId,'id'],['Control type',info.controlType,'type'],['Class',info.className,'class'],['State',`${info.isEnabled===false?'Disabled':'Enabled'}, ${info.isOffscreen?'Offscreen':'Visible'}`,'state']];
+   const rows=[['Name',info.name,'name'],['AutomationId',info.automationId,'id'],['Control type',info.controlType,'type'],['Class',info.className,'class'],['State',`${info.isEnabled===false?'Disabled':'Enabled'}, ${info.isOffscreen?'Offscreen':'Visible'}`,'state'],
+    ...mismatches.filter(mismatch=>!['name','id','type','class'].includes(mismatch.property)).map(mismatch=>[mismatch.property,mismatch.actual,mismatch.property])];
    const bad=key=>mismatches.some(mismatch=>mismatch.property===key||mismatch.property.toLowerCase().replace(/_/g,'')===key.toLowerCase().replace(/_/g,''));
    const card=el('div',{class:'cand'+(index===st.cand?' on':''),onclick:()=>{st.cand=index;renderPanel()}},el('div',{class:'row'},el('span',{class:'rank',text:index+1}),el('span',{text:'Score'}),el('span',{class:'bar'},el('i',{style:`width:${percent}%`})),el('span',{class:'pct',text:percent+'%'})),properties(rows.map(([label,value,key])=>[label,value,bad(key)]),'props'));
-   if(index===st.cand)card.append(el('div',{class:'cmp'},el('div',{},el('h5',{text:'Your locator wants'}),el('code',{text:diagnostic.locator}),properties(mismatches.map(mismatch=>[mismatch.property,mismatch.expected]))),el('div',{},el('h5',{text:'This element has'}),properties(mismatches.length?mismatches.map(mismatch=>[mismatch.property,mismatch.actual,true]):rows.map(([label,value])=>[label,value])))));
+   if(index===st.cand)card.append(el('div',{class:'cmp'},el('div',{},el('h5',{text:'Your locator wants'}),mismatches.length?null:factValue('Looked for',locatorLines(diagnostic.locator)),properties(mismatches.map(mismatch=>[mismatch.property,mismatch.expected]))),el('div',{},el('h5',{text:'This element has'}),properties(mismatches.length?mismatches.map(mismatch=>[mismatch.property,mismatch.actual,true]):rows.map(([label,value])=>[label,value])))));
    panel.append(card);
   });
   for(const relocation of diagnostic.relocations||[])panel.append(el('div',{class:'hint'},el('b',{text:'Found elsewhere'}),properties(Object.entries(relocation))));
@@ -498,7 +644,99 @@ function diagView(test,panel){
  }
  else panel.append(el('pre',{text:text(error.traceback||test.message||error.message||error)}));
 }
+/* ---------- UI tree: WPF objects and UI Automation ---------- */
+const hasWpfTree=test=>!!test.objectsTree?.processes?.some(process=>process.roots?.length);
+function treeKind(test){
+ const wpf=hasWpfTree(test),uia=!!test.treeText;
+ if(st.treeKind==='wpf'&&wpf||st.treeKind==='uia'&&uia)return st.treeKind;
+ return wpf?'wpf':uia?'uia':null}
+function treeSubtitle(test){
+ return treeKind(test)==='wpf'?'The app\u2019s WPF object tree when the test failed, with the rows of your Spy Basic view. WPFObject steps and object-tree locators search this tree.'
+  :'The main window\u2019s UI Automation tree when the test failed. It has no WPF-only objects or WPF properties, so a WPF locator may match nothing here.'}
+/* Re-renders the panel without jumping back to its top, for clicks inside a long tree. */
+function keepScroll(change){const panel=$('#panel'),top=panel.scrollTop;change();renderPanel();panel.scrollTop=top}
 function treeView(test,panel){
+ const kind=treeKind(test);
+ if(!kind)return nothing(panel,'No UI tree was saved.');
+ if(hasWpfTree(test)&&test.treeText){
+  const count=test.objectsTree.objects;
+  panel.append(el('div',{class:'seg',role:'tablist','aria-label':'Tree'},
+   el('button',{role:'tab',class:kind==='wpf'?'on':'','aria-selected':String(kind==='wpf'),onclick:()=>{st.treeKind='wpf';st.treeSel=null;renderPanel()}},'WPF objects',el('span',{class:'ct',text:count})),
+   el('button',{role:'tab',class:kind==='uia'?'on':'','aria-selected':String(kind==='uia'),onclick:()=>{st.treeKind='uia';st.treeSel=null;renderPanel()}},'UI Automation')))}
+ (kind==='wpf'?wpfTreeView:uiaTreeView)(test,panel)}
+const BASIC_ORDER=['Standard','Extended','.NET','Win32 Window','UI Automation'];
+/* The snapshot as a flat list: one entry per object (and per process when there are several). */
+function wpfNodes(test){
+ if(test._wpf)return test._wpf;
+ const data=test.objectsTree,list=[],byKey=new Map(),columns=data.columns||[];
+ const several=data.processes.length>1;
+ const add=(node,depth,key,parent)=>{
+  const values=Object.fromEntries(columns.map((column,index)=>[column,node.v?.[index]]));
+  const entry={key,depth,parent,type:node.t||'Object',label:node.l||'',name:node.n||'',text:node.x||'',values,more:!!node.more,children:[]};
+  list.push(entry);byKey.set(key,entry);if(parent)byKey.get(parent).children.push(entry);
+  (node.c||[]).forEach((child,index)=>add(child,depth+1,key+'/'+index,key))};
+ data.processes.forEach((process,p)=>{
+  if(several){const key='p'+p;const entry={key,depth:0,parent:null,process:true,type:'Process',label:`Process("${String(process.process||'').replace(/\.exe$/i,'')}")`,name:'',text:'pid '+process.pid,values:{},children:[]};list.push(entry);byKey.set(key,entry);
+   process.roots.forEach((root,index)=>add(root,1,key+'/'+index,key))}
+  else process.roots.forEach((root,index)=>add(root,0,'p'+p+'/'+index,null))});
+ return test._wpf={list,byKey,columns}}
+/* Where the failed lookup searched (its #x:Name) and the closest match it reported. */
+function wpfMarks(test,list){
+ const diagnostic=test.diagnostic,marks=new Map();
+ const scope=(diagnostic?.searchedIn||'').match(/#([\w.]+)/)?.[1];
+ if(scope)for(const node of list)if(node.name===scope)marks.set(node.key,'scope');
+ const candidates=diagnostic?.kind==='ambiguous'?diagnostic.candidates||[]:(diagnostic?.candidates||[]).slice(0,1);
+ for(const {info} of candidates){if(!info)continue;
+  const type=String(info.className||'').split(/[.+]/).pop();
+  for(const node of list)if(!node.process&&node.type===type&&(info.name&&(node.text===info.name||node.values['.NET/WPFControlText']===info.name)||info.automationId&&(node.values['.NET/WPFControlAutomationId']===info.automationId||node.name===info.automationId)))marks.set(node.key,marks.get(node.key)||'hit')}
+ return marks}
+function wpfTreeView(test,panel){
+ const {list,byKey,columns}=wpfNodes(test),data=test.objectsTree,marks=wpfMarks(test,list);
+ st.wpfOpen||=new Map();
+ let open=st.wpfOpen.get(test.id),reveal=false;
+ if(!open){reveal=true;open=new Set(list.filter(node=>node.depth===0).map(node=>node.key));
+  const focus=[...marks].find(([,kind])=>kind==='scope')?.[0]||[...marks.keys()][0];
+  if(focus){for(let key=focus;key;key=byKey.get(key)?.parent)open.add(key);if(st.treeSel==null)st.treeSel=focus}
+  st.wpfOpen.set(test.id,open)}
+ if(st.treeSel!=null&&!byKey.has(st.treeSel))st.treeSel=null;
+ const query=st.treeQ.toLowerCase();
+ panel.append(el('label',{class:'search',style:'display:block;margin:0 0 10px'},el('input',{placeholder:'Search type, text or x:Name\u2026',value:st.treeQ,oninput:event=>{st.treeQ=event.target.value;const position=event.target.selectionStart;renderPanel();const input=$('#panel input');input.focus();input.setSelectionRange(position,position)}})));
+ const notes=[`${data.objects} objects in ${fmt(data.seconds)}`];
+ if(data.truncated)notes.push(`truncated: ${data.reason||'limit reached'}`);
+ panel.append(el('p',{class:'muted tnote',text:notes.join(' \u00b7 ')}));
+ const own=node=>[node.type,node.text,node.name,node.label].join(' ').toLowerCase().includes(query);
+ const shown=new Set();
+ if(query){for(const node of list)if(own(node))for(let key=node.key;key&&!shown.has(key);key=byKey.get(key)?.parent)shown.add(key)}
+ const highlight=value=>{const position=value.toLowerCase().indexOf(query);return query&&position>=0?[value.slice(0,position),el('mark',{text:value.slice(position,position+query.length)}),value.slice(position+query.length)]:[value]};
+ const box=el('div',{class:'ttree wpf'}),visibleKey=columns.indexOf('Standard/Visible')>=0?'Standard/Visible':null;
+ const walk=node=>{
+  if(query&&!shown.has(node.key))return;
+  const folded=!query&&!open.has(node.key),mark=marks.get(node.key);
+  const dim=visibleKey&&node.values[visibleKey]===false;
+  box.append(el('div',{class:'tnode'+(dim?' dim':'')+(mark==='hit'?' hit':'')+(mark==='scope'?' scope':'')+(st.treeSel===node.key?' sel':''),style:`padding-left:${6+node.depth*16}px`,title:node.label,onclick:()=>keepScroll(()=>{st.treeSel=node.key})},
+   el('button',{class:'tw','aria-label':folded?'Expand object':'Collapse object',style:'border:0;background:none;padding:0',onclick:event=>{event.stopPropagation();keepScroll(()=>{open.has(node.key)?open.delete(node.key):open.add(node.key)})}},node.children.length||node.more?svg(CHEV.replace('class="chev"',`class="chev" style="transform:rotate(${folded?-90:0}deg)"`)):null),
+   el('span',{class:'ct'},...highlight(node.type)),node.text?el('span',{},'"',...highlight(node.text),'"'):null,node.name?el('span',{class:'aid'},'#',...highlight(node.name)):null,
+   mark?el('span',{class:'target',title:mark==='scope'?'Where the failed lookup searched':'Closest match to your locator'},mark==='scope'?'searched here':svg(ICON.target)):null));
+  if(folded)return;
+  node.children.forEach(walk);
+  if(node.more&&!query)box.append(el('div',{class:'tnode dim',style:`padding-left:${22+(node.depth+1)*16}px`,text:'\u2026 not captured (snapshot limit)'}));
+ };
+ list.filter(node=>!node.parent).forEach(walk);panel.append(box);
+ /* The first time, show the object the failed lookup searched in (or its closest match) in the middle of the tree. */
+ if(reveal){const row=box.querySelector('.tnode.sel');if(row)(globalThis.requestAnimationFrame||setTimeout)(()=>{box.scrollTop=Math.max(0,row.offsetTop-box.offsetTop-box.clientHeight/2)})}
+ const selected=byKey.get(st.treeSel);
+ if(selected&&!selected.process){
+  /* As in the Spy, a row that does not apply to this object (a WinForms row, another control's helper, Win32 rows without a window) is left out. */
+  const always=new Set(['.NET/ClrClassName','.NET/ClrFullClassName','.NET/WPFControlName','.NET/WPFControlOrdinalNo','.NET/WPFControlText']);
+  const applies=key=>selected.values[key]!=null||key.startsWith('Standard/')||always.has(key);
+  const groups=BASIC_ORDER.map(group=>[group,columns.filter(column=>column.startsWith(group+'/')&&applies(column))]).filter(([,keys])=>keys.length);
+  panel.append(el('div',{class:'box'},el('h4',{},'Selected object',el('button',{class:'btn sm',style:'float:right',onclick:event=>copy(selected.values['Standard/FullName']||selected.label,event.currentTarget)},svg(ICON.copy),'Copy label')),
+   el('code',{class:'loc mono',style:'margin:10px 14px 0;display:block',text:selected.label}),
+   ...groups.map(([group,keys])=>el('div',{},el('div',{class:'pgroup',text:group}),properties(keys.map(key=>[key.slice(group.length+1),selected.values[key]==null?'':selected.values[key]]))))));
+ }
+ if(data.notCaptured?.length)panel.append(el('p',{class:'muted tnote',text:'Not in the snapshot: '+data.notCaptured.join(', ')+'.'}));
+}
+function uiaTreeView(test,panel){
  if(!test.treeText)return nothing(panel,'No UI tree was saved.');
  const query=st.treeQ.toLowerCase(),nodes=[],stack=[];
  for(const line of test.treeText.split(/\r?\n/)){
@@ -656,7 +894,7 @@ function renderRail(){
 function renderPanel(){
   const t=cur(),p=$('#panel');p.replaceChildren();p.scrollTop=0;
   const [k,l]=PANELS.find(x=>x[0]===st.panel);
-  const SUB={diagnostics:'Why the element lookup or check failed, and the closest matches.',tree:'The app\u2019s UI hierarchy when the test failed.',
+  const SUB={diagnostics:'Why the element lookup or check failed, and the closest matches.',tree:treeSubtitle(t),
     output:'What the test printed and logged.',details:'The machine and run this test ran on.'};
   p.append(el('div',{class:'phead'},el('h2',{text:l}),el('button',{class:'x','aria-label':'Close panel',onclick:()=>{st.open=false;render()}},svg(ICON.x))),el('p',{class:'psub',text:SUB[k]}));
   ({diagnostics:diagView,tree:treeView,output:outView,details:detailsView})[k](t,p)}

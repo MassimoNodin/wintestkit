@@ -1212,6 +1212,7 @@ class BoundControl(_BoundBase):
         app = getattr(page, "app", None)
         process = getattr(app, "process_name", None)
         location = f" in {friendly_app(process)}" if process else ""
+        target_name = self.qualname
         if isinstance(error, AmbiguousElementError):
             first = (
                 f"{self.qualname} matches {diagnostic.match_count} elements{location}. "
@@ -1233,7 +1234,9 @@ class BoundControl(_BoundBase):
         details = diagnostic.message.splitlines()
         tail = details[1:] if len(details) > 1 else [f"Details: {details[0]}"]
         updated = replace(diagnostic, message="\n".join([first, *tail]))
-        return type(error)(updated)
+        named = type(error)(updated)
+        named.subject = target_name
+        return named
 
     def _actionable(self, timeout: float | None) -> TargetElement:
         """Wait for the element as the ``actionability`` setting says.

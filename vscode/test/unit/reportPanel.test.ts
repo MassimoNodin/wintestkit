@@ -23,12 +23,16 @@ const mocks = vi.hoisted(() => ({
   ),
   openExternal: vi.fn(async () => true),
   pick: vi.fn(),
+  showText: vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined),
 }));
 
 vi.mock("vscode", () => ({
   Uri: { file: (fsPath: string) => ({ fsPath }) },
-  ViewColumn: { Active: -1 },
+  ViewColumn: { Active: -1, Beside: -2 },
+  Position: class { constructor(public line: number, public character: number) {} },
+  Range: class { constructor(public start: unknown, public end: unknown) {} },
   window: {
+    showTextDocument: (...args: unknown[]) => mocks.showText(...args),
     createWebviewPanel: vi.fn(() => {
       let onDispose: (() => void) | undefined;
       mocks.panel = {
@@ -167,6 +171,23 @@ describe("report panel", () => {
     expect(saved).toContain('"id":"t.py::a"');
     expect(saved).not.toContain("<base href=");
     expect(String(mocks.info.mock.calls[0][0])).not.toContain("keep that folder");
+  });
+
+  it("opens the source line a report link names beside the report, ignoring relative paths", async () => {
+    await saveResults();
+    await reports().preview(path.join(dir, "index.html"));
+    const file = path.join(dir, "pages", "home.py");
+    mocks.message?.({ type: "wtk-open", file, line: 22 });
+    await vi.waitFor(() => expect(mocks.showText).toHaveBeenCalledTimes(1));
+    expect(mocks.showText.mock.calls[0][0]).toEqual({ fsPath: file });
+    expect(mocks.showText.mock.calls[0][1]).toMatchObject({
+      viewColumn: -2,
+      preview: false,
+      selection: { start: { line: 21, character: 0 } },
+    });
+    mocks.message?.({ type: "wtk-open", file: "pages/home.py", line: 3 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(mocks.showText).toHaveBeenCalledTimes(1);
   });
 
   it("says where the screenshots live when the export leaves the report folder, and does nothing when cancelled", async () => {

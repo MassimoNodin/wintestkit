@@ -139,6 +139,13 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             "message": diagnostic["message"],
             "diagnostic": diagnostic,
         },
+        "SourceFrame": {
+            "file": "../pages/home.py",
+            "absoluteFile": "C:/project/pages/home.py",
+            "line": 21,
+            "function": "street",
+            "code": "return self.address.street",
+        },
     }
     rpc = {
         "ElementResult": element_result,

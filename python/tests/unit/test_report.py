@@ -132,6 +132,46 @@ def test_tree_is_embedded_without_mutating_saved_results(tmp_path: Path) -> None
     assert "<script>bad()" not in report.read_text(encoding="utf-8")
 
 
+def test_object_snapshot_is_recorded_and_embedded_whole_or_not_at_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.report import html
+
+    report = tmp_path / "report"
+    recorder = RunRecorder(report)
+    artifacts = report / "artifacts" / "t"
+    artifacts.mkdir(parents=True)
+    snapshot = {"version": 1, "columns": [], "objects": 1, "processes": [{"pid": 1, "roots": []}]}
+    (artifacts / "objects.json").write_text(json.dumps(snapshot), encoding="utf-8")
+    recorder.record(
+        {
+            "event": "collected",
+            "tests": [{"id": "t.py::t", "name": "t", "file": str(tmp_path / "t.py"), "line": 0}],
+        }
+    )
+    recorder.record(
+        {
+            "event": "test_end",
+            "id": "t.py::t",
+            "outcome": "failed",
+            "duration": 1.0,
+            "screenshots": [],
+            "artifactsDir": str(artifacts),
+        }
+    )
+    results = recorder.results()
+    assert results["tests"][0]["objectsSnapshot"] == "artifacts/t/objects.json"
+    page = write_report(report, results)
+    assert embedded_results(page.read_text(encoding="utf-8"))["tests"][0]["objectsTree"] == snapshot
+    monkeypatch.setattr(html, "OBJECTS_LIMIT", 10)
+    page = write_report(report, results)
+    assert "objectsTree" not in embedded_results(page.read_text(encoding="utf-8"))["tests"][0]
+    outside = {"tests": [{"id": "x", "objectsSnapshot": "../outside.json"}]}
+    (tmp_path / "outside.json").write_text("{}", encoding="utf-8")
+    page = write_report(report, outside)
+    assert "objectsTree" not in embedded_results(page.read_text(encoding="utf-8"))["tests"][0]
+
+
 def test_tree_embedding_is_bounded_and_rejects_outside_files(tmp_path: Path) -> None:
     report_dir = tmp_path / "report"
     report_dir.mkdir()
@@ -287,3 +327,43 @@ def test_log_event_matches_schema() -> None:
             },
         }
     )
+
+
+def test_failure_location_keeps_the_absolute_file_of_every_frame(tmp_path: Path) -> None:
+    report = tmp_path / "report"
+    recorder = RunRecorder(report)
+    page = tmp_path / "pages" / "home.py"
+    test_file = tmp_path / "test.py"
+    recorder.record({"event": "session_start", "time": 1, "root": str(tmp_path)})
+    recorder.record(
+        {
+            "event": "collected",
+            "tests": [{"id": "test.py::test", "name": "test", "file": str(test_file), "line": 0}],
+        }
+    )
+    frames = [
+        {
+            "file": test_file.as_posix(),
+            "line": 4,
+            "function": "test",
+            "code": "home.street.click()",
+        },
+        {"file": page.as_posix(), "line": 21, "function": "street", "code": "return self.find()"},
+    ]
+    recorder.record(
+        {
+            "event": "test_end",
+            "id": "test.py::test",
+            "outcome": "failed",
+            "duration": 0.1,
+            "screenshots": [],
+            "location": {**frames[-1], "frames": frames},
+        }
+    )
+    location = recorder.results()["tests"][0]["location"]
+    assert (location["file"], location["absoluteFile"]) == ("../pages/home.py", str(page.resolve()))
+    assert [(f["file"], f["absoluteFile"], f["line"]) for f in location["frames"]] == [
+        ("../test.py", str(test_file.resolve()), 4),
+        ("../pages/home.py", str(page.resolve()), 21),
+    ]
+    assert location["code"] == "return self.find()"

@@ -223,14 +223,53 @@ def test_location_is_zero_based_and_points_at_the_raising_line(
 
 def test_steps_and_output(stream: list[dict[str, Any]]) -> None:
     steps = [e for e in stream if e["event"] == "step"]
-    assert len(steps) == 1
-    assert steps[0]["id"] == "test_scenarios.py::test_pass"
-    assert steps[0]["step"]["action"] == "click"
-    assert steps[0]["step"]["seq"] == 1
+    recorded = [e for e in steps if e["step"]["status"] == "passed"]
+    assert len(recorded) == 1
+    assert recorded[0]["id"] == "test_scenarios.py::test_pass"
+    assert recorded[0]["step"]["action"] == "click"
+    assert recorded[0]["step"]["seq"] == 1
     outputs = [e for e in stream if e["event"] == "test_output"]
     stdout = [o for o in outputs if o["stream"] == "stdout"]
     assert any("hello from the test" in o["text"] for o in stdout)
     assert all(o["text"] for o in outputs)
+
+
+def test_failures_outside_steps_are_listed_as_failed_steps(
+    stream: list[dict[str, Any]],
+) -> None:
+    failed = {
+        e["id"].removeprefix("test_scenarios.py::"): e["step"]
+        for e in stream
+        if e["event"] == "step" and e["step"]["status"] == "failed"
+    }
+    # Setup and call failures only: a teardown failure comes after the test's own steps, and an
+    # expected failure is not a failure.
+    assert set(failed) == {
+        "test_assertion_failure",
+        "test_locator_failure",
+        "test_other_exception",
+        "test_error_in_fixture",
+    }
+    assert failed["test_assertion_failure"]["action"] == "assert"
+    assert failed["test_assertion_failure"]["target"] == '1 == 2, "numbers differ"'
+    locator = failed["test_locator_failure"]
+    assert (locator["action"], locator["locator"]) == ("find", 'Button[Name="Sign In"]')
+    assert locator["error"]["type"] == "ElementNotFoundError"
+    assert failed["test_other_exception"]["target"] == "KeyError: 'missing'"
+    assert failed["test_error_in_fixture"]["target"] == "RuntimeError: fixture boom"
+    assert all(step["seq"] == 1 and step["duration"] >= 0 for step in failed.values())
+
+
+def test_location_lists_the_project_frames_with_their_code(
+    stream: list[dict[str, Any]],
+) -> None:
+    ends = by_id(stream, "test_end")
+    location = ends["test_scenarios.py::test_other_exception"]["location"]
+    assert location["code"] == 'raise KeyError("missing")'
+    assert location["function"] == "test_other_exception"
+    assert location["frames"][-1] == {
+        key: location[key] for key in ("file", "line", "function", "code")
+    }
 
 
 def test_session_end_summary(stream: list[dict[str, Any]]) -> None:

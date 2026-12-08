@@ -12,7 +12,7 @@ import threading
 import time
 import weakref
 from collections.abc import Callable, Generator, Iterable, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import PurePath
@@ -798,9 +798,11 @@ class _StepContext:
                     )
                 )
                 record.error = _error_info(safe_error)
+                _mark_reported(safe_error, record.seq)
                 _notify(record)
                 raise safe_error from None
             record.error = _error_info(exc)
+            _mark_reported(exc, record.seq)
             _notify(record)
             return
         _notify(record)
@@ -838,6 +840,63 @@ def step(
             or any(part in key.lower() for key in (args or {}) for part in _SECRET_NAME_PARTS),
         )
     )
+
+
+_REPORTED = "_wtk_failed_step"
+
+
+def _mark_reported(exc: BaseException, seq: int) -> None:
+    """Remember that the failed step ``seq`` already reports ``exc``."""
+    __tracebackhide__ = True
+    with suppress(Exception):
+        setattr(exc, _REPORTED, seq)
+
+
+def reported_by_step(exc: BaseException) -> bool:
+    """Whether a failed step reported ``exc`` or an exception it was raised from or while handling.
+
+    A failure that no step reported (an element lookup, a property read or a plain ``assert`` in the
+    test) would otherwise be missing from the steps a report lists.
+    """
+    __tracebackhide__ = True
+    current: BaseException | None = exc
+    for _ in range(8):
+        if current is None:
+            return False
+        if getattr(current, _REPORTED, None) is not None:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def record_failure(
+    action: str,
+    target: str,
+    locator: str,
+    error: dict[str, Any],
+    *,
+    start: float,
+    duration: float,
+) -> StepRecord:
+    """Report a failure that happened outside any step as one failed step, numbered in order."""
+    __tracebackhide__ = True
+    global _seq
+    with _lock:
+        _seq += 1
+        seq = _seq
+    record = StepRecord(
+        seq=seq,
+        action=action,
+        target=target,
+        locator=locator,
+        args={},
+        start=start,
+        duration=max(0.0, duration),
+        status="failed",
+        error=error,
+    )
+    _notify(record)
+    return record
 
 
 def user_step(name: str, **details: Any) -> _StepContext:

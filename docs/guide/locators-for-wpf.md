@@ -88,7 +88,10 @@ No element matches Button[Name="Sign In"] in Window "WTK Demo" (closest: Button 
 
 The HTML report and the VS Code test results show the full diagnostic as a table (candidate,
 class, rectangle, mismatched properties), plus screenshots of the window and desktop and a dump of
-the UI tree (`tree.txt`) at the moment of failure. **Check Element** in VS Code and `wtk check`
+the UI tree (`tree.txt`) at the moment of failure. For a WPF application the report also has the
+WPF object tree with your Spy Basic-view rows (`objects.json`, see
+[Running tests](running-tests.md)), so you can see what a `WPFObject` step searched.
+**Check Element** in VS Code and `wtk check`
 show the same diagnostic without running a test.
 
 ## Choosing properties

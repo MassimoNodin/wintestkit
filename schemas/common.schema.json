@@ -477,6 +477,18 @@
       },
       "required": ["type", "message"],
       "additionalProperties": false
+    },
+    "SourceFrame": {
+      "type": "object",
+      "properties": {
+        "file": { "type": "string" },
+        "absoluteFile": { "type": "string" },
+        "line": { "type": "integer", "minimum": 0 },
+        "function": { "type": "string" },
+        "code": { "type": "string" }
+      },
+      "required": ["file", "line"],
+      "additionalProperties": false
     }
   }
 }

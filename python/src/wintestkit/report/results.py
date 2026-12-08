@@ -154,7 +154,10 @@ class RunRecorder:
                     if key in event:
                         test[key] = copy.deepcopy(event[key])
                 if "location" in test:
-                    test["location"]["file"] = self._relative(test["location"]["file"])
+                    location = test["location"]
+                    for frame in [location, *location.get("frames", [])]:
+                        frame["absoluteFile"] = str(Path(frame["file"]).resolve())
+                        frame["file"] = self._relative(frame["file"])
                 test["screenshots"] = [self._relative(path) for path in event["screenshots"]]
                 if "replay" in event:
                     replay = copy.deepcopy(event["replay"])
@@ -168,6 +171,9 @@ class RunRecorder:
                     tree = Path(event["artifactsDir"]) / "tree.txt"
                     if tree.is_file():
                         test["treeDump"] = self._relative(str(tree))
+                    objects = Path(event["artifactsDir"]) / "objects.json"
+                    if objects.is_file():
+                        test["objectsSnapshot"] = self._relative(str(objects))
                 if "treeDiff" in event and Path(event["treeDiff"]).is_file():
                     test["treeDiff"] = self._relative(event["treeDiff"])
         elif kind == "session_end":

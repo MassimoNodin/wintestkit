@@ -341,6 +341,13 @@
                 "line": {
                   "type": "integer",
                   "minimum": 0
+                },
+                "function": { "type": "string" },
+                "code": { "type": "string" },
+                "frames": {
+                  "type": "array",
+                  "items": { "$ref": "common.schema.json#/$defs/SourceFrame" },
+                  "maxItems": 6
                 }
               },
               "required": [

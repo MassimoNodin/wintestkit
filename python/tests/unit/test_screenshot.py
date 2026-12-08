@@ -88,6 +88,35 @@ def test_failure_and_step_artifacts_are_webp(
     assert not list(tmp_path.rglob("*.png"))
 
 
+def test_failure_artifacts_include_the_wpf_object_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.engine import snapshot
+
+    app = Mock()
+    app.main_window.return_value.native_window_handle = 42
+    monkeypatch.setattr(screenshot, "capture_window", lambda hwnd: None)
+    monkeypatch.setattr(treedump, "dump", lambda *args, **kwargs: "Window")
+    taken: list[Path] = []
+
+    def write(target: object, path: Path) -> Path:
+        assert target is app
+        taken.append(path)
+        path.write_text("{}", encoding="utf-8")
+        return path
+
+    monkeypatch.setattr(snapshot, "write_snapshot", write)
+    failure = artifacts.capture_failure(app, tmp_path)
+    assert failure.objects_snapshot == tmp_path / "objects.json" == taken[0]
+
+    def broken(target: object, path: Path) -> Path:
+        raise RuntimeError("inspector gone")
+
+    monkeypatch.setattr(snapshot, "write_snapshot", broken)
+    failure = artifacts.capture_failure(app, tmp_path)  # a failed snapshot never fails capture
+    assert failure.objects_snapshot is None and failure.tree_dump == tmp_path / "tree.txt"
+
+
 def test_failed_window_capture_does_not_prevent_desktop_artifact(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

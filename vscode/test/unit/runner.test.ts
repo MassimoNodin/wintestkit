@@ -19,7 +19,7 @@ vi.mock("vscode", () => ({
     },
   },
 }));
-import { runArguments, runProcess, replaysByDefault } from "../../src/testing/runner";
+import { runArguments, runProcess, replaysByDefault, snapshotEnvironment } from "../../src/testing/runner";
 class Child extends EventEmitter {
   pid = 1234;
   stdout = new PassThrough();
@@ -108,6 +108,17 @@ describe("test subprocess runner", () => {
       ["run"],
       expect.objectContaining({ cwd: project.root.fsPath, windowsHide: true }),
     );
+  });
+  it("hands the Spy Basic view to the run for failure snapshots", async () => {
+    const child = new Child();
+    mocks.spawn.mockReturnValue(child);
+    const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: vi.fn() }) } as unknown as vscode.CancellationToken;
+    const completed = runProcess(project, "python.exe", ["run"], token, vi.fn(), snapshotEnvironment(["Standard/Enabled", ".NET/WPFControlText"]));
+    child.emit("close", 0);
+    await completed;
+    const env = mocks.spawn.mock.calls[0][2].env as Record<string, string>;
+    expect(JSON.parse(env.WTK_SNAPSHOT_PROPERTIES)).toEqual(["Standard/Enabled", ".NET/WPFControlText"]);
+    expect(env.PYTHONUNBUFFERED).toBe("1");
   });
   it("does not spawn cancelled or untrusted runs", async () => {
     const token = { isCancellationRequested: true } as vscode.CancellationToken;

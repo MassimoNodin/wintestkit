@@ -216,6 +216,33 @@ def test_not_found_lists_the_children_of_that_type(fake, list_box):
         fake.app.wpf_object("HwndSource: MainView", "x").resolve_once()
 
 
+def test_a_step_is_named_by_its_chain_and_the_error_names_it_once(fake, list_box):
+    missing = list_box.wpf_object("ListBoxItem", "Gamma")
+    assert missing.qualname == (
+        'WPFObject("HwndSource: MainView", "Main*").…'
+        '.WPFObject("ListBox", "").WPFObject("ListBoxItem", "Gamma")'
+    )
+    with pytest.raises(ElementNotFoundError) as raised:
+        missing.resolve_once()
+    assert raised.value.subject == missing.qualname
+    message = str(raised.value)
+    assert message.startswith(f"Couldn't find {missing.qualname}")
+    assert message.count('WPFObject("ListBoxItem", "Gamma")') == 1
+
+
+def test_a_step_under_a_page_component_is_named_after_the_component(fake):
+    from wintestkit.model import Element, Page
+
+    class ListArea(Page):
+        root = Element("WPFControlName", "list")
+
+    class Main(Page):
+        area = ListArea()
+
+    step = wpf_object(Main(fake.app).area, "ListBoxItem", "Gamma")
+    assert step.qualname.endswith('.Main.area.WPFObject("ListBoxItem", "Gamma")')
+
+
 def test_results_are_lazy_and_resolve_again(fake, list_box):
     step = list_box.wpf_object("ListBoxItem", "Gamma")
     assert not step.exists()

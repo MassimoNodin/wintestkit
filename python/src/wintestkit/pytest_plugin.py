@@ -38,6 +38,8 @@ from wintestkit.errors import (
     AppNotRunningError,
     AttachNotRunningError,
     ConfigError,
+    LocatorError,
+    WaitTimeoutError,
     WtkError,
 )
 from wintestkit.events import EventSink, open_sink
@@ -52,6 +54,9 @@ log = logging.getLogger("wintestkit.pytest")
 
 _MARKER_KEYS = {"launch", "timeout", "actionability", "soft"}
 _MAX_MESSAGE = 2000
+_MAX_FRAMES = 6
+_MAX_CODE = 200
+_MAX_TARGET = 160
 _ENV_VARS = (
     "WTK_APP_PATH",
     "WTK_LAUNCH",
@@ -596,6 +601,8 @@ class _Controller:
             report.longrepr = _PlainWtkRepr(call.excinfo, item)
         if call.excinfo is not None:
             run.exceptions[report.when or "call"] = call.excinfo
+            if report.failed and report.when in ("setup", "call"):
+                self._report_unstepped_failure(item.nodeid, call)
         tree_diff_enabled = bool(self.pytest_config.getoption("wtk_ui_tree_diff", False))
         evidence_enabled = self.report_enabled and self.config.screenshots != "off"
         if report.when == "call" and report.passed and tree_diff_enabled and evidence_enabled:
@@ -620,6 +627,30 @@ class _Controller:
         report.sections.append(
             ("wintestkit", f"artifacts: {directory.as_posix()} (screenshots: {names})")
         )
+
+    def _report_unstepped_failure(self, nodeid: str, call: pytest.CallInfo[None]) -> None:
+        """List a failure no step reported (a lookup, a read, an ``assert``) as a failed step."""
+        from wintestkit import soft
+
+        assert call.excinfo is not None
+        exc = call.excinfo.value
+        if (
+            runtime.current_test() != nodeid
+            or isinstance(exc, soft.SoftErrorsFailure)
+            or runtime.reported_by_step(exc)
+        ):
+            return
+        frames = _project_frames(call.excinfo, self.config.root)
+        action, target, locator = _failure_step(exc, frames[-1] if frames else None)
+        waited = getattr(exc, "waited", 0.0)
+        end = call.stop
+        start = max(call.start, end - waited) if isinstance(waited, int | float) else end
+        error = (
+            exc.to_dict()
+            if isinstance(exc, WtkError)
+            else {"type": type(exc).__name__, "message": _message(exc)}
+        )
+        runtime.record_failure(action, target, locator, error, start=start, duration=end - start)
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         run = self.runs.setdefault(report.nodeid, _Run(report.nodeid))
@@ -760,24 +791,75 @@ def _message(exc: BaseException) -> str:
     return text if len(text) <= _MAX_MESSAGE else text[: _MAX_MESSAGE - 1] + "…"
 
 
-def _location(run: _Run, root: Path) -> dict[str, Any] | None:
-    """Deepest traceback frame inside the project (not in wintestkit or site-packages)."""
+def _first_line(text: str, limit: int = _MAX_TARGET) -> str:
+    line = next((part.strip() for part in text.splitlines() if part.strip()), "")
+    return line if len(line) <= limit else line[: limit - 1] + "…"
+
+
+def _statement(entry: Any) -> str:
+    """The source of a traceback entry's statement on one line, or ``""`` when it is unavailable."""
+    try:
+        text = " ".join(part.strip() for part in str(entry.statement).splitlines() if part.strip())
+    except Exception:
+        return ""
+    return text if len(text) <= _MAX_CODE else text[: _MAX_CODE - 1] + "…"
+
+
+def _project_frames(info: pytest.ExceptionInfo[BaseException], root: Path) -> list[dict[str, Any]]:
+    """The traceback frames in the project (not in wintestkit or site-packages), outermost first."""
     package_dir = Path(__file__).resolve().parent
     resolved_root = root.resolve()
+    frames: list[dict[str, Any]] = []
+    for entry in info.traceback:
+        try:
+            path = Path(str(entry.path)).resolve()
+        except OSError:
+            continue
+        if "site-packages" in path.parts or package_dir in path.parents:
+            continue
+        if resolved_root not in path.parents:
+            continue
+        frame: dict[str, Any] = {"file": path.as_posix(), "line": entry.lineno}
+        name = getattr(entry, "name", "")
+        if isinstance(name, str) and name:
+            frame["function"] = name
+        code = _statement(entry)
+        if code:
+            frame["code"] = code
+        frames.append(frame)
+    return frames[-_MAX_FRAMES:]
+
+
+def _failure_step(exc: BaseException, frame: dict[str, Any] | None) -> tuple[str, str, str]:
+    """``(action, target, locator)`` of the step that stands for a failure outside any step."""
+    if isinstance(exc, LocatorError):
+        locator = exc.diagnostic.locator
+        return "find", exc.subject or locator, locator
+    if isinstance(exc, WaitTimeoutError):
+        return "wait", _first_line(str(exc)), ""
+    code = frame.get("code", "") if frame else ""
+    if isinstance(exc, AssertionError):
+        if code.startswith("assert "):
+            return "assert", _first_line(code.removeprefix("assert ")), ""
+        return "assert", _first_line(str(exc)) or "failed", ""
+    detail = _first_line(str(exc))
+    return "error", f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__, ""
+
+
+def _location(run: _Run, root: Path) -> dict[str, Any] | None:
+    """Where the failure happened in the project, and the project frames that led there.
+
+    ``file`` and ``line`` are the deepest frame outside wintestkit and site-packages; ``frames``
+    lists the project frames from the test function down to it.
+    """
     for phase in ("setup", "call", "teardown"):
         report = run.reports.get(phase)
         info = run.exceptions.get(phase)
         if report is None or not report.failed or info is None:
             continue
-        for entry in reversed(list(info.traceback)):
-            try:
-                path = Path(str(entry.path)).resolve()
-            except OSError:
-                continue
-            if "site-packages" in path.parts or package_dir in path.parents:
-                continue
-            if resolved_root in path.parents:
-                return {"file": path.as_posix(), "line": entry.lineno}
+        frames = _project_frames(info, root)
+        if frames:
+            return {**frames[-1], "frames": frames}
     return None
 
 

@@ -810,6 +810,26 @@ export type RunEvent =
       location?: {
         file: string;
         line: number;
+        function?: string;
+        code?: string;
+        /**
+         * @maxItems 6
+         */
+        frames?:
+          | []
+          | [SourceFrame]
+          | [SourceFrame, SourceFrame]
+          | [SourceFrame, SourceFrame, SourceFrame]
+          | [SourceFrame, SourceFrame, SourceFrame, SourceFrame]
+          | [SourceFrame, SourceFrame, SourceFrame, SourceFrame, SourceFrame]
+          | [
+              SourceFrame,
+              SourceFrame,
+              SourceFrame,
+              SourceFrame,
+              SourceFrame,
+              SourceFrame
+            ];
       };
       error?: ErrorInfo;
       screenshots: string[];
@@ -1254,6 +1274,7 @@ export interface ProtocolContracts {
   Session?: Session;
   ShutdownParams?: ShutdownParams;
   ShutdownResult?: ShutdownResult;
+  SourceFrame?: SourceFrame;
   SpyCancelledNotification?: SpyCancelledNotification;
   SpyHostCapability?: SpyHostCapability;
   SpyHoverNotification?: SpyHoverNotification;
@@ -4232,18 +4253,51 @@ export interface TestResult {
   message?: string;
   location?: {
     file: string;
+    absoluteFile?: string;
     line: number;
+    function?: string;
+    code?: string;
+    /**
+     * @maxItems 6
+     */
+    frames?:
+      | []
+      | [SourceFrame]
+      | [SourceFrame, SourceFrame]
+      | [SourceFrame, SourceFrame, SourceFrame]
+      | [SourceFrame, SourceFrame, SourceFrame, SourceFrame]
+      | [SourceFrame, SourceFrame, SourceFrame, SourceFrame, SourceFrame]
+      | [
+          SourceFrame,
+          SourceFrame,
+          SourceFrame,
+          SourceFrame,
+          SourceFrame,
+          SourceFrame
+        ];
   };
   error?: ErrorInfo;
   steps: StepEvent[];
   screenshots: string[];
   replay?: Replay;
   treeDump?: string;
+  objectsSnapshot?: string;
   treeDiff?: string;
   stdout: string;
   stderr: string;
   log: LogEntry[];
   capturedLog: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "SourceFrame".
+ */
+export interface SourceFrame {
+  file: string;
+  absoluteFile?: string;
+  line: number;
+  function?: string;
+  code?: string;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
