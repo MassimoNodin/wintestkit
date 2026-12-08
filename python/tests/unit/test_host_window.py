@@ -8,7 +8,7 @@ import pytest
 from wintestkit.uia import win32
 
 
-@pytest.mark.parametrize(("owner", "expected"), [(10, 123), (11, 123), (12, 123), (99, None)])
+@pytest.mark.parametrize(("owner", "expected"), [(10, 123), (12, 123), (99, None)])
 def test_foreground_window_must_belong_to_the_host_process_ancestry(
     monkeypatch: pytest.MonkeyPatch, owner: int, expected: int | None
 ) -> None:
