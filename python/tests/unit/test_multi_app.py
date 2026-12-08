@@ -105,7 +105,7 @@ def test_the_apps_group_closes_what_it_launched_and_releases_what_it_attached(
 
     monkeypatch.setattr(App, "launch", staticmethod(lambda path, args=(), **kw: fake("A", True)))
     monkeypatch.setattr(
-        App, "attach", staticmethod(lambda process=None, pid=None: fake("B", False))
+        App, "attach", staticmethod(lambda process=None, pid=None, companions=(): fake("B", False))
     )
     records: list[runtime.StepRecord] = []
     runtime.add_step_listener(records.append)

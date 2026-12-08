@@ -152,7 +152,11 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             "python": "3.12.0",
             "config": {
                 "found": True,
-                "app": {"path": "C:/wtk/DemoApp.exe", "process": "DemoApp.exe"},
+                "app": {
+                    "path": "C:/wtk/DemoApp.exe",
+                    "process": "DemoApp.exe",
+                    "companions": ["DemoHelper.exe"],
+                },
                 "launch": "per-test",
                 "timeout": 10,
                 "reportDir": "C:/wtk/wtk-report",
@@ -168,6 +172,10 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             "pids": [1234],
             "owned": True,
             "mainWindowTitle": "WTK Demo",
+            "companions": [
+                {"process": "DemoHelper.exe", "pids": [1240]},
+                {"process": "DemoViewer.exe", "pids": []},
+            ],
         },
         "AppProcessesParams": {},
         "RunningProcess": {
@@ -328,6 +336,12 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             "suggestion": fixture_data("suggestion.json"),
         },
         "SpyCancelledNotification": {},
+        "SpyOutOfScopeNotification": {
+            "sessionId": "picker-1",
+            "processId": 4242,
+            "app": "Notepad",
+            "appRunning": True,
+        },
         "LogNotification": {"level": "info", "message": "WinTestKit ready"},
     }
     return {

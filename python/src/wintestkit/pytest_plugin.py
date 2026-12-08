@@ -139,7 +139,7 @@ def launch_app(config: WtkConfig, progress: Callable[[str], None] | None = None)
     name = settings.process or Path(settings.path).name
     if win32.pids_by_name(name):
         try:
-            existing = App.attach(process=name)
+            existing = App.attach(process=name, companions=settings.companions)
         except AppNotRunningError:
             pass  # It exited during discovery.
         else:
@@ -161,6 +161,7 @@ def launch_app(config: WtkConfig, progress: Callable[[str], None] | None = None)
         owned_only=True,
         elevated=settings.elevated,
         webview_debug_port=settings.webview_debug_port,
+        companions=settings.companions,
     )
 
 
@@ -822,7 +823,9 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
             )
         with runtime.step("app.attach", config.app.process_name, config.app.process_name):
             try:
-                attached = App.attach(process=config.app.process_name)
+                attached = App.attach(
+                    process=config.app.process_name, companions=config.app.companions
+                )
             except AppNotRunningError:
                 raise _AttachNotRunning(config.app.process_name) from None
             _verify_started(attached, config)

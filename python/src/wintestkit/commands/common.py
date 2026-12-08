@@ -69,7 +69,7 @@ def attach_app(cfg: WtkConfig, *, launch: bool = False) -> App:
             "No application is configured. Set [tool.wintestkit.app] in pyproject.toml.", key="app"
         )
     try:
-        return App.attach(process=cfg.app.process_name)
+        return App.attach(process=cfg.app.process_name, companions=cfg.app.companions)
     except AppNotRunningError:
         if not launch:
             raise CommandError(

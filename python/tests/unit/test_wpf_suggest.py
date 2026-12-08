@@ -56,6 +56,7 @@ def test_wpf_selection(monkeypatch: pytest.MonkeyPatch, mode: str, expected: str
     root, target, other, parent = (object.__new__(WpfElement) for _ in range(4))
     for index, node in enumerate((root, target, other, parent)):
         node.ref = SimpleNamespace(session_id="s", object_id=str(index), generation=1)
+        node._process_id = 1  # the application's process
     info = FakeElement("Button", "Target").info()
     monkeypatch.setattr(WpfElement, "state", lambda self: SimpleNamespace(window_handle=1))
     monkeypatch.setattr(WpfElement, "info", lambda self: info)

@@ -224,7 +224,13 @@
         },
         "capabilities": {
           "type": "object",
-          "properties": {"managedInspector": {"type": "boolean"}},
+          "properties": {
+            "managedInspector": {"type": "boolean"},
+            "spyScope": {
+              "type": "boolean",
+              "description": "spy.start accepts includeOtherApps and a Ctrl+Click outside the selected app is reported as spy.outOfScope. Older backends omit it."
+            }
+          },
           "required": ["managedInspector"],
           "additionalProperties": false
         },
@@ -242,6 +248,11 @@
                 },
                 "process": {
                   "type": "string"
+                },
+                "companions": {
+                  "type": "array",
+                  "description": "app.companions: other exe names that belong to the application. Omitted when there are none.",
+                  "items": {"type": "string", "minLength": 1}
                 }
               },
               "required": ["path", "process"],
@@ -315,6 +326,19 @@
         },
         "mainWindowTitle": {
           "type": "string"
+        },
+        "companions": {
+          "type": "array",
+          "description": "While the application runs: each companion process name from app.companions, with its processes (empty when it is not running). pids lists the application's own processes only. Older backends omit it.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "process": {"type": "string", "minLength": 1},
+              "pids": {"type": "array", "items": {"type": "integer", "minimum": 0}}
+            },
+            "required": ["process", "pids"],
+            "additionalProperties": false
+          }
         }
       },
       "required": ["running", "pids", "owned"],
@@ -820,6 +844,10 @@
           "type": "integer",
           "minimum": 1,
           "description": "Remember the foreground window belonging to this process or an ancestor and reactivate it after an element is picked."
+        },
+        "includeOtherApps": {
+          "type": "boolean",
+          "description": "True picks from any application. False picks only from the selected application's processes and reports a Ctrl+Click in any other as spy.outOfScope. Omitted, the picker is limited to the application while it runs and picks from any application otherwise."
         }
       },
       "required": [],
@@ -870,6 +898,18 @@
         }
       },
       "required": ["node", "point"],
+      "additionalProperties": false
+    },
+    "SpyOutOfScopeNotification": {
+      "type": "object",
+      "description": "A Ctrl+Click in an application the picker does not pick from (spy.start with includeOtherApps false). The click was swallowed and the picker keeps running.",
+      "properties": {
+        "sessionId": {"type": "string", "minLength": 1},
+        "processId": {"type": "integer", "minimum": 0},
+        "app": {"type": "string", "description": "The clicked process's program name without .exe; empty when it could not be read."},
+        "appRunning": {"type": "boolean", "description": "Whether the selected application had a process when the click was checked."}
+      },
+      "required": ["processId", "app", "appRunning"],
       "additionalProperties": false
     },
     "SpyCancelledNotification": {

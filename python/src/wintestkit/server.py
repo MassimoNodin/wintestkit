@@ -98,7 +98,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "suggest.locator": ({"nodeId"}, set()),
     "inspect.definitions": ({"nodeId"}, set()),
     "inspect.coverage": ({"nodeIds"}, set()),
-    "spy.start": (set(), {"sessionId", "foregroundForProcessId", "tree"}),
+    "spy.start": (set(), {"sessionId", "foregroundForProcessId", "tree", "includeOtherApps"}),
     "spy.repick": ({"x", "y"}, {"tree"}),
     "spy.stop": (set(), set()),
 }
@@ -443,6 +443,57 @@ class _SpyTarget:
                 and self.node["nodeId"] == other.node["nodeId"]
             )
         return bool(self.element.same_as(other.element))
+
+
+class _AppProcesses:
+    """The picker's filter while the Spy shows only the selected app: its processes and its
+    companions' (``app.companions``), and no others.
+
+    The processes are read again, at most once a second, when an unknown one is asked about, so
+    an app that restarts or starts while the picker runs (or a companion it opens) can be picked
+    without restarting the picker. Only the picker's worker thread calls it.
+    """
+
+    REREAD_SECONDS = 1.0
+
+    def __init__(
+        self, app: App | None, process_name: str | None, companions: tuple[str, ...] = ()
+    ) -> None:
+        self._app = app
+        self._process_name = process_name
+        self._companions = companions
+        self._running = False
+        self._pids = self._group(app)
+        self._read = time.monotonic()
+
+    @property
+    def running(self) -> bool:
+        """Whether the selected app had a process when last read."""
+        return self._running
+
+    def _group(self, app: App | None) -> frozenset[int]:
+        own = app.pids if app is not None else []
+        self._running = bool(own)
+        return frozenset([*own, *app.companion_pids]) if app is not None and own else frozenset()
+
+    def __call__(self, pid: int) -> bool:
+        if pid in self._pids:
+            return True
+        now = time.monotonic()
+        if now - self._read >= self.REREAD_SECONDS:
+            self._read = now
+            self._pids = self._current()
+        return pid in self._pids
+
+    def _current(self) -> frozenset[int]:
+        from wintestkit.app import App
+
+        app = self._app if self._app is not None and self._app.is_running() else None
+        if app is None and self._process_name:
+            with contextlib.suppress(AppNotRunningError):
+                app = App.attach(process=self._process_name, companions=self._companions)
+        self._app = app
+        return self._group(app)
 
 
 def _invalid_constant(value: str) -> Any:
@@ -881,7 +932,9 @@ class Server:
             self._owned_app_identities.clear()
         if self.cfg is not None and self.cfg.app is not None:
             with contextlib.suppress(AppNotRunningError):
-                self.app = App.attach(process=self.cfg.app.process_name)
+                self.app = App.attach(
+                    process=self.cfg.app.process_name, companions=self.cfg.app.companions
+                )
         if self.app is None and required:
             raise AppNotRunningError("App is not running. Start it or call app.launch.")
         return self.app
@@ -2835,8 +2888,13 @@ class Server:
         return nodes
 
     def _app_status(
-        self, app: App | None, pids: list[int], windows: list[UIAElement] | None = None
+        self,
+        app: App | None,
+        pids: list[int],
+        windows: list[UIAElement] | None = None,
+        companions: dict[str, list[int]] | None = None,
     ) -> dict[str, Any]:
+        """``pids`` are the application's own processes; its companions are reported apart."""
         with self._app_state_lock:
             running = set(pids)
             owned = (
@@ -2852,6 +2910,12 @@ class Server:
                 self._owned_app_pids = None
                 self._owned_app_identities.clear()
         status: dict[str, Any] = {"running": bool(pids), "pids": pids, "owned": owned}
+        if app is not None and app.companions and pids:
+            if companions is None:
+                companions = app.companion_processes()
+            status["companions"] = [
+                {"process": name, "pids": found} for name, found in companions.items()
+            ]
         if app is not None:
             if windows is None:
                 with contextlib.suppress(WtkError):
@@ -2899,10 +2963,13 @@ class Server:
                 "reportDir": str(cfg.report_dir),
             }
             if cfg.app is not None:
-                settings["app"] = {
+                app_settings: dict[str, Any] = {
                     "path": str(cfg.app.path) if cfg.app.path is not None else "",
                     "process": cfg.app.process_name,
                 }
+                if cfg.app.companions:
+                    app_settings["companions"] = list(cfg.app.companions)
+                settings["app"] = app_settings
             self.cfg, self.loader = cfg, loader
             managed_available = False
             try:
@@ -2917,7 +2984,8 @@ class Server:
                 "wintestkitVersion": __version__,
                 "python": platform.python_version(),
                 "config": settings,
-                "capabilities": {"managedInspector": managed_available},
+                # spyScope: spy.start takes includeOtherApps and reports spy.outOfScope.
+                "capabilities": {"managedInspector": managed_available, "spyScope": True},
             }
         if self.cfg is None or self.loader is None:
             raise RpcError(-32600, "not initialized")
@@ -2945,7 +3013,9 @@ class Server:
                 app = None
             if app is None and self.cfg.app is not None:
                 with contextlib.suppress(AppNotRunningError):
-                    app = App.attach(process=self.cfg.app.process_name)
+                    app = App.attach(
+                        process=self.cfg.app.process_name, companions=self.cfg.app.companions
+                    )
             pids = app.pids if app is not None else []
             status = self._app_status(app, pids, [])
             if pids:
@@ -3103,9 +3173,26 @@ class Server:
             if self.coverage is not None:
                 self.coverage.invalidate()
             app = self._app(False)
-            pids = list(app.pids) if app is not None else []
+            own_pids = list(app.pids) if app is not None else []
             windows = list(app.top_level_windows()) if app is not None else []
-            status = self._app_status(app, pids, windows) if method == "inspect.refresh" else None
+            companions = app.companion_processes() if app is not None and own_pids else {}
+            status = (
+                self._app_status(app, own_pids, windows, companions)
+                if method == "inspect.refresh"
+                else None
+            )
+            # The selected app is the application with its companions: their windows follow its own.
+            companion_pids = sorted(pid for found in companions.values() for pid in found)
+            pids = own_pids + companion_pids
+            if companion_pids:
+                from wintestkit.errors import UIAError
+                from wintestkit.uia import element, win32
+
+                for hwnd in win32.top_level_windows(set(companion_pids)):
+                    try:
+                        windows.append(element.from_handle(hwnd))
+                    except UIAError:
+                        continue  # the window closed while enumerating
             if "foregroundForProcessId" in params:
                 from wintestkit.uia import element, win32
 
@@ -3223,7 +3310,25 @@ class Server:
             from wintestkit.uia import win32
 
             app = self._app(False)
-            pids = frozenset(app.pids) if app is not None else None
+            # The picker follows the Spy's scope: any app when it shows other apps, else only the
+            # selected app's processes. A client that does not say keeps the earlier behaviour:
+            # the app's processes while it runs, any process otherwise.
+            include_other = params.get("includeOtherApps")
+            scope: _AppProcesses | None = None
+            process_filter: Callable[[int], bool] | None
+            if include_other is None:
+                pids = frozenset([*app.pids, *app.companion_pids]) if app is not None else None
+                process_filter = None if pids is None else pids.__contains__
+            elif include_other:
+                process_filter = None
+            else:
+                app_config = self.cfg.app if self.cfg else None
+                scope = _AppProcesses(
+                    app,
+                    app_config.process_name if app_config else None,
+                    app_config.companions if app_config else (),
+                )
+                process_filter = scope
             epoch = self._spy_epoch
             session_params = {"sessionId": params["sessionId"]} if "sessionId" in params else {}
             host_window = (
@@ -3257,6 +3362,28 @@ class Server:
             def pick(element: UIAElement) -> None:
                 publish("spy.picked", element)
 
+            def reject(pid: int) -> None:
+                from wintestkit.inspector.messages import friendly_app
+
+                name = dict(win32.list_processes()).get(pid, "")
+                with self._spy_lock:
+                    if epoch != self._spy_epoch or self.spy is not session:
+                        return
+                    if host_window is not None:
+                        try:
+                            win32.bring_to_foreground(host_window)
+                        except Exception:
+                            log.exception("Could not reactivate the element picker host window")
+                    self.notify(
+                        "spy.outOfScope",
+                        {
+                            **session_params,
+                            "processId": pid,
+                            "app": friendly_app(executable=name) if name else "",
+                            "appRunning": scope is not None and scope.running,
+                        },
+                    )
+
             def cancel() -> None:
                 with self._spy_lock:
                     if epoch != self._spy_epoch or self.spy is not session:
@@ -3281,11 +3408,13 @@ class Server:
                         return target
 
                     options: dict[str, Any] = {"resolve": resolve}
+                    if scope is not None:
+                        options["on_reject"] = reject
                     session = SpySession(
                         hover,
                         pick,
                         cancel,
-                        None if pids is None else pids.__contains__,
+                        process_filter,
                         color=parse_color(self.cfg.highlight_color if self.cfg else "#FF0000"),
                         thickness=self.cfg.highlight_thickness if self.cfg else 3,
                         **options,

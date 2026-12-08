@@ -149,6 +149,15 @@ describe("Spy root rows for the selected application", () => {
     expect(entry.label.find("app-marker")).toBeDefined();
   });
 
+  it("marks a companion process's window as part of the selected application", () => {
+    const entry = render({ appName: "TeamViewer", appPids: [8], companionPids: [7] }, window);
+    const marker = entry.label.find("app-marker");
+    expect(marker?.title).toBe("Companion of the selected application: TeamViewer");
+    expect(marker?.className).toContain("codicon-link");
+    const own = render({ appName: "TeamViewer", appPids: [7], companionPids: [7] }, window);
+    expect(own.label.find("app-marker")?.title).toBe("Selected application: TeamViewer");
+  });
+
   it("leaves other applications, and the selected one's descendants, unmarked", () => {
     const other = render({ appName: "TeamViewer", appPids: [8] }, window);
     expect(other.text.textContent).toBe('Window("MainWindowFull")');

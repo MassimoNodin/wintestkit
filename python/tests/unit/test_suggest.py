@@ -128,6 +128,28 @@ def test_window_disambiguation() -> None:
     assert suggestion.to_dict()["window"]["locator"]["title"] == "Dialog"
 
 
+def test_a_window_of_another_exe_names_its_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wintestkit.app import App
+    from wintestkit.uia import win32
+
+    own = FakeElement("Button", "OK")
+    button = FakeElement("Button", "Inject", automation_id="Inject")
+    button.process_id = 7
+    helper = FakeElement("Window", "Viewer", children=[button])
+    helper.process_id = 7
+    main = FakeApp([FakeElement("Window", "Main", children=[own])])
+    other = FakeApp([helper], process_name="Helper.exe")
+    monkeypatch.setattr(win32, "list_processes", lambda: [(1, "DemoApp.exe"), (7, "Helper.exe")])
+    monkeypatch.setattr(App, "attach", lambda process=None, pid=None: other)
+    suggestion = suggest_locator(button, main)
+    assert suggestion.window is not None
+    assert suggestion.window[1] == WindowLocator(title="Viewer", process="Helper.exe")
+    assert suggestion.window[0] == 'Window("Name", "Viewer", process="Helper.exe")'
+    # An element of the application under test keeps a window without process=.
+    mine = suggest_locator(own, main).window
+    assert mine is not None and mine[1] == WindowLocator(title="Main")
+
+
 def test_candidate_must_match_selected(monkeypatch: pytest.MonkeyPatch) -> None:
     button = FakeElement("Button", "OK")
     other = FakeElement("Button", "Other")

@@ -592,7 +592,11 @@ def test_refresh_retains_cached_window_while_process_and_handle_exist(
     }
     server._root_cache[123] = cached
     monkeypatch.setattr(
-        server, "_app", lambda *args: SimpleNamespace(pids=[42], top_level_windows=lambda: [])
+        server,
+        "_app",
+        lambda *args: SimpleNamespace(
+            pids=[42], top_level_windows=lambda: [], companions=(), companion_processes=dict
+        ),
     )
     monkeypatch.setattr(win32, "top_level_windows", lambda pids: [123])
     result = request(server, output, "inspect.refresh")["result"]
@@ -605,6 +609,10 @@ def test_refresh_retains_cached_window_while_process_and_handle_exist(
     assert request(server, output, "inspect.refresh")["result"]["nodes"] == []
     server._root_cache[123] = cached
     monkeypatch.setattr(
-        server, "_app", lambda *args: SimpleNamespace(pids=[], top_level_windows=lambda: [])
+        server,
+        "_app",
+        lambda *args: SimpleNamespace(
+            pids=[], top_level_windows=lambda: [], companions=(), companion_processes=dict
+        ),
     )
     assert request(server, output, "inspect.refresh")["result"]["nodes"] == []

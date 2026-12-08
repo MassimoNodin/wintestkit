@@ -33,6 +33,16 @@ describe("YAML configuration editing", () => {
       app: { path: "bin/Debug/App.exe", args: ["--test-mode"] },
     });
   });
+  it("stores companion processes as program names in either file, never paths", () => {
+    for (const scope of ["shared", "local"] as const) {
+      const source = updateSetting("app:\n  process: App.exe\n", scope, "app.companions", ["Helper.exe"], false);
+      expect(parseSettings(source).toJS()).toEqual({ app: { process: "App.exe", companions: ["Helper.exe"] } });
+    }
+    for (const bad of [["C:/Tools/Helper.exe"], ["bin\\Helper.exe"], [" "]])
+      expect(() => updateSetting("{}", "shared", "app.companions", bad, false)).toThrow("not paths");
+    const keys = settingSections("shared").flatMap((section) => section.fields.map((field) => field.key));
+    expect(keys.indexOf("app.companions")).toBe(keys.indexOf("app.process") + 1);
+  });
   it("allows an absolute executable in the repository file, which the page warns about", () => {
     for (const absolute of ["C:/App.exe", "C:\\Apps\\App.exe", "\\\\host\\share\\App.exe", "/App.exe"]) {
       expect(isMachinePath(absolute)).toBe(true);

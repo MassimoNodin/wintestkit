@@ -660,6 +660,18 @@
       };
       controls.append(browse);
     }
+    if (field.key === "app.companions") {
+      const choose = element("button", "", "Choose…");
+      choose.id = field.key + "-choose";
+      choose.disabled = locked;
+      choose.setAttribute("aria-label", "Choose companion processes from the running programs");
+      choose.onclick = () => {
+        lastKey = field.key;
+        lastValue = undefined;
+        post({ type: "chooseCompanions" });
+      };
+      controls.append(choose);
+    }
     if (locked && !gated) controls.append(coverButton(field, unset));
     row.append(info, controls);
     if (inShared && !unset) row.append(repositoryTab(field, "remove"));

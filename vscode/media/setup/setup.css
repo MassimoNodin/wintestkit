@@ -370,6 +370,74 @@ p {
     width: 100%;
     overflow-wrap: anywhere;
 }
+/* Under the application tile: its companion processes, one row each. */
+.companions {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-top: 0;
+    border-radius: 0 0 5px 5px;
+    background: var(--surface);
+}
+.companion {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 26px;
+    padding: 3px 10px 3px 14px;
+    border: 0;
+    color: inherit;
+    font-size: 12px;
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+}
+.companion:last-child {
+    border-radius: 0 0 5px 5px;
+}
+.companion:hover {
+    background: var(--vscode-list-hoverBackground, #edf2f8);
+}
+.companion:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+}
+.companion-branch {
+    flex-shrink: 0;
+    color: var(--muted);
+    font-size: 12px;
+}
+.companion-icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    color: var(--muted);
+    font-size: 14px;
+}
+.companion-icon img {
+    width: 16px;
+    height: 16px;
+    object-fit: contain;
+}
+.companion-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.companion-status {
+    flex-shrink: 0;
+    color: var(--muted);
+    font-size: 11px;
+}
+.companion[data-running="false"] .companion-title {
+    color: var(--muted);
+}
 .strip-action {
     flex-shrink: 0;
     padding: 1px 8px;

@@ -92,6 +92,31 @@ def test_process_filter_and_own_process(monkeypatch: pytest.MonkeyPatch) -> None
     assert session._element_at(0, 0) is None
 
 
+def test_refused_pick_reports_its_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    element = FakeElement("Button", "OK")
+    element.process_id = 2
+    monkeypatch.setattr(spy, "from_point", lambda *coords: element)
+    refused: list[int] = []
+    session = spy.SpySession(
+        lambda el: None,
+        lambda el: None,
+        lambda: None,
+        lambda pid: pid == 1,
+        on_reject=refused.append,
+    )
+    assert session._element_at(0, 0) is None
+    assert refused == []  # hovering another app is not a refused pick
+    assert session._element_at(0, 0, True) is None
+    assert refused == [2]
+    element.process_id = 1
+    assert session._element_at(0, 0, True) is element
+    assert refused == [2]
+    session._stop.set()
+    element.process_id = 2
+    session._element_at(0, 0, True)
+    assert refused == [2]  # nothing is reported once the session stops
+
+
 def test_invalid_throttle() -> None:
     with pytest.raises(ValueError):
         spy.SpySession(lambda el: None, lambda el: None, lambda: None, throttle_ms=0)

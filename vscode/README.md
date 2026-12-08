@@ -93,10 +93,10 @@ arrow keys, to resize the panes. Colours follow your VS Code theme.
 Use **Filter loaded objects** to search names, control types, classes and automation
 IDs. Filtering retains matching ancestors but only searches controls already loaded;
 expand branches to load more. **Collapse all** clears the filter and closes branches.
-While the application is running, a button at the right end of the toolbar switches between
-**Show Other Apps** (append other desktop windows) and **Show Only Selected App** (the current
-application's windows only, the default). The choice is remembered. **Pick element** and **Refresh objects**
-stay in this toolbar.
+A button at the right end of the toolbar switches between **Show Other Apps** (append other
+desktop windows, the default) and **Show Only Selected App** (the current application's windows
+only). **Pick element** picks from the same scope: a Ctrl+Click in an app the tree does not show
+picks nothing and offers to show other apps. **Pick element** and **Refresh objects** stay in this toolbar.
 
 The inspector groups properties into Identity, State, Geometry and Automation, with
 every property under **All properties**, sorted by name, where nested values (arrays, UI
@@ -138,10 +138,10 @@ updated Python package as well as the extension; after updating, run
 - Python 3.12 or later, selected through the
   [Python extension](https://marketplace.visualstudio.com/items?itemName=ms-python.python)
   (installed automatically as a dependency).
-- `wintestkit>=0.3.0rc4,<0.4.0` and RPC protocol 1 in that interpreter. The minimum matches the Python release shipped with the extension. If installed, `wintestkit-inspector` must match the core package.
+- `wintestkit>=0.3.0rc5,<0.4.0` and RPC protocol 1 in that interpreter. The minimum matches the Python release shipped with the extension. If installed, `wintestkit-inspector` must match the core package.
 - The application under test must run at the same elevation level as VS Code.
 
-An older or mismatched package blocks Spy and tests. Click **Upgrade wintestkit to 0.3.0rc4** to install `wintestkit[inspector]==0.3.0rc4` and restart the server. A newer backend offers **Update Extension**. Prereleases are accepted only on the prerelease channel.
+An older or mismatched package blocks Spy and tests. Click **Upgrade wintestkit to 0.3.0rc5** to install `wintestkit[inspector]==0.3.0rc5` and restart the server. A newer backend offers **Update Extension**. Prereleases are accepted only on the prerelease channel.
 
 ## Quick start
 

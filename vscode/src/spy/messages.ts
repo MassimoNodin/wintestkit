@@ -98,6 +98,8 @@ export type SpyResponse =
       /** The selected application's name and processes: its root windows are marked in the tree. */
       appName?: string;
       appPids?: number[];
+      /** Processes of the app's companions (app.companions): their windows belong to the selected app. */
+      companionPids?: number[];
       hasProject: boolean;
       showOtherApps: boolean;
       bringToFront: boolean;

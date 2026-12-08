@@ -24,7 +24,7 @@ def run(args: argparse.Namespace) -> int:
 
     cfg = common.load(args)
     app = None if args.all_processes else common.attach_app(cfg)
-    pids = frozenset(app.pids) if app is not None else None
+    pids = frozenset([*app.pids, *app.companion_pids]) if app is not None else None
     finished = threading.Event()
 
     def hover(element: UIAElement) -> None:
@@ -43,6 +43,18 @@ def run(args: argparse.Namespace) -> int:
             print(f"  {name} = {code}")
         print(f"  {suggestion.attribute_name} = {suggestion.code}", flush=True)
 
+    def reject(pid: int) -> None:
+        from wintestkit.inspector.messages import friendly_app
+        from wintestkit.uia import win32
+
+        name = dict(win32.list_processes()).get(pid)
+        other = friendly_app(executable=name) if name else "another app"
+        print(
+            f"\nNot picked: {other} is not {friendly_app(app.process_name if app else None)}. "
+            "Run wtk spy --all-processes to pick from any app.",
+            flush=True,
+        )
+
     session = SpySession(
         hover,
         pick,
@@ -50,6 +62,7 @@ def run(args: argparse.Namespace) -> int:
         None if pids is None else pids.__contains__,
         color=parse_color(cfg.highlight_color),
         thickness=cfg.highlight_thickness,
+        on_reject=reject,
     )
     try:
         session.start()

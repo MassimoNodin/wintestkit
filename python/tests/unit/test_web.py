@@ -365,7 +365,9 @@ def test_apps_release_what_they_only_attached_to(
     attached = App("Demo.exe")
     attached.webview_debug_port = PORT
     monkeypatch.setattr(App, "detach_inspector", lambda self: None)
-    monkeypatch.setattr(App, "attach", staticmethod(lambda process=None, pid=None: attached))
+    monkeypatch.setattr(
+        App, "attach", staticmethod(lambda process=None, pid=None, companions=(): attached)
+    )
     group = Apps()
     group.attach("Demo.exe")
     attached.web_page()

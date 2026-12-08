@@ -248,6 +248,34 @@ describe("Test Target tiles", () => {
     expect(ids(model)).toEqual(["interpreter", "app", "mode", "restart", "close"]);
     expect(model.tiles.at(-1)).toMatchObject({ tone: "stop" });
   });
+  describe("companion processes", () => {
+    const withCompanions = { ...launchable, "app.companions": ["Helper.exe", "Viewer"] };
+    it("lists nothing under the app tile without companions", () => {
+      expect(build(launchable, { running: true, pids: [12] }).tiles[1]).not.toHaveProperty("companions");
+    });
+    it("lists each companion under the app tile with its processes while the app runs", () => {
+      const tile = build(
+        withCompanions,
+        { running: true, pids: [12], companions: [{ process: "Helper.exe", pids: [40, 41] }, { process: "Viewer.exe", pids: [] }] },
+        { companionIcons: { "Helper.exe": "data:image/png;base64,AAAA" } },
+      ).tiles[1];
+      expect(tile.subtitle).toBe("PID 12");
+      expect(tile.companions).toEqual([
+        expect.objectContaining({ process: "Helper.exe", title: "Helper", status: "PIDs 40, 41", running: true, icon: "data:image/png;base64,AAAA" }),
+        expect.objectContaining({ process: "Viewer", title: "Viewer", status: "Not running", running: false, icon: undefined }),
+      ]);
+      expect(tile.companions?.[0].tooltip).toBe(
+        "Helper.exe belongs to Demo: Spy shows and picks its windows along with Demo, and closing Demo closes it too.\nClick to change the companion processes.",
+      );
+    });
+    it("shows the companions without a status while the app is stopped", () => {
+      const rows = build(withCompanions, { running: false }).tiles[1].companions;
+      expect(rows?.map((row) => [row.title, row.status, row.running])).toEqual([
+        ["Helper", "", false],
+        ["Viewer", "", false],
+      ]);
+    });
+  });
   it("lets the application be changed while it runs, and says it stays open", () => {
     const running = build(launchable, { running: true, pids: [12] }).tiles[1];
     expect(running.locked).toBeUndefined();

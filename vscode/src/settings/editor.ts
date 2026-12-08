@@ -2,6 +2,7 @@ import * as path from "node:path";
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 import type { Projects } from "../projects";
+import { companionList, userCompanionsSetting } from "./companions";
 import { ensureLocalIgnores, readConfiguration, readOptional } from "./files";
 import {
   flattenSettings,
@@ -28,6 +29,11 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
   constructor(
     private readonly projects: Projects,
     private readonly extensionUri: vscode.Uri,
+    /** Lists the running programs to tick the companions of the app `config` describes. */
+    private readonly chooseCompanions?: (
+      root: vscode.Uri,
+      config: Record<string, unknown>,
+    ) => Promise<string[] | undefined>,
   ) {}
 
   // A setting to scroll to when the page being opened for this folder and file appears.
@@ -266,6 +272,25 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
               });
               await send();
             }
+          } else if (data.type === "chooseCompanions" && this.chooseCompanions) {
+            const file = path.basename(document.uri.fsPath);
+            const effective = await readConfiguration(root, { [file]: document.getText() });
+            // Repository Settings start from their own list, not from a user's override of it.
+            const own = (await settingsOf(file))["app.companions"];
+            const chosen = await this.chooseCompanions(root, {
+              ...effective,
+              "app.companions": scope === "local" ? effective["app.companions"] : (own ?? []),
+            });
+            if (!chosen || disposed) return;
+            const inherited = await readConfiguration(root, { [file]: "{}\n" });
+            const value =
+              scope === "local"
+                ? userCompanionsSetting(chosen, companionList(inherited["app.companions"]))
+                : chosen.length ? chosen : undefined;
+            pendingKey = "app.companions";
+            await commit("app.companions", value ?? [], value === undefined);
+            await panel.webview.postMessage({ type: "committed", key: "app.companions" });
+            await send();
           } else if (
             data.type === "change" &&
             typeof data.key === "string" &&

@@ -161,10 +161,38 @@
     }
     return node;
   };
+  const IMAGE_ICON = /^data:image\/(?:png|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
+  /** Under the application tile: the programs that belong to it, each with its processes. */
+  const companions = (rows) => {
+    const list = el("div", "companions");
+    list.dataset.area = "companions";
+    list.setAttribute("role", "list");
+    list.setAttribute("aria-label", "Companion processes");
+    for (const row of rows) {
+      const item = el("button", "companion");
+      item.setAttribute("role", "listitem");
+      item.dataset.running = String(row.running);
+      item.title = row.tooltip;
+      item.setAttribute("aria-label", row.title + (row.status ? ", " + row.status : ""));
+      const icon = el("span", "companion-icon");
+      if (row.icon && IMAGE_ICON.test(row.icon)) {
+        const image = el("img");
+        image.alt = "";
+        image.src = row.icon;
+        icon.append(image);
+      } else icon.append(codicon("window"));
+      item.append(codicon("indent companion-branch"), icon, el("span", "companion-title", row.title));
+      if (row.status) item.append(el("span", "companion-status", row.status));
+      item.addEventListener("click", () => press("companions"));
+      list.append(item);
+    }
+    return list;
+  };
   const tileGroup = (spec) => {
     const group = el("div", "tile-group");
     group.append(tile(spec));
     if (spec.strip) group.append(strip(spec.strip));
+    if (spec.companions?.length) group.append(companions(spec.companions));
     return group;
   };
 

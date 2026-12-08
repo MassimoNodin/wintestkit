@@ -71,6 +71,20 @@ export const settingFields: SettingField[] = [
     group: "Application",
   },
   {
+    key: "app.companions",
+    label: "Companion processes (JSON array)",
+    kind: "list",
+    placeholder: same('["Helper.exe"]'),
+    description: {
+      user:
+        "Other programs that belong to the app on this machine, such as a window it opens from a separate .exe. Spy shows and picks their windows with the app's, and closing the app closes them. Choose… lists the running programs.",
+      repository:
+        "Other programs that belong to the app, such as a window it opens from a separate .exe. Spy shows and picks their windows with the app's, and closing the app closes them. Choose… lists the running programs.",
+    },
+    default: [],
+    group: "Application",
+  },
+  {
     key: "app.args",
     label: "Application arguments (JSON array)",
     kind: "list",
@@ -444,6 +458,8 @@ export function validateSettings(
       (!Array.isArray(entry) || (key === "inspector.redact_names" && entry.length > 32) || entry.some((item) => typeof item !== "string" || (key === "inspector.redact_names" && (!item.length || item.length > 128))))
     )
       throw new Error(key === "inspector.redact_names" ? "inspector.redact_names must be an array of at most 32 non-empty strings, each at most 128 characters." : key + " must be a JSON array of strings.");
+    if (key === "app.companions" && (entry as string[]).some((item) => !item.trim() || /[\\/:]/.test(item)))
+      throw new Error('app.companions lists program names such as "Helper.exe", not paths.');
   }
 }
 
