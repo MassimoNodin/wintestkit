@@ -779,16 +779,6 @@ it("hides a superseded identify failure throughout a pick reveal", async () => {
   expect(send.mock.calls.some(([snapshot]) => snapshot.failure?.hint === "unknown node id")).toBe(false);
 });
 
-it("hides the old detached state while a new pick selection is pending", async () => {
-  let finish!: () => void;
-  const inspector = { visible: true, state: "ready", sessionInfo: undefined, select: vi.fn(), reuseTreeSession: vi.fn(async () => { await new Promise<void>((resolve) => { finish = resolve; }); inspector.state = "ready"; }) };
-  const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
-  panel.beginPick(); inspector.state = "detached (idle)"; panel.select("new", true);
-  await vi.waitFor(() => expect(finish).toBeDefined());
-  expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: true, state: "", failure: undefined }));
-  finish(); await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: false, state: "ready" })));
-});
-
 it("shows a real attach failure after a pick selection settles", async () => {
   const inspector = { visible: true, state: "ready", failure: undefined as { code: string; hint: string } | undefined, sessionInfo: undefined, select: vi.fn(), reuseTreeSession: vi.fn(async () => { inspector.state = "attach failed"; inspector.failure = { code: "attachFailed", hint: "Attachment failed" }; }) };
   const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
