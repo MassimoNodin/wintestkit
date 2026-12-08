@@ -152,10 +152,10 @@ def test_split_path_forms() -> None:
     assert navigate.path_text(["Root", pattern]) == "Root|/Leaf \\d/"
 
 
-@pytest.mark.parametrize("bad", ["", "A||B", "|A", [], ["A", ""], ["A", 3]])
-def test_split_path_rejects_bad_paths(bad: Any) -> None:
-    with pytest.raises(ActionError):
-        navigate.split_path(bad)
+def test_split_path_rejects_bad_paths() -> None:
+    for bad in ["", "A||B", "|A", [], ["A", ""], ["A", 3]]:
+        with pytest.raises(ActionError):
+            navigate.split_path(bad)
 
 
 def test_is_path() -> None:

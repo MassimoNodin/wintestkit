@@ -68,18 +68,15 @@ def test_leaf_found_in_another_window() -> None:
     assert str(error).count("found in another window") == 1
     assert "  hint: the element moved to another window" in str(error)
     assert f"test_relocation.py:{Home.name.source[1]}" in str(error)
+    lines = str(error).splitlines()
+    assert f"  {ARROW} found in another window: {PATH}" in lines
+    assert any(line.startswith("  hint: the element moved to another window") for line in lines)
     found = error.diagnostic.relocations
     assert len(found) == 1
     assert found[0].kind == "element"
     assert found[0].target == "Home.name"
     assert found[0].window == 'Window "Edit Customer"'
     assert found[0].path.endswith('Edit #Street "Street"')
-
-
-def test_leaf_in_another_window_exact_lines() -> None:
-    lines = str(fail(Home(build_app()).name)).splitlines()
-    assert f"  {ARROW} found in another window: {PATH}" in lines
-    assert any(line.startswith("  hint: the element moved to another window") for line in lines)
 
 
 def test_leaf_in_the_same_window_under_a_different_container() -> None:

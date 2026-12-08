@@ -10,9 +10,8 @@ from wintestkit.inspector.write_policy import parse_write_allowlist
 from wintestkit.managed import argument, encode_argument
 
 
-@pytest.mark.parametrize(
-    "value,expected",
-    [
+def test_encoding():
+    cases = [
         (Int32(4), {"type": "System.Int32", "value": 4}),
         (Int64(4), {"type": "System.Int64", "value": 4}),
         (Single(1.5), {"type": "System.Single", "value": 1.5}),
@@ -22,10 +21,9 @@ from wintestkit.managed import argument, encode_argument
         (Enum("Ns.Choice", "First"), {"type": "Ns.Choice", "enum": "First"}),
         (Enum("Ns.Choice", 1), {"type": "Ns.Choice", "enum": 1}),
         (Null("System.String"), {"type": "System.String", "null": True}),
-    ],
-)
-def test_encoding(value, expected):
-    assert encode_argument(value) == expected
+    ]
+    for value, expected in cases:
+        assert encode_argument(value) == expected, type(value).__name__
 
 
 def test_range_and_ambiguous_values():

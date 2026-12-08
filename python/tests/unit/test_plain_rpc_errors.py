@@ -1,13 +1,10 @@
 """User-facing RPC failures retain actions and technical details."""
 
-import pytest
-
 from wintestkit.server import RpcError
 
 
-@pytest.mark.parametrize(
-    ("code", "technical", "title", "next_step", "actions"),
-    [
+def test_plain_rpc_failure():
+    cases = [
         (
             -32005,
             "unknown node id: WPF window mapping is not exact",
@@ -50,12 +47,11 @@ from wintestkit.server import RpcError
             "Save diagnostics and report it.",
             ["saveDiagnostics", "details"],
         ),
-    ],
-)
-def test_plain_rpc_failure(code, technical, title, next_step, actions):
-    error = RpcError(code, technical)
-    assert error.message == title
-    assert error.data["title"] == title
-    assert error.data["nextStep"] == next_step
-    assert error.data["actions"] == actions
-    assert error.data["details"]["technical"] == technical
+    ]
+    for code, technical, title, next_step, actions in cases:
+        error = RpcError(code, technical)
+        assert error.message == title, technical
+        assert error.data["title"] == title, technical
+        assert error.data["nextStep"] == next_step, technical
+        assert error.data["actions"] == actions, technical
+        assert error.data["details"]["technical"] == technical

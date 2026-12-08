@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from rpc_support import FakeWindowBackend, make_server, request
+from rpc_support import make_server, request
 
 from wintestkit.uia.native_window import (
     NativeWindowReader,
@@ -346,10 +346,6 @@ def test_server_survives_a_reader_that_fails(
     assert "error" not in result
     assert "window" not in result["result"]
     assert result["result"]["info"]["name"] == "OK"
-
-
-def test_the_fake_backend_reads_any_handle() -> None:
-    assert FakeWindowBackend().read(7) is not None
 
 
 def test_the_win32_backend_reads_the_desktop_window_without_opening_anything() -> None:

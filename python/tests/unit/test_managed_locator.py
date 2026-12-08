@@ -31,38 +31,36 @@ def setup(tmp_path):
     runtime.reset()
 
 
-@pytest.mark.parametrize("backend,framework", [("uia", "WPF"), ("auto", "Win32")])
-@pytest.mark.parametrize(
-    ("key", "shown"),
-    [
+def test_managed_keys_rejected_by_uia(monkeypatch, tmp_path):
+    keys = [
         ("clr:Value", "Value"),
         ("type:Is", "ClrInstanceOf"),
         ("field:Value", "field:Value"),
         ("type:FullName", "ClrFullClassName"),
         ("dp:Asm|Owner::Value", "dp:Asm|Owner::Value"),
-    ],
-)
-def test_managed_keys_rejected_by_uia(monkeypatch, tmp_path, backend, framework, key, shown):
-    root = FakeElement("Window")
-    root.framework_id = framework
-    runtime.set_config(replace(load_config(tmp_path), backend=backend))
-    with pytest.raises(
-        InvalidLocatorError,
-        match=rf"{re.escape(shown)}.*backend: {backend}.*{framework}.*backend: auto.*WPF window",
-    ):
-        query.query_all(root, Locator(where=((key, "Example"),)))
+    ]
+    for backend, framework in [("uia", "WPF"), ("auto", "Win32")]:
+        for key, shown in keys:
+            root = FakeElement("Window")
+            root.framework_id = framework
+            runtime.set_config(replace(load_config(tmp_path), backend=backend))
+            with pytest.raises(
+                InvalidLocatorError,
+                match=rf"{re.escape(shown)}.*backend: {backend}.*{framework}.*backend: auto.*WPF window",
+            ):
+                query.query_all(root, Locator(where=((key, "Example"),)))
 
 
-@pytest.mark.parametrize("backend,framework", [("uia", "WPF"), ("auto", "Win32")])
-def test_resolution_rejects_managed_without_attaching(monkeypatch, tmp_path, backend, framework):
-    window = FakeElement("Window")
-    window.framework_id = framework
-    runtime.set_config(replace(load_config(tmp_path), backend=backend))
-    monkeypatch.setattr(
-        runtime, "managed_client_for", lambda *args, **kwargs: pytest.fail("attached")
-    )
-    with pytest.raises(InvalidLocatorError, match=rf"Value.*backend: {backend}.*{framework}"):
-        resolve_all(Scope(FakeApp([window])), Locator(where=(("clr:Value", "Example"),)))
+def test_resolution_rejects_managed_without_attaching(monkeypatch, tmp_path):
+    for backend, framework in [("uia", "WPF"), ("auto", "Win32")]:
+        window = FakeElement("Window")
+        window.framework_id = framework
+        runtime.set_config(replace(load_config(tmp_path), backend=backend))
+        monkeypatch.setattr(
+            runtime, "managed_client_for", lambda *args, **kwargs: pytest.fail("attached")
+        )
+        with pytest.raises(InvalidLocatorError, match=rf"Value.*backend: {backend}.*{framework}"):
+            resolve_all(Scope(FakeApp([window])), Locator(where=(("clr:Value", "Example"),)))
 
 
 def test_managed_window_selector_filters_before_index(monkeypatch, tmp_path):
@@ -148,10 +146,10 @@ def test_invalid_paths_fail_at_declaration(key):
         Locator(where=((key, "value"),))
 
 
-@pytest.mark.parametrize("value", [None, [], {}, object()])
-def test_object_and_null_literals_are_rejected(value):
-    with pytest.raises(InvalidLocatorError):
-        Locator(where=(("clr:Value", value),))
+def test_object_and_null_literals_are_rejected():
+    for value in [None, [], {}, object()]:
+        with pytest.raises(InvalidLocatorError):
+            Locator(where=(("clr:Value", value),))
 
 
 def test_locator_serialization_preserves_namespaces_and_escapes():
