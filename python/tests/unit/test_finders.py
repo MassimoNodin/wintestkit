@@ -59,10 +59,11 @@ def test_names_and_paths():
     assert dict(to_locator("ClrClassName", "Button").where) == {"type:Name": "Button"}
 
 
-@pytest.mark.parametrize("name", ["", "a..b", "DataContext[x]", "[0]", "a b"])
-def test_invalid_names(name):
-    with pytest.raises(InvalidLocatorError):
-        to_locator(name, "x")
+def test_invalid_names():
+    # "" is the only input that reaches resolve_name's own empty-name check (the coverage guard needs it).
+    for name in ["", "a..b", "DataContext[x]", "[0]", "a b"]:
+        with pytest.raises(InvalidLocatorError):
+            to_locator(name, "x")
 
 
 def test_name_and_list_shape():
@@ -72,10 +73,10 @@ def test_name_and_list_shape():
             to_locator(names, values)
 
 
-@pytest.mark.parametrize("value", [True, False])
-def test_booleans(value):
-    assert dict(to_locator("IsVisible", value).where)["clr:IsVisible"] is value
-    assert dict(to_locator("IsEnabled", value).where)["IsEnabled"] is value
+def test_booleans():
+    for value in (True, False):
+        assert dict(to_locator("IsVisible", value).where)["clr:IsVisible"] is value
+        assert dict(to_locator("IsEnabled", value).where)["IsEnabled"] is value
 
 
 def test_invalid_boolean_and_ordinal():
@@ -211,9 +212,11 @@ def test_key_parser_and_conversion():
         parse_keys("[Bogus]")
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
+def test_named_keys_are_keys_and_round_trip_to_presses():
+    from wintestkit.finders import parse_keys, to_keys
+    from wintestkit.uia.input import parse_keys as parse_press_keys
+
+    names = [
         "Enter",
         "Tab",
         "BS",
@@ -236,15 +239,10 @@ def test_key_parser_and_conversion():
         "ScrollLock",
         "PrtSc",
         "Space",
-    ]
-    + [f"F{number}" for number in range(1, 25)],
-)
-def test_named_key_conversion(name):
-    from wintestkit.finders import parse_keys, to_keys
-    from wintestkit.uia.input import parse_keys as parse_press_keys
-
-    assert parse_keys(f"[{name}]")[0].kind == "key"
-    assert parse_press_keys(to_keys(f"[{name}]"))
+    ] + [f"F{number}" for number in range(1, 25)]
+    for name in names:
+        assert parse_keys(f"[{name}]")[0].kind == "key", name
+        assert parse_press_keys(to_keys(f"[{name}]")), name
 
 
 @pytest.mark.parametrize("secret, password", [(True, False), (False, True)])
@@ -294,19 +292,17 @@ def test_send_keys_sequence_and_redaction(helper_tree, monkeypatch, secret, pass
     assert arguments == [({"keys": "^[Hold]a[Release]hello[Enter]"}, True)]
 
 
-@pytest.mark.parametrize(
-    "old,new",
-    [
-        ("WndClass", "ClassName"),
-        ("WndCaption", "Name"),
-        ("ControlId", "AutomationId"),
-        ("WinFormsControlName", "AutomationId"),
-    ],
-)
-def test_native_mappings(old, new):
+def test_native_mappings():
     from wintestkit.engine.legacy_names import legacy_property
 
-    assert legacy_property(old, "value")[0][0] == new
+    expected = {
+        "WndClass": "ClassName",
+        "WndCaption": "Name",
+        "ControlId": "AutomationId",
+        "WinFormsControlName": "AutomationId",
+    }
+    for old, new in expected.items():
+        assert legacy_property(old, "value")[0][0] == new, old
 
 
 def test_migration_edges():
@@ -383,18 +379,19 @@ def test_plain_strings_on_managed_keys_compare_as_text():
     assert [(p.kind, p.value) for p in translated.predicates] == [("equalsText", "15")]
 
 
-@pytest.mark.parametrize(
-    "name, key",
-    [
-        ("DataContext.ClrClassName", "type:Name@DataContext"),
-        ("DataContext.ClrFullClassName", "type:FullName@DataContext"),
-        ("datacontext.items.item[0].clrclassname", "clr:datacontext.items.item[0].clrclassname"),
-    ],
-)
-def test_nested_class_names_map_to_a_typed_path(name, key):
-    locator = to_locator(name, "Order*" if key.startswith("type:Name") else "A.B")
-    assert list(dict(locator.where)) == [key]
-    assert key in dict(locator.where)
+def test_nested_class_names_map_to_a_typed_path():
+    cases = [
+        ("DataContext.ClrClassName", "Order*", "type:Name@DataContext"),
+        ("DataContext.ClrFullClassName", "A.B", "type:FullName@DataContext"),
+        (
+            "datacontext.items.item[0].clrclassname",
+            "A.B",
+            "clr:datacontext.items.item[0].clrclassname",
+        ),
+    ]
+    for name, value, key in cases:
+        locator = to_locator(name, value)
+        assert list(dict(locator.where)) == [key], name
 
 
 def test_indexed_property_names_are_accepted():
@@ -536,23 +533,21 @@ def test_wpf_name_uia_mapping():
     assert map_property("WPFControlAutomationId", wpf=False) == "AutomationId"
 
 
-@pytest.mark.parametrize(
-    "name, expected",
-    [
-        ("cmpEqual", "=="),
-        ("CMPNotEqual", "!="),
-        ("cmpLess", "<"),
-        ("cmpLessOrEqual", "<="),
-        ("cmpGreater", ">"),
-        ("cmpGreaterOrEqual", ">="),
-        ("cmpContains", "contains"),
-        ("cmpNotContains", "not contains"),
-    ],
-)
-def test_cmp_conditions(name, expected):
+def test_cmp_conditions():
     from wintestkit.engine.conditions import parse_condition
 
-    assert parse_condition(name) == expected
+    expected = {
+        "cmpEqual": "==",
+        "CMPNotEqual": "!=",
+        "cmpLess": "<",
+        "cmpLessOrEqual": "<=",
+        "cmpGreater": ">",
+        "cmpGreaterOrEqual": ">=",
+        "cmpContains": "contains",
+        "cmpNotContains": "not contains",
+    }
+    for name, operator in expected.items():
+        assert parse_condition(name) == operator, name
     with pytest.raises(ValueError, match="supported condition"):
         parse_condition("cmpStartsWith")
 

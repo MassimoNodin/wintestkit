@@ -203,19 +203,15 @@ def test_run_restores_the_working_directory(
     assert os.getcwd() == before
 
 
-@pytest.mark.parametrize(
-    ("pytest_code", "wtk_code"), [(0, 0), (1, 1), (2, 4), (3, 4), (4, 2), (5, 5), (99, 4)]
-)
 def test_run_maps_pytest_exit_codes(
     project: Path,
     fake_pytest: FakePytest,
     monkeypatch: pytest.MonkeyPatch,
-    pytest_code: int,
-    wtk_code: int,
 ) -> None:
     ready_environment(monkeypatch)
-    fake_pytest.code = pytest_code
-    assert main(["--root", str(project), "run"]) == wtk_code
+    for pytest_code, wtk_code in [(0, 0), (1, 1), (2, 4), (3, 4), (4, 2), (5, 5), (99, 4)]:
+        fake_pytest.code = pytest_code
+        assert main(["--root", str(project), "run"]) == wtk_code, pytest_code
 
 
 def test_run_checks_the_environment_first(

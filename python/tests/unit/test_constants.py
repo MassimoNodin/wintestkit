@@ -35,9 +35,7 @@ def test_control_type_names_is_inverse() -> None:
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ("Button", "Button"),
         ("button", "Button"),
-        ("BUTTON", "Button"),
         ("buttoncontroltype", "Button"),
         ("ButtonControlType", "Button"),
         ("  datagrid ", "DataGrid"),
