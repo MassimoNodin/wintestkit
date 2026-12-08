@@ -1273,9 +1273,12 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
               else { this.post({ type: "roots", nodes: roots }); this.loaded = true; }
               this.trackNodes(client, roots, !inPlace);
               this.deferIcons(client, roots, treeRevision);
-              const rootIndex = properties.ancestors.findIndex((ancestor) =>
-                roots.some((root) => root.nodeId === ancestor.nodeId),
-              );
+              // Start from the deepest ancestor the tree shows as a root. UI Automation puts an
+              // owned window (a file dialog) under its owner, but the tree lists it as a root of
+              // its own, and a WPF owner's object tree never contains it.
+              let rootIndex = -1;
+              for (let index = properties.ancestors.length - 1; index >= 0 && rootIndex < 0; index--)
+                if (roots.some((root) => root.nodeId === properties.ancestors[index].nodeId)) rootIndex = index;
               this.log.info(`Pick reveal: rootIndex ${rootIndex}`);
               const ancestors =
                 rootIndex < 0 ? [] : properties.ancestors.slice(rootIndex);

@@ -2771,6 +2771,28 @@ describe("Spy view bridge", () => {
     expect(mocks.icons).toHaveBeenCalledWith([123]);
     fixture.provider.dispose();
   });
+  it("reveals a pick in an owned dialog from the dialog's own root, not its owner's", async () => {
+    // UI Automation reports the owned dialog as a child of its WPF owner; the tree lists both as roots.
+    const desktop = { nodeId: "desktop", hasChildren: true, info: { name: "Desktop", controlType: "Pane" } };
+    const owner = { nodeId: "owner", source: "wpf", hasChildren: true, info: { name: "Main", controlType: "Window", processId: 7 } };
+    const dialog = { nodeId: "dialog", hasChildren: true, info: { name: "Open", controlType: "Window", className: "#32770", processId: 7 } };
+    const picked = { nodeId: "combo", hasChildren: true, info: { name: "File name:", controlType: "ComboBox", className: "ComboBox", processId: 7 } };
+    mocks.request.mockImplementation(async (method: string, params?: { nodeId?: string }) => {
+      if (method === "inspect.roots") return [dialog, owner];
+      if (method === "inspect.properties") return { source: "uia", info: picked.info, properties: {}, ancestors: [desktop, owner, dialog] };
+      if (method === "inspect.children") return params?.nodeId === "dialog" ? [picked] : [];
+      return undefined;
+    });
+    const fixture = await create();
+    fixture.receive({ type: "pick" });
+    await vi.waitFor(() => expect(latestSession()).toBeTypeOf("string"));
+    mocks.notifications.get("spy.picked")?.({ sessionId: latestSession(), node: picked });
+    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "selected", nodeId: "combo", treeNodeId: "combo" })));
+    expect(fixture.sent.find((message) => message.type === "selected")?.revealNote).toBeUndefined();
+    expect(mocks.request).toHaveBeenCalledWith("inspect.children", { nodeId: "dialog", tree: "objects" });
+    expect(mocks.request).not.toHaveBeenCalledWith("inspect.children", expect.objectContaining({ nodeId: "owner" }));
+    fixture.provider.dispose();
+  });
   it("holds defined-object markers back until a pick reveal has loaded its levels", async () => {
     const node = (nodeId: string) => ({ nodeId, hasChildren: true, info: { name: nodeId, controlType: "Pane", processId: 123 } });
     const root = node("app"), panel = node("panel"), inner = node("inner"), picked = node("picked");

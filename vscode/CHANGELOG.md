@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Spy, Pick element:** picking a control in a dialog that another window owns, such as the file name box of a file Open dialog shown by a WPF app, now selects it under the dialog's own window in the tree. Before, the Spy looked for it under the owning window, stopped with "Revealed 1 of 3 levels; the rest of the tree changed while loading." and selected the owning window instead.
+
 ## [0.3.0rc7] - 2026-12-09
 
 Seventh 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc7"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc7"`) for WebView2 content.
