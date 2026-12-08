@@ -261,13 +261,13 @@ def test_marker_overrides_actionability_for_one_test(
         import pytest
         from wintestkit import runtime
 
-        @pytest.mark.wtk(actionability="strict")
+        @pytest.mark.wtk(actionability="exists")
         def test_marked(app):
-            assert runtime.get_config().actionability == "strict"
+            assert runtime.get_config().actionability == "exists"
             assert runtime.get_config().timeout == 4.0
 
         def test_unmarked(app):
-            assert runtime.get_config().actionability == "exists"
+            assert runtime.get_config().actionability == "strict"
         """,
     )
     pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=2)

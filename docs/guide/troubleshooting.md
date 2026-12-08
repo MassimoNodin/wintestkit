@@ -121,10 +121,11 @@ Add a property, scope it with `within=`, or use `index=` as a last resort. See
 
 ## Timed out waiting for an element to be enabled or visible
 
-By default actions fail immediately when an existing element is disabled or hidden; under
-`actionability: strict` they wait and can time out. Check for validation or a busy state, or an
-off-screen control in a container that cannot scroll it into view. Use `expect(...).to_be_enabled()`
-or `expect(...).to_be_visible()` to wait explicitly.
+By default (`actionability: strict`) actions wait for an existing element to be enabled and visible
+and time out when it never is, with `isn't enabled after 10 s` or `stayed hidden for 10.0 s`. Check
+for validation or a busy state, a window or popup covering the control, or an off-screen control in
+a container that cannot scroll it into view. Under `actionability: exists` they fail immediately
+instead; use `expect(...).to_be_enabled()` or `expect(...).to_be_visible()` to wait explicitly.
 
 ## Elevated applications
 

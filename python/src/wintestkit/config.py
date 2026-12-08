@@ -691,7 +691,7 @@ def load_config(start: Path | None = None, overrides: Mapping[str, Any] | None =
         ),
         actionability=cast(
             "Actionability",
-            _enum("actionability", values.get("actionability", "exists"), ACTIONABILITY_MODES),
+            _enum("actionability", values.get("actionability", "strict"), ACTIONABILITY_MODES),
         ),
         screenshots=cast(
             "ScreenshotMode",

@@ -2,6 +2,7 @@
 
 import dataclasses
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -87,6 +88,11 @@ def runtime_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[runti
 @pytest.fixture
 def strict_actions() -> None:
     runtime.set_config(dataclasses.replace(runtime.get_config(), actionability="strict"))
+
+
+@pytest.fixture
+def exists_actions() -> None:
+    runtime.set_config(dataclasses.replace(runtime.get_config(), actionability="exists"))
 
 
 @pytest.fixture
@@ -641,6 +647,33 @@ def test_offscreen_managed_element_does_not_map_virtualized_pattern(
     assert "VirtualizedItem" not in names
 
 
+@pytest.mark.parametrize("mode", ["strict", "exists"])
+def test_only_strict_mode_lets_the_action_wait_for_a_visible_area(
+    page: MainPage, recorder: Recorder, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    runtime.set_config(dataclasses.replace(runtime.get_config(), actionability=mode))
+    deadlines: list[float | None] = []
+
+    def click(el: Any, *, mode: str, **_kw: Any) -> None:
+        deadlines.append(actions._reveal_deadline.get())
+
+    monkeypatch.setattr(actions, "click", click)
+    before = time.monotonic()
+    page.sign_in.click(timeout=3)
+    (deadline,) = deadlines
+    if mode == "exists":
+        assert deadline is None
+    else:
+        assert deadline is not None
+        assert before + 3 <= deadline <= time.monotonic() + 3  # the action's own timeout
+    assert actions._reveal_deadline.get() is None  # reset after the action
+
+
+def test_strict_is_the_default_actionability() -> None:
+    assert runtime.get_config().actionability == "strict"
+
+
+@pytest.mark.usefixtures("exists_actions")
 def test_exists_mode_waits_only_for_the_element_and_acts(
     page: MainPage, recorder: Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -652,6 +685,7 @@ def test_exists_mode_waits_only_for_the_element_and_acts(
     assert len(recorder.calls) == 1
 
 
+@pytest.mark.usefixtures("exists_actions")
 def test_exists_mode_fails_at_once_on_a_disabled_element(
     page: MainPage, recorder: Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -668,6 +702,7 @@ def test_exists_mode_fails_at_once_on_a_disabled_element(
     assert len(recorder.calls) == 1  # no polling
 
 
+@pytest.mark.usefixtures("exists_actions")
 def test_exists_mode_fails_at_once_on_a_hidden_element(
     page: MainPage, recorder: Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -684,6 +719,7 @@ def test_exists_mode_fails_at_once_on_a_hidden_element(
     assert len(recorder.calls) == 1
 
 
+@pytest.mark.usefixtures("exists_actions")
 def test_exists_mode_acts_on_a_scrollable_offscreen_element(
     page: MainPage, recorder: Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -716,6 +752,7 @@ def test_strict_mode_waits_for_the_element_to_become_visible(
     assert polls[0] == 3
 
 
+@pytest.mark.usefixtures("exists_actions")
 def test_exists_mode_still_retries_once_when_the_element_vanishes(
     page: MainPage, recorder: Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1122,6 +1159,7 @@ def test_unclassified_resolution_failure_remains_sensitive(
         page.status.type("ordinary text")
 
 
+@pytest.mark.usefixtures("exists_actions")
 @pytest.mark.parametrize("password", [False, True])
 def test_disabled_target_failure_follows_its_classification(
     page: MainPage, recorder: Recorder, monkeypatch: pytest.MonkeyPatch, password: bool
@@ -1154,6 +1192,7 @@ def test_mouse_checked_state_and_unchanged_dialog(monkeypatch: pytest.MonkeyPatc
         actions.set_checked(element, False, mode="mouse", timeout=0)
 
 
+@pytest.mark.usefixtures("exists_actions")
 def test_exists_mode_acts_on_an_offscreen_item_the_agent_can_scroll(
     page: MainPage, recorder: Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:

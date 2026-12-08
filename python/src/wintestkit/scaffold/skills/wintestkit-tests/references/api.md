@@ -129,12 +129,14 @@ Items of virtualized lists/grids only exist when realized: ask the container wit
 `select`, `row`, `cell`, `find_row`. Every action accepts `timeout=`.
 
 `click()` uses mouse input by default; `click(mode="pattern")` uses the control's automation
-pattern and falls back to the mouse. Actions normally wait only for existence (`actionability: exists`),
-then fail immediately if disabled or hidden and not scrollable. Scrollable off-screen items are
-scrolled into view. Use `expect(x).to_be_enabled()` or set `actionability: strict` to wait for
-enabled and visible. An element disappearing during an action is resolved and retried once.
-Configure via YAML/TOML, `WTK_ACTIONABILITY`, `wtk run --actionability`,
-`pytest --wtk-actionability`, or `@pytest.mark.wtk(actionability="strict")`; the marker overrides
+pattern and falls back to the mouse. Actions wait up to their timeout for the element to exist,
+be enabled and be visible (`actionability: strict`, the default), before any input is sent.
+Scrollable off-screen items are scrolled into view first, and an element still hidden after that
+(a drop-down entry while its popup slides open) is waited for too; mouse actions also wait for it
+to stop moving. `actionability: exists` waits only for existence and fails immediately when the
+element is disabled or hidden. An element disappearing before any input is resolved and retried
+once. Configure via YAML/TOML, `WTK_ACTIONABILITY`, `wtk run --actionability`,
+`pytest --wtk-actionability`, or `@pytest.mark.wtk(actionability="exists")`; the marker overrides
 the project setting for that test.
 
 ## expect

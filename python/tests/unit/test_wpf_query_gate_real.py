@@ -52,6 +52,8 @@ def owned(tmp_path, monkeypatch, request):
             if "large" in request.node.name
             else ["--scenario", "openVirtualItems"]
             if "virtual_items" in request.node.name
+            else ["--scenario", "openSliding"]
+            if "sliding" in request.node.name
             else ["--scenario", "openPopup"]
             if "popup" in request.node.name
             else []
@@ -1331,12 +1333,48 @@ def test_exists_actionability_fails_at_once_on_a_disabled_button(owned, mode):
         disabled = Button("AutomationId", "ParityDisabled")
 
     page = FixturePage(scope.app)
-    with runtime.config_scope(replace(config(path, "agent"), input_mode=mode)):
-        assert runtime.get_config().actionability == "exists"
+    with runtime.config_scope(
+        replace(config(path, "agent"), input_mode=mode, actionability="exists")
+    ):
         started = time.monotonic()
         with pytest.raises(ActionError, match="is disabled; actions no longer wait for enabled"):
             page.disabled.click(timeout=10.0)
         assert time.monotonic() - started < 5.0
+
+
+def test_sliding_drop_down_entry_is_waited_for_then_clicked_once(owned):
+    """The top entry of a drop-down that slides open shows last: strict waits for it, exists not."""
+    from wintestkit import expect
+    from wintestkit.controls import Button, Text
+    from wintestkit.errors import ActionError
+    from wintestkit.finders import find_child
+    from wintestkit.model import Page, Window
+
+    scope, path = owned
+
+    class SlidingPage(Page):
+        window = Window("AutomationId", "SlidingWindow")
+        opener = Button("AutomationId", "SlideOpener")
+        result = Text("AutomationId", "SlideResult")
+
+    page = SlidingPage(scope.app)
+    top = find_child(
+        scope.app, ["ClrClassName", "WPFControlText"], ["ListBoxItem", "Top choice"], 20
+    )
+    base = replace(config(path, "agent"), input_mode="mouse")
+    with runtime.config_scope(replace(base, actionability="exists")):
+        page.opener.click()  # the list slides down for 3 s; the top entry shows in the last 0.7 s
+        with pytest.raises(ActionError, match="has no visible area"):
+            top.click()
+        expect(page.result).to_have_text("Nothing chosen")
+    with runtime.config_scope(base):
+        assert runtime.get_config().actionability == "strict"
+        page.opener.click()  # slides again from the top
+        started = time.monotonic()
+        top.click()
+        waited = time.monotonic() - started
+        expect(page.result).to_have_text("Chose Top choice")
+    assert 1.5 < waited < 10.0  # it waited for the slide instead of failing or clicking early
 
 
 def test_phase2_disabled_waits_match(owned):

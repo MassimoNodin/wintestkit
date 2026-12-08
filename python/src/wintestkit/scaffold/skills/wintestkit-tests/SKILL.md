@@ -190,7 +190,7 @@ Rules for the other direction: a dictionary from page types or enums to element 
 `expect` assertions: `to_exist`, `to_be_visible`, `to_be_hidden`, `to_be_enabled`, `to_be_disabled`,
 `to_be_checked`, `to_be_selected`, `to_have_text`, `to_contain_text`, `to_have_value`,
 `to_have_count`, `to_have_property`, `to_have_rows`; negate with `.not_`. Details in the
-[API cheat sheet](references/api.md). Actions wait for existence by default; `expect` waits for its assertion. Use `expect` for enabled or visible states, or set `actionability: strict`. Do not add sleeps. Use
+[API cheat sheet](references/api.md). Actions wait for the element to exist, be enabled and be visible by default (`actionability: strict`); `expect` waits for its assertion. Do not add sleeps. Use
 `@pytest.mark.wtk(timeout=20)` or `timeout=` for the rare slow step.
 
 ### Data-driven tests and reset

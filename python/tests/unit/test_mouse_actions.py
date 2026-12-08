@@ -303,6 +303,42 @@ def test_click_keeps_the_ownership_checks(uia: Any, monkeypatch: pytest.MonkeyPa
     assert calls == []
 
 
+def _hide_until_first_sleep(control: FakeElement, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hide the control (it can't be scrolled into view) until the reveal wait first sleeps."""
+    control.is_offscreen = True
+
+    def cannot_scroll(element: Any) -> None:
+        raise ActionError(
+            "Couldn't bring target into view. Check that it can be scrolled into view."
+        )
+
+    def reveal(_seconds: float) -> None:
+        control.is_offscreen = False
+
+    monkeypatch.setattr(actions, "ensure_visible", cannot_scroll)
+    monkeypatch.setattr(actions.waits, "_sleep", reveal)
+
+
+def test_uia_click_fails_at_once_on_a_hidden_element_without_a_reveal_deadline(
+    uia: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    control, calls = uia
+    _hide_until_first_sleep(control, monkeypatch)
+    with pytest.raises(ActionError, match="Couldn't bring target into view"):
+        actions.click(control, mode="mouse")
+    assert calls == []
+
+
+def test_uia_click_waits_for_a_hidden_element_to_be_revealed(
+    uia: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    control, calls = uia
+    _hide_until_first_sleep(control, monkeypatch)
+    with actions.revealing(actions.time.monotonic() + 5):
+        actions.click(control, mode="mouse")
+    assert calls == [("click", (125, 220), {"button": "left", "count": 1})]
+
+
 def test_drag_to_resolves_destination_in_another_window(uia: Any) -> None:
     control, calls = uia
     other = FakeElement("ListItem", rect=Rect(400, 300, 100, 60))

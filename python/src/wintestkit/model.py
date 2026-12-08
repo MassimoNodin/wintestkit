@@ -1238,9 +1238,10 @@ class BoundControl(_BoundBase):
     def _actionable(self, timeout: float | None) -> TargetElement:
         """Wait for the element as the ``actionability`` setting says.
 
-        ``strict`` waits until it is attached and enabled (and visible unless it can scroll).
-        ``exists`` waits only until it is attached, then fails at once, saying why, when it is
-        disabled or hidden.
+        ``strict`` (the default) waits until it is attached and enabled, and visible unless it can
+        scroll: the action scrolls such an item and then waits for it to be visible (see
+        ``perform``). ``exists`` waits only until it is attached, then fails at once, saying why,
+        when it is disabled or hidden.
         """
         __tracebackhide__ = True
         budget = self._timeout(timeout)
@@ -1318,19 +1319,27 @@ class BoundControl(_BoundBase):
     def perform(self, timeout: float | None, act: Callable[[TargetElement], _T]) -> _T:
         """Wait until the element is actionable, then run ``act`` on it and return its result.
 
-        This is the hook for writing actions: it auto-waits (for the element to exist, or with
-        ``actionability: strict`` also to be enabled and visible), highlights
-        when configured, and resolves and acts once more if the element vanishes mid-action: but
-        only while nothing the action did had an effect (no input was sent, no pattern or agent
-        action ran), because repeating one that already typed or clicked would do it twice.
+        This is the hook for writing actions: it auto-waits (with the default
+        ``actionability: strict`` for the element to exist, be enabled and be visible; with
+        ``exists`` only for it to exist), highlights when configured, and resolves and acts once
+        more if the element vanishes mid-action: but only while nothing the action did had an
+        effect (no input was sent, no pattern or agent action ran), because repeating one that
+        already typed or clicked would do it twice.
+
+        Under ``strict`` a mouse action that finds its element without a visible area after
+        scrolling it (a drop-down entry while the popup slides open) waits for one within the
+        same timeout before sending any input.
         """
         __tracebackhide__ = True
+        strict = runtime.get_config().actionability == "strict"
         for attempt in range(2):
+            deadline = time.monotonic() + self._timeout(timeout) if strict else None
             element = self._actionable(timeout)
             self._maybe_highlight(element)
             acted = effects.count()
             try:
-                return act(element)
+                with actions.revealing(deadline):
+                    return act(element)
             except UIAError as exc:
                 if not exc.element_gone or attempt == 1 or effects.count() != acted:
                     raise

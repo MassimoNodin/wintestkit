@@ -484,6 +484,73 @@ def test_mouse_scrolls_offscreen_before_click(mouse):
     assert events[0][:2] == (60, 40)
 
 
+def _hidden(state):
+    """The state of a drop-down entry while its popup slides open: clipped away entirely."""
+    from dataclasses import replace
+
+    return replace(state, visible=False, offscreen=True, clipped=True, click_point=None)
+
+
+def test_mouse_fails_at_once_on_a_hidden_element_without_a_reveal_deadline(mouse):
+    client, el, state, events = mouse
+    reads = []
+
+    def read(*args, **kwargs):
+        reads.append(1)
+        return _hidden(state)
+
+    client.state_get = read
+    with pytest.raises(ActionError, match=r"no visible area\. Wait with expect\(\.\.\.\)"):
+        actions.click(el, mode="mouse")
+    assert not events
+    assert len(reads) == 2  # before and after the one scroll attempt
+    assert client.calls == [("act_bring_into_view",)]
+
+
+def test_mouse_waits_for_a_hidden_element_to_be_revealed(mouse, monkeypatch):
+    from itertools import chain, repeat
+
+    client, el, state, events = mouse
+    monkeypatch.setattr(actions.waits, "_sleep", lambda _: None)
+    states = chain(repeat(_hidden(state), 4), repeat(state))
+    client.state_get = lambda *args, **kwargs: next(states)
+    with actions.revealing(actions.time.monotonic() + 5):
+        actions.click(el, mode="mouse")
+    assert client.calls == [("act_bring_into_view",)]  # scrolled once, never repeated
+    assert events == [(60, 40, {"button": "left", "count": 1})]  # clicked once
+
+
+def test_mouse_reveal_wait_ends_at_the_deadline(mouse, monkeypatch):
+    client, el, state, events = mouse
+    monkeypatch.setattr(actions.waits, "_sleep", lambda _: None)
+    client.state_get = lambda *args, **kwargs: _hidden(state)
+    with (
+        pytest.raises(ActionError, match=r"stayed hidden for \d+\.\d s") as failure,
+        actions.revealing(actions.time.monotonic() + 0.05),
+    ):
+        actions.click(el, mode="mouse")
+    assert "no visible area" in str(failure.value.__cause__)
+    assert not events
+
+
+def test_mouse_reveal_wait_lets_a_vanished_element_propagate(mouse, monkeypatch):
+    client, el, state, events = mouse
+    monkeypatch.setattr(actions.waits, "_sleep", lambda _: None)
+    reads = iter([_hidden(state), _hidden(state)])
+
+    def read(*args, **kwargs):
+        try:
+            return next(reads)
+        except StopIteration:
+            raise InspectorError("stale", code="objectStale") from None
+
+    client.state_get = read
+    with pytest.raises(UIAError) as failure, actions.revealing(actions.time.monotonic() + 5):
+        actions.click(el, mode="mouse")
+    assert failure.value.element_gone  # perform finds it again instead of waiting it out
+    assert not events
+
+
 @pytest.mark.parametrize("failure", ["owner", "point_window", "point_owner"])
 def test_mouse_rejects_foreign_window(mouse, monkeypatch, failure):
     _client, el, _state, events = mouse
