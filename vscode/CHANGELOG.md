@@ -7,6 +7,16 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+## [0.3.0rc7] - 2026-12-09
+
+Seventh 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc7"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc7"`) for WebView2 content.
+
+- **Test report, failures:** a failure leads with a one-line headline and what to try, then where it happened: the line of the test's code that failed and the calls that led to it, each showing its code and an **Open** button that opens it in the editor beside the report (a saved report links with `vscode://`). Under it are the facts that explain a lookup failure: what was looked for, one ancestor per line, where, what was there and the closest match. The full error message is folded away, and the Diagnostics panel no longer repeats it.
+- **Test report, steps:** a failure outside any step, such as an element lookup, a property read, a `WPFObject` step or a plain `assert`, is listed as the failed step, with the time it waited and where in the code it failed; it was missing from **Test Steps** before. Reports of earlier runs show such a failure as a last step. Long locators and write audits take one line each, with the full text on hover.
+- **Diagnostics:** a WPF text condition (`WPFControlName`, `WPFControlText` or a `WPFObject` step's text) that could not be read for an element now shows as "(not read)" instead of counting as matched, so the closest match no longer claims 100% for an element whose text was never compared. Without a readable text, the closest matches are ranked by their UI Automation name.
+- **Test report, WPF object snapshot:** when a test fails, the WPF object tree that `WPFObject` steps and `tree="objects"` locators search is saved as `objects.json`, with the rows of your Spy **Basic view** for every object. That includes the label, parent, size, state, `WPFControlText`, `WPFControlName`, the `w*` helpers and the Win32 Window rows of windows, plus any .NET property you pinned. The **UI Tree** panel shows it as **WPF objects** next to the UI Automation tree: it marks and selects the object the failed lookup searched in, shows the selected object's rows, and searches types, texts and names. Runs from VS Code use your `wintestkit.spy.basicProperties` setting; other runs use the default Basic view or the JSON list in `WTK_SNAPSHOT_PROPERTIES`. The snapshot reuses the test's own inspector session, stops after 8 s or 3,000 objects and says so, never keeps the text of an object named like a password or secret, and leaves out UI Automation rows. On a large WPF app it took 2–5 s per failing test.
+- **Errors:** an element reached by a `WPFObject` step is named by its chain, such as `Home.grid.WPFObject("DataGridColumnHeader", "Price")`, instead of `Home.grid.?`.
+
 ## [0.3.0rc6] - 2026-12-08
 
 Sixth 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc6"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc6"`) for WebView2 content.

@@ -14,7 +14,7 @@ describe("compatibility policy", () => {
     expect(packageCompatibility(version)?.kind).toBe(ALLOW_PRERELEASE ? undefined : "unknown");
   });
   it("bounds both sides and recommends the correct fix", () => {
-    expect(PYTHON_REQUIREMENT).toBe("wintestkit>=0.3.0rc6,<0.4.0");
+    expect(PYTHON_REQUIREMENT).toBe("wintestkit>=0.3.0rc7,<0.4.0");
     expect(packageCompatibility("0.1.0")).toMatchObject({ kind: "older", updateExtension: false });
     expect(packageCompatibility("0.4.0rc1")).toMatchObject({ kind: "newer", updateExtension: true });
     expect(packageCompatibility("0.4.0")).toMatchObject({ kind: "newer", updateExtension: true });
@@ -28,10 +28,10 @@ describe("compatibility policy", () => {
     expect(packageCompatibility("0.1.1rc1")?.kind).toBe("older");
     expect(packageCompatibility("0.1.1rc3", "0.1.1rc1")?.kind).toBe("older");
     expect(packageCompatibility("0.1.1", "0.1.1rc3")?.kind).toBe("older");
-    expect(packageCompatibility("0.3.0rc6", "0.3.0rc6+local")).toBeUndefined();
+    expect(packageCompatibility("0.3.0rc7", "0.3.0rc7+local")).toBeUndefined();
     expect(packageCompatibility("0.3.0rc3")?.kind).toBe("older");
-    expect(UPGRADE_LABEL).toBe("Upgrade wintestkit to 0.3.0rc6");
-    expect(UPGRADE_REQUIREMENT).toBe("wintestkit[inspector]==0.3.0rc6");
+    expect(UPGRADE_LABEL).toBe("Upgrade wintestkit to 0.3.0rc7");
+    expect(UPGRADE_REQUIREMENT).toBe("wintestkit[inspector]==0.3.0rc7");
   });
   it.each([undefined, null, "1", 0, -1, 1.5, 2])("rejects incompatible protocol %s", (protocol) => {
     const issue = protocolCompatibility("0.3.0", protocol);
