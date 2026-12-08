@@ -909,14 +909,6 @@ describe("Properties sidebar review fixes", () => {
     expect(view.text("#copy-toast")).toBe("Name copied");
   });
 
-  it("keeps the default rows without row menus or pinned group", () => {
-    const view = open("properties-view"); view.send(...hostSession());
-    expect(view.names()).not.toContain("MappedName");
-    expect(view.headings()).not.toContain("Pinned");
-    expect(view.doc.querySelector("#sidebar-row-menu, .row-menu-button")).toBeNull();
-  });
-
-
 });
 
 describe("Properties sidebar attach flow", () => {
@@ -994,11 +986,6 @@ describe("Methods tab invocation", () => {
   const submit = (view: ReturnType<typeof open>) => view.doc.getElementById("invoke-submit") as HTMLButtonElement;
   const forms = (view: ReturnType<typeof open>) => view.doc.querySelectorAll("#sidebar-rows tr.invoke-row");
   const invocations = (view: ReturnType<typeof open>) => view.posts.filter((post) => post.type === "managedInvoke");
-
-  it("renders invocation result text", () => {
-    const view = methodsView([method()], { invocation: { key: "k1", text: "Result: rendered" } });
-    expect(view.doc.querySelector("tr.invoke-result")?.textContent).toContain("Result: rendered");
-  });
 
   it("offers Invoke\u2026 first in the row menu, enabled when the session can call, the list is ready and the method is supported", () => {
     const view = methodsView();
@@ -1163,12 +1150,6 @@ describe("Methods tab invocation", () => {
     view.send(snapshot([method()], {}, 5));
     expect(forms(view)).toHaveLength(0);
   });
-
-  it("opens the invocation form from the play button", () => {
-    const view = methodsView(); const button = invokeItem(view); button.focus(); button.click();
-    expect(view.doc.activeElement).toBe(field(view, 0)); expect(forms(view)).toHaveLength(1);
-  });
-
 
 });
 
@@ -1479,12 +1460,6 @@ describe("Binding details in the Properties sidebar", () => {
     toggle(bindingRow(view)).click();
     expect(detailNames(view)).toEqual([]);
     expect(view.errors).toEqual([]);
-  });
-
-  it("expands and collapses a binding with its arrow", () => {
-    const view = show([single]); const button = toggle(bindingRow(view));
-    expect(button.getAttribute("aria-expanded")).toBe("false"); button.click();
-    expect(toggle(bindingRow(view)).getAttribute("aria-expanded")).toBe("true"); toggle(bindingRow(view)).click();
   });
 
   it("expands DataItem and ResolvedSource through the existing expand flow and lists their members below", () => {

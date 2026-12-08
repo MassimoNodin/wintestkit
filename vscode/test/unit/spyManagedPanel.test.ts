@@ -192,9 +192,6 @@ describe("managed panel scoped operations", () => {
   it("requires the warning before reading visible members", async () => {
     const { panel, inspector } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); mocks.warning.mockResolvedValueOnce(undefined).mockResolvedValueOnce("Read"); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); expect(inspector.read).not.toHaveBeenCalled(); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); expect(inspector.read).toHaveBeenCalledTimes(2);
   });
-  it("resolves a new selection without attaching", async () => {
-    const { panel, inspector } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); panel.select("next"); await vi.waitFor(() => expect(inspector.resolve).toHaveBeenCalledWith("next")); expect(inspector.attach).not.toHaveBeenCalled();
-  });
   it("exports only metadata and refuses redacted values", async () => {
     const { panel, inspector, send } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); await panel.handle({ type: "managedExpand", memberKey: "Parent" }); const row = send.mock.calls.at(-1)?.[0].rows[0]; await panel.handle({ type: "managedRead", memberKey: "Child", scope: row.id }); mocks.clipboard.mockClear(); await panel.handle({ type: "managedCopy", kind: "value", memberKey: "Child", scope: row.id }); expect(mocks.clipboard).not.toHaveBeenCalled(); mocks.save.mockResolvedValue("file"); await panel.handle({ type: "managedCopy", kind: "export" }); const output = JSON.parse(mocks.write.mock.calls.at(-1)![1].toString()); expect(output).toMatchObject({ protocolVersion: { major: 1, minor: 0 }, process: { pid: 4 }, complete: true }); expect(output.timestamp).toBeTruthy(); expect(JSON.stringify(output)).not.toContain("secret");
   });

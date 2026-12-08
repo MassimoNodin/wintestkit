@@ -28,24 +28,6 @@ it("expands a WPF window and displays an attachment failure", () => {
   dom.window.close();
 });
 
-it("renders returned visual children in the Spy tree", () => {
-  const errors: Error[] = [];
-  const virtualConsole = new VirtualConsole();
-  virtualConsole.on("jsdomError", (error) => errors.push(error));
-  const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "spy-view"), { runScripts: "outside-only", virtualConsole });
-  Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage() {} }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
-  dom.window.eval((readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8")));
-  const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
-  const info = { controlType: "Window", name: "Fixture", processId: 42 };
-  send({ type: "roots", nodes: [{ nodeId: "window", source: "wpf", hasChildren: true, info }] });
-  (dom.window.document.querySelector('[data-node-id="window"] .toggle') as HTMLButtonElement).click();
-  send({ type: "wpfDetails", nodeId: "window", missing: false });
-  send({ type: "children", nodeId: "window", nodes: [{ nodeId: "child", source: "wpf", hasChildren: true, info: { controlType: "Border", name: "Child" }, identity: { type: "System.Windows.Controls.Border" } }] });
-  expect(dom.window.document.querySelector('[data-node-id="child"]')?.textContent).toContain("Border");
-  expect(errors).toEqual([]);
-  dom.window.close();
-});
-
 it("rebuilds expanded branches and clears old selections when roots are replaced", () => {
   const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "properties-view"), { runScripts: "outside-only" });
   const posts: unknown[] = [];

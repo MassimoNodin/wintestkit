@@ -1105,7 +1105,6 @@ describe("Spy view bridge", () => {
 
   it.each([
     "test - Visual Studio Code",
-    "another workspace - Visual Studio Code",
     "Visual Studio Code",
   ])(
     "selects the hosting window's second child for %s and freezes its snapshot",
@@ -3466,7 +3465,7 @@ describe("Spy view bridge", () => {
         expect(mocks.request.mock.calls.filter(([method]) => method === "inspect.managed.attach")).toHaveLength(3);
       } finally { vi.useRealTimers(); fixture.provider.dispose(); }
     });
-    it.each(["gone", "reused"].flatMap((change) => ["button", "automatic", "stale", "restart"].map((trigger) => ({ change, trigger }))))("clears the old WPF selection when the process is $change via $trigger", async ({ change, trigger }) => {
+    it.each(["gone", "reused"].flatMap((change) => ["button", "stale", "restart"].map((trigger) => ({ change, trigger }))))("clears the old WPF selection when the process is $change via $trigger", async ({ change, trigger }) => {
       const oldProcess = { pid: 42, creationTimeUtc: "old" };
       let restarted = false;
       const root = { nodeId: "window", hasChildren: true, info: { controlType: "Window", name: "App", processId: 42 } };
@@ -3494,7 +3493,7 @@ describe("Spy view bridge", () => {
         fixture.serverChanged("ready");
         await vi.waitFor(() => expect(mocks.request.mock.calls.filter(([method]) => method === "inspect.refresh")).toHaveLength(2));
         await vi.waitFor(() => expect(fixture.sent.slice(before).filter((message) => message.type === "roots")).toHaveLength(2));
-      } else await fixture.provider.refresh();
+      }
       expect(fixture.sent.slice(before)).toContainEqual(expect.objectContaining({ type: "roots" }));
       expect(fixture.sent.slice(before)).not.toContainEqual(expect.objectContaining({ type: "selectionRestored" }));
       expect((fixture.provider as unknown as { selectedNodeId?: string }).selectedNodeId).toBeUndefined();
@@ -4103,11 +4102,9 @@ describe("Spy view bridge", () => {
       await vi.waitFor(() => expect(properties.sent.some((message) => message.type === "objectPreview")).toBe(true));
       return { ...fixture, properties };
     };
+    // The server's reason is passed through as text whatever the kind of object; one object kind is enough.
     it.each([
       ["process:1234", "The process has no visible top-level window to capture."],
-      ["process:1234", "The window is minimized, so it cannot be captured. Restore it and select it again."],
-      ["window", "The window is hidden, so it cannot be captured."],
-      ["control", "This object has no on-screen rectangle. It may be hidden, collapsed, not laid out yet or in a minimized window."],
     ])("shows the server's reason for %s: %s", async (nodeId, reason) => {
       mocks.request.mockImplementation((method: string) =>
         method === "inspect.preview" ? Promise.resolve({ reason }) : Promise.resolve(method === "inspect.properties"

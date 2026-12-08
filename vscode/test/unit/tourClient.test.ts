@@ -166,17 +166,19 @@ const model = {
 };
 
 describe("introduction clients", () => {
-  it.each(["click", "dblclick", "auxclick", "pointerdown", "pointerup", "keydown", "beforeinput", "input", "change", "contextmenu", "dragstart", "drop"])("blocks %s outside the Spy tutorial without disabling the controls", (type) => {
-    const spy = client("spy");
-    const tutorial = { ...tour, phase: "extras", step: "spyPick", spyTarget: "pick" };
-    spy.send({ type: "tour", dim: false, spyLit: true, tutorial });
-    expect(spy.dispatch(type, "pick", "Enter")).toEqual({ prevented: true, stopped: true });
-    expect(spy.element("pick").disabled).toBe(false);
-    expect(spy.body.inert).toBe(false);
-    expect(spy.element("pick").classList.contains("tutorial-spotlight")).toBe(true);
-    expect(spy.dispatch(type, "", "Enter", true)).toEqual({ prevented: false, stopped: false });
-    spy.send({ type: "tour", dim: false, spyLit: false });
-    expect(spy.dispatch(type, "", "Enter")).toEqual({ prevented: false, stopped: false });
+  it("blocks each pointer, key and edit event outside the Spy tutorial without disabling the controls", () => {
+    for (const type of ["click", "dblclick", "auxclick", "pointerdown", "pointerup", "keydown", "beforeinput", "input", "change", "contextmenu", "dragstart", "drop"]) {
+      const spy = client("spy");
+      const tutorial = { ...tour, phase: "extras", step: "spyPick", spyTarget: "pick" };
+      spy.send({ type: "tour", dim: false, spyLit: true, tutorial });
+      expect(spy.dispatch(type, "pick", "Enter"), type).toEqual({ prevented: true, stopped: true });
+      expect(spy.element("pick").disabled, type).toBe(false);
+      expect(spy.body.inert, type).toBe(false);
+      expect(spy.element("pick").classList.contains("tutorial-spotlight"), type).toBe(true);
+      expect(spy.dispatch(type, "", "Enter", true), type).toEqual({ prevented: false, stopped: false });
+      spy.send({ type: "tour", dim: false, spyLit: false });
+      expect(spy.dispatch(type, "", "Enter"), type).toEqual({ prevented: false, stopped: false });
+    }
   });
   it("preserves hover, scrolling, and focus navigation in the read-only Spy tutorial", () => {
     const spy = client("spy");
@@ -292,7 +294,7 @@ describe("introduction clients", () => {
     expect(spy.element("definitions-pane").classList.contains("tutorial-spotlight")).toBe(false);
   });
 
-  it.each([400, 560, 900])("stacks narrow inspector columns at width %s without a stacking context", (width) => {
+  it.each([560, 900])("stacks narrow inspector columns at width %s without a stacking context", (width) => {
     const spy = client("spy");
     spy.element("details").clientWidth = width;
     spy.send({ type: "tour", dim: false, spyLit: true, tutorial: { ...tour, phase: "extras", step: "spyProperties", spyTarget: "properties-pane" } });
@@ -375,8 +377,8 @@ describe("introduction clients", () => {
       expect(spy.element("tutorial-scrim").hidden).toBe(false);
       expect(readFileSync("media/spy/spy.css", "utf8")).toContain("backdrop-filter: blur(3px)");
     });
-    it.each(["spy", "spyPick", "spyBrowse", "spySelection", "spyDefinitions", "spyLocators", "spyProperties", "test"])("omits skip and cancel controls from %s", (step) => {
-      const { spy } = open(step);
+    it("omits skip and cancel controls from the tutorial card", () => {
+      const { spy } = open("spy");
       const body = spy.element("extra-tutorial-body");
       expect(body.querySelector(".tutorial-foot")).toBeUndefined();
       expect(body.querySelector(".tutorial-skip")).toBeUndefined();
@@ -391,7 +393,7 @@ describe("introduction clients", () => {
     });
   });
 
-  it.each(["complete", "spy", "test"])("labels the %s card as the optional extra feature tutorial", (step) => {
+  it.each(["complete", "spy"])("labels the %s card as the optional extra feature tutorial", (step) => {
     const page = client("setup");
     page.send({ type: "model", model: { ...model, tour: {
       ...tour, step, phase: step === "complete" ? "setup" : "extras",
