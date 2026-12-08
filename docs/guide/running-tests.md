@@ -65,6 +65,7 @@ report_dir: wtk-report
 python_paths: ["."]
 app:
   process: Orders.exe
+  companions: [OrdersViewer.exe]   # optional; see Companion processes
   startup_timeout: 30
   close_timeout: 10
   close_existing: false
@@ -135,6 +136,34 @@ application cannot be driven from a non-elevated runner (Windows blocks it; WinT
 port `app.web_page()` connects to; see [WebView2 content](webview2-content.md), including its security note.
 Further applications of one test (a second app, Notepad) are started in the test with the `apps` fixture; see
 [several applications](migrating-existing-suites.md#several-applications-in-one-test).
+
+### Companion processes
+
+Some applications open part of their UI from a second program: a window that looks like part of
+the app but belongs to another .exe. List those programs in `app.companions`, by exe name
+(`OrdersViewer.exe`; `OrdersViewer` means the same, paths are refused). They then belong to the
+application under test:
+
+- The Spy's **Show Only Selected App** lists their windows after the app's own and picks from them.
+- The Test Target view lists them under the application tile with their process IDs.
+- Closing the app (the fixture's teardown in `per-test` mode, **Close** in the Test Target view,
+  `app.close()`) asks the companions that are still running to close too. Only the companions of
+  an app that WinTestKit launched are killed when they do not close, and copies that were already
+  running before that launch are left alone. `app.kill()` kills them with the app.
+
+Companion windows are not searched by a `Window` without `process=`, so a locator never changes
+meaning when a companion is added. A page reaches a companion's window by naming its program, as
+the Spy's suggested locator does:
+
+```python
+# pseudo-code
+class OrdersViewerPage(Page):
+    window = Window("Name", "Order viewer", process="OrdersViewer.exe")
+```
+
+In Python, `app.companions`, `app.companion_processes()` (each name with its process IDs),
+`app.companion_pids` and `app.companion_windows()` read them; `App.launch(..., companions=[...])`
+and `App.attach(..., companions=[...])` set them.
 
 The Test Target view offers exactly these two choices, and the setting it saves is the only one that decides how the app is obtained: **Attach** (use the app that is
 running) and **Launch for tests** (WinTestKit starts the app and closes it when the tests finish).

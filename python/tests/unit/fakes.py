@@ -147,17 +147,37 @@ def _matches(element: FakeElement, props: dict[str, Any]) -> bool:
 class FakeApp:
     """Stand-in for ``App`` exposing the surface used by the resolver."""
 
-    def __init__(self, windows: list[FakeElement], process_name: str = "DemoApp.exe") -> None:
+    def __init__(
+        self,
+        windows: list[FakeElement],
+        process_name: str = "DemoApp.exe",
+        companions: dict[str, list[int]] | None = None,
+    ) -> None:
         self.windows = windows
         self.process_name = process_name
         self.launched = True
+        #: Each companion exe name with its process ids, as App.companion_processes reports them.
+        self.companion_map = dict(companions or {})
+        self.companions = tuple(self.companion_map)
 
     @property
     def pids(self) -> list[int]:
         return [1]
 
+    def companion_processes(self) -> dict[str, list[int]]:
+        return {name: list(pids) for name, pids in self.companion_map.items()}
+
+    @property
+    def companion_pids(self) -> list[int]:
+        return sorted(pid for pids in self.companion_map.values() for pid in pids)
+
     def is_running(self) -> bool:
         return True
+
+    def matches_process(self, name: str) -> bool:
+        from wintestkit.app import _same_exe
+
+        return _same_exe(self.process_name, name)
 
     def top_level_windows(self) -> list[FakeElement]:
         return list(self.windows)

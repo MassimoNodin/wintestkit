@@ -31,8 +31,17 @@ test. Its title bar shows the status (**Running**, **Stopped**, **Starting…**,
 that opens the settings.
 
 - **Application** (icon and name, process IDs while running). Click it to browse for an executable
-  to launch, attach to a running app that has a window, or open the settings. The choice is saved
-  to `wintestkit.local.yaml`.
+  to launch, attach to a running app that has a window, choose its companion processes, or open
+  the settings. The choice is saved to `wintestkit.local.yaml`.
+- **Companion processes** (`app.companions`; see
+  [companion processes](running-tests.md#companion-processes)) are listed under the application
+  tile, one row each with the program's icon, its name and its process IDs, **Not running**, or
+  nothing while the app itself is stopped. Click a row, or **Companion processes…** in the
+  application menu, to tick programs from the running ones; programs already chosen stay listed
+  even when they are not running. The choice is saved to `wintestkit.local.yaml`, and removed from
+  it when it matches what Repository Settings give. The Configuration page has the same list as
+  **Companion processes** in the Application section, with a **Choose…** button that opens the same
+  picker and saves to the file being edited.
 - **Mode** (**Attach** or **Launch for tests**). **Attach** uses the app that is already running and never
   closes it; **Launch for tests** starts the app for the tests and closes it
   when they finish; a copy that is already running is used for the session and left running unless
@@ -222,16 +231,22 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   off to copy labels again. UI Automation and WinForms rows keep their own labels, which the library does not read.
 - The toolbar starts with **Pick element**, **Refresh objects**, **Collapse all** and the pin button. **Pick
   element** (or `wtk spy` in a terminal): hold **Ctrl** and click a control in the application.
+  The picker picks from what the tree shows: only the selected app's windows, or any app's
+  while other apps are shown. A Ctrl+Click in another app picks nothing and a notification
+  offers **Show Other Apps**, which widens the tree and the running picker to every app.
+  A control picked in another program gets a suggested window with `process="<program>.exe"`.
   The WPF picker also finds elements without automation peers and popup content; a hit on a part of a control's
   template selects the control that owns it (with **Show template parts** on it selects the part). If the tree
   changes during a pick, Spy reveals the closest available row and keeps the picked properties
   visible with a note. Reveal details are recorded in the WinTestKit output channel.
   **Esc** cancels. **Refresh objects** reloads the tree. **Pick element** and **Refresh objects**
   stay in the Spy toolbar.
-- While the application is running, a button at the right end of the toolbar switches the tree
-  scope. It reads **Show Other Apps** by default, when the tree lists only the current
-  application's windows. Click it to append other desktop windows after those; it then reads
-  **Show Only Selected App**. The choice is remembered.
+- A button at the right end of the toolbar switches the tree scope, and the picker's with it.
+  Spy starts with other apps shown and the button reads **Show Only Selected App**; click it to
+  list (and pick from) only the current application's windows, followed by those of its
+  [companion processes](running-tests.md#companion-processes). It then reads **Show Other
+  Apps**; click it to append other desktop windows after those again. The application's own
+  windows carry a check mark, its companions' windows a link mark.
 - Spy shows the selected object, its page definitions, suggested locator and preview. The separate **Properties** view in the right sidebar follows the selection and shows its properties and supported patterns. When it is hidden, use **Show properties** in Spy to reveal it. You can drag the view elsewhere; VS Code remembers its location. The **suggested locator** is
   made only when you press **Generate suggested locator**, because it searches the whole window
   for each candidate and can take 20 seconds or more in a large application. A spinner shows

@@ -74,7 +74,7 @@ def test_app_launch_owns_only_the_process_it_started(
     app = server.app
     server.app = None
 
-    def not_running(*, process: str | None = None) -> Any:
+    def not_running(*, process: str | None = None, **_: Any) -> Any:
         raise AppNotRunningError("not running")
 
     with monkeypatch.context() as patch:
@@ -102,7 +102,7 @@ def test_server_auto_attach_is_always_unowned(
     app = server.app
     server.app = None
     with monkeypatch.context() as patch:
-        patch.setattr(App, "attach", lambda *, process=None: app)
+        patch.setattr(App, "attach", lambda *, process=None, companions=(): app)
         status = request(server, output, "app.status")["result"]
     assert status == {
         "running": True,
@@ -695,6 +695,122 @@ def test_spy_notifications_and_shutdown(tmp_path: Path, monkeypatch: pytest.Monk
     assert request(server, output, "spy.stop")["result"] is None
     assert stopped == [True]
     assert request(server, output, "shutdown")["result"] is None
+
+
+def test_picker_scope_follows_the_spy_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from wintestkit.engine import spy
+    from wintestkit.uia import win32
+
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    initialized = request(server, output, "initialize", {"root": str(tmp_path)})["result"]
+    assert initialized["capabilities"]["spyScope"] is True
+    sessions: list[Any] = []
+
+    class FakeSpy:
+        def __init__(
+            self, hover: Any, pick: Any, cancel: Any, process_filter: Any, **kwargs: Any
+        ) -> None:
+            self.process_filter, self.on_reject = process_filter, kwargs.get("on_reject")
+            sessions.append(self)
+
+        def start(self) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+    monkeypatch.setattr(spy, "SpySession", FakeSpy)
+    monkeypatch.setattr(win32, "list_processes", lambda: [(1, "Demo.exe"), (7, "Notepad.exe")])
+
+    def start(params: dict[str, Any]) -> Any:
+        assert "result" in request(server, output, "spy.start", params)
+        assert request(server, output, "spy.stop")["result"] is None
+        return sessions[-1]
+
+    legacy = start({})  # an editor that does not send the scope: the running app only
+    assert legacy.process_filter(1) and not legacy.process_filter(7)
+    assert legacy.on_reject is None
+    every = start({"includeOtherApps": True})
+    assert every.process_filter is None and every.on_reject is None
+    assert request(server, output, "spy.start", {"includeOtherApps": "yes"})["error"]["code"] == (
+        -32602
+    )
+
+    request(server, output, "spy.start", {"sessionId": "s1", "includeOtherApps": False})
+    only_app = sessions[-1]
+    assert only_app.process_filter(1) and not only_app.process_filter(7)
+    only_app.on_reject(7)
+    [message] = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert message["method"] == "spy.outOfScope"
+    assert message["params"] == {
+        "sessionId": "s1",
+        "processId": 7,
+        "app": "Notepad",
+        "appRunning": True,
+    }
+    output.seek(0)
+    output.truncate()
+    assert request(server, output, "spy.stop")["result"] is None
+    only_app.on_reject(7)  # a click that arrives after the picker stopped is not reported
+    assert output.getvalue() == b""
+
+
+def test_companions_belong_to_the_selected_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.uia import element, win32
+
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.wintestkit.app]\nprocess = 'Demo.exe'\ncompanions = ['Helper.exe', 'Viewer']\n",
+        encoding="utf-8",
+    )
+    initialized = request(server, output, "initialize", {"root": str(tmp_path)})["result"]
+    assert initialized["config"]["app"]["companions"] == ["Helper.exe", "Viewer.exe"]
+    main_window = server.app.windows[0]  # type: ignore[union-attr]
+    server.app = FakeApp([main_window], companions={"Helper.exe": [5], "Viewer.exe": []})
+    helper = RpcElement("Window", "Viewer")
+    helper.process_id = 5
+    monkeypatch.setattr(
+        win32, "top_level_windows", lambda pids=None, **_: [500] if 5 in (pids or ()) else []
+    )
+    monkeypatch.setattr(element, "from_handle", lambda hwnd: helper)
+    status = request(server, output, "app.status")["result"]
+    assert status["pids"] == [1]  # the application's own processes only
+    assert status["companions"] == [
+        {"process": "Helper.exe", "pids": [5]},
+        {"process": "Viewer.exe", "pids": []},
+    ]
+    refreshed = request(server, output, "inspect.refresh")["result"]
+    assert [node["info"]["name"] for node in refreshed["nodes"]] == ["Demo", "Viewer"]
+    assert refreshed["status"]["companions"][0] == {"process": "Helper.exe", "pids": [5]}
+
+
+def test_app_only_picker_rereads_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wintestkit import server as server_module
+    from wintestkit.app import App
+
+    now = [100.0]
+    monkeypatch.setattr(server_module.time, "monotonic", lambda: now[0])
+    running: list[FakeApp] = []
+
+    def attach(
+        process: str | None = None, pid: int | None = None, companions: tuple[str, ...] = ()
+    ) -> FakeApp:
+        assert process == "Demo.exe" and companions == ("Helper.exe",)
+        if not running:
+            raise AppNotRunningError("not running")
+        return running[0]
+
+    monkeypatch.setattr(App, "attach", attach)
+    scope = server_module._AppProcesses(None, "Demo.exe", ("Helper.exe",))
+    assert not scope.running and not scope(1)
+    # The app starts while the picker runs (its pid is 1), and opens its companion (pid 5).
+    running.append(FakeApp([], companions={"Helper.exe": [5]}))
+    assert not scope(1)  # read at most once a second
+    now[0] += 1
+    assert scope(5) and scope.running
+    assert scope(1) and scope.running
 
 
 def test_lru_and_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

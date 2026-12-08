@@ -335,8 +335,31 @@ def _top_window(element: UIAElement, app: App | None) -> UIAElement:
     )
 
 
-def _window_locator(top: UIAElement, app: App | None) -> WindowLocator:
-    window_locator = WindowLocator(title=top.name or None)
+def _window_owner(process_id: int, app: App | None) -> tuple[App | None, str | None]:
+    """The application whose windows hold an element of ``process_id``, and the exe a window
+    locator must name with ``process=``: ``None`` for the application under test.
+
+    An element of another exe (a helper process the application starts, or any app picked while
+    the Spy shows other apps) is searched among that exe's windows, as ``Window(process=...)``
+    does when the test runs.
+    """
+    from wintestkit.app import App
+    from wintestkit.errors import AppNotRunningError
+    from wintestkit.uia import win32
+
+    if app is not None and process_id in app.pids:
+        return app, None
+    name = dict(win32.list_processes()).get(process_id)
+    if not name or (app is not None and app.matches_process(name)):
+        return app, None
+    try:
+        return App.attach(process=name), name
+    except AppNotRunningError:
+        return app, None
+
+
+def _window_locator(top: UIAElement, app: App | None, process: str | None = None) -> WindowLocator:
+    window_locator = WindowLocator(title=top.name or None, process=process)
     windows = app.top_level_windows() if app is not None else [top]
     same_title = [window for window in windows if window.name == top.name]
     if top.class_name == "#32770" or len(same_title) > 1:
@@ -395,15 +418,18 @@ def _suggest_wpf(
     from wintestkit.engine.wpf_resolve import query, route
     from wintestkit.uia.element import from_handle
 
-    if app is None:
+    owner, process = _window_owner(element.process_id, app)
+    if owner is None:
         from wintestkit.app import App
 
-        app = App.attach(pid=element.process_id)
+        owner = App.attach(pid=element.process_id)
+    if app is None:
+        app = owner
     hwnd = element.state().window_handle
     if not hwnd:
         raise WtkError("Couldn't find the element's window. Select it again.")
-    top = _top_window(from_handle(hwnd), app)
-    window = _window_locator(top, app)
+    top = _top_window(from_handle(hwnd), owner)
+    window = _window_locator(top, owner, process)
 
     @query_budget()
     def build() -> Suggestion:
@@ -507,10 +533,11 @@ def suggest_locator(
     if isinstance(el, WpfElement):
         return _suggest_wpf(el, app, ancestors)
     el = uia_of(el)
-    top = _top_window(el, app)
+    owner, process = _window_owner(el.process_id, app)
+    top = _top_window(el, owner)
     if top.same_as(el):
         raise WindowSelectedError("Select an element inside the window to generate its locator.")
-    window_locator = _window_locator(top, app)
+    window_locator = _window_locator(top, owner, process)
     stable = _stable_locator(el, top, 0)
     if stable is not None:
         strategy, locator, helpers = stable

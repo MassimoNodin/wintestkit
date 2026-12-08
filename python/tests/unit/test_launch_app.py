@@ -25,6 +25,7 @@ def _config(process: str | None = "Demo.exe", close_existing: bool = False) -> A
             close_existing=close_existing,
             elevated=False,
             webview_debug_port=None,
+            companions=("Helper.exe",),
         )
     )
 
@@ -57,6 +58,7 @@ class _Calls:
             if not self.running:
                 raise AppNotRunningError("not running")
             self.events.append("attach " + kwargs["process"])
+            self.attach_kwargs = kwargs
             return previous
 
         monkeypatch.setattr(win32, "pids_by_name", lambda name: self.running)
@@ -78,6 +80,7 @@ def test_a_running_copy_is_attached_and_never_closed_by_default(
     assert app is calls.previous
     assert app.launched is False
     assert calls.events == ["attach Demo.exe"]
+    assert calls.attach_kwargs["companions"] == ("Helper.exe",)
 
 
 def test_close_existing_closes_the_running_copy_gracefully_then_launches(
@@ -90,6 +93,7 @@ def test_close_existing_closes_the_running_copy_gracefully_then_launches(
         "close running copy (3s)",
         "launch Demo.exe",
     ]
+    assert calls.launch_kwargs[0]["companions"] == ("Helper.exe",)
 
 
 def test_close_existing_fails_instead_of_launching_when_the_copy_stays_open(

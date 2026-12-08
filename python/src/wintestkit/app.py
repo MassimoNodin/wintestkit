@@ -116,6 +116,43 @@ def _register(app: App) -> App:
     return app
 
 
+def _companion_processes(
+    names: Sequence[str], baseline: frozenset[int] = frozenset()
+) -> dict[str, list[int]]:
+    """Each companion exe name (``Helper.exe``; ``Helper`` means the same) with its live processes
+    outside ``baseline``, in process id order; empty when none runs."""
+    __tracebackhide__ = True
+    from wintestkit.config import exe_name
+
+    found: dict[str, list[int]] = {name: [] for name in names}
+    wanted = {exe_name(name).casefold(): name for name in names}
+    if wanted:
+        for pid, process in win32.list_processes():
+            name = wanted.get(process.casefold())
+            if name is not None and pid not in baseline:
+                found[name].append(pid)
+    for pids in found.values():
+        pids.sort()
+    return found
+
+
+def _companion_pids(names: Sequence[str]) -> set[int]:
+    """Live processes of the companion exe names."""
+    __tracebackhide__ = True
+    return {pid for pids in _companion_processes(names).values() for pid in pids}
+
+
+def _kill_processes(pids: Sequence[int]) -> None:
+    """Terminate each process and its children."""
+    __tracebackhide__ = True
+    for pid in pids:
+        subprocess.run(
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            capture_output=True,
+            check=False,
+        )
+
+
 def _running_name(process: str) -> str | None:
     """The exe name of ``process`` as it is running; a name without extension may be ``.exe``."""
     __tracebackhide__ = True
@@ -129,6 +166,11 @@ class App:
     Instances are created with :meth:`launch` or :meth:`attach`. A test can hold several: each
     one has its own processes, its own pages and its own inspector sessions. Instances of the
     same exe that were launched by this process do not see each other's processes.
+
+    ``companions`` names other exes that belong to the application, such as a window it opens
+    from a separate program (``app.companions`` in the settings). They are not searched for
+    windows: a page reaches one with ``Window(..., process="Helper.exe")``. Closing or killing
+    the application also closes or kills them; see :meth:`close`.
     """
 
     def __init__(
@@ -140,9 +182,14 @@ class App:
         pinned_pid: int | None = None,
         by_name: bool = True,
         baseline: frozenset[int] = frozenset(),
+        companions: Sequence[str] = (),
     ) -> None:
         __tracebackhide__ = True
         self.process_name = process_name
+        #: Exe names of the programs that belong to the application besides its own.
+        self.companions: tuple[str, ...] = tuple(companions)
+        self._companion_baseline: frozenset[int] = frozenset()
+        self._known_companion_pids: set[int] = set()
         self.launched = launched
         self._popen = popen
         self._pinned_pid = pinned_pid
@@ -177,6 +224,7 @@ class App:
         owned_only: bool = False,
         elevated: bool = False,
         webview_debug_port: int | None = None,
+        companions: Sequence[str] = (),
     ) -> App:
         """Start ``path`` and wait until it shows a main window.
 
@@ -206,6 +254,9 @@ class App:
         of this machine can drive the page while it is open, so use it for test runs. Leave it
         out for an application that passes the switch itself and give ``port=`` to
         :meth:`web_page`. It needs ``env``, so an elevated launch through the shell cannot take it.
+
+        ``companions`` names the other exes that belong to the application (see :class:`App`).
+        Copies of them that are already running before the launch are not the application's.
         """
         __tracebackhide__ = True
         exe = Path(path)
@@ -227,6 +278,7 @@ class App:
                 )
         process_name = process or exe.name
         baseline = frozenset(win32.pids_by_name(process_name))
+        companion_baseline = frozenset(_companion_pids(companions))
         through_shell = elevated and not win32.current_process_is_elevated()
         environment: dict[str, str] = {**os.environ, **(env or {})}
         if webview_debug_port is not None:
@@ -261,8 +313,14 @@ class App:
                     f"program path and try again.\nDetails: {exc}"
                 ) from exc
         app = cls(
-            process_name, launched=True, popen=popen, baseline=baseline, by_name=not owned_only
+            process_name,
+            launched=True,
+            popen=popen,
+            baseline=baseline,
+            by_name=not owned_only,
+            companions=companions,
         )
+        app._companion_baseline = companion_baseline
         app._baseline_windows = baseline_windows
         app._launch_time = launch_time
         app.elevated = elevated
@@ -302,8 +360,11 @@ class App:
         return app
 
     @classmethod
-    def attach(cls, process: str | None = None, pid: int | None = None) -> App:
-        """Attach to a running application by exe name or process id."""
+    def attach(
+        cls, process: str | None = None, pid: int | None = None, *, companions: Sequence[str] = ()
+    ) -> App:
+        """Attach to a running application by exe name or process id. ``companions`` names the
+        other exes that belong to it (see :class:`App`)."""
         __tracebackhide__ = True
         if pid is not None:
             names = {p: name for p, name in win32.list_processes()}
@@ -312,7 +373,9 @@ class App:
                     f"Couldn't find the app to attach to. Check "
                     f"that it is running.\nDetails: process id {pid}."
                 )
-            return _register(cls(process or names[pid], pinned_pid=pid, by_name=False))
+            return _register(
+                cls(process or names[pid], pinned_pid=pid, by_name=False, companions=companions)
+            )
         if process is None:
             raise ValueError("attach() needs a process name or a pid")
         running = _running_name(process)
@@ -320,7 +383,7 @@ class App:
             raise AppNotRunningError(
                 f"Couldn't find {friendly_app(process)} running. Start it before attaching."
             )
-        return _register(cls(running))
+        return _register(cls(running, companions=companions))
 
     @staticmethod
     def _start_elevated(
@@ -468,6 +531,34 @@ class App:
         self._known_pids.update(found)
         return sorted(found)
 
+    def companion_processes(self) -> dict[str, list[int]]:
+        """Each companion exe name (see :class:`App`) with its live processes, empty when none
+        runs. For a launched application, copies that were running before the launch belong to
+        someone else and are left out."""
+        __tracebackhide__ = True
+        found = _companion_processes(self.companions, self._companion_baseline)
+        for pids in found.values():
+            self._known_companion_pids.update(pids)
+        return found
+
+    @property
+    def companion_pids(self) -> list[int]:
+        """Live processes of all companion exes; see :meth:`companion_processes`."""
+        __tracebackhide__ = True
+        return sorted(pid for pids in self.companion_processes().values() for pid in pids)
+
+    def companion_windows(self) -> list[UIAElement]:
+        """Visible top-level windows of the companion processes, in z-order."""
+        __tracebackhide__ = True
+        pids = set(self.companion_pids)
+        windows: list[UIAElement] = []
+        for hwnd in win32.top_level_windows(pids) if pids else []:
+            try:
+                windows.append(element.from_handle(hwnd))
+            except UIAError:
+                continue  # the window closed while enumerating
+        return windows
+
     def _peer_pids(self) -> set[int]:
         """Processes of the same exe that belong to another launched instance of it."""
         __tracebackhide__ = True
@@ -611,6 +702,9 @@ class App:
     def close(self, timeout: float = 10.0, *, force: bool = False) -> None:
         """Ask every window to close; force termination only for launched instances.
 
+        Companion processes still running once the application has exited are then asked to close
+        too, and killed after ``timeout`` only when the application was launched.
+
         An application attached to the Windows shell (``explorer.exe``) is refused, because it would
         close every shell window; ``force=True`` closes them all anyway.
         """
@@ -632,6 +726,27 @@ class App:
                 self.kill()
             else:
                 log.warning("%s did not exit within %.1fs", self.process_name, timeout)
+        self._close_companions(timeout)
+
+    def _close_companions(self, timeout: float) -> None:
+        """Close the companions left once the application has gone (most exit with it)."""
+        __tracebackhide__ = True
+        pids = self.companion_pids
+        if not pids:
+            return
+        for hwnd in win32.top_level_windows(set(pids)):
+            win32.PostMessageW(hwnd, win32.WM_CLOSE, 0, 0)
+        deadline = time.monotonic() + timeout
+        while (pids := self.companion_pids) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if not pids:
+            return
+        names = ", ".join(self.companions)
+        if self.launched and not self.new_windows_only:
+            log.warning("%s did not exit within %.1fs; killing it", names, timeout)
+            _kill_processes(pids)
+        else:
+            log.warning("%s did not exit within %.1fs", names, timeout)
 
     def request_close(self, method: CloseMethod = "wm_close") -> None:
         """Ask the main window to close and return at once, without waiting for the app to exit.
@@ -733,7 +848,12 @@ class App:
         __tracebackhide__ = True
         from wintestkit import runtime
 
-        runtime.detach_inspector_pids(set(self.pids) | self._known_pids)
+        runtime.detach_inspector_pids(
+            set(self.pids)
+            | self._known_pids
+            | set(self.companion_pids)
+            | self._known_companion_pids
+        )
         for identity in self._inspector_identities:
             runtime.detach_inspector(identity)
         self._inspector_identities.clear()
@@ -742,7 +862,8 @@ class App:
         """Forcefully terminate every process of the application (and their children).
 
         Every process of the exe name, whoever started it, so it also stops a helper that a test
-        attached to by name (``finders.process("helper.exe").kill()``).
+        attached to by name (``finders.process("helper.exe").kill()``). Companion processes are
+        killed too, except copies that were running before a launch.
         """
         __tracebackhide__ = True
         if self.new_windows_only:
@@ -752,12 +873,7 @@ class App:
                 "Close those windows instead."
             )
         pids = self.pids
-        for pid in pids:
-            subprocess.run(
-                ["taskkill", "/PID", str(pid), "/T", "/F"],
-                capture_output=True,
-                check=False,
-            )
+        _kill_processes([*pids, *self.companion_pids])
         self.wait_for_exit(5.0)
         if self._popen is not None:
             self._popen.poll()
@@ -927,6 +1043,7 @@ class Apps:
         owned_only: bool = True,
         elevated: bool = False,
         webview_debug_port: int | None = None,
+        companions: Sequence[str] = (),
     ) -> App:
         """:meth:`App.launch` as a report step. ``owned_only`` defaults to ``True`` so that two
         launches of the same exe (with different ``args``) never see each other's processes."""
@@ -944,17 +1061,20 @@ class Apps:
                 owned_only=owned_only,
                 elevated=elevated,
                 webview_debug_port=webview_debug_port,
+                companions=companions,
             )
         self._apps.append(app)
         return app
 
-    def attach(self, process: str | None = None, pid: int | None = None) -> App:
+    def attach(
+        self, process: str | None = None, pid: int | None = None, *, companions: Sequence[str] = ()
+    ) -> App:
         """:meth:`App.attach` as a report step; the application is only released at the end."""
         __tracebackhide__ = True
         from wintestkit import runtime
 
         with runtime.step("app.attach", process or f"pid {pid}", process or ""):
-            app = App.attach(process=process, pid=pid)
+            app = App.attach(process=process, pid=pid, companions=companions)
         self._apps.append(app)
         return app
 

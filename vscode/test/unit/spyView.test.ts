@@ -494,6 +494,7 @@ describe("Spy view bridge", () => {
     memory?: unknown,
     managed = false,
     visible = true,
+    spyScope = false,
   ) => {
     const project = {
       root: { fsPath: "C:/demo", toString: () => "demo" },
@@ -526,7 +527,7 @@ describe("Spy view bridge", () => {
         },
       } as unknown as Projects,
       {
-        get: connect || (() => Promise.resolve({ client, initialized: { config: { app: { process: "Demo.exe" } }, capabilities: { managedInspector: managed } } })),
+        get: connect || (() => Promise.resolve({ client, initialized: { config: { app: { process: "Demo.exe" } }, capabilities: { managedInspector: managed, ...(spyScope ? { spyScope } : {}) } } })),
         state: () => serverState,
         onDidChange: (callback: (value: typeof project) => void) => {
           serverChanged = () => callback(project);
@@ -1562,6 +1563,126 @@ describe("Spy view bridge", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(mocks.request).not.toHaveBeenCalled();
     fixture.provider.dispose();
+  });
+  describe("picker scope", () => {
+    const starts = () =>
+      mocks.request.mock.calls.filter((call) => call[0] === "spy.start").map((call) => call[1] as Record<string, unknown>);
+    const picking = async (fixture: Awaited<ReturnType<typeof create>>) => {
+      fixture.receive({ type: "ready", showOtherApps: false });
+      await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("inspect.refresh"));
+      fixture.receive({ type: "pick" });
+      await vi.waitFor(() =>
+        expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "state", picking: true })),
+      );
+    };
+    beforeEach(() => {
+      mocks.request.mockReset().mockImplementation((method: string) =>
+        Promise.resolve(
+          method === "inspect.refresh"
+            ? { nodes: [], status: { running: true, pids: [7] } }
+            : method.startsWith("spy.") ? null : [],
+        ),
+      );
+    });
+    it("picks only from the selected app until other apps are shown", async () => {
+      const fixture = await create(undefined, undefined, undefined, false, true, true);
+      await picking(fixture);
+      expect(starts()).toEqual([expect.objectContaining({ includeOtherApps: false })]);
+      fixture.receive({ type: "showOtherApps", enabled: true });
+      // The running picker starts again with the new scope, then the tree reloads.
+      await vi.waitFor(() => expect(starts()).toHaveLength(2));
+      expect(starts()[1]).toMatchObject({ includeOtherApps: true });
+      expect(starts()[1].sessionId).not.toBe(starts()[0].sessionId);
+      expect(mocks.request).toHaveBeenCalledWith("spy.stop");
+      await vi.waitFor(() =>
+        expect(mocks.request).toHaveBeenCalledWith("inspect.refresh", { includeOtherApps: true }),
+      );
+      expect(fixture.sent.filter((message) => message.type === "state").at(-1)).toMatchObject({
+        picking: true,
+        showOtherApps: true,
+      });
+      fixture.provider.dispose();
+    });
+    it("explains a Ctrl+Click in another app and switches to every app on request", async () => {
+      const fixture = await create(undefined, undefined, undefined, false, true, true);
+      await picking(fixture);
+      const session = latestSession();
+      mocks.warning.mockResolvedValueOnce("Show Other Apps");
+      const refuse = mocks.notifications.get("spy.outOfScope")!;
+      refuse({ sessionId: "an earlier picker", processId: 9, app: "Helper", appRunning: true });
+      expect(mocks.warning).not.toHaveBeenCalled();
+      refuse({ sessionId: session, processId: 9, app: "Helper", appRunning: true });
+      refuse({ sessionId: session, processId: 9, app: "Helper", appRunning: true }); // a double-click
+      await vi.waitFor(() => expect(starts()).toHaveLength(2));
+      expect(mocks.warning).toHaveBeenCalledTimes(1);
+      expect(mocks.warning).toHaveBeenCalledWith(
+        "Can't pick from Helper: the Spy shows only Demo. Switch to Show Other Apps to pick from any app.",
+        "Show Other Apps",
+      );
+      expect(starts()[1]).toMatchObject({ includeOtherApps: true });
+      await vi.waitFor(() =>
+        expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "state", showOtherApps: true, picking: true })),
+      );
+      fixture.provider.dispose();
+    });
+    it("says when the selected app is not running and keeps the scope if dismissed", async () => {
+      const fixture = await create(undefined, undefined, undefined, false, true, true);
+      await picking(fixture);
+      mocks.notifications.get("spy.outOfScope")!({ sessionId: latestSession(), processId: 9, app: "", appRunning: false });
+      await vi.waitFor(() =>
+        expect(mocks.warning).toHaveBeenCalledWith(
+          "Can't pick from that app: the Spy shows only Demo, which is not running. Switch to Show Other Apps to pick from any app.",
+          "Show Other Apps",
+        ),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(starts()).toHaveLength(1);
+      expect(mocks.request).not.toHaveBeenCalledWith("inspect.refresh", { includeOtherApps: true });
+      fixture.provider.dispose();
+    });
+    it("counts the app's companion processes as part of the selected app", async () => {
+      mocks.request.mockImplementation((method: string) =>
+        Promise.resolve(
+          method === "inspect.refresh"
+            ? { nodes: [], status: { running: true, pids: [7], companions: [{ process: "Helper.exe", pids: [8, 9] }, { process: "Viewer.exe", pids: [] }] } }
+            : method.startsWith("spy.") ? null : [],
+        ),
+      );
+      const client = {
+        request: mocks.request,
+        onNotification: (name: string, callback: (value: unknown) => void) => {
+          mocks.notifications.set(name, callback);
+          return { dispose() {} };
+        },
+      };
+      const config = { app: { process: "Demo.exe", companions: ["Helper.exe", "Viewer.exe"] } };
+      const fixture = await create(
+        () => Promise.resolve({ client, initialized: { config, capabilities: { managedInspector: false, spyScope: true } } }),
+      );
+      await picking(fixture);
+      expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "state", appPids: [7], companionPids: [8, 9] }));
+      mocks.notifications.get("spy.outOfScope")!({ sessionId: latestSession(), processId: 3, app: "Notepad", appRunning: true });
+      await vi.waitFor(() =>
+        expect(mocks.warning).toHaveBeenCalledWith(
+          "Can't pick from Notepad: the Spy shows only Demo, Helper and Viewer. Switch to Show Other Apps to pick from any app.",
+          "Show Other Apps",
+        ),
+      );
+      fixture.provider.dispose();
+    });
+    it("leaves the scope out for a backend that does not support it", async () => {
+      const fixture = await create();
+      await picking(fixture);
+      expect(starts()).toHaveLength(1);
+      expect(starts()[0]).not.toHaveProperty("includeOtherApps");
+      mocks.request.mockClear();
+      fixture.receive({ type: "showOtherApps", enabled: true });
+      await vi.waitFor(() =>
+        expect(mocks.request).toHaveBeenCalledWith("inspect.refresh", { includeOtherApps: true }),
+      );
+      expect(mocks.request).not.toHaveBeenCalledWith("spy.stop");
+      fixture.provider.dispose();
+    });
   });
   it("separates properties from the selection summary, definitions and locator", () => {
     const html = readFileSync("media/spy/spy.html", "utf8");
@@ -2863,7 +2984,7 @@ describe("Spy view bridge", () => {
     await Promise.resolve();
     expect(mocks.request).not.toHaveBeenCalledWith("spy.stop");
     fixture.provider.dispose();
-    expect(fixture.notificationDisposals).toHaveLength(3);
+    expect(fixture.notificationDisposals).toHaveLength(4);
   });
   it("reports stale node handles without reloading the tree on its own", async () => {
     mocks.request.mockImplementation((method: string) =>

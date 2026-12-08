@@ -2115,6 +2115,11 @@
       const selectedApp =
         parent.id === "tree" &&
         !!appState?.appPids?.includes(node.info.processId);
+      // A window of one of its companion processes (app.companions), which belong to it.
+      const companionApp =
+        parent.id === "tree" &&
+        !selectedApp &&
+        !!appState?.companionPids?.includes(node.info.processId);
       const name = "";
       row.setAttribute("aria-posinset", String(index + 1));
       row.setAttribute("aria-setsize", String(offset + values.length));
@@ -2160,11 +2165,12 @@
       badge.title = badge.textContent + " object";
       badge.setAttribute("aria-label", badge.title);
       if (node.info.controlType !== "Process") label.append(badge);
-      if (selectedApp) {
+      if (selectedApp || companionApp) {
         const marker = document.createElement("span");
-        marker.className = "app-marker codicon codicon-pass";
+        marker.className = "app-marker codicon codicon-" + (selectedApp ? "pass" : "link");
         marker.setAttribute("role", "img");
-        marker.title = "Selected application" + (appState.appName ? ": " + appState.appName : "");
+        marker.title = (selectedApp ? "Selected application" : "Companion of the selected application") +
+          (appState.appName ? ": " + appState.appName : "");
         marker.setAttribute("aria-label", marker.title);
         label.append(marker);
       }
@@ -2700,7 +2706,9 @@
       element("pick").disabled = !message.hasProject;
       element("refresh").disabled = !message.hasProject;
       hint(
-        picking ? "Hover over the app. Ctrl+Click to pick, Esc to cancel." : "",
+        picking
+          ? "Hover over " + (showOtherApps ? "any app" : "the selected app") + ". Ctrl+Click to pick, Esc to cancel."
+          : "",
       );
       renderStatus();
     } else if (message.type === "roots" || message.type === "rootsDiff") {

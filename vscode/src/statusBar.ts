@@ -12,6 +12,8 @@ export interface ApplicationState {
   owned?: boolean;
   error?: string;
   pids?: number[];
+  /** While the app runs: each of its companion processes (`app.companions`) with its process ids. */
+  companions?: { process: string; pids: number[] }[];
   mainWindowTitle?: string;
   /** An app action in progress: the server is busy, so this is tracked here, not polled. */
   transition?: {
@@ -106,6 +108,7 @@ export class StatusBar implements vscode.Disposable {
         running,
         owned: status.owned,
         pids: status.pids,
+        companions: status.companions,
         mainWindowTitle: status.mainWindowTitle,
         transition: previous?.transition,
         failure: running ? undefined : previous?.failure,

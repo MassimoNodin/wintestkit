@@ -1260,6 +1260,7 @@ export interface ProtocolContracts {
   SpyInvokeArgument?: SpyInvokeArgument;
   SpyInvokeParams?: SpyInvokeParams;
   SpyInvokeResult?: SpyInvokeResult;
+  SpyOutOfScopeNotification?: SpyOutOfScopeNotification;
   SpyPickedNotification?: SpyPickedNotification;
   SpyRepickParams?: SpyRepickParams;
   SpyRepickResult?: SpyRepickResult;
@@ -1532,6 +1533,13 @@ export interface AppStatusResult {
   owned: boolean;
   pids: number[];
   mainWindowTitle?: string;
+  /**
+   * While the application runs: each companion process name from app.companions, with its processes (empty when it is not running). pids lists the application's own processes only. Older backends omit it.
+   */
+  companions?: {
+    process: string;
+    pids: number[];
+  }[];
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2537,12 +2545,20 @@ export interface InitializeResult {
   python: string;
   capabilities?: {
     managedInspector: boolean;
+    /**
+     * spy.start accepts includeOtherApps and a Ctrl+Click outside the selected app is reported as spy.outOfScope. Older backends omit it.
+     */
+    spyScope?: boolean;
   };
   config: {
     found: boolean;
     app?: {
       path: string;
       process: string;
+      /**
+       * app.companions: other exe names that belong to the application. Omitted when there are none.
+       */
+      companions?: string[];
     };
     launch: string;
     timeout: number;
@@ -4339,6 +4355,24 @@ export interface SpyInvokeResult {
   result: Value;
 }
 /**
+ * A Ctrl+Click in an application the picker does not pick from (spy.start with includeOtherApps false). The click was swallowed and the picker keeps running.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "SpyOutOfScopeNotification".
+ */
+export interface SpyOutOfScopeNotification {
+  sessionId?: string;
+  processId: number;
+  /**
+   * The clicked process's program name without .exe; empty when it could not be read.
+   */
+  app: string;
+  /**
+   * Whether the selected application had a process when the click was checked.
+   */
+  appRunning: boolean;
+}
+/**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "SpyPickedNotification".
  */
@@ -4437,6 +4471,10 @@ export interface SpyStartParams {
    * Remember the foreground window belonging to this process or an ancestor and reactivate it after an element is picked.
    */
   foregroundForProcessId?: number;
+  /**
+   * True picks from any application. False picks only from the selected application's processes and reports a Ctrl+Click in any other as spy.outOfScope. Omitted, the picker is limited to the application while it runs and picks from any application otherwise.
+   */
+  includeOtherApps?: boolean;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

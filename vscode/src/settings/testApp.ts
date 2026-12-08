@@ -13,10 +13,11 @@ import type { SetupMonitor } from "../setup/monitor";
 import { TOUR_ACTIONS, type TourAction } from "../setup/tour";
 import type { AppProcessesResult } from "../protocol/generated";
 import type { Project, ServerManager } from "../server/serverManager";
-import type { StatusBar } from "../statusBar";
+import type { ApplicationState, StatusBar } from "../statusBar";
 import { executableIcon } from "./appIcon";
 import { readConfiguration, writeLocalSettings } from "./files";
-import { pickRunningApplication } from "./runningApps";
+import { companionList, userCompanionsSetting } from "./companions";
+import { chooseCompanions, pickRunningApplication } from "./runningApps";
 import {
   buildTestAppModel,
   type InterpreterView,
@@ -55,6 +56,7 @@ const TILES = new Set<string>([
   "updateExtension",
   "initProject",
   "recheck",
+  "companions",
 ]);
 const TOUR = new Set<string>(TOUR_ACTIONS);
 
@@ -196,13 +198,15 @@ export class TestAppView implements vscode.Disposable {
           ? file
           : path.resolve(project.root.fsPath, file)
         : processName;
+      const state = this.status.applicationState(project);
       return buildTestAppModel({
         ...guide,
         project,
         trusted,
         config,
-        state: this.status.applicationState(project),
+        state,
         icon: source ? this.icon(source) : undefined,
+        companionIcons: this.companionIcons(config, state),
         lastRun: this.shownLastRun(project),
       });
     } catch (error) {
@@ -294,6 +298,22 @@ export class TestAppView implements vscode.Disposable {
     const summary = this.reports?.lastRun(project);
     return summary && !summary.dismissed ? summary : undefined;
   }
+  /** Icons of the companion processes that run: a stopped one cannot be looked up by name. */
+  private companionIcons(
+    config: Record<string, unknown>,
+    state: ApplicationState | undefined,
+  ): Record<string, string | undefined> {
+    const running = new Set(
+      (state?.running ? (state.companions ?? []) : [])
+        .filter((entry) => entry.pids.length)
+        .map((entry) => entry.process.toLowerCase()),
+    );
+    return Object.fromEntries(
+      companionList(config["app.companions"])
+        .filter((name) => running.has(name.toLowerCase()))
+        .map((name) => [name, this.icon(name)]),
+    );
+  }
   private icon(source: string): string | undefined {
     if (!this.icons.has(source) && !this.pendingIcons.has(source)) {
       this.pendingIcons.add(source);
@@ -319,6 +339,8 @@ export class TestAppView implements vscode.Disposable {
       switch (id) {
         case "app":
           return await this.pickApp();
+        case "companions":
+          return await this.pickCompanions();
         case "mode":
           return await this.pickMode();
         case "initProject":
@@ -532,6 +554,11 @@ export class TestAppView implements vscode.Disposable {
           action: "running",
         },
         {
+          label: "$(link)" + ICON_GAP + "Companion processes…",
+          detail: "Other programs that belong to the app, such as a window it opens from a separate .exe",
+          action: "companions",
+        },
+        {
           label: "$(gear)" + ICON_GAP + "Open settings…",
           detail: "All application settings",
           action: "settings",
@@ -540,12 +567,28 @@ export class TestAppView implements vscode.Disposable {
       { placeHolder: "Choose the application to test" },
     );
     if (!choice) return;
-    if (choice.action === "settings")
+    if (choice.action === "companions") await this.pickCompanions();
+    else if (choice.action === "settings")
       await vscode.commands.executeCommand(
         "wintestkit.openSettings",
         project.root,
       );
     else await this.applyApp(choice.action as "browse" | "running");
+  }
+  /**
+   * Lets the user tick the programs that belong to the app. The choice is kept in User Settings,
+   * like the app itself; when it is what Repository Settings already give, the key is removed.
+   */
+  private async pickCompanions(): Promise<void> {
+    const project = this.currentProject();
+    if (!project) return;
+    const config = await readConfiguration(project.root);
+    const chosen = await chooseCompanions(this.servers, project, config);
+    if (!chosen) return;
+    const shared = await readConfiguration(project.root, { "wintestkit.local.yaml": "{}\n" });
+    await this.save({
+      "app.companions": userCompanionsSetting(chosen, companionList(shared["app.companions"])),
+    });
   }
   private async applyApp(action: "browse" | "running"): Promise<void> {
     const project = this.currentProject();

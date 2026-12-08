@@ -10,7 +10,8 @@ vi.mock("vscode", () => ({
 }));
 vi.mock("../../src/spy/appIcons", () => ({ readApplicationIcons: vi.fn() }));
 
-import { runningAppItems } from "../../src/settings/runningApps";
+import { companionItems, runningAppItems } from "../../src/settings/runningApps";
+import { companionList, mainProcess, userCompanionsSetting } from "../../src/settings/companions";
 
 const processes = [
   { name: "ChatGPT.exe", pids: [22976], windowTitle: "ChatGPT" },
@@ -85,5 +86,43 @@ describe("runningAppItems", () => {
       "ChatGPT",
     ]);
     expect(runningAppItems([])).toEqual([]);
+  });
+});
+
+describe("companionItems", () => {
+  it("ticks the chosen companions first, running or not, and leaves out the app itself", () => {
+    const items = companionItems(processes, ["textinputhost", "Gone.exe"], "ChatGPT.exe");
+    expect(items.map((item) => item.label)).toEqual([
+      "Companions",
+      "TextInputHost.exe",
+      "Gone",
+      "Windows",
+      "Temp - File Explorer",
+    ]);
+    expect(items[1]).toMatchObject({ process: "TextInputHost.exe", picked: true });
+    expect(items[2]).toMatchObject({
+      process: "Gone.exe",
+      description: "Gone.exe  ·  not running",
+      picked: true,
+    });
+    expect(items[4]).not.toHaveProperty("picked");
+  });
+});
+
+describe("companion settings", () => {
+  it("names the app by its process, else by the executable's file name", () => {
+    expect(mainProcess({ "app.process": "Main.exe", "app.path": "C:/x/Other.exe" })).toBe("Main.exe");
+    expect(mainProcess({ "app.path": String.raw`C:\Apps\Main.exe` })).toBe("Main.exe");
+    expect(mainProcess({})).toBeUndefined();
+  });
+  it("writes User Settings only when the choice differs from what the repository gives", () => {
+    expect(userCompanionsSetting(["helper"], ["Helper.exe"])).toBeUndefined();
+    expect(userCompanionsSetting([], ["Helper.exe"])).toEqual([]);
+    expect(userCompanionsSetting(["Viewer.exe", "Helper.exe"], ["Helper.exe", "Viewer.exe"])).toEqual([
+      "Viewer.exe",
+      "Helper.exe",
+    ]);
+    expect(companionList(["A.exe", 3, "", " "])).toEqual(["A.exe"]);
+    expect(companionList("A.exe")).toEqual([]);
   });
 });

@@ -20,6 +20,7 @@ import type {
   InspectRefreshResult,
   NodeInfo,
   SpyHoverNotification,
+  SpyOutOfScopeNotification,
   SpyPickedNotification,
   Suggestion,
 } from "../protocol/generated";
@@ -78,6 +79,10 @@ const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty
 const PROPERTIES_HISTORY_LIMIT = 2000;
 // 2 s, 4 s, 8 s, then every 10 s: about two minutes in all.
 const DETAILS_RETRY_LIMIT = 13;
+/** The toolbar label that widens the tree (and the picker) to every app. */
+export const SHOW_OTHER_APPS = "Show Other Apps";
+/** Refused Ctrl+Clicks this soon after the last explained one are not explained again. */
+const OUT_OF_SCOPE_QUIET_MS = 1500;
 
 type SpyConnection = { client?: JsonRpcClient; revision: number };
 
@@ -128,7 +133,15 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   /** Whether the tree on screen was read from the current project and is still usable. */
   private loaded = false;
   private appPids: number[] = [];
+  /** Processes of the app's companions (app.companions): the selected app includes their windows. */
+  private companionPids: number[] = [];
+  /** The companions' program names, without .exe. */
+  private companionNames: string[] = [];
   private showOtherApps = true;
+  /** The server picks only from the tree's scope (spy.start includeOtherApps) and reports refused clicks. */
+  private spyScope = false;
+  /** When a refused Ctrl+Click was last explained: a double-click does not stack two notifications. */
+  private outOfScopeShownAt = 0;
   /** The tree kind the loaded tree was read in; a different setting reloads it. */
   private treeInUse: "objects" | "visual" = "objects";
   private treeProcesses = new Map<string, ManagedProcessIdentity>();
@@ -742,6 +755,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       targetName: this.targetName ?? project?.name ?? "Test Target",
       appName: this.appName,
       appPids: this.appPids,
+      companionPids: this.companionPids,
       hasProject: !!this.currentProject(),
       showOtherApps: this.showOtherApps,
       bringToFront: this.bringToFront(),
@@ -920,7 +934,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.appName = appProcess
       ? path.win32.basename(appProcess).replace(/\.exe$/i, "")
       : undefined;
+    this.companionNames = (connection.initialized.config.app?.companions ?? []).map((name) =>
+      path.win32.basename(name).replace(/.exe$/i, ""),
+    );
     this.client = client;
+    this.spyScope = connection.initialized.capabilities?.spyScope === true;
     this.failurePython = connection.python;
     this.managedInspector = new ManagedInspector(client, connection.initialized, (process) => void this.safe(() => this.recoverStale(process)), (line) => this.log.error(line), connection.hostCapability, (process) => void this.safe(() => this.recoverStale(process, true)), async (nodeId, call) => (await this.pickedCall(client, nodeId, call)).value, (line) => this.log.info(line));
     this.managedPanel = new ManagedPanel(this.managedInspector, (message) => {
@@ -970,6 +988,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           if (!this.currentPick(client, value)) return;
           await this.revealPicked(client, value as SpyPickedNotification, true);
         });
+      }),
+      client.onNotification("spy.outOfScope", (value) => {
+        if (!this.currentPick(client, value)) return;
+        void this.safe(() => this.explainOutOfScope(value as SpyOutOfScopeNotification));
       }),
     ];
     return { client, revision };
@@ -1099,6 +1121,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       const { nodes, status } = result;
       this.appRunning = status.running;
       this.appPids = status.running ? status.pids : [];
+      this.companionPids = status.running ? (status.companions ?? []).flatMap((entry) => entry.pids) : [];
       this.targetName = status.running ? status.mainWindowTitle : undefined;
       this.state();
       if (previousProcess) {
@@ -1621,6 +1644,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         sessionId,
         tree: this.treeKind(),
         foregroundForProcessId: process.pid,
+        // The picker picks from what the tree shows: the selected app, or any app.
+        ...(this.spyScope ? { includeOtherApps: this.showOtherApps } : {}),
       }));
       if (
         token !== this.pickRevision ||
@@ -1633,6 +1658,44 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }); } finally {
       if (token === this.pickRevision && !this.picking) this.restorePickSelection();
     }
+  }
+  /** Starts the running picker again, so that it picks from the tree's current scope. */
+  private async restartPick(): Promise<void> {
+    await this.stopPick(false);
+    await this.startPick();
+  }
+  /**
+   * A Ctrl+Click in an app the tree does not show: the picker swallowed it and keeps running.
+   * Says why, and offers to show (and pick from) every app.
+   */
+  private async explainOutOfScope(refused: SpyOutOfScopeNotification): Promise<void> {
+    const now = Date.now();
+    if (now - this.outOfScopeShownAt < OUT_OF_SCOPE_QUIET_MS) return;
+    this.outOfScopeShownAt = now;
+    const clicked = refused.app || "that app";
+    // The selected app is the application with its companion processes.
+    const app = this.appName ?? "the selected app";
+    const names = [app, ...this.companionNames];
+    const selected = names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : app;
+    const stopped = names.length > 1 ? `, and ${app} is not running` : ", which is not running";
+    const message =
+      `Can't pick from ${clicked}: the Spy shows only ${selected}` +
+      (refused.appRunning ? "" : stopped) +
+      `. Switch to ${SHOW_OTHER_APPS} to pick from any app.`;
+    const choice = await vscode.window.showWarningMessage(message, SHOW_OTHER_APPS);
+    if (choice === SHOW_OTHER_APPS && !this.disposed) await this.setShowOtherApps(true);
+  }
+  /** Changes the tree's scope, and the running picker's with it, then reloads the tree. */
+  private async setShowOtherApps(enabled: boolean): Promise<void> {
+    if (this.showOtherApps === enabled) return;
+    this.showOtherApps = enabled;
+    const keep = !!this.selectedNodeId && !!this.recallSelection()?.length;
+    this.skipRestore = !keep;
+    this.restoreIfListed = keep;
+    this.invalidateScope();
+    this.state(); // the toolbar button follows a change made outside the view
+    if (this.picking && this.spyScope) await this.restartPick();
+    return this.refresh();
   }
   private restorePickSelection(): void {
     const node = this.pausedPickSelection;
@@ -2006,15 +2069,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (this.treeKind() !== this.treeInUse) await this.reloadTree();
       return;
     }
-    if (message.type === "showOtherApps") {
-      if (this.showOtherApps === message.enabled) return;
-      this.showOtherApps = message.enabled;
-      const keep = !!this.selectedNodeId && !!this.recallSelection()?.length;
-      this.skipRestore = !keep;
-      this.restoreIfListed = keep;
-      this.invalidateScope();
-      return this.refresh();
-    }
+    if (message.type === "showOtherApps") return this.setShowOtherApps(message.enabled);
     if (message.type === "refresh") return this.refresh();
     if (message.type === "pick") return this.startPick();
     if (message.type === "stopPick") { await this.stopPick(); return; }
@@ -2191,7 +2246,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     if (!dead.size) return;
     if (this.appPids.length && this.appPids.every((pid) => dead.has(pid))) {
-      this.cancelDetailsRetry(); this.appPids = []; this.appRunning = false; this.targetName = undefined; this.state();
+      this.cancelDetailsRetry(); this.appPids = []; this.companionPids = []; this.appRunning = false; this.targetName = undefined; this.state();
     }
     const nodes = this.rootNodes.filter((node) => !dead.has(node.info.processId ?? 0));
     this.post({ type: "rootsDiff", nodes, revision: this.revision });

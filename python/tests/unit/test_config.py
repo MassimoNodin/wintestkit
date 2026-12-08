@@ -249,6 +249,38 @@ def test_unknown_app_key(tmp_path: Path) -> None:
     assert exc_info.value.key == "app.bogus"
 
 
+def test_companions_are_exe_names(tmp_path: Path) -> None:
+    (tmp_path / "wintestkit.yaml").write_text(
+        "app:\n  process: Main.exe\n  companions: [Helper.exe, Viewer, helper.EXE]\n",
+        encoding="utf-8",
+    )
+    app = load_config(tmp_path).app
+    assert app is not None
+    assert app.companions == ("Helper.exe", "Viewer.exe")  # .exe added, repeats dropped
+    (tmp_path / "wintestkit.local.yaml").write_text("app:\n  companions: []\n", encoding="utf-8")
+    local = load_config(tmp_path).app
+    assert local is not None and local.companions == ()
+
+
+@pytest.mark.parametrize(
+    "companions, message",
+    [
+        ("[C:/Tools/Helper.exe]", "not paths"),
+        ("[bin\\\\Helper.exe]", "not paths"),
+        ('["  "]', "not paths"),
+        ("Helper.exe", "list of strings"),
+        ("[main]", "lists the application itself"),
+    ],
+)
+def test_bad_companions(tmp_path: Path, companions: str, message: str) -> None:
+    (tmp_path / "wintestkit.yaml").write_text(
+        f"app:\n  process: Main.exe\n  companions: {companions}\n", encoding="utf-8"
+    )
+    with pytest.raises(ConfigError, match=message) as exc_info:
+        load_config(tmp_path)
+    assert exc_info.value.key == "app.companions"
+
+
 def test_unknown_override_key(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="nope"):
         load_config(tmp_path, {"nope": 1})

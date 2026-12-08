@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { companionList } from "./companions";
 import type { TourView } from "../setup/tour";
 import { isStarterAppPath } from "../setup/health";
 import type { ApplicationState } from "../statusBar";
@@ -25,7 +26,21 @@ export type TileId =
   | "installPackage"
   | "updateExtension"
   | "initProject"
-  | "recheck";
+  | "recheck"
+  | "companions";
+
+/** A program that belongs to the application under test (`app.companions`), under its tile. */
+export interface CompanionRow {
+  /** The exe name as configured. */
+  process: string;
+  title: string;
+  /** Its process ids, or "Not running"; empty while the application itself is not running. */
+  status: string;
+  running: boolean;
+  /** Its program icon (a PNG data URI) while it runs and the icon can be read. */
+  icon?: string;
+  tooltip: string;
+}
 
 /** The strip under the interpreter tile: whether wintestkit is installed in it, and how to fix that. */
 export interface TileStrip {
@@ -39,6 +54,8 @@ export interface TileStrip {
 export interface Tile {
   id: TileId;
   strip?: TileStrip;
+  /** Listed under the application tile: its companion processes. */
+  companions?: CompanionRow[];
   title: string;
   subtitle?: string;
   /** The application's own icon (a PNG data URI), shown instead of the codicon when known. */
@@ -154,6 +171,8 @@ export interface TestAppInput {
   configError?: string;
   state?: ApplicationState;
   icon?: string;
+  /** Program icons of running companion processes, by configured exe name. */
+  companionIcons?: Record<string, string | undefined>;
   /** The last run's totals, left out once the user has dismissed them. */
   lastRun?: { passed: number; failed: number; at: number; report?: string };
 }
@@ -187,6 +206,41 @@ export const modeChoices = ["per-test", "attach"].map((id) => ({
   id,
   ...MODES[id],
 }));
+
+const processIds = (pids: number[]): string =>
+  (pids.length > 1 ? "PIDs " : "PID ") + pids.join(", ");
+
+/** The rows under the application tile, one per companion process in the settings. */
+export function companionRows(
+  names: string[],
+  appTitle: string,
+  state: ApplicationState | undefined,
+  icons: Record<string, string | undefined> = {},
+): CompanionRow[] {
+  const sameName = (left: string, right: string) => {
+    const full = (name: string) => {
+      const lowered = name.trim().toLowerCase();
+      return lowered.includes(".") ? lowered : lowered + ".exe";
+    };
+    return full(left) === full(right);
+  };
+  return names.map((name) => {
+    const pids = state?.running
+      ? (state.companions?.find((entry) => sameName(entry.process, name))?.pids ?? [])
+      : [];
+    const status = !state?.running ? "" : pids.length ? processIds(pids) : "Not running";
+    return {
+      process: name,
+      title: path.win32.basename(name).replace(/\.exe$/i, ""),
+      status,
+      running: pids.length > 0,
+      icon: pids.length ? icons[name] : undefined,
+      tooltip:
+        `${name} belongs to ${appTitle}: Spy shows and picks its windows along with ` +
+        `${appTitle}, and closing ${appTitle} closes it too.\nClick to change the companion processes.`,
+    };
+  });
+}
 
 /** One short phrase for where a launch is, shown under the clicked button's title. */
 function startingStatus(stage?: "process" | "window"): string {
@@ -324,16 +378,16 @@ function buildModel(input: TestAppInput): TestAppModel {
   const state = input.state;
   const pids = state?.running ? state.pids : undefined;
 
+  const appTitle = (path.win32.basename(target ?? "") || "Test Target").replace(/\.exe$/i, "");
+  const companionNames = companionList(config["app.companions"]);
   const appTile: Tile = target
     ? {
         id: "app",
-        title: (path.win32.basename(target) || "Test Target").replace(
-          /\.exe$/i,
-          "",
-        ),
-        subtitle: pids?.length
-          ? (pids.length > 1 ? "PIDs " : "PID ") + pids.join(", ")
-          : undefined,
+        title: appTitle,
+        subtitle: pids?.length ? processIds(pids) : undefined,
+        ...(companionNames.length
+          ? { companions: companionRows(companionNames, appTitle, state, input.companionIcons) }
+          : {}),
         icon: input.icon,
         codicon: "window",
         // Choosing another app while this one runs only changes the target; it stays open.

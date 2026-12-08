@@ -34,6 +34,7 @@ import { RelocationActions } from "./editor/relocationActions";
 import { computeInsertion } from "./spy/insertionModel";
 import { ConfigurationEditor, settingsEditorId } from "./settings/editor";
 import { TestAppView } from "./settings/testApp";
+import { chooseCompanions } from "./settings/runningApps";
 import type { AppStatusResult } from "./protocol/generated";
 import { readConfiguration } from "./settings/files";
 import { RpcError } from "./server/jsonrpc";
@@ -95,7 +96,11 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   };
   setFailureOutput(log);
   const status = new StatusBar(servers, currentProject);
-  const configuration = new ConfigurationEditor(projects, context.extensionUri);
+  const configuration = new ConfigurationEditor(projects, context.extensionUri, async (root, config) => {
+    const project = projects.projectFor(root) ?? projects.all.find((item) => item.root.toString() === root.toString());
+    if (!project) throw new Error("Open a WinTestKit project to choose companion processes.");
+    return chooseCompanions(servers, project, config);
+  });
   const reports = new Reports(
     servers,
     log,

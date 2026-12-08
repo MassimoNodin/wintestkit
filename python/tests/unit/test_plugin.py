@@ -61,7 +61,9 @@ def fake_apps(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         log.append(f"launch {counter[0]} {Path(path).name}")
         return FakeApp(log, True, f"launched-{counter[0]}")
 
-    def attach(cls: type[App], process: str | None = None, pid: int | None = None) -> FakeApp:
+    def attach(
+        cls: type[App], process: str | None = None, pid: int | None = None, **_: Any
+    ) -> FakeApp:
         log.append(f"attach {process}")
         return FakeApp(log, False, f"attached-{process}")
 
@@ -206,7 +208,7 @@ def test_attach_to_a_stopped_app_explains_why_nothing_was_launched(
 ) -> None:
     from wintestkit.errors import AppNotRunningError
 
-    def attach(cls: type[App], process: str | None = None, pid: int | None = None) -> App:
+    def attach(cls: type[App], process: str | None = None, pid: int | None = None, **_: Any) -> App:
         raise AppNotRunningError(f"No running process named {process}")
 
     monkeypatch.setattr(App, "attach", classmethod(attach))

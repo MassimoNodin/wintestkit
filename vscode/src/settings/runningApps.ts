@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
 import type { AppProcessesResult } from "../protocol/generated";
+import type { Project, ServerManager } from "../server/serverManager";
 import { readApplicationIcons, readApplicationPaths } from "../spy/appIcons";
+import { companionList, mainProcess } from "./companions";
 
 type RunningProcess = AppProcessesResult["processes"][number];
 
@@ -64,6 +66,118 @@ export function runningAppItems(
       others.filter((entry) => !entry.windowTitle),
     ),
   ];
+}
+
+const sameName = (left: string, right: string): boolean => {
+  const full = (name: string) => {
+    const lowered = name.trim().toLowerCase();
+    return lowered.includes(".") ? lowered : lowered + ".exe";
+  };
+  return full(left) === full(right);
+};
+
+/**
+ * The rows of the companion picker: the companions already chosen (running or not) first and
+ * picked, then other applications with a window, then background processes. The application
+ * under test itself (`main`) is left out: it cannot be its own companion.
+ */
+export function companionItems(
+  processes: RunningProcess[],
+  current: string[],
+  main: string | undefined,
+  icons: Record<string, string> = {},
+): RunningAppItem[] {
+  const chosen = (name: string) => current.some((item) => sameName(item, name));
+  const others = processes.filter(
+    (entry) => !chosen(entry.name) && !(main && sameName(entry.name, main)),
+  );
+  const chosenRows = current.map((name): RunningAppItem => {
+    const entry = processes.find((candidate) => sameName(candidate.name, name));
+    return entry
+      ? { ...row(entry, icons), picked: true }
+      : {
+          label: name.replace(/\.exe$/i, ""),
+          description: name + "  ·  not running",
+          iconPath: new vscode.ThemeIcon("window"),
+          process: name,
+          picked: true,
+        };
+  });
+  const group = (label: string, rows: RunningAppItem[]): RunningAppItem[] =>
+    rows.length ? [{ label, kind: vscode.QuickPickItemKind.Separator }, ...rows] : [];
+  return [
+    ...group("Companions", chosenRows),
+    ...group("Windows", others.filter((entry) => entry.windowTitle).map((entry) => row(entry, icons))),
+    ...group("Background processes", others.filter((entry) => !entry.windowTitle).map((entry) => row(entry, icons))),
+  ];
+}
+
+/**
+ * Lets the user tick the programs that belong to the application under test. Resolves to the
+ * chosen exe names, the ones already chosen first in their order, or `undefined` when cancelled.
+ */
+export function pickCompanionProcesses(
+  processes: RunningProcess[],
+  current: string[],
+  main: string | undefined,
+): Promise<string[] | undefined> {
+  const appName = main ? main.replace(/\.exe$/i, "") : "the app";
+  const pick = vscode.window.createQuickPick<RunningAppItem>();
+  pick.canSelectMany = true;
+  pick.title = "Companion processes of " + appName;
+  pick.placeholder = `Tick the programs that belong to ${appName}, such as a window it opens from a separate .exe`;
+  pick.matchOnDescription = true;
+  const show = (icons: Record<string, string>) => {
+    const ticked = new Set(pick.selectedItems.map((item) => item.process));
+    const first = !pick.items.length;
+    pick.items = companionItems(processes, current, main, icons);
+    pick.selectedItems = pick.items.filter((item) =>
+      item.process && (first ? item.picked : ticked.has(item.process)),
+    );
+  };
+  show({});
+  pick.busy = true;
+  return new Promise((resolve) => {
+    let finished = false;
+    const finish = (names: string[] | undefined) => {
+      if (finished) return;
+      finished = true;
+      pick.dispose();
+      resolve(names);
+    };
+    pick.onDidAccept(() => {
+      const ticked = pick.selectedItems.flatMap((item) => (item.process ? [item.process] : []));
+      // Kept companions stay in their order; new ones follow in the order they are listed.
+      finish([
+        ...current.filter((name) => ticked.some((item) => sameName(item, name))),
+        ...ticked.filter((name) => !current.some((item) => sameName(item, name))),
+      ]);
+    });
+    pick.onDidHide(() => finish(undefined));
+    pick.show();
+    void readApplicationIcons(processes.flatMap((entry) => entry.pids))
+      .then((icons) => {
+        if (!finished) show(icons);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!finished) pick.busy = false;
+      });
+  });
+}
+
+/**
+ * Lists the running programs and lets the user tick the companions of the application that
+ * `config` (flat settings) describes; `undefined` when cancelled.
+ */
+export async function chooseCompanions(
+  servers: ServerManager,
+  project: Project,
+  config: Record<string, unknown>,
+): Promise<string[] | undefined> {
+  const connection = await servers.get(project);
+  const { processes } = await connection.client.request<AppProcessesResult>("app.processes");
+  return pickCompanionProcesses(processes, companionList(config["app.companions"]), mainProcess(config));
 }
 
 /** The application the user chose: the process name, and its executable when it can be read. */

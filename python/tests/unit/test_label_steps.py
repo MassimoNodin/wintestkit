@@ -412,7 +412,9 @@ def test_labels_parse_into_the_same_elements(dialogs, monkeypatch):
     assert from_label(dialogs.app, chain).resolve_once() is dialogs.cancel
     # Without a process the label starts at the parent; with one, the application is attached.
     assert from_label(dialogs.app, 'Window("#32770", "Open")').resolve_once() is dialogs.other
-    monkeypatch.setattr(App, "attach", staticmethod(lambda process=None, pid=None: dialogs.app))
+    monkeypatch.setattr(
+        App, "attach", staticmethod(lambda process=None, pid=None, companions=(): dialogs.app)
+    )
     assert from_label(None, 'Process("DemoApp.exe").Window("#32770", 2)').resolve_once() is (
         dialogs.other
     )

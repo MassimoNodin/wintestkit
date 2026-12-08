@@ -20,12 +20,19 @@ log = logging.getLogger("wintestkit.spy")
 
 
 def element_at(
-    horizontal: int, vertical: int, process_filter: Callable[[int], bool] | None = None
+    horizontal: int,
+    vertical: int,
+    process_filter: Callable[[int], bool] | None = None,
+    on_reject: Callable[[int], None] | None = None,
 ) -> UIAElement | None:
+    """The element at a screen point, or ``None`` for this process or one ``process_filter``
+    refuses; a refused process id is passed to ``on_reject``."""
     element = from_point(horizontal, vertical)
     if element is None or element.process_id == os.getpid():
         return None
     if process_filter is not None and not process_filter(element.process_id):
+        if on_reject is not None:
+            on_reject(element.process_id)
         return None
     if element.control_type == "Text":
         parent = element.parent()
@@ -45,12 +52,16 @@ class SpySession:
         resolve: Callable[[UIAElement, int, int, bool], Any] | None = None,
         color: int = RED,
         thickness: int = 3,
+        on_reject: Callable[[int], None] | None = None,
     ) -> None:
+        """``process_filter`` limits hover and pick to the processes it accepts. A Ctrl+Click in
+        any other process is still swallowed, and its process id goes to ``on_reject``."""
         if throttle_ms <= 0:
             raise ValueError("throttle_ms must be positive")
         self._on_hover = on_hover
         self._on_pick = on_pick
         self._on_cancel = on_cancel
+        self._on_reject = on_reject
         self._process_filter = process_filter
         self._resolve = resolve
         self._color = color
@@ -170,7 +181,7 @@ class SpySession:
             self._hook_ready.set()
             self._events.put(("stop", 0, 0))
 
-    def _callback(self, callback: Callable[..., None], *args: UIAElement) -> None:
+    def _callback(self, callback: Callable[..., None], *args: Any) -> None:
         if self._stop.is_set():
             return
         try:
@@ -178,8 +189,14 @@ class SpySession:
         except Exception:
             log.exception("Spy callback failed")
 
+    def _reject(self, process_id: int) -> None:
+        if self._on_reject is not None:
+            self._callback(self._on_reject, process_id)
+
     def _element_at(self, horizontal: int, vertical: int, pick: bool = False) -> Any:
-        element = element_at(horizontal, vertical, self._process_filter)
+        element = element_at(
+            horizontal, vertical, self._process_filter, self._reject if pick else None
+        )
         if element is None:
             return None
         return self._resolve(element, horizontal, vertical, pick) if self._resolve else element

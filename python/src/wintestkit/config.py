@@ -109,6 +109,7 @@ _APP_KEYS = {
     "close_existing",
     "elevated",
     "webview_debug_port",
+    "companions",
 }
 _INSPECTOR_KEYS = {
     "enabled",
@@ -153,6 +154,10 @@ class AppConfig:
     #: Remote debugging port of the application's WebView2 content (see ``App.web_page``). Set,
     #: it also makes a launch enable that port; unset, a port can still be given per call.
     webview_debug_port: int | None = None
+    #: Other programs that belong to the application, by exe name (``Helper.exe``): a window it
+    #: opens from a separate exe, for example. The Spy shows and picks them with the application,
+    #: and closing an application WinTestKit launched also closes the ones it started.
+    companions: tuple[str, ...] = ()
 
     @property
     def process_name(self) -> str:
@@ -335,6 +340,22 @@ def _string_list(key: str, value: Any) -> tuple[str, ...]:
     if not isinstance(value, list | tuple) or not all(isinstance(v, str) for v in value):  # pyright: ignore[reportUnknownVariableType]
         raise _fail(key, f"expected a list of strings, got {value!r}")
     return tuple(cast("list[str]", value))
+
+
+def exe_name(name: str) -> str:
+    """``name`` as an exe file name: ``Helper`` becomes ``Helper.exe``; other names are kept."""
+    stripped = name.strip()
+    return stripped if "." in stripped else stripped + ".exe"
+
+
+def _process_names(key: str, value: Any) -> tuple[str, ...]:
+    """A list of program names such as ``Helper.exe``, without repeats (case-insensitive)."""
+    names: dict[str, str] = {}
+    for name in _string_list(key, value):
+        if not name.strip() or any(mark in name for mark in "/\\:"):
+            raise _fail(key, f"expected program names such as Helper.exe, not paths; got {name!r}")
+        names.setdefault(exe_name(name).casefold(), exe_name(name))
+    return tuple(names.values())
 
 
 def _string_dict(key: str, value: Any) -> dict[str, str]:
@@ -549,9 +570,17 @@ def _build_app(root: Path, values: Mapping[str, Any]) -> AppConfig | None:
         "app.close_existing": _boolean,
         "app.elevated": _boolean,
         "app.webview_debug_port": _port,
+        "app.companions": _process_names,
     }
     converted = {key[4:]: converters[key](key, values[key]) for key in keys}
-    return AppConfig(**converted)
+    app = AppConfig(**converted)
+    if app.companions and (app.process or app.path):
+        main = exe_name(app.process_name).casefold()
+        if any(name.casefold() == main for name in app.companions):
+            raise _fail(
+                "app.companions", f"lists the application itself ({app.process_name}); remove it"
+            )
+    return app
 
 
 def _redact_names(value: object) -> tuple[str, ...]:
