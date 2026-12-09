@@ -22,6 +22,26 @@ No application source changes or image matching are required.
 | [CI](ci.md) | Running UI tests on a build agent |
 | [Troubleshooting](troubleshooting.md) | `wtk doctor`, common failures, logs |
 | [Migrating an existing suite](migrating-existing-suites.md) | Concept mapping and NameMapping migration |
+| [Command line](command-line.md) | `wtk inspect`, `wtk spy`, `wtk highlight` and `wtk check` |
+
+## Common tasks
+
+| I want to... | See |
+|---|---|
+| Test a file Open dialog or a message box | [Dialogs and message boxes](locators-for-wpf.md#dialogs-and-message-boxes) |
+| Find a control that has no AutomationId | [Applications without AutomationIds](locators-for-wpf.md#applications-without-automationids) |
+| Test a custom or custom-drawn control | [Custom controls](pages-and-elements.md#custom-controls), [managed locators](managed-inspection.md#managed-locators) |
+| Check a value that UI Automation doesn't show | [Reading values](managed-inspection.md#reading-values), [property conditions](actions-and-assertions.md#property-conditions) |
+| Check the rows of a grid or a long list | [Virtualized lists and grids](locators-for-wpf.md#virtualized-lists-and-grids), [`expect`](actions-and-assertions.md#expect) |
+| Open menus, combo boxes and tree items | [Popups, menus and combo boxes](locators-for-wpf.md#popups-menus-and-combo-boxes), [menus and trees](actions-and-assertions.md#menus-and-trees) |
+| Test an app whose windows come from several programs | [Companion processes](running-tests.md#companion-processes) |
+| Use several applications in one test | [Several applications in one test](migrating-existing-suites.md#several-applications-in-one-test) |
+| Start each test from a known state | [Resetting state between tests](running-tests.md#resetting-state-between-tests), [reuse one application](running-tests.md#reuse-one-application-across-tests) |
+| Log a failure and keep the test going | [Soft errors](actions-and-assertions.md#soft-errors) |
+| Drive web pages hosted in the app | [WebView2 content](webview2-content.md) |
+| Watch a failed run again | [Test replay](running-tests.md#test-replay) |
+| Run tests on a build server | [CI](ci.md) |
+| Move a suite from a record-and-replay tool | [Migrating an existing suite](migrating-existing-suites.md) |
 
 Start with the [installation and first-test walkthrough](../../README.md). The
 [`examples/calculator-tests`](../../examples/calculator-tests) project demonstrates pages,

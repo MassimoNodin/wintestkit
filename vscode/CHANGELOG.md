@@ -8,6 +8,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 ## [Unreleased]
 
 - **Spy, Pick element:** picking a control in a dialog that another window owns, such as the file name box of a file Open dialog shown by a WPF app, now selects it under the dialog's own window in the tree. Before, the Spy looked for it under the owning window, stopped with "Revealed 1 of 3 levels; the rest of the tree changed while loading." and selected the owning window instead.
+- **Docs:** the README, the PyPI page and the Marketplace page now start with what WinTestKit is for, with screenshots of the Spy, a highlighted control and the failure report. The PyPI page's install command now installs the inspector extra with `--pre`, as the default backend needs, and no longer describes an outdated starter page. The user guide has a **Common tasks** table and a new **Command line** page for `wtk inspect`, `wtk spy`, `wtk highlight` and `wtk check`. The package metadata adds keywords and classifiers.
 
 ## [0.3.0rc7] - 2026-12-09
 
