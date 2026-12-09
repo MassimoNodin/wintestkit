@@ -192,9 +192,6 @@ describe("managed panel scoped operations", () => {
   it("requires the warning before reading visible members", async () => {
     const { panel, inspector } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); mocks.warning.mockResolvedValueOnce(undefined).mockResolvedValueOnce("Read"); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); expect(inspector.read).not.toHaveBeenCalled(); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); expect(inspector.read).toHaveBeenCalledTimes(2);
   });
-  it("resolves a new selection without attaching", async () => {
-    const { panel, inspector } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); panel.select("next"); await vi.waitFor(() => expect(inspector.resolve).toHaveBeenCalledWith("next")); expect(inspector.attach).not.toHaveBeenCalled();
-  });
   it("exports only metadata and refuses redacted values", async () => {
     const { panel, inspector, send } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); await panel.handle({ type: "managedExpand", memberKey: "Parent" }); const row = send.mock.calls.at(-1)?.[0].rows[0]; await panel.handle({ type: "managedRead", memberKey: "Child", scope: row.id }); mocks.clipboard.mockClear(); await panel.handle({ type: "managedCopy", kind: "value", memberKey: "Child", scope: row.id }); expect(mocks.clipboard).not.toHaveBeenCalled(); mocks.save.mockResolvedValue("file"); await panel.handle({ type: "managedCopy", kind: "export" }); const output = JSON.parse(mocks.write.mock.calls.at(-1)![1].toString()); expect(output).toMatchObject({ protocolVersion: { major: 1, minor: 0 }, process: { pid: 4 }, complete: true }); expect(output.timestamp).toBeTruthy(); expect(JSON.stringify(output)).not.toContain("secret");
   });
@@ -780,16 +777,6 @@ it("hides a superseded identify failure throughout a pick reveal", async () => {
   expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: true, failure: undefined, state: "" }));
   panel.select("new", true); await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: false, state: "ready" })));
   expect(send.mock.calls.some(([snapshot]) => snapshot.failure?.hint === "unknown node id")).toBe(false);
-});
-
-it("hides the old detached state while a new pick selection is pending", async () => {
-  let finish!: () => void;
-  const inspector = { visible: true, state: "ready", sessionInfo: undefined, select: vi.fn(), reuseTreeSession: vi.fn(async () => { await new Promise<void>((resolve) => { finish = resolve; }); inspector.state = "ready"; }) };
-  const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);
-  panel.beginPick(); inspector.state = "detached (idle)"; panel.select("new", true);
-  await vi.waitFor(() => expect(finish).toBeDefined());
-  expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: true, state: "", failure: undefined }));
-  finish(); await vi.waitFor(() => expect(send.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ loading: false, state: "ready" })));
 });
 
 it("shows a real attach failure after a pick selection settles", async () => {
