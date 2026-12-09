@@ -19,7 +19,14 @@ from wintestkit.app import App, Apps
 from wintestkit.config import load_config
 from wintestkit.engine import actions, objects, query
 from wintestkit.engine import resolve as resolver
-from wintestkit.errors import ActionError, AppError, ElementNotFoundError
+from wintestkit.errors import (
+    ActionError,
+    AppError,
+    ElementNotFoundError,
+    InspectorError,
+    InspectorLimitError,
+    InspectorUnavailableError,
+)
 from wintestkit.inspector import probe, sessions
 from wintestkit.inspector.client import InspectorClient
 from wintestkit.inspector.models import FEATURES, ProcessIdentity, Session
@@ -194,6 +201,26 @@ def test_each_process_has_its_own_inspector_session(
     assert registry.get(identities[1]) is None
     assert registry.get(identities[2]) is two
     runtime.close_inspector_sessions()
+
+
+def test_a_full_request_queue_refuses_more_work() -> None:
+    info = Session("s", ProcessIdentity(1, "2026-01-01T00:00:01Z"), "ready", 2, 0, tuple(FEATURES))
+    client = InspectorClient(ScriptedTransport(lambda request: None), info)
+    deadline = time.monotonic() + 60
+    for _ in range(16):
+        client._send("ping", {}, deadline)  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(InspectorLimitError) as caught:
+        client._send("ping", {}, deadline)  # pyright: ignore[reportPrivateUsage]
+    assert caught.value.code == "busy"
+
+
+def test_a_closed_session_refuses_requests() -> None:
+    info = Session("s", ProcessIdentity(2, "2026-01-01T00:00:02Z"), "ready", 2, 0, tuple(FEATURES))
+    client = InspectorClient(ScriptedTransport(lambda request: None), info)
+    client.invalidate(InspectorError("The inspector stopped.", code="notAttached"))
+    with pytest.raises(InspectorUnavailableError) as caught:
+        client._send("ping", {}, time.monotonic() + 60)  # pyright: ignore[reportPrivateUsage]
+    assert caught.value.code == "sessionStale"
 
 
 # -- a page per app, finders and label chains on each -----------------------------------------------

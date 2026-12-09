@@ -330,3 +330,21 @@ def test_legacy_selection_is_never_read_and_relationships_are_last():
     skipped = next(item for item in inspection if item["name"] == "LegacyIAccessibleSelection")
     assert skipped["status"] == "Not read: this property can block the application"
     assert skipped["kind"] == "unavailable"
+
+
+def test_a_peer_that_arrives_after_the_budget_is_never_read(monkeypatch):
+    monkeypatch.setattr(server, "UIA_PROPERTIES_BUDGET", 0.05)
+
+    class Peer:
+        def get_property(self, name):
+            raise AssertionError("read after the budget")
+
+    def late_peer():
+        time.sleep(0.2)
+        return Peer()
+
+    properties, inspection, peer_missing = server._full_uia_properties(987662, late_peer, ["Name"])
+    time.sleep(0.3)  # let the abandoned worker reach its check and finish
+    assert properties == {}
+    assert inspection[0]["status"] == server._UIA_TOO_SLOW
+    assert peer_missing is False

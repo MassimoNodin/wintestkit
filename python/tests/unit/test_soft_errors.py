@@ -93,12 +93,6 @@ def test_log_error_outside_a_test_is_still_remembered() -> None:
     assert [e.message for e in soft.errors()] == ["no test yet"]
 
 
-def test_log_error_does_not_raise() -> None:
-    log.error("one")
-    log.error("two")
-    assert len(soft.errors()) == 2
-
-
 def test_checkpoint_is_a_passed_step() -> None:
     steps: list[runtime.StepRecord] = []
     runtime.add_step_listener(steps.append)

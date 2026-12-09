@@ -151,19 +151,16 @@ def test_aliases_resolve_lazily_and_match(monkeypatch: pytest.MonkeyPatch) -> No
     assert inspection_values(button, {"MyAlias": "ItemStatus"})["MyAlias"] == "Company.AddressBox"
 
 
-@pytest.mark.parametrize(
-    "values",
-    [
+def test_invalid_property_types_fail_at_declaration() -> None:
+    for values in [
         {"HelpText": 3},
         {"IsEnabled": 1},
         {"ProcessId": True},
         {"GridRowCount": "4"},
         {"HelpText": None},
-    ],
-)
-def test_invalid_property_types_fail_at_declaration(values: dict) -> None:
-    with pytest.raises(TypeError):
-        Element(list(values), list(values.values()))
+    ]:
+        with pytest.raises(TypeError):
+            Element(list(values), list(values.values()))
 
 
 def test_empty_property_name_fails_at_declaration() -> None:

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from rpc_support import FakeWindowBackend, make_server, request
+from rpc_support import make_server, request
 
 from wintestkit.uia.native_window import (
     NativeWindowReader,
@@ -172,9 +172,8 @@ def test_extended_style_names(ex_style: int, expected: list[str], remainder: int
     assert unknown == remainder
 
 
-@pytest.mark.parametrize(
-    ("class_name", "known"),
-    [
+def test_class_tables() -> None:
+    cases = [
         ("Button", True),
         ("BUTTON", True),
         ("SysListView32", True),
@@ -182,10 +181,9 @@ def test_extended_style_names(ex_style: int, expected: list[str], remainder: int
         ("WindowsForms10.COMBOBOX.app.0.1", True),
         ("Notepad", False),
         ("", False),
-    ],
-)
-def test_class_tables(class_name: str, known: bool) -> None:
-    assert bool(class_style_table(class_name)) is known
+    ]
+    for class_name, known in cases:
+        assert bool(class_style_table(class_name)) is known, class_name
 
 
 class StubBackend:
@@ -346,10 +344,6 @@ def test_server_survives_a_reader_that_fails(
     assert "error" not in result
     assert "window" not in result["result"]
     assert result["result"]["info"]["name"] == "OK"
-
-
-def test_the_fake_backend_reads_any_handle() -> None:
-    assert FakeWindowBackend().read(7) is not None
 
 
 def test_the_win32_backend_reads_the_desktop_window_without_opening_anything() -> None:

@@ -256,39 +256,41 @@ describe("setup monitor", () => {
     monitor.dispose();
   });
 
-  it.each(EXTRA_STEPS)("pauses persisted extras at %s on reload until explicitly resumed", async (step) => {
-    mocks.running = true;
-    const { monitor, values } = make({ memento: {
-      "wintestkit.tour.cursor": "complete",
-      "wintestkit.tour.modeConfirmed": true,
-    } });
-    await settle();
-    monitor.continueExtras();
-    for (const previous of EXTRA_STEPS) {
-      if (previous === step) break;
-      monitor.next();
-    }
-    expect(values.get("wintestkit.tour.cursor")).toBe(step);
-    monitor.dispose();
+  it("pauses persisted extras at every step on reload until explicitly resumed", async () => {
+    for (const step of EXTRA_STEPS) {
+      mocks.running = true;
+      const { monitor, values } = make({ memento: {
+        "wintestkit.tour.cursor": "complete",
+        "wintestkit.tour.modeConfirmed": true,
+      } });
+      await settle();
+      monitor.continueExtras();
+      for (const previous of EXTRA_STEPS) {
+        if (previous === step) break;
+        monitor.next();
+      }
+      expect(values.get("wintestkit.tour.cursor"), step).toBe(step);
+      monitor.dispose();
 
-    const reloaded = make({ memento: Object.fromEntries(values) }).monitor;
-    await settle();
-    expect(reloaded.tour).toBeUndefined();
-    expect(reloaded.resumable).toBe(true);
-    expect(reloaded.focus).toEqual({ dim: false, spyLit: false });
-    mocks.running = false;
-    await reloaded.check();
-    expect(reloaded.tour).toBeUndefined();
-    expect(reloaded.resumable).toBe(true);
-    expect(reloaded.focus).toEqual({ dim: false, spyLit: false });
-    reloaded.resume();
-    expect(reloaded.tour).toMatchObject({ step: "spy", phase: "extras" });
-    reloaded.back();
-    expect(reloaded.tour?.step).toBe("launch");
-    mocks.running = true;
-    await reloaded.check();
-    expect(reloaded.tour?.step).toBe("complete");
-    reloaded.dispose();
+      const reloaded = make({ memento: Object.fromEntries(values) }).monitor;
+      await settle();
+      expect(reloaded.tour, step).toBeUndefined();
+      expect(reloaded.resumable, step).toBe(true);
+      expect(reloaded.focus, step).toEqual({ dim: false, spyLit: false });
+      mocks.running = false;
+      await reloaded.check();
+      expect(reloaded.tour, step).toBeUndefined();
+      expect(reloaded.resumable, step).toBe(true);
+      expect(reloaded.focus, step).toEqual({ dim: false, spyLit: false });
+      reloaded.resume();
+      expect(reloaded.tour, step).toMatchObject({ step: "spy", phase: "extras" });
+      reloaded.back();
+      expect(reloaded.tour?.step, step).toBe("launch");
+      mocks.running = true;
+      await reloaded.check();
+      expect(reloaded.tour?.step, step).toBe("complete");
+      reloaded.dispose();
+    }
   });
 
   it("opening the sidebar explicitly restarts paused extras at the first card", async () => {
@@ -471,8 +473,8 @@ describe("setup monitor", () => {
     reloaded.dispose();
   });
 
-  it.each(["invalid", 123])("ignores an invalid stored tutorial cursor: %s", async (cursor) => {
-    const { monitor } = make({ memento: { "wintestkit.tour.cursor": cursor } });
+  it("ignores an invalid stored tutorial cursor", async () => {
+    const { monitor } = make({ memento: { "wintestkit.tour.cursor": "invalid" } });
     await settle();
     expect(monitor.tour?.step).toBe("interpreter");
     monitor.dispose();

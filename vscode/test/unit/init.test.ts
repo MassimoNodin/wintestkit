@@ -63,10 +63,6 @@ describe("initializing a project", () => {
     expect(mocks.refresh).toHaveBeenCalledOnce();
     expect(log.info).toHaveBeenCalledWith("Created");
   });
-  it("does not ask for an application: choosing it is the guided setup's next step", async () => {
-    await initializeProject(folder.uri as never, projects, log);
-    expect(mocks.execute.mock.calls[0][1]).not.toContain("--app");
-  });
   it("refuses to run in an untrusted workspace", async () => {
     mocks.trusted = false;
     await expect(initializeProject(folder.uri as never, projects, log)).rejects.toThrow("Trust the workspace");

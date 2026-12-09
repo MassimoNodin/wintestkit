@@ -34,9 +34,8 @@ def steps(text: str) -> list[tuple[str, tuple[str | int, ...]]]:
     return [(step.kind, step.args) for step in parse_label(text).steps]
 
 
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
+def test_every_form_parses():
+    cases = [
         ('WPFObject("SaveButton")', [("WPFObject", ("SaveButton",))]),
         ('WPFObject("ListBoxItem", "Beta")', [("WPFObject", ("ListBoxItem", "Beta"))]),
         ('WPFObject("ListBoxItem", "Beta", 2)', [("WPFObject", ("ListBoxItem", "Beta", 2))]),
@@ -47,10 +46,9 @@ def steps(text: str) -> list[tuple[str, tuple[str | int, ...]]]:
             'WPFObject("A").WPFObject("B", "x", 2).Window("Edit")',
             [("WPFObject", ("A",)), ("WPFObject", ("B", "x", 2)), ("Window", ("Edit",))],
         ),
-    ],
-)
-def test_every_form_parses(text, expected):
-    assert steps(text) == expected
+    ]
+    for text, expected in cases:
+        assert steps(text) == expected, text
 
 
 def test_process_prefixes_and_names_are_tolerated():
@@ -94,9 +92,8 @@ def test_format_round_trips():
     assert parse_step('WPFObject("A", "t")') == Step("WPFObject", ("A", "t"))
 
 
-@pytest.mark.parametrize(
-    ("text", "position", "reason"),
-    [
+def test_syntax_errors_name_the_position():
+    cases = [
         ("", 0, "empty"),
         ("   ", 0, "empty"),
         ('WPFObject("A"', 13, "expected ')'"),
@@ -124,20 +121,19 @@ def test_format_round_trips():
         ('Process("")', 0, "process name is empty"),
         ("Process(x)", 8, "process name as a quoted string"),
         ('Sys.Window("x")', 4, "expected Process after Sys."),
-    ],
-)
-def test_syntax_errors_name_the_position(text, position, reason):
-    with pytest.raises(LabelSyntaxError) as raised:
-        parse_label(text)
-    error = raised.value
-    assert reason in error.reason
-    assert error.position == position
-    assert isinstance(error, ValueError)
-    if text.strip():
-        lines = str(error).splitlines()
-        assert lines[0] == "The Spy label isn't valid. Copy it again from the Spy."
-        assert f"at position {position}" in lines[1]
-        assert text.replace("\n", " ").replace("\t", " ") in lines[1]
+    ]
+    for text, position, reason in cases:
+        with pytest.raises(LabelSyntaxError) as raised:
+            parse_label(text)
+        error = raised.value
+        assert reason in error.reason, text
+        assert error.position == position, text
+        assert isinstance(error, ValueError)
+        if text.strip():
+            lines = str(error).splitlines()
+            assert lines[0] == "The Spy label isn't valid. Copy it again from the Spy."
+            assert f"at position {position}" in lines[1], text
+            assert text.replace("\n", " ").replace("\t", " ") in lines[1], text
 
 
 def test_parse_step_wants_exactly_one_step():

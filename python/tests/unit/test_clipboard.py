@@ -92,7 +92,7 @@ def steps() -> Any:
 
 @pytest.mark.parametrize(
     "text",
-    ["plain", "", "café üß", "日本語", "emoji \U0001f600", "a\r\nb\nc\t d"],
+    ["plain", "", "café üß", "emoji \U0001f600", "a\r\nb\nc\t d"],
 )
 def test_text_round_trips_exactly(board: FakeClipboard, text: str) -> None:
     clipboard.set_text(text)

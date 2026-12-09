@@ -491,9 +491,13 @@ def test_id_only_password_success_is_redacted(
     assert "PRIVATE_INPUT_SENTINEL" not in str(runtime_setup[-1].to_dict())
 
 
-@pytest.mark.parametrize(
-    ("method", "args", "action"),
-    [
+def test_every_action_emits_a_step_and_calls_the_engine(
+    page: MainPage,
+    recorder: Recorder,
+    monkeypatch: pytest.MonkeyPatch,
+    runtime_setup: list[runtime.StepRecord],
+) -> None:
+    cases = [
         ("double_click", (), "double_click"),
         ("right_click", (), "right_click"),
         ("clear", (), "clear"),
@@ -504,33 +508,24 @@ def test_id_only_password_success_is_redacted(
         ("select", ("Blue",), "select"),
         ("check", (), "check"),
         ("uncheck", (), "uncheck"),
-    ],
-)
-def test_every_action_emits_a_step_and_calls_the_engine(
-    page: MainPage,
-    recorder: Recorder,
-    monkeypatch: pytest.MonkeyPatch,
-    runtime_setup: list[runtime.StepRecord],
-    method: str,
-    args: tuple[Any, ...],
-    action: str,
-) -> None:
-    called: list[str] = []
-    for name in (
-        "double_click",
-        "right_click",
-        "clear",
-        "expand",
-        "collapse",
-        "focus",
-        "press",
-        "select",
-        "set_checked",
-    ):
-        monkeypatch.setattr(actions, name, lambda *a, _n=name, **k: called.append(_n))
-    getattr(page.sign_in, method)(*args)
-    assert called  # the engine function ran
-    assert runtime_setup[0].action == action
+    ]
+    for method, args, action in cases:
+        called: list[str] = []
+        for name in (
+            "double_click",
+            "right_click",
+            "clear",
+            "expand",
+            "collapse",
+            "focus",
+            "press",
+            "select",
+            "set_checked",
+        ):
+            monkeypatch.setattr(actions, name, lambda *a, _n=name, _c=called, **k: _c.append(_n))
+        getattr(page.sign_in, method)(*args)
+        assert called, method  # the engine function ran
+        assert runtime_setup[-1].action == action, method
 
 
 @pytest.mark.usefixtures("strict_actions")

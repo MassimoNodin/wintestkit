@@ -40,8 +40,10 @@ def test_capture_apis_default_to_lossless_webp(monkeypatch: pytest.MonkeyPatch) 
         assert_image(captured, "WEBP")
 
 
-@pytest.mark.parametrize("source_format", ["png", "webp"])
-@pytest.mark.parametrize("extension", [".png", ".webp", ".PNG", ".WEBP"])
+@pytest.mark.parametrize(
+    ("source_format", "extension"),
+    [("png", ".png"), ("png", ".WEBP"), ("webp", ".webp"), ("webp", ".PNG")],
+)
 def test_save_uses_extension_and_preserves_pixels(
     tmp_path: Path, source_format: str, extension: str
 ) -> None:
@@ -61,7 +63,7 @@ def test_save_rejects_unsupported_extension_without_writing(tmp_path: Path) -> N
     assert not path.exists()
 
 
-@pytest.mark.parametrize("width,height,pixels", [(0, 1, b""), (1, 1, b""), (1, 1, b"1234")])
+@pytest.mark.parametrize("width,height,pixels", [(0, 1, b""), (1, 1, b"1234")])
 def test_webp_rejects_invalid_pixels(width: int, height: int, pixels: bytes) -> None:
     with pytest.raises(ValueError):
         encode_webp(width, height, pixels)

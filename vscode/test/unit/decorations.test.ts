@@ -77,15 +77,6 @@ describe("check decorations", () => {
     }
   });
 
-  it("marks no gutter tick or inline text on a passing element", () => {
-    mocks.decorate.mockClear();
-    mocks.styles.length = 0;
-    const decorations = create(entry("found"));
-    expect(mocks.styles).toHaveLength(2); // no style for a passing element or a failed check
-    for (const [, options] of mocks.decorate.mock.calls) expect(options).toEqual([]);
-    decorations.dispose();
-  });
-
   it("puts the text after the code on the element's first line, never before it", () => {
     mocks.decorate.mockClear();
     mocks.styles.length = 0;

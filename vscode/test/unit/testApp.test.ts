@@ -76,7 +76,8 @@ const ids = (model: ReturnType<typeof build>) =>
   model.tiles.map((tile) => tile.id);
 
 describe("Test Target tiles", () => {
-  it.each(["interpreter", "package", "machine", "project", "app", "mode", "launch"] as const)(
+  // Only the package step keeps the install action and source choice on the strip; every other step clears them the same way.
+  it.each(["interpreter", "package"] as const)(
     "shows only interpreter and initialization before a project exists on the %s step", (step) => {
       const strip = {
         state: "ok" as const, text: "wintestkit 0.1.1",
@@ -99,7 +100,7 @@ describe("Test Target tiles", () => {
       expect(model.tiles[1].disabled).toBeUndefined();
     },
   );
-  it.each(["interpreter", "package", "machine", "project", "app", "mode", "launch", "complete", "spy", "test"] as const)(
+  it.each(["interpreter", "package"] as const)(
     "keeps normal tiles and status while showing only the %s step's setup extras", (step) => {
       const strip = {
         state: "ok" as const, text: "wintestkit 0.1.1", tooltip: "Installed package",

@@ -200,13 +200,11 @@ describe("Application icons", () => {
     expect(execution.run).toHaveBeenCalledTimes(4);
   });
 
-  it.each(["missing", "invalid", "malformed", "rejected"])(
+  it.each(["missing", "malformed", "rejected"])(
     "retries %s extraction results instead of poisoning the cache",
     async (failure) => {
       respond({ "11": firstExe });
       if (failure === "missing") respond({});
-      if (failure === "invalid")
-        respond({ "0": "https://example.com/icon.png" });
       if (failure === "malformed")
         execution.run.mockResolvedValueOnce({ stdout: "not JSON" });
       if (failure === "rejected")

@@ -69,10 +69,11 @@ def test_the_variable_name_is_found_in_any_case() -> None:
     }
 
 
-@pytest.mark.parametrize("port", [0, 65536, -5, True, "9223", None])
-def test_a_port_must_be_a_real_port(port: Any) -> None:
+def test_a_port_must_be_a_real_port() -> None:
+    # Bounds, bool and string inputs are refused through App.web_page in test_web.py; None is
+    # only reachable here, because App.web_page treats None as "no port given".
     with pytest.raises(ValueError, match="webview_debug_port"):
-        web.check_port(port)
+        web.check_port(None)
 
 
 # -- App.launch -----------------------------------------------------------------------------------

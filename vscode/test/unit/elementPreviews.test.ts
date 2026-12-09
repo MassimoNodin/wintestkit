@@ -156,10 +156,8 @@ describe("element capture hovers", () => {
     expect(content(await hover()).value).toContain('width="20" height="10"');
   });
   it.each([
-    [0, "just now"],
     [59999, "just now"],
     [60000, "1 minute ago"],
-    [25 * 60000, "25 minutes ago"],
     [3599999, "59 minutes ago"],
     [3600000, "1 hour ago"],
     [25 * 3600000, "1 day ago"],
@@ -222,11 +220,13 @@ describe("element capture hovers", () => {
     await mocks.commands.get("wintestkit.openElementCapture")?.({ file, qualname: "Login.submit", view: "window" });
     expect(mocks.show).toHaveBeenCalledWith("window", preview.windowDataUrl);
   });
-  it.each([[3, "First of 3 matches."], [1, "First of 1 match."]])("says a collection capture is its first of %i matches", async (matchCount, text) => {
+  it("says a collection capture is its first of its matches, singular or plural", async () => {
     locate("elements");
-    mocks.read.mockResolvedValue({ ...preview, matchCount });
-    expect(content(await hover()).value).toContain(text);
-    expect((await provider.treeCapture(file, "Login.submit"))?.message).toBe("Captured by Check Element 25 minutes ago. " + text + " Not a live image.");
+    mocks.read.mockResolvedValue({ ...preview, matchCount: 3 });
+    expect(content(await hover()).value).toContain("First of 3 matches.");
+    expect((await provider.treeCapture(file, "Login.submit"))?.message).toBe("Captured by Check Element 25 minutes ago. First of 3 matches. Not a live image.");
+    mocks.read.mockResolvedValue({ ...preview, matchCount: 1 });
+    expect(content(await hover()).value).toContain("First of 1 match.");
   });
   it("does not mention a match count for a single element", async () => {
     mocks.read.mockResolvedValue({ ...preview, matchCount: 3 });

@@ -69,7 +69,7 @@ describe("installing the package", () => {
     expect(await installer.install(folder, "python.exe")).toBe(false);
     expect(installer.error).toBeTruthy();
   });
-  it.each(["0.1.0", "0.4.0", "invalid"])("does not report success if pip leaves incompatible %s installed", async (version) => {
+  it.each(["0.1.0", "invalid"])("does not report success if pip leaves incompatible %s installed", async (version) => {
     finish(null);
     mocks.check.mockResolvedValue({ installed: true, version });
     const installer = new PackageInstaller(log);

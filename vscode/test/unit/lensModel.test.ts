@@ -104,8 +104,11 @@ describe("editor lens model", () => {
     expect(all.some((lens) => lens.command === "wintestkit.checkElement")).toBe(true);
     expect(compact.map((lens) => lens.command)).toEqual(["wintestkit.checkPage"]);
   });
-  it.each(cases)("matches the Python locator format: $describe", (fixture) => {
-    expect(describeLocator(fixture.locator)).toBe(fixture.describe);
+  it("matches the Python locator format in every shared case", () => {
+    const mismatches = cases
+      .map((fixture) => ({ expected: fixture.describe, actual: describeLocator(fixture.locator) }))
+      .filter((pair) => pair.actual !== pair.expected);
+    expect(mismatches).toEqual([]);
   });
   it("leads with the declared element kind, but not a generic one", () => {
     const locator = {

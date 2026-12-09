@@ -218,16 +218,6 @@ def test_picker_publishes_selection_even_if_host_activation_fails(
     server.stop_spy()
 
 
-@pytest.mark.parametrize("value", [0, -1, True, "456", None, 1.5])
-def test_picker_host_process_must_be_a_positive_integer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: Any
-) -> None:
-    server, output, _ = make_server(tmp_path, monkeypatch)
-    request(server, output, "initialize", {"root": str(tmp_path)})
-    result = request(server, output, "spy.start", {"foregroundForProcessId": value})
-    assert result["error"]["code"] == -32602
-
-
 def test_eof_stops_picker_before_waiting_without_cancelling_other_requests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

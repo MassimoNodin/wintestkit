@@ -24,32 +24,32 @@ class FakeClient:
         return (PathValue(tuple(paths[0]), self.value),), "read"
 
 
-@pytest.mark.parametrize(
-    ("kind", "scalar", "expected"),
-    [
+def test_managed_scalar_and_alias(tmp_path: Any) -> None:
+    cases = [
         ("string", "fixture", "fixture"),
         ("integer", "123", 123),
         ("number", "1.5", 1.5),
         ("boolean", True, True),
         ("null", None, None),
         ("enum", "Ready", "Ready"),
-    ],
-)
-def test_managed_scalar_and_alias(tmp_path: Any, kind: str, scalar: Any, expected: Any) -> None:
-    runtime.reset()
-    runtime.set_config(load_config(tmp_path, {"property_aliases": {"Alias": "DataContext.Label"}}))
-    value = Value("ok", kind, "T", "T", scalar=scalar)
-    client = FakeClient(value)
-    element = object.__new__(WpfElement)
-    element.client = client
-    element.ref = ObjectRef(
-        "session", "object", 1, TypeInfo("T", "T", "A", "T, A", ()), "dispatcher"
-    )
-    try:
-        assert read_property(element, "Alias") == expected
-        assert [segment.name for segment in client.paths[0]] == ["DataContext", "Label"]
-    finally:
+    ]
+    for kind, scalar, expected in cases:
         runtime.reset()
+        runtime.set_config(
+            load_config(tmp_path, {"property_aliases": {"Alias": "DataContext.Label"}})
+        )
+        value = Value("ok", kind, "T", "T", scalar=scalar)
+        client = FakeClient(value)
+        element = object.__new__(WpfElement)
+        element.client = client
+        element.ref = ObjectRef(
+            "session", "object", 1, TypeInfo("T", "T", "A", "T, A", ()), "dispatcher"
+        )
+        try:
+            assert read_property(element, "Alias") == expected, kind
+            assert [segment.name for segment in client.paths[0]] == ["DataContext", "Label"]
+        finally:
+            runtime.reset()
 
 
 def test_redacted_and_non_wpf(tmp_path: Any) -> None:

@@ -10,10 +10,8 @@ from wintestkit.errors import (
     AmbiguousElementError,
     AppError,
     AppNotRunningError,
-    AttachNotRunningError,
     ConfigError,
     ElementNotFoundError,
-    EnvironmentNotReadyError,
     LocatorError,
     UIAError,
     WaitTimeoutError,
@@ -29,13 +27,11 @@ class FakeDiagnostic:
         return {"kind": "not_found", "message": self.message}
 
 
+# Subclasses that only inherit str() and to_dict() add nothing; the ones with their own
+# __init__ or to_dict, and one plain subclass (to catch a hard-coded type name), stay.
 SIMPLE_ERRORS: list[type[WtkError]] = [
     WtkError,
     ConfigError,
-    EnvironmentNotReadyError,
-    AppError,
-    AppNotRunningError,
-    AttachNotRunningError,
     ActionError,
     UIAError,
     WaitTimeoutError,
@@ -44,8 +40,6 @@ SIMPLE_ERRORS: list[type[WtkError]] = [
 LOCATOR_ERRORS: list[type[LocatorError]] = [
     LocatorError,
     ElementNotFoundError,
-    AmbiguousElementError,
-    WindowNotFoundError,
 ]
 
 

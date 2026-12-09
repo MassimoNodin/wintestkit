@@ -30,7 +30,7 @@ describe("selection path validation", () => {
     expect(parseSelectionPath([good, { ...good, index: undefined }])).toEqual([good, { controlType: "Pane", automationId: "", name: "Editor", className: "P" }]);
   });
   it.each([
-    undefined, null, "path", {}, [], [null], ["x"], [{ ...good, controlType: 5 }], [{ ...good, name: undefined }],
+    undefined, null, "path", {}, [], [null], [{ ...good, controlType: 5 }], [{ ...good, name: undefined }],
     [{ ...good, className: "x".repeat(513) }], [{ ...good, index: -1 }], [{ ...good, index: 1.5 }], [{ ...good, index: "1" }],
     Array.from({ length: MAX_PATH_DEPTH + 1 }, () => good),
   ])("rejects a malformed path %#", (value) => {

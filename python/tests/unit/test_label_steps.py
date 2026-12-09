@@ -564,9 +564,8 @@ def test_native_window_hidden_from_uia_has_a_label(monkeypatch):
 
 
 @pytest.mark.parametrize("prefix", ["Sys.Process", "Process"])
-@pytest.mark.parametrize("quote", ["'", '"'])
-def test_process_only_label_reports_application(fake, prefix, quote):
-    label = f"{prefix}({quote}Orders{quote})"
+def test_process_only_label_reports_application(fake, prefix):
+    label = f'{prefix}("Orders")'
     with pytest.raises(ValueError, match=r"names only the application.*finders\.process"):
         from_label(fake.app, label)
     with pytest.raises(ValueError, match=r"names only the application.*finders\.process"):

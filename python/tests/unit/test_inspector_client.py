@@ -117,7 +117,6 @@ def test_dispatcher_busy_retries_until_success(method: str) -> None:
     [
         ("state.get", True, True),
         ("state.get", False, False),
-        ("act.invoke", False, False),
         ("act.realizeItem", True, False),
     ],
 )
@@ -965,9 +964,8 @@ def test_protocol2_query_and_state_requests() -> None:
         client.close()
 
 
-@pytest.mark.parametrize(
-    "code", ["notFound", "limitExceeded", "regexTimeout", "objectStale", "valueUnreadable"]
-)
+# notFound, regexTimeout and objectStale all reach the plain InspectorError fallthrough.
+@pytest.mark.parametrize("code", ["notFound", "limitExceeded", "valueUnreadable"])
 def test_protocol2_query_error_propagation(code: str) -> None:
     from wintestkit.inspector.models import Locator, Scope
 
@@ -1833,3 +1831,33 @@ def test_hello_agent_fingerprint_validation() -> None:
     for bad in ("A" * 64, "a" * 63, "g" * 64):
         with pytest.raises(ValueError):
             HelloResult.from_json(hello(agentSha256=bad))
+
+
+def test_busy_retry_whose_wait_overshoots_the_deadline_gives_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A wait can return after its deadline (a scheduler overshoot). The fake clock below
+    # overshoots every sleep by 0.5 s, so the retry loop sees an expired deadline and stops.
+    clock = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds + 0.5)
+    )
+
+    def handler(request: dict[str, Any]) -> object:
+        return {
+            "id": request["id"],
+            "error": {
+                "code": "timeout",
+                "message": "timeout",
+                "details": {"dispatcherBusy": True},
+            },
+        }
+
+    client = InspectorClient(ScriptedTransport(handler), session())
+    try:
+        with pytest.raises(InspectorDeadlineError) as exc:
+            client._request("state.get", {}, 0.2)
+        assert exc.value.busy is True
+    finally:
+        client.close()

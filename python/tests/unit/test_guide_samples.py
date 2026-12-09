@@ -48,16 +48,18 @@ def test_every_block_declares_a_language() -> None:
     assert [where for where, language, _ in BLOCKS if not language] == []
 
 
-@pytest.mark.parametrize(("where", "body"), _ids("python"), ids=lambda value: str(value)[:40])
-def test_python_samples_are_verified_excerpts(where: str, body: str) -> None:
-    first, _, rest = body.partition("\n")
-    if first.strip() == "# pseudo-code":
-        return
-    assert first.startswith("# "), f"{where}: start with '# <path>' or '# pseudo-code'"
-    source = REPO / first[2:].strip()
-    assert source.is_file(), f"{where}: {source} does not exist"
-    content = source.read_text(encoding="utf-8")
-    assert rest in content, f"{where}: the sample is not an exact excerpt of {source}"
+def test_python_samples_are_verified_excerpts() -> None:
+    # Pseudo-code samples are skipped by design. The guide's python samples are all pseudo-code
+    # today, so this loop checks the header rule for any future verified excerpt.
+    for where, body in _ids("python"):
+        first, _, rest = body.partition("\n")
+        if first.strip() == "# pseudo-code":
+            continue
+        assert first.startswith("# "), f"{where}: start with '# <path>' or '# pseudo-code'"
+        source = REPO / first[2:].strip()
+        assert source.is_file(), f"{where}: {source} does not exist"
+        content = source.read_text(encoding="utf-8")
+        assert rest in content, f"{where}: the sample is not an exact excerpt of {source}"
 
 
 @pytest.mark.parametrize(("where", "body"), _ids("toml"), ids=lambda value: str(value)[:40])
@@ -70,19 +72,19 @@ def test_toml_samples_load(where: str, body: str, tmp_path: Path) -> None:
         assert load_config(tmp_path).found, where
 
 
-@pytest.mark.parametrize(("where", "body"), _ids(SHELLS), ids=lambda value: str(value)[:40])
-def test_wtk_commands_parse(where: str, body: str) -> None:
+def test_wtk_commands_parse() -> None:
     parser = build_parser()
-    for line in body.splitlines():
-        match = WTK_COMMAND.match(line.strip())
-        if not match:
-            continue
-        argv = shlex.split(match.group(1).split(" #")[0], posix=False)
-        argv = [arg.strip('"') for arg in argv]
-        try:
-            parser.parse_args(_split_passthrough(argv)[0])
-        except SystemExit as exc:
-            pytest.fail(f"{where}: `wtk {match.group(1)}` is rejected (exit {exc.code})")
+    for where, body in _ids(SHELLS):
+        for line in body.splitlines():
+            match = WTK_COMMAND.match(line.strip())
+            if not match:
+                continue
+            argv = shlex.split(match.group(1).split(" #")[0], posix=False)
+            argv = [arg.strip('"') for arg in argv]
+            try:
+                parser.parse_args(_split_passthrough(argv)[0])
+            except SystemExit as exc:
+                pytest.fail(f"{where}: `wtk {match.group(1)}` is rejected (exit {exc.code})")
 
 
 def _anchor(heading: str) -> str:

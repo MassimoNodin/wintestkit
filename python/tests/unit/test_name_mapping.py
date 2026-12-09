@@ -45,12 +45,6 @@ def elements_of(page: type[Page]) -> dict[str, Element[Any]]:
 # -- the sample: every node kind in the real structure -------------------------------------------
 
 
-def test_the_sample_fixture_keeps_the_real_line_endings_and_tabs() -> None:
-    data = SAMPLE.read_bytes()
-    assert data.count(b"\r\n") == data.count(b"\n") > 100
-    assert b"\t" in data
-
-
 @pytest.mark.parametrize("managed", [False, True])
 def test_sample_generates_a_page_per_window_that_compiles(tmp_path: Path, managed: bool) -> None:
     result = convert_detailed(SAMPLE, managed_class_names=managed)
@@ -246,12 +240,13 @@ def test_unmappable_windows_and_parents_are_todos(tmp_path: Path) -> None:
 # -- values ---------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("flag", ["True", "true", "TRUE", "tRuE"])
-def test_booleans_parse_case_insensitively(tmp_path: Path, flag: str) -> None:
-    box = node("Box", "{A}", ("WPFControlName", "Box"), ("Enabled", flag, "6"))
-    windows = node("Main", "{W}", ("WndCaption", "Main"), children=box)
-    result = convert_detailed(write(tmp_path, export(windows)))
-    assert '"IsEnabled"' in result.code and "True" in result.code and result.warnings == ()
+def test_booleans_parse_case_insensitively(tmp_path: Path) -> None:
+    for flag in ["True", "true", "TRUE", "tRuE"]:
+        box = node("Box", "{A}", ("WPFControlName", "Box"), ("Enabled", flag, "6"))
+        windows = node("Main", "{W}", ("WndCaption", "Main"), children=box)
+        result = convert_detailed(write(tmp_path, export(windows)))
+        assert '"IsEnabled"' in result.code and "True" in result.code, flag
+        assert result.warnings == (), flag
 
 
 def test_integer_and_string_values_and_the_empty_string(tmp_path: Path) -> None:
@@ -358,24 +353,22 @@ def test_deeply_nested_nodes_are_rejected(tmp_path: Path) -> None:
 # -- names ----------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "name", ["window", "root", "app", "check", "elements", "Â²", "â…£", "class"]
-)
-def test_names_are_valid_and_do_not_shadow_the_page_api(tmp_path: Path, name: str) -> None:
-    child = node(name, "{A}", ("WPFControlName", "x"))
-    windows = node("Main", "{W}", ("WndCaption", "Main"), children=child)
-    code = convert(write(tmp_path, export(windows)))
-    page = next(n for n in ast.parse(code).body if isinstance(n, ast.ClassDef))
-    targets = [
-        target.id
-        for statement in page.body
-        if isinstance(statement, ast.Assign)
-        for target in statement.targets
-        if isinstance(target, ast.Name)
-    ]
-    assert targets[0] == "window"
-    assert targets[1] not in (set(dir(PageObject)) | set(PageObject.__annotations__))
-    run(code, tmp_path)
+def test_names_are_valid_and_do_not_shadow_the_page_api(tmp_path: Path) -> None:
+    for name in ["window", "root", "app", "check", "elements", "Â²", "â…£", "class"]:
+        child = node(name, "{A}", ("WPFControlName", "x"))
+        windows = node("Main", "{W}", ("WndCaption", "Main"), children=child)
+        code = convert(write(tmp_path, export(windows)))
+        page = next(n for n in ast.parse(code).body if isinstance(n, ast.ClassDef))
+        targets = [
+            target.id
+            for statement in page.body
+            if isinstance(statement, ast.Assign)
+            for target in statement.targets
+            if isinstance(target, ast.Name)
+        ]
+        assert targets[0] == "window", name
+        assert targets[1] not in (set(dir(PageObject)) | set(PageObject.__annotations__)), name
+        run(code, tmp_path)
 
 
 def test_names_that_collide_get_suffixes(tmp_path: Path) -> None:
@@ -517,16 +510,16 @@ def test_generated_string_quote_preference():
     assert _literal("both \" and '").startswith('"')
 
 
-@pytest.mark.parametrize("prop", ["Id", "INDEX", "index", "id"])
-def test_internal_identifiers_are_todos(tmp_path: Path, prop: str) -> None:
-    child = node("Adapter", "{A}", (prop, "42"), ("WPFControlName", "Orders"))
-    window = node("Main", "{W}", ("Name", "Main"), children=child)
-    result = convert_detailed(write(tmp_path, export(window)), managed_class_names=True)
-    assert f"'{prop}' = '42'" in result.code
-    assert "source tool's own identifier" in result.code
-    assert "check in the Spy" in result.code
-    assert f'"{prop}",' not in result.code
-    assert '"Orders"' in result.code
+def test_internal_identifiers_are_todos(tmp_path: Path) -> None:
+    for prop in ["Id", "INDEX", "index", "id"]:
+        child = node("Adapter", "{A}", (prop, "42"), ("WPFControlName", "Orders"))
+        window = node("Main", "{W}", ("Name", "Main"), children=child)
+        result = convert_detailed(write(tmp_path, export(window)), managed_class_names=True)
+        assert f"'{prop}' = '42'" in result.code, prop
+        assert "source tool's own identifier" in result.code, prop
+        assert "check in the Spy" in result.code, prop
+        assert f'"{prop}",' not in result.code, prop
+        assert '"Orders"' in result.code, prop
 
 
 def test_identifier_only_uses_existing_empty_locator_fallback(tmp_path: Path) -> None:

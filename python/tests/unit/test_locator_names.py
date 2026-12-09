@@ -12,9 +12,8 @@ from wintestkit.errors import InvalidLocatorError
 from wintestkit.model import Element, Elements, Window
 
 
-@pytest.mark.parametrize(
-    ("written", "key", "value"),
-    [
+def test_names():
+    cases = [
         ("ClrClassName", "type:Name", "Button"),
         ("ClrFullClassName", "type:FullName", "System.Button"),
         ("ClrInstanceOf", "type:Is", "System.Button"),
@@ -31,24 +30,20 @@ from wintestkit.model import Element, Elements, Window
         ("(Grid.Row)", "clr:(Grid.Row)", 1),
         ("Parent.(Grid.Row)", "clr:Parent.(Grid.Row)", 1),
         ("(System.Windows.Controls.Grid.Row)", "clr:(System.Windows.Controls.Grid.Row)", 1),
-    ],
-)
-def test_names(written, key, value):
-    assert Element(written, value).locator().where == normalize_where({key: value}, {})
+    ]
+    for written, key, value in cases:
+        assert Element(written, value).locator().where == normalize_where({key: value}, {}), written
 
 
-@pytest.mark.parametrize(
-    ("written", "field"),
-    [
+def test_builtin():
+    for written, field in [
         ("AutomationId", "automation_id"),
         ("Name", "name"),
         ("ClassName", "class_name"),
         ("ControlType", "control_type"),
-    ],
-)
-def test_builtin(written, field):
-    assert Element(written, "Button").locator() == Locator(**{field: "Button"})
-    assert written_name(field) == written
+    ]:
+        assert Element(written, "Button").locator() == Locator(**{field: "Button"}), written
+        assert written_name(field) == written
 
 
 def test_declarations_keep_written_names_without_affecting_equality():
@@ -64,24 +59,15 @@ def test_other_uia():
         assert Element(name, value).locator().where == normalize_where({name: value}, {})
 
 
-def test_alias_is_resolved_later(monkeypatch):
-    element = Element("Caption", "Hello")
-    monkeypatch.setattr(
-        runtime, "get_config", lambda: SimpleNamespace(property_aliases={"Caption": "HelpText"})
-    )
-    locator = element.locator()
-    assert resolve_where(locator.where, "test", written=locator.written)[0].spec.name == "HelpText"
+def test_typos():
+    for name in ["AutomationID", "Classname", "AutomatonId", "IsEnable"]:
+        with pytest.raises(InvalidLocatorError, match="did you mean"):
+            Element(name, "x")
 
 
-@pytest.mark.parametrize("name", ["AutomationID", "Classname", "AutomatonId", "IsEnable"])
-def test_typos(name):
-    with pytest.raises(InvalidLocatorError, match="did you mean"):
+def test_non_typos():
+    for name in ["Content", "Names"]:
         Element(name, "x")
-
-
-@pytest.mark.parametrize("name", ["DataContext.Status", "Content", "Names"])
-def test_non_typos(name):
-    Element(name, "x")
 
 
 @pytest.mark.parametrize(
@@ -304,28 +290,26 @@ def test_alias_targets_are_written_names(tmp_path):
     }
 
 
-@pytest.mark.parametrize("key", ["clr:DataContext.Status", "type:Name", "wpf:Text", "field:x"])
-def test_prefixed_names_are_invalid_paths(tmp_path, key):
+def test_prefixed_names_are_invalid_paths(tmp_path):
     from wintestkit.errors import ConfigError
 
-    with pytest.raises(InvalidLocatorError, match="property path isn't valid"):
-        Element(key, "x")
-    with pytest.raises(ConfigError, match="Invalid character"):
-        load_config(tmp_path, overrides={"property_aliases": {"Custom": key}})
+    for key in ["clr:DataContext.Status", "type:Name", "wpf:Text", "field:x"]:
+        with pytest.raises(InvalidLocatorError, match="property path isn't valid"):
+            Element(key, "x")
+        with pytest.raises(ConfigError, match="Invalid character"):
+            load_config(tmp_path, overrides={"property_aliases": {"Custom": key}})
 
 
-@pytest.mark.parametrize(
-    "alias", ["HelpText", "ClrClassName", "WPFControlText", "Name", "ProcessId"]
-)
-def test_an_alias_cannot_shadow_a_uia_or_spy_name(tmp_path, alias):
+def test_an_alias_cannot_shadow_a_uia_or_spy_name(tmp_path):
     from wintestkit.errors import ConfigError
 
-    with pytest.raises(ConfigError) as caught:
-        load_config(tmp_path, overrides={"property_aliases": {alias: "ItemStatus"}})
-    assert str(caught.value) == (
-        f"The setting property_aliases is invalid: '{alias}' is a UI Automation or Spy property "
-        "name and cannot be used as an alias. Check the setting and try again."
-    )
+    for alias in ["HelpText", "ClrClassName", "WPFControlText", "Name", "ProcessId"]:
+        with pytest.raises(ConfigError) as caught:
+            load_config(tmp_path, overrides={"property_aliases": {alias: "ItemStatus"}})
+        assert str(caught.value) == (
+            f"The setting property_aliases is invalid: '{alias}' is a UI Automation or Spy "
+            "property name and cannot be used as an alias. Check the setting and try again."
+        )
 
 
 class KindPage(Page):

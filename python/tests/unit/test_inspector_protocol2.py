@@ -47,10 +47,29 @@ MODELS.update(
 )
 MODELS["WaitUntilResult"] = models.WaitResult
 MODELS["ActRealizeItemResult"] = models.RealizeResult
+# Every Act*Result schema is the same ActResult model, so these unknown-field fixtures run one
+# branch of ActResult.from_json; the bring-into-view fixture stands for the rest.
+ACT_RESULT_DUPLICATES = {
+    f"p2-act{verb}result-unknown-field.json"
+    for verb in (
+        "collapse",
+        "expand",
+        "focus",
+        "invoke",
+        "scrollintoview",
+        "scroll",
+        "select",
+        "setrange",
+        "setvalue",
+        "toggle",
+    )
+}
 CASES = []
 for directory in ("valid", "invalid"):
     for path in sorted((FIXTURES / directory).glob("p2-*.json")):
         fixture = json.loads(path.read_text(encoding="utf-8"))
+        if path.name in ACT_RESULT_DUPLICATES:
+            continue
         if fixture["schema"] in MODELS:
             CASES.append((path.name, directory == "valid", fixture))
 

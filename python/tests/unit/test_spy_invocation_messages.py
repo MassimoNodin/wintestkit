@@ -1,12 +1,9 @@
-import pytest
-
 from wintestkit.errors import InspectorError, WtkError
 from wintestkit.server import _spy_invocation_error
 
 
-@pytest.mark.parametrize(
-    ("code", "reason", "detail", "expected"),
-    [
+def test_spy_error_messages():
+    cases = [
         (
             "internalError",
             "invocationFailed",
@@ -29,12 +26,11 @@ from wintestkit.server import _spy_invocation_error
             None,
             "The connection to the application was lost. Try again; WinTestKit reconnects.",
         ),
-    ],
-)
-def test_spy_error_messages(code, reason, detail, expected):
-    error = InspectorError("hidden", code=code)
-    error.details = {"audit": {"reason": reason}, "invocationMessage": detail}
-    assert _spy_invocation_error(error) == expected
+    ]
+    for code, reason, detail, expected in cases:
+        error = InspectorError("hidden", code=code)
+        error.details = {"audit": {"reason": reason}, "invocationMessage": detail}
+        assert _spy_invocation_error(error) == expected, (code, reason)
 
 
 def test_other_error_is_safe():

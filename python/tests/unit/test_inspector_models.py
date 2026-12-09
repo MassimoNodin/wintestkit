@@ -155,7 +155,35 @@ def test_bootstrap_redaction_rules_round_trip_without_repr_leaks() -> None:
     assert fixture["redactNames"][0] not in repr(settings)
 
 
-@pytest.mark.parametrize("fixture", FIXTURES, ids=lambda path: f"{path.parent.name}/{path.name}")
+# Invalid fixtures whose Python trace (every model.py arc) is identical to a kept fixture's, so the
+# kept one fails for the same defect. The fixture files stay: other implementations run them.
+DUPLICATE_INVALID = {
+    "binding-unknown.json",
+    "mapping-exact-missing-object.json",
+    "mapping-limitExceeded-with-object.json",
+    "mapping-notFound-with-object.json",
+    "mapping-stale-with-object.json",
+    "mapping-unsupportedPeer-with-object.json",
+    "member-event-clr-without-static-flag.json",
+    "member-event-routed-with-subscribers.json",
+    "member-event-routed-without-strategy.json",
+    "path-too-many.json",
+    "path-type-in-middle.json",
+    "request-unknown.json",
+    "resource-result-not-found-with-value.json",
+    "styling-resource-entry-with-value.json",
+    "value-exception-message-type.json",
+    "value-null-intermediate-missing-segment.json",
+    "value-string-null.json",
+    "value-truncated-missing-prefix.json",
+}
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    [path for path in FIXTURES if path.name not in DUPLICATE_INVALID],
+    ids=lambda path: f"{path.parent.name}/{path.name}",
+)
 def test_golden_dto(fixture: Path) -> None:
     document = json.loads(fixture.read_text(encoding="utf-8"))
     parser = PARSERS[document["schema"]]

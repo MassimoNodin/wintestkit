@@ -1,3 +1,4 @@
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -647,10 +648,21 @@ def item_target(target, monkeypatch):
     return client, el
 
 
-@pytest.mark.parametrize("kind", ["List", "ComboBox", "DataGrid"])
-@pytest.mark.parametrize("mode", ["pattern", "mouse"])
 @pytest.mark.parametrize(
-    "item", ["Alpha", __import__("re").compile("lPh", __import__("re").IGNORECASE), 1]
+    ("kind", "mode", "item"),
+    [
+        # Every kind with every mode, every item type with every mode and every kind with every
+        # item type: the kind and mode branches and the item conversion are each covered twice.
+        ("List", "pattern", "Alpha"),
+        ("List", "mouse", 1),
+        ("List", "pattern", re.compile("lPh", re.IGNORECASE)),
+        ("ComboBox", "mouse", "Alpha"),
+        ("ComboBox", "pattern", 1),
+        ("ComboBox", "mouse", re.compile("lPh", re.IGNORECASE)),
+        ("DataGrid", "pattern", "Alpha"),
+        ("DataGrid", "mouse", 1),
+        ("DataGrid", "pattern", re.compile("lPh", re.IGNORECASE)),
+    ],
 )
 def test_wpf_select_items(item_target, monkeypatch, kind, mode, item):
     client, el = item_target

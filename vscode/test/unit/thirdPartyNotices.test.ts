@@ -13,17 +13,19 @@ describe("bundled third-party notices", () => {
     const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { scripts: { package: string } };
     expect(manifest.scripts.package).toBe("npm run build && node scripts/package.mjs");
   });
-  it.each([
-    ["yaml", "LICENSE"],
-    ["@vscode/python-extension", "LICENSE.md"],
-    ["smol-toml", "LICENSE"],
-    ["@vscode/codicons", "LICENSE"],
-    ["@vscode/codicons", "LICENSE-CODE"],
-  ])("retains the complete installed %s/%s license and package version", (dependency, file) => {
-    const directory = "node_modules/" + dependency + "/";
-    expect(notices).toContain(readFileSync(directory + file, "utf8"));
-    const metadata = JSON.parse(readFileSync(directory + "package.json", "utf8")) as { version: string };
-    expect(notices).toContain(dependency + " " + metadata.version);
+  it("retains the complete installed license and package version of every bundled dependency", () => {
+    for (const [dependency, file] of [
+      ["yaml", "LICENSE"],
+      ["@vscode/python-extension", "LICENSE.md"],
+      ["smol-toml", "LICENSE"],
+      ["@vscode/codicons", "LICENSE"],
+      ["@vscode/codicons", "LICENSE-CODE"],
+    ]) {
+      const directory = "node_modules/" + dependency + "/";
+      expect(notices, dependency + "/" + file).toContain(readFileSync(directory + file, "utf8"));
+      const metadata = JSON.parse(readFileSync(directory + "package.json", "utf8")) as { version: string };
+      expect(notices, dependency + " version").toContain(dependency + " " + metadata.version);
+    }
   });
   it("distinguishes Codicons font/content and code, preserving additional attribution", () => {
     expect(notices).toContain("codicon.ttf icon font/content is licensed under CC-BY-4.0");

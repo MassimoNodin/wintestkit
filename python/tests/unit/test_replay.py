@@ -218,6 +218,22 @@ def test_background_encoding_failure_is_best_effort(
     assert not replay._thread.is_alive()
 
 
+def test_a_frame_finished_after_stop_is_discarded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replay = ReplayRecorder(tmp_path, tmp_path, capture=lambda: (1, 1, b"\xff\x00\x00"))
+
+    def encode_while_stopping(captured: bytes | tuple[int, int, bytes]) -> bytes:
+        replay._stop.set()
+        return _encode_frame(captured)
+
+    monkeypatch.setattr("wintestkit.replay._encode_frame", encode_while_stopping)
+    replay._sample()
+    result = replay.stop()
+    assert result["frames"] == []
+    assert not list((tmp_path / "replay").glob("*.webp"))
+
+
 def test_inflight_capture_cannot_write_after_stop(tmp_path: Path) -> None:
     entered = threading.Event()
     release = threading.Event()
