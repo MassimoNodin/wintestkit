@@ -1,14 +1,16 @@
 # WinTestKit for VS Code
 
-Write, run and debug UI tests for **Windows WPF applications** in Python. WinTestKit uses
-an injected agent to find WPF controls in the WPF tree by default, and UI Automation for
-non-WPF windows. This extension is the editor side of the
-[`wintestkit`](https://pypi.org/project/wintestkit/) Python package.
+Write, run and debug UI tests for **Windows desktop applications** in Python. WinTestKit
+reads WPF applications from the inside through an injected agent, so the Spy and your tests
+reach controls that UI Automation can't see; other windows use UI Automation. This extension
+is the editor side of the [`wintestkit`](https://pypi.org/project/wintestkit/) Python package.
 
-The extension is in a public **pre-release** (0.1): install it from the Marketplace and
-choose **Switch to Pre-Release Version**. Expect rough edges and changes between versions.
-It needs the matching `wintestkit` Python package in your selected interpreter. Local VSIX
-build instructions are in the repository release guide.
+![The WinTestKit Spy: a custom-drawn control picked in the app, its .NET Stage property, and a page class checked against the running app](https://raw.githubusercontent.com/MassimoNodin/wintestkit/master/docs/images/vscode-spy.png)
+
+The extension is a public **pre-release**: install it from the Marketplace and choose
+**Switch to Pre-Release Version**. Expect changes between versions. It needs the matching
+`wintestkit` Python package in your selected interpreter. Local VSIX build instructions are in
+the repository release guide.
 
 ```python
 from wintestkit import Element, Page, Window, expect
