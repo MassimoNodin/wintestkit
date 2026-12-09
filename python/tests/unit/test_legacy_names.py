@@ -2,15 +2,12 @@
 
 import re
 
-import pytest
-
 from wintestkit import AsText
 from wintestkit.engine.legacy_names import legacy_property
 
 
-@pytest.mark.parametrize(
-    ("name", "value", "expected"),
-    [
+def test_legacy_translations():
+    cases = [
         ("WndClass", "Dialog", [("ClassName", "Dialog")]),
         ("WinFormsControlName", "Save", [("AutomationId", "Save")]),
         ("ControlId", 42, [("AutomationId", "42")]),
@@ -25,10 +22,9 @@ from wintestkit.engine.legacy_names import legacy_property
             'WPFObject("Button", "OK", 2)',
             [("ClrClassName", "Button"), ("WPFControlText", "OK"), ("WPFControlOrdinalNo", 2)],
         ),
-    ],
-)
-def test_legacy_translations(name, value, expected):
-    assert legacy_property(name, value) == expected
+    ]
+    for name, value, expected in cases:
+        assert legacy_property(name, value) == expected, name
 
 
 def test_legacy_all_text_and_wildcards():

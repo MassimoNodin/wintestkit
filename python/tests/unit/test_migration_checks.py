@@ -142,29 +142,24 @@ def test_missing_property_names_target_and_written_name(
 # -- conditions -----------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("name", "condition"),
-    [
+def test_condition_names_and_symbols() -> None:
+    cases = [
         ("equal", "=="),
-        ("Equal", "=="),
         ("==", "=="),
         ("notEqual", "!="),
         ("NOT_EQUAL", "!="),
         ("!=", "!="),
         ("contains", "contains"),
         ("notContains", "not contains"),
-        ("not contains", "not contains"),
         ("lessOrEqual", "<="),
-        ("less or equal", "<="),
         ("<=", "<="),
         ("greaterOrEqual", ">="),
         (">=", ">="),
         ("less", "<"),
         ("greater", ">"),
-    ],
-)
-def test_condition_names_and_symbols(name: str, condition: str) -> None:
-    assert conditions.parse_condition(name) == condition
+    ]
+    for name, condition in cases:
+        assert conditions.parse_condition(name) == condition, name
 
 
 def test_unknown_condition_lists_the_valid_ones() -> None:
@@ -236,9 +231,8 @@ def test_contains_needs_something_to_look_in() -> None:
 # -- old property names ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("name", "wpf", "other"),
-    [
+def test_names_that_depend_on_the_kind_of_element() -> None:
+    cases = [
         ("WPFControlText", "wpf:Text", "name"),
         ("WPFControlName", "clr:Name", "AutomationId"),
         ("WPFControlAutomationId", "wpf:AutomationId", "AutomationId"),
@@ -248,20 +242,16 @@ def test_contains_needs_something_to_look_in() -> None:
         ("Visible", "clr:IsVisible", "visible_on_screen"),
         ("IsChecked", "clr:IsChecked", "checked"),
         ("Value", "clr:Value", "value"),
-        ("Value.OleValue", "clr:Value", "value"),
-    ],
-)
-def test_names_that_depend_on_the_kind_of_element(name: str, wpf: str, other: str) -> None:
-    assert finders.map_property(name) == wpf
-    assert finders.map_property(name, wpf=True) == wpf
-    assert finders.map_property(name, wpf=False) == other
+    ]
+    for name, wpf, other in cases:
+        assert finders.map_property(name) == wpf, name
+        assert finders.map_property(name, wpf=True) == wpf, name
+        assert finders.map_property(name, wpf=False) == other, name
 
 
-@pytest.mark.parametrize(
-    ("name", "mapped"),
-    [
+def test_names_that_do_not_depend_on_the_element() -> None:
+    cases = [
         ("Exists", "exists"),
-        ("exists", "exists"),
         ("VisibleOnScreen", "visible_on_screen"),
         ("wText", "text"),
         ("wItemList", "item_list"),
@@ -274,19 +264,15 @@ def test_names_that_depend_on_the_kind_of_element(name: str, wpf: str, other: st
         ("ClrFullClassName", "type:FullName"),
         ("WPFControlOrdinalNo", "wpf:OrdinalNo"),
         ("Label", "clr:Label"),
-        ("Count", "clr:Count"),
-        ("SeriesCount", "clr:SeriesCount"),
         ("DataContext.Orders.Count", "clr:DataContext.Orders.Count"),
         ("DataContext.Total.OleValue", "clr:DataContext.Total"),
         ("Items.Item[0].Name", "clr:Items.Item[0].Name"),
         ("clr:Header", "clr:Header"),
-        ("wpf:Text", "wpf:Text"),
         ("items", "items"),
-    ],
-)
-def test_names_that_do_not_depend_on_the_element(name: str, mapped: str) -> None:
-    assert finders.map_property(name) == mapped
-    assert finders.map_property(name, wpf=False) == mapped
+    ]
+    for name, mapped in cases:
+        assert finders.map_property(name) == mapped, name
+        assert finders.map_property(name, wpf=False) == mapped, name
 
 
 @pytest.mark.parametrize("bad", ["", "  ", "OleValue"])

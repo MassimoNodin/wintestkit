@@ -7,9 +7,39 @@ import pytest
 from wintestkit.uia import win32
 from wintestkit.uia.input import KeyCombo, parse_keys
 
+NAMED_KEYS = [
+    ("Enter", 0x0D),
+    ("F1", 0x70),
+    ("f12", 0x7B),
+    ("F24", 0x87),
+    ("Alt+F4", 0x73),
+    ("Esc", 0x1B),
+    ("Escape", 0x1B),
+    ("Return", 0x0D),
+    ("Space", 0x20),
+    ("Backspace", 0x08),
+    ("Del", 0x2E),
+    ("Ins", 0x2D),
+    ("Home", 0x24),
+    ("End", 0x23),
+    ("PgUp", 0x21),
+    ("PageDown", 0x22),
+    ("Up", 0x26),
+    ("Down", 0x28),
+    ("Left", 0x25),
+    ("Right", 0x27),
+    ("Plus", 0xBB),
+    ("Minus", 0xBD),
+    ("Comma", 0xBC),
+    ("Period", 0xBE),
+    ("Apps", 0x5D),
+]
 
-def test_single_key() -> None:
+
+def test_named_keys_map_to_their_virtual_keys() -> None:
     assert parse_keys("Enter") == [KeyCombo((), 0x0D)]
+    for text, code in NAMED_KEYS:
+        assert parse_keys(text)[-1].key == code, text
 
 
 def test_letter_and_digit_case_insensitive() -> None:
@@ -32,39 +62,6 @@ def test_multiple_modifiers_keep_order() -> None:
 def test_multiple_combos() -> None:
     assert parse_keys("Ctrl+A Delete") == [KeyCombo((0x11,), 0x41), KeyCombo((), 0x2E)]
     assert len(parse_keys("  Tab   Tab  Enter ")) == 3
-
-
-@pytest.mark.parametrize(
-    ("text", "code"),
-    [
-        ("Alt+F4", 0x73),
-        ("F1", 0x70),
-        ("f12", 0x7B),
-        ("F24", 0x87),
-        ("Esc", 0x1B),
-        ("Escape", 0x1B),
-        ("Return", 0x0D),
-        ("Space", 0x20),
-        ("Backspace", 0x08),
-        ("Del", 0x2E),
-        ("Ins", 0x2D),
-        ("Home", 0x24),
-        ("End", 0x23),
-        ("PgUp", 0x21),
-        ("PageDown", 0x22),
-        ("Up", 0x26),
-        ("Down", 0x28),
-        ("Left", 0x25),
-        ("Right", 0x27),
-        ("Plus", 0xBB),
-        ("Minus", 0xBD),
-        ("Comma", 0xBC),
-        ("Period", 0xBE),
-        ("Apps", 0x5D),
-    ],
-)
-def test_named_keys(text: str, code: int) -> None:
-    assert parse_keys(text)[-1].key == code
 
 
 def test_lone_modifier_is_a_key() -> None:

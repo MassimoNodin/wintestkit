@@ -2299,18 +2299,18 @@ def test_helper_rpc_and_validation(managed_server: Any, monkeypatch: pytest.Monk
     )
 
 
-@pytest.mark.parametrize("method", ["inspect.managed.read", "inspect.managed.spyRead"])
-def test_managed_read_passes_indexer_arguments(managed_server: Any, method: str) -> None:
+def test_managed_read_passes_indexer_arguments(managed_server: Any) -> None:
     server, output, client = managed_server
     server._managed_clients["session"] = client
     server._managed_objects["session"] = {"object": 1}
     segment = {"kind": "property", "name": "Item", "arguments": [{"kind": "value", "text": "1"}]}
-    response = request(
-        server,
-        output,
-        method,
-        {"sessionId": "session", "objectId": "object", "generation": 1, "paths": [[segment]]},
-    )
-    assert "result" in response
-    calls = [call for call in client.calls if call[0] == "read"]
-    assert calls[-1][1][2][0][0].to_json() == segment
+    for method in ("inspect.managed.read", "inspect.managed.spyRead"):
+        response = request(
+            server,
+            output,
+            method,
+            {"sessionId": "session", "objectId": "object", "generation": 1, "paths": [[segment]]},
+        )
+        assert "result" in response, method
+        calls = [call for call in client.calls if call[0] == "read"]
+        assert calls[-1][1][2][0][0].to_json() == segment, method

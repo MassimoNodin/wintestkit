@@ -88,59 +88,58 @@ def test_list_helpers():
     assert "wItemList" not in read_helpers(node("ListBox", values), 1)
 
 
-@pytest.mark.parametrize(
-    "control,names",
-    [
+def test_indexed_helper_catalog():
+    cases = [
         ("ComboBox", ["wItem"]),
         ("ListBox", ["wItem", "wSelected"]),
         ("TabControl", ["wTabCaption"]),
         ("DataGrid", ["wColumn", "wValue"]),
         ("TextBox", []),
-    ],
-)
-def test_indexed_helper_catalog(control, names):
-    entries = indexed_helpers(node(control, {}))
-    assert [entry["name"] for entry in entries] == names
-    for entry in entries:
-        parameters = ["Row", "Column"] if entry["name"] == "wValue" else ["Index"]
-        assert entry["parameters"] == [{"name": name, "type": "int"} for name in parameters]
+    ]
+    for control, names in cases:
+        entries = indexed_helpers(node(control, {}))
+        assert [entry["name"] for entry in entries] == names, control
+        for entry in entries:
+            parameters = ["Row", "Column"] if entry["name"] == "wValue" else ["Index"]
+            assert entry["parameters"] == [{"name": name, "type": "int"} for name in parameters]
 
 
-@pytest.mark.parametrize(
-    "base", ["System.Windows.Controls.Primitives.MenuBase", "System.Windows.Controls.Ribbon.Ribbon"]
-)
-def test_item_information_catalog_and_read(base):
-    target = node("Custom", {"ItemInformation": "type : caption"}, base)
-    assert [entry["name"] for entry in indexed_helpers(target)] == ["wItemInformation"]
-    assert read_indexed_helper(target, "wItemInformation", [0], 123) == {"value": "type : caption"}
+def test_item_information_catalog_and_read():
+    for base in (
+        "System.Windows.Controls.Primitives.MenuBase",
+        "System.Windows.Controls.Ribbon.Ribbon",
+    ):
+        target = node("Custom", {"ItemInformation": "type : caption"}, base)
+        assert [entry["name"] for entry in indexed_helpers(target)] == ["wItemInformation"]
+        assert read_indexed_helper(target, "wItemInformation", [0], 123) == {
+            "value": "type : caption"
+        }
 
 
-@pytest.mark.parametrize(
-    "control,name,args,key,result",
-    [
+def test_indexed_helper_reads():
+    cases = [
         ("ComboBox", "wItem", [1], "ItemText", "hello"),
         ("ListBox", "wSelected", [0], "ItemSelected", True),
         ("TabControl", "wTabCaption", [2], "TabCaption", "tab"),
         ("DataGrid", "wColumn", [3], "ColumnHeader", "header"),
         ("DataGrid", "wValue", [0, 1], "CellText", "cell"),
-    ],
-)
-def test_indexed_helper_reads(control, name, args, key, result):
-    target = node(control, {})
+    ]
+    for control, name, args, key, result in cases:
+        target = node(control, {})
 
-    def read(object_id, generation, paths, *, deadline):
-        assert object_id == "1" and generation == 1 and deadline == 123
-        assert [segment.to_json() for segment in paths[0]] == [
-            {
-                "kind": "object",
-                "name": key,
-                "arguments": [{"kind": "value", "text": str(arg)} for arg in args],
-            }
-        ]
-        return [SimpleNamespace(value=SimpleNamespace(status="ok", scalar=result))], ""
+        def read(object_id, generation, paths, *, deadline, key=key, args=args, result=result):
+            assert object_id == "1" and generation == 1 and deadline == 123
+            assert [segment.to_json() for segment in paths[0]] == [
+                {
+                    "kind": "object",
+                    "name": key,
+                    "arguments": [{"kind": "value", "text": str(arg)} for arg in args],
+                }
+            ]
+            return [SimpleNamespace(value=SimpleNamespace(status="ok", scalar=result))], ""
 
-    target.client.read = read
-    assert read_indexed_helper(target, name, args, 123) == {"value": result}
+        target.client.read = read
+        assert read_indexed_helper(target, name, args, 123) == {"value": result}, name
 
 
 def test_indexed_helper_errors_and_validation():

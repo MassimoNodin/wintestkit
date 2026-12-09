@@ -32,14 +32,10 @@ def test_object_previews_project_setting(tmp_path: Path, extension: str, body: s
     assert load_config(tmp_path).object_previews is False
 
 
-@pytest.mark.parametrize(
-    "value,expected", [("true", True), ("FALSE", False), ("1", True), ("0", False)]
-)
-def test_object_previews_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, expected: bool
-) -> None:
-    monkeypatch.setenv("WTK_OBJECT_PREVIEWS", value)
-    assert load_config(tmp_path).object_previews is expected
+def test_object_previews_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for value, expected in [("true", True), ("FALSE", False), ("1", True), ("0", False)]:
+        monkeypatch.setenv("WTK_OBJECT_PREVIEWS", value)
+        assert load_config(tmp_path).object_previews is expected, value
 
 
 def test_object_previews_environment_and_override_precedence(
@@ -51,19 +47,19 @@ def test_object_previews_environment_and_override_precedence(
     assert load_config(tmp_path, {"object_previews": True}).object_previews is True
 
 
-@pytest.mark.parametrize("value", ["yes", "off", "arbitrary"])
 def test_object_previews_rejects_invalid_environment(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("WTK_OBJECT_PREVIEWS", value)
-    with pytest.raises(ConfigError, match="WTK_OBJECT_PREVIEWS"):
-        load_config(tmp_path)
+    for value in ("yes", "off", "arbitrary"):
+        monkeypatch.setenv("WTK_OBJECT_PREVIEWS", value)
+        with pytest.raises(ConfigError, match="WTK_OBJECT_PREVIEWS"):
+            load_config(tmp_path)
 
 
-@pytest.mark.parametrize("value", ["false", 0, []])
-def test_object_previews_requires_boolean_override(tmp_path: Path, value: object) -> None:
-    with pytest.raises(ConfigError, match="object_previews"):
-        load_config(tmp_path, {"object_previews": value})
+def test_object_previews_requires_boolean_override(tmp_path: Path) -> None:
+    for value in ("false", 0, []):
+        with pytest.raises(ConfigError, match="object_previews"):
+            load_config(tmp_path, {"object_previews": value})
 
 
 def test_object_previews_none_override_is_ignored(

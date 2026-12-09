@@ -95,9 +95,9 @@ def test_all_lists_exactly_the_public_names() -> None:
     assert set(dir(wintestkit)) == EXPECTED
 
 
-@pytest.mark.parametrize("name", sorted(EXPECTED))
-def test_every_public_name_resolves(name: str) -> None:
-    assert getattr(wintestkit, name) is not None
+def test_every_public_name_resolves() -> None:
+    for name in sorted(EXPECTED):
+        assert getattr(wintestkit, name) is not None, name
 
 
 def test_names_point_at_their_implementations() -> None:
@@ -118,10 +118,10 @@ def test_names_point_at_their_implementations() -> None:
     assert expect is not None  # the submodule stays importable under its package path
 
 
-@pytest.mark.parametrize("name", ["nope", "Screen"])
-def test_unknown_attribute_raises(name: str) -> None:
-    with pytest.raises(AttributeError, match=name):
-        getattr(wintestkit, name)
+def test_unknown_attribute_raises() -> None:
+    for name in ["nope", "Screen"]:
+        with pytest.raises(AttributeError, match=name):
+            getattr(wintestkit, name)
 
 
 def test_importing_the_package_does_not_load_ui_automation() -> None:

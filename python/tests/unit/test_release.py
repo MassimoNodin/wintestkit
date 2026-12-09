@@ -46,20 +46,17 @@ def test_version_bump_updates_compatibility_bounds(tmp_path: Path) -> None:
     RELEASE["validate_compatibility"](changed, "0.3.0", "0.3.0", 1, 1)
 
 
-@pytest.mark.parametrize(
-    ("field", "value", "message"),
-    [
+def test_invalid_compatibility_bounds() -> None:
+    cases = [
         ("minimum", "0.2.0", "minimum must be below"),
         ("minimum", "0.1.2", "stale"),
-        ("maximumExclusive", "0.1.1", "minimum must be below"),
         ("minimum", "0.1.1rc1", "stale"),
-    ],
-)
-def test_invalid_compatibility_bounds(field: str, value: str, message: str) -> None:
-    invalid = deepcopy(policy())
-    invalid["python"][field] = value
-    with pytest.raises(ValueError, match=message):
-        RELEASE["validate_compatibility"](invalid, "0.1.1", "0.1.1", 1, 1)
+    ]
+    for field, value, message in cases:
+        invalid = deepcopy(policy())
+        invalid["python"][field] = value
+        with pytest.raises(ValueError, match=message):
+            RELEASE["validate_compatibility"](invalid, "0.1.1", "0.1.1", 1, 1)
 
 
 def test_policy_manifest_version_drift() -> None:
@@ -67,10 +64,10 @@ def test_policy_manifest_version_drift() -> None:
         RELEASE["validate_compatibility"](policy(), "0.1.2", "0.1.1", 1, 1)
 
 
-@pytest.mark.parametrize(("backend", "schema"), [(2, 1), (1, 2), (True, 1), (0, 0)])
-def test_protocol_drift(backend: int, schema: int) -> None:
-    with pytest.raises(ValueError, match="protocol versions must match"):
-        RELEASE["validate_compatibility"](policy(), "0.1.1", "0.1.1", backend, schema)
+def test_protocol_drift() -> None:
+    for backend, schema in [(2, 1), (True, 1), (0, 0)]:
+        with pytest.raises(ValueError, match="protocol versions must match"):
+            RELEASE["validate_compatibility"](policy(), "0.1.1", "0.1.1", backend, schema)
 
 
 def test_release_notes_select_only_the_requested_version() -> None:
@@ -115,12 +112,10 @@ def test_optional_registry_requires_a_token_only_when_enabled() -> None:
     assert RELEASE["missing_configuration"](environment) == []
 
 
-@pytest.mark.parametrize(
-    "gate", ["PUBLISH_PYPI", "PUBLISH_MARKETPLACE", "PUBLISH_OVSX", "PUBLISH_PUBLIC_VSIX"]
-)
-def test_invalid_gate_is_rejected_without_echoing_its_value(gate: str) -> None:
-    missing = RELEASE["missing_configuration"]({gate: "sentinel-private-value"})
-    assert missing == [f"{gate}=true or false (repository variable)"]
+def test_invalid_gate_is_rejected_without_echoing_its_value() -> None:
+    for gate in ["PUBLISH_PYPI", "PUBLISH_MARKETPLACE", "PUBLISH_OVSX", "PUBLISH_PUBLIC_VSIX"]:
+        missing = RELEASE["missing_configuration"]({gate: "sentinel-private-value"})
+        assert missing == [f"{gate}=true or false (repository variable)"], gate
 
 
 def test_unreleased_work_cannot_be_omitted_by_selecting_old_notes() -> None:

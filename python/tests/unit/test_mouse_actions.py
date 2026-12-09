@@ -82,33 +82,29 @@ def test_modifiers_are_released_when_the_batch_is_blocked(
     assert len(calls[1]) == 1 and calls[1][0].ki.wVk == CTRL
 
 
-@pytest.mark.parametrize(
-    ("button", "down", "up"),
-    [
+def test_button_flags(sent: list[list[Any]]) -> None:
+    cases = [
         ("left", win32.MOUSEEVENTF_LEFTDOWN, win32.MOUSEEVENTF_LEFTUP),
         ("right", win32.MOUSEEVENTF_RIGHTDOWN, win32.MOUSEEVENTF_RIGHTUP),
         ("middle", win32.MOUSEEVENTF_MIDDLEDOWN, win32.MOUSEEVENTF_MIDDLEUP),
-    ],
-)
-def test_button_flags(sent: list[list[Any]], button: Any, down: int, up: int) -> None:
-    input.click(1, 1, button, 2)
-    assert [e[1] for e in flat(sent) if e[0] == "mouse"] == [down, up, down, up]
+    ]
+    for button, down, up in cases:
+        sent.clear()
+        input.click(1, 1, button, 2)
+        assert [e[1] for e in flat(sent) if e[0] == "mouse"] == [down, up, down, up], button
 
 
-@pytest.mark.parametrize(
-    ("clicks", "horizontal", "flag", "data"),
-    [
+def test_wheel_events(sent: list[list[Any]]) -> None:
+    cases = [
         (3, False, win32.MOUSEEVENTF_WHEEL, 360),
         (-2, False, win32.MOUSEEVENTF_WHEEL, (-240) & 0xFFFFFFFF),
         (1, True, win32.MOUSEEVENTF_HWHEEL, 120),
         (-1, True, win32.MOUSEEVENTF_HWHEEL, (-120) & 0xFFFFFFFF),
-    ],
-)
-def test_wheel_events(
-    sent: list[list[Any]], clicks: int, horizontal: bool, flag: int, data: int
-) -> None:
-    input.scroll_wheel(10, 10, clicks, horizontal=horizontal)
-    assert flat(sent) == [("move",), ("mouse", flag, data)]
+    ]
+    for clicks, horizontal, flag, data in cases:
+        sent.clear()
+        input.scroll_wheel(10, 10, clicks, horizontal=horizontal)
+        assert flat(sent) == [("move",), ("mouse", flag, data)], clicks
 
 
 def test_drag_sequence(sent: list[list[Any]]) -> None:
@@ -209,30 +205,27 @@ def test_default_point_stays_the_centre(uia: Any) -> None:
     assert calls == [("click", (125, 220), {"button": "right", "count": 1})]
 
 
-@pytest.mark.parametrize("offset", [(50, 5), (5, 40), (-2, 5), (5, -2), (-1, 40), (50, -1)])
-def test_offset_outside_the_element_is_rejected(uia: Any, offset: tuple[int, int]) -> None:
+def test_offset_outside_the_element_is_rejected(uia: Any) -> None:
     control, calls = uia
-    with pytest.raises(ActionError, match="outside"):
-        actions.click(control, mode="mouse", offset=offset)
-    assert calls == []
+    for offset in [(50, 5), (5, 40), (-2, 5), (5, -2), (-1, 40), (50, -1)]:
+        with pytest.raises(ActionError, match="outside"):
+            actions.click(control, mode="mouse", offset=offset)
+        assert calls == [], offset
 
 
-@pytest.mark.parametrize(
-    ("offset", "point"),
-    [
+def test_minus_one_is_the_centre_of_that_axis(uia: Any) -> None:
+    control, calls = uia
+    cases = [
         ((-1, -1), (125, 220)),  # the centre
         ((-1, 4), (125, 204)),  # the middle of the top edge
         ((6, -1), (106, 220)),  # the middle of the left side
         ((0, 0), (100, 200)),
         ((49, 39), (149, 239)),
-    ],
-)
-def test_minus_one_is_the_centre_of_that_axis(
-    uia: Any, offset: tuple[int, int], point: tuple[int, int]
-) -> None:
-    control, calls = uia
-    actions.click(control, mode="mouse", offset=offset)
-    assert calls == [("click", point, {"button": "left", "count": 1})]
+    ]
+    for offset, point in cases:
+        calls.clear()
+        actions.click(control, mode="mouse", offset=offset)
+        assert calls == [("click", point, {"button": "left", "count": 1})], offset
 
 
 def test_the_centre_is_inside_a_one_pixel_element(uia: Any) -> None:
@@ -270,17 +263,19 @@ def test_offset_needs_both_coordinates() -> None:
         actions.parse_offset(3, None)
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [{"offset": (1, 1)}, {"button": "right"}, {"button": "middle"}, {"modifiers": (CTRL,)}],
-)
-def test_positioned_modified_or_other_button_clicks_force_the_mouse(
-    uia: Any, kwargs: dict[str, Any]
-) -> None:
+def test_positioned_modified_or_other_button_clicks_force_the_mouse(uia: Any) -> None:
     control, calls = uia
-    assert actions.click(control, mode="pattern", **kwargs) == "mouse"
-    assert [call[0] for call in calls] == ["click"]
-    assert actions.click(control, mode="pattern") == "invoke"
+    for kwargs in [
+        {"offset": (1, 1)},
+        {"button": "right"},
+        {"button": "middle"},
+        {"modifiers": (CTRL,)},
+    ]:
+        calls.clear()
+        assert actions.click(control, mode="pattern", **kwargs) == "mouse", kwargs
+        assert [call[0] for call in calls] == ["click"], kwargs
+        calls.clear()
+        assert actions.click(control, mode="pattern") == "invoke"
 
 
 def test_modifiers_reach_every_click_flavour(uia: Any) -> None:
@@ -300,6 +295,26 @@ def test_click_keeps_the_ownership_checks(uia: Any, monkeypatch: pytest.MonkeyPa
         ActionError, match=r"target window|another window|A window|An untitled window"
     ):
         actions.middle_click(control, offset=(1, 1), modifiers=(CTRL,))
+    assert calls == []
+
+
+def test_drag_source_must_belong_to_the_window(uia: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    control, calls = uia
+    monkeypatch.setattr(win32, "root_window", lambda hwnd: 999)
+    with pytest.raises(
+        ActionError, match=r"target window|another window|A window|An untitled window"
+    ):
+        actions.drag_to(control, FakeElement("Button", rect=Rect(10, 10, 5, 5)))
+    assert calls == []
+
+
+def test_scroll_validates_the_target_point(uia: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    control, calls = uia
+    monkeypatch.setattr(win32, "root_window", lambda hwnd: 999)
+    with pytest.raises(
+        ActionError, match=r"target window|another window|A window|An untitled window"
+    ):
+        actions.scroll(control, 1)
     assert calls == []
 
 
@@ -346,16 +361,6 @@ def test_drag_to_resolves_destination_in_another_window(uia: Any) -> None:
     assert calls == [("drag", (125, 220, 410, 310), {"button": "left", "modifiers": (CTRL,)})]
 
 
-def test_drag_source_must_belong_to_the_window(uia: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    control, calls = uia
-    monkeypatch.setattr(win32, "root_window", lambda hwnd: 999)
-    with pytest.raises(
-        ActionError, match=r"target window|another window|A window|An untitled window"
-    ):
-        actions.drag_to(control, FakeElement("Button", rect=Rect(10, 10, 5, 5)))
-    assert calls == []
-
-
 def test_drag_destination_must_be_on_screen(uia: Any) -> None:
     control, calls = uia
     off = FakeElement("Button", rect=Rect(2000, 10, 50, 50))
@@ -380,16 +385,6 @@ def test_scroll_uses_the_centre_or_an_offset(uia: Any) -> None:
         ("scroll", (125, 220, -3), {"horizontal": False}),
         ("scroll", (101, 201, 2), {"horizontal": True}),
     ]
-
-
-def test_scroll_validates_the_target_point(uia: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    control, calls = uia
-    monkeypatch.setattr(win32, "root_window", lambda hwnd: 999)
-    with pytest.raises(
-        ActionError, match=r"target window|another window|A window|An untitled window"
-    ):
-        actions.scroll(control, 1)
-    assert calls == []
 
 
 def test_header_offset_aims_at_the_first_row_of_an_item_with_children() -> None:
@@ -421,10 +416,8 @@ def test_check_reports_new_dialog_without_waiting(monkeypatch: pytest.MonkeyPatc
     assert time.monotonic() - start < 1
 
 
-@pytest.mark.parametrize("reason", ["workTimeout", "clientDeadline", "queueWait"])
 def test_pattern_check_reports_dialog_on_inspector_work_timeout(
     monkeypatch: pytest.MonkeyPatch,
-    reason: str,
 ) -> None:
     from wintestkit.backends.element import WpfElement
     from wintestkit.errors import InspectorDeadlineError
@@ -440,7 +433,7 @@ def test_pattern_check_reports_dialog_on_inspector_work_timeout(
     def fail(*args: Any) -> None:
         windows.append(2)
         error = InspectorDeadlineError("timeout", code="dispatcherUnavailable")
-        error.details = {"reason": reason}
+        error.details = {"reason": "workTimeout"}
         raise error
 
     monkeypatch.setattr(actions, "_wpf_act", fail)

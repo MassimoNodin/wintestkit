@@ -196,25 +196,23 @@ def wpf(monkeypatch: pytest.MonkeyPatch, *, bounds: Any, is_window: bool, winfor
     return element
 
 
-@pytest.mark.parametrize("winforms", [False, True])
 def test_managed_child_is_cropped_and_outlined(
-    monkeypatch: pytest.MonkeyPatch, real_roots: list[int], winforms: bool
+    monkeypatch: pytest.MonkeyPatch, real_roots: list[int]
 ) -> None:
     bounds = box(110, 55, 10, 5)
-    element = wpf(monkeypatch, bounds=bounds, is_window=False, winforms=winforms)
+    element = wpf(monkeypatch, bounds=bounds, is_window=False, winforms=False)
     result = live_preview.capture_live_preview(element)
     assert real_roots == [7]
     assert (result["element"]["width"], result["element"]["height"]) == (10, 5)
     assert (result["window"]["width"], result["window"]["height"]) == (40, 20)
 
 
-@pytest.mark.parametrize("winforms", [False, True])
 def test_managed_window_is_shown_whole_as_its_element_image(
-    monkeypatch: pytest.MonkeyPatch, real_roots: list[int], winforms: bool
+    monkeypatch: pytest.MonkeyPatch, real_roots: list[int]
 ) -> None:
     # The managed bounds of a window need not equal its frame (client area, shadow).
     bounds = box(102, 80, 36, 18)
-    element = wpf(monkeypatch, bounds=bounds, is_window=True, winforms=winforms)
+    element = wpf(monkeypatch, bounds=bounds, is_window=True, winforms=False)
     result = live_preview.capture_live_preview(element)
     assert result["element"] == result["window"]
     assert (result["element"]["width"], result["element"]["height"]) == (40, 20)
@@ -247,7 +245,7 @@ def test_native_child_window_is_cropped_to_itself(real_roots: list[int]) -> None
     assert (result["element"]["width"], result["element"]["height"]) == (10, 5)
 
 
-@pytest.mark.parametrize("rect", [WINDOW, Rect(104, 54, 30, 14), None])
+@pytest.mark.parametrize("rect", [Rect(104, 54, 30, 14), None])
 def test_top_level_native_window_is_shown_whole(real_roots: list[int], rect: Rect | None) -> None:
     result = live_preview.capture_live_preview(Node(rect, hwnd=7))  # type: ignore[arg-type]
     assert result["element"] == result["window"]

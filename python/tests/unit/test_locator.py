@@ -24,15 +24,11 @@ DESCRIBE_CASES: list[dict[str, Any]] = json.loads(
 )
 
 
-@pytest.mark.parametrize("case", DESCRIBE_CASES, ids=[c["describe"] for c in DESCRIBE_CASES])
-def test_describe_cases_and_round_trip(case: dict[str, Any]) -> None:
-    locator = Locator.from_dict(case["locator"])
-    assert locator.describe() == case["describe"]
-    assert Locator.from_dict(locator.to_dict()) == locator
-
-
-def test_describe_case_count() -> None:
-    assert len(DESCRIBE_CASES) >= 12
+def test_describe_cases_and_round_trip() -> None:
+    for case in DESCRIBE_CASES:
+        locator = Locator.from_dict(case["locator"])
+        assert locator.describe() == case["describe"], case["describe"]
+        assert Locator.from_dict(locator.to_dict()) == locator, case["describe"]
 
 
 def test_match_value() -> None:

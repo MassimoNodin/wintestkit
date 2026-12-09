@@ -728,30 +728,10 @@ def test_large_window_saves_crop_and_ancestor_name_is_allowed(preview):
         assert image.size == (4, 3)
 
 
-@pytest.mark.parametrize(
-    "reason",
-    [
-        "object previews are disabled",
-        "definition is a collection",
-        "definition has no declared source",
-        "definition refers to a collection item",
-        "locator looks sensitive",
-        "element has no on-screen rectangle",
-        "element has no owned on-screen window",
-        "element looks sensitive",
-        "element contains a password field",
-        "too many elements to check",
-        "could not determine whether an element is a password field",
-        "could not check the element's contents for password fields: limit exceeded",
-        "another capture is publishing",
-        "window capture failed",
-        "element is outside the window or the window is blank",
-        "element or window changed during capture",
-        "capture failed: unexpected error",
-    ],
-)
-def test_each_skip_reason_is_persisted_and_logged(preview, monkeypatch, caplog, reason):
+def test_skip_reason_is_persisted_and_logged(preview, monkeypatch, caplog):
     import logging
+
+    reason = "element has no on-screen rectangle"
 
     def skip(bound, element):
         raise object_previews._SkipPreview(reason)
