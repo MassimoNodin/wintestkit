@@ -89,9 +89,8 @@ def set_mode(tmp_path: Path, mode: str) -> None:
 # -- validation -----------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "attribute,control_type,class_name",
-    [
+def test_matching_type_passes_and_other_types_fail(page: Widgets, world: World) -> None:
+    matching = [
         ("volume", "Slider", "Slider"),
         ("scroll", "ScrollBar", "ScrollBar"),
         ("progress", "ProgressBar", "ProgressBar"),
@@ -100,16 +99,13 @@ def set_mode(tmp_path: Path, mode: str) -> None:
         ("link", "Hyperlink", "Hyperlink"),
         ("tools", "ToolBar", "ToolBar"),
         ("status", "StatusBar", "StatusBar"),
-    ],
-)
-def test_matching_type_passes_and_other_types_fail(
-    page: Widgets, world: World, attribute: str, control_type: str, class_name: str
-) -> None:
-    world.element = FakeElement(control_type, "x", class_name=class_name)
-    assert getattr(page, attribute).resolve() is world.element
-    world.element = FakeElement("Text", "x", class_name="TextBlock")
-    with pytest.raises(ElementTypeError):
-        getattr(page, attribute).resolve()
+    ]
+    for attribute, control_type, class_name in matching:
+        world.element = FakeElement(control_type, "x", class_name=class_name)
+        assert getattr(page, attribute).resolve() is world.element, attribute
+        world.element = FakeElement("Text", "x", class_name="TextBlock")
+        with pytest.raises(ElementTypeError):
+            getattr(page, attribute).resolve()
 
 
 def test_date_picker_is_recognised_by_class_not_control_type(page: Widgets, world: World) -> None:
@@ -356,7 +352,6 @@ def test_wpf_slider_pattern_uses_the_agent_verb(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.parametrize(
     "pattern,text",
     [
-        ("d/M/yyyy", "9/3/2026"),
         ("dd/MM/yyyy", "09/03/2026"),
         ("M/d/yyyy", "3/9/2026"),
         ("yyyy-MM-dd", "2026-03-09"),

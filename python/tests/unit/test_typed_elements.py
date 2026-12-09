@@ -164,9 +164,9 @@ EXPECTED = {
 }
 
 
-@pytest.mark.parametrize("cls", list(EXPECTED))
-def test_each_type_offers_exactly_its_actions(cls: type[BoundControl]) -> None:
-    assert public(cls) == COMMON | EXPECTED[cls]
+def test_each_type_offers_exactly_its_actions() -> None:
+    for cls, expected in EXPECTED.items():
+        assert public(cls) == COMMON | expected, cls.__name__
 
 
 def test_common_base_has_the_shared_surface() -> None:
@@ -191,9 +191,8 @@ def test_common_base_has_the_shared_surface() -> None:
     assert not COMMON & {"click", "type", "select", "check", "expand", "row", "cell"}
 
 
-@pytest.mark.parametrize(
-    "attribute,cls",
-    [
+def test_instance_access_binds_the_declared_type(page: Typed) -> None:
+    bindings = [
         ("save", BoundButton),
         ("name", BoundTextBox),
         ("agree", BoundCheckBox),
@@ -205,14 +204,13 @@ def test_common_base_has_the_shared_surface() -> None:
         ("tree", BoundTreeView),
         ("tabs", BoundTabControl),
         ("caption", BoundText),
-    ],
-)
-def test_instance_access_binds_the_declared_type(page: Typed, attribute: str, cls: type) -> None:
-    bound = getattr(page, attribute)
-    assert type(bound) is cls
-    assert bound.page is page
-    assert bound.definition is getattr(Typed, attribute)
-    assert isinstance(getattr(Typed, attribute), Element)
+    ]
+    for attribute, cls in bindings:
+        bound = getattr(page, attribute)
+        assert type(bound) is cls, attribute
+        assert bound.page is page
+        assert bound.definition is getattr(Typed, attribute)
+        assert isinstance(getattr(Typed, attribute), Element)
 
 
 def test_class_access_returns_the_definition() -> None:
@@ -272,9 +270,10 @@ def test_typed_elements_work_as_within_and_root() -> None:
 # -- validation -----------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "attribute,patterns_needed",
-    [
+def test_a_matching_element_passes_and_a_mismatch_names_everything(
+    page: Typed, world: World
+) -> None:
+    requirements = [
         ("save", {"Invoke"}),
         ("name", {"Value"}),
         ("agree", {"Toggle"}),
@@ -283,24 +282,21 @@ def test_typed_elements_work_as_within_and_root() -> None:
         ("colors", {"Selection"}),
         ("grid", {"Grid"}),
         ("tabs", {"Selection"}),
-    ],
-)
-def test_a_matching_element_passes_and_a_mismatch_names_everything(
-    page: Typed, world: World, attribute: str, patterns_needed: set[str]
-) -> None:
-    world.supported = set(patterns_needed)
-    assert getattr(page, attribute).resolve() is world.element
-    world.supported = set()
-    with pytest.raises(ElementTypeError) as caught:
-        getattr(page, attribute).resolve()
-    message = str(caught.value)
-    declared = type(getattr(Typed, attribute)).__name__
-    assert f"Typed.{attribute} is declared as {declared}" in message
-    assert "control type 'Custom'" in message
-    assert "class 'Thing'" in message
-    assert "name 'thing'" in message
-    assert "validate=False" in message
-    assert isinstance(caught.value, ActionError)
+    ]
+    for attribute, patterns_needed in requirements:
+        world.supported = set(patterns_needed)
+        assert getattr(page, attribute).resolve() is world.element, attribute
+        world.supported = set()
+        with pytest.raises(ElementTypeError) as caught:
+            getattr(page, attribute).resolve()
+        message = str(caught.value)
+        declared = type(getattr(Typed, attribute)).__name__
+        assert f"Typed.{attribute} is declared as {declared}" in message
+        assert "control type 'Custom'" in message
+        assert "class 'Thing'" in message
+        assert "name 'thing'" in message
+        assert "validate=False" in message
+        assert isinstance(caught.value, ActionError)
 
 
 def test_either_of_alternative_patterns_is_enough(page: Typed, world: World) -> None:

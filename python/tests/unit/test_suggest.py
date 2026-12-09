@@ -176,9 +176,8 @@ def test_typed_declaration_for_a_known_control_type() -> None:
     assert suggest_locator(edit, app).code == 'TextBox("AutomationId", "Street")'
 
 
-@pytest.mark.parametrize(
-    "control_type,typed",
-    [
+def test_every_built_in_type_maps_from_its_control_type() -> None:
+    mapping = [
         ("Button", "Button"),
         ("CheckBox", "CheckBox"),
         ("RadioButton", "RadioButton"),
@@ -188,12 +187,13 @@ def test_typed_declaration_for_a_known_control_type() -> None:
         ("Tree", "TreeView"),
         ("Tab", "TabControl"),
         ("Text", "Text"),
-    ],
-)
-def test_every_built_in_type_maps_from_its_control_type(control_type: str, typed: str) -> None:
-    target = FakeElement(control_type, "x", automation_id="Target")
-    app = FakeApp([FakeElement("Window", "Demo", children=[target])])
-    assert suggest_locator(target, app).code == f'{typed}("AutomationId", "Target")'
+    ]
+    for control_type, typed in mapping:
+        target = FakeElement(control_type, "x", automation_id="Target")
+        app = FakeApp([FakeElement("Window", "Demo", children=[target])])
+        assert suggest_locator(target, app).code == f'{typed}("AutomationId", "Target")', (
+            control_type
+        )
 
 
 def test_the_control_type_stays_when_it_is_needed_for_uniqueness() -> None:

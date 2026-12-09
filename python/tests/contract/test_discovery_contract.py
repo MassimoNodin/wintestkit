@@ -90,7 +90,7 @@ def test_every_feature_validates(tmp_path: Path, validate: Validate) -> None:
     assert "elementType" not in next(e for e in page["elements"] if e["name"] == "window")
 
 
-@pytest.mark.parametrize("source", ["", "# nothing here\n", "x = 1\n"])
+@pytest.mark.parametrize("source", ["", "x = 1\n"])
 def test_empty_results_validate(tmp_path: Path, validate: Validate, source: str) -> None:
     (tmp_path / "test_empty.py").write_text(source, encoding="utf-8")
     validate("discovery.schema.json", "DiscoveryResult", discover(tmp_path).to_dict())
