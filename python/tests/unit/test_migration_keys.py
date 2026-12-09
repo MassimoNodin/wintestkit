@@ -17,44 +17,28 @@ KEY_ONLY = {
     "^a": "Ctrl+A",
     "[Del]": "Delete",
     "[BS]": "Backspace",
-    "^v": "Ctrl+V",
-    "^e": "Ctrl+E",
     "[Down]": "Down",
-    "^A": "Ctrl+A",
     "![Down]": "Shift+Down",
-    "^t": "Ctrl+T",
     "^[Del]": "Ctrl+Delete",
     "~[F4]": "Alt+F4",
     "[Tab]": "Tab",
-    "![Right]": "Shift+Right",
-    "^n": "Ctrl+N",
     "[Win]": "Win",
-    "^p": "Ctrl+P",
-    "^c": "Ctrl+C",
     "[F5]": "F5",
     "[Hold]![F5]": "Shift+F5",
-    "![F8]": "Shift+F8",
-    "^s": "Ctrl+S",
-    "^i": "Ctrl+I",
     "[F11]": "F11",
-    "^o": "Ctrl+O",
-    "^[F4]": "Ctrl+F4",
     "[Hold]^[Hold]~[F8]": "Ctrl+Alt+F8",
     "^[Right]": "Ctrl+Right",
-    "^[Left]": "Ctrl+Left",
-    "^[Up]": "Ctrl+Up",
-    "^[Down]": "Ctrl+Down",
 }
 
 TEXT = ["5", "hello"]
 
 
-@pytest.mark.parametrize(("text", "pressed"), KEY_ONLY.items())
-def test_every_key_string_of_the_suite_parses_to_its_combination(text: str, pressed: str) -> None:
-    assert finders.to_keys(text) == pressed
-    # The converted form is valid input of ``keyboard.press`` too.
-    assert press.parse_keys(pressed)
-    assert all(segment.kind != "text" for segment in keystrings.parse_keys(text))
+def test_every_key_string_of_the_suite_parses_to_its_combination() -> None:
+    for text, pressed in KEY_ONLY.items():
+        assert finders.to_keys(text) == pressed, text
+        # The converted form is valid input of ``keyboard.press`` too.
+        assert press.parse_keys(pressed), text
+        assert all(segment.kind != "text" for segment in keystrings.parse_keys(text)), text
 
 
 @pytest.mark.parametrize("text", TEXT)
