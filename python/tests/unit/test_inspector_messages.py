@@ -10,15 +10,6 @@ from wintestkit.inspector.hints import inspector_error_hint
 from wintestkit.inspector.messages import CATALOGUE, friendly_app, inspector_message
 
 
-@pytest.mark.parametrize("code", CATALOGUE)
-def test_catalogue_is_plain(code: str) -> None:
-    title, step, actions = inspector_message(code, "Orders")
-    banned = r"\b(?:agent|payload|session|handle|pipe|bootstrap|ACL|SID|mapping|dispatcher|deadline|stale|hello|UIA|CLR|node|token|generation|identity|budget)\b|runtime ID"
-    assert not re.search(banned, title + " " + step, re.IGNORECASE)
-    assert len(title + " " + step) <= 140
-    assert actions
-
-
 def test_friendly_app_names() -> None:
     assert friendly_app("Orders", "Other.exe") == "Orders"
     assert friendly_app("Demo.EXE") == "Demo"
@@ -107,10 +98,14 @@ def test_raise_site_overrides_are_plain() -> None:
         assert rendered[-1] in ".?", where
 
 
-def test_catalogue_text_has_no_technical_details() -> None:
+def test_catalogue_text_is_plain() -> None:
     for code in CATALOGUE:
-        title, step, _ = inspector_message(code, "Orders")
-        assert not TECHNICAL.search(title + step), code
+        title, step, actions = inspector_message(code, "Orders")
+        text = title + " " + step
+        assert not BANNED.search(text), code
+        assert not TECHNICAL.search(text), code
+        assert len(text) <= 140, code
+        assert actions, code
         assert title.endswith("."), code
         assert not step or step.endswith("."), code
 

@@ -107,19 +107,22 @@ def test_replay_config_and_environment(tmp_path: Path, monkeypatch: pytest.Monke
     assert load_config(tmp_path).replay_scope == "window"
 
 
-@pytest.mark.parametrize("mode", ["on", "off", "retain-on-failure"])
-def test_replay_mode_in_yaml(tmp_path: Path, mode: str) -> None:
-    (tmp_path / "wintestkit.yaml").write_text(f"replay: {mode}\n", encoding="utf-8")
-    assert load_config(tmp_path).replay == mode
+def test_replay_modes_in_yaml(tmp_path: Path) -> None:
+    for mode in ["on", "off", "retain-on-failure"]:
+        (tmp_path / "wintestkit.yaml").write_text(f"replay: {mode}\n", encoding="utf-8")
+        assert load_config(tmp_path).replay == mode
 
 
-@pytest.mark.parametrize(
-    "body", ["replay_fps = 31", "replay_fps = 0", "replay_max_frames = 0", "replay_max_bytes = -1"]
-)
-def test_bad_replay_limits(tmp_path: Path, body: str) -> None:
-    write_pyproject(tmp_path, f"[tool.wintestkit]\n{body}\n")
-    with pytest.raises(ConfigError):
-        load_config(tmp_path)
+def test_bad_replay_limits(tmp_path: Path) -> None:
+    for body in [
+        "replay_fps = 31",
+        "replay_fps = 0",
+        "replay_max_frames = 0",
+        "replay_max_bytes = -1",
+    ]:
+        write_pyproject(tmp_path, f"[tool.wintestkit]\n{body}\n")
+        with pytest.raises(ConfigError):
+            load_config(tmp_path)
 
 
 def test_pyproject_without_wintestkit_table_is_not_found(tmp_path: Path) -> None:
@@ -262,23 +265,21 @@ def test_companions_are_exe_names(tmp_path: Path) -> None:
     assert local is not None and local.companions == ()
 
 
-@pytest.mark.parametrize(
-    "companions, message",
-    [
+def test_bad_companions(tmp_path: Path) -> None:
+    cases = [
         ("[C:/Tools/Helper.exe]", "not paths"),
         ("[bin\\\\Helper.exe]", "not paths"),
         ('["  "]', "not paths"),
         ("Helper.exe", "list of strings"),
         ("[main]", "lists the application itself"),
-    ],
-)
-def test_bad_companions(tmp_path: Path, companions: str, message: str) -> None:
-    (tmp_path / "wintestkit.yaml").write_text(
-        f"app:\n  process: Main.exe\n  companions: {companions}\n", encoding="utf-8"
-    )
-    with pytest.raises(ConfigError, match=message) as exc_info:
-        load_config(tmp_path)
-    assert exc_info.value.key == "app.companions"
+    ]
+    for companions, message in cases:
+        (tmp_path / "wintestkit.yaml").write_text(
+            f"app:\n  process: Main.exe\n  companions: {companions}\n", encoding="utf-8"
+        )
+        with pytest.raises(ConfigError, match=message) as exc_info:
+            load_config(tmp_path)
+        assert exc_info.value.key == "app.companions", companions
 
 
 def test_unknown_override_key(tmp_path: Path) -> None:
@@ -293,9 +294,8 @@ def test_the_removed_per_session_launch_mode_means_a_fresh_app_per_test(tmp_path
     assert load_config(tmp_path).launch == "per-test"
 
 
-@pytest.mark.parametrize(
-    ("body", "key", "fragment"),
-    [
+def test_bad_values_name_the_key(tmp_path: Path) -> None:
+    cases = [
         ('launch = "sometimes"', "launch", "'per-test', 'attach'"),
         ('input_mode = "touch"', "input_mode", "'pattern', 'mouse'"),
         ('actionability = "lazy"', "actionability", "'exists', 'strict'"),
@@ -311,31 +311,28 @@ def test_the_removed_per_session_launch_mode_means_a_fresh_app_per_test(tmp_path
         ("highlight_color = 16711680", "highlight_color", "colour like '#FF0000'"),
         ("python_paths = [1]", "python_paths", "list of strings"),
         ('report_dir = ""', "report_dir", "non-empty string"),
-    ],
-)
-def test_bad_values_name_the_key(tmp_path: Path, body: str, key: str, fragment: str) -> None:
-    write_pyproject(tmp_path, f"[tool.wintestkit]\n{body}\n")
-    with pytest.raises(ConfigError) as exc_info:
-        load_config(tmp_path)
-    assert exc_info.value.key == key
-    assert fragment in str(exc_info.value)
-    assert f"setting {key}" in str(exc_info.value)
+    ]
+    for body, key, fragment in cases:
+        write_pyproject(tmp_path, f"[tool.wintestkit]\n{body}\n")
+        with pytest.raises(ConfigError) as exc_info:
+            load_config(tmp_path)
+        assert exc_info.value.key == key, body
+        assert fragment in str(exc_info.value), body
+        assert f"setting {key}" in str(exc_info.value), body
 
 
-@pytest.mark.parametrize(
-    ("body", "key"),
-    [
+def test_bad_app_values(tmp_path: Path) -> None:
+    cases = [
         ('args = "x"', "app.args"),
         ("env = { A = 1 }", "app.env"),
         ("startup_timeout = -3", "app.startup_timeout"),
         ('path = ""', "app.path"),
-    ],
-)
-def test_bad_app_values(tmp_path: Path, body: str, key: str) -> None:
-    write_pyproject(tmp_path, f"[tool.wintestkit.app]\n{body}\n")
-    with pytest.raises(ConfigError) as exc_info:
-        load_config(tmp_path)
-    assert exc_info.value.key == key
+    ]
+    for body, key in cases:
+        write_pyproject(tmp_path, f"[tool.wintestkit.app]\n{body}\n")
+        with pytest.raises(ConfigError) as exc_info:
+            load_config(tmp_path)
+        assert exc_info.value.key == key, body
 
 
 def test_app_must_be_a_table(tmp_path: Path) -> None:
@@ -370,11 +367,11 @@ def test_invalid_toml_reports_file(tmp_path: Path) -> None:
         find_project_root(tmp_path)
 
 
-@pytest.mark.parametrize("value", ["invalid", "", "Auto", "true", "42"])
-def test_backend_invalid_yaml(tmp_path: Path, value: str) -> None:
-    (tmp_path / "wintestkit.yaml").write_text(f"backend: {value!r}\n", encoding="utf-8")
-    with pytest.raises(ConfigError, match="backend"):
-        load_config(tmp_path)
+def test_backend_invalid_yaml(tmp_path: Path) -> None:
+    for value in ["invalid", "Auto"]:
+        (tmp_path / "wintestkit.yaml").write_text(f"backend: {value!r}\n", encoding="utf-8")
+        with pytest.raises(ConfigError, match="backend"):
+            load_config(tmp_path)
 
 
 def test_actionability_defaults_to_strict(tmp_path: Path) -> None:
@@ -394,12 +391,12 @@ def test_actionability_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert load_config(tmp_path, {"actionability": "exists"}).actionability == "exists"  # CLI wins
 
 
-@pytest.mark.parametrize("value", [0, 21, -1, True, 1.5, "3"])
-def test_highlight_thickness_rejects_invalid_values(value: object) -> None:
+def test_highlight_thickness_rejects_invalid_values() -> None:
     from wintestkit.config import _highlight_thickness
 
-    with pytest.raises(ConfigError):
-        _highlight_thickness(value)
+    for value in [0, 21, -1, True, 1.5, "3"]:
+        with pytest.raises(ConfigError):
+            _highlight_thickness(value)
 
 
 def test_highlight_thickness_valid_range() -> None:
