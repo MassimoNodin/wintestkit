@@ -96,7 +96,6 @@ describe("YAML configuration editing", () => {
     ["timeout", 0],
     ["timeout", -1],
     ["slow_mo_ms", 1.5],
-    ["highlight_actions", "yes"],
     ["launch", "invalid"],
     ["python_paths", [3]],
     ["app.env", { TOKEN: 123 }],

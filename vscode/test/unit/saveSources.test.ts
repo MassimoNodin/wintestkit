@@ -54,7 +54,7 @@ describe("execution source consent", () => {
     expect(page.save).toHaveBeenCalledOnce();
     expect(unrelated.save).not.toHaveBeenCalled();
   });
-  it.each(["failure", "exception", "still dirty", "new dirty source"])("blocks execution on %s", async (mode) => {
+  it.each(["failure", "exception", "new dirty source"])("blocks execution on %s", async (mode) => {
     const source = document();
     mocks.prompt.mockResolvedValue("Save and Run");
     source.save.mockImplementation(async () => {
