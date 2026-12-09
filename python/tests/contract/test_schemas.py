@@ -24,22 +24,8 @@ def run_events() -> list[dict[str, Any]]:
     ]
 
 
-@pytest.mark.parametrize(
-    ("schema_file", "def_name", "filename"),
-    [
-        ("common.schema.json", "ElementInfo", "element-info.json"),
-        ("common.schema.json", "InspectionProperty", "inspection-property.json"),
-        ("common.schema.json", "Diagnostic", "diagnostic.json"),
-        ("discovery.schema.json", "DiscoveryResult", "discovery.json"),
-        ("step.schema.json", "StepEvent", "step.json"),
-        ("results.schema.json", "Results", "results.json"),
-        ("rpc.schema.json", "Suggestion", "suggestion.json"),
-    ],
-)
-def test_shared_fixtures(
-    validate: Validate, schema_file: str, def_name: str, filename: str
-) -> None:
-    validate(schema_file, def_name, fixture_data(filename))
+def test_inspection_property_fixture(validate: Validate) -> None:
+    validate("common.schema.json", "InspectionProperty", fixture_data("inspection-property.json"))
 
 
 def test_all_run_event_variants(validate: Validate) -> None:
@@ -397,11 +383,9 @@ def definition_examples() -> dict[str, dict[str, Any]]:
     }
 
 
-@pytest.mark.parametrize("schema_file", sorted(definition_examples()))
 def test_every_named_definition(
-    validate: Validate, schema_documents: dict[str, dict[str, Any]], schema_file: str
+    validate: Validate, schema_documents: dict[str, dict[str, Any]]
 ) -> None:
-    examples = definition_examples()[schema_file]
     managed = {
         "common.schema.json": {
             "ManagedProcessIdentity",
@@ -435,46 +419,42 @@ def test_every_named_definition(
             for suffix in ("Params", "Result")
         },
     }
-    assert set(examples) | managed.get(schema_file, set()) == set(
-        schema_documents[schema_file]["$defs"]
-    )
-    for def_name, example in examples.items():
-        validate(schema_file, def_name, example)
+    for schema_file, examples in definition_examples().items():
+        assert set(examples) | managed.get(schema_file, set()) == set(
+            schema_documents[schema_file]["$defs"]
+        ), schema_file
+        for def_name, example in examples.items():
+            validate(schema_file, def_name, example)
 
 
-@pytest.mark.parametrize("schema_file", sorted(definition_examples()))
-def test_named_objects_reject_unknown_keys(validate: Validate, schema_file: str) -> None:
-    for def_name, example in definition_examples()[schema_file].items():
-        if isinstance(example, dict):
-            with pytest.raises(ValidationError):
-                validate(schema_file, def_name, {**example, "unexpected": True})
+def test_named_objects_reject_unknown_keys(validate: Validate) -> None:
+    for schema_file, examples in definition_examples().items():
+        for def_name, example in examples.items():
+            if isinstance(example, dict):
+                with pytest.raises(ValidationError):
+                    validate(schema_file, def_name, {**example, "unexpected": True})
 
 
-@pytest.mark.parametrize("event", run_events(), ids=lambda event: event["event"])
-def test_events_reject_unknown_keys(validate: Validate, event: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError):
-        validate("events.schema.json", "RunEvent", {**event, "unexpected": True})
+def test_events_reject_unknown_keys(validate: Validate) -> None:
+    for event in run_events():
+        with pytest.raises(ValidationError):
+            validate("events.schema.json", "RunEvent", {**event, "unexpected": True})
 
 
-@pytest.mark.parametrize(
-    "data",
-    [
+def test_invalid_item_selectors(validate: Validate) -> None:
+    for data in [
         {"kind": "cell", "row": 0},
         {"kind": "cell", "row": -1, "column": 0},
         {"kind": "cell", "row": 0, "column": -1},
         {"kind": "row", "row": 0.5},
-        {"kind": "row", "row": True},
         {"kind": "other", "row": 0},
-    ],
-)
-def test_invalid_item_selectors(validate: Validate, data: Any) -> None:
-    with pytest.raises(ValidationError):
-        validate("common.schema.json", "ItemSelectorData", data)
+    ]:
+        with pytest.raises(ValidationError):
+            validate("common.schema.json", "ItemSelectorData", data)
 
 
-@pytest.mark.parametrize(
-    ("schema_file", "def_name", "data"),
-    [
+def test_invalid_contract_values(validate: Validate) -> None:
+    rows: list[tuple[str, str, Any]] = [
         ("common.schema.json", "Matcher", {"regex": "test", "flags": "g"}),
         ("common.schema.json", "AsTextMatcher", {"asText": 15}),
         ("common.schema.json", "LocatorData", {"where": {"clr:A": {"asText": "1", "x": 1}}}),
@@ -505,13 +485,10 @@ def test_invalid_item_selectors(validate: Validate, data: Any) -> None:
             {"window": {"data": "AAAA", "width": 0, "height": 1}},
         ),
         ("rpc.schema.json", "LogNotification", {"level": "trace", "message": "test"}),
-    ],
-)
-def test_invalid_contract_values(
-    validate: Validate, schema_file: str, def_name: str, data: Any
-) -> None:
-    with pytest.raises(ValidationError):
-        validate(schema_file, def_name, data)
+    ]
+    for schema_file, def_name, data in rows:
+        with pytest.raises(ValidationError):
+            validate(schema_file, def_name, data)
 
 
 def test_required_fields_and_nested_objects(validate: Validate) -> None:

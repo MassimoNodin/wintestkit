@@ -281,6 +281,27 @@ def test_app_launch_reports_its_stages_while_starting(
     assert server.app is started
 
 
+def test_windowed_processes_lists_each_pid_once_per_application(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wintestkit.uia import win32
+
+    # A UWP window hosts two processes of one application; the first is already listed.
+    owners = {1: 8, 2: 7}
+    classes = {1: "Main", 2: "ApplicationFrameWindow"}
+    monkeypatch.setattr(win32, "top_level_windows", lambda: [1, 2])
+    monkeypatch.setattr(win32, "window_text", lambda hwnd: "Main")
+    monkeypatch.setattr(win32, "window_pid", lambda hwnd: owners[hwnd])
+    monkeypatch.setattr(win32, "window_class_name", lambda hwnd: classes[hwnd])
+    monkeypatch.setattr(win32, "_child_window_pids", lambda hwnd, owner: [8, 9])
+    monkeypatch.setattr(
+        win32,
+        "list_processes",
+        lambda: [(7, "ApplicationFrameHost.exe"), (8, "App.exe"), (9, "App.exe")],
+    )
+    assert win32.windowed_processes() == [("App.exe", [8, 9], "Main")]
+
+
 def test_app_processes_lists_the_running_apps_with_windows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

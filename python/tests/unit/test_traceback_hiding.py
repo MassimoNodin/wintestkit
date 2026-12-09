@@ -8,8 +8,6 @@ enforces that for every function in the modules a user exception can pass throug
 import ast
 from pathlib import Path
 
-import pytest
-
 import wintestkit
 
 PACKAGE = Path(wintestkit.__file__).parent
@@ -48,16 +46,15 @@ def _hides(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     )
 
 
-@pytest.mark.parametrize("module", MODULES)
-def test_every_function_hides_its_frame(module: str) -> None:
-    path = PACKAGE / module
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+def test_every_function_hides_its_frame() -> None:
     missing: list[str] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            continue
-        if node.body[0].lineno == node.lineno:
-            continue  # one-line stubs such as overloads and protocol methods
-        if not _hides(node):
-            missing.append(f"{module}:{node.lineno} {node.name}")
+    for module in MODULES:
+        tree = ast.parse((PACKAGE / module).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            if node.body[0].lineno == node.lineno:
+                continue  # one-line stubs such as overloads and protocol methods
+            if not _hides(node):
+                missing.append(f"{module}:{node.lineno} {node.name}")
     assert not missing, "functions without `__tracebackhide__ = True`: " + ", ".join(missing)
