@@ -192,6 +192,19 @@ CI/non-desktop checks are not a substitute for these live gates. See the
 [verification notes](plans/wpf-inspector-implementation-brief.md#s8-managed-locator-verification-2026-10-29)
 and [release guide](releasing.md) before claiming compatibility or publishing.
 
+## Editor server
+
+The VS Code extension talks to the Python package through `wtk serve --stdio`, which accepts one
+JSON-RPC 2.0 object per UTF-8 line. Send `initialize` with `{ "root": "absolute/project/path" }`
+first. The server handles discovery, the app lifecycle, target checks and highlights, inspector
+nodes, suggestions and Spy notifications, as specified in `schemas/rpc.schema.json`.
+
+- Ordinary requests run one at a time; stopping the Spy and `shutdown` skip the queue.
+- Standard output carries only the protocol, even when user modules print.
+- `shutdown` and the end of input clean up the Spy but leave the application open.
+- Inspector node IDs are runtime IDs held in a bounded 5,000-entry LRU; a stale ID returns
+  `-32005`.
+
 ## Releasing
 
 Follow the [release guide](releasing.md) for PyPI trusted-publisher setup, independent
@@ -200,6 +213,8 @@ from partial publication. PyPI, Marketplace, Open VSX and public VSIX uploads ar
 independent switches; leave a switch off to keep that destination unpublished. Only enabled
 targets require publishing credentials.
 Packaging success does not establish installed-extension, native WPF or ARM64 acceptance.
+Raw VSIX files are not uploaded publicly by default; the Marketplace is the distribution
+channel, and Marketplace pre-releases are public channels, not private access controls.
 
 ## Commit messages
 

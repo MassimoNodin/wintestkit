@@ -2,7 +2,7 @@
   "name": "wintestkit",
   "publisher": "wintestkit",
   "displayName": "WinTestKit",
-  "description": "UI test automation for Windows WPF apps — highlight elements, run tests, inspect UI.",
+  "description": "UI tests for Windows desktop apps in Python: pick controls with the Spy, check page locators, run and debug tests.",
   "version": "0.3.7",
   "license": "MIT",
   "repository": {
