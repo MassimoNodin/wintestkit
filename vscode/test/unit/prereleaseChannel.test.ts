@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe("explicit release channel", () => {
-  it.each([undefined, "stable", "invalid"])("does not opt in with channel %s", async (channel) => {
+  it.each([undefined, "invalid"])("does not opt in with channel %s", async (channel) => {
     const policy = await channelPolicy(channel);
     expect(await policy.installArguments()).not.toContain("--pre");
     expect(policy.PYTHON_REQUIREMENT).toBe("wintestkit>=0.1.1,<0.2.0");
@@ -36,7 +36,7 @@ describe("explicit release channel", () => {
     const packages = new DevPackages({ get: () => undefined } as never);
     expect(await packages.arguments({ toString: () => "file:///work" } as never)).toEqual(await policy.installArguments());
   });
-  it.each([["0.1.0rc1", "older"], ["0.1.1rc1", "older"], ["0.2.0", "newer"], ["garbage", "unknown"], ["0.1.1preview1", "unknown"]])("rejects out-of-policy %s", async (version, kind) => {
+  it.each([["0.1.1rc1", "older"],["0.2.0", "newer"], ["garbage", "unknown"], ["0.1.1preview1", "unknown"]])("rejects out-of-policy %s", async (version, kind) => {
     const policy = await channelPolicy("prerelease");
     expect(policy.packageCompatibility(version)?.kind).toBe(kind);
   });

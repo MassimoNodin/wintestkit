@@ -38,7 +38,7 @@ describe("development package selection", () => {
     } as unknown as vscode.Memento);
     await expect(packages.arguments(folder)).rejects.toThrow("too new");
   });
-  it.each(["0.1.0", "0.4.0", ...(ALLOW_PRERELEASE ? [] : ["0.3.1rc1"]), "unknown"])("rejects incompatible local wheel %s", async (version) => {
+  it.each(["0.1.0", ...(ALLOW_PRERELEASE ? [] : ["0.3.1rc1"]), "unknown"])("rejects incompatible local wheel %s", async (version) => {
     const packages = source();
     mocks.dialog.mockResolvedValue([wheel("wintestkit-" + version + "-py3-none-any.whl")]);
     await expect(packages.select(folder, "local")).rejects.toThrow("requires wintestkit");

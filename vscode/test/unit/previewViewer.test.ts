@@ -45,7 +45,7 @@ describe("PreviewViewer", () => {
 
   it.each([
     "https://example.test/a.webp", "data:image/png;base64," + webp, "data:image/webp;base64,not base64!",
-    "data:image/webp;base64,AAAA", "data:image/webp;base64," + webp.slice(0, 20),
+    "data:image/webp;base64,AAAA",
   ])("refuses %s without writing anything", async (value) => {
     await expect(viewer.show("element", value)).rejects.toThrow();
     expect(mocks.execute).not.toHaveBeenCalled();

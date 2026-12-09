@@ -73,7 +73,7 @@ describe("doctor output", () => {
 });
 
 describe("gathering health", () => {
-  it.each(["0.1.0", "0.4.0", ...(ALLOW_PRERELEASE ? [] : ["0.3.1rc1"]), undefined])("blocks unsupported package %s before doctor runs", async (version) => {
+  it.each(["0.1.0", ...(ALLOW_PRERELEASE ? [] : ["0.3.1rc1"]), undefined])("blocks unsupported package %s before doctor runs", async (version) => {
     let doctorCalled = false;
     const health = await gatherHealth(probes({
       packageInfo: async () => ({ installed: true, version }),

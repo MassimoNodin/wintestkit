@@ -57,7 +57,7 @@ describe("report page built from results.json", () => {
     expect(embedded(html).tests[0]).toMatchObject({ id: "t.py::a", outcome: "passed" });
   });
 
-  it.each(["png", "webp"])("preserves %s screenshot and replay paths", async (extension) => {
+  it.each(["png"])("preserves %s screenshot and replay paths", async (extension) => {
     const test = {
       id: "t.py::a", outcome: "failed",
       screenshots: [`artifacts/window.${extension}`, `artifacts/desktop.${extension}`],

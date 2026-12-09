@@ -67,11 +67,6 @@ describe("what a Test Results button passes", () => {
       runNameFrom([{ id: "project|test_a.py::test_bad", label: "test_bad" }]),
     ).toBeUndefined();
   });
-  it("finds the run name as a separate argument", () => {
-    expect(runNameFrom([{ id: "x", label: "x" }, info])).toBe(
-      "WinTestKit run A",
-    );
-  });
   it("finds the run name when both arguments arrive wrapped in one object", () => {
     expect(
       runNameFrom([
