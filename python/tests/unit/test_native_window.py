@@ -172,9 +172,8 @@ def test_extended_style_names(ex_style: int, expected: list[str], remainder: int
     assert unknown == remainder
 
 
-@pytest.mark.parametrize(
-    ("class_name", "known"),
-    [
+def test_class_tables() -> None:
+    cases = [
         ("Button", True),
         ("BUTTON", True),
         ("SysListView32", True),
@@ -182,10 +181,9 @@ def test_extended_style_names(ex_style: int, expected: list[str], remainder: int
         ("WindowsForms10.COMBOBOX.app.0.1", True),
         ("Notepad", False),
         ("", False),
-    ],
-)
-def test_class_tables(class_name: str, known: bool) -> None:
-    assert bool(class_style_table(class_name)) is known
+    ]
+    for class_name, known in cases:
+        assert bool(class_style_table(class_name)) is known, class_name
 
 
 class StubBackend:
