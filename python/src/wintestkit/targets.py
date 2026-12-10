@@ -650,6 +650,107 @@ def _check_page(
     return results
 
 
+# -- which pages are open -------------------------------------------------------------------------
+
+
+@dataclass
+class PresenceResult:
+    """Whether one page is on screen now (mirrors the protocol ``PagePresence``)."""
+
+    file: str
+    page: str
+    status: str  # present | absent | not_responding | error
+    duration_ms: float
+    anchor: str | None = None
+    message: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "file": self.file,
+            "page": self.page,
+            "status": self.status,
+            "durationMs": round(self.duration_ms, 1),
+        }
+        if self.anchor is not None:
+            data["anchor"] = self.anchor
+        if self.message is not None:
+            data["message"] = self.message
+        return data
+
+
+def presence_anchor(page: type[Page]) -> str | None:
+    """The element whose presence says that ``page`` is open, or ``None`` for its window alone.
+
+    The closest class that declares something decides: its ``root``, else its first element, else
+    its first mounted component that has a root. A page that declares nothing of its own (it only
+    narrows a base page) uses its base page's anchor. Collections (``Elements``) are skipped: an
+    empty list is a normal state of an open page.
+    """
+    from wintestkit.model import Element, Elements, PageObject, Window
+
+    hidden: set[str] = set()  # names a subclass already declared (or removed)
+    for klass in page.__mro__:
+        own = {name: value for name, value in vars(klass).items() if name not in hidden}
+        hidden.update(own)
+        root = own.get("root")
+        if isinstance(root, Element) and not isinstance(root, Elements):
+            return "root"
+        for name, value in own.items():
+            if isinstance(value, Element) and not isinstance(value, Elements | Window):
+                return name
+        for name, value in own.items():
+            if isinstance(value, PageObject) and value._effective_root() is not None:  # pyright: ignore[reportPrivateUsage]
+                return name
+    return None
+
+
+def page_presence(
+    app: App, loader: ModuleLoader, pages: list[tuple[Path, str]]
+) -> list[PresenceResult]:
+    """Look once, without waiting, for each page's window and anchor element.
+
+    Cheaper than :func:`check_page`: one element per page, and no diagnosis of a miss.
+    """
+    from wintestkit.engine.resolve import shared_missing_scopes
+
+    with runtime.config_scope(loader.cfg), shared_missing_scopes():
+        return [_page_presence(app, loader, file, name) for file, name in pages]
+
+
+def _page_presence(app: App, loader: ModuleLoader, file: Path, name: str) -> PresenceResult:
+    from wintestkit.model import BoundElements
+
+    started = time.perf_counter()
+    anchor: str | None = None
+
+    def result(status: str, message: str | None = None) -> PresenceResult:
+        elapsed = (time.perf_counter() - started) * 1000
+        return PresenceResult(file.as_posix(), name, status, elapsed, anchor, message)
+
+    try:
+        page_class = loader.pages_in(file).get(name)
+        if page_class is None:
+            return result("error", f"{file.name} has no page {name!r}.")
+        anchor = presence_anchor(page_class)
+        page = page_class(app)
+        page.bound_at("window").resolve_once()
+        if anchor is not None:
+            bound = page.bound_at(anchor)
+            (bound.first() if isinstance(bound, BoundElements) else bound).resolve_once()
+    except AmbiguousElementError:
+        return result("present")  # more than one match is still on screen
+    except LocatorError:
+        if _not_responding(app):
+            return result("not_responding", _NOT_RESPONDING)
+        return result("absent")
+    except InspectorError as exc:
+        status = "not_responding" if exc.code in _BUSY_CODES else "error"
+        return result(status, str(exc))
+    except WtkError as exc:  # also a page module that fails to import (TargetError)
+        return result("error", str(exc))
+    return result("present")
+
+
 def run_flow(
     app: App,
     loader: ModuleLoader,

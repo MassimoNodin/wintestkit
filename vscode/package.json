@@ -3,7 +3,7 @@
   "publisher": "wintestkit",
   "displayName": "WinTestKit",
   "description": "UI tests for Windows desktop apps in Python: pick controls with the Spy, check page locators, run and debug tests.",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -58,6 +58,12 @@
         "title": "Check all elements in this class exist",
         "category": "WinTestKit",
         "icon": "$(checklist)"
+      },
+      {
+        "command": "wintestkit.checkOpenPages",
+        "title": "Check Open Pages",
+        "category": "WinTestKit",
+        "icon": "$(pass)"
       },
       {
         "command": "wintestkit.runFlow",

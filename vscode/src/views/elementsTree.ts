@@ -29,9 +29,11 @@ import { buildProjectTree } from "./projectTreeModel";
 import type { Reports } from "../report";
 import type { UnusedDefinitions } from "./unusedDefinitions";
 import { annotateUnused, type UnusedLookup } from "./unusedAnnotation";
-import type { UnusedToolsState } from "./navigationDocument";
+import type { PresenceToolsState, UnusedToolsState } from "./navigationDocument";
 import type { SetupMonitor } from "../setup/monitor";
 import type { ElementPreviews } from "../editor/elementPreviews";
+import { describePresence, presenceTime, type PagePresenceStore } from "../editor/pagePresence";
+import type { RowPresence } from "./navigationModel";
 
 interface NavigationHost {
   globalState: vscode.Memento;
@@ -56,6 +58,10 @@ export class ElementsTree implements vscode.Disposable {
     private readonly unused?: UnusedDefinitions,
     private readonly setup?: SetupMonitor,
     private readonly previews?: Pick<ElementPreviews, "treeCapture">,
+    private readonly presence?: Pick<
+      PagePresenceStore,
+      "get" | "progress" | "hasResults" | "clear" | "toggle" | "onDidChange"
+    >,
   ) {
     this.session = new NavigationSession(
       readSection(host?.globalState.get(navigationSectionKey)),
@@ -69,6 +75,7 @@ export class ElementsTree implements vscode.Disposable {
       flows.onDidChange(refresh),
       ...(reports ? [reports.onDidChange(refresh)] : []),
       ...(unused ? [unused.onDidChange(refresh)] : []),
+      ...(presence ? [presence.onDidChange(refresh)] : []),
       ...(setup ? [setup.onDidChange(() => this.postFocus())] : []),
       vscode.commands.registerCommand(
         "wintestkit.elements.goTo",
@@ -198,6 +205,19 @@ export class ElementsTree implements vscode.Disposable {
     }
     if (value && typeof value === "object" && (value as { type?: unknown }).type === "clearResults") {
       this.checks.clear();
+      this.showOpenOnly = false;
+      this.presence?.clear();
+      this.publish();
+      return;
+    }
+    if (value && typeof value === "object" && (value as { type?: unknown }).type === "presenceCheck") {
+      if (this.presence) this.showFailure(this.presence.toggle());
+      return;
+    }
+    if (value && typeof value === "object" && (value as { type?: unknown }).type === "presenceFilter") {
+      if (!this.presence?.hasResults) return;
+      this.showOpenOnly = !this.showOpenOnly;
+      this.publish();
       return;
     }
     const message = parseNavigationMessage(value);
@@ -224,6 +244,8 @@ export class ElementsTree implements vscode.Disposable {
     this.publish(effect.reveal === true);
   }
   private showUnused = false;
+  /** Show only open pages, and flows that start on one (after Check open pages). */
+  private showOpenOnly = false;
   private showFailure(work: Promise<void>): void {
     void work.catch((error: unknown) => {
       void plainFailure("Couldn't complete that page action. Try again.", error);
@@ -301,11 +323,15 @@ export class ElementsTree implements vscode.Disposable {
     html: string;
     reveal?: boolean;
     unused?: UnusedToolsState;
+    presence?: PresenceToolsState;
     captureSelection?: { id: string; qualname: string };
   } {
     let source = this.sectionNodes();
     const unusedState = this.unusedState();
     if (unusedState) source = annotateUnused(source, this.unusedLookup(), unusedState.filtering);
+    const presenceState = this.presenceState();
+    if (presenceState?.filtering) source = this.onlyOpen(source);
+    const filteredEmpty = (unusedState?.filtering || presenceState?.filtering) && source.length === 0;
     const withResults = (nodes: ElementNode[]): ElementNode[] => nodes.map((node) => ({
       ...node, tooltip: this.resultOf(node)?.message ?? node.tooltip, children: withResults(node.children),
     }));
@@ -326,6 +352,7 @@ export class ElementsTree implements vscode.Disposable {
         )?.status;
         return status;
       },
+      (node) => this.presenceOf(node),
     );
     this.session.prune(nodes);
     const selectedId = this.session.focus[this.session.section];
@@ -341,16 +368,54 @@ export class ElementsTree implements vscode.Disposable {
         nodes,
         expanded: this.session.expanded[this.session.section],
         focusId: this.session.focus[this.session.section],
-        welcome: unusedState?.filtering && nodes.length === 0
+        welcome: filteredEmpty
           ? undefined
           : emptyMessage(this.session.section, hasProject, nodes.length),
-        notice: unusedState?.filtering && nodes.length === 0
-          ? "No unused definitions found. Every scanned definition has at least one reference."
-          : undefined,
+        notice: !filteredEmpty
+          ? undefined
+          : presenceState?.filtering
+            ? this.session.section === "pages"
+              ? "No open pages found. Open a page in the app, then choose Recheck."
+              : "No flow starts on an open page. A flow shows here only when its start page can be read from its code."
+            : "No unused definitions found. Every scanned definition has at least one reference.",
       }),
       ...(unusedState ? { unused: unusedState } : {}),
+      ...(presenceState ? { presence: presenceState } : {}),
     };
     return reveal ? { ...message, reveal: true } : message;
+  }
+  private presenceState(): PresenceToolsState | undefined {
+    if (!this.presence) return undefined;
+    const checked = this.presence.hasResults;
+    return { ...this.presence.progress, checked, filtering: this.showOpenOnly && checked };
+  }
+  /** Keeps open pages and flows whose start page is open, with the folders and projects above them. */
+  private onlyOpen(nodes: readonly ElementNode[]): ElementNode[] {
+    return nodes.flatMap((node) => {
+      if (node.kind === "page" || node.kind === "flow") return this.presenceOf(node)?.open ? [node] : [];
+      if (node.kind !== "folder" && node.kind !== "project") return [node];
+      const children = this.onlyOpen(node.children);
+      return children.length ? [{ ...node, children }] : [];
+    });
+  }
+  /** The tick and tooltip line Check open pages gives a page's own row, or a flow with a known start page. */
+  private presenceOf(node: ElementNode): RowPresence | undefined {
+    if (!this.presence) return undefined;
+    if (node.kind === "page" && !node.mounted && node.file && node.page) {
+      const entry = this.presence.get(node.file, node.page);
+      return entry && { open: entry.status === "present", note: describePresence(entry) };
+    }
+    if (node.kind === "flow" && node.startPage) {
+      const start = node.startPage;
+      const entry = this.presence.get(start.file, start.page);
+      if (!entry) return { open: false, note: "Starts on " + start.name };
+      const state = entry.status === "present" ? "open" : entry.status === "absent" ? "not open" : "not checked";
+      return {
+        open: entry.status === "present",
+        note: `Starts on ${start.name}: ${state} (checked ${presenceTime(entry)})`,
+      };
+    }
+    return undefined;
   }
   private unusedState(): UnusedToolsState | undefined {
     if (this.session.section !== "pages" || !this.unused) return undefined;

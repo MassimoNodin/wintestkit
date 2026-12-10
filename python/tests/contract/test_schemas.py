@@ -198,6 +198,31 @@ def definition_examples() -> dict[str, dict[str, Any]]:
         "ElementHighlightResult": element_result,
         "PageCheckParams": {"file": "C:/wtk/pages/main.py", "page": "MainPage"},
         "PageCheckResult": {"results": [{**element_result, "qualname": "MainPage.sign_in"}]},
+        "PagePresenceParams": {"pages": [{"file": "C:/wtk/pages/main.py", "page": "MainPage"}]},
+        "PagePresence": {
+            "file": "C:/wtk/pages/main.py",
+            "page": "MainPage",
+            "status": "present",
+            "durationMs": 14.2,
+            "anchor": "sign_in",
+        },
+        "PagePresenceResult": {
+            "results": [
+                {
+                    "file": "C:/wtk/pages/settings.py",
+                    "page": "SettingsDialog",
+                    "status": "absent",
+                    "durationMs": 6.1,
+                },
+                {
+                    "file": "C:/wtk/pages/main.py",
+                    "page": "MainPage",
+                    "status": "not_responding",
+                    "durationMs": 2001.0,
+                    "message": "The application is busy.",
+                },
+            ]
+        },
         "FlowRunParams": {"file": "C:/wtk/flows/navigation.py", "name": "tour_calculator"},
         "FlowRunResult": {"status": "failed", "durationMs": 12.5, "message": "AssertionError: x"},
         "InspectRootsParams": {},
@@ -349,6 +374,7 @@ def definition_examples() -> dict[str, dict[str, Any]]:
                 "range": common["Range"],
                 "nameRange": common["Range"],
                 "runnable": True,
+                "startPage": "pages/main.py::MainPage",
             },
             "PageEntry": discovery["pages"][0],
             "ElementEntry": discovery["pages"][0]["elements"][0],

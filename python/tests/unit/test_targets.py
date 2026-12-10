@@ -456,3 +456,100 @@ def test_page_check_counts_unindexed_matches(project, monkeypatch):
     assert result.status == "found"
     assert result.match_count == 3
     assert result.to_dict()["matchCount"] == 3
+
+
+def test_presence_anchor_prefers_the_closest_declaration() -> None:
+    from wintestkit import Element, Elements, Page, Window
+
+    class Box(Page):
+        root = Element("Name", "Box")
+        inside = Element("Name", "Inside")
+
+    class Loose(Page):
+        inside = Element("Name", "Inside")
+
+    class Base(Page):
+        window = Window("Name", "Demo")
+        nav = Box()
+        heading = Element("Name", "Heading")
+
+    class Narrow(Base):
+        pass
+
+    class Mounted(Base):
+        rows = Elements("Name", "Row")
+        loose = Loose()
+        side = Box()
+
+    class Removed(Base):
+        heading = None
+
+    class Listing(Page):
+        window = Window("Name", "Dialog")
+        rows = Elements("Name", "Row")
+
+    anchors = {
+        page.__name__: targets.presence_anchor(page)
+        for page in (Box, Base, Narrow, Mounted, Removed, Listing)
+    }
+    assert anchors == {
+        "Box": "root",
+        "Base": "heading",
+        "Narrow": "heading",
+        "Mounted": "side",
+        "Removed": "nav",
+        "Listing": None,
+    }
+
+
+def test_page_presence_looks_for_the_window_then_the_anchor(
+    project: tuple[ModuleLoader, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loader, file = project
+    on_screen = {"OK", "Button"}
+
+    def element(self: Any) -> FakeElement:
+        name = getattr(self.locator.name, "value", self.locator.name) or ""
+        if name not in on_screen:
+            raise ElementNotFoundError(Diagnostic("not_found", "missing", "Button", "Demo", 0))
+        return FakeElement("Button", name)
+
+    def window(self: Any) -> FakeElement:
+        if "Demo" not in on_screen:
+            raise ElementNotFoundError(Diagnostic("not_found", "missing", "Window", "", 0))
+        return FakeElement("Window", "Demo")
+
+    monkeypatch.setattr(model.BoundControl, "resolve_once", element)
+    monkeypatch.setattr(model.BoundWindow, "resolve_once", window)
+    app: Any = SimpleNamespace()
+    pages = [(file, "Main"), (file, "Child"), (file, "Bare"), (file, "Nope")]
+    statuses = lambda: [  # noqa: E731
+        (result.status, result.anchor) for result in targets.page_presence(app, loader, pages)
+    ]
+    on_screen |= {"Demo"}
+    assert statuses() == [
+        ("present", "ok"),
+        ("absent", "extra"),
+        ("present", "button"),
+        ("error", None),
+    ]
+    on_screen.clear()
+    assert [status for status, _ in statuses()] == ["absent", "absent", "absent", "error"]
+    result = targets.page_presence(app, loader, [(file, "Main")])[0].to_dict()
+    assert result.keys() == {"file", "page", "status", "durationMs", "anchor"}
+    assert result["file"] == file.as_posix()
+
+
+def test_page_presence_reports_a_busy_app(
+    project: tuple[ModuleLoader, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.errors import InspectorError
+
+    loader, file = project
+
+    def busy(self: Any) -> None:
+        raise InspectorError("busy", code="busy")
+
+    monkeypatch.setattr(model.BoundWindow, "resolve_once", busy)
+    result = targets.page_presence(SimpleNamespace(), loader, [(file, "Main")])[0]
+    assert result.status == "not_responding" and result.message

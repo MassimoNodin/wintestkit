@@ -13,6 +13,7 @@ import { CodeLenses } from "./editor/codeLens";
 import { ElementPreviews } from "./editor/elementPreviews";
 import { CheckDecorations, CheckResultsStore } from "./editor/decorations";
 import { HighlightCommands } from "./editor/highlightCommands";
+import { PagePresenceStore } from "./editor/pagePresence";
 import { FlowRuns } from "./editor/flowRuns";
 import { CheckAfterFlow } from "./editor/checkAfterFlow";
 import { ProjectSweep } from "./editor/projectSweep";
@@ -210,6 +211,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const lenses = new CodeLenses(projects, discovery, checks, flows);
   const unused = new UnusedDefinitions(projects, discovery);
   const elementPreviews = new ElementPreviews(discovery, log, () => enablement.enabled);
+  const presence = new PagePresenceStore(projects, discovery, servers, log);
   const elements = new ElementsTree(
     projects,
     discovery,
@@ -220,8 +222,10 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     unused,
     setupMonitor,
     elementPreviews,
+    presence,
   );
   context.subscriptions.push(
+    presence,
     elements,
     new SidebarView(context.extensionUri, setup, elements),
     flows,
@@ -513,6 +517,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
         "wintestkit.highlightElement",
         "wintestkit.checkElement",
         "wintestkit.checkPage",
+        "wintestkit.checkOpenPages",
         "wintestkit.runFlow",
         "wintestkit.checkAfterFlow",
         "wintestkit.sweepProject",

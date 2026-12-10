@@ -105,3 +105,73 @@ def test_discovers_typed_scalar_flow_parameters_and_safe_defaults(tmp_path: Path
         {"name": "label", "type": "str", "required": False, "default": "home"},
         {"name": "fast", "type": "bool", "required": False, "default": False},
     ]
+
+
+def test_reads_the_page_a_flow_starts_on(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "pages/main.py",
+        """
+        from wintestkit import Page, Element
+
+        class MainPage(Page):
+            ok = Element("Name", "OK")
+
+        class SettingsPage(MainPage):
+            pass
+
+        class NotAPage:
+            pass
+        """,
+    )
+    write(
+        tmp_path,
+        "flows/common.py",
+        """
+        from pages.main import SettingsPage
+
+        def open_settings(app):
+            return SettingsPage(app)
+        """,
+    )
+    write(
+        tmp_path,
+        "flows/navigation.py",
+        """
+        from pages import main
+        from pages.main import MainPage, NotAPage
+        from flows.common import open_settings
+
+        def typed(app, page: MainPage): pass
+        def created(app):
+            NotAPage()
+            print(main.SettingsPage(app).ok)
+        def nested_first(app):
+            outer(MainPage(app))
+        def through_helper(app):
+            _start(app)
+        def through_import(app):
+            open_settings(app)
+        def unknown(app, page_type):
+            page_type(app)
+        def _start(app):
+            return MainPage(app)
+        def recursive(app):
+            recursive(app)
+        """,
+    )
+    starts = {flow.name: flow.start_page for flow in discover(tmp_path).flows}
+    assert starts == {
+        "open_settings": "pages/main.py::SettingsPage",
+        "typed": "pages/main.py::MainPage",
+        "created": "pages/main.py::SettingsPage",
+        "nested_first": "pages/main.py::MainPage",
+        "through_helper": "pages/main.py::MainPage",
+        "through_import": "pages/main.py::SettingsPage",
+        "unknown": None,
+        "recursive": None,
+    }
+    flow = next(flow for flow in discover(tmp_path).flows if flow.name == "typed")
+    assert flow.to_dict()["startPage"] == "pages/main.py::MainPage"
+    unknown = next(flow for flow in discover(tmp_path).flows if flow.name == "unknown")
+    assert "startPage" not in unknown.to_dict()

@@ -1226,6 +1226,9 @@ export interface ProtocolContracts {
   PageCheckParams?: PageCheckParams;
   PageCheckResult?: PageCheckResult;
   PageEntry?: PageEntry;
+  PagePresence?: PagePresence;
+  PagePresenceParams?: PagePresenceParams;
+  PagePresenceResult?: PagePresenceResult;
   ParentParams?: ParentParams;
   ParentResult?: ParentResult;
   PartGeometry?: PartGeometry;
@@ -2236,6 +2239,10 @@ export interface FlowEntry {
   range: Range;
   nameRange: Range;
   runnable?: boolean;
+  /**
+   * Id of the page the flow starts on, read from its code: a parameter typed as a page, else the first page it creates, also through the helpers it calls (two calls deep). Absent when the code does not say.
+   */
+  startPage?: string;
   parameters?: {
     name: string;
     type: "str" | "int" | "float" | "bool";
@@ -3947,6 +3954,47 @@ export interface PageCheckParams {
  */
 export interface PageCheckResult {
   results: CheckResult[];
+}
+/**
+ * Whether a page is on screen: its window, then its anchor element, found without waiting. The anchor is the element that decided it; absent when the window alone did.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "PagePresence".
+ */
+export interface PagePresence {
+  file: string;
+  page: string;
+  status: "present" | "absent" | "not_responding" | "error";
+  durationMs: number;
+  anchor?: string;
+  message?: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "PagePresenceParams".
+ */
+export interface PagePresenceParams {
+  /**
+   * @minItems 1
+   * @maxItems 50
+   */
+  pages: [
+    {
+      file: string;
+      page: string;
+    },
+    ...{
+      file: string;
+      page: string;
+    }[]
+  ];
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "PagePresenceResult".
+ */
+export interface PagePresenceResult {
+  results: PagePresence[];
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

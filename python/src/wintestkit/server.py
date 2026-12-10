@@ -54,6 +54,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "element.highlight": ({"file", "qualname"}, {"durationMs"}),
     "element.check": ({"file", "qualname"}, set()),
     "page.check": ({"file", "page"}, set()),
+    "page.presence": ({"pages"}, set()),
     "flow.run": ({"file", "name"}, {"arguments"}),
     "inspect.roots": (set(), {"includeOtherApps", "foregroundForProcessId"}),
     "inspect.refresh": (set(), {"includeOtherApps", "foregroundForProcessId"}),
@@ -105,6 +106,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
 
 
 MAX_COVERAGE_NODES = 500
+MAX_PRESENCE_PAGES = 50
 MAX_INCLUDED_PROPERTIES = 64
 
 # The automatic Properties read: each getter gets 250 ms, one request gets 2 s.
@@ -664,6 +666,24 @@ class Server:
                 ):
                     raise RpcError(
                         -32602, f"nodeIds must list at most {MAX_COVERAGE_NODES} nonempty strings"
+                    )
+            elif key == "pages":
+                if (
+                    not isinstance(value, list)
+                    or not 0 < len(cast("list[Any]", value)) <= MAX_PRESENCE_PAGES
+                    or any(
+                        not isinstance(item, dict)
+                        or set(cast("dict[str, Any]", item)) != {"file", "page"}
+                        or any(
+                            not isinstance(text, str) or not text
+                            for text in cast("dict[str, Any]", item).values()
+                        )
+                        for item in cast("list[Any]", value)
+                    )
+                ):
+                    raise RpcError(
+                        -32602,
+                        f"pages must list 1 to {MAX_PRESENCE_PAGES} objects with a file and a page",
                     )
             elif key == "include":
                 if (
@@ -3080,6 +3100,16 @@ class Server:
                 raise RpcError(-32602, "flow arguments must be an object")
             flow_arguments = cast("dict[str, Any]", arguments)
             return run_flow(app, self.loader, file, params["name"], flow_arguments).to_dict()
+        if method == "page.presence":
+            from wintestkit.targets import page_presence
+
+            app = self._app()
+            assert app is not None
+            pages = [
+                ((self.cfg.root / Path(item["file"])).resolve(), item["page"])
+                for item in params["pages"]
+            ]
+            return {"results": [r.to_dict() for r in page_presence(app, self.loader, pages)]}
         if method in ("element.highlight", "element.check", "page.check"):
             app = self._app()
             assert app is not None

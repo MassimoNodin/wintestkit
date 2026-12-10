@@ -55,7 +55,10 @@ timeouts do not stop them. Restart the target to unload the agent.
 - **Pages & Flows.** Shares the sidebar with **Test Target**, with minimum section heights
   and independent scrolling. **Spy** lives in the separate **WinTestKit Spy** bottom panel. A **Page Tree | Flows** control
   remembers the selected tab. Browse pages with their child pages and elements nested by `within`
-  containers, and reusable flow functions grouped by file. Jump to definitions,
+  containers, and reusable flow functions grouped by file; both are grouped by folder when they
+  live in more than one. **Check open pages** ticks the pages open in the running app and the flows
+  that start on one; afterwards **Recheck** looks again and **Show only open** filters both tabs to
+  them. Jump to definitions,
   highlight/check page elements, or run flows that only need `app` inline. Use the beaker action in the view header to open VS Code's Testing view and run or debug tests.
   Select an element in **Page Tree** to see its most recent Check exists capture in the bottom-pinned
   **Preview** section. Switch between **Element** and **In App context**, or open the image to zoom
@@ -140,10 +143,10 @@ updated Python package as well as the extension; after updating, run
 - Python 3.12 or later, selected through the
   [Python extension](https://marketplace.visualstudio.com/items?itemName=ms-python.python)
   (installed automatically as a dependency).
-- `wintestkit>=0.3.0rc7,<0.4.0` and RPC protocol 1 in that interpreter. The minimum matches the Python release shipped with the extension. If installed, `wintestkit-inspector` must match the core package.
+- `wintestkit>=0.3.0rc8,<0.4.0` and RPC protocol 1 in that interpreter. The minimum matches the Python release shipped with the extension. If installed, `wintestkit-inspector` must match the core package.
 - The application under test must run at the same elevation level as VS Code.
 
-An older or mismatched package blocks Spy and tests. Click **Upgrade wintestkit to 0.3.0rc7** to install `wintestkit[inspector]==0.3.0rc7` and restart the server. A newer backend offers **Update Extension**. Prereleases are accepted only on the prerelease channel.
+An older or mismatched package blocks Spy and tests. Click **Upgrade wintestkit to 0.3.0rc8** to install `wintestkit[inspector]==0.3.0rc8` and restart the server. A newer backend offers **Update Extension**. Prereleases are accepted only on the prerelease channel.
 
 ## Quick start
 

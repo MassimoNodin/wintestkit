@@ -433,6 +433,8 @@ export interface NavNode extends TreeSource {
   description: string;
   tooltip: string;
   icon: string;
+  /** A tick beside the icon: the page is open, or the flow's start page is. Holds its tooltip. */
+  badge?: string;
   color?: NonNullable<ReturnType<typeof checkPresentation>>["color"];
   context: Record<string, string | boolean>;
   actions: NavigationAction[];
@@ -448,28 +450,44 @@ export function flowPresentation(
     : { icon: "error", color: "testing.iconFailed" };
 }
 
+/** What the last Check open pages said about a row: a tick when open, and a line for its tooltip. */
+export interface RowPresence {
+  open: boolean;
+  note: string;
+}
+
 export function toNavNodes(
   nodes: readonly ElementNode[],
   statusFor: (node: ElementNode) => CheckResult["status"] | undefined,
   flowStateFor: (
     node: ElementNode,
   ) => "running" | "passed" | "failed" | undefined = () => undefined,
+  presenceFor: (node: ElementNode) => RowPresence | undefined = () => undefined,
 ): NavNode[] {
   return nodes.map((node) => {
     const flowState = flowStateFor(node);
     const presentation = flowState
       ? flowPresentation(flowState)
       : checkPresentation(statusFor(node));
+    const presence = presenceFor(node);
+    const tooltip = node.tooltip ?? node.description;
+    const children = toNavNodes(node.children, statusFor, flowStateFor, presenceFor);
+    // A folder says how many of its rows have a tick, so a collapsed one still shows where they are.
+    const ticked = node.kind === "folder" ? children.filter((child) => child.badge).length : 0;
+    const word = node.children[0]?.kind === "flow" ? " ready" : " open";
     return {
       id: node.id,
       label: node.label,
-      description: node.description,
-      tooltip: node.tooltip ?? node.description,
+      description: ticked ? node.description + " · " + ticked + word : node.description,
+      tooltip: presence ? [tooltip, presence.note].filter(Boolean).join("\n") : tooltip,
       icon: presentation?.icon ?? node.icon,
+      ...(presence?.open
+        ? { badge: node.kind === "flow" ? "Its start page is open" : "Open on screen" }
+        : {}),
       color: presentation?.color,
       context: menuContext(node),
       actions: actionsFor(node),
-      children: toNavNodes(node.children, statusFor, flowStateFor),
+      children,
     };
   });
 }
