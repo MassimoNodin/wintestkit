@@ -20,9 +20,9 @@ whether the application is running; click it for **Launch App**, **Close App**, 
 
 ### Package compatibility
 
-The extension requires `wintestkit>=0.3.0rc7,<0.4.0` and RPC protocol 1. Its minimum is the Python version released with the extension. If installed, `wintestkit-inspector` must match the core package. Prereleases are accepted on the prerelease channel; stable releases reject them.
+The extension requires `wintestkit>=0.3.0rc8,<0.4.0` and RPC protocol 1. Its minimum is the Python version released with the extension. If installed, `wintestkit-inspector` must match the core package. Prereleases are accepted on the prerelease channel; stable releases reject them.
 
-An older or mismatched package blocks Spy and test runs. Select **Upgrade wintestkit to 0.3.0rc7** to install `wintestkit[inspector]==0.3.0rc7` in the selected interpreter and restart the server. A newer backend offers **Update Extension**. After a manual repair, use **Restart Server**.
+An older or mismatched package blocks Spy and test runs. Select **Upgrade wintestkit to 0.3.0rc8** to install `wintestkit[inspector]==0.3.0rc8` in the selected interpreter and restart the server. A newer backend offers **Update Extension**. After a manual repair, use **Restart Server**.
 
 ### Application controls
 
@@ -165,12 +165,47 @@ A **Page Tree | Flows** control switches the list, and the selected tab is remem
   and child pages; shared child pages appear under each parent, not again at the root.
   Elements remain nested under their `within` containers.
   Inline actions highlight/check elements or check a whole page; icons show the last check result.
+  When pages are defined in more than one folder, they are grouped under a row per folder, such
+  as `pages/dialogs` or `pages/components`, with the number of pages in it. Folders start
+  collapsed and remember whether you opened them.
 - **Flows** lists public, module-level Python functions (including async functions) under
-  `flows/` directories, grouped by source file. Private helpers and class methods are omitted.
+  `flows/` directories, grouped by source file, and by folder when they live in more than one.
+  Private helpers and class methods are omitted.
   Flows are ordinary Python helpers, not tests. A flow whose only required parameter is `app`
   (such as `tour_calculator(app)`) has a **Run Flow** button. It calls the flow with the running
   application, shows a spinner while it runs and a pass or fail icon afterwards, and reports an
   exception as a failed run. Flows that need other arguments have no Run button.
+
+### Which pages are open
+
+**Check open pages**, at the top of both tabs, looks once in the running app for every page and
+ticks the ones that are open. A flow gets a tick when the page it starts on is open, so you can see
+which flows you can run from where the app is now. A folder row counts its ticks (`2 pages · 1
+open`), so a collapsed folder still shows where they are. While it runs the button reads **Stop
+checking (12/140)** and the ticks fill in as it goes; a click stops it. Hover a row to see what
+was found and when.
+
+Once a check has run, the button splits in two: **Recheck** looks again, and **Show only open**
+filters both tabs to the open pages and the flows that start on one. **Clear results** removes the
+ticks. The check does not update by itself: press **Recheck** after the app moves on.
+
+A page counts as open when its window is found and so is its anchor: its `root` for a component,
+else the first element it declares, else its first mounted component that has a root. A page that
+declares nothing of its own, such as one that only narrows a base page, uses its base page's
+anchor, so it is ticked whenever the base page is. Collections (`Elements`) are never anchors,
+because an empty list is normal on an open page. A mounted component's row under its page has no
+tick of its own.
+
+Each page costs one quick lookup without waiting. A page whose window is closed is answered in a
+few milliseconds; a page inside a window that is open but does not show it takes a full search of
+that window, which in a large WPF window can take over a second. Pages are checked five at a time,
+so Highlight and Check exists still answer between batches.
+
+A flow's start page is read from its code, without running it: a parameter typed as a page
+(`def edit(app, page: SettingsPage)`), else the first page class the flow creates, else the first
+one a helper it calls creates (a function in the same file or one it imports, two calls deep).
+`open_page` in the Calculator example starts on `CalculatorWindow`, and `tour_calculator`,
+which calls `open_page`, does too. A flow whose start page can't be read never gets a tick.
 
 Click an entry to open its definition. **Refresh** on the Explorer title reloads discovery.
 Entries are grouped by project in multi-project workspaces. Discovery updates while you type

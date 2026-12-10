@@ -154,7 +154,7 @@ describe("server manager", () => {
   });
   it.each([
     ["Update Extension", "wintestkit.updateExtension"],
-    ["Upgrade wintestkit to 0.3.0rc7", "wintestkit.installCompatiblePackage"],
+    ["Upgrade wintestkit to 0.3.0rc8", "wintestkit.installCompatiblePackage"],
     ["Choose Interpreter", "wintestkit.selectInterpreter"],
   ])("routes the %s recovery action", async (choice, command) => {
     mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });

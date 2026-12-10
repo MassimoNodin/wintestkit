@@ -206,6 +206,54 @@ def test_page_check_captures_every_found_element(tmp_path, monkeypatch):
     assert captured == [result["qualname"] for result in results]
 
 
+def test_page_presence_checks_each_page_in_order(tmp_path, monkeypatch):
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    (tmp_path / "page.py").write_text(
+        (tmp_path / "page.py").read_text(encoding="utf-8")
+        + "class Gone(Page):\n"
+        + "    missing = Element(['ControlType', 'Name'], ['Button', 'Missing'])\n",
+        encoding="utf-8",
+    )
+    pages = [{"file": "page.py", "page": "Gone"}, {"file": "page.py", "page": "Main"}]
+    results = request(server, output, "page.presence", {"pages": pages})["result"]["results"]
+    assert [(r["page"], r["status"], r.get("anchor")) for r in results] == [
+        ("Gone", "absent", "missing"),
+        ("Main", "present", "ok"),
+    ]
+    assert results[0]["file"] == (tmp_path / "page.py").resolve().as_posix()
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        [],
+        [{"file": "page.py"}],
+        [{"file": "page.py", "page": ""}],
+        [{"file": "page.py", "page": "Main", "extra": 1}],
+        ["page.py::Main"],
+        [{"file": "page.py", "page": "Main"}] * 51,
+        "page.py",
+    ],
+)
+def test_page_presence_rejects_bad_page_lists(tmp_path, monkeypatch, pages):
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    assert request(server, output, "page.presence", {"pages": pages})["error"]["code"] == -32602
+
+
+def test_page_presence_needs_a_running_app(tmp_path, monkeypatch):
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    monkeypatch.setattr(
+        server,
+        "_app",
+        lambda required=True: (_ for _ in ()).throw(AppNotRunningError("App is not running.")),
+    )
+    pages = [{"file": "page.py", "page": "Main"}]
+    assert request(server, output, "page.presence", {"pages": pages})["error"]["code"] == -32002
+
+
 def test_methods_and_nodes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     server, output, button = make_server(tmp_path, monkeypatch)
     assert (

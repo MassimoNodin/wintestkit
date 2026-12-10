@@ -27,6 +27,18 @@ export interface UnusedToolsState {
   filtering: boolean;
 }
 
+/**
+ * What the Check open pages tools show: progress while it runs, and once it has results Recheck
+ * plus the Show only open filter.
+ */
+export interface PresenceToolsState {
+  running: boolean;
+  done: number;
+  total: number;
+  checked: boolean;
+  filtering: boolean;
+}
+
 export function renderBody(input: {
   nodes: readonly NavNode[];
   expanded: ReadonlySet<string>;
@@ -39,31 +51,37 @@ export function renderBody(input: {
   if (!input.nodes.length)
     return input.welcome ? `<div class="empty"><p>${escapeText(input.welcome)}</p></div>` : "";
   return input.nodes
-    .map((node) => renderItem(node, input.expanded, input.focusId))
+    .map((node) => renderItem(node, input.expanded, input.focusId, false))
     .join("");
 }
 
-/** Pages and flows are the top-level rows: tall, with a divider between them. */
-function rowClass(section: unknown): string {
-  return section === "page"
-    ? " page-item"
-    : section === "flow"
-      ? " flow-item"
-      : section === "project"
-        ? " project-item"
-        : "";
+/**
+ * Pages and flows that are not inside another page are entries: tall rows with a divider between
+ * them, at the top, in a project or in a folder.
+ */
+function rowClass(section: unknown, insidePage: boolean): string {
+  const kind =
+    section === "page"
+      ? " page-item"
+      : section === "flow"
+        ? " flow-item"
+        : section === "project"
+          ? " project-item"
+          : section === "folder"
+            ? " folder-item"
+            : "";
+  return kind + (!insidePage && (section === "page" || section === "flow") ? " entry" : "");
 }
 
 function renderItem(
   node: NavNode,
   expanded: ReadonlySet<string>,
   focusId: string | undefined,
+  insidePage: boolean,
 ): string {
   const open = expanded.has(node.id) && node.children.length > 0;
   const selected = node.id === focusId;
-  const accessible = node.description
-    ? node.label + ", " + node.description
-    : node.label;
+  const accessible = [node.label, node.badge, node.description].filter(Boolean).join(", ");
   const tooltip = [...new Set([node.label, node.description, node.tooltip].filter(Boolean))].join("\n");
   const twist = node.children.length
     ? `<button type="button" class="twist" tabindex="-1" data-twist="true" aria-label="${escapeAttribute(
@@ -83,11 +101,12 @@ function renderItem(
     .join("");
   const children = open
     ? `<div role="group" class="group">${node.children
-        .map((child) => renderItem(child, expanded, focusId))
+        .map((child) => renderItem(child, expanded, focusId, insidePage || node.context.webviewSection === "page"))
         .join("")}</div>`
     : "";
+  const icon = node.icon === "folder" && open ? "folder-opened" : node.icon;
   return (
-    `<div role="treeitem" class="item${rowClass(node.context.webviewSection)}${node.children.length ? "" : " leaf"}" data-id="${escapeAttribute(node.id)}" ` +
+    `<div role="treeitem" class="item${rowClass(node.context.webviewSection, insidePage)}${node.children.length ? "" : " leaf"}" data-id="${escapeAttribute(node.id)}" ` +
     `aria-label="${escapeAttribute(accessible)}" ` +
     `title="${escapeAttribute(tooltip)}" ` +
     (node.children.length
@@ -96,7 +115,10 @@ function renderItem(
     `aria-selected="${selected ? "true" : "false"}" tabindex="${selected ? "0" : "-1"}" ` +
     `data-vscode-context="${escapeAttribute(JSON.stringify(node.context))}">` +
     `<div class="line" title="${escapeAttribute(tooltip)}">${twist}` +
-    `<span class="codicon codicon-${escapeAttribute(node.icon)}${node.icon === "loading" ? " codicon-modifier-spin" : ""} icon${color}" aria-hidden="true"></span>` +
+    `<span class="codicon codicon-${escapeAttribute(icon)}${icon === "loading" ? " codicon-modifier-spin" : ""} icon${color}" aria-hidden="true"></span>` +
+    (node.badge
+      ? `<span class="codicon codicon-check presence" title="${escapeAttribute(node.badge)}" aria-hidden="true"></span>`
+      : "") +
     `<span class="label">${escapeText(node.label)}</span>` +
     (node.description
       ? `<span class="desc" title="${escapeAttribute(node.description)}">${escapeText(node.description)}</span>`
@@ -118,9 +140,9 @@ ${CAPTURE_PREVIEW_STYLE}
   border: 1px solid var(--vscode-panel-border, #d7dce3);
   border-radius: 4px;
 }
-#unused-tools { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; margin: 0 10px 6px; }
-#unused-tools[hidden], #unused-tools [hidden] { display: none; }
-#unused-tools .tool {
+#tree-tools { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; margin: 0 10px 6px; }
+#tree-tools[hidden], #tree-tools [hidden] { display: none; }
+#tree-tools .tool {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -134,16 +156,16 @@ ${CAPTURE_PREVIEW_STYLE}
   font-size: 12px;
   cursor: pointer;
 }
-#unused-tools .tool:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
-#unused-tools .tool:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-#unused-tools .tool:disabled { opacity: 0.5; cursor: default; }
-#unused-tools .tool[aria-pressed="true"] {
+#tree-tools .tool:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
+#tree-tools .tool:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+#tree-tools .tool:disabled { opacity: 0.5; cursor: default; }
+#tree-tools .tool[aria-pressed="true"] {
   background: var(--vscode-button-background);
   color: var(--vscode-button-foreground);
 }
-#unused-tools .tool[aria-pressed="true"]:hover { background: var(--vscode-button-hoverBackground); }
-#unused-tools .tool .codicon { font-size: 14px; }
-#unused-tools .badge {
+#tree-tools .tool[aria-pressed="true"]:hover { background: var(--vscode-button-hoverBackground); }
+#tree-tools .tool .codicon { font-size: 14px; }
+#tree-tools .badge {
   min-width: 16px;
   padding: 0 5px;
   border-radius: 8px;
@@ -207,16 +229,17 @@ ${CAPTURE_PREVIEW_STYLE}
 }
 #tree { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 2px 10px 8px 14px; }
 .group { margin-left: 12px; }
-#tree > .page-item > .line,
-#tree > .flow-item > .line,
-#tree > .project-item > .group > .page-item > .line,
-#tree > .project-item > .group > .flow-item > .line { height: 40px; }
-#tree > .page-item + .page-item,
-#tree > .flow-item + .flow-item,
-#tree > .project-item > .group > .page-item + .page-item,
-#tree > .project-item > .group > .flow-item + .flow-item {
+.entry > .line { height: 40px; }
+.entry + .entry {
   border-top: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent));
 }
+/* A folder groups the pages or flows defined in it (pages/dialogs, pages/components, ...). */
+.folder-item > .line { height: 28px; font-weight: 600; }
+.folder-item > .line .desc { font-weight: normal; }
+.folder-item + .folder-item { border-top: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); }
+.icon.codicon-folder, .icon.codicon-folder-opened { color: var(--vscode-icon-foreground, var(--vscode-foreground)); }
+/* The tick of Check open pages: the page is open, or the flow's start page is. */
+.presence { flex: 0 0 auto; margin: 0 4px 0 -2px; font-size: 12px; color: var(--vscode-testing-iconPassed); }
 .page-item > .group { padding-bottom: 6px; }
 /* Dotted trail from a page to its children, as in the Spy's object tree. Only elements below a
    page get it: pages and flows are separate, divided rows. */
@@ -244,8 +267,7 @@ ${CAPTURE_PREVIEW_STYLE}
 .page-item .group > .item.leaf > .line > .spacer { width: 0; }
 .page-item .group > .item.leaf > .line { padding-left: 16px; }
 .page-item .group > .item.leaf::before { width: 15px; }
-#tree > .page-item > .group > .item:first-child::after,
-#tree > .project-item > .group > .page-item > .group > .item:first-child::after { top: -12px; }
+.page-item.entry > .group > .item:first-child::after { top: -12px; }
 .line {
   display: flex;
   align-items: center;
@@ -352,15 +374,41 @@ function observeDescriptions() {
 }
 observeDescriptions();
 ${CAPTURE_PREVIEW_SCRIPT}
-const unusedTools = document.getElementById("unused-tools");
 const unusedScan = document.getElementById("unused-scan");
 const unusedToggle = document.getElementById("unused-toggle");
+const presenceCheck = document.getElementById("presence-check");
+const presenceFilter = document.getElementById("presence-filter");
+const resultsClear = document.getElementById("results-clear");
 unusedScan?.addEventListener("click", () => vscodeApi.postMessage({ type: "unusedScan" }));
 unusedToggle?.addEventListener("click", () => vscodeApi.postMessage({ type: "unusedToggle" }));
-document.getElementById("results-clear")?.addEventListener("click", () => vscodeApi.postMessage({ type: "clearResults" }));
+presenceCheck?.addEventListener("click", () => vscodeApi.postMessage({ type: "presenceCheck" }));
+presenceFilter?.addEventListener("click", () => vscodeApi.postMessage({ type: "presenceFilter" }));
+resultsClear?.addEventListener("click", () => vscodeApi.postMessage({ type: "clearResults" }));
+function paintPresence(state) {
+  if (!presenceCheck) return;
+  const running = !!(state && state.running);
+  const checked = !!(state && state.checked);
+  presenceCheck.querySelector(".codicon").className = "codicon " + (running ? "codicon-debug-stop" : checked ? "codicon-refresh" : "codicon-pass");
+  presenceCheck.querySelector(".tool-label").textContent = running
+    ? "Stop checking (" + state.done + "/" + state.total + ")"
+    : checked ? "Recheck" : "Check open pages";
+  presenceCheck.setAttribute("aria-pressed", running ? "true" : "false");
+  presenceCheck.title = running
+    ? "Stop looking for open pages. Pages already checked keep their ticks."
+    : (checked ? "Check again. " : "") + "Look once in the running app for each page's window and first element. Ticks the pages that are open and the flows that start on one.";
+  if (!presenceFilter) return;
+  presenceFilter.hidden = !checked;
+  const filtering = !!(state && state.filtering);
+  presenceFilter.setAttribute("aria-pressed", filtering ? "true" : "false");
+  presenceFilter.querySelector(".codicon").className = "codicon " + (filtering ? "codicon-filter-filled" : "codicon-filter");
+  presenceFilter.title = filtering
+    ? "Show every page and flow again."
+    : "Show only the open pages, and the flows that start on an open page.";
+}
 function paintUnused(state) {
-  if (!unusedTools || !unusedScan || !unusedToggle) return;
-  unusedTools.hidden = !state;
+  if (!unusedScan || !unusedToggle) return;
+  unusedScan.hidden = !state;
+  unusedToggle.hidden = !state;
   if (!state) return;
   const scanIcon = unusedScan.querySelector(".codicon");
   scanIcon.className = "codicon " + (state.scanning ? "codicon-loading codicon-modifier-spin" : state.scanned ? "codicon-refresh" : "codicon-search");
@@ -416,6 +464,7 @@ function paint(message) {
   }
   tree.setAttribute("aria-label", labels[message.section]);
   paintUnused(message.section === "pages" ? message.unused : undefined);
+  paintPresence(message.presence);
   tree.innerHTML = message.html;
   observeDescriptions();
   const focusable = tree.querySelector("[role='treeitem'][tabindex='0']");
@@ -500,7 +549,7 @@ export function navigationMarkup(options: {
   }).join("");
   return (
     `<div id="navigation"><div id="segments" role="tablist" aria-label="Page Tree and Flows">${tabs}</div>\n` +
-    `<div id="unused-tools" role="toolbar" aria-label="Unused definitions" hidden><button id="unused-scan" type="button" class="tool"><span class="codicon codicon-search" aria-hidden="true"></span><span class="tool-label">Find unused definitions</span></button><button id="unused-toggle" type="button" class="tool" aria-pressed="false" disabled><span class="codicon codicon-eye" aria-hidden="true"></span><span class="tool-label">Show unused</span><span id="unused-count" class="badge" hidden></span></button><button id="results-clear" type="button" class="tool" title="Forget the saved Check exists and Highlight results shown in the editor and tree. They are otherwise kept until the window reloads."><span class="codicon codicon-clear-all" aria-hidden="true"></span><span class="tool-label">Clear results</span></button></div>\n` +
+    `<div id="tree-tools" role="toolbar" aria-label="Page Tree and Flows tools"><button id="presence-check" type="button" class="tool" aria-pressed="false"><span class="codicon codicon-pass" aria-hidden="true"></span><span class="tool-label">Check open pages</span></button><button id="presence-filter" type="button" class="tool" aria-pressed="false" hidden><span class="codicon codicon-filter" aria-hidden="true"></span><span class="tool-label">Show only open</span></button><button id="unused-scan" type="button" class="tool" hidden><span class="codicon codicon-search" aria-hidden="true"></span><span class="tool-label">Find unused definitions</span></button><button id="unused-toggle" type="button" class="tool" aria-pressed="false" disabled hidden><span class="codicon codicon-eye" aria-hidden="true"></span><span class="tool-label">Show unused</span><span id="unused-count" class="badge" hidden></span></button><button id="results-clear" type="button" class="tool" title="Forget the saved Check exists, Highlight and Check open pages results shown in the editor and tree. They are otherwise kept until the window reloads."><span class="codicon codicon-clear-all" aria-hidden="true"></span><span class="tool-label">Clear results</span></button></div>\n` +
     `<div id="tree" role="tree" aria-label="${SECTION_LABEL[options.section]}" tabindex="0">${options.treeHtml}</div></div>` +
     CAPTURE_PREVIEW_MARKUP
   );

@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import type { DiscoveryResult, Range } from "../protocol/generated";
 import { describeLocator, describeWindow } from "../editor/lensModel";
+import { groupByFolder } from "./folderGroups";
 
 export interface ElementNode {
   id: string;
@@ -13,7 +14,8 @@ export interface ElementNode {
     | "element"
     | "elements"
     | "file"
-    | "flow";
+    | "flow"
+    | "folder";
   icon: string;
   children: ElementNode[];
   file?: string;
@@ -23,6 +25,10 @@ export interface ElementNode {
   elementId?: string;
   tooltip?: string;
   runnable?: boolean;
+  /** A component row under the page that mounts it, rather than the component's own row. */
+  mounted?: boolean;
+  /** The page a flow starts on, when discovery could read it from the flow's code. */
+  startPage?: { file: string; page: string; name: string };
 }
 
 export function buildTree(discoveries: DiscoveryResult[]): ElementNode[] {
@@ -166,6 +172,7 @@ export function buildTree(discoveries: DiscoveryResult[]): ElementNode[] {
         id: instanceId,
         label: memberName ? memberName + ": " + entry.name : template.label,
         children,
+        ...(memberName ? { mounted: true } : {}),
       };
     };
     const roots = pages
@@ -178,6 +185,7 @@ export function buildTree(discoveries: DiscoveryResult[]): ElementNode[] {
       if (!represented.has(pageId))
         roots.push(expandPage(pageId, page.id, new Set()));
     }
+    const grouped = groupByFolder(roots, discovery.root, discovery.root, { one: "page", many: "pages" });
     return discoveries.length > 1
       ? [
           {
@@ -186,9 +194,9 @@ export function buildTree(discoveries: DiscoveryResult[]): ElementNode[] {
             description: discovery.root,
             kind: "project" as const,
             icon: "root-folder",
-            children: roots,
+            children: grouped,
           },
         ]
-      : roots;
+      : grouped;
   });
 }

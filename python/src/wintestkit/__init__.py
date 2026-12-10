@@ -8,7 +8,7 @@ from __future__ import annotations
 import importlib
 from typing import TYPE_CHECKING, Any
 
-__version__ = "0.3.0rc7"
+__version__ = "0.3.0rc8"
 
 if TYPE_CHECKING:
     from wintestkit import clipboard as clipboard

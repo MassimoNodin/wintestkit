@@ -80,9 +80,38 @@ describe("project sidebar sections", () => {
         file: "/project/other/steps.py",
       },
     ];
-    expect(buildProjectTree([result]).map((flow) => flow.description)).toEqual([
-      path.relative("/project", "/project/flows/nested/steps.py"),
-      path.relative("/project", "/project/other/steps.py"),
+    // Flows in different folders are grouped by folder; each row then shows just its file name.
+    const folders = buildProjectTree([result]);
+    expect(folders.map((folder) => [folder.kind, folder.label, folder.description])).toEqual([
+      ["folder", "flows/nested", "1 flow"],
+      ["folder", "other", "1 flow"],
+    ]);
+    expect(folders.flatMap((folder) => folder.children.map((flow) => flow.description))).toEqual([
+      "steps.py",
+      "steps.py",
+    ]);
+  });
+  it("keeps flows of one folder ungrouped, with their path", () => {
+    const result = discovery();
+    result.flows = [result.flows![0], { ...result.flows![0], id: "flows/navigation.py::tour", name: "tour" }];
+    expect(buildProjectTree([result]).map((flow) => [flow.kind, flow.description])).toEqual([
+      ["flow", path.relative("/project", "/project/flows/navigation.py")],
+      ["flow", path.relative("/project", "/project/flows/navigation.py")],
+    ]);
+  });
+  it("links a flow to the page it starts on", () => {
+    const result = discovery();
+    result.pages = [{
+      id: "pages/main.py::Main", name: "Main", qualname: "Main", file: "/project/pages/main.py",
+      bases: ["Page"], range, nameRange: range, elements: [],
+    }];
+    result.flows = [
+      { ...result.flows![0], startPage: "pages/main.py::Main" },
+      { ...result.flows![0], id: "flows/navigation.py::lost", name: "lost", startPage: "pages/gone.py::Gone" },
+    ];
+    expect(buildProjectTree([result]).map((flow) => flow.startPage)).toEqual([
+      { file: "/project/pages/main.py", page: "Main", name: "Main" },
+      undefined,
     ]);
   });
 });

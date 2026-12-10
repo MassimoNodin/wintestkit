@@ -73,6 +73,11 @@ def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: 
         ),
         ("page.check", {"file": "page.py", "page": "Main"}, "PageCheckResult"),
         (
+            "page.presence",
+            {"pages": [{"file": "page.py", "page": "Main"}]},
+            "PagePresenceResult",
+        ),
+        (
             "element.check",
             {"file": "page.py", "qualname": "Main.ok"},
             "ElementCheckResult",

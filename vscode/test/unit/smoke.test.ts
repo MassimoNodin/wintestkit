@@ -159,6 +159,14 @@ vi.mock("../../src/editor/flowRuns", () => ({
     dispose() {}
   },
 }));
+vi.mock("../../src/editor/pagePresence", () => ({
+  PagePresenceStore: class {
+    constructor() {
+      mocks.registerCommand("wintestkit.checkOpenPages", () => {});
+    }
+    dispose() {}
+  },
+}));
 vi.mock("../../src/editor/checkAfterFlow", () => ({
   CheckAfterFlow: class {
     constructor() {

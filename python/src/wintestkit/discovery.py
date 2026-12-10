@@ -166,9 +166,10 @@ class FlowEntry:
     name_range: Range
     runnable: bool = False
     parameters: list[dict[str, Any]] | None = None
+    start_page: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "id": self.id,
             "file": self.file,
             "name": self.name,
@@ -177,6 +178,9 @@ class FlowEntry:
             "runnable": self.runnable,
             "parameters": self.parameters or [],
         }
+        if self.start_page is not None:
+            data["startPage"] = self.start_page
+        return data
 
 
 def _flow_parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[dict[str, Any]]:
@@ -219,6 +223,61 @@ def _flow_parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[dict[
             item["default"] = value
         output.append(item)
     return output
+
+
+# How many helper calls deep a flow's start page is looked for: ``tour -> open_page -> Page(app)``.
+_START_PAGE_HELPER_DEPTH = 2
+
+
+def _flow_start_page(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    source: _Source,
+    index: _Index,
+    depth: int = 0,
+    seen: frozenset[tuple[str, str]] = frozenset(),
+) -> str | None:
+    """Id of the page a flow starts on, read from its code without running it.
+
+    A parameter typed as a page says it; otherwise the first page class the flow calls, in source
+    order, or failing that the first one a helper it calls (its own module's or an imported
+    function) starts on.
+    """
+    key = (source.rel, node.name)
+    if key in seen:
+        return None
+    seen |= {key}
+
+    def page_id(expression: ast.expr) -> str | None:
+        if not isinstance(expression, ast.Name | ast.Attribute):
+            return None
+        info = index.resolve_in(source, expression)
+        return f"{info.source.rel}::{info.qualname}" if info and index.is_page(info) else None
+
+    arguments = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+    for argument in arguments:
+        found = page_id(argument.annotation) if argument.annotation is not None else None
+        if found:
+            return found
+    calls = sorted(
+        (
+            call
+            for statement in node.body
+            for call in ast.walk(statement)
+            if isinstance(call, ast.Call)
+        ),
+        key=lambda call: (call.lineno, call.col_offset),
+    )
+    for call in calls:
+        found = page_id(call.func)
+        if found:
+            return found
+        if depth < _START_PAGE_HELPER_DEPTH and isinstance(call.func, ast.Name):
+            helper = index.function(source, call.func.id)
+            if helper is not None:
+                found = _flow_start_page(helper[1], helper[0], index, depth + 1, seen)
+                if found:
+                    return found
+    return None
 
 
 def _editor_runnable(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
@@ -627,17 +686,34 @@ class _Index:
         return None
 
     def resolve_class(self, info: _ClassInfo, expression: ast.expr) -> _ClassInfo | None:
+        return self.resolve_in(info.source, expression)
+
+    def resolve_in(self, source: _Source, expression: ast.expr) -> _ClassInfo | None:
+        """The project class ``expression`` names in ``source``, through its imports."""
         text = ast.unparse(expression)
-        symbol = self.reference(info.source, text)
+        symbol = self.reference(source, text)
         resolved = self.resolve_symbol(symbol)
         if resolved is not None:
             return resolved
         candidates = self.by_name.get(text, [])
         return (
             candidates[0]
-            if len(candidates) == 1 and symbol == self.module_name(info.source) + "." + text
+            if len(candidates) == 1 and symbol == self.module_name(source) + "." + text
             else None
         )
+
+    def function(
+        self, source: _Source, name: str
+    ) -> tuple[_Source, ast.FunctionDef | ast.AsyncFunctionDef] | None:
+        """The module-level function ``name`` calls in ``source``: its own, or one it imports."""
+        module, _, function = self.reference(source, name).rpartition(".")
+        target = self.sources.get(module)
+        if target is None or target.tree is None:
+            return None
+        for node in target.tree.body:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == function:
+                return target, node
+        return None
 
     def element_class_kind(
         self, info: _ClassInfo, seen: frozenset[int] = frozenset()
@@ -1279,6 +1355,7 @@ def discover(
                     name_range=source.name_range(node),
                     runnable=_editor_runnable(node),
                     parameters=_flow_parameters(node),
+                    start_page=_flow_start_page(node, source, index),
                 )
                 for node in source.tree.body
                 if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)

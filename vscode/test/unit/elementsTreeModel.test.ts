@@ -146,6 +146,32 @@ describe("Elements tree model", () => {
     expect(standard.children[0].label).toBe("shared: Shared");
     expect(shared.label).toBe("shared: Shared");
     expect(standard.children[0].id).not.toBe(shared.id);
+    // Only the mounted copies are marked: Check open pages ticks a page's own row, not a mount.
+    expect([tree[0].mounted, standard.mounted, shared.mounted]).toEqual([undefined, true, true]);
+  });
+  it("groups pages by the folder they are defined in", () => {
+    const result = discovery([]);
+    const page = (name: string, file: string) => ({ ...result.pages[0], id: name, name, qualname: name, file });
+    result.pages = [
+      page("Settings", "C:/demo/pages/dialogs/settings.py"),
+      page("Main", "C:/demo/pages/main.py"),
+      page("About", "C:/demo/pages/dialogs/about.py"),
+      page("Toolbar", "C:/demo/pages/components/toolbar.py"),
+    ];
+    const tree = buildTree([result]);
+    expect(tree.map((node) => [node.kind, node.label, node.description, node.icon])).toEqual([
+      ["folder", "pages", "1 page", "folder"],
+      ["folder", "pages/components", "1 page", "folder"],
+      ["folder", "pages/dialogs", "2 pages", "folder"],
+    ]);
+    expect(tree[2].children.map((node) => [node.label, node.description])).toEqual([
+      ["About", "about.py"],
+      ["Settings", "settings.py"],
+    ]);
+    const other = buildTree([result, { ...result, root: "C:/other" }]);
+    expect(other[0].kind).toBe("project");
+    expect(other[0].children.map((node) => node.label)).toEqual(["pages", "pages/components", "pages/dialogs"]);
+    expect(new Set(other.flatMap((project) => project.children.map((node) => node.id))).size).toBe(6);
   });
 });
 describe("Window actions", () => {

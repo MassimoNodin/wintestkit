@@ -620,8 +620,8 @@ describe("leaf rows under a page", () => {
   it("marks only rows without children as leaves", () => {
     const html = body(new Set(["parent"]));
     expect(html).toMatch(/class="item leaf"[^>]*data-id="child"/);
-    expect(html).toMatch(/class="item page-item leaf"[^>]*data-id="other"/);
-    expect(html).toMatch(/class="item page-item"[^>]*data-id="parent"/);
+    expect(html).toMatch(/class="item page-item entry leaf"[^>]*data-id="other"/);
+    expect(html).toMatch(/class="item page-item entry"[^>]*data-id="parent"/);
   });
   it("narrows the chevron gap only for nested leaves, not for root rows", () => {
     const css = /<style[^>]*>([\s\S]*?)<\/style>/.exec(
