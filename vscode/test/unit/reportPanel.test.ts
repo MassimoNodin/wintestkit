@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
           html: string;
           onDidReceiveMessage: (handler: (message: unknown) => void) => void;
           asWebviewUri: (uri: { fsPath: string }) => { toString: () => string };
+          cspSource: string;
         };
         onDidDispose: (handler: () => void) => void;
         reveal: () => void;
@@ -42,6 +43,7 @@ vi.mock("vscode", () => ({
             mocks.message = handler;
           },
           asWebviewUri: (uri) => ({ toString: () => "vscode-resource://" + uri.fsPath.replace(/\\/g, "/") }),
+          cspSource: "vscode-resource:",
         },
         onDidDispose: (handler) => { onDispose = handler; },
         reveal: () => {},
@@ -143,6 +145,7 @@ describe("report panel", () => {
     await reports().preview(path.join(dir, "index.html"));
     expect(mocks.panel?.webview.html).toContain('"id":"t.py::a"');
     expect(mocks.panel?.webview.html).toContain("<base href=");
+    expect(mocks.panel?.webview.html).toContain("img-src vscode-resource: data: blob:");
     expect(mocks.panel?.webview.html).not.toContain("__WTK_DATA__");
   });
 

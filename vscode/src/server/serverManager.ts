@@ -317,6 +317,12 @@ export class ServerManager implements vscode.Disposable {
     }
     return this.get(project);
   }
+  /** Restarts a server that was started, so it picks up new settings; one never started is left alone. */
+  async restartIfStarted(project: Project): Promise<ServerConnection | undefined> {
+    const entry = this.entries.get(project.root.toString());
+    if (!entry || entry.state === "stopped") return undefined;
+    return this.restart(project);
+  }
   async restartUsingInterpreter(python: string): Promise<void> {
     const projects = [...this.entries.values()]
       .filter((entry) => entry.python === python && entry.state !== "stopped")

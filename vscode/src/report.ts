@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import * as path from "node:path";
@@ -34,14 +35,24 @@ export function isReportTheme(value: unknown): value is ReportTheme {
  * Points the report's relative screenshot and replay-frame paths at the folder it was written to, and
  * passes on the theme the user last picked in the report.
  */
-export function previewHtml(html: string, baseHref: string, theme?: ReportTheme, testId?: string): string {
+export function previewHtml(html: string, baseHref: string, theme?: ReportTheme, testId?: string, cspSource?: string): string {
+  // In the editor the page may load images only from its own folder and run only its own scripts,
+  // so text from the app under test can never become a request or a script.
+  const nonce = cspSource ? randomBytes(16).toString("base64") : undefined;
+  const policy = cspSource
+    ? `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; ` +
+      `img-src ${cspSource} data: blob:; media-src ${cspSource} data: blob:; font-src ${cspSource} data:; ` +
+      `style-src ${cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}';">`
+    : "";
   const base =
+    policy +
     `<base href="${baseHref.replace(/"/g, "&quot;")}">` +
     (theme ? `<meta name="wtk-theme" content="${theme}">` : "") +
     (testId ? `<meta name="wtk-test" content="${encodeURIComponent(testId)}">` : "");
-  return /<head[^>]*>/i.test(html)
-    ? html.replace(/<head[^>]*>/i, (head) => head + base)
-    : base + html;
+  const page = nonce ? html.replace(/<script(?=[\s>])/gi, `<script nonce="${nonce}"`) : html;
+  return /<head[^>]*>/i.test(page)
+    ? page.replace(/<head[^>]*>/i, (head) => head + base)
+    : base + page;
 }
 
 /**
@@ -123,8 +134,10 @@ export class Reports {
     private readonly state?: vscode.Memento,
     private readonly templateFile?: string,
     private readonly waitMs = 15000,
+    /** Where this workspace's runs are kept; preferences such as the report theme stay in `state`. */
+    historyState: vscode.Memento | undefined = state,
   ) {
-    this.history = new RunHistory(state);
+    this.history = new RunHistory(historyState);
     this.history.onDidChange((removed) => {
       if (removed) this.forget(removed);
       this.listeners.forEach((listener) => listener());
@@ -248,6 +261,7 @@ export class Reports {
       base.endsWith("/") ? base : base + "/",
       isReportTheme(theme) ? theme : undefined,
       testId,
+      this.panel.webview.cspSource,
     );
   }
 

@@ -2389,6 +2389,22 @@ describe("review fixes for the Spy and Properties webviews", () => {
     expect(sidebar.errors.concat(panel.errors)).toEqual([]);
   });
 
+  it("says when a refresh could not reload a node's children and reloads it in full on Try again", () => {
+    const view = open("spy-view");
+    const { child } = tree();
+    view.send({ type: "state", hasProject: true }, { type: "roots", nodes: [windowNode] }, { type: "children", nodeId: "win", nodes: [child], expanded: true });
+    view.posts.length = 0;
+    view.send({ type: "rootsDiff", nodes: [windowNode], revision: 1, refresh: true }, { type: "childrenDiff", nodeId: "win", nodes: [], revision: 1, blocked: { code: "childrenIncomplete", hint: "Some items could not be loaded. Try again." } });
+    expect(view.text("#tree")).toContain("UIAObject(\"Pane\")");
+    expect(view.text("#tree")).toContain("Some items could not be loaded.");
+    (view.visibleButtons("Try again")[0] as HTMLButtonElement).click();
+    expect(view.posts).toContainEqual({ type: "expand", nodeId: "win" });
+    // The full reload is the one that may empty the node.
+    view.send({ type: "children", nodeId: "win", nodes: [] });
+    expect(view.text("#tree")).not.toContain("UIAObject(\"Pane\")");
+    expect(view.text("#tree")).not.toContain("could not be loaded");
+  });
+
   it("does not let the sidebar's stale copy clear the selection or overwrite the remembered expansion", () => {
     const sidebar = open("properties-view");
     const { child, leaf } = tree();

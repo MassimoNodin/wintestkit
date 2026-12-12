@@ -3,7 +3,7 @@ import * as net from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import type { RunEvent } from "../../src/protocol/generated";
 import { EventMapper, terminalText } from "../../src/testing/eventMapper";
-import { EventServer } from "../../src/testing/eventServer";
+import { EventServer, MAX_EVENT_BYTES } from "../../src/testing/eventServer";
 
 const events = readFileSync(
   "../python/tests/contract/fixtures/events.ndjson",
@@ -86,6 +86,29 @@ describe("test event mapping", () => {
   });
   it("normalizes newlines without doubling CRLF", () => {
     expect(terminalText("first\nsecond\r\n")).toBe("first\r\nsecond\r\n");
+  });
+  it("skips one oversized event and keeps reading the events after it", async () => {
+    const received: RunEvent[] = [];
+    const error = vi.fn();
+    const skipped = vi.fn();
+    const listener = new EventServer((event) => received.push(event), error, skipped);
+    try {
+      const url = new URL(await listener.listen());
+      const client = net.connect(Number(url.port), url.hostname);
+      await new Promise<void>((resolve) => client.once("connect", resolve));
+      const line = (event: object) => JSON.stringify(event) + "\n";
+      const huge = line({ event: "test_output", time: 0, id: "a", stream: "stdout", text: "x".repeat(MAX_EVENT_BYTES) });
+      client.write(line({ event: "test_start", time: 0, id: "a" }));
+      // Sent in pieces, as a socket delivers it, so the limit is crossed mid-line.
+      for (let start = 0; start < huge.length; start += 1024 * 1024) client.write(huge.slice(start, start + 1024 * 1024));
+      client.end(line({ event: "test_end", time: 1, id: "a", outcome: "passed", duration: 1, screenshots: [] }));
+      await listener.drain();
+      expect(received.map((event) => event.event)).toEqual(["test_start", "test_end"]);
+      expect(skipped).toHaveBeenCalledOnce();
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      listener.dispose();
+    }
   });
   it("receives chunked Unicode NDJSON on a loopback ephemeral port", async () => {
     const received: RunEvent[] = [];

@@ -2,6 +2,9 @@ import * as net from "node:net";
 import type { RunEvent } from "../protocol/generated";
 import { LineSplitter } from "../server/jsonrpc";
 
+/** The largest single event read; a test's captured output is sent as one. */
+export const MAX_EVENT_BYTES = 8 * 1024 * 1024;
+
 export class EventServer {
   private readonly server = net.createServer((socket) => this.accept(socket));
   private socket?: net.Socket;
@@ -14,6 +17,8 @@ export class EventServer {
   constructor(
     private readonly event: (event: RunEvent) => void,
     private readonly error: (error: unknown) => void,
+    /** An event too large to read was dropped; the run goes on. */
+    private readonly skipped?: (message: string) => void,
   ) {}
   async listen(): Promise<string> {
     await new Promise<void>((resolve, reject) => {
@@ -38,7 +43,6 @@ export class EventServer {
     this.socket = socket;
     let bytes = 0;
     const splitter = new LineSplitter((line) => {
-      bytes = 0;
       try {
         const value: unknown = JSON.parse(line);
         if (
@@ -53,14 +57,27 @@ export class EventServer {
         this.error(error);
       }
     });
+    // One oversized event, usually a test's captured output, is skipped up to its newline; the
+    // events after it, such as that test's result, still arrive.
+    let skipping = false;
     socket.on("data", (chunk: Buffer) => {
-      bytes += chunk.length;
-      if (bytes > 8 * 1024 * 1024) {
-        this.error(new Error("Test event exceeded 8 MiB"));
-        socket.destroy();
-        return;
+      let start = 0;
+      while (start < chunk.length) {
+        const newline = chunk.indexOf(10, start);
+        const end = newline < 0 ? chunk.length : newline + 1;
+        if (skipping) {
+          if (newline >= 0) skipping = false;
+        } else if (bytes + (end - start) > MAX_EVENT_BYTES) {
+          splitter.discard();
+          bytes = 0;
+          skipping = newline < 0;
+          this.skipped?.(`A test event over ${MAX_EVENT_BYTES / 1024 / 1024} MiB was skipped, usually because a test printed too much output.`);
+        } else {
+          splitter.push(chunk.subarray(start, end));
+          bytes = newline >= 0 ? 0 : bytes + (end - start);
+        }
+        start = end;
       }
-      splitter.push(chunk);
     });
     socket.on("error", this.error);
     socket.on("end", () => splitter.end());

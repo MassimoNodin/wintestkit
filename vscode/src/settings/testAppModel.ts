@@ -191,7 +191,7 @@ const MODES: Record<
     title: "Launch for tests",
     codicon: "rocket",
     description:
-      "Start a fresh app for every test and close it afterwards. A copy that is already running is closed first.",
+      "Start a fresh app for every test and close it afterwards. A copy that is already running is used, or closed first when Close running copy before launch is on.",
   },
 };
 

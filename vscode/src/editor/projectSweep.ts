@@ -3,9 +3,24 @@ import { normalizedPath, type Projects } from "../projects";
 import type { DiscoveryStore } from "../discovery/store";
 import type { ServerManager } from "../server/serverManager";
 import { readConfiguration } from "../settings/files";
-import type { FlowEntry, PageCheckResult, PageEntry, FlowRunResult } from "../protocol/generated";
+import type { AppStatusResult, FlowEntry, PageCheckResult, PageEntry, FlowRunResult } from "../protocol/generated";
 import { pageCheckTimeoutMs } from "./checkTimeout";
 import { rememberedPageFlows, type Binding } from "./checkAfterFlow";
+import { recoverStoppedApp } from "./appRecovery";
+import { RpcError, type JsonRpcClient } from "../server/jsonrpc";
+import { saveExecutionSources } from "../testing/saveSources";
+
+const CANCELLED = Symbol("cancelled");
+
+/** Whether a failure came from the app having gone, from its error or by asking the server. */
+async function appGone(client: JsonRpcClient, error?: unknown): Promise<boolean> {
+  if (error instanceof RpcError && error.code === -32002) return true;
+  try {
+    return !(await client.request<AppStatusResult>("app.status", {})).running;
+  } catch {
+    return false;
+  }
+}
 
 export function classifySweepBindings(
   bindings: readonly Binding[],
@@ -83,9 +98,13 @@ export class ProjectSweep implements vscode.Disposable {
       pages,
       discovery.flows ?? [],
     );
+    // Flows run the Python files on disk, as a test run or Run Flow does.
+    if (!(await saveExecutionSources(this.projects, project))) return;
     const entries: string[] = [];
     const problems: { uri: vscode.Uri; diagnostic: vscode.Diagnostic }[] = [];
     let cancelled = false;
+    let appStopped = false;
+    let unvisited = 0;
     await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
@@ -93,9 +112,27 @@ export class ProjectSweep implements vscode.Disposable {
         cancellable: true,
       },
       async (progress, token) => {
-      const subscription = token.onCancellationRequested(() => { cancelled = true; });
+      let cancel!: () => void;
+      const cancellation = new Promise<typeof CANCELLED>((resolve) => {
+        cancel = () => resolve(CANCELLED);
+      });
+      const subscription = token.onCancellationRequested(() => {
+        cancelled = true;
+        cancel();
+      });
+      // Cancel stops waiting at once; a flow already running still finishes in the app.
+      const untilCancelled = <T>(request: Promise<T>) => Promise.race([request, cancellation]);
       try {
         const connection = await this.servers.get(project);
+        // Another page can only fail the same way once the app has gone, so stop and offer to start it.
+        const stopIfGone = async (index: number, error?: unknown): Promise<"retry" | "stop" | "continue"> => {
+          if (!(await appGone(connection.client, error))) return "continue";
+          // A launch that fails shows its own message; the sweep then stops and still writes its report.
+          if (await recoverStoppedApp(project, this.servers).catch(() => false)) return "retry";
+          appStopped = true;
+          unvisited = supported.length - index;
+          return "stop";
+        };
         for (let index = 0; index < supported.length; index++) {
           if (cancelled) break;
           const binding = supported[index];
@@ -104,9 +141,9 @@ export class ProjectSweep implements vscode.Disposable {
             message: `Navigating to ${binding.page} (${index + 1}/${supported.length})`,
             increment: supported.length ? 100 / supported.length : 0,
           });
-          let flow: FlowRunResult;
+          let flow: FlowRunResult | typeof CANCELLED;
           try {
-            flow = await connection.client.request<FlowRunResult>(
+            flow = await untilCancelled(connection.client.request<FlowRunResult>(
               "flow.run",
               {
                 file: binding.flowFile,
@@ -114,31 +151,43 @@ export class ProjectSweep implements vscode.Disposable {
                 arguments: {},
               },
               10 * 60 * 1000,
-            );
+            ));
           } catch (error) {
+            const next = await stopIfGone(index, error);
+            if (next === "retry") { index--; continue; }
+            if (next === "stop") break;
             entries.push(`- ${binding.page}: flow ${binding.flowName} failed: ${String(error)}`);
             continue;
+          }
+          if (flow === CANCELLED) {
+            entries.push(`- ${binding.page}: cancelled while flow ${binding.flowName} was running; it may still finish in the app.`);
+            break;
           }
           if (flow.status !== "passed") {
             entries.push(
               `- ${binding.page}: flow ${binding.flowName} failed: ${flow.message ?? "unknown error"}`,
             );
+            if ((await stopIfGone(index + 1)) === "stop") break;
             continue;
           }
           if (cancelled) break;
-          let result: PageCheckResult;
+          let result: PageCheckResult | typeof CANCELLED;
           try {
-            result = await connection.client.request<PageCheckResult>(
+            result = await untilCancelled(connection.client.request<PageCheckResult>(
               "page.check",
               { file: binding.file, page: binding.page },
               pageCheckTimeoutMs(
                 pages.find((page) => normalizedPath(page.file) === normalizedPath(binding.file) && page.qualname === binding.page)?.elements.length ?? 0,
               ),
-            );
+            ));
           } catch (error) {
+            const next = await stopIfGone(index, error);
+            if (next === "retry") { index--; continue; }
+            if (next === "stop") break;
             entries.push(`- ${binding.page}: check failed: ${String(error)}`);
             continue;
           }
+          if (result === CANCELLED) break;
           const busy = result.results.filter((item) => item.status === "not_responding");
           const failures = result.results.filter((item) => item.status !== "found" && item.status !== "not_responding");
           entries.push(
@@ -185,7 +234,7 @@ export class ProjectSweep implements vscode.Disposable {
       "",
       `Project: ${project.root.fsPath}`,
       `Completed: ${new Date().toISOString()}`,
-      `Status: ${cancelled ? "Cancelled" : "Complete"}`,
+      `Status: ${cancelled ? "Cancelled" : appStopped ? `Stopped: the app is not running (${unvisited} of ${supported.length} pages not visited)` : "Complete"}`,
       "",
       "## Results",
       ...(entries.length ? entries : ["- No remembered reach flows were run."]),
@@ -203,7 +252,7 @@ export class ProjectSweep implements vscode.Disposable {
     await vscode.workspace.fs.createDirectory(vscode.Uri.joinPath(project.root, "wtk-report"));
     await vscode.workspace.fs.writeFile(uri, Buffer.from(report, "utf8"));
     await vscode.window.showInformationMessage(
-      `Project sweep ${cancelled ? "cancelled" : "complete"}. ${entries.length} flows run; ${skipped.length} pages skipped. Problems and report updated.`,
+      `Project sweep ${cancelled ? "cancelled" : appStopped ? "stopped because the app is not running" : "complete"}. ${entries.length} flows run; ${skipped.length} pages skipped. Problems and report updated.`,
     );
     await vscode.commands.executeCommand("vscode.open", uri);
   }

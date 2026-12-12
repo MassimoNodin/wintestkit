@@ -39,6 +39,39 @@ const realIo: HistoryIo = {
   remove: (dir) => rm(dir, { recursive: true, force: true }),
 };
 
+function within(dir: string, folder: string): boolean {
+  const relative = path.relative(folder, dir);
+  return (
+    !!relative &&
+    relative !== ".." &&
+    !relative.startsWith(".." + path.sep) &&
+    !path.isAbsolute(relative)
+  );
+}
+
+/**
+ * Moves the runs of this workspace's folders from the history every window used to share into this
+ * workspace's own. A shared history let one window's retention delete another workspace's reports.
+ */
+export function adoptRunHistory(
+  shared: HistoryState | undefined,
+  workspace: HistoryState | undefined,
+  folders: readonly string[],
+): void {
+  const saved = shared?.get<Record<string, RunEntry>>(KEY);
+  if (!shared || !workspace || !saved || !folders.length) return;
+  const mine: Record<string, RunEntry> = {};
+  const others: Record<string, RunEntry> = {};
+  for (const [name, entry] of Object.entries(saved)) {
+    const dirs = Object.values(entry.projects ?? {}).map((project) => project.dir);
+    const ours = dirs.length > 0 && dirs.every((dir) => folders.some((folder) => within(dir, folder)));
+    (ours ? mine : others)[name] = entry;
+  }
+  if (!Object.keys(mine).length) return;
+  void workspace.update(KEY, { ...(workspace.get<Record<string, RunEntry>>(KEY) ?? {}), ...mine });
+  void shared.update(KEY, Object.keys(others).length ? others : undefined);
+}
+
 /** `<project>/<report dir>/runs/<run name made safe for a path>`. */
 export function runDirectory(
   root: string,

@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   show: vi.fn(),
   log: vi.fn(),
   logError: vi.fn(),
+  input: vi.fn(),
+  flows: [] as unknown[],
 }));
 vi.mock("vscode", () => ({
   EventEmitter: class {
@@ -42,6 +44,7 @@ vi.mock("vscode", () => ({
     showInformationMessage: mocks.info,
     showErrorMessage: mocks.error,
     setStatusBarMessage: mocks.status,
+    showInputBox: mocks.input,
   },
 }));
 vi.mock("../../src/settings/files", () => ({
@@ -59,11 +62,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(saveExecutionSources).mockResolvedValue(true);
   mocks.commands.clear();
+  mocks.flows = [];
   mocks.error.mockResolvedValue(undefined);
   flows = new FlowRuns(
     { projectFor: () => project } as unknown as Projects,
     {
-      get: () => ({ flows: [] }),
+      get: () => ({ flows: mocks.flows }),
       onDidChange: (listener: (project: unknown) => void) => {
         mocks.rediscover = listener;
         return { dispose() {} };
@@ -78,6 +82,32 @@ beforeEach(() => {
 afterEach(() => flows.dispose());
 
 describe("flow runs", () => {
+  it("runs a flow from the Pages & Flows context menu, which names it flowName", async () => {
+    mocks.request.mockResolvedValue({ status: "passed", durationMs: 1 });
+    await mocks.commands.get("wintestkit.runFlow")!({
+      webviewSection: "flow",
+      preventDefaultContextMenuItems: true,
+      file: target.file,
+      flowName: "tour",
+    });
+    expect(mocks.request).toHaveBeenCalledWith("flow.run", target, 600000);
+    expect(flows.states.get(flowKey(target))?.status).toBe("passed");
+  });
+  it("ignores a second click while the flow's parameters are being asked for", async () => {
+    mocks.flows = [{ name: "tour", file: target.file, parameters: [{ name: "user", type: "str", required: true }] }];
+    let answer: (value: string) => void = () => undefined;
+    mocks.input.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    mocks.request.mockResolvedValue({ status: "passed", durationMs: 1 });
+    const first = run();
+    await vi.waitFor(() => expect(mocks.input).toHaveBeenCalledOnce());
+    await run();
+    expect(mocks.info).toHaveBeenCalledWith("tour is already running.");
+    expect(mocks.input).toHaveBeenCalledOnce();
+    answer("ada");
+    await first;
+    expect(mocks.request).toHaveBeenCalledOnce();
+    expect(mocks.request).toHaveBeenCalledWith("flow.run", { ...target, arguments: { user: "ada" } }, 600000);
+  });
   it("does not execute a flow when saving was declined or failed", async () => {
     vi.mocked(saveExecutionSources).mockResolvedValue(false);
     await run();

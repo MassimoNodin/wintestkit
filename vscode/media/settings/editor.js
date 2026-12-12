@@ -129,6 +129,7 @@
         if (!value.trim()) throw new Error("Enter a number.");
         value = Number(value);
         if (!Number.isFinite(value)) throw new Error("Enter a finite number.");
+        if (field.integer && !Number.isInteger(value)) throw new Error("Enter a whole number.");
       }
       if (!remove && field.kind === "boolean") value = raw === "true";
       if (!remove && field.kind === "list") value = JSON.parse(raw);
@@ -302,7 +303,7 @@
     input.type = "number";
     input.min = String(field.minimum ?? 0);
     if (field.maximum !== undefined) input.max = String(field.maximum);
-    input.step = field.key === "slow_mo_ms" ? "1" : "any";
+    input.step = field.integer ? "1" : "any";
     input.value = String(view.value);
     input.disabled = view.locked;
     if (invalid.has(field.key) && !view.locked) markInvalid(input, field.key);

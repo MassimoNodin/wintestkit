@@ -453,6 +453,21 @@ describe("setup monitor", () => {
     monitor.dispose();
   });
 
+  it("reopens the blocking step after the tutorial was skipped before it was ever done", async () => {
+    mocks.hasProject = false;
+    mocks.interpreter.mockResolvedValue(undefined);
+    const { monitor } = make({ memento: { "wintestkit.tour.seen": true } });
+    await settle();
+    await monitor.skip();
+    expect(monitor.tour).toBeUndefined();
+    expect(monitor.blocker).toMatchObject({ step: "interpreter" });
+    expect(contexts("wintestkit.setupBlocked").at(-1)).toBe(true);
+    monitor.resume();
+    expect(monitor.tour).toMatchObject({ step: "interpreter", phase: "repair" });
+    expect(contexts("wintestkit.setupBlocked").at(-1)).toBe(false);
+    monitor.dispose();
+  });
+
   it("remembers explicit progress when the guide is closed or the extension reloads", async () => {
     mocks.hasProject = false;
     mocks.installed.mockResolvedValue({ installed: false });

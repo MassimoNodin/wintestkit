@@ -507,6 +507,10 @@ export class TestController implements vscode.Disposable {
         this.log.error(String(error));
         run.appendOutput("Lost contact with the test run. Run the tests again.\r\n");
       },
+      (message) => {
+        this.log.warn(message);
+        run.appendOutput(message + "\r\n");
+      },
     );
     try {
       if (token.isCancellationRequested || this.disposed) {
@@ -558,6 +562,10 @@ export class TestController implements vscode.Disposable {
             run,
             token,
             sessionEnded,
+            {
+              highlight: settings.get<boolean>("run.highlightActions", false),
+              extraArgs,
+            },
           )
           : await runProcess(
               project,
@@ -575,13 +583,14 @@ export class TestController implements vscode.Disposable {
             ),
         (error) => this.log.warn(String(error)),
       );
+      // Not awaited: the notification stays until dismissed, and the run must end meanwhile.
       if (!token.isCancellationRequested)
-        await offerDoctorForRun(
+        void offerDoctorForRun(
           code,
           project,
           (message, action) => vscode.window.showWarningMessage(message, action),
           (command, target) => vscode.commands.executeCommand(command, target),
-        );
+        ).catch((error) => this.log.warn(String(error)));
       await listener.drain();
       this.apply(
         project,

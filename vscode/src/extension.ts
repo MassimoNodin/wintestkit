@@ -28,7 +28,7 @@ import { ElementsTree } from "./views/elementsTree";
 import { SidebarView } from "./views/sidebarView";
 import { UnusedDefinitions } from "./views/unusedDefinitions";
 import { Reports } from "./report";
-import { runNameFrom, testItemFrom } from "./runHistory";
+import { adoptRunHistory, runNameFrom, testItemFrom } from "./runHistory";
 import { SpyView } from "./spy/spyView";
 import { registerInsertElement } from "./spy/insertElement";
 import { RelocationActions } from "./editor/relocationActions";
@@ -102,11 +102,18 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     if (!project) throw new Error("Open a WinTestKit project to choose companion processes.");
     return chooseCompanions(servers, project, config);
   });
+  adoptRunHistory(
+    context.globalState,
+    context.workspaceState,
+    (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.uri.fsPath),
+  );
   const reports = new Reports(
     servers,
     log,
     context.globalState,
     context.asAbsolutePath("media/report/template.html"),
+    undefined,
+    context.workspaceState,
   );
   const installer = new PackageInstaller(log, context.workspaceState);
   context.subscriptions.push(installer);
@@ -498,15 +505,15 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     .catch((error) => log.error(String(error)));
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {
-      if (
-        event.affectsConfiguration("wintestkit.pythonPath") ||
-        event.affectsConfiguration("wintestkit.server.logLevel")
-      ) {
-        for (const project of projects.all)
+      // Only servers already running need the new setting; the others read it when they start.
+      for (const project of projects.all)
+        if (
+          event.affectsConfiguration("wintestkit.pythonPath", project.root) ||
+          event.affectsConfiguration("wintestkit.server.logLevel", project.root)
+        )
           void servers
-            .restart(project)
+            .restartIfStarted(project)
             .catch((error) => log.error(String(error)));
-      }
     }),
   );
 

@@ -71,6 +71,29 @@ describe("debug profile", () => {
       ],
     });
   });
+  it("passes the run settings a normal run uses, after the debug defaults", async () => {
+    mocks.start.mockResolvedValue(true);
+    await runDebugSession(
+      project,
+      "python.exe",
+      "tcp://127.0.0.1:10",
+      ["test.py::test"],
+      {} as vscode.TestRun,
+      token,
+      Promise.resolve(),
+      { highlight: true, extraArgs: ["--timeout", "60", "--wtk-app", "C:/App.exe"] },
+    );
+    const args = (mocks.start.mock.calls[0][1] as { args: string[] }).args;
+    expect(args.slice(args.indexOf("3600") + 1)).toEqual([
+      "--highlight",
+      "--timeout",
+      "60",
+      "--wtk-app",
+      "C:/App.exe",
+      "--",
+      "test.py::test",
+    ]);
+  });
   it("ends on protocol completion and disposes debug listeners", async () => {
     mocks.start.mockResolvedValue(true);
     await expect(

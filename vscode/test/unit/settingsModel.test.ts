@@ -110,6 +110,38 @@ describe("YAML configuration editing", () => {
         updateSetting(source, "local", key as string, value, false),
       ).toThrow();
   });
+  it("opens and keeps settings the Python loader reads that have no control here", () => {
+    const source =
+      "app:\n  path: App.exe\n  elevated: true\n  webview_debug_port: 9223\n" +
+      "property_aliases:\n  Status: DataContext.Status\nreplay_max_frames: 500\nreplay_max_bytes: 1048576\n";
+    const edited = updateSetting(source, "local", "timeout", 5, false);
+    expect(parseSettings(edited).toJS()).toEqual({
+      app: { path: "App.exe", elevated: true, webview_debug_port: 9223 },
+      property_aliases: { Status: "DataContext.Status" },
+      replay_max_frames: 500,
+      replay_max_bytes: 1048576,
+      timeout: 5,
+    });
+    for (const invalid of [
+      "app:\n  elevated: yes please\n",
+      "app:\n  webview_debug_port: 70000\n",
+      "property_aliases:\n  Status: 3\n",
+      "replay_max_frames: 1.5\n",
+      "replay_max_bytes: 0\n",
+    ])
+      expect(() => parseSettings(invalid)).toThrow();
+  });
+  it("reads a bare replay on/off as the mode, like the Python loader", () => {
+    expect(parseSettings("replay: on\n").toJS()).toEqual({ replay: "on" });
+    expect(parseSettings("replay: Off\n").toJS()).toEqual({ replay: "off" });
+    const edited = updateSetting("replay: on\n", "shared", "timeout", 5, false);
+    expect(parseSettings(edited).toJS()).toEqual({ replay: "on", timeout: 5 });
+  });
+  it("accepts only whole numbers where Python reads an integer", () => {
+    expect(() => updateSetting("{}", "local", "highlight_thickness", 2.5, false)).toThrow("whole number");
+    expect(parseSettings(updateSetting("{}", "local", "highlight_thickness", 4, false)).toJS()).toEqual({ highlight_thickness: 4 });
+    expect(settingFields.filter((field) => field.integer).map((field) => field.key).sort()).toEqual(["highlight_thickness", "slow_mo_ms"]);
+  });
   it("edits an empty YAML document as an ordinary mapping", () => {
     const source = updateSetting("", "local", "app.path", "C:/App.exe", false);
     expect(parseSettings(source).toJS()).toEqual({
