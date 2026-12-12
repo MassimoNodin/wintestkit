@@ -36,6 +36,20 @@ const keywords = new Set(
     " ",
   ),
 );
+/**
+ * Whether a class statement's body starts on its own line (`class Main(Page): pass`). A trailing
+ * comment is not a body, and a header that continues on the next line has no body here yet.
+ */
+export function inlineClassBody(line: string): boolean {
+  const code = line.replace(/#.*$/, "").trimEnd();
+  let depth = 0;
+  for (const character of code) {
+    if ("([{".includes(character)) depth++;
+    else if (")]}".includes(character)) depth--;
+  }
+  return depth === 0 && code.includes(":") && !code.endsWith(":");
+}
+
 export function validIdentifier(value: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(value) && !keywords.has(value);
 }
@@ -232,7 +246,7 @@ export function computeInsertion(
       throw new Error(
         "The page changed while selecting. Refresh discovery and try again.",
       );
-    if (/:\s*\S/.test(lines[classLine]))
+    if (inlineClassBody(lines[classLine]))
       throw new Error(
         "Expand the page class body onto separate lines before adding an element.",
       );

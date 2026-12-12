@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   computeInsertion,
+  inlineClassBody,
   validIdentifier,
 } from "../../src/spy/insertionModel";
 import type {
@@ -216,6 +217,14 @@ describe("Spy element insertion", () => {
     expect(updated.startsWith('"""Module docs."""\r\n')).toBe(true);
     expect(updated).toContain("\tok = Element");
     expect(updated.replaceAll("\r\n", "")).not.toContain("\n");
+  });
+  it("adds to a class whose header ends with a comment, but not to a one-line class body", () => {
+    const source = "from wintestkit import Page, Element\n\nclass Main(Page):  # the main window: start here\n    pass\n";
+    expect(insert(source, page(source))).toContain('class Main(Page):  # the main window: start here\n    ok = Element(');
+    expect(inlineClassBody("class Main(Page): pass")).toBe(true);
+    expect(inlineClassBody("class Main(Page):  # note: here")).toBe(false);
+    expect(inlineClassBody("class Main[T: int](Page):")).toBe(false);
+    expect(inlineClassBody("class Main(")).toBe(false);
   });
   it("rejects keywords, duplicate attributes and stale discovery ranges", () => {
     expect(validIdentifier("class")).toBe(false);

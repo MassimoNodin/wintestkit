@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import { parseDocument, isMap, type Document } from "yaml";
+import { parseDocument, isMap, isScalar, type Document } from "yaml";
 
 export type SettingsScope = "shared" | "local";
 export type SettingGroup =
@@ -30,6 +30,8 @@ export interface SettingField {
   requires?: string;
   minimum?: number;
   maximum?: number;
+  /** A number Python reads as an integer, so a fraction would stop the project from loading. */
+  integer?: boolean;
   group?: SettingGroup;
 }
 /** A setting that means the same in both files. */
@@ -305,6 +307,7 @@ export const settingFields: SettingField[] = [
     default: 3,
     minimum: 1,
     maximum: 20,
+    integer: true,
     localOnly: true,
     group: "Debugging",
   },
@@ -315,10 +318,34 @@ export const settingFields: SettingField[] = [
     description: same("Pause after each action to follow runs easily."),
     default: 0,
     minimum: 0,
+    integer: true,
     localOnly: true,
     group: "Debugging",
   },
 ];
+
+const positiveInteger = (entry: unknown) => Number.isInteger(entry) && (entry as number) > 0;
+/**
+ * Settings the Python loader reads that have no control on this page. They are checked like Python
+ * checks them and kept as written, so a file that uses them still opens and saves.
+ */
+const preservedSettings: Record<string, { valid: (entry: unknown) => boolean; message: string }> = {
+  "app.elevated": { valid: (entry) => typeof entry === "boolean", message: "app.elevated must be true or false." },
+  "app.webview_debug_port": {
+    valid: (entry) => Number.isInteger(entry) && (entry as number) >= 1 && (entry as number) <= 65535,
+    message: "app.webview_debug_port must be a port number from 1 to 65535.",
+  },
+  property_aliases: {
+    valid: (entry) =>
+      !!entry &&
+      typeof entry === "object" &&
+      Object.getPrototypeOf(entry) === Object.prototype &&
+      Object.entries(entry).every(([alias, target]) => alias.length > 0 && typeof target === "string"),
+    message: "property_aliases must map alias names to property names.",
+  },
+  replay_max_frames: { valid: positiveInteger, message: "replay_max_frames must be a positive whole number." },
+  replay_max_bytes: { valid: positiveInteger, message: "replay_max_bytes must be a positive whole number." },
+};
 
 export interface SettingSection {
   group: SettingGroup;
@@ -352,6 +379,10 @@ export function parseSettings(source: string) {
   if (document.errors.length) throw new Error(document.errors[0].message);
   if (document.contents !== null && !isMap(document.contents))
     throw new Error("Configuration must be a YAML mapping.");
+  // YAML 1.1 reads a bare on/off as a boolean, but `replay: on` names a mode, as Python reads it.
+  const replay = document.get("replay", true);
+  if (isScalar(replay) && typeof replay.value === "boolean" && /^(?:on|off)$/i.test(replay.source ?? ""))
+    replay.value = (replay.source as string).toLowerCase();
   const value: unknown = document.toJS({ maxAliasCount: 50 }) ?? {};
   validateSettings(value);
   return document;
@@ -421,6 +452,11 @@ export function validateSettings(
         throw new Error("app.env must map names to strings.");
       continue;
     }
+    const preserved = preservedSettings[key];
+    if (preserved) {
+      if (!preserved.valid(entry)) throw new Error(preserved.message);
+      continue;
+    }
     const field = settingFields.find((field) => field.key === key);
     if (!field) throw new Error("Unknown setting: " + key);
     if (field.kind === "boolean" && typeof entry !== "boolean")
@@ -433,12 +469,12 @@ export function validateSettings(
         (key === "replay_fps" && entry <= 0) ||
         ((key === "inspector.attach_timeout" || key === "inspector.request_timeout") && entry <= 0) ||
         (field.maximum !== undefined && entry > field.maximum) ||
-        (key === "slow_mo_ms" && !Number.isInteger(entry)))
+        (field.integer && !Number.isInteger(entry)))
     )
       throw new Error(
         key +
           " must be a valid " +
-          (key === "slow_mo_ms" ? "whole number" : "positive number") +
+          (field.integer ? "whole number" : "positive number") +
           ".",
       );
     if (

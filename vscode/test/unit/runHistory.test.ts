@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+  adoptRunHistory,
   RunHistory,
   runDirectory,
   runNameFrom,
@@ -236,5 +237,40 @@ describe("run history", () => {
     const restarted = setup(files, saved).history;
     expect(restarted.get(kept)).toBeDefined();
     expect(restarted.get(gone)).toBeUndefined();
+  });
+});
+
+describe("run history per workspace", () => {
+  const memento = (saved: Record<string, unknown>) => ({
+    get: (key: string) => saved[key] as never,
+    update: vi.fn(async (key: string, value: unknown) => {
+      saved[key] = value;
+    }),
+  });
+  it("moves only this workspace's runs out of the history every window shared", () => {
+    const other = path.resolve("/work/other");
+    const entry = (name: string, dir: string) => ({ name, at: 1, projects: { p: { label: "p", dir } } });
+    const shared = memento({
+      "wintestkit.runHistory": {
+        mine: entry("mine", runDirectory(root, "wtk-report", "WinTestKit run 1")),
+        theirs: entry("theirs", runDirectory(other, "wtk-report", "WinTestKit run 2")),
+        sibling: entry("sibling", path.resolve("/work/app-tests/wtk-report/runs/3")),
+      },
+    });
+    const workspace = memento({});
+    adoptRunHistory(shared, workspace, [root]);
+    expect(Object.keys(workspace.get("wintestkit.runHistory") as object)).toEqual(["mine"]);
+    expect(Object.keys(shared.get("wintestkit.runHistory") as object).sort()).toEqual(["sibling", "theirs"]);
+    // A history of its own means another window's retention can no longer reach these reports.
+    const files = new Set([path.join(runDirectory(root, "wtk-report", "WinTestKit run 1"), "results.json")]);
+    const history = new RunHistory(workspace, { exists: (file) => files.has(path.normalize(file)), remove: async () => undefined });
+    expect(history.all().map((run) => run.name)).toEqual(["mine"]);
+  });
+  it("leaves the shared history alone when none of it belongs here", () => {
+    const shared = memento({ "wintestkit.runHistory": { a: { name: "a", at: 1, projects: { p: { label: "p", dir: path.resolve("/elsewhere/r") } } } } });
+    const workspace = memento({});
+    adoptRunHistory(shared, workspace, [root]);
+    expect(shared.update).not.toHaveBeenCalled();
+    expect(workspace.update).not.toHaveBeenCalled();
   });
 });

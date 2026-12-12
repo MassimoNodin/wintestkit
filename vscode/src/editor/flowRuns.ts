@@ -23,8 +23,25 @@ export function flowKey(target: FlowTarget): string {
   return normalizedPath(target.file) + "::" + target.name;
 }
 
+/** What the Pages & Flows context menu passes: its `data-vscode-context`, which names the flow `flowName`. */
+export interface FlowMenuTarget {
+  file: string;
+  flowName: string;
+}
+
+/** The flow to run from a lens, a sidebar button or the context menu; only the keys `flow.run` accepts. */
+export function flowTarget(input?: FlowTarget | FlowMenuTarget): FlowTarget | undefined {
+  if (!input || typeof input.file !== "string") return undefined;
+  const name = "name" in input ? input.name : input.flowName;
+  if (typeof name !== "string" || !name) return undefined;
+  const target: FlowTarget = { file: input.file, name };
+  if ("arguments" in input && input.arguments) target.arguments = input.arguments;
+  return target;
+}
+
 export class FlowRuns implements vscode.Disposable {
   readonly states = new Map<string, FlowStatus>();
+  private readonly prompting = new Set<string>();
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
   private readonly subscriptions: vscode.Disposable[];
@@ -36,7 +53,7 @@ export class FlowRuns implements vscode.Disposable {
     private readonly afterPassed?: (file: string, name: string) => Promise<void>,
   ) {
     this.subscriptions = [
-      vscode.commands.registerCommand("wintestkit.runFlow", (target?: FlowTarget) =>
+      vscode.commands.registerCommand("wintestkit.runFlow", (target?: FlowTarget | FlowMenuTarget) =>
         this.run(target),
       ),
       // Editing a flow makes its last result stale; a running flow keeps its spinner.
@@ -53,19 +70,27 @@ export class FlowRuns implements vscode.Disposable {
       }),
     ];
   }
-  private async run(target?: FlowTarget): Promise<void> {
+  private async run(input?: FlowTarget | FlowMenuTarget): Promise<void> {
+    const target = flowTarget(input);
     if (!target) return;
     const project = this.projects.projectFor(vscode.Uri.file(target.file));
     if (!project) return;
     const key = flowKey(target);
-    if (this.states.get(key)?.status === "running") {
+    if (this.states.get(key)?.status === "running" || this.prompting.has(key)) {
       void vscode.window.showInformationMessage(
         `${target.name} is already running.`,
       );
       return;
     }
     const flow = this.discovery.get(project)?.flows?.find((item) => item.name === target.name && normalizedPath(item.file) === normalizedPath(target.file));
-    const arguments_ = target.arguments ?? await this.promptArguments(flow?.parameters ?? []);
+    // A second click while the parameter prompts are open must not start a second run.
+    this.prompting.add(key);
+    let arguments_: Record<string, string | number | boolean> | undefined;
+    try {
+      arguments_ = target.arguments ?? await this.promptArguments(flow?.parameters ?? []);
+    } finally {
+      this.prompting.delete(key);
+    }
     if (arguments_ === undefined) return;
     const pending: FlowStatus = { status: "running" };
     this.set(key, pending);

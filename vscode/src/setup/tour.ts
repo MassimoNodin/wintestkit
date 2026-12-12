@@ -1,4 +1,4 @@
-import type { Health, StepId, StepView } from "./health";
+import { blockingStep, type Health, type StepId, type StepView } from "./health";
 
 /** The guided setup, in order. `mode` is a choice, not a check; the rest follow the health checks. */
 export const SETUP_STEPS = [
@@ -98,11 +98,17 @@ export interface TourContext {
 const stateOf = (ctx: TourContext, step: SetupStep): StepView =>
   step === "mode" ? (ctx.modeConfirmed ? "ok" : "todo") : ctx.views[step];
 
-/** The first step not done; in repair only a step that stopped working counts. */
+/**
+ * The first step not done. In repair only a step that stopped working counts, or the step WinTestKit
+ * cannot work without: a tutorial skipped before that step was ever done would otherwise leave the
+ * sidebar blocked with nothing for **Resume setup** to open.
+ */
 export function firstOpenStep(ctx: TourContext): SetupStep | undefined {
-  return ctx.completed
-    ? SETUP_STEPS.find((step) => step !== "mode" && stateOf(ctx, step) === "attention")
-    : SETUP_STEPS.find((step) => stateOf(ctx, step) !== "ok");
+  if (!ctx.completed) return SETUP_STEPS.find((step) => stateOf(ctx, step) !== "ok");
+  const blocker = blockingStep(ctx.health);
+  return SETUP_STEPS.find(
+    (step) => step !== "mode" && (stateOf(ctx, step) === "attention" || step === blocker),
+  );
 }
 
 /** Whether there is something to show, even if the guide is closed right now. */

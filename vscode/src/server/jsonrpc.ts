@@ -52,6 +52,11 @@ export class LineSplitter {
     if (this.buffered.trim()) this.onLine(this.buffered.replace(/\r$/, ""));
     this.buffered = "";
   }
+  /** Forgets the line read so far, without delivering it. */
+  discard(): void {
+    this.decoder.end();
+    this.buffered = "";
+  }
 }
 
 interface Pending {

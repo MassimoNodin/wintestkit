@@ -53,8 +53,10 @@
     const groups = [["Managed type", ["typeMetadata"]], ["CLR properties", ["clrProperty"]], ["CLR fields", ["clrField"]], ["Dependency/attached properties", ["dependencyProperty", "attachedProperty"]], ["Bindings", []]];
     const ancestors = new Map();
     root.tabIndex = -1; ancestors.set(data.object.objectId, root);
-    const renderRow = (row, container, scope) => {
+    const renderRow = (row, container, scope, names = []) => {
       const m = row.member, v = row.value;
+      // The member's path from the selected object, written as the Properties tab shows it.
+      const pathNames = [...names, m.name], path = pathNames.reduce((joined, name) => joined + (joined && !name.startsWith("[") ? "." : "") + name, "");
       if ((!row.item && !managedReadable(m)) || ["notReadable", "unsupported"].includes(v?.status) || (m.category === "typeMetadata" && !["Name", "FullName"].includes(m.name))) return;
       if (query && ![m.name, m.declaringType, m.declaredType].some((x) => String(x).toLowerCase().includes(query))) return;
       const box = managedNode("div", ""); box.className = "managed-row";
@@ -74,10 +76,10 @@
       const address = { memberKey: m.memberKey, ...(scope ? { scope } : {}) };
       if (m.readable && m.visibility === "public" && m.pathSegment) { box.append(managedButton("Read", () => post("managedRead", address))); if (!v || v.kind === "object" || v.kind === "array") box.append(managedButton("Expand", () => post("managedExpand", address))); } else if (row.item && v?.object) box.append(managedButton("Expand", () => post("managedExpand", address)));
       if (managedReadable(m) && v?.status === "ok" && v.scalar !== undefined && !["object", "array", "unavailable"].includes(v.kind)) box.append(managedButton("Copy value", () => post("managedCopy", { kind: "value", ...address })));
-      box.append(managedButton("Copy canonical path", () => post("managedCopy", { kind: "path", ...address })));
+      box.append(managedButton("Copy canonical path", () => post("copy", { text: path })));
       const locator = managedButton("Copy locator", () => {}); locator.disabled = true; locator.title = "This locator cannot be copied until its uniqueness can be checked."; box.append(locator);
       box.tabIndex = -1;
-      container.append(box); if (row.children) { const children = managedNode("div", ""); children.className = "managed-children"; row.children.forEach((child) => renderRow(child, children, row.id)); if (row.page && !row.page.complete) { children.append(managedNode("p", "Partial list")); if (row.page.nextToken) children.append(managedButton("Load more", () => post("managedLoadMore", { group: row.id }))); } container.append(children); }
+      container.append(box); if (row.children) { const children = managedNode("div", ""); children.className = "managed-children"; row.children.forEach((child) => renderRow(child, children, row.id, pathNames)); if (row.page && !row.page.complete) { children.append(managedNode("p", "Partial list")); if (row.page.nextToken) children.append(managedButton("Load more", () => post("managedLoadMore", { group: row.id }))); } container.append(children); }
     };
     for (const [title, categories] of groups) {
       const group = document.createElement("details"); group.open = selectedWpf || title === "Managed type"; group.append(managedNode("summary", title));
@@ -2812,6 +2814,15 @@
           entry.toggle.disabled = true;
           entry.row.removeAttribute("aria-expanded");
         }
+        filter();
+      } else if (entry && message.blocked && !propertiesView) {
+        // An empty or partial refresh keeps the rows already shown, since UI Automation can briefly
+        // report no children. Say so, and let a full reload of the node decide.
+        entry.children.querySelector(":scope > .tree-message")?.remove();
+        const item = document.createElement("li"); item.className = "tree-message"; item.setAttribute("role", "none");
+        const text = managedNode("div", message.blocked.code === "childrenIncomplete" ? "Some items could not be loaded." : message.blocked.hint || message.blocked.title || "Some items could not be loaded."); text.className = "muted";
+        const retry = managedButton("Try again", () => { retry.disabled = true; entry.loaded = false; entry.loading = false; expand(message.nodeId); });
+        item.append(text, retry); entry.children.append(item);
         filter();
       }
       if (refreshRun && message.revision === refreshRun.revision) {

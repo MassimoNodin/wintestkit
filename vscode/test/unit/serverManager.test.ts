@@ -104,6 +104,13 @@ describe("server manager", () => {
     expect(log.error).not.toHaveBeenCalledWith(expect.stringContaining("server stopped"));
   });
 
+  it("restarts for a settings change only a server that was started", async () => {
+    await expect(manager.restartIfStarted(project)).resolves.toBeUndefined();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    await manager.get(project);
+    await expect(manager.restartIfStarted(project)).resolves.toBeDefined();
+    expect(mocks.spawn).toHaveBeenCalledTimes(2);
+  });
   it("creates a fresh private capability for each spawned server", async () => {
     const old = process.env.WINTESTKIT_SPY_HOST_CAPABILITY;
     process.env.WINTESTKIT_SPY_HOST_CAPABILITY = "inherited-secret";

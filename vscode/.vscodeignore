@@ -13,3 +13,4 @@ eslint.config.mjs
 package-lock.json
 dist/*.map
 dist/*.vsix
+**/__pycache__/**

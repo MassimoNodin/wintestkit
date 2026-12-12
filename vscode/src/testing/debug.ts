@@ -2,11 +2,20 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Project } from "../server/serverManager";
 
+/** The user's run settings, which a debug run honours like a normal one. */
+export interface DebugRunOptions {
+  /** `wintestkit.run.highlightActions` */
+  highlight?: boolean;
+  /** `wintestkit.run.extraArgs`, after the debug defaults so they can override them. */
+  extraArgs?: readonly string[];
+}
+
 export function debugConfiguration(
   root: string,
   python: string,
   url: string,
   nodeids: string[],
+  options: DebugRunOptions = {},
 ): vscode.DebugConfiguration {
   return {
     type: "debugpy",
@@ -21,6 +30,8 @@ export function debugConfiguration(
       "--no-env-check",
       "--timeout",
       "3600",
+      ...(options.highlight ? ["--highlight"] : []),
+      ...(options.extraArgs ?? []),
       "--",
       ...nodeids,
     ],
@@ -39,6 +50,7 @@ export async function runDebugSession(
   run: vscode.TestRun,
   token: vscode.CancellationToken,
   sessionEnded: Promise<void>,
+  options: DebugRunOptions = {},
 ): Promise<number | null> {
   if (token.isCancellationRequested) return null;
   if (!vscode.workspace.isTrusted)
@@ -57,7 +69,7 @@ export async function runDebugSession(
   }
   const marker = randomUUID();
   const configuration = {
-    ...debugConfiguration(project.root.fsPath, python, url, nodeids),
+    ...debugConfiguration(project.root.fsPath, python, url, nodeids, options),
     wintestkitRunId: marker,
   };
   let session: vscode.DebugSession | undefined;

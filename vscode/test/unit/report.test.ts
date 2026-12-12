@@ -39,6 +39,23 @@ describe("report location", () => {
     expect(previewHtml("<p>no head</p>", base)).toBe(`<base href="${base}"><p>no head</p>`);
     expect(previewHtml("<head><meta></head>", 'x"y/')).toContain('href="x&quot;y/"');
   });
+  it("restricts the preview to its own scripts and the report folder's images", () => {
+    const html = previewHtml(
+      '<head><title>r</title></head><body><script type="application/json" id="d">{}</script><script>run()</script></body>',
+      "b/",
+      undefined,
+      undefined,
+      "https://file+.vscode-resource.vscode-cdn.net",
+    );
+    const nonce = /script-src 'nonce-([^']+)'/.exec(html)?.[1];
+    expect(nonce).toBeTruthy();
+    expect(html).toContain("default-src 'none'");
+    expect(html).toContain("img-src https://file+.vscode-resource.vscode-cdn.net data: blob:");
+    expect(html.match(new RegExp(`<script nonce="${nonce!.replace(/[+/=]/g, "\\$&")}"`, "g"))).toHaveLength(2);
+    // The policy comes before anything else in the head, so it covers the whole page.
+    expect(html.indexOf("Content-Security-Policy")).toBeLessThan(html.indexOf("<title>"));
+    expect(previewHtml("<head></head>", "b/")).not.toContain("Content-Security-Policy");
+  });
   it("passes the remembered report theme to the page", () => {
     expect(previewHtml("<head></head>", "b/", "dark")).toBe(
       '<head><base href="b/"><meta name="wtk-theme" content="dark"></head>',
