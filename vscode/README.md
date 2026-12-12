@@ -151,8 +151,9 @@ An older or mismatched package blocks Spy and tests. Click **Upgrade wintestkit 
 ## Quick start
 
 1. Open a folder and select a Python interpreter.
-2. Run **WinTestKit: Initialize Project** to create `pyproject.toml` settings, a starter page
-   and a smoke test. Set `[tool.wintestkit.app] path` to your application's executable.
+2. Click **Initialize project** in the WinTestKit sidebar (or run `wtk init` in a terminal) to
+   create `wintestkit.yaml`, a starter page and a smoke test. Then choose your application's
+   executable in **Test Target**.
 3. Run **WinTestKit: Launch App**, open the **Spy** view and pick controls to build your pages.
 4. Use the **Highlight Element** CodeLens to confirm each locator.
 5. Run tests from the Test Explorer or `wtk run` in a terminal.
@@ -191,8 +192,8 @@ these example locators before using the starter tests with a different applicati
 | `wintestkit.pythonPath` | `""` | Python interpreter to use. Empty uses the Python extension's selection. |
 | `wintestkit.codeLens.enabled` | `true` | Show Highlight, Check exists, class-wide checks and Run Flow CodeLens. |
 | `wintestkit.highlight.durationMs` | `1500` | How long a highlight stays on screen (200–10000 ms). |
-| `wintestkit.run.extraArgs` | `[]` | Extra arguments passed to `wtk run`. |
-| `wintestkit.run.highlightActions` | `false` | Flash each element before acting during runs from VS Code. |
+| `wintestkit.run.extraArgs` | `[]` | Extra arguments passed to `wtk run`, for both Run and Debug. |
+| `wintestkit.run.highlightActions` | `false` | Flash each element before acting during runs and debug runs from VS Code. |
 | `wintestkit.server.logLevel` | `"info"` | Log level of the Python server (shown in **Show Output**). |
 | `wintestkit.promptDisablePytestExplorer` | `true` | Offer to disable the Python extension's pytest explorer for WinTestKit projects. |
 

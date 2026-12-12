@@ -47,8 +47,10 @@ that opens the settings.
   when they finish; a copy that is already running is used for the session and left running unless
   `app.close_existing` is set. Click to switch.
 - **Python interpreter** (first tile, with the package strip under it). Click to choose another interpreter.
-- **Launch**, or **Restart** and **Close** while it runs. For a process-only attach setup the section
-  says it is waiting for the app: start it yourself, then **Check again**.
+- **Launch**, or **Restart** and **Close** while it runs. With `app.close_existing`, **Launch** first
+  closes a copy that is already running, as a test run does. **Close** and **Restart** say so when the app
+  stays open, for example behind a save prompt, instead of reporting it closed. For a process-only attach
+  setup the section says it is waiting for the app: start it yourself, then **Check again**.
 
 While the app starts, a panel shows each stage (process started, app responding, main window shown)
 and how long it has taken against the startup timeout. If the launch fails, the reason stays under
@@ -491,8 +493,8 @@ file settings when running tests. See [configuration](running-tests.md#configura
 | `wintestkit.codeLens.enabled` | `true` | Show the CodeLens actions |
 | `wintestkit.codeLens.classOnly` | `false` | Show only page class lenses in the editor; element actions remain in Page Tree |
 | `wintestkit.highlight.durationMs` | `1500` | How long a highlight stays on screen |
-| `wintestkit.run.extraArgs` | `[]` | Extra arguments passed to `wtk run` |
-| `wintestkit.run.highlightActions` | `false` | Flash each element before acting during runs from VS Code |
+| `wintestkit.run.extraArgs` | `[]` | Extra arguments passed to `wtk run`, for both Run and Debug |
+| `wintestkit.run.highlightActions` | `false` | Flash each element before acting during runs and debug runs from VS Code |
 | `wintestkit.server.logLevel` | `"info"` | Log level of the Python server |
 | `wintestkit.promptDisablePytestExplorer` | `true` | Offer to disable the Python extension's pytest explorer |
 | `wintestkit.spy.basicProperties` | the default Basic rows | User setting: the rows of the Properties view's Basic view, as `Group/Row name` keys; changed with the pins, restored with **Reset Basic view** |
@@ -503,7 +505,10 @@ For a page class, **Check after flow…** lets you explicitly associate a naviga
 class. After the flow succeeds, WinTestKit checks the class against the current screen. This is
 opt-in because flows can change application state. **Sweep project using remembered reach flows**
 reuses those associations, asks for confirmation, and requires Launch for tests (`launch: per-test`). It checks each reached class, reports failures in Problems, and writes the latest summary to
-`wtk-report/project-sweep.md`. Cancellation takes effect between flow and check operations. Pages
+`wtk-report/project-sweep.md`. It saves the project's unsaved Python files first, as a test run does.
+**Cancel** stops the sweep at once; a flow that is already running still finishes in the app. A flow
+that fails is reported and the sweep goes on, but when the app is no longer running the sweep offers
+to start it and retries that page, or stops and says how many pages it did not visit. Pages
 without a remembered runnable flow, and remembered flows with required parameters, appear in the
 skipped-pages section.
 

@@ -7,6 +7,21 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Pages & Flows, Run Flow:** **Run Flow** in a flow's right-click menu runs the flow. Before, it sent the flow without its name and the run failed. A second click while a flow's parameter prompts are open no longer starts a second run.
+- **Configuration page:** a `wintestkit.yaml` or `wintestkit.local.yaml` that uses `app.elevated`, `app.webview_debug_port`, `property_aliases`, `replay_max_frames` or `replay_max_bytes` opens and saves; before, the page refused the whole file with "Unknown setting". A hand-written `replay: on` or `replay: off` is read as the mode, as the Python loader reads it, instead of being rejected. **Highlight thickness** accepts only whole numbers, so a value such as 2.5 can no longer stop the project from loading.
+- **Test reports, kept runs:** each workspace keeps its own list of past runs, so `wintestkit.keepRunReports` in one window no longer deletes the report folders of another workspace's runs. Runs saved by earlier versions move to their own workspace's list the first time it opens.
+- **Guided setup:** **Resume setup** reopens the guide at the step WinTestKit cannot work without, such as choosing an interpreter, after **Skip tutorial** was used before that step was ever done. Before, the sidebar stayed blocked and the button did nothing.
+- **Test Target, Launch:** with `app.close_existing`, **Launch** closes a copy of the app that is already running first, as a test run does; before, it attached to that copy. The **Launch for tests** description now says that a running copy is otherwise used.
+- **Test Target, Close and Restart:** closing an app that stays open, for example behind a save prompt, is reported as a failure instead of as closed, so **Restart** no longer attaches to the old copy and reports success.
+- **Testing, Debug:** debug runs pass `wintestkit.run.extraArgs` and `wintestkit.run.highlightActions`, as normal runs do.
+- **Testing, run results:** a run whose environment checks blocked it ends at once; before, it stayed running until the **Check Environment** notification was dismissed. A test whose captured output is over 8 MiB no longer cuts off the rest of the run: that output is skipped with a note in the run output, and the following results still arrive.
+- **Project sweep:** the sweep saves the project's unsaved Python files first. **Cancel** stops it at once instead of waiting for the running flow. When the app is no longer running, the sweep offers to start it and retries that page, or stops and says how many pages it did not visit, instead of failing every remaining page.
+- **Spy:** **Copy canonical path** on a .NET member copies its path from the selected object, such as `DataContext.Status`; before, it did nothing. When a refresh cannot reload a node's children, the tree says so with **Try again**, which reloads the node in full; before, the old rows stayed with no explanation.
+- **Spy, Add to page:** an element can be added to a page class whose `class` line ends with a comment.
+- **Settings:** changing `wintestkit.pythonPath` or `wintestkit.server.logLevel` restarts only the servers already running, for the folders the change applies to; before, it started a server for every project.
+- **Test report:** the report shown in VS Code runs only its own scripts and loads images only from its report folder.
+- **Packaging and docs:** the extension no longer ships a stray Python bytecode file. The README's quick start points to **Initialize project** in the sidebar instead of a command that does not exist, and the **Save Diagnostics** command title lost a stray question mark.
+
 ## [0.3.0rc8] - 2026-12-10
 
 Eighth 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc8"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc8"`) for WebView2 content.
