@@ -25,7 +25,13 @@ from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
 from wintestkit import __version__
 from wintestkit.config import load_config, sync_object_previews_ignore
-from wintestkit.errors import AppNotRunningError, ConfigError, EnvironmentNotReadyError, WtkError
+from wintestkit.errors import (
+    AppError,
+    AppNotRunningError,
+    ConfigError,
+    EnvironmentNotReadyError,
+    WtkError,
+)
 from wintestkit.protocol import PROTOCOL_VERSION
 
 if TYPE_CHECKING:
@@ -3050,13 +3056,20 @@ class Server:
                         break
             return status
         if method == "app.launch":
-            app = self._app(False)
+            # With app.close_existing, launch_app closes a running copy first, as a test run does;
+            # attaching to that copy here would skip it.
+            replacing = self.cfg.app is not None and self.cfg.app.close_existing
+            app = None if replacing else self._app(False)
             if app is None:
                 from wintestkit.pytest_plugin import launch_app
 
                 app = launch_app(
                     self.cfg, progress=lambda stage: self.notify("app.starting", {"stage": stage})
                 )
+                if replacing:
+                    with self._node_lock:
+                        self.nodes.clear()
+                        self.node_infos.clear()
                 with self._app_state_lock:
                     self.app = app
                     self._owned_app_pids = (set(app.pids) or None) if app.launched else None
@@ -3081,6 +3094,12 @@ class Server:
             app = self._app(False)
             if app is not None:
                 app.close(timeout=self.cfg.app.close_timeout if self.cfg.app is not None else 10)
+                if app.is_running():
+                    # Only an app WinTestKit launched is killed; one it attached to can stay open
+                    # behind a prompt, and a restart would then attach to it again.
+                    raise AppError(
+                        f"{app.process_name} did not close. Resolve its prompt and try again."
+                    )
                 with self._app_state_lock:
                     self.app = None
                     self._owned_app_pids = None

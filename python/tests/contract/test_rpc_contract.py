@@ -107,6 +107,8 @@ def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: 
         response = request(server, output, method, params)
         assert "result" in response, response
         validate("rpc.schema.json", definition, response["result"])
-    monkeypatch.setattr(server.app, "close", lambda **kwargs: None, raising=False)
+    closed: list[bool] = []
+    monkeypatch.setattr(server.app, "close", lambda **kwargs: closed.append(True), raising=False)
+    monkeypatch.setattr(server.app, "is_running", lambda: not closed, raising=False)
     validate("rpc.schema.json", "AppCloseResult", request(server, output, "app.close")["result"])
     validate("rpc.schema.json", "ShutdownResult", request(server, output, "shutdown")["result"])

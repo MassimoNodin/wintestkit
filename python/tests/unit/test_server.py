@@ -92,6 +92,46 @@ def test_app_launch_owns_only_the_process_it_started(
     }
 
 
+def test_app_launch_with_close_existing_replaces_a_running_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.wintestkit]\n[tool.wintestkit.app]\nprocess = 'Demo.exe'\nclose_existing = true\n",
+        encoding="utf-8",
+    )
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    running = server.app
+    assert running is not None and running.is_running()
+    fresh = FakeApp([])
+    launches: list[object] = []
+
+    def launch(config: object, progress: object = None) -> FakeApp:
+        launches.append(config)
+        return fresh
+
+    monkeypatch.setattr("wintestkit.pytest_plugin.launch_app", launch)
+    request(server, output, "app.launch")
+    # launch_app closes the running copy first; attaching to it would have skipped that.
+    assert len(launches) == 1
+    assert server.app is fresh
+
+
+def test_app_close_reports_an_app_that_stays_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    app = server.app
+    assert app is not None
+    closes: list[float] = []
+    monkeypatch.setattr(app, "close", lambda timeout=10.0: closes.append(timeout), raising=False)
+    response = request(server, output, "app.close")
+    assert closes
+    assert "did not close" in response["error"]["message"]
+    assert server.app is app
+
+
 def test_server_auto_attach_is_always_unowned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
