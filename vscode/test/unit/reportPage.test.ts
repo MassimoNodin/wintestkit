@@ -28,25 +28,29 @@ const embedded = (html: string): { tests: Record<string, unknown>[] } => {
 };
 
 describe("report page built from results.json", () => {
-  it("selects the requested test instead of the first failure or a previous webview hash", async () => {
+  it("opens the requested test instead of a previous webview hash, and the run overview without either", async () => {
     const template = await readFile(TEMPLATE, "utf8");
-    const script = template.slice(template.indexOf("function readHash("), template.indexOf("const defaultPanel="));
+    const script = template.slice(template.indexOf("function readHash("), template.indexOf("function writeHash("));
     const testId = 'tests/t.py::test_ok[a & "b"/雪]';
-    const tests = [{ id: "failed", status: "failed" }, { id: testId, status: "passed" }];
-    const state = { sel: "", panel: "", open: false };
+    const tests = [{ id: "failed", failIdx: 1, steps: [{}, {}] }, { id: testId, failIdx: -1, steps: [{}, {}, {}] }];
+    const state = { view: "", sel: null as string | null, step: -1, tab: "", spacing: "", at: -1 };
+    const location = { hash: "#t=failed&s=0&tab=replay&at=1.50&sp=steps" };
     const context = {
-      URLSearchParams, st: state, TESTS: tests, requested: testId,
-      location: { hash: "#t=failed&p=diagnostics&closed=1" },
+      URLSearchParams, st: state, requested: testId, location,
       byId: (id: string) => tests.find((test) => test.id === id),
-      cur: () => tests.find((test) => test.id === state.sel),
-      PANELS: [["diagnostics", "Diagnostics"], ["details", "Details"]],
-      defaultPanel: (test: { status: string }) => test.status === "failed" ? "diagnostics" : "details",
-      replayTimeFor: () => 0, failIdx: () => -1,
+      defaultStep: (test: { failIdx: number }) => (test.failIdx >= 0 ? test.failIdx : 0),
+      replayTimeFor: () => 0, TAB_KEYS: ["summary", "matches", "tree", "output", "replay"],
     };
     runInNewContext(script + ";readHash(requested);", context);
-    expect(state).toMatchObject({ sel: testId, panel: "details", open: true });
+    expect(state).toMatchObject({ view: "test", sel: testId, step: 0, tab: "summary", spacing: "time", at: 0 });
     runInNewContext(script + ";readHash();", context);
-    expect(state).toMatchObject({ sel: "failed", panel: "diagnostics", open: false });
+    expect(state).toMatchObject({ view: "test", sel: "failed", step: 0, tab: "replay", spacing: "steps", at: 1.5 });
+    location.hash = "#t=failed&s=9&tab=nonsense";
+    runInNewContext(script + ";readHash();", context);
+    expect(state).toMatchObject({ sel: "failed", step: 1, tab: "summary" });
+    location.hash = "";
+    runInNewContext(script + ";readHash();", context);
+    expect(state).toMatchObject({ view: "overview", sel: null });
     expect(template).toContain('readHash(decodeURIComponent(document.querySelector(\'meta[name="wtk-test"]\')?.content||\'\'))');
   });
 

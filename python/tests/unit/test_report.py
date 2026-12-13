@@ -259,7 +259,7 @@ def test_write_audits_in_report_and_command(
     html = (tmp_path / "index.html").read_text(encoding="utf-8")
     assert '"memberKey": "identity"' in html
     assert "audit.memberKey" in html and "audit.reason" in html
-    assert "writes: ${counts('performed')} performed" in html
+    assert "${counts('performed')} performed" in html and "${counts('denied')} denied" in html
     assert main(["report", str(tmp_path)]) == 0
     output = capsys.readouterr().out
     assert "1 writes: 0 performed, 1 denied, 0 failed" in output

@@ -82,21 +82,55 @@ interface ReportMessage {
   theme?: unknown;
   file?: unknown;
   line?: unknown;
+  path?: unknown;
 }
 
-/** Opens a source file the report links to (where a test failed) at a 1-based line, beside the report. */
-export async function openReportSource(file: unknown, line: unknown): Promise<void> {
+/**
+ * Opens a source file the report links to (where a test failed) at a 1-based line, as a tab in
+ * the report's own editor group rather than in a new group beside it.
+ */
+export async function openReportSource(
+  file: unknown,
+  line: unknown,
+  column: vscode.ViewColumn = vscode.ViewColumn.Active,
+): Promise<void> {
   if (typeof file !== "string" || !path.isAbsolute(file)) return;
   const row = typeof line === "number" && Number.isInteger(line) && line > 0 ? line - 1 : 0;
   const position = new vscode.Position(row, 0);
   try {
     await vscode.window.showTextDocument(vscode.Uri.file(file), {
-      viewColumn: vscode.ViewColumn.Beside,
+      viewColumn: column,
       selection: new vscode.Range(position, position),
       preview: false,
     });
   } catch (error) {
     void vscode.window.showErrorMessage(`Cannot open ${file}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+const PICTURE = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
+
+/**
+ * Opens a picture the report links to, such as one a test logged, as a tab in the report's own
+ * editor group. Only an image inside the report folder is opened.
+ */
+export async function openReportArtifact(
+  dir: string,
+  relative: unknown,
+  column: vscode.ViewColumn = vscode.ViewColumn.Active,
+): Promise<void> {
+  if (typeof relative !== "string" || !PICTURE.test(relative) || path.isAbsolute(relative)) return;
+  const root = path.resolve(dir);
+  const file = path.resolve(root, relative);
+  if (!file.startsWith(root + path.sep)) return;
+  if (!existsSync(file)) {
+    void vscode.window.showErrorMessage(`Cannot open ${relative}: it is no longer in the report folder.`);
+    return;
+  }
+  try {
+    await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(file), { viewColumn: column, preview: false });
+  } catch (error) {
+    void vscode.window.showErrorMessage(`Cannot open ${relative}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -239,7 +273,10 @@ export class Reports {
       panel.webview.onDidReceiveMessage((message: ReportMessage) => {
         if (message?.type === "wtk-theme" && isReportTheme(message.theme))
           void this.state?.update(REPORT_THEME_KEY, message.theme);
-        else if (message?.type === "wtk-open") void openReportSource(message.file, message.line);
+        else if (message?.type === "wtk-open")
+          void openReportSource(message.file, message.line, panel.viewColumn ?? vscode.ViewColumn.Active);
+        else if (message?.type === "wtk-open-artifact" && this.panel === panel && this.panelDir)
+          void openReportArtifact(this.panelDir, message.path, panel.viewColumn ?? vscode.ViewColumn.Active);
         else if (message?.type === "wtk-export")
           void this.exportHtml().catch((error) =>
             vscode.window.showErrorMessage(`Cannot export the report: ${String(error)}`),
