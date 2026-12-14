@@ -20,9 +20,9 @@ whether the application is running; click it for **Launch App**, **Close App**, 
 
 ### Package compatibility
 
-The extension requires `wintestkit>=0.3.0rc8,<0.4.0` and RPC protocol 1. Its minimum is the Python version released with the extension. If installed, `wintestkit-inspector` must match the core package. Prereleases are accepted on the prerelease channel; stable releases reject them.
+The extension requires `wintestkit>=0.3.0rc9,<0.4.0` and RPC protocol 1. Its minimum is the Python version released with the extension. If installed, `wintestkit-inspector` must match the core package. Prereleases are accepted on the prerelease channel; stable releases reject them.
 
-An older or mismatched package blocks Spy and test runs. Select **Upgrade wintestkit to 0.3.0rc8** to install `wintestkit[inspector]==0.3.0rc8` in the selected interpreter and restart the server. A newer backend offers **Update Extension**. After a manual repair, use **Restart Server**.
+An older or mismatched package blocks Spy and test runs. Select **Upgrade wintestkit to 0.3.0rc9** to install `wintestkit[inspector]==0.3.0rc9` in the selected interpreter and restart the server. A newer backend offers **Update Extension**. After a manual repair, use **Restart Server**.
 
 ### Application controls
 
@@ -110,7 +110,8 @@ children. Runs stream progress, captured output and failures live; assertion mis
 expected/actual diff. Cancelling a run stops the whole test process tree. Runs of the same project
 are queued.
 
-After a run with failures the report opens in an editor panel, or a notification offers **Open Report**
+After a run with failures the report opens in an editor panel on its run overview (the failures with
+their reasons, every test with its duration, and the run's details), or a notification offers **Open Report**
 and **Show Test Results**. **WinTestKit: Open Last Report** opens the latest report later. The panel is
 drawn straight from the run's `results.json`, so runs from the Testing view write no `index.html`.
 Every run started from the Testing view keeps its own report in `<report dir>/runs/<run time>/`, so older
@@ -136,9 +137,11 @@ the `WTK_REPLAY` environment variable or `wintestkit.run.extraArgs` choose a rep
 `replay: off` in the project settings to turn this off. **Run with recording** keeps only the
 replays of failed tests. All new report images use lossless WebP, including replay frames,
 failure screenshots and step screenshots; existing PNG reports remain readable.
-Failed-test reports open with the failed test's evidence, including
-the Test Replay when frames were captured. The report follows the VS Code theme until you pick light or
-dark with the button in its header; that choice is remembered across reloads and updates.
+A test opens on its steps with the failing step selected (the first step for a test that passed), and
+the selected step's **Summary**, **Matches**, **UI Tree**, **Output** and **Replay** are tabs beside
+the steps. A source line or picture opened from the report opens as a tab in the report's own editor
+group. The report uses the colours of your VS Code theme; a saved report opened in a browser has a
+light/dark button in its header and remembers the choice.
 
 ### Debugging
 

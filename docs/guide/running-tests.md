@@ -272,7 +272,7 @@ as `wtk-report/results.json`.
 For a WPF application with an inspector session, a failure also saves `objects.json`: the WPF
 object tree (the tree `WPFObject` steps and `tree="objects"` locators search) with the rows of your
 Spy **Basic view** for every object, such as `WPFControlText`, `WPFControlName`, the label, size
-and state. The report's **UI Tree** panel shows it as **WPF objects**, marks the object the failed
+and state. The failing step's **UI Tree** tab shows it as **WPF objects**, marks the object the failed
 lookup searched in, and shows the selected object's rows. Runs started from VS Code use your
 `wintestkit.spy.basicProperties` setting; other runs use the default Basic view, or the JSON list
 of row keys in the `WTK_SNAPSHOT_PROPERTIES` environment variable. The snapshot reuses the test's
@@ -306,7 +306,7 @@ the `.webp` or `.png` filename extension, converting losslessly when needed.
 
 ## Test replay
 
-Record a continuous, timestamped screenshot recording of the app's window, played back in the report as a **Test Replay** (the `replay` options control it):
+Record a continuous, timestamped screenshot recording of the app's window, played back in the report's **Replay** tab (the `replay` options control it):
 
 ```powershell
 wtk run --replay on
@@ -324,14 +324,14 @@ replay_max_frames: 3000
 replay_max_bytes: 104857600
 ```
 
-Open a test's replay from its **Open Test Replay** button or by clicking a step. Playback runs on
-the recording's own clock, so the replay keeps the pace of the real run, including waits where
-the screen does not change; the speed can be set from 0.5× to 4×. The timeline places each step's dot
-where the step really started, so the playhead moves at a constant speed; the **Timeline** menu
-next to the speed control switches to equal steps, which spaces the dots evenly and moves the
-playhead across each gap in proportion to how long that step took. Drag the timeline, click a dot or a thumbnail, or use the arrow keys to move between steps,
-and Space to play or pause. This is visual replay, not an interactive UI Automation snapshot or an
-MP4 recording.
+Select a step and open its **Replay** tab, or click the screenshot on its **Summary**, to play the
+whole test from that step; the step list follows along as it plays. Playback runs on the
+recording's own clock, so the replay keeps the pace of the real run, including waits where the
+screen does not change; the speed can be set from 0.5× to 4×. With **Real time** each step's
+segment on the timeline is as long as the step took, so the playhead moves at a constant speed;
+**Even steps** gives every step the same width and plays each one for a second at 1×. Drag or click
+the timeline, or use the arrow keys to move between steps, and Space to play or pause. This is
+visual replay, not an interactive UI Automation snapshot or an MP4 recording.
 
 Recording is off by default for `pytest` and `wtk run` (runs started from the VS Code Testing view
 turn it on unless a replay mode is set) and independent of the existing screenshots setting. A background

@@ -42,7 +42,7 @@ function step(seq: number, extra: object = {}) {
   return { seq, action: "click", target: `Home.b${seq}`, locator: 'Button[Name="B"]', args: {}, start: 1000 + seq, duration: 0.1, status: "passed", ...extra };
 }
 
-function page(test: object, host = false, hash = "") {
+function page(test: { id: string; [key: string]: unknown }, host = false, hash = "#t=" + encodeURIComponent(test.id)) {
   const results = { version: 1, root: ROOT, startedAt: 999, finishedAt: 1100, duration: 101, tests: [test] };
   const messages: unknown[] = [];
   const dom = new JSDOM(TEMPLATE.replace("__WTK_DATA__", () => scriptSafeJson(results)), {
@@ -75,35 +75,54 @@ const failedTest = (steps: object[], location: object | undefined = { ...FRAMES[
 });
 
 describe("report failure summary", () => {
+  const failing = () => failedTest([step(1), step(2, { action: "find", target: SUBJECT, locator: LOCATOR, status: "failed", duration: 10, error: ERROR })]);
+
   it("leads with a short headline, where it failed with its code, and the facts that explain it", () => {
-    const { texts } = page(failedTest([step(1), step(2, { action: "find", target: SUBJECT, locator: LOCATOR, status: "failed", duration: 10, error: ERROR })]));
-    expect(texts(".broke .headline")).toEqual([`Couldn't find ${SUBJECT} in Demo.`]);
-    expect(texts(".broke .advice")).toEqual(["Check its locator or open the Spy to see what's there."]);
-    expect(texts(".broke .chip")).toEqual(["Element not found", "waited 10.0 s", "step 2 of 2"]);
+    const { texts } = page(failing());
+    expect(texts(".callout .headline")).toEqual([`Couldn't find ${SUBJECT} in Demo.`]);
+    expect(texts(".callout .advice")).toEqual(["Check its locator or open the Spy to see what's there."]);
+    expect(texts(".callout .chip")).toEqual(["Element not found"]);
     expect(texts(".where .path")).toEqual(["pages/home.py:22", "tests/test_a.py:41"]);
     expect(texts(".where .code")).toEqual([FRAMES[1].code, FRAMES[0].code]);
-    const facts = texts(".facts > dt");
-    expect(facts).toEqual(["Where", "Looked for", "In", "Found there", "Searched", "Closest"]);
+    expect(texts(".facts > dt")).toEqual(["Where", "Looked for", "In", "Found there", "Searched", "Closest"]);
     expect(texts(".locs code")).toEqual([
       'Element[ClrClassName="DataGridColumnHeader", wpf:NameText="Price", depth=1, tree=objects]',
       'within Element[WPFControlName="Grid"]',
     ]);
-    expect(texts(".facts > dd").at(-1)).toBe('HeaderItem "Name" — wpf:NameText could not be read (wanted "Price")');
+    expect(texts(".facts .closest")).toEqual(['HeaderItem "Name"']);
+    expect(texts(".closest-line > span:first-child")).toEqual(['HeaderItem "Name": wpf:NameText could not be read (wanted "Price")']);
+    expect(texts(".closest-line .links button")).toEqual(["Compare with your locator"]);
   });
 
-  it("marks the failed step with its kind and location, and the panel repeats only the headline", () => {
-    const { document, texts } = page(failedTest([step(1), step(2, { action: "find", target: SUBJECT, locator: LOCATOR, status: "failed", duration: 10, error: ERROR })]));
-    const failed = document.querySelector(".steps tbody tr.failed");
-    expect(failed?.querySelector(".why")?.textContent).toContain("Element not found after 10.0 s at pages/home.py:22");
-    expect(texts("#panel .kv.soft dd")[0]).toBe(`Couldn't find ${SUBJECT} in Demo.`);
-    expect(document.querySelector("#panel")?.textContent).not.toContain("Details:");
+  it("opens the failed test on its failing step, marked with its kind and how long it waited", () => {
+    const { document, texts } = page(failing());
+    expect(texts(".step.sel .nm")).toEqual([`find ${SUBJECT}`]);
+    expect(document.querySelector(".step.failed .why")?.textContent).toBe("Element not found after 10.0 s");
+    expect(texts("#dhead h2")).toEqual([`Step 2 · find ${SUBJECT}`]);
+    expect(document.querySelector('#dtabs [aria-selected="true"]')?.textContent).toBe("Summary");
+  });
+
+  it("compares the closest match with the locator on the Matches tab, without the raw details", () => {
+    const { document, texts } = page(failing(), false, "#t=" + encodeURIComponent("tests/test_a.py::test_a") + "&tab=matches");
+    expect(texts(".dbody .sec")).toEqual(["Closest of 3 text-bearing objects within 1 level (first 200 at most)"]);
+    expect(texts(".cand .mh .mono")).toEqual(['HeaderItem "Name"']);
+    expect(texts(".cmp .v")).toEqual(['wpf:NameText "Price"', "wpf:NameText could not be read"]);
+    expect(document.querySelector("#dbody")?.textContent).not.toContain("Details:");
+  });
+
+  it("explains why a tab has nothing for a step that did not fail", () => {
+    const { document, texts } = page(failing(), false, "#t=" + encodeURIComponent("tests/test_a.py::test_a") + "&s=0&tab=matches");
+    expect(texts("#dhead h2")).toEqual(["Step 1 · click Home.b1"]);
+    expect(texts(".unavailable b")).toEqual(["Only the step that failed has matches"]);
+    expect(document.querySelector('[data-k="tab-matches"]')?.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("adds the failure as the last step for an older run that did not record it", () => {
     const { texts } = page(failedTest([step(1), step(2)], { file: "../pages/home.py", line: 21 }));
-    const rows = texts(".steps tbody tr.failed");
+    const rows = texts(".step.failed");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toContain(`Couldn't find ${SUBJECT} in Demo.`);
+    expect(texts("#dhead h2")).toEqual(["Outside any step"]);
     expect(texts(".where .path")).toEqual(["pages/home.py:22"]);
   });
 
@@ -113,6 +132,116 @@ describe("report failure summary", () => {
     expect(hosted.messages).toContainEqual({ type: "wtk-open", file: `${ROOT}/pages/home.py`, line: 22 });
     const saved = page(failedTest([]));
     expect(saved.document.querySelector(".where a")?.getAttribute("href")).toBe("vscode://file/C:/project/pages/home.py:22");
+  });
+
+  it("shows a failed check's expected and actual once, and names the element it read", () => {
+    const message = 'Home.total didn\'t satisfy "6" after 3 s. Check the element, or wait longer with timeout=.\n  Check: expect(Home.total).to_have_text("6")\n' +
+      '  Expected: "6"\n  Actual: "5"\n  Locator: Text[AutomationId="Total"]';
+    const error = { type: "ExpectationError", message };
+    const { texts } = page({ ...failedTest([step(1, { action: "expect.to_have_text", target: "Home.total", args: { expected: "6" }, status: "failed", error })]), message, error });
+    expect(texts(".step.sel .nm")).toEqual(['check Home.total has text "6"']);
+    expect(texts(".facts > dt")).toEqual(["Where", "Expected", "Actual", "Element"]);
+    expect(texts(".facts > dd.diff")).toEqual(['"6"', '"5"']);
+    expect(texts(".facts .mono")).toContain('Text[AutomationId="Total"]');
+  });
+
+  it("names a plain assert outside any step by its line, and reads its two sides as actual and expected", () => {
+    const message = "assert ['a', 'b'] == ['a', 'c']\n  At index 1 diff: 'b' != 'c'";
+    const error = { type: "AssertionError", message };
+    const { texts } = page({ ...failedTest([], { ...FRAMES[0], code: "assert letters == WANTED" }), message, error });
+    expect(texts(".step.failed .nm")).toEqual(["assert letters == WANTED"]);
+    expect(texts(".steps .pane-heading .end")).toEqual(["1 step · 12.0 s"]);
+    expect(texts(".callout .advice")).toEqual(["At index 1 diff: 'b' != 'c'"]);
+    expect(texts(".facts > dd.diff")).toEqual(["['a', 'c']", "['a', 'b']"]);
+  });
+});
+
+describe("report step names", () => {
+  const named = (steps: object[]) => {
+    const test = { id: "tests/test_c.py::test_c", file: "../tests/test_c.py", line: 1, name: "test_c", outcome: "passed", duration: 1, steps };
+    return page(test).texts(".steps .step .nm");
+  };
+
+  it("reads each step as the test wrote it, keeping hidden input hidden", () => {
+    expect(named([
+      step(1, { action: "app.start", target: "Demo" }),
+      step(2, { action: "type", target: "Home.name", args: { text: "***", clear: true, keys: false } }),
+      step(3, { action: "select", target: "Home.list", args: { item: "Fabrikam" } }),
+      step(4, { action: "expect.not_to_be_visible", target: "Home.spinner" }),
+      step(5, { action: "step", target: "Add 12 and 30" }),
+      step(6, { action: "double_click", target: "Home.row", args: { mode: "input" } }),
+      step(7, { action: "Flows.open_order", target: "1042" }),
+    ])).toEqual([
+      "Start Demo and verify it is running",
+      "type into Home.name",
+      'select "Fabrikam" in Home.list',
+      "check Home.spinner is not visible",
+      "Add 12 and 30",
+      "double click Home.row",
+      "Flows.open_order 1042",
+    ]);
+  });
+});
+
+describe("report layout", () => {
+  const passed = (extra: object = {}) => ({ id: "tests/test_b.py::test_b", file: "../tests/test_b.py", line: 3, name: "test_b", outcome: "passed", duration: 2, steps: [step(1), step(2)], ...extra });
+
+  it("opens on the run overview: failures with their reason, every test, and the run facts", () => {
+    const results = { version: 1, root: ROOT, startedAt: 999, finishedAt: 1100, duration: 101, command: "pytest tests",
+      environment: { machine: "BOX", python: "3.13.1" }, tests: [passed(), failedTest([])] };
+    const dom = new JSDOM(TEMPLATE.replace("__WTK_DATA__", () => scriptSafeJson(results)), {
+      runScripts: "dangerously", url: "http://localhost/index.html",
+      beforeParse(window) { Object.assign(window, { matchMedia: () => ({ matches: false, addEventListener: () => {} }) }); },
+    });
+    const document = dom.window.document;
+    const texts = (selector: string) => [...document.querySelectorAll(selector)].map((node) => node.textContent?.replace(/\s+/g, " ").trim());
+    expect(texts(".ov-head h1")).toEqual(["Run overview"]);
+    expect(texts(".failures .frow .nm")).toEqual(["test_a"]);
+    expect(texts(".failures .frow .why")).toEqual([`Element not found: Couldn't find ${SUBJECT} in Demo.`]);
+    expect(texts(".alltests .row .nm")).toEqual(["tests/test_b.py", "test_b", "tests/test_a.py", "test_a"]);
+    expect(texts(".runfacts dt")).toEqual(["Started", "Finished", "Duration", "Command", "Folder", "Computer", "Python"]);
+    // The test list starts folded to its strip, since All tests already lists them.
+    expect(document.querySelector("#body")?.classList.contains("list-closed")).toBe(true);
+    (document.querySelector(".failures .frow") as HTMLButtonElement).click();
+    expect(texts(".thead h1")).toEqual(["test_a"]);
+    expect(document.querySelector("#body")?.classList.contains("list-closed")).toBe(false);
+  });
+
+  it("opens a passed test on its first step, with each log entry under the step it was written in", () => {
+    const entries = [
+      { level: "warning", text: "Slow save", details: {}, timestamp: 1002.05 },
+      { level: "info", text: "Form after the edit", details: {}, timestamp: 1002.5, picture: "artifacts/pictures/a.webp" },
+    ];
+    const { document, texts } = page(passed({ log: entries }));
+    expect(texts(".step.sel .n")).toEqual(["1"]);
+    expect(texts('.step[data-step="1"] .badges .tag').map((tag) => tag?.trim())).toEqual(["1", "1"]);
+    (document.querySelector('.step[data-step="1"]') as HTMLElement).click();
+    (document.querySelector('[data-k="tab-output"]') as HTMLButtonElement).click();
+    expect(texts(".log li > div > span:not(.sr)")).toEqual(["Slow save", "Form after the edit"]);
+    // In a saved report the picture opens in this browser tab, not a new one.
+    const link = document.querySelector(".log a.pic");
+    expect(link?.getAttribute("href")).toBe("artifacts/pictures/a.webp");
+    expect(link?.hasAttribute("target")).toBe(false);
+  });
+
+  it("asks VS Code to open a logged picture in the report's own editor group", () => {
+    const entry = { level: "info", text: "Picture", details: {}, timestamp: 1001.05, picture: "artifacts/pictures/a.webp" };
+    const { document, messages } = page(passed({ log: [entry] }), true, "#t=" + encodeURIComponent("tests/test_b.py::test_b") + "&tab=output");
+    (document.querySelector(".log button.pic") as HTMLButtonElement).click();
+    expect(messages).toContainEqual({ type: "wtk-open-artifact", path: "artifacts/pictures/a.webp" });
+    expect(document.querySelector("#export-html")).not.toBeNull();
+    expect(document.querySelector("#theme-toggle")).toBeNull();
+  });
+
+  it("plays the replay from the selected step and moves the step selection with it", () => {
+    const replay = { startedAt: 1000.5, duration: 3, frames: [{ time: 0, path: "artifacts/replay/0.png" }, { time: 0.6, path: "artifacts/replay/1.png" }, { time: 1.6, path: "artifacts/replay/2.png" }] };
+    const { document, texts } = page(passed({ replay }), false, "#t=" + encodeURIComponent("tests/test_b.py::test_b") + "&s=1&tab=replay");
+    expect(document.querySelector(".stage img")?.getAttribute("src")).toBe("artifacts/replay/1.png");
+    expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2"]);
+    (document.querySelector('[data-k="rprev"]') as HTMLButtonElement).click();
+    expect(texts(".step.sel .n")).toEqual(["1"]);
+    expect(document.querySelector(".stage img")?.getAttribute("src")).toBe("artifacts/replay/0.png");
+    expect(document.defaultView?.location.hash).toContain("tab=replay");
   });
 });
 
@@ -135,36 +264,48 @@ const OBJECTS = {
 
 describe("report UI tree with a WPF object snapshot", () => {
   const test = () => ({ ...failedTest([]), objectsTree: OBJECTS, treeText: ['Window "Demo"', '  Button "OK"'].join(String.fromCharCode(10)) });
+  const TREE = "#t=" + encodeURIComponent("tests/test_a.py::test_a") + "&tab=tree";
 
-  it("opens on the WPF objects, selecting the object the failed lookup searched in", () => {
-    const { document, texts } = page(test(), false, "#p=tree");
-    expect(texts("#panel .seg button")).toEqual(["WPF objects5", "UI Automation"]);
-    expect(document.querySelector("#panel .psub")?.textContent).toContain("WPF object tree");
-    const scope = document.querySelector(".tnode.scope");
+  it("opens on the WPF objects, down to the object the failed lookup searched in", () => {
+    const { document, texts } = page(test(), false, TREE);
+    expect(texts(".treebar .seg button")).toEqual(["WPF objects5", "UI Automation"]);
+    expect(document.querySelector(".treeabout")?.textContent).toContain("WPF object tree");
+    const scope = document.querySelector(".trow.scope");
     expect(scope?.textContent).toContain("DataGrid#Gridsearched here");
-    expect(scope?.classList.contains("sel")).toBe(true);
+    // Nothing is selected until the reader picks a row.
+    expect(document.querySelector(".trow.sel")).toBeNull();
+    expect(document.querySelector(".tprops")).toBeNull();
     // Its children are listed (the scope is opened), and the cut-off is said.
-    expect(texts(".ttree.wpf .tnode").filter((row) => row?.startsWith("DataGridColumnHeader"))).toHaveLength(2);
-    expect(texts(".ttree.wpf .tnode").at(-1)).toContain("not captured (snapshot limit)");
-    expect(texts(".tnote")).toEqual(["5 objects in 1.2s · truncated: more than 5 objects", "Not in the snapshot: UI Automation/HelpText."]);
-    expect(document.querySelector(".tnode.dim")?.textContent).toContain('TextBlock"Price"');
+    expect(texts('.uitree[data-kind="wpf"] .trow').filter((row) => row?.startsWith("DataGridColumnHeader"))).toHaveLength(2);
+    expect(texts('.uitree[data-kind="wpf"] .trow').at(-1)).toContain("not captured (snapshot limit)");
+    expect(texts(".tnote")).toEqual(["Truncated at 5 objects: more than 5 objects.", "Not in the snapshot: UI Automation/HelpText."]);
+    expect(document.querySelector(".trow.dim")?.textContent).toContain('TextBlock"Price"');
   });
 
   it("shows the Basic rows of the selected object, leaving out rows that do not apply", () => {
-    const { texts } = page(test(), false, "#p=tree");
-    expect(texts("#panel .box .pgroup")).toEqual(["Standard", ".NET"]);
-    expect(texts("#panel .box dt")).toEqual(["Label", "Visible", "ClrClassName", "WPFControlText"]);
-    expect(texts("#panel .box code")).toEqual(['WPFObject("Grid")']);
+    const { document, texts } = page(test(), false, TREE);
+    (document.querySelector(".trow.scope") as HTMLElement).click();
+    expect(texts(".tprops .pgroup")).toEqual(["Standard", ".NET"]);
+    expect(texts(".tprops dt")).toEqual(["Label", "Visible", "ClrClassName", "WPFControlText"]);
+    expect(texts(".tprops code")).toEqual(['WPFObject("Grid")']);
   });
 
   it("searches types, texts and names, and still offers the UI Automation tree", () => {
-    const { document, texts } = page(test(), false, "#p=tree");
-    const input = document.querySelector("#panel input") as HTMLInputElement;
+    const { document, texts } = page(test(), false, TREE);
+    const input = document.querySelector(".treebar input") as HTMLInputElement;
     input.value = "price";
     input.dispatchEvent(new document.defaultView!.Event("input"));
-    expect(texts(".ttree.wpf .tnode")).toEqual(['MainWindow"Demo"', "DataGrid#Gridsearched here", 'TextBlock"Price"']);
-    (document.querySelectorAll("#panel .seg button")[1] as HTMLButtonElement).click();
-    expect(document.querySelector("#panel .psub")?.textContent).toContain("UI Automation tree");
-    expect(document.querySelector(".ttree.wpf")).toBeNull();
+    expect(texts('.uitree[data-kind="wpf"] .trow')).toEqual(['MainWindow"Demo"', "DataGrid#Gridsearched here", 'TextBlock"Price"']);
+    expect(texts(".treebar .search .ct")).toEqual(["1 match"]);
+    expect((document.activeElement as HTMLInputElement).value).toBe("price");
+    (document.querySelectorAll(".treebar .seg button")[1] as HTMLButtonElement).click();
+    expect(document.querySelector(".treeabout")?.textContent).toContain("UI Automation tree");
+    expect(document.querySelector('.uitree[data-kind="wpf"]')).toBeNull();
+  });
+
+  it("keeps the tree on the failing step and says so on the others", () => {
+    const { texts } = page({ ...test(), steps: [step(1)] }, false, "#t=" + encodeURIComponent("tests/test_a.py::test_a") + "&s=0&tab=tree");
+    expect(texts(".unavailable b")).toEqual(["The UI tree belongs to the failing step"]);
+    expect(texts(".unavailable")[0]).toContain("It was saved when the test failed.");
   });
 });

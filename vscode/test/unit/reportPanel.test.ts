@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   openExternal: vi.fn(async () => true),
   pick: vi.fn(),
   showText: vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined),
+  exec: vi.fn<(...args: unknown[]) => Promise<undefined>>(async () => undefined),
+  error: vi.fn(async () => undefined),
 }));
 
 vi.mock("vscode", () => ({
@@ -54,8 +56,9 @@ vi.mock("vscode", () => ({
     showSaveDialog: (...args: unknown[]) => mocks.saveDialog(...args),
     showQuickPick: (...args: unknown[]) => mocks.pick(...args),
     showInformationMessage: (...args: unknown[]) => mocks.info(...args),
-    showErrorMessage: vi.fn(async () => undefined),
+    showErrorMessage: (...args: unknown[]) => (mocks.error as (...a: unknown[]) => unknown)(...args),
   },
+  commands: { executeCommand: (...args: unknown[]) => mocks.exec(...args) },
   workspace: {
     getConfiguration: () => ({
       get: (_key: string, fallback: unknown) => fallback,
@@ -176,21 +179,43 @@ describe("report panel", () => {
     expect(String(mocks.info.mock.calls[0][0])).not.toContain("keep that folder");
   });
 
-  it("opens the source line a report link names beside the report, ignoring relative paths", async () => {
+  it("opens the source line a report link names in the report's own editor group, ignoring relative paths", async () => {
     await saveResults();
     await reports().preview(path.join(dir, "index.html"));
+    (mocks.panel as { viewColumn?: number }).viewColumn = 2;
     const file = path.join(dir, "pages", "home.py");
     mocks.message?.({ type: "wtk-open", file, line: 22 });
     await vi.waitFor(() => expect(mocks.showText).toHaveBeenCalledTimes(1));
     expect(mocks.showText.mock.calls[0][0]).toEqual({ fsPath: file });
     expect(mocks.showText.mock.calls[0][1]).toMatchObject({
-      viewColumn: -2,
+      viewColumn: 2,
       preview: false,
       selection: { start: { line: 21, character: 0 } },
     });
     mocks.message?.({ type: "wtk-open", file: "pages/home.py", line: 3 });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(mocks.showText).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens a logged picture from the report folder in the report's own editor group, and nothing outside it", async () => {
+    await saveResults();
+    await mkdir(path.join(dir, "artifacts", "pictures"), { recursive: true });
+    await writeFile(path.join(dir, "artifacts", "pictures", "a.webp"), "image");
+    await writeFile(path.join(dir, "notes.txt"), "text");
+    await reports().preview(path.join(dir, "index.html"));
+    (mocks.panel as { viewColumn?: number }).viewColumn = 3;
+    mocks.message?.({ type: "wtk-open-artifact", path: "artifacts/pictures/a.webp" });
+    await vi.waitFor(() => expect(mocks.exec).toHaveBeenCalledTimes(1));
+    expect(mocks.exec.mock.calls[0]).toEqual([
+      "vscode.open",
+      { fsPath: path.join(dir, "artifacts", "pictures", "a.webp") },
+      { viewColumn: 3, preview: false },
+    ]);
+    for (const other of ["../outside.png", path.join(dir, "artifacts", "pictures", "a.webp"), "notes.txt", "artifacts/pictures/gone.png", 7])
+      mocks.message?.({ type: "wtk-open-artifact", path: other });
+    await vi.waitFor(() => expect(mocks.error).toHaveBeenCalledTimes(1));
+    expect(String((mocks.error.mock.calls[0] as unknown[])[0])).toContain("gone.png");
+    expect(mocks.exec).toHaveBeenCalledTimes(1);
   });
 
   it("says where the screenshots live when the export leaves the report folder, and does nothing when cancelled", async () => {
