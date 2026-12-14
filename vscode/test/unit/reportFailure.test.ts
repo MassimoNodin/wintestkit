@@ -89,14 +89,15 @@ describe("report failure summary", () => {
       'Element[ClrClassName="DataGridColumnHeader", wpf:NameText="Price", depth=1, tree=objects]',
       'within Element[WPFControlName="Grid"]',
     ]);
-    expect(texts(".facts .closest")).toEqual(['HeaderItem "Name" — wpf:NameText could not be read (wanted "Price")']);
+    expect(texts(".facts .closest")).toEqual(['HeaderItem "Name"']);
+    expect(texts(".closest-line > span:first-child")).toEqual(['HeaderItem "Name": wpf:NameText could not be read (wanted "Price")']);
     expect(texts(".closest-line .links button")).toEqual(["Compare with your locator"]);
   });
 
-  it("opens the failed test on its failing step, marked with its kind and location", () => {
+  it("opens the failed test on its failing step, marked with its kind and how long it waited", () => {
     const { document, texts } = page(failing());
     expect(texts(".step.sel .nm")).toEqual([`find ${SUBJECT}`]);
-    expect(document.querySelector(".step.failed .why")?.textContent).toBe("Element not found after 10.0 s at pages/home.py:22");
+    expect(document.querySelector(".step.failed .why")?.textContent).toBe("Element not found after 10.0 s");
     expect(texts("#dhead h2")).toEqual([`Step 2 · find ${SUBJECT}`]);
     expect(document.querySelector('#dtabs [aria-selected="true"]')?.textContent).toBe("Summary");
   });
@@ -131,6 +132,54 @@ describe("report failure summary", () => {
     expect(hosted.messages).toContainEqual({ type: "wtk-open", file: `${ROOT}/pages/home.py`, line: 22 });
     const saved = page(failedTest([]));
     expect(saved.document.querySelector(".where a")?.getAttribute("href")).toBe("vscode://file/C:/project/pages/home.py:22");
+  });
+
+  it("shows a failed check's expected and actual once, and names the element it read", () => {
+    const message = 'Home.total didn\'t satisfy "6" after 3 s. Check the element, or wait longer with timeout=.\n  Check: expect(Home.total).to_have_text("6")\n' +
+      '  Expected: "6"\n  Actual: "5"\n  Locator: Text[AutomationId="Total"]';
+    const error = { type: "ExpectationError", message };
+    const { texts } = page({ ...failedTest([step(1, { action: "expect.to_have_text", target: "Home.total", args: { expected: "6" }, status: "failed", error })]), message, error });
+    expect(texts(".step.sel .nm")).toEqual(['check Home.total has text "6"']);
+    expect(texts(".facts > dt")).toEqual(["Where", "Expected", "Actual", "Element"]);
+    expect(texts(".facts > dd.diff")).toEqual(['"6"', '"5"']);
+    expect(texts(".facts .mono")).toContain('Text[AutomationId="Total"]');
+  });
+
+  it("names a plain assert outside any step by its line, and reads its two sides as actual and expected", () => {
+    const message = "assert ['a', 'b'] == ['a', 'c']\n  At index 1 diff: 'b' != 'c'";
+    const error = { type: "AssertionError", message };
+    const { texts } = page({ ...failedTest([], { ...FRAMES[0], code: "assert letters == WANTED" }), message, error });
+    expect(texts(".step.failed .nm")).toEqual(["assert letters == WANTED"]);
+    expect(texts(".steps .pane-heading .end")).toEqual(["1 step · 12.0 s"]);
+    expect(texts(".callout .advice")).toEqual(["At index 1 diff: 'b' != 'c'"]);
+    expect(texts(".facts > dd.diff")).toEqual(["['a', 'c']", "['a', 'b']"]);
+  });
+});
+
+describe("report step names", () => {
+  const named = (steps: object[]) => {
+    const test = { id: "tests/test_c.py::test_c", file: "../tests/test_c.py", line: 1, name: "test_c", outcome: "passed", duration: 1, steps };
+    return page(test).texts(".steps .step .nm");
+  };
+
+  it("reads each step as the test wrote it, keeping hidden input hidden", () => {
+    expect(named([
+      step(1, { action: "app.start", target: "Demo" }),
+      step(2, { action: "type", target: "Home.name", args: { text: "***", clear: true, keys: false } }),
+      step(3, { action: "select", target: "Home.list", args: { item: "Fabrikam" } }),
+      step(4, { action: "expect.not_to_be_visible", target: "Home.spinner" }),
+      step(5, { action: "step", target: "Add 12 and 30" }),
+      step(6, { action: "double_click", target: "Home.row", args: { mode: "input" } }),
+      step(7, { action: "Flows.open_order", target: "1042" }),
+    ])).toEqual([
+      "Start Demo and verify it is running",
+      "type into Home.name",
+      'select "Fabrikam" in Home.list',
+      "check Home.spinner is not visible",
+      "Add 12 and 30",
+      "double click Home.row",
+      "Flows.open_order 1042",
+    ]);
   });
 });
 
@@ -217,22 +266,25 @@ describe("report UI tree with a WPF object snapshot", () => {
   const test = () => ({ ...failedTest([]), objectsTree: OBJECTS, treeText: ['Window "Demo"', '  Button "OK"'].join(String.fromCharCode(10)) });
   const TREE = "#t=" + encodeURIComponent("tests/test_a.py::test_a") + "&tab=tree";
 
-  it("opens on the WPF objects, selecting the object the failed lookup searched in", () => {
+  it("opens on the WPF objects, down to the object the failed lookup searched in", () => {
     const { document, texts } = page(test(), false, TREE);
     expect(texts(".treebar .seg button")).toEqual(["WPF objects5", "UI Automation"]);
     expect(document.querySelector(".treeabout")?.textContent).toContain("WPF object tree");
     const scope = document.querySelector(".trow.scope");
     expect(scope?.textContent).toContain("DataGrid#Gridsearched here");
-    expect(scope?.classList.contains("sel")).toBe(true);
+    // Nothing is selected until the reader picks a row.
+    expect(document.querySelector(".trow.sel")).toBeNull();
+    expect(document.querySelector(".tprops")).toBeNull();
     // Its children are listed (the scope is opened), and the cut-off is said.
     expect(texts('.uitree[data-kind="wpf"] .trow').filter((row) => row?.startsWith("DataGridColumnHeader"))).toHaveLength(2);
     expect(texts('.uitree[data-kind="wpf"] .trow').at(-1)).toContain("not captured (snapshot limit)");
-    expect(texts(".tnote")).toEqual(["5 objects in 1.2s · truncated: more than 5 objects", "Not in the snapshot: UI Automation/HelpText."]);
+    expect(texts(".tnote")).toEqual(["Truncated at 5 objects: more than 5 objects.", "Not in the snapshot: UI Automation/HelpText."]);
     expect(document.querySelector(".trow.dim")?.textContent).toContain('TextBlock"Price"');
   });
 
   it("shows the Basic rows of the selected object, leaving out rows that do not apply", () => {
-    const { texts } = page(test(), false, TREE);
+    const { document, texts } = page(test(), false, TREE);
+    (document.querySelector(".trow.scope") as HTMLElement).click();
     expect(texts(".tprops .pgroup")).toEqual(["Standard", ".NET"]);
     expect(texts(".tprops dt")).toEqual(["Label", "Visible", "ClrClassName", "WPFControlText"]);
     expect(texts(".tprops code")).toEqual(['WPFObject("Grid")']);
