@@ -71,6 +71,19 @@ beforeEach(() => {
 afterEach(() => store.dispose());
 
 describe("inline action feedback", () => {
+  it("offers Clear checks for completed highlights and mounted results, not pending actions", () => {
+    const pending = { status: "running" } as const;
+    store.setFeedback(located, "highlight", pending);
+    expect(store.hasResults).toBe(false);
+    store.clearFeedback(located, "highlight", pending);
+    expect(store.hasResults).toBe(false);
+    store.setFeedback(located, "highlight", { status: "found", durationMs: 1 });
+    expect(store.hasResults).toBe(true);
+    store.clear();
+    expect(store.hasResults).toBe(false);
+    store.setScopedResults(new Map([["mounted", { qualname: "Main.button", status: "found", durationMs: 1 }]]));
+    expect(store.hasResults).toBe(true);
+  });
   it("retains independent results and ignores superseded completions", () => {
     const first = { status: "running" } as const;
     const second = { status: "running" } as const;

@@ -1,12 +1,13 @@
-﻿import vm from "node:vm";
-import { afterEach, describe, expect, it, vi } from "vitest";
+﻿import { JSDOM } from "jsdom";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { setFailureOutput } from "../../src/plainFailure";
 import type * as vscode from "vscode";
 import type { Projects } from "../../src/projects";
 import type { Project } from "../../src/server/serverManager";
 import type { DiscoveryStore } from "../../src/discovery/store";
 import type { UnusedDefinitions } from "../../src/views/unusedDefinitions";
-import type { CheckResultsStore } from "../../src/editor/decorations";
+import { CheckResultsStore } from "../../src/editor/decorations";
+import type { PresenceToolsState, UnusedToolsState } from "../../src/views/navigationDocument";
 import type { ElementNode } from "../../src/views/elementsTreeModel";
 import type { DiscoveryResult } from "../../src/protocol/generated";
 import { flowKey, type FlowRuns } from "../../src/editor/flowRuns";
@@ -29,7 +30,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("vscode", () => ({
   EventEmitter: class {
-    event = vi.fn();
+    event = vi.fn(() => ({ dispose: vi.fn() }));
     fire = vi.fn();
     dispose = vi.fn();
   },
@@ -180,13 +181,9 @@ function createTree(
     get: () => options.result ?? result,
     onDidChange: subscribe,
   } as unknown as DiscoveryStore;
-  const checks = {
-    results: new Map(),
-    scopedResults: new Map(),
-    clear: vi.fn(),
-    isPageRunning: vi.fn(() => false),
-    onDidChange: subscribe,
-  } as unknown as CheckResultsStore;
+  const checks = new CheckResultsStore(discovery);
+  onTestFinished(() => checks.dispose());
+  vi.spyOn(checks, "clear");
   const flows = {
     states: new Map<string, FlowStatus>(),
     onDidChange: subscribe,
@@ -282,164 +279,37 @@ function resolve(tree: ElementsTree) {
   });
   return view;
 }
-class ClientNode {
-  parent: ClientNode | null = null;
-  children: ClientNode[] = [];
-  attrs: Record<string, string> = {};
-  tabIndex = -1;
-  scrollTop = 0;
-  listeners: Record<
-    string,
-    Array<(event: { key: string; preventDefault: () => void }) => void>
-  > = {};
-  constructor(readonly id = "") {}
-  getAttribute(name: string): string | null {
-    return this.attrs[name] ?? null;
-  }
-  setAttribute(name: string, value: string): void {
-    this.attrs[name] = value;
-  }
-  append(child: ClientNode): void {
-    child.parent = this;
-    this.children.push(child);
-  }
-  contains(node: ClientNode | null): boolean {
-    let current = node;
-    while (current) {
-      if (current === this) return true;
-      current = current.parent;
-    }
-    return false;
-  }
-  querySelectorAll(selector: string): ClientNode[] {
-    const matches: ClientNode[] = [];
-    const visit = (node: ClientNode) => {
-      if (node.matches(selector)) matches.push(node);
-      node.children.forEach(visit);
-    };
-    this.children.forEach(visit);
-    return matches;
-  }
-  querySelector(selector: string): ClientNode | null {
-    return this.querySelectorAll(selector)[0] ?? null;
-  }
-  matches(selector: string): boolean {
-    if (selector === "[data-section]")
-      return this.getAttribute("data-section") !== null;
-    if (selector === "[aria-selected='true']")
-      return this.getAttribute("aria-selected") === "true";
-    return false;
-  }
-  focus(): void {
-    clientFocus.current = this;
-  }
-  addEventListener(
-    type: string,
-    listener: (event: { key: string; preventDefault: () => void }) => void,
-  ): void {
-    (this.listeners[type] ??= []).push(listener);
-  }
-  set innerHTML(_html: string) {
-    this.children = [];
-  }
-}
-class ToolNode extends ClientNode {
-  hidden = false;
-  disabled = false;
-  title = "";
-  className = "";
-  textContent = "";
-  parts: Record<string, ToolNode> = {};
-  override querySelector(selector: string): ClientNode | null {
-    return this.parts[selector] ?? null;
-  }
-}
-const clientFocus: { current: ClientNode | null } = { current: null };
 function bootClient() {
   const html = navigationDocument({
-    cspSource: "vscode-resource:",
-    nonce: "n",
-    iconsHref: "https://icons/codicon.css",
-    section: "pages",
-    treeHtml: "",
+    cspSource: "vscode-resource:", nonce: "n", iconsHref: "https://icons/codicon.css",
+    section: "pages", treeHtml: "",
   });
-  const script = /<script nonce="n">([\s\S]*?)<\/script>/.exec(html)?.[1];
-  if (!script) throw new Error("missing navigation script");
-  clientFocus.current = null;
+  const { window } = new JSDOM(html, { runScripts: "outside-only" });
+  onTestFinished(() => window.close());
+  const { document } = window;
   const posts: unknown[] = [];
-  const messages: Array<(event: { data: unknown }) => void> = [];
-  class Element extends ClientNode {}
-  class HTMLElement extends Element {}
-  const segments = new HTMLElement("segments");
-  const tree = new HTMLElement("tree");
-  const outside = new HTMLElement("outside");
-  const unusedTools = new ToolNode("tree-tools");
-  const presenceCheck = new ToolNode("presence-check");
-  presenceCheck.parts = { ".codicon": new ToolNode(), ".tool-label": new ToolNode() };
-  const unusedScan = new ToolNode("unused-scan");
-  const unusedToggle = new ToolNode("unused-toggle");
-  const unusedCount = new ToolNode("unused-count");
-  for (const tool of [unusedScan, unusedToggle])
-    tool.parts = { ".codicon": new ToolNode(), ".tool-label": new ToolNode() };
-  const tabs: Record<string, HTMLElement> = {};
-  for (const section of ["pages", "flows"]) {
-    const tab = new HTMLElement();
-    tab.setAttribute("data-section", section);
-    tab.setAttribute("aria-selected", section === "pages" ? "true" : "false");
-    tab.tabIndex = section === "pages" ? 0 : -1;
-    segments.append(tab);
-    tabs[section] = tab;
-  }
-  vm.runInNewContext(
-    script,
-    {
-      document: {
-        getElementById: (id: string) =>
-          ({
-            segments,
-            tree,
-            "tree-tools": unusedTools,
-            "presence-check": presenceCheck,
-            "unused-scan": unusedScan,
-            "unused-toggle": unusedToggle,
-            "unused-count": unusedCount,
-          } as Record<string, ClientNode>)[id] ?? null,
-        get activeElement() {
-          return clientFocus.current;
-        },
-        hasFocus: () => true,
-      },
-      window: {
-        addEventListener: (
-          type: string,
-          listener: (event: { data: unknown }) => void,
-        ) => {
-          if (type === "message") messages.push(listener);
-        },
-      },
-      acquireVsCodeApi: () => ({
-        postMessage: (message: unknown) => posts.push(message),
-      }),
-      Element,
-      HTMLElement,
-    },
-    { filename: "navigation.js" },
-  );
+  Object.assign(window, { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posts.push(message) }) });
+  document.getElementById("pages")!.hidden = false;
+  window.eval(document.querySelector("script[nonce]")!.textContent!);
+  const button = (selector: string) => document.querySelector<HTMLButtonElement>(selector)!;
   return {
     posts,
-    tabs,
-    tree,
-    outside,
-    unused: { tools: unusedTools, scan: unusedScan, toggle: unusedToggle, count: unusedCount },
-    presenceCheck,
-    active: () => clientFocus.current,
-    paint(section: string, unused?: unknown, presence?: unknown) {
-      for (const listener of messages)
-        listener({ data: { type: "render", section, html: "", unused, presence } });
+    tabs: { pages: button('[data-section="pages"]'), flows: button('[data-section="flows"]') },
+    tree: document.getElementById("tree")!,
+    outside: document.body.appendChild(document.createElement("button")),
+    scan: button("#unused-scan"),
+    unused: button("#unused-toggle"),
+    check: button("#presence-check"),
+    open: button("#presence-filter"),
+    clear: button("#results-clear"),
+    active: () => document.activeElement,
+    paint(section: string, unused?: UnusedToolsState, presence?: PresenceToolsState, canClear = false) {
+      window.dispatchEvent(new window.MessageEvent("message", {
+        data: { type: "render", section, html: "", unused, presence, canClear },
+      }));
     },
     key(key: string) {
-      const event = { key, preventDefault() {} };
-      for (const listener of segments.listeners.keydown ?? []) listener(event);
+      document.activeElement!.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true }));
     },
   };
 }
@@ -526,6 +396,17 @@ describe("navigation view", () => {
     await Promise.resolve();
     expect(mocks.posted).toEqual([]);
   });
+  function presenceStub(open: string[]) {
+    return {
+      get: vi.fn((_file: string, page: string) =>
+        ({ status: open.includes(page) ? "present" : "absent", anchor: "ok", checkedAt: Date.UTC(2026, 0, 1) })),
+      progress: { running: false, done: 2, total: 2 },
+      hasResults: true,
+      clear: vi.fn(),
+      toggle: vi.fn(() => Promise.resolve()),
+      onDidChange: () => ({ dispose: vi.fn() }),
+    };
+  }
   describe("unused definitions tools", () => {
     const element = (name: string, line: number) => ({
       id: "pages/main.py::Main." + name,
@@ -613,35 +494,58 @@ describe("navigation view", () => {
       const payload = render(unusedStub({ scanned: true }), "flows");
       expect(payload.unused).toBeUndefined();
     });
-    it("paints the toolbar from the scan state and posts scan and toggle requests", () => {
+    it("pairs the scan with its filter only after results, and hides both on Flows", () => {
       const client = bootClient();
-      const { tools, scan, toggle, count } = client.unused;
-      expect(navigationDocument({ cspSource: "x", nonce: "n", iconsHref: "i", section: "pages", treeHtml: "" }))
-        .toContain('id="tree-tools" role="toolbar"');
-      client.paint("pages", { scanning: false, scanned: false, count: 0, filtering: false });
-      expect(tools.hidden).toBe(false);
-      expect(scan.parts[".tool-label"].textContent).toBe("Find unused definitions");
-      expect(toggle.disabled).toBe(true);
-      expect(count.hidden).toBe(true);
-      client.paint("pages", { scanning: true, scanned: false, count: 0, filtering: false });
+      const { scan, unused, clear } = client;
+      expect(scan.nextElementSibling).toBe(unused);
+      expect(scan.closest('[role="toolbar"]')).toBe(clear.closest('[role="toolbar"]'));
+      const initial = { scanning: false, scanned: false, count: 0, filtering: false };
+      client.paint("pages", initial);
+      expect(scan.closest("[hidden]")).toBeNull();
+      expect(scan.querySelector(".tool-label")?.textContent).toBe("Find unused definitions");
+      expect(unused.hidden).toBe(true);
+      scan.click();
+      client.paint("pages", { ...initial, scanning: true });
       expect(scan.disabled).toBe(true);
-      expect(scan.parts[".codicon"].className).toContain("codicon-modifier-spin");
-      client.paint("pages", { scanning: false, scanned: true, count: 3, filtering: true });
-      expect(scan.parts[".tool-label"].textContent).toBe("Rescan");
-      expect(toggle.disabled).toBe(false);
-      expect(toggle.getAttribute("aria-pressed")).toBe("true");
-      expect(count.hidden).toBe(false);
-      expect(count.textContent).toBe("3");
-      scan.listeners.click?.forEach((listener) => listener({ key: "", preventDefault() {} }));
-      toggle.listeners.click?.forEach((listener) => listener({ key: "", preventDefault() {} }));
-      expect(client.posts).toEqual(
-        expect.arrayContaining([{ type: "unusedScan" }, { type: "unusedToggle" }]),
-      );
-      client.paint("flows", { scanning: false, scanned: true, count: 3, filtering: false });
-      // Check open pages and Clear results serve both tabs; the unused-definition tools only the Page Tree.
-      expect(tools.hidden).toBe(false);
-      expect(scan.hidden).toBe(true);
-      expect(toggle.hidden).toBe(true);
+      expect(scan.querySelector(".codicon-modifier-spin")).not.toBeNull();
+      expect(unused.hidden).toBe(true);
+      client.paint("pages", { ...initial, scanned: true });
+      expect(scan.querySelector(".tool-label")?.textContent).toBe("Rescan");
+      expect(scan.getAttribute("aria-label")).toBe("Rescan unused definitions");
+      expect(unused.hidden).toBe(false);
+      expect(unused.querySelector(".badge")?.textContent).toBe("0");
+      expect(unused.getAttribute("aria-pressed")).toBe("false");
+      unused.click();
+      expect(client.posts).toEqual([{ type: "ready" }, { type: "unusedScan" }, { type: "unusedToggle" }]);
+      const results = { scanning: true, scanned: true, count: 3, filtering: true };
+      client.paint("pages", results);
+      expect(unused.querySelector(".badge")?.textContent).toBe("3");
+      expect(unused.querySelector(".codicon-check")).not.toBeNull();
+      expect(unused.getAttribute("aria-pressed")).toBe("true");
+      expect(clear.disabled).toBe(true);
+      client.paint("flows", results);
+      expect(scan.closest("[hidden]")).not.toBeNull();
+      expect(unused.closest("[hidden]")).not.toBeNull();
+      expect(clear.closest("[hidden]")).toBeNull();
+    });
+    it("keeps counts independent and preserves the unused filter when checks are cleared", () => {
+      const unused = unusedStub({ scanned: true });
+      const presence = presenceStub(["Main"]);
+      const { tree } = createTree(hostFor(), { result: withElements, unused, presence });
+      resolve(tree);
+      mocks.listener?.({ type: "unusedToggle" });
+      mocks.listener?.({ type: "presenceFilter" });
+      expect(mocks.posted.at(-1)).toMatchObject({
+        presence: { count: 1, filtering: true }, unused: { count: 0, filtering: true },
+        html: expect.stringContaining("Turn off Open or Unused"), canClear: true,
+      });
+      mocks.listener?.({ type: "select", section: "flows" });
+      presence.hasResults = false;
+      mocks.listener?.({ type: "clearResults" });
+      mocks.listener?.({ type: "select", section: "pages" });
+      expect(mocks.posted.at(-1)).toMatchObject({
+        presence: { checked: false, filtering: false }, unused: { scanned: true, filtering: true }, canClear: false,
+      });
     });
   });
   describe("Check open pages", () => {
@@ -656,17 +560,6 @@ describe("navigation view", () => {
         { ...result.flows![1], startPage: "pages/dialogs/about.py::About" },
       ],
     };
-    function presenceStub(open: string[]) {
-      return {
-        get: vi.fn((_file: string, page: string) =>
-          ({ status: open.includes(page) ? "present" : "absent", anchor: "ok", checkedAt: Date.UTC(2026, 0, 1) })),
-        progress: { running: false, done: 2, total: 2 },
-        hasResults: true,
-        clear: vi.fn(),
-        toggle: vi.fn(() => Promise.resolve()),
-        onDidChange: () => ({ dispose: vi.fn() }),
-      };
-    }
     const last = () => mocks.posted.at(-1) as { html: string; presence?: Record<string, unknown> };
     it("ticks open pages and the flows that start on one", () => {
       const presence = presenceStub(["Main"]);
@@ -675,13 +568,14 @@ describe("navigation view", () => {
       mocks.listener?.({ type: "toggle", id: "/project|folder|pages" });
       mocks.listener?.({ type: "toggle", id: "/project|folder|pages/dialogs" });
       const pages = last();
-      expect(pages.presence).toEqual({ running: false, done: 2, total: 2, checked: true, filtering: false });
+      expect(pages.presence).toEqual({ running: false, done: 2, total: 2, checked: true, count: 1, filtering: false });
       expect(pages.html).toContain("1 page · 1 open");
       expect(pages.html.match(/codicon-check presence/g)).toHaveLength(1);
       expect(pages.html).toContain('aria-label="Main, Open on screen, main.py"');
       expect(pages.html).toContain("Not open (checked ");
       mocks.listener?.({ type: "select", section: "flows" });
       const flows = last();
+      expect(flows.presence).toEqual(pages.presence);
       expect(flows.html.match(/codicon-check presence/g)).toHaveLength(1);
       expect(flows.html).toContain("Starts on Main: open (checked ");
       expect(flows.html).toContain("Starts on About: not open (checked ");
@@ -711,30 +605,71 @@ describe("navigation view", () => {
       mocks.listener?.({ type: "ready" });
       expect(last().presence).toEqual(expect.objectContaining({ checked: false, filtering: false }));
     });
-    it("paints Check open pages, Stop, then Recheck with the Show only open filter", () => {
+    it("counts open pages, not the number of flows that start on them", () => {
+      const discovery = { ...withStart, flows: withStart.flows!.map((flow) => ({ ...flow, startPage: "pages/main.py::Main" })) };
+      const { tree } = createTree(hostFor(), { result: discovery, presence: presenceStub(["Main"]) });
+      resolve(tree);
+      mocks.listener?.({ type: "select", section: "flows" });
+      expect(last().html.match(/codicon-check presence/g)).toHaveLength(2);
+      expect(last().presence?.count).toBe(1);
+    });
+    it("protects partial answers from clearing until the page check stops", () => {
+      const presence = presenceStub(["Main"]);
+      presence.progress = { running: true, done: 1, total: 2 };
+      const { tree, checks } = createTree(hostFor(), { result: withStart, presence });
+      resolve(tree);
+      mocks.listener?.({ type: "ready" });
+      expect(last()).toMatchObject({ canClear: false, presence: { checked: true, count: 1 } });
+      mocks.listener?.({ type: "clearResults" });
+      expect(checks.clear).not.toHaveBeenCalled();
+      expect(presence.clear).not.toHaveBeenCalled();
+    });
+    it("shares the check, Stop progress and Open filter across both tabs", () => {
       const client = bootClient();
-      const button = client.presenceCheck;
-      expect(navigationDocument({ cspSource: "x", nonce: "n", iconsHref: "i", section: "flows", treeHtml: "" }))
-        .toMatch(/id="presence-check"[\s\S]*Check open pages[\s\S]*id="presence-filter"[^>]*hidden/);
-      client.paint("pages", undefined, { running: false, done: 0, total: 0, checked: false, filtering: false });
-      expect(button.parts[".tool-label"].textContent).toBe("Check open pages");
-      client.paint("flows", undefined, { running: true, done: 5, total: 12, checked: false, filtering: false });
-      expect(button.parts[".tool-label"].textContent).toBe("Stop checking (5/12)");
-      expect(button.parts[".codicon"].className).toContain("codicon-debug-stop");
-      client.paint("pages", undefined, { running: false, done: 12, total: 12, checked: true, filtering: true });
-      expect(button.parts[".tool-label"].textContent).toBe("Recheck");
-      button.listeners.click?.forEach((listener) => listener({ key: "", preventDefault() {} }));
-      expect(client.posts).toContainEqual({ type: "presenceCheck" });
+      const { check, open, clear } = client;
+      const initial = { running: false, done: 0, total: 10, checked: false, count: 0, filtering: false };
+      client.paint("pages", undefined, initial);
+      expect(check.nextElementSibling).toBe(open);
+      expect(check.querySelector(".tool-label")?.textContent).toBe("Check open pages");
+      expect(open.hidden).toBe(true);
+      expect(clear.disabled).toBe(true);
+      check.click();
+      const running = { ...initial, running: true, done: 5, checked: true };
+      client.paint("flows", undefined, running);
+      expect(check.querySelector(".tool-label")?.textContent).toBe("Stop 5/10");
+      expect(check.querySelector(".codicon-debug-stop")).not.toBeNull();
+      expect(check.style.getPropertyValue("--progress")).toBe("50%");
+      expect(check.hasAttribute("aria-pressed")).toBe(false);
+      expect(open.hidden).toBe(false);
+      expect(open.querySelector(".badge")?.textContent).toBe("0");
+      expect(open.getAttribute("aria-label")).toContain("flows that start on an open page");
+      expect(clear.disabled).toBe(true);
+      check.click();
+      open.click();
+      client.paint("pages", undefined, { ...running, running: false, count: 2, filtering: true }, true);
+      expect(check.querySelector(".tool-label")?.textContent).toBe("Recheck");
+      expect(check.getAttribute("aria-label")).toBe("Recheck open pages");
+      expect(open.getAttribute("aria-pressed")).toBe("true");
+      expect(open.querySelector(".codicon-check")).not.toBeNull();
+      expect(open.querySelector(".badge")?.textContent).toBe("2");
+      expect(clear.getAttribute("aria-label")).toBe("Clear checks");
+      expect(clear.disabled).toBe(false);
+      clear.click();
+      expect(client.posts).toEqual([
+        { type: "ready" }, { type: "presenceCheck" }, { type: "presenceCheck" },
+        { type: "presenceFilter" }, { type: "clearResults" },
+      ]);
     });
   });
   it("clears the stored check results from the Page Tree toolbar", () => {
     const { tree, checks } = createTree(hostFor());
     resolve(tree);
-    expect(
-      navigationDocument({ cspSource: "x", nonce: "n", iconsHref: "i", section: "pages", treeHtml: "" }),
-    ).toContain('id="results-clear"');
+    checks.results.set("element", { qualname: "Main.element", status: "found", durationMs: 1 });
+    mocks.listener?.({ type: "ready" });
+    expect(mocks.posted.at(-1)).toMatchObject({ canClear: true });
     mocks.listener?.({ type: "clearResults" });
     expect(checks.clear).toHaveBeenCalledOnce();
+    expect(mocks.posted.at(-1)).toMatchObject({ canClear: false });
   });
   it("has no initialization or Getting Started button: the guided setup in Test Target does that", () => {
     const body = renderBody({ nodes: [], expanded: new Set(), welcome: "Set up WinTestKit" });

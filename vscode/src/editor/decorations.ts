@@ -78,6 +78,13 @@ export class CheckResultsStore implements vscode.Disposable {
   isPageRunning(file: string, qualname: string): boolean {
     return this.runningPages.has(pageKey(file, qualname));
   }
+  get hasResults(): boolean {
+    if (this.results.size || this.scopedResults.size) return true;
+    for (const feedback of this.feedback.values()) {
+      if (Object.values(feedback).some((action) => action.status !== "running")) return true;
+    }
+    return false;
+  }
   /** Discards every stored result, as the Page Tree's clear button does. */
   clear(): void {
     this.results.clear();

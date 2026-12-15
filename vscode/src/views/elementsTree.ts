@@ -156,8 +156,7 @@ export class ElementsTree implements vscode.Disposable {
       .map((project) => this.discovery.get(project))
       .filter((result): result is DiscoveryResult => result !== undefined);
   }
-  private sectionNodes(): ElementNode[] {
-    const discoveries = this.discoveries();
+  private sectionNodes(discoveries = this.discoveries()): ElementNode[] {
     return this.session.section === "pages"
       ? buildTree(discoveries)
       : buildProjectTree(discoveries);
@@ -204,6 +203,7 @@ export class ElementsTree implements vscode.Disposable {
       return;
     }
     if (value && typeof value === "object" && (value as { type?: unknown }).type === "clearResults") {
+      if (this.presence?.progress.running) return;
       this.checks.clear();
       this.showOpenOnly = false;
       this.presence?.clear();
@@ -324,12 +324,14 @@ export class ElementsTree implements vscode.Disposable {
     reveal?: boolean;
     unused?: UnusedToolsState;
     presence?: PresenceToolsState;
+    canClear: boolean;
     captureSelection?: { id: string; qualname: string };
   } {
-    let source = this.sectionNodes();
+    const discoveries = this.discoveries();
+    let source = this.sectionNodes(discoveries);
     const unusedState = this.unusedState();
     if (unusedState) source = annotateUnused(source, this.unusedLookup(), unusedState.filtering);
-    const presenceState = this.presenceState();
+    const presenceState = this.presenceState(discoveries);
     if (presenceState?.filtering) source = this.onlyOpen(source);
     const filteredEmpty = (unusedState?.filtering || presenceState?.filtering) && source.length === 0;
     const withResults = (nodes: ElementNode[]): ElementNode[] => nodes.map((node) => ({
@@ -361,6 +363,7 @@ export class ElementsTree implements vscode.Disposable {
     const message = {
       type: "render" as const,
       section: this.session.section,
+      canClear: !presenceState?.running && (presenceState?.checked || this.checks.hasResults),
       captureSelection: selected?.qualname && ["element", "elements", "window"].includes(selected.kind)
         ? { id: selected.id, qualname: selected.qualname }
         : undefined,
@@ -373,21 +376,31 @@ export class ElementsTree implements vscode.Disposable {
           : emptyMessage(this.session.section, hasProject, nodes.length),
         notice: !filteredEmpty
           ? undefined
-          : presenceState?.filtering
-            ? this.session.section === "pages"
-              ? "No open pages found. Open a page in the app, then choose Recheck."
-              : "No flow starts on an open page. A flow shows here only when its start page can be read from its code."
-            : "No unused definitions found. Every scanned definition has at least one reference.",
+          : presenceState?.filtering && unusedState?.filtering
+            ? "No open pages have matching unused definitions. Turn off Open or Unused to see more."
+            : presenceState?.filtering
+              ? this.session.section === "pages"
+                ? "No open pages found. Open a page in the app, then choose Recheck."
+                : "No flow starts on an open page. A flow shows here only when its start page can be read from its code."
+              : "No unused definitions found. Every scanned definition has at least one reference.",
       }),
       ...(unusedState ? { unused: unusedState } : {}),
       ...(presenceState ? { presence: presenceState } : {}),
     };
     return reveal ? { ...message, reveal: true } : message;
   }
-  private presenceState(): PresenceToolsState | undefined {
+  private presenceState(discoveries: DiscoveryResult[]): PresenceToolsState | undefined {
     if (!this.presence) return undefined;
     const checked = this.presence.hasResults;
-    return { ...this.presence.progress, checked, filtering: this.showOpenOnly && checked };
+    let count = 0;
+    if (checked) {
+      for (const { pages } of discoveries) {
+        for (const page of pages) {
+          if (this.presence.get(page.file, page.qualname)?.status === "present") count++;
+        }
+      }
+    }
+    return { ...this.presence.progress, checked, count, filtering: this.showOpenOnly && checked };
   }
   /** Keeps open pages and flows whose start page is open, with the folders and projects above them. */
   private onlyOpen(nodes: readonly ElementNode[]): ElementNode[] {

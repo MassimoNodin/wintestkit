@@ -76,8 +76,8 @@ Highlight and Check show progress and their latest result directly in the CodeLe
 Hover over a result for details; click it again to retry the same action. Highlight and Check keep
 separate results, and Check All Elements updates each element's Check result. Results describe the
 last attempt, not live app state. They stay when you close, save or edit a file and follow their
-element if it moves; they are only cleared by reloading the window or the **Clear results** button
-in the Page Tree toolbar. **Check all elements in this class** shows a spinner (**Checking all
+element if it moves; they are only cleared by reloading the window or the **Clear checks** icon
+in the Page Tree or Flows toolbar. **Check all elements in this class** shows a spinner (**Checking all
 elements…**) in its CodeLens and on the page's row in the Page Tree while it runs.
 
 If the application isn't running, **Highlight** offers to launch it. Turn the CodeLens off with
@@ -186,13 +186,19 @@ A **Page Tree | Flows** control switches the list, and the selected tab is remem
 **Check open pages**, at the top of both tabs, looks once in the running app for every page and
 ticks the ones that are open. A flow gets a tick when the page it starts on is open, so you can see
 which flows you can run from where the app is now. A folder row counts its ticks (`2 pages · 1
-open`), so a collapsed folder still shows where they are. While it runs the button reads **Stop
-checking (12/140)** and the ticks fill in as it goes; a click stops it. Hover a row to see what
-was found and when.
+open`), so a collapsed folder still shows where they are. While it runs, **Stop 12/140** shows
+progress. Stopping keeps the results so far. Hover a row to see what was found and when.
 
-Once a check has run, the button splits in two: **Recheck** looks again, and **Show only open**
-filters both tabs to the open pages and the flows that start on one. **Clear results** removes the
-ticks. The check does not update by itself: press **Recheck** after the app moves on.
+As results arrive, **Open** appears beside the check. Its count is the number of open pages,
+even on **Flows**. Toggle it to show only open pages and flows that start on one. The filter
+stays on when you switch tabs. Results are a snapshot: choose **Recheck** after the app moves on.
+
+On **Page Tree**, **Find unused definitions** adds an **Unused** filter with a count of possible
+matches. Use it with **Open** to see only those matches on open pages. Choose **Rescan** to
+refresh the estimate. In a narrow sidebar, the refresh icons stand in for **Recheck** and **Rescan**.
+
+The **Clear checks** icon on the right clears page ticks, the **Open** filter and saved **Check
+exists** and **Highlight** results. It leaves the unused scan and its filter alone.
 
 A page counts as open when its window is found and so is its anchor: its `root` for a component,
 else the first element it declares, else its first mounted component that has a root. A page that

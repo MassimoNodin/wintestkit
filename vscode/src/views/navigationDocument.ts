@@ -19,7 +19,7 @@ export function escapeAttribute(value: string): string {
   return escapeText(value).replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }
 
-/** What the Page Tree toolbar shows for the on-demand unused-definition scan (it also holds the clear-results button). */
+/** What the Page Tree toolbar shows for the on-demand unused-definition scan. */
 export interface UnusedToolsState {
   scanning: boolean;
   scanned: boolean;
@@ -27,15 +27,13 @@ export interface UnusedToolsState {
   filtering: boolean;
 }
 
-/**
- * What the Check open pages tools show: progress while it runs, and once it has results Recheck
- * plus the Show only open filter.
- */
+/** Both tabs show the same check progress, open page count and filter. */
 export interface PresenceToolsState {
   running: boolean;
   done: number;
   total: number;
   checked: boolean;
+  count: number;
   filtering: boolean;
 }
 
@@ -140,40 +138,95 @@ ${CAPTURE_PREVIEW_STYLE}
   border: 1px solid var(--vscode-panel-border, #d7dce3);
   border-radius: 4px;
 }
-#tree-tools { display: flex; flex: 0 0 auto; flex-wrap: wrap; gap: 6px; margin: 0 10px 6px; }
+#tree-tools {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 2px 10px 8px;
+  --tool-edge: var(--vscode-contrastBorder, color-mix(in srgb, currentColor 18%, transparent));
+}
 #tree-tools[hidden], #tree-tools [hidden] { display: none; }
+#tree-tools .tool-pairs { display: flex; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+#tree-tools .tool-pair { display: flex; }
 #tree-tools .tool {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 26px;
-  padding: 3px 10px;
-  border: 1px solid var(--vscode-button-border, transparent);
-  border-radius: 2px;
-  background: var(--vscode-button-secondaryBackground);
-  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  justify-content: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--tool-edge);
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  color: var(--vscode-foreground);
   font: inherit;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   cursor: pointer;
 }
-#tree-tools .tool:hover:not(:disabled) { background: var(--vscode-button-secondaryHoverBackground); }
-#tree-tools .tool:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
-#tree-tools .tool:disabled { opacity: 0.5; cursor: default; }
+#tree-tools .tool:has(+ .tool:not([hidden])) { border-radius: 4px 0 0 4px; border-right-width: 0; }
+#tree-tools .tool + .tool { border-radius: 0 4px 4px 0; }
+#tree-tools .tool:enabled:hover { background: color-mix(in srgb, currentColor 13%, transparent); }
+#tree-tools .tool:focus-visible { z-index: 1; outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+#tree-tools .tool:disabled { cursor: default; color: var(--vscode-descriptionForeground); }
+#tree-tools .tool .codicon { font-size: 15px; }
+#tree-tools .tool[data-mode] .codicon { color: var(--vscode-symbolIcon-fieldForeground, var(--vscode-textLink-foreground)); }
+#tree-tools .tool[data-mode="stop"] {
+  background: color-mix(in srgb, var(--vscode-errorForeground) 10%, transparent);
+  border-color: var(--vscode-contrastBorder, color-mix(in srgb, var(--vscode-errorForeground) 45%, transparent));
+}
+#tree-tools .tool[data-mode="stop"]:hover { background: color-mix(in srgb, var(--vscode-errorForeground) 20%, transparent); }
+#tree-tools .tool[data-mode="stop"] .codicon { color: var(--vscode-errorForeground); }
+#tree-tools .tool[data-mode="stop"]::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  width: var(--progress);
+  background: var(--vscode-errorForeground);
+}
 #tree-tools .tool[aria-pressed="true"] {
   background: var(--vscode-button-background);
+  border-color: var(--vscode-contrastActiveBorder, var(--vscode-button-border, var(--vscode-button-background)));
   color: var(--vscode-button-foreground);
 }
 #tree-tools .tool[aria-pressed="true"]:hover { background: var(--vscode-button-hoverBackground); }
-#tree-tools .tool .codicon { font-size: 14px; }
 #tree-tools .badge {
-  min-width: 16px;
-  padding: 0 5px;
-  border-radius: 8px;
-  background: var(--vscode-badge-background);
-  color: var(--vscode-badge-foreground);
+  min-width: 17px;
+  padding: 1px 5px;
+  border-radius: 9px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
   font-size: 11px;
-  line-height: 16px;
+  line-height: 15px;
   text-align: center;
+}
+#tree-tools #results-clear {
+  margin-left: auto;
+  padding-inline: 6px;
+  background: transparent;
+  border-color: var(--vscode-contrastBorder, transparent);
+}
+#tree-tools #results-clear:enabled:hover { background: var(--vscode-toolbar-hoverBackground); }
+#tree-tools #results-clear:disabled { color: var(--vscode-disabledForeground); }
+#tree-tools #results-clear .codicon { font-size: 16px; }
+#tree-tools .tool-short { display: none; }
+@media (max-width: 409px) {
+  #tree-tools, #tree-tools .tool-pairs { gap: 5px; }
+  #tree-tools .tool { padding-inline: 6px; gap: 4px; }
+  #tree-tools [data-mode="initial"] .tool-label, #tree-tools [data-mode="refresh"] .tool-label { display: none; }
+  #tree-tools [data-mode="initial"] .tool-short { display: inline; }
+}
+@media (max-width: 349px) {
+  #tree-tools, #tree-tools .tool-pairs { gap: 4px; }
+  #tree-tools .tool { padding-inline: 5px; gap: 3px; }
+  #tree-tools .badge { min-width: 15px; padding-inline: 4px; }
+}
+@media (max-width: 239px) {
+  #tree-tools .tool:has(+ .tool:not([hidden])) .tool-label { display: none; }
 }
 #segments button {
   display: flex;
@@ -384,48 +437,50 @@ unusedToggle?.addEventListener("click", () => vscodeApi.postMessage({ type: "unu
 presenceCheck?.addEventListener("click", () => vscodeApi.postMessage({ type: "presenceCheck" }));
 presenceFilter?.addEventListener("click", () => vscodeApi.postMessage({ type: "presenceFilter" }));
 resultsClear?.addEventListener("click", () => vscodeApi.postMessage({ type: "clearResults" }));
-function paintPresence(state) {
-  if (!presenceCheck) return;
-  const running = !!(state && state.running);
-  const checked = !!(state && state.checked);
+function paintFilter(button, state, icon, name, title) {
+  button.hidden = !state;
+  if (!state) return;
+  button.setAttribute("aria-pressed", String(state.filtering));
+  button.setAttribute("aria-label", name);
+  button.title = title;
+  button.querySelector(".codicon").className = "codicon codicon-" + (state.filtering ? "check" : icon);
+  button.querySelector(".badge").textContent = String(state.count);
+}
+function paintPresence(state, section) {
+  if (!presenceCheck || !presenceFilter) return;
+  const { running, checked, count = 0, filtering } = state || {};
+  presenceCheck.dataset.mode = running ? "stop" : checked ? "refresh" : "initial";
   presenceCheck.querySelector(".codicon").className = "codicon " + (running ? "codicon-debug-stop" : checked ? "codicon-refresh" : "codicon-pass");
   presenceCheck.querySelector(".tool-label").textContent = running
-    ? "Stop checking (" + state.done + "/" + state.total + ")"
+    ? "Stop " + state.done + "/" + state.total
     : checked ? "Recheck" : "Check open pages";
-  presenceCheck.setAttribute("aria-pressed", running ? "true" : "false");
+  presenceCheck.setAttribute("aria-label", running
+    ? "Stop checking open pages, " + state.done + " of " + state.total + " checked"
+    : checked ? "Recheck open pages" : "Check open pages");
+  if (running) presenceCheck.style.setProperty("--progress", (state.total ? 100 * state.done / state.total : 0) + "%");
   presenceCheck.title = running
-    ? "Stop looking for open pages. Pages already checked keep their ticks."
-    : (checked ? "Check again. " : "") + "Look once in the running app for each page's window and first element. Ticks the pages that are open and the flows that start on one.";
-  if (!presenceFilter) return;
-  presenceFilter.hidden = !checked;
-  const filtering = !!(state && state.filtering);
-  presenceFilter.setAttribute("aria-pressed", filtering ? "true" : "false");
-  presenceFilter.querySelector(".codicon").className = "codicon " + (filtering ? "codicon-filter-filled" : "codicon-filter");
-  presenceFilter.title = filtering
-    ? "Show every page and flow again."
-    : "Show only the open pages, and the flows that start on an open page.";
+    ? "Stop checking open pages (" + state.done + "/" + state.total + "). Keep the results received so far."
+    : (checked ? "Recheck open pages. " : "Check open pages. ") + "Mark open pages and flows that start on them. Results are a snapshot of the running app.";
+  const totalOpen = count + (count === 1 ? " open page" : " open pages");
+  const filter = section === "flows" ? "Show only flows that start on an open page" : "Show only open pages";
+  paintFilter(presenceFilter, checked && state, "filter", filter + ", " + totalOpen,
+    totalOpen + ". " + (filtering ? "Remove the Open filter from both tabs." : "Show only open pages and flows that start on them."));
 }
 function paintUnused(state) {
   if (!unusedScan || !unusedToggle) return;
-  unusedScan.hidden = !state;
-  unusedToggle.hidden = !state;
+  unusedScan.parentElement.hidden = !state;
   if (!state) return;
+  unusedScan.dataset.mode = state.scanning ? "scanning" : state.scanned ? "refresh" : "initial";
   const scanIcon = unusedScan.querySelector(".codicon");
   scanIcon.className = "codicon " + (state.scanning ? "codicon-loading codicon-modifier-spin" : state.scanned ? "codicon-refresh" : "codicon-search");
   unusedScan.querySelector(".tool-label").textContent = state.scanning ? "Scanning\u2026" : state.scanned ? "Rescan" : "Find unused definitions";
+  unusedScan.setAttribute("aria-label", state.scanning ? "Scanning for unused definitions" : state.scanned ? "Rescan unused definitions" : "Find unused definitions");
   unusedScan.disabled = state.scanning;
-  unusedScan.title = state.scanned
-    ? "Scan the project again. Results are a static estimate from the Python language server."
-    : "Ask the Python language server which definitions have no references. This is a static estimate.";
-  unusedToggle.disabled = !state.scanned;
-  unusedToggle.setAttribute("aria-pressed", state.filtering ? "true" : "false");
-  unusedToggle.querySelector(".codicon").className = "codicon " + (state.filtering ? "codicon-eye-closed" : "codicon-eye");
-  unusedToggle.title = !state.scanned
-    ? "Run Find unused definitions first."
-    : state.filtering ? "Show every definition again." : "Show only definitions with no references.";
-  const badge = document.getElementById("unused-count");
-  badge.hidden = !state.scanned;
-  badge.textContent = String(state.count);
+  unusedScan.title = state.scanning
+    ? "Scanning Python references. Cancel in the progress notification."
+    : (state.scanned ? "Rescan unused definitions. " : "Find unused definitions. ") + "The Python language server checks for references. Results are a static estimate.";
+  paintFilter(unusedToggle, state.scanned && state, "eye", "Show only possibly unused definitions, " + state.count,
+    state.filtering ? "Remove the Unused filter. Keep the scan results." : "Show only definitions with no known references.");
 }
 function revealRow(row) {
   const line = row.firstElementChild instanceof HTMLElement ? row.firstElementChild : row;
@@ -464,7 +519,13 @@ function paint(message) {
   }
   tree.setAttribute("aria-label", labels[message.section]);
   paintUnused(message.section === "pages" ? message.unused : undefined);
-  paintPresence(message.presence);
+  paintPresence(message.presence, message.section);
+  if (resultsClear) {
+    resultsClear.disabled = !message.canClear;
+    resultsClear.title = message.presence?.running
+      ? "Stop checking open pages before clearing results."
+      : "Clear checks: remove saved page, Check exists and Highlight results. Keep the unused scan and its filter.";
+  }
   tree.innerHTML = message.html;
   observeDescriptions();
   const focusable = tree.querySelector("[role='treeitem'][tabindex='0']");
@@ -549,7 +610,33 @@ export function navigationMarkup(options: {
   }).join("");
   return (
     `<div id="navigation"><div id="segments" role="tablist" aria-label="Page Tree and Flows">${tabs}</div>\n` +
-    `<div id="tree-tools" role="toolbar" aria-label="Page Tree and Flows tools"><button id="presence-check" type="button" class="tool" aria-pressed="false"><span class="codicon codicon-pass" aria-hidden="true"></span><span class="tool-label">Check open pages</span></button><button id="presence-filter" type="button" class="tool" aria-pressed="false" hidden><span class="codicon codicon-filter" aria-hidden="true"></span><span class="tool-label">Show only open</span></button><button id="unused-scan" type="button" class="tool" hidden><span class="codicon codicon-search" aria-hidden="true"></span><span class="tool-label">Find unused definitions</span></button><button id="unused-toggle" type="button" class="tool" aria-pressed="false" disabled hidden><span class="codicon codicon-eye" aria-hidden="true"></span><span class="tool-label">Show unused</span><span id="unused-count" class="badge" hidden></span></button><button id="results-clear" type="button" class="tool" title="Forget the saved Check exists, Highlight and Check open pages results shown in the editor and tree. They are otherwise kept until the window reloads."><span class="codicon codicon-clear-all" aria-hidden="true"></span><span class="tool-label">Clear results</span></button></div>\n` +
+    `<div id="tree-tools" role="toolbar" aria-label="Page Tree and Flows tools">
+      <div class="tool-pairs">
+        <div class="tool-pair" role="group" aria-label="Open pages">
+          <button id="presence-check" type="button" class="tool" data-mode="initial" aria-label="Check open pages">
+            <span class="codicon codicon-pass" aria-hidden="true"></span>
+            <span class="tool-label">Check open pages</span><span class="tool-short">Check pages</span>
+          </button>
+          <button id="presence-filter" type="button" class="tool" aria-pressed="false" hidden>
+            <span class="codicon codicon-filter" aria-hidden="true"></span>
+            <span class="tool-label">Open</span><span id="presence-count" class="badge"></span>
+          </button>
+        </div>
+        <div class="tool-pair" role="group" aria-label="Unused definitions" hidden>
+          <button id="unused-scan" type="button" class="tool" data-mode="initial" aria-label="Find unused definitions">
+            <span class="codicon codicon-search" aria-hidden="true"></span>
+            <span class="tool-label">Find unused definitions</span><span class="tool-short">Find unused</span>
+          </button>
+          <button id="unused-toggle" type="button" class="tool" aria-pressed="false" hidden>
+            <span class="codicon codicon-eye" aria-hidden="true"></span>
+            <span class="tool-label">Unused</span><span id="unused-count" class="badge"></span>
+          </button>
+        </div>
+      </div>
+      <button id="results-clear" type="button" class="tool" aria-label="Clear checks" title="Clear checks" disabled>
+        <span class="codicon codicon-clear-all" aria-hidden="true"></span>
+      </button>
+    </div>\n` +
     `<div id="tree" role="tree" aria-label="${SECTION_LABEL[options.section]}" tabindex="0">${options.treeHtml}</div></div>` +
     CAPTURE_PREVIEW_MARKUP
   );
