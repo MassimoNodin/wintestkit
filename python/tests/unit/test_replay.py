@@ -121,7 +121,7 @@ def test_desktop_replay_deduplicates_before_webp_encoding(
     def encode(captured: Captured) -> bytes:
         nonlocal calls
         calls += 1
-        assert captured == (screen, b"\xff\x00\x00")
+        assert captured == ScreenFrame(screen, b"\xff\x00\x00")
         return _encode_frame(captured)
 
     monkeypatch.setattr("wintestkit.replay._encode_frame", encode)
@@ -137,6 +137,27 @@ def test_desktop_replay_deduplicates_before_webp_encoding(
         1,
         1,
     )
+
+
+def test_window_replay_records_popups_reaching_past_the_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[int, int | None]] = []
+
+    def app_frame(hwnd: int, pid: int | None) -> tuple[Rect, bytes, bytes]:
+        calls.append((hwnd, pid))
+        return Rect(10, 20, 2, 1), b"\xff\x00\x00" * 2, b"\xff\x00"
+
+    monkeypatch.setattr(screenshot, "capture_app_frame", app_frame)
+    replay = ReplayRecorder(tmp_path, tmp_path)
+    replay.window, replay.window_pid = 42, 100
+    replay._sample()
+    frames = replay.stop()["frames"]
+    assert calls == [(42, 100)]
+    assert [frames[0][key] for key in ("left", "top", "width", "height")] == [10, 20, 2, 1]
+    with Image.open(tmp_path / frames[0]["path"]) as image:
+        assert image.mode == "RGBA"
+        assert [image.getpixel((x, 0))[3] for x in range(2)] == [255, 0]
 
 
 def test_background_capture_failure_is_best_effort(tmp_path: Path) -> None:

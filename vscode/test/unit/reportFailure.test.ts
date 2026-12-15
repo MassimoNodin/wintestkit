@@ -277,6 +277,22 @@ describe("report layout", () => {
       expect(document.querySelector(".track .ticks")?.hasAttribute("hidden")).toBe(true);
     });
 
+    it("keeps the window in place when a frame reaches past it, such as an open list", () => {
+      // Frame 2 has a list open that hangs 100 px below the window.
+      const frames = [placed(0, "0"), placed(0.6, "1"), placed(1.6, "2", { height: 400 }), placed(2.6, "3", { after: [2] })];
+      const loaded = (document: Document) => {
+        const img = document.querySelector(".stage img") as HTMLImageElement;
+        img.dispatchEvent(new (document.defaultView as unknown as typeof globalThis).Event("load"));
+        return [img.style.top, img.style.width, img.style.height];
+      };
+      const before = open("&s=1&tab=replay&at=1.00", frames).document;
+      expect(style(before.querySelector(".stage .frame"))?.getPropertyValue("--ar")).toBe("1");
+      expect(loaded(before)).toEqual(["0%", "100%", "75%"]);
+      const during = open("&s=1&tab=replay&at=2.40", frames).document;
+      expect(loaded(during)).toEqual(["0%", "100%", "100%"]);
+      expect(Number.parseFloat(style(during.querySelector(".acts .pt"))?.top ?? "")).toBeCloseTo((70 / 400) * 100, 3);
+    });
+
     it("says what happened in the caption when an older recording can't place it", () => {
       const unplaced = replay.frames.map(({ time, path }) => ({ time, path }));
       const { document, texts } = open("&s=1&tab=replay&at=2.40", unplaced);

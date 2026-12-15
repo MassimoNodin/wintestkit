@@ -216,7 +216,7 @@
     const scope = current("replay_scope");
     const wrap = element("div", "compare");
     for (const [choice, caption] of [
-      ["window", "Records only the application window."],
+      ["window", "Records only the application window, with its open lists, menus and dialogs."],
       ["desktop", "Records the whole screen, including other windows and the taskbar."],
     ]) {
       const body = element("div", "demo-body");

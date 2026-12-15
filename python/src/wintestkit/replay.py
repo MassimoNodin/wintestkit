@@ -22,10 +22,15 @@ Pixels = tuple[int, int, bytes]
 
 
 class ScreenFrame(NamedTuple):
-    """RGB rows and the screen rectangle (physical pixels) they were captured from."""
+    """RGB rows and the screen rectangle (physical pixels) they were captured from.
+
+    ``alpha`` marks the pixels no window covered (0) when the frame spans a window and popups
+    that reach past it.
+    """
 
     rect: Rect
     rgb: bytes
+    alpha: bytes | None = None
 
 
 Captured = bytes | Pixels | ScreenFrame
@@ -35,7 +40,7 @@ log = logging.getLogger("wintestkit.replay")
 
 def _encode_frame(captured: Captured) -> bytes:
     if isinstance(captured, ScreenFrame):
-        return encode_webp(captured.rect.width, captured.rect.height, captured.rgb)
+        return encode_webp(captured.rect.width, captured.rect.height, captured.rgb, captured.alpha)
     if isinstance(captured, tuple):
         return encode_webp(*captured)
     with Image.open(BytesIO(captured)) as source, source.convert("RGB") as image:
@@ -136,7 +141,7 @@ class ReplayRecorder:
             return ScreenFrame(*screenshot.capture_screen_frame())
         if self.window is None:
             return None
-        frame = screenshot.capture_window_frame(self.window, self.window_pid)
+        frame = screenshot.capture_app_frame(self.window, self.window_pid)
         return ScreenFrame(*frame) if frame is not None else None
 
     def _sample(self) -> None:
@@ -169,6 +174,7 @@ class ReplayRecorder:
             digest = hashlib.sha256(
                 b"%d,%d,%d,%d," % (placed.left, placed.top, placed.width, placed.height)
                 + captured.rgb
+                + (captured.alpha or b"")
             ).digest()
         elif isinstance(captured, tuple):
             width, height, rgb = captured

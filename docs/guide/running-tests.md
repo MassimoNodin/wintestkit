@@ -359,14 +359,17 @@ the per-test frame or byte limit. The report marks truncated and unavailable rec
 Capture failures do not change the test outcome. Passing and skipped replays are deleted in
 `retain-on-failure` mode; failed tests and setup/teardown errors retain them.
 
-Window mode renders the application's main window without copying overlapping desktop
-windows. Minimized or closed windows may have no frames; applications that do not support
-window rendering can produce blank frames. Separate popups, such as an open drop-down list or a
-context menu, are not included, although the click that opened them and the item chosen are still
-drawn on the window. Choose `--replay-scope desktop` explicitly when you need to see popups and
-focus changes: this records the entire virtual desktop, including other applications, and on a
-large or high-resolution desktop it records far fewer frames per second, because each frame takes
-longer to save. All replays can contain visible
+Window mode renders the application's main window, and the windows it owns on top of it, without
+copying overlapping desktop windows. Owned windows include open drop-down lists, menus, tooltips
+and dialogs. Each window is rendered on its own, so another application's window that covers the
+app never appears. When a popup reaches past the main window, the frame grows to include it, and
+the part no window covers is left empty. The player keeps the window in place while that happens.
+Minimized or closed windows may have no frames, and applications that do not support window
+rendering can produce blank frames. A window that the main window doesn't own, such as a second
+top-level window, isn't included. Choose `--replay-scope desktop` explicitly when you need to see
+everything on the screen and focus changes. That records the entire virtual desktop, including
+other applications, and on a large or high-resolution desktop it records far fewer frames per
+second, because each frame takes longer to save. All replays can contain visible
 passwords or other sensitive data; screenshot pixels are not redacted. Review artifacts before
 sharing them. `--no-report` disables recording. Copy the whole report directory, including
 `artifacts/`, when moving or sharing a recording; `wtk report` can regenerate the player from

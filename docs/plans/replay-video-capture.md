@@ -1,7 +1,10 @@
 # Replay video: capture and encoding findings
 
-Status: prototype findings (phase 2). Nothing here ships yet. The benchmark scripts were thrown away
-on purpose; this note keeps what they showed.
+Status: prototype findings (phase 2). The benchmark scripts were thrown away on purpose; this note
+keeps what they showed.
+
+Since then, window scope paints owned popups over the window (`screenshot.capture_app_frame`).
+Desktop scope is being moved to H.264 using Windows' own encoder.
 
 ## Question
 

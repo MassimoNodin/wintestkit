@@ -1,9 +1,11 @@
 """Window recordings never fall back to desktop capture."""
 
+from io import BytesIO
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
+from PIL import Image
 
 from wintestkit.errors import EnvironmentNotReadyError
 from wintestkit.uia import screenshot, win32
@@ -74,6 +76,82 @@ def test_hidden_or_minimized_window_returns_no_frame(
     monkeypatch.setattr(win32, "IsWindowVisible", lambda hwnd: minimized)
     monkeypatch.setattr(win32, "IsIconic", lambda hwnd: minimized)
     assert screenshot.capture_window(42) is None
+
+
+def test_owned_popups_follow_the_owner_chain(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Topmost first: 5 is owned by 4, which the main window 1 owns; 3 is another top-level window
+    # of the app, 2 belongs to another owner, and 6 and 7 own each other.
+    owners = {5: 4, 4: 1, 2: 9, 6: 7, 7: 6}
+    monkeypatch.setattr(win32, "top_level_windows", lambda pids: [5, 4, 3, 2, 1, 6])
+    monkeypatch.setattr(win32, "window_owner", lambda hwnd: owners.get(hwnd, 0))
+    assert screenshot.owned_popups(1, 100) == [4, 5]
+
+
+def _solid(rect: Rect, value: int) -> tuple[Rect, bytes]:
+    return rect, bytes([value]) * (rect.width * rect.height * 3)
+
+
+def _rows(*rows: list[int]) -> bytes:
+    return b"".join(bytes([value] * 3) for row in rows for value in row)
+
+
+def test_app_frame_paints_popups_over_the_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    shots = {1: _solid(Rect(0, 0, 4, 3), 10), 4: _solid(Rect(1, 1, 2, 1), 20)}
+    calls: list[tuple[int, int | None, int]] = []
+
+    def frame(hwnd: int, pid: int | None = None, *, trim_limit: int = 2) -> tuple[Rect, bytes]:
+        calls.append((hwnd, pid, trim_limit))
+        return shots[hwnd]
+
+    monkeypatch.setattr(screenshot, "capture_window_frame", frame)
+    monkeypatch.setattr(screenshot, "owned_popups", lambda hwnd, pid: [4])
+    monkeypatch.setattr(screenshot, "_see_through", lambda hwnd: False)
+    assert screenshot.capture_app_frame(1, 100) == (
+        Rect(0, 0, 4, 3),
+        _rows([10] * 4, [10, 20, 20, 10], [10] * 4),
+        None,
+    )
+    assert calls == [(1, 100, 2), (4, 100, 2)]
+
+
+def test_app_frame_grows_to_cover_a_popup_past_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shots = {1: _solid(Rect(0, 0, 4, 3), 10), 5: _solid(Rect(3, 2, 2, 2), 30)}
+    monkeypatch.setattr(screenshot, "capture_window_frame", lambda hwnd, pid, **_: shots[hwnd])
+    monkeypatch.setattr(screenshot, "owned_popups", lambda hwnd, pid: [5])
+    monkeypatch.setattr(screenshot, "_see_through", lambda hwnd: False)
+    rect, rgb, alpha = screenshot.capture_app_frame(1, 100) or (None, b"", None)
+    assert rect == Rect(0, 0, 5, 4)
+    assert rgb == _rows([10] * 4 + [0], [10] * 4 + [0], [10, 10, 10, 30, 30], [0, 0, 0, 30, 30])
+    assert alpha == bytes([255] * 4 + [0] + [255] * 4 + [0] + [255] * 5 + [0, 0, 0, 255, 255])
+
+
+def test_see_through_popups_lose_their_clear_margin(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[int, int]] = []
+
+    def frame(hwnd: int, pid: int | None = None, *, trim_limit: int = 2) -> tuple[Rect, bytes]:
+        calls.append((hwnd, trim_limit))
+        if hwnd == 6:
+            raise EnvironmentNotReadyError("closed while being captured")
+        return _solid(Rect(0, 0, 2, 2), 10 if hwnd == 1 else 0)
+
+    monkeypatch.setattr(screenshot, "capture_window_frame", frame)
+    monkeypatch.setattr(screenshot, "owned_popups", lambda hwnd, pid: [5, 6])
+    monkeypatch.setattr(screenshot, "_see_through", lambda hwnd: True)
+    # The see-through popup trims every black edge, so all black means nothing is drawn yet.
+    assert screenshot.capture_app_frame(1, 100) == (*_solid(Rect(0, 0, 2, 2), 10), None)
+    assert calls == [(1, 2), (5, 1 << 16), (6, 1 << 16)]
+
+
+def test_webp_alpha_marks_uncovered_pixels() -> None:
+    encoded = screenshot.encode_webp(2, 1, b"\xff\x00\x00\x00\x00\xff", b"\xff\x00")
+    with Image.open(BytesIO(encoded)) as image:
+        assert image.mode == "RGBA"
+        assert image.getpixel((0, 0)) == (255, 0, 0, 255)
+        assert image.getpixel((1, 0))[3] == 0
+    with pytest.raises(ValueError, match="alpha"):
+        screenshot.encode_webp(2, 1, bytes(6), b"\xff")
 
 
 @pytest.mark.parametrize("failure", ["dc", "bitmap", "select", "blit", "clear", "print", "read"])

@@ -674,8 +674,15 @@ const TESTS=(Array.isArray(DATA.tests)?DATA.tests:[]).map((raw,index)=>{
      first frame after. Older recordings have neither. */
   const frames=(Array.isArray(raw.replay?.frames)?raw.replay.frames:[]).filter(frame=>typeof frame?.path==='string')
     .map(frame=>{const[x,y,w,h]=['left','top','width','height'].map(key=>Number(frame[key]));
-      return {time:Math.max(0,Number(frame.time)||0),path:frame.path,box:[x,y,w,h].every(Number.isFinite)&&w>0&&h>0?{x,y,w,h}:null,
+      return {time:Math.max(0,Number(frame.time)||0),path:frame.path,box:[x,y,w,h].every(Number.isFinite)&&w>0&&h>0?{x,y,w,h}:null,view:null,
         after:Array.isArray(frame.after)?frame.after.map(Number).filter(Number.isFinite):[]}}).sort((a,b)=>a.time-b.time);
+  /* Placed frames are shown in one view covering everywhere the app drew, so a list that opens past the
+     window's edge doesn't shrink the window. A frame much smaller than that view (the window was moved
+     far or maximized) fills the stage on its own. */
+  const placed=frames.filter(frame=>frame.box);
+  if(placed.length){const x=placed.reduce((m,f)=>Math.min(m,f.box.x),Infinity),y=placed.reduce((m,f)=>Math.min(m,f.box.y),Infinity);
+    const view={x,y,w:placed.reduce((m,f)=>Math.max(m,f.box.x+f.box.w),-Infinity)-x,h:placed.reduce((m,f)=>Math.max(m,f.box.y+f.box.h),-Infinity)-y};
+    for(const frame of placed)frame.view=frame.box.w*frame.box.h*4>=view.w*view.h?view:frame.box}
   const afterFrame=new Map();for(const frame of frames)for(const seq of frame.after)if(!afterFrame.has(seq))afterFrame.set(seq,frame);
   const replayStart=Number(raw.replay?.startedAt)||0;
   const firstStart=steps.reduce((min,step)=>Number(step.start)>0?Math.min(min,Number(step.start)):min,Infinity);
@@ -1207,7 +1214,7 @@ const reducedMotion=()=>typeof matchMedia==='function'&&matchMedia('(prefers-red
 function svgEl(tag,attrs){const node=document.createElementNS(SVG_NS,tag);for(const[k,v]of Object.entries(attrs))node.setAttribute(k,String(v));return node}
 /* Draws the interaction at the playhead on the frame; returns its label when it couldn't be drawn there. */
 function paintActs(ui,test,frame){ui.acts.replaceChildren();
-  const{now,next}=st.showActs?actsAt(test,st.at):{now:null,next:null},act=now||next,box=frame?.box;
+  const{now,next}=st.showActs?actsAt(test,st.at):{now:null,next:null},act=now||next,box=frame?.view;
   if(!act)return null;
   const label=actLabel(act),soon=act===next?' soon':'';
   if(!box)return label;
@@ -1231,14 +1238,20 @@ function paintActs(ui,test,frame){ui.acts.replaceChildren();
     kids.push(el('span',{class:'lbl',style,text:label}))}
   ui.acts.replaceChildren(...kids);
   return anchor?null:point?label+' (outside the recorded window)':label}
+function placeFrame(img,frame){const v=frame.view,b=frame.box;
+  if(!v){img.removeAttribute('style');return}
+  Object.assign(img.style,{position:'absolute',left:(b.x-v.x)/v.w*100+'%',top:(b.y-v.y)/v.h*100+'%',width:b.w/v.w*100+'%',height:b.h/v.h*100+'%'})}
 const preloaded=new Map();
 function preload(path){const src=safePath(path);if(!src||preloaded.has(src))return;if(preloaded.size>200)preloaded.clear();const img=new Image();img.decoding='async';img.src=src;preloaded.set(src,img)}
 let replayUi=null;
 function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(test);
   st.at=Math.max(0,Math.min(total,Number.isFinite(st.at)?st.at:0));
   const now=el('span',{class:'nowstep'}),frame=el('span',{class:'frame',style:test._ratio?{'--ar':test._ratio}:null}),acts=el('span',{class:'acts','aria-hidden':'true'});
-  /* The frame takes the recording's shape once the first picture has loaded. */
-  const img=el('img',{alt:'Recorded application window',onload:()=>{if(img.naturalWidth&&img.naturalHeight){test._ratio=String(img.naturalWidth/img.naturalHeight);frame.style.setProperty('--ar',test._ratio)}}});
+  /* A placed frame moves to its place in the view once its picture has loaded, so the previous picture
+     is never stretched to the new place. An older recording takes the shape of its first picture. */
+  const img=el('img',{alt:'Recorded application window',onload:()=>{const shown=replayUi?.img===img?replayUi.shown:null;
+    if(shown?.view){placeFrame(img,shown);return}
+    if(img.naturalWidth&&img.naturalHeight){test._ratio=String(img.naturalWidth/img.naturalHeight);frame.style.setProperty('--ar',test._ratio)}}});
   frame.append(img,acts,now);
   const stage=el('div',{class:'stage'},test.frames.length?frame:[el('div',{class:'empty',text:test.replay?.error||'The replay has no images.'}),now]);
   const segs=el('div',{class:'segs'},...tops.map((top,k)=>el('i',{'data-i':top.i,class:top.status,title:`${top.i+1}. ${top.name}`,
@@ -1266,8 +1279,9 @@ function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(
 /* Updates only the frame, playhead, clock and step selection, so playback doesn't rebuild the page. */
 function paintReplay({follow=false,force=false}={}){const ui=replayUi;if(!ui||ui.test!==cur()||!force&&!ui.track.isConnected)return;
   const test=ui.test,{total}=timeline(test),index=frameAt(test.frames,st.at),frame=test.frames[Math.max(0,index)];
-  if(frame){const src=safePath(frame.path);if(src&&ui.img.getAttribute('src')!==src)ui.img.setAttribute('src',src);
-    if(frame.box)ui.frame.style.setProperty('--ar',String(frame.box.w/frame.box.h));
+  if(frame){const src=safePath(frame.path);ui.shown=frame;
+    if(src&&ui.img.getAttribute('src')!==src)ui.img.setAttribute('src',src);else placeFrame(ui.img,frame);
+    if(frame.view)ui.frame.style.setProperty('--ar',String(frame.view.w/frame.view.h));
     for(let next=Math.max(0,index)+1;next<Math.min(test.frames.length,index+30);next++)preload(test.frames[next].path)}
   const said=paintActs(ui,test,frame);
   let i=st.step,step=test.steps[i];
