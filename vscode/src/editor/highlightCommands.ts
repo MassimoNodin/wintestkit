@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import type { Preferences } from "../preferences";
 import { plainFailure } from "../plainFailure";
 import type { Projects } from "../projects";
 import { normalizedPath } from "../projects";
@@ -111,6 +112,7 @@ export class HighlightCommands implements vscode.Disposable {
     private readonly servers: ServerManager,
     private readonly checks: CheckResultsStore,
     private readonly log: vscode.LogOutputChannel,
+    private readonly preferences: Preferences,
   ) {
     this.subscriptions = [
       vscode.commands.registerCommand(
@@ -190,9 +192,7 @@ export class HighlightCommands implements vscode.Disposable {
     const located = page && element ? { project, page, element } : undefined;
     const pendingStatus: ActionStatus = { status: "running" };
     if (located) this.checks.setFeedback(located, "highlight", pendingStatus);
-    const durationMs = vscode.workspace
-      .getConfiguration("wintestkit", uri)
-      .get<number>("highlight.durationMs", 1500);
+    const durationMs = this.preferences.get("highlight.durationMs");
     const operation = this.request<ElementHighlightResult>(
       project,
       "element.highlight",

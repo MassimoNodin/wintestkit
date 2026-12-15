@@ -5,6 +5,8 @@ const omitted = new Set(["properties", "dataUrl", "image", "rect", "patterns", "
 export class SpyTrace {
   private stream?: WriteStream;
 
+  constructor(private readonly onError?: (file: string) => void) {}
+
   configure(file: string): void {
     try {
       this.stream?.end();
@@ -12,11 +14,12 @@ export class SpyTrace {
       if (!file) return;
       const stream = createWriteStream(file, { flags: "a" });
       stream.on("error", () => {
-        if (this.stream === stream) this.stream = undefined;
+        if (this.stream === stream) { this.stream = undefined; this.onError?.(file); }
       });
       this.stream = stream;
     } catch {
       this.stream = undefined;
+      if (file) this.onError?.(file);
     }
   }
 

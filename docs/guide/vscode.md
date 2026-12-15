@@ -81,7 +81,7 @@ in the Page Tree or Flows toolbar. **Check all elements in this class** shows a 
 elements…**) in its CodeLens and on the page's row in the Page Tree while it runs.
 
 If the application isn't running, **Highlight** offers to launch it. Turn the CodeLens off with
-`wintestkit.codeLens.enabled`.
+**Editor > CodeLens** in the configuration page's **User Settings**.
 
 ## Element capture hovers
 
@@ -125,7 +125,7 @@ A run's report is deleted when VS Code clears that run. **Clear All Results** al
 reports and their screenshots/replay frames after an editor reload, closes the deleted report's panel,
 and removes its report actions and cached totals. Active runs and other workspaces' reports are preserved.
 Terminal-generated reports and exported copies outside those run folders are not deleted. The oldest reports are deleted beyond
-`wintestkit.keepRunReports` (default 20). (UI tree diffs, which keep their baselines in the report folder,
+**Reporting > Reports to retain** in **User Settings** (default 20). (UI tree diffs, which keep their baselines in the report folder,
 need a run from the terminal.)
 **Export HTML** in the panel's header (or **WinTestKit: Export Last Report as HTML**) saves the report
 as one self-contained HTML file, by default into the report folder where its screenshots and replay frames
@@ -133,7 +133,7 @@ are found; if you save it elsewhere, keep or copy the `artifacts` folder with it
 The Test Target section shows the last run's time and totals as a notice with a **View the Report**
 link. Close it with the **×**; it also goes when VS Code clears that run's results or the window is
 reloaded. Runs from the Testing view record a test replay by default (`--replay on`) unless the project,
-the `WTK_REPLAY` environment variable or `wintestkit.run.extraArgs` choose a replay mode; set
+the `WTK_REPLAY` environment variable or **Advanced > Additional run arguments** in **User Settings** choose a replay mode; set
 `replay: off` in the project settings to turn this off. **Run with recording** keeps only the
 replays of failed tests. All new report images use lossless WebP, including replay frames,
 failure screenshots and step screenshots; existing PNG reports remain readable.
@@ -155,7 +155,7 @@ report.
 
 The Python extension can also discover your tests with pytest, which shows every test twice.
 WinTestKit offers to disable the Python extension's pytest discovery for the workspace; keeping
-both is supported. Turn the prompt off with `wintestkit.promptDisablePytestExplorer`.
+both is supported. Choose **Don't Ask Again** to stop the prompt. Use **WinTestKit: Ask Again About Python Test Discovery** to restore it.
 
 ## Explorer
 
@@ -257,8 +257,8 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   Native HWND content appears under its WPF host. UI Automation-only elements elsewhere
   outside the WPF visual tree are omitted.
   Use the **Highlight** button in the top-right corner to draw its outline above every
-  window. The pin button after **Collapse all** (off by default; setting
-  `wintestkit.spy.bringWindowToFront`) also brings the control's window to the front, without
+  window. The pin button after **Collapse all** (off by default; also available in **Spy View Options**)
+  also brings the control's window to the front, without
   taking keyboard focus from VS Code when using **Highlight**.
 - **Labels are code.** A row's label is exactly what the Python library reads, so anything Spy shows can be
   pasted into code and resolves to the same object. A lone argument is the object's `x:Name`; otherwise the
@@ -270,7 +270,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   as **Parent**. The actions menu of the Properties view (the three dots) has **Copy label chain**, which
   copies the **FullName** string, and **Copy as code**, which copies `from_label(app, '<chain>')`: one
   statement that works with the `app` of any test and gives the same object as the chain.
-- **Show template parts** (the button after the pin button; setting `wintestkit.spy.showTemplateParts`, off by
+- **Show template parts** (the button after the pin button, also in **Spy View Options**; off by
   default) shows the full WPF visual tree, template parts and items panels included, to inspect how a control
   is built. Labels read there are dotted and marked "not pasteable": the siblings and ordinals differ from the
   object tree the library searches, so the copy actions are off and the chain is only informative. Turn it
@@ -323,9 +323,8 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   built-in ones included. **Reset Basic view**, beside the **Show all properties** switch (or the
   **WinTestKit: Reset Spy Basic View** command), restores the default rows. The pins are keyed by
   group and row name, for example `Standard/Enabled`, `.NET/ClrClassName`,
-  `Win32 Window/Window Class` or `UI Automation/HelpText`, and the list is the user setting
-  `wintestkit.spy.basicProperties`: it lives in your VS Code user settings, applies to every
-  project, and is never written to a project or its git repository. At most 256 rows can be
+  `Win32 Window/Window Class` or `UI Automation/HelpText`. The extension keeps the list for you;
+  it applies to every project and is not written to VS Code settings or a project. At most 256 rows can be
   pinned. Standard, Extended, .NET members, Win32 Window and UI Automation rows can be pinned;
   the rows of bindings, styles, resources and events, the members nested under another value,
   fields and methods have no stable key and have no pin. A pinned UI Automation property is read
@@ -499,14 +498,17 @@ file settings when running tests. See [configuration](running-tests.md#configura
 | Setting | Default | Description |
 |---|---|---|
 | `wintestkit.pythonPath` | `""` | Python interpreter to use. Empty uses the Python extension's selection |
-| `wintestkit.codeLens.enabled` | `true` | Show the CodeLens actions |
-| `wintestkit.codeLens.classOnly` | `false` | Show only page class lenses in the editor; element actions remain in Page Tree |
-| `wintestkit.highlight.durationMs` | `1500` | How long a highlight stays on screen |
-| `wintestkit.run.extraArgs` | `[]` | Extra arguments passed to `wtk run`, for both Run and Debug |
-| `wintestkit.run.highlightActions` | `false` | Flash each element before acting during runs and debug runs from VS Code |
 | `wintestkit.server.logLevel` | `"info"` | Log level of the Python server |
-| `wintestkit.promptDisablePytestExplorer` | `true` | Offer to disable the Python extension's pytest explorer |
-| `wintestkit.spy.basicProperties` | the default Basic rows | User setting: the rows of the Properties view's Basic view, as `Group/Row name` keys; changed with the pins, restored with **Reset Basic view** |
+
+**Personal preferences:** On the WinTestKit configuration page, **User Settings** saves your choices in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** is a JSON array (default `[]`) used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
+
+Use **Flash elements during test runs** in User Settings (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
+
+The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, objects defined in pages, refresh counts, and reading WPF getters without asking. Turning on getter reads without asking first asks for consent; turn it off there or with **WinTestKit: Ask Before Spy Reads WPF Getters**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
+
+Choose **Don't Ask Again** on the Python test discovery prompt to remember that choice; **WinTestKit: Ask Again About Python Test Discovery** restores the prompt.
+
+**After updating:** On first start, explicit old settings are copied once. User values stay personal; workspace values apply only to that workspace. Getter consent is copied only from user settings. If the old run highlight setting was true, `highlight_actions: true` is written to each trusted project's `wintestkit.local.yaml` unless already set there. In a multi-root workspace, folder-level values are copied only when all folders agree. Changes to old settings after the first start are ignored. `settings.json` is never changed or cleaned up, so old entries appear as unknown settings and can be deleted by hand.
 
 Logs are in the **WinTestKit** output channel (**WinTestKit: Show Output**).
 

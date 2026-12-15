@@ -1,9 +1,10 @@
 import * as path from "node:path";
+import type { PreferenceKey } from "../preferences";
 import { parseDocument, isMap, isScalar, type Document } from "yaml";
 
 export type SettingsScope = "shared" | "local";
 export type SettingGroup =
-  "Application" | "Test runs" | "Evidence" | "Debugging";
+  "Application" | "Test runs" | "Evidence" | "Reporting" | "Debugging" | "Editor" | "Advanced";
 /** What a setting does, worded for each file it can be edited in. */
 export interface SettingDescription {
   /** User Settings: wintestkit.local.yaml, this machine only, ignored by Git. */
@@ -20,6 +21,8 @@ export interface SettingField {
   placeholder?: SettingDescription;
   default?: unknown;
   choices?: string[];
+  choiceLabels?: Record<string, string>;
+  preference?: PreferenceKey;
   localOnly?: boolean;
   /**
    * A decision for the whole repository: it can only be written to wintestkit.yaml, and User Settings
@@ -293,7 +296,7 @@ export const settingFields: SettingField[] = [
     key: "highlight_actions",
     label: "Flash elements during test runs",
     kind: "boolean",
-    description: same("Flash each element before a test acts on it."),
+    description: same("Flash each element before a test acts on it in runs from VS Code and the command line."),
     default: false,
     localOnly: true,
     group: "Debugging",
@@ -319,6 +322,7 @@ export const settingFields: SettingField[] = [
     localOnly: true,
     group: "Debugging",
   },
+  { key: "highlight.durationMs", preference: "highlight.durationMs", label: "Highlight duration (milliseconds)", kind: "number", minimum: 200, maximum: 10000, integer: true, default: 1500, group: "Debugging", description: same("How long Highlight Element outlines an element. Saved in VS Code for you, not in project files.") },
   {
     key: "slow_mo_ms",
     label: "Slow motion (milliseconds)",
@@ -330,6 +334,10 @@ export const settingFields: SettingField[] = [
     localOnly: true,
     group: "Debugging",
   },
+  { key: "codeLens.mode", preference: "codeLens.mode", label: "CodeLens", kind: "select", choices: ["all", "classes", "off"], choiceLabels: { all: "All", classes: "Classes only", off: "Off" }, default: "all", group: "Editor", description: same("Choose which CodeLens links appear above page classes and elements in Python files. Classes only keeps the class check link; Page Tree controls stay available. Off hides the links. Saved in VS Code for you, not in project files.") },
+  { key: "reports.keep", preference: "reports.keep", label: "Reports to retain", kind: "number", minimum: 1, integer: true, default: 20, group: "Reporting", description: same("How many runs started from the Testing view keep their own report. Test Results buttons open these reports; older ones are deleted. Saved in VS Code for you, not in project files.") },
+  { key: "reports.openOnFailure", preference: "reports.openOnFailure", label: "Open report on failure", kind: "boolean", default: true, group: "Reporting", description: same("Open the HTML report in the editor when a run has failures. Off shows a notification instead. Saved in VS Code for you, not in project files.") },
+  { key: "run.extraArgs", preference: "run.extraArgs", label: "Additional run arguments (JSON array)", kind: "list", default: [], group: "Advanced", description: same('Extra arguments for wtk run when you run tests from VS Code, for example ["-x"]. Arguments that change the report or event stream (--report, --no-report, --no-html, --events) are not allowed. Saved in VS Code for you, not in project files.') },
 ];
 
 const positiveInteger = (entry: unknown) => Number.isInteger(entry) && (entry as number) > 0;
@@ -362,13 +370,16 @@ export interface SettingSection {
 
 export function settingSections(scope: SettingsScope): SettingSection[] {
   const editable = settingFields.filter(
-    (field) => scope === "local" || !field.localOnly,
+    (field) => scope === "local" || (!field.localOnly && !field.preference),
   );
   const groups: SettingGroup[] = [
     "Application",
     "Test runs",
     "Evidence",
+    "Reporting",
     "Debugging",
+    "Editor",
+    "Advanced",
   ];
   return groups
     .map((group) => ({
@@ -465,7 +476,7 @@ export function validateSettings(
       if (!preserved.valid(entry)) throw new Error(preserved.message);
       continue;
     }
-    const field = settingFields.find((field) => field.key === key);
+    const field = settingFields.find((field) => field.key === key && !field.preference);
     if (!field) throw new Error("Unknown setting: " + key);
     if (field.kind === "boolean" && typeof entry !== "boolean")
       throw new Error(key + " must be true or false.");
@@ -514,7 +525,7 @@ export function updateSetting(
   value: unknown,
   remove: boolean,
 ): string {
-  const field = settingFields.find((field) => field.key === key);
+  const field = settingFields.find((field) => field.key === key && !field.preference);
   if (!field || (scope === "shared" && field.localOnly))
     throw new Error("Edit this setting in local machine settings.");
   if (scope === "local" && field.repositoryOnly)

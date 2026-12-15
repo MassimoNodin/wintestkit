@@ -1,3 +1,4 @@
+import type { Preferences } from "./preferences";
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
@@ -170,6 +171,7 @@ export class Reports {
     private readonly waitMs = 15000,
     /** Where this workspace's runs are kept; preferences such as the report theme stay in `state`. */
     historyState: vscode.Memento | undefined = state,
+    private readonly preferences?: Preferences,
   ) {
     this.history = new RunHistory(historyState);
     this.history.onDidChange((removed) => {
@@ -225,7 +227,7 @@ export class Reports {
   private async onFailure(failed: number, file: string | undefined): Promise<void> {
     if (file) {
       try {
-        if (vscode.workspace.getConfiguration("wintestkit").get<boolean>("openReportOnFailure", true)) {
+        if ((this.preferences?.get("reports.openOnFailure") ?? true)) {
           await this.preview(file);
           return;
         }

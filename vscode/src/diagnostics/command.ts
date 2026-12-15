@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promise
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
+import type { Preferences } from "../preferences";
 import { parse as parseToml, stringify as tomlStringify } from "smol-toml";
 import { parse as parseYaml, stringify as yamlStringify } from "yaml";
 import { checkWintestkit, getInterpreter } from "../python";
@@ -36,7 +37,7 @@ async function diskFiles(dir: string, prefix = ""): Promise<{ name: string; data
   }
   return result;
 }
-export async function saveDiagnostics(context: vscode.ExtensionContext, folder: vscode.Uri | undefined, state: () => unknown): Promise<void> {
+export async function saveDiagnostics(context: vscode.ExtensionContext, folder: vscode.Uri | undefined, state: () => unknown, preferences: Preferences): Promise<void> {
   const options = [
     { label: "WinTestKit log", id: "log", picked: true },
     { label: "Inspector injector log", id: "injector", picked: true },
@@ -79,7 +80,7 @@ export async function saveDiagnostics(context: vscode.ExtensionContext, folder: 
     parts.push({ name: "VS Code settings", run: async () => {
       const properties = context.extension.packageJSON.contributes.configuration.properties as Record<string, unknown>;
       const config = vscode.workspace.getConfiguration(undefined, root);
-      return { "settings/vscode-settings.json": JSON.stringify(redactSecrets(Object.fromEntries(Object.keys(properties).filter((key) => key.startsWith("wintestkit.")).map((key) => [key, config.get(key)])), redactions), null, 2) };
+      return { "settings/vscode-settings.json": JSON.stringify(redactSecrets(Object.fromEntries(Object.keys(properties).filter((key) => key.startsWith("wintestkit.")).map((key) => [key, config.get(key)])), redactions), null, 2), "settings/wintestkit-preferences.json": JSON.stringify(redactSecrets(preferences.snapshot(), redactions), null, 2) };
     } });
     if (root) for (const name of configurationNames) parts.push({ name: name, run: async () => {
       let text: string;
@@ -92,8 +93,8 @@ export async function saveDiagnostics(context: vscode.ExtensionContext, folder: 
     } });
   }
   if (chosen.has("trace")) parts.push({ name: "Spy trace", run: async () => {
-    const file = vscode.workspace.getConfiguration("wintestkit.spy", root).get<string>("traceFile", "");
-    if (!file) throw new Error("No Spy trace file configured");
+    const file = preferences.get("spy.traceFile") || preferences.get("spy.lastTraceFile");
+    if (!file) throw new Error("No Spy trace yet. Use Start Spy Trace, reproduce the problem, then save diagnostics again.");
     return { [`logs/spy-trace${path.extname(file) || ".log"}`]: await readFile(path.isAbsolute(file) ? file : path.resolve(root?.fsPath ?? os.homedir(), file), "utf8") };
   } });
   const temp = await mkdtemp(path.join(os.tmpdir(), "wintestkit-diagnostics-"));

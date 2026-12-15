@@ -7,6 +7,11 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Settings:** VS Code now has only the Python path and server log level settings. CodeLens, highlight duration, reports and additional run arguments moved to the configuration page's **User Settings**; flash actions now uses **Flash elements during test runs** for VS Code and command-line runs. The Python discovery prompt's **Don't Ask Again** and **Ask Again About Python Test Discovery** replace its setting.
+- **Spy options:** **Spy View Options** brings the Spy controls together, including getter consent and Basic view reset. Pins are kept by the extension. **Start Spy Trace…** and **Stop Spy Trace** replace the trace file setting; Save Diagnostics can include the current or last trace and preferences.
+- **Settings migration:** explicit old values are copied once, keeping user and workspace values separate; getter consent comes only from user settings. The old flash setting writes to trusted projects' local configuration unless already set. Multi-root folder values are copied only when all folders agree; later changes to old settings are ignored. Old entries remain in `settings.json` and can be deleted by hand.
+- **Run arguments:** additional arguments that change reports or events are rejected in User Settings and ignored by runs with a message in the run output; previously they could interfere with the Testing view.
+
 ## [0.3.0rc10] - 2026-12-15
 
 Tenth 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc10"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc10"`) for WebView2 content.

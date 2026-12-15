@@ -277,7 +277,7 @@ object tree (the tree `WPFObject` steps and `tree="objects"` locators search) wi
 Spy **Basic view** for every object, such as `WPFControlText`, `WPFControlName`, the label, size
 and state. The failing step's **UI Tree** tab shows it as **WPF objects**, marks the object the failed
 lookup searched in, and shows the selected object's rows. Runs started from VS Code use your
-`wintestkit.spy.basicProperties` setting; other runs use the default Basic view, or the JSON list
+saved Spy Basic view rows; other runs use the default Basic view, or the JSON list
 of row keys in the `WTK_SNAPSHOT_PROPERTIES` environment variable. The snapshot reuses the test's
 inspector session (it never attaches one), stops after 8 seconds or 3,000 objects and then says it
 is truncated, never keeps the text of an object named like a password or secret, and leaves out UI

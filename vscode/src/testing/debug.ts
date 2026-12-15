@@ -4,9 +4,7 @@ import type { Project } from "../server/serverManager";
 
 /** The user's run settings, which a debug run honours like a normal one. */
 export interface DebugRunOptions {
-  /** `wintestkit.run.highlightActions` */
-  highlight?: boolean;
-  /** `wintestkit.run.extraArgs`, after the debug defaults so they can override them. */
+  /** Additional run arguments from WinTestKit User Settings, after the debug defaults so they can override them. */
   extraArgs?: readonly string[];
 }
 
@@ -17,6 +15,10 @@ export function debugConfiguration(
   nodeids: string[],
   options: DebugRunOptions = {},
 ): vscode.DebugConfiguration {
+  const extraArgs = options.extraArgs ?? [];
+  const separator = extraArgs.indexOf("--");
+  const runArgs = separator < 0 ? extraArgs : extraArgs.slice(0, separator);
+  const pytestArgs = separator < 0 ? [] : extraArgs.slice(separator + 1);
   return {
     type: "debugpy",
     request: "launch",
@@ -30,9 +32,9 @@ export function debugConfiguration(
       "--no-env-check",
       "--timeout",
       "3600",
-      ...(options.highlight ? ["--highlight"] : []),
-      ...(options.extraArgs ?? []),
+      ...runArgs,
       "--",
+      ...pytestArgs,
       ...nodeids,
     ],
     cwd: root,

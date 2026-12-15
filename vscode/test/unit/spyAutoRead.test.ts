@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Preferences } from "../../src/preferences";
 import type { ManagedInspector } from "../../src/spy/managedSession";
 const mocks = vi.hoisted(() => ({ warning: vi.fn() }));
-vi.mock("vscode", () => ({ window: { showWarningMessage: mocks.warning }, env: { clipboard: { writeText: vi.fn() } }, workspace: { getConfiguration: () => ({ get: () => false, update: vi.fn() }) }, Uri: { file: (path: string) => path } }));
+vi.mock("vscode", () => ({ window: { showWarningMessage: mocks.warning }, env: { clipboard: { writeText: vi.fn() } }, workspace: { getConfiguration: () => { throw new Error("Spy must not read VS Code settings"); } }, Uri: { file: (path: string) => path } }));
 import { AUTO_BATCH, AUTO_BUDGET_MS, ManagedPanel } from "../../src/spy/managedPanel";
 
 it("allows eight seconds for automatic reads", () => { expect(AUTO_BUDGET_MS).toBe(8000); });
@@ -11,7 +12,7 @@ type Sent = { rows: { value?: { status: string; scalar?: string }; autoStatus?: 
 const member = (name: string) => ({ memberKey: name, name, category: "clrProperty", declaringType: "T", declaredType: "T", visibility: "public", readable: true, attributes: [], pathSegment: { kind: "property", name } });
 const values = (p: Paths) => ({ result: { values: p.paths.map(([{ name }]) => ({ value: { status: "ok", kind: "string", scalar: name } })) } });
 
-function make(count: number, options: { spyRead?: (p: Paths, background?: boolean) => Promise<unknown>; yieldToUser?: () => Promise<number> } = {}) {
+function make(count: number, options: { spyRead?: (p: Paths, background?: boolean) => Promise<unknown>; yieldToUser?: () => Promise<number>; preferences?: Preferences } = {}) {
   const spyRead = vi.fn(options.spyRead ?? (async (p: Paths) => values(p)));
   const yieldToUser = vi.fn(options.yieldToUser ?? (async () => 0));
   const inspector = {
@@ -21,7 +22,7 @@ function make(count: number, options: { spyRead?: (p: Paths, background?: boolea
     spyRead, yieldToUser,
   };
   const send = vi.fn();
-  const panel = new ManagedPanel(inspector as unknown as ManagedInspector, send);
+  const panel = new ManagedPanel(inspector as unknown as ManagedInspector, send, options.preferences);
   const last = () => send.mock.calls.at(-1)![0] as Sent;
   return { inspector, panel, send, spyRead, yieldToUser, last };
 }
@@ -144,4 +145,33 @@ describe("automatic read eligibility", () => {
     // The unreadable rows carry their reason on the member, which is what the sidebar words as "Not readable: ...".
     expect(last().rows.map((row) => row.value?.status ?? row.autoStatus ?? "unread")).toEqual(["ok", "ok", "unread", "unread"]);
   });
+});
+
+it("persists consent and asks again after revocation", async () => {
+  let allowed = false;
+  const preferences = { get: () => allowed, set: vi.fn(async (_key: string, value: boolean) => { allowed = value; }) } as unknown as Preferences;
+  mocks.warning.mockResolvedValueOnce("Read automatically and don't ask again").mockResolvedValueOnce("Read automatically");
+  const { panel, spyRead } = make(1, { preferences });
+  panel.select("first");
+  await vi.waitFor(() => expect(spyRead).toHaveBeenCalledTimes(1));
+  expect(preferences.set).toHaveBeenCalledWith("spy.readGettersWithoutAsking", true);
+  allowed = false; panel.revokeConsent();
+  panel.select("second");
+  await vi.waitFor(() => expect(spyRead).toHaveBeenCalledTimes(2));
+  expect(mocks.warning).toHaveBeenCalledTimes(2);
+});
+
+it("revocation cancels a pending consent and the automatic read", async () => {
+  let answer!: (value: string) => void;
+  mocks.warning.mockReturnValueOnce(new Promise<string>((resolve) => { answer = resolve; }));
+  const { panel, spyRead } = make(1);
+  panel.select("first");
+  await vi.waitFor(() => expect(mocks.warning).toHaveBeenCalled());
+  panel.revokeConsent();
+  answer("Read automatically and don't ask again");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(spyRead).not.toHaveBeenCalled();
+  panel.select("second");
+  await vi.waitFor(() => expect(spyRead).toHaveBeenCalledTimes(1));
+  expect(mocks.warning).toHaveBeenCalledTimes(2);
 });

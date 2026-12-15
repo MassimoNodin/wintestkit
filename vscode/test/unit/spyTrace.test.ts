@@ -27,10 +27,12 @@ describe("SpyTrace", () => {
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
   it("swallows write errors", async () => {
-    const trace = new SpyTrace(); trace.configure(join(tmpdir(), "missing-spy-trace-dir", "trace"));
+    const onError = vi.fn();
+    const file = join(tmpdir(), "missing-spy-trace-dir", "trace");
+    const trace = new SpyTrace(onError); trace.configure(file);
     const circular: { self?: unknown } = {}; circular.self = circular;
     expect(() => trace.message("toHost", circular)).not.toThrow();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledWith(file));
     expect(() => trace.message("toHost", {})).not.toThrow(); trace.dispose();
   });
 });

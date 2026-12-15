@@ -7,7 +7,8 @@ import type { Projects } from "../../src/projects";
 import type { ServerManager } from "../../src/server/serverManager";
 import type { SetupMonitor } from "../../src/setup/monitor";
 import type { TourView } from "../../src/setup/tour";
-import { DEFAULT_BASIC_PROPERTIES } from "../../src/spy/basicProperties";
+import { DEFAULT_BASIC_PROPERTIES, normalizeBasicProperties } from "../../src/spy/basicProperties";
+import type { Preferences, PreferenceKey } from "../../src/preferences";
 
 const mocks = vi.hoisted(() => ({
   request: vi.fn(),
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   command: vi.fn(),
   commands: new Map<string, (...args: unknown[]) => unknown>(),
   information: vi.fn(() => Promise.resolve(undefined)),
+  save: vi.fn(), quickPick: vi.fn(), extraPreferences: new Map<string, unknown>(),
   icons: vi.fn(() => Promise.resolve({} as Record<string, string>)),
   previews: vi.fn(() => Promise.resolve(undefined as unknown)),
   activeEditor: undefined as
@@ -24,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   markers: true,
   bringToFront: false,
   templateParts: false,
-  updateConfig: vi.fn<(key: string, value: unknown, target: number) => Promise<void>>(() => Promise.resolve()),
+  updateConfig: vi.fn<(key: string, value: unknown, target?: number) => Promise<void>>(() => Promise.resolve()),
   configListeners: [] as Array<
     (event: { affectsConfiguration(key: string): boolean }) => void
   >,
@@ -52,6 +54,7 @@ vi.mock("../../src/spy/objectPreviews", async (importOriginal) => ({
 }));
 vi.mock("vscode", () => ({
   ConfigurationTarget: { Global: 1 },
+  QuickPickItemKind: { Separator: -1 },
   Position: class {
     constructor(
       readonly line: number,
@@ -113,6 +116,7 @@ vi.mock("vscode", () => ({
       };
     },
     showInformationMessage: mocks.information,
+    showSaveDialog: mocks.save, showQuickPick: mocks.quickPick,
     showWarningMessage: mocks.warning,
     showTextDocument: mocks.showDocument,
   },
@@ -161,9 +165,10 @@ describe("Spy view bridge", () => {
     mocks.editorListeners.splice(0, mocks.editorListeners.length);
     mocks.providerRegistrations.splice(0);
     mocks.basicProperties = [...DEFAULT_BASIC_PROPERTIES];
+    mocks.extraPreferences.clear(); mocks.save.mockReset(); mocks.quickPick.mockReset();
     // The fake settings keep what is written, as VS Code does; undefined drops the user's value, so the default applies.
     mocks.updateConfig.mockReset().mockImplementation((key: string, value: unknown) => {
-      if (key === "basicProperties") mocks.basicProperties = value === undefined ? [...DEFAULT_BASIC_PROPERTIES] : value;
+      if (key === "spy.basicProperties") mocks.basicProperties = value === undefined ? [...DEFAULT_BASIC_PROPERTIES] : value;
       return Promise.resolve();
     });
     mocks.warning.mockClear();
@@ -538,6 +543,19 @@ describe("Spy view bridge", () => {
       { error: vi.fn(), info: vi.fn() } as unknown as vscode.LogOutputChannel,
       setup,
       memory as never,
+      {
+        get: (key: string) => key === "spy.basicProperties" ? normalizeBasicProperties(mocks.basicProperties) : key === "spy.bringWindowToFront" ? mocks.bringToFront : key === "spy.showTemplateParts" ? mocks.templateParts : key === "spy.markDefinedObjects" ? mocks.markers : key === "spy.traceFile" || key === "spy.lastTraceFile" ? (mocks.extraPreferences.get(key) ?? "") : (mocks.extraPreferences.get(key) ?? false),
+        set: async (key: string, value: unknown) => {
+          await mocks.updateConfig(key, value);
+          mocks.extraPreferences.set(key, value);
+          if (key === "spy.bringWindowToFront") mocks.bringToFront = value as boolean;
+          if (key === "spy.showTemplateParts") mocks.templateParts = value as boolean;
+          for (const listener of mocks.configListeners) listener({ affectsConfiguration: (name) => name === key });
+        },
+        reset: async (key: string) => { await mocks.updateConfig(key, undefined); for (const listener of mocks.configListeners) listener({ affectsConfiguration: (name) => name === key }); },
+        scopeOf: () => undefined,
+        onDidChange: (listener: (key: PreferenceKey) => void) => { const wrapped = (event: { affectsConfiguration(key: string): boolean }) => { for (const key of ["spy.bringWindowToFront", "spy.showTemplateParts", "spy.basicProperties", "spy.showRefreshCounts", "spy.markDefinedObjects", "spy.traceFile", "spy.readGettersWithoutAsking"] as PreferenceKey[]) if (event.affectsConfiguration(key)) listener(key); }; mocks.configListeners.push(wrapped); return { dispose() {} }; },
+      } as unknown as Preferences,
     );
     let receive: (value: unknown) => void = () => {};
     let visibility: () => void = () => {};
@@ -2440,21 +2458,63 @@ describe("Spy view bridge", () => {
         fixture.provider.dispose();
       },
     );
+    it("starts and stops tracing, preserves the last path, and leaves cancellation unchanged", async () => {
+      const fixture = await create();
+      mocks.save.mockResolvedValueOnce(undefined);
+      await mocks.commands.get("wintestkit.spy.startTrace")?.();
+      expect(mocks.updateConfig).not.toHaveBeenCalled();
+      const file = path.join(process.cwd(), "missing-trace-folder", "trace.jsonl");
+      mocks.save.mockResolvedValueOnce({ fsPath: file });
+      await mocks.commands.get("wintestkit.spy.startTrace")?.();
+      expect(mocks.updateConfig).toHaveBeenCalledWith("spy.lastTraceFile", file);
+      expect(mocks.updateConfig).toHaveBeenCalledWith("spy.traceFile", file);
+      expect(mocks.command).toHaveBeenCalledWith("setContext", "wintestkit.spyTracing", true);
+      await mocks.commands.get("wintestkit.spy.stopTrace")?.();
+      expect(mocks.command).toHaveBeenCalledWith("setContext", "wintestkit.spyTracing", false);
+      expect(mocks.extraPreferences.get("spy.lastTraceFile")).toBe(file);
+      fixture.provider.dispose();
+    });
+    it("reopens view options after a preference toggle", async () => {
+      const fixture = await create();
+      mocks.quickPick.mockImplementationOnce(async (items: { label: string }[]) => items.find((item) => item.label.includes("Show refresh counts"))).mockResolvedValueOnce(undefined);
+      await mocks.commands.get("wintestkit.spy.viewOptions")?.();
+      expect(mocks.updateConfig).toHaveBeenCalledWith("spy.showRefreshCounts", true);
+      expect(mocks.quickPick).toHaveBeenCalledTimes(2);
+      expect(fixture.sent.filter((message) => message.type === "state").at(-1)).toMatchObject({ showRefreshCounts: true });
+      fixture.provider.dispose();
+    });
+    it.each([
+      [undefined, false],
+      ["Read automatically", false],
+      ["Read automatically and don't ask again", false],
+      ["Read Without Asking", true],
+    ])("enables getter consent only after explicit confirmation (%s)", async (answer, enabled) => {
+      const fixture = await create();
+      mocks.quickPick.mockImplementationOnce(async (items: { label: string }[]) => items.find((item) => item.label.includes("Read WPF getters without asking"))).mockResolvedValueOnce(undefined);
+      mocks.warning.mockResolvedValueOnce(answer);
+      await mocks.commands.get("wintestkit.spy.viewOptions")?.();
+      expect(mocks.warning).toHaveBeenCalledWith(
+        "Let Spy read WPF getters without asking?",
+        { modal: true, detail: "Getters run application code. They can have side effects or hang the application, and a timeout can't stop a running getter. You can turn this off in Spy View Options." },
+        "Read Without Asking",
+      );
+      expect(mocks.updateConfig.mock.calls.some(([key, value]) => key === "spy.readGettersWithoutAsking" && value === true)).toBe(enabled);
+      fixture.provider.dispose();
+    });
     it("saves the toggle to the user settings and tells the panel", async () => {
       const fixture = await create();
       fixture.receive({ type: "bringToFront", enabled: true });
       await vi.waitFor(() =>
         expect(mocks.updateConfig).toHaveBeenCalledWith(
-          "bringWindowToFront",
+          "spy.bringWindowToFront",
           true,
-          1,
         ),
       );
       mocks.bringToFront = true;
       for (const listener of mocks.configListeners)
         listener({
           affectsConfiguration: (key) =>
-            key === "wintestkit.spy.bringWindowToFront",
+            key === "spy.bringWindowToFront",
         });
       const states = fixture.sent.filter((message) => message.type === "state");
       expect(states.at(-1)).toMatchObject({ bringToFront: true });
@@ -2473,10 +2533,10 @@ describe("Spy view bridge", () => {
       const refreshes = () => mocks.request.mock.calls.filter(([method]) => method === "inspect.refresh").length;
       const before = refreshes();
       fixture.receive({ type: "showTemplateParts", enabled: true });
-      await vi.waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith("showTemplateParts", true, 1));
+      await vi.waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith("spy.showTemplateParts", true));
       mocks.templateParts = true;
       for (const listener of mocks.configListeners)
-        listener({ affectsConfiguration: (key) => key === "wintestkit.spy.showTemplateParts" });
+        listener({ affectsConfiguration: (key) => key === "spy.showTemplateParts" });
       await vi.waitFor(() => expect(refreshes()).toBeGreaterThan(before));
       expect(fixture.sent.filter((message) => message.type === "state").at(-1)).toMatchObject({ showTemplateParts: true });
       fixture.receive({ type: "expand", nodeId: "wpf" });
@@ -3893,12 +3953,12 @@ describe("Spy view bridge", () => {
     it("pins and unpins in the user settings, never a project's, built-in rows included", async () => {
       const fixture = await create();
       fixture.receive({ type: "basicProperty", key: "UI Automation/HelpText", pinned: true });
-      await vi.waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith("basicProperties", [...DEFAULT_BASIC_PROPERTIES, "UI Automation/HelpText"], 1));
+      await vi.waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith("spy.basicProperties", [...DEFAULT_BASIC_PROPERTIES, "UI Automation/HelpText"]));
       fixture.receive({ type: "basicProperty", key: "Standard/Enabled", pinned: false });
-      await vi.waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith("basicProperties", DEFAULT_BASIC_PROPERTIES.filter((key) => key !== "Standard/Enabled").concat("UI Automation/HelpText"), 1));
+      await vi.waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith("spy.basicProperties", DEFAULT_BASIC_PROPERTIES.filter((key) => key !== "Standard/Enabled").concat("UI Automation/HelpText")));
       await vi.waitFor(() => expect(lastState(fixture)?.basicProperties).not.toContain("Standard/Enabled"));
       expect(lastState(fixture)?.basicProperties).toContain("UI Automation/HelpText");
-      expect(mocks.updateConfig.mock.calls.every(([, , target]) => target === 1)).toBe(true);
+      expect(mocks.updateConfig.mock.calls.every(([, , target]) => target === undefined)).toBe(true);
       fixture.provider.dispose();
     });
 
@@ -3948,12 +4008,12 @@ describe("Spy view bridge", () => {
       mocks.basicProperties = ["Standard/Label"];
       const fixture = await create();
       fixture.receive({ type: "resetBasicProperties" });
-      await vi.waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith("basicProperties", undefined, 1));
+      await vi.waitFor(() => expect(mocks.updateConfig).toHaveBeenCalledWith("spy.basicProperties", undefined));
       await vi.waitFor(() => expect(lastState(fixture)).toMatchObject({ basicProperties: [...DEFAULT_BASIC_PROPERTIES] }));
       mocks.basicProperties = ["Standard/Label"];
       mocks.updateConfig.mockClear();
       await mocks.commands.get("wintestkit.spy.resetBasicProperties")?.();
-      expect(mocks.updateConfig).toHaveBeenCalledWith("basicProperties", undefined, 1);
+      expect(mocks.updateConfig).toHaveBeenCalledWith("spy.basicProperties", undefined);
       expect(mocks.basicProperties).toEqual([...DEFAULT_BASIC_PROPERTIES]);
       fixture.provider.dispose();
     });
@@ -3964,20 +4024,12 @@ describe("Spy view bridge", () => {
       await vi.waitFor(() => expect(lastState(fixture)).toMatchObject({ basicProperties: [...DEFAULT_BASIC_PROPERTIES] }));
       mocks.basicProperties = ["Standard/Width"];
       for (const listener of mocks.configListeners)
-        listener({ affectsConfiguration: (key) => key === "wintestkit.spy.basicProperties" });
+        listener({ affectsConfiguration: (key) => key === "spy.basicProperties" });
       expect(lastState(fixture)).toMatchObject({ basicProperties: ["Standard/Width"] });
       fixture.provider.dispose();
     });
 
-    it("declares one user-level setting whose default is the built-in Basic rows, and no shownProperties", () => {
-      const manifest = JSON.parse(readFileSync("package.json", "utf8")) as { contributes: { configuration: { properties: Record<string, { default: unknown; scope?: string; maxItems?: number }> }; commands: { command: string }[] } };
-      const setting = manifest.contributes.configuration.properties["wintestkit.spy.basicProperties"];
-      expect(setting.default).toEqual([...DEFAULT_BASIC_PROPERTIES]);
-      expect(setting.scope).toBe("application");
-      expect(setting.maxItems).toBe(256);
-      expect(manifest.contributes.configuration.properties).not.toHaveProperty("wintestkit.spy.shownProperties");
-      expect(manifest.contributes.commands.map((item) => item.command)).toContain("wintestkit.spy.resetBasicProperties");
-    });
+
   });
 
   describe("the split between the tree and the selected object", () => {

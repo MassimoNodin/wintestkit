@@ -1,3 +1,4 @@
+import type { Preferences } from "./preferences";
 import * as vscode from "vscode";
 import type { Projects } from "./projects";
 
@@ -9,6 +10,7 @@ export class PytestConflict implements vscode.Disposable {
     private readonly projects: Projects,
     private readonly state: vscode.Memento,
     private readonly log: vscode.LogOutputChannel,
+    private readonly preferences: Preferences,
   ) {
     this.asked = new Set(state.get<string[]>("wintestkit.pytestConflict", []));
     const check = () => {
@@ -16,7 +18,16 @@ export class PytestConflict implements vscode.Disposable {
     };
     this.subscriptions = [
       projects.onDidChange(check),
-      vscode.workspace.onDidChangeConfiguration(check),
+      vscode.workspace.onDidChangeConfiguration((event) => {
+        if (event.affectsConfiguration("python.testing")) check();
+      }),
+      vscode.commands.registerCommand("wintestkit.resetPytestPrompt", async () => {
+        await this.preferences.clear("pytestPrompt.dontAsk");
+        this.asked.clear();
+        await this.state.update("wintestkit.pytestConflict", []);
+        await vscode.window.showInformationMessage("WinTestKit will ask again about Python test discovery.");
+        check();
+      }),
     ];
     check();
   }
@@ -31,9 +42,7 @@ export class PytestConflict implements vscode.Disposable {
         !vscode.workspace
           .getConfiguration("python.testing", folder.uri)
           .get<boolean>("pytestEnabled", false) ||
-        !vscode.workspace
-          .getConfiguration("wintestkit", folder.uri)
-          .get<boolean>("promptDisablePytestExplorer", true)
+        this.preferences.get("pytestPrompt.dontAsk")
       )
         continue;
       this.asked.add(key);
@@ -54,13 +63,7 @@ export class PytestConflict implements vscode.Disposable {
             vscode.ConfigurationTarget.WorkspaceFolder,
           );
       if (choice === "Don't Ask Again")
-        await vscode.workspace
-          .getConfiguration("wintestkit")
-          .update(
-            "promptDisablePytestExplorer",
-            false,
-            vscode.ConfigurationTarget.Global,
-          );
+        await this.preferences.set("pytestPrompt.dontAsk", true);
     }
   }
   dispose(): void {

@@ -71,8 +71,38 @@ function document(fsPath: string) {
 }
 
 describe("configuration pages", () => {
+  it("saves, resets and validates preferences without editing YAML", async () => {
+    const preferences = {
+      get: (key: string) => ({ "codeLens.mode": "all", "highlight.durationMs": 1500, "reports.keep": 20, "reports.openOnFailure": true, "run.extraArgs": [] })[key],
+      scopeOf: () => undefined,
+      onDidChange: () => ({ dispose() {} }),
+      set: vi.fn(async () => undefined),
+      reset: vi.fn(async () => undefined),
+    };
+    const provider = new ConfigurationEditor({} as never, { fsPath: "ext" } as never, undefined, preferences as never);
+    const page = panel();
+    const doc = document("C:/work/app/wintestkit.local.yaml");
+    await provider.resolveCustomTextEditor(doc as never, page as never);
+    const send = async (message: unknown) => {
+      page.received.listener?.(message);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    await send({ type: "ready" });
+    expect(page.messages.at(-1)).toMatchObject({ preferences: { "codeLens.mode": { value: "all", default: "all" } } });
+    await send({ type: "change", key: "codeLens.mode", value: "classes", remove: false, version: -1 });
+    expect(preferences.set).toHaveBeenCalledWith("codeLens.mode", "classes");
+    expect(page.messages.some((message) => message.type === "committed" && message.key === "codeLens.mode")).toBe(true);
+    await send({ type: "change", key: "codeLens.mode", remove: true, version: -1 });
+    expect(preferences.reset).toHaveBeenCalledWith("codeLens.mode");
+    await send({ type: "change", key: "highlight.durationMs", value: 100, remove: false });
+    expect(page.messages.at(-1)).toMatchObject({ type: "error", key: "highlight.durationMs", message: expect.stringContaining("200") });
+    await send({ type: "change", key: "run.extraArgs", value: ["--report", "x"], remove: false });
+    expect(page.messages.at(-1)).toMatchObject({ type: "error", key: "run.extraArgs", message: expect.stringContaining("--report") });
+    expect(preferences.set).toHaveBeenCalledTimes(1);
+    expect(doc.getText()).toBe("{}\n");
+  });
   const editor = () =>
-    new ConfigurationEditor({} as never, { fsPath: "ext" } as never);
+    new ConfigurationEditor({} as never, { fsPath: "ext" } as never, undefined, { get: () => undefined, scopeOf: () => undefined, onDidChange: () => ({ dispose() {} }) } as never);
   const open = (
     provider: ConfigurationEditor,
     file: string,

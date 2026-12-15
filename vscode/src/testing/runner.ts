@@ -11,12 +11,14 @@ import { terminalText } from "./eventMapper";
 export function runArguments(
   url: string,
   nodeids: string[],
-  highlight: boolean,
   extraArgs: string[],
   recording = false,
   defaultReplay = false,
   reportDir?: string,
 ): string[] {
+  const separator = extraArgs.indexOf("--");
+  const options = separator < 0 ? extraArgs : extraArgs.slice(0, separator);
+  const pytestArgs = separator < 0 ? [] : extraArgs.slice(separator + 1);
   return [
     "-m",
     "wintestkit",
@@ -25,11 +27,11 @@ export function runArguments(
     url,
     "--no-html",
     ...(reportDir ? ["--report", reportDir] : []),
-    ...(highlight ? ["--highlight"] : []),
     ...(defaultReplay ? ["--replay", "on"] : []),
-    ...extraArgs,
+    ...options,
     ...(recording ? ["--replay", "retain-on-failure"] : []),
     "--",
+    ...pytestArgs,
     ...nodeids,
   ];
 }

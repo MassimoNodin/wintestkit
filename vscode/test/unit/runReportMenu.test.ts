@@ -49,11 +49,7 @@ describe("report button on the Test Results rows", () => {
     expect(hidden.when).toBe("false");
   });
 
-  it("has a setting for how many runs keep their report", () => {
-    const setting =
-      manifest.contributes.configuration.properties[
-        "wintestkit.keepRunReports"
-      ];
-    expect(setting).toMatchObject({ type: "number", default: 20, minimum: 1 });
+  it("uses the stored report retention preference", () => {
+    expect(controllerSource).toContain('this.preferences.get("reports.keep")');
   });
 });

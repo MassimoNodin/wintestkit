@@ -71,6 +71,31 @@ beforeEach(() => {
 afterEach(() => store.dispose());
 
 describe("inline action feedback", () => {
+  it("switches CodeLens modes and refreshes on preference changes", () => {
+    let mode = "all";
+    let listener: ((key: string) => void) | undefined;
+    const lenses = new CodeLenses(
+      { projectFor: () => project } as unknown as Projects, discoveryStore, store,
+      { states: new Map(), onDidChange: () => ({ dispose() {} }) } as unknown as FlowRuns,
+      { get: () => mode, onDidChange: (callback: (key: string) => void) => { listener = callback; return { dispose() {} }; } } as never,
+    );
+    const document = { uri: { fsPath: located.page.file } } as vscode.TextDocument;
+    const all = lenses.provideCodeLenses(document);
+    expect(all.length).toBeGreaterThan(1);
+    const changed = vi.fn();
+    lenses.onDidChangeCodeLenses(changed);
+    mode = "classes";
+    listener?.("codeLens.mode");
+    const classes = lenses.provideCodeLenses(document);
+    expect(classes.length).toBeGreaterThan(0);
+    expect(classes.length).toBeLessThan(all.length);
+    mode = "off";
+    listener?.("codeLens.mode");
+    expect(lenses.provideCodeLenses(document)).toEqual([]);
+    listener?.("reports.keep");
+    expect(changed).toHaveBeenCalledTimes(2);
+    lenses.dispose();
+  });
   it("offers Clear checks for completed highlights and mounted results, not pending actions", () => {
     const pending = { status: "running" } as const;
     store.setFeedback(located, "highlight", pending);
@@ -189,6 +214,7 @@ describe("inline action feedback", () => {
         states: new Map(),
         onDidChange: () => ({ dispose: vi.fn() }),
       } as unknown as FlowRuns,
+      { get: () => "all", onDidChange: () => ({ dispose() {} }) } as never,
     );
     try {
       const changed = vi.fn();

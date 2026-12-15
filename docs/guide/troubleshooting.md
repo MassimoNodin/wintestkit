@@ -2,7 +2,7 @@
 
 ## Spy diagnostics
 
-Set the machine setting `wintestkit.spy.traceFile` to an absolute file path to append Spy panel traffic and pick requests as JSON lines for troubleshooting. Leave it empty to disable tracing. Property values and screenshots are excluded, but node names and identifiers may still be sensitive; review the file before sharing it.
+Run **WinTestKit: Start Spy Trace…** and choose a file to record Spy messages as JSON lines. Tracing stays on across restarts until you run **WinTestKit: Stop Spy Trace**. You can also start or stop it from **Spy View Options**. [Save Diagnostics](diagnostics.md) can include the current or last trace. Traces can contain names, identifiers and values; review them before sharing.
 
 ## WPF and WinForms agent
 

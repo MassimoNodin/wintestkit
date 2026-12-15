@@ -10,12 +10,11 @@ import { EventMapper, type RunAction, type TestEnd } from "./eventMapper";
 import { EventServer } from "./eventServer";
 import { readConfiguration } from "../settings/files";
 import {
-  DEFAULT_KEEP_RUNS,
   RUN_CONTEXT_PREFIX,
   runDirectory,
 } from "../runHistory";
 import { runArguments, runProcess, replaysByDefault, snapshotEnvironment, withSpyPaused } from "./runner";
-import { BASIC_SETTING, DEFAULT_BASIC_PROPERTIES, normalizeBasicProperties } from "../spy/basicProperties";
+import { splitRunArgs, type Preferences } from "../preferences";
 import { runDebugSession } from "./debug";
 import type { Reports } from "../report";
 import { disposeRunProfiles } from "./profiles";
@@ -96,14 +95,15 @@ export class TestController implements vscode.Disposable {
     private readonly discovery: DiscoveryStore,
     private readonly log: vscode.LogOutputChannel,
     private readonly reports: Reports,
-    private readonly attachFailures?: {
+    private readonly attachFailures: {
       /** A run is starting, so an earlier attach failure no longer describes the app. */
       cleared(project: Project): void;
       /** A test could not start because attach mode found the app not running. */
       notRunning(project: Project): void;
-    },
-    private readonly servers?: ServerManager,
-    private readonly spy?: { pauseForTests(project: Project): Promise<() => Promise<void>> },
+    } | undefined,
+    private readonly servers: ServerManager | undefined,
+    private readonly spy: { pauseForTests(project: Project): Promise<() => Promise<void>> } | undefined,
+    private readonly preferences: Preferences,
   ) {
     this.profile = this.controller.createRunProfile(
       "Run",
@@ -341,9 +341,8 @@ export class TestController implements vscode.Disposable {
       run.end();
       if (name) this.activeRunNames.delete(name);
       if (!this.disposed && !this.active.size && this.rebuildPending) this.rebuild();
-      for (const project of selected.keys()) {
-        const keep = vscode.workspace.getConfiguration("wintestkit", project.root)
-          .get<number>("keepRunReports", DEFAULT_KEEP_RUNS);
+      if (selected.size) {
+        const keep = this.preferences.get("reports.keep");
         await this.reports.history.prune(keep, this.activeRunNames)
           .catch((error) => this.log.warn(String(error)));
       }
@@ -457,7 +456,6 @@ export class TestController implements vscode.Disposable {
   private async startRunReport(
     project: Project,
     name: string | undefined,
-    settings: vscode.WorkspaceConfiguration,
   ): Promise<string | undefined> {
     if (!name) return undefined;
     const config = await readConfiguration(project.root).catch(
@@ -474,7 +472,7 @@ export class TestController implements vscode.Disposable {
       project.name,
       dir,
     );
-    const keep = settings.get<number>("keepRunReports", DEFAULT_KEEP_RUNS);
+    const keep = this.preferences.get("reports.keep");
     void this.reports.history
       .prune(keep, this.activeRunNames)
       .catch((error) => this.log.warn(String(error)));
@@ -529,18 +527,18 @@ export class TestController implements vscode.Disposable {
       }
       if (!python) throw new Error("Select a Python interpreter first.");
       const url = await listener.listen();
-      const settings = vscode.workspace.getConfiguration(
-        "wintestkit",
-        project.root,
-      );
-      const extraArgs = settings.get<string[]>("run.extraArgs", []);
+      const { allowed: extraArgs, blocked } = splitRunArgs(this.preferences.get("run.extraArgs"));
+      if (blocked.length) {
+        const message = `Ignored ${blocked.join(" ")} from Additional run arguments: the Testing view needs its own report.`;
+        run.appendOutput(message + "\r\n");
+        this.log.warn(message);
+      }
       const reportDir = debug
         ? undefined
-        : await this.startRunReport(project, run.name, settings);
+        : await this.startRunReport(project, run.name);
       const args = runArguments(
         url,
         nodeids,
-        settings.get<boolean>("run.highlightActions", false),
         extraArgs,
         recording,
         replaysByDefault(
@@ -563,7 +561,6 @@ export class TestController implements vscode.Disposable {
             token,
             sessionEnded,
             {
-              highlight: settings.get<boolean>("run.highlightActions", false),
               extraArgs,
             },
           )
@@ -573,13 +570,7 @@ export class TestController implements vscode.Disposable {
               args,
               token,
               (text) => run.appendOutput(text),
-              snapshotEnvironment(
-                normalizeBasicProperties(
-                  vscode.workspace
-                    .getConfiguration("wintestkit.spy")
-                    .get<unknown>(BASIC_SETTING, [...DEFAULT_BASIC_PROPERTIES]),
-                ),
-              ),
+              snapshotEnvironment(this.preferences.get("spy.basicProperties")),
             ),
         (error) => this.log.warn(String(error)),
       );

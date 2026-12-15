@@ -237,6 +237,7 @@ function state(
     dirty: true,
     fields: settingFields,
     sections: settingSections(scope),
+    preferences: Object.fromEntries(settingFields.filter((field) => field.preference).map((field) => [field.key, { value: field.default, default: field.default }])),
     values,
     effective: effective(extra),
     inherited: effective(),
@@ -256,6 +257,16 @@ function changes(posts: unknown[]) {
 }
 
 describe("settings editor script", () => {
+  it("renders the CodeLens preference as a labelled dropdown", () => {
+    const view = boot();
+    view.emit(state("local", 1, {}));
+    const select = view.must("codeLens.mode");
+    expect(select.tagName).toBe("SELECT");
+    expect(select.children.map((option) => [option.textContent, option.value])).toEqual([["All", "all"], ["Classes only", "classes"], ["Off", "off"]]);
+    select.value = "classes";
+    select.onchange?.();
+    expect(changes(view.posts).at(-1)).toMatchObject({ key: "codeLens.mode", value: "classes" });
+  });
   it("clears an explicit executable and leaves an inherited path alone", () => {
     const view = boot();
     expect(view.posts[0]).toEqual({ type: "ready" });

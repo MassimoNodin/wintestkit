@@ -176,6 +176,7 @@
   // the file's setting is a change from, whatever a user overrides on their machine). A value equal
   // to that is not a change.
   function isModified(field) {
+    if (field.preference) return display(state.preferences[field.key].value) !== display(state.preferences[field.key].default);
     if (!isExplicit(field.key)) return false;
     const base = state.scope === "local" ? state.inherited?.[field.key] : field.default;
     if (base === undefined) return true;
@@ -394,6 +395,18 @@
     }
   }
   function choiceControl(field, view) {
+    if (field.preference) {
+      const select = document.createElement("select");
+      select.id = field.key;
+      for (const choice of field.choices) {
+        const option = element("option", "", field.choiceLabels?.[choice] ?? choice);
+        option.value = choice;
+        select.append(option);
+      }
+      select.value = view.value;
+      select.onchange = () => change(field, select.value, false);
+      return [select, select];
+    }
     const selected = String(view.value);
     const group = element("div", "segmented" + (view.explicit ? "" : " inherited"));
     group.id = field.key;
@@ -598,10 +611,10 @@
   }
   function settingRow(field) {
     if (field.repositoryOnly && state.scope === "local") return repositoryDecisionRow(field);
-    const explicit = isExplicit(field.key);
+    const explicit = field.preference ? true : isExplicit(field.key);
     const inShared = state.scope === "shared";
     const inRepository =
-      state.scope === "local" && Object.hasOwn(state.repository ?? {}, field.key);
+      !field.preference && state.scope === "local" && Object.hasOwn(state.repository ?? {}, field.key);
     const usingRepository = inRepository && !explicit;
     const drafting = inShared && !explicit && draft.has(field.key);
     const unset = inShared && !explicit && !drafting;
@@ -614,7 +627,7 @@
     const view = {
       explicit,
       locked,
-      value: blank ? "" : explicit ? state.values[field.key] : effective,
+      value: field.preference ? state.preferences[field.key].value : blank ? "" : explicit ? state.values[field.key] : effective,
     };
     const row = element(
       "div",
@@ -649,6 +662,12 @@
       ids.push(machine.id);
       info.append(machine);
     }
+    if (field.preference && state.preferences[field.key].scope === "workspace") {
+      const note = element("p", "description", "This workspace only");
+      note.id = field.key + "-scope";
+      ids.push(note.id);
+      info.append(note);
+    }
     if (gated) {
       const note = element("p", "description", requirementNote(field));
       note.id = field.key + "-requires";
@@ -680,6 +699,12 @@
       primary.setAttribute("aria-labelledby", label.id);
     const controls = element("div", "controls" + (locked ? " locked" : ""));
     controls.append(node);
+    if (field.preference && state.preferences[field.key].scope) {
+      const reset = element("button", "action-button", "Reset to default");
+      reset.id = field.key + "-reset";
+      reset.onclick = () => change(field, "", true);
+      controls.append(reset);
+    }
     if (field.key === "app.path") {
       const browse = element("button", "", "Browse…");
       browse.id = field.key + "-browse";

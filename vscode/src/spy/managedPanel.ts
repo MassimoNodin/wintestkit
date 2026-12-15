@@ -1,10 +1,17 @@
 import * as vscode from "vscode";
+import type { Preferences } from "../preferences";
+
 import type { ManagedPath, Member, ObjectRef, Value, InspectManagedMembersResult, ManagedBindingInfo, BindingInfo } from "../protocol/generated";
 import type { ManagedRequest } from "./messages";
 import type { InspectManagedItemsResult, InspectManagedStylingResult, MemberEvent } from "../protocol/generated";
 import type { MethodMetadata, InspectManagedSpyMethodsResult } from "../protocol/generated";
 import { ManagedInspector, MANAGED_INSTALL_HINT } from "./managedSession";
 import { RpcNumber } from "../server/jsonrpc";
+
+export async function askGetterConsent(): Promise<string | undefined> {
+  return vscode.window.showWarningMessage("Automatically read public WPF getters in Spy?", { modal: true, detail: "Getters execute application code, can have side effects or hang the application. A timeout cannot stop a running getter." }, "Read automatically", "Read automatically and don't ask again");
+}
+
 
 function argumentsFor(method: MethodMetadata, input: { kind: string; text: string }[]): object[] | undefined {
   if (method.unsupportedReason || method.parameters.length > 16 || input.length !== method.parameters.length) return;
@@ -71,7 +78,13 @@ export class ManagedPanel {
   private autoRun = 0;
   private autoBudget = AUTO_BUDGET_MS;
   private makeRows(items: Member[]): Row[] { return items.map((member) => ({ id: String(++this.rowSequence), member })); }
-  constructor(private inspector: ManagedInspector, private send: (message: unknown) => void) { this.publish(); }
+  constructor(private inspector: ManagedInspector, private send: (message: unknown) => void, private preferences?: Preferences) { this.publish(); }
+  private consentRevision = 0;
+  revokeConsent(): void { this.consentRevision++; this.autoConsent = undefined; this.consentPending = undefined; this.pauseAutoRead(); }
+  consentPreferenceChanged(enabled: boolean): void {
+    if (!enabled) this.revokeConsent();
+    else if (this.autoConsent === false) { this.autoConsent = undefined; this.consentPending = undefined; }
+  }
   private pausedForTests = false;
   private selectionLoaded = false;
   async pauseForTests(): Promise<{ pid: number; creationTimeUtc: string } | undefined> {
@@ -136,16 +149,18 @@ export class ManagedPanel {
   }
   private async consent(): Promise<boolean> {
     if (this.autoConsent !== undefined) return this.autoConsent;
+    const revision = this.consentRevision;
     if (!this.consentPending) this.consentPending = (async () => {
-      const config = vscode.workspace.getConfiguration("wintestkit.spy");
-      if (config.get<boolean>("suppressGetterWarning", false)) return true;
-      // The modal's built-in Cancel is the only cancel path; a second "Cancel" button would show twice.
-      const answer = await vscode.window.showWarningMessage("Automatically read public WPF getters in Spy?", { modal: true, detail: "Getters execute application code, can have side effects or hang the application. A timeout cannot stop a running getter." }, "Read automatically", "Read automatically and don't ask again");
-      if (answer === "Read automatically and don't ask again") await config.update("suppressGetterWarning", true, vscode.ConfigurationTarget.Global);
-      return answer === "Read automatically" || answer === "Read automatically and don't ask again";
+      if (this.preferences?.get("spy.readGettersWithoutAsking")) return true;
+      const answer = await askGetterConsent();
+      if (revision !== this.consentRevision) return false;
+      if (answer === "Read automatically and don't ask again") await this.preferences?.set("spy.readGettersWithoutAsking", true);
+      return revision === this.consentRevision && (answer === "Read automatically" || answer === "Read automatically and don't ask again");
     })();
-    this.autoConsent = await this.consentPending;
-    return this.autoConsent;
+    const result = await this.consentPending;
+    if (revision !== this.consentRevision) return false;
+    this.autoConsent = result;
+    return result;
   }
   /** Stops the automatic read now: no further batch is sent and the rows keep what was read so far. */
   pauseAutoRead(): void { this.autoRun++; }

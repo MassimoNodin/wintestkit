@@ -81,11 +81,11 @@ describe("debug profile", () => {
       {} as vscode.TestRun,
       token,
       Promise.resolve(),
-      { highlight: true, extraArgs: ["--timeout", "60", "--wtk-app", "C:/App.exe"] },
+      { extraArgs: ["--timeout", "60", "--wtk-app", "C:/App.exe"] },
     );
     const args = (mocks.start.mock.calls[0][1] as { args: string[] }).args;
+    expect(args).not.toContain("--highlight");
     expect(args.slice(args.indexOf("3600") + 1)).toEqual([
-      "--highlight",
       "--timeout",
       "60",
       "--wtk-app",
@@ -93,6 +93,14 @@ describe("debug profile", () => {
       "--",
       "test.py::test",
     ]);
+  });
+  it("places user pytest arguments after the debug separator", async () => {
+    mocks.start.mockResolvedValue(true);
+    await runDebugSession(project, "python.exe", "url", ["node"], {} as vscode.TestRun, token, Promise.resolve(), { extraArgs: ["--timeout", "5", "--", "-k", "demo"] });
+    const args = (mocks.start.mock.calls[0][1] as { args: string[] }).args;
+    expect(args).toContain("--no-report");
+    expect(args).not.toContain("--highlight");
+    expect(args.slice(args.indexOf("--"))).toEqual(["--", "-k", "demo", "node"]);
   });
   it("ends on protocol completion and disposes debug listeners", async () => {
     mocks.start.mockResolvedValue(true);

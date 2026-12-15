@@ -107,7 +107,7 @@ picks nothing and offers to show other apps. **Pick element** and **Refresh obje
 The inspector groups properties into Identity, State, Geometry and Automation, with
 every property under **All properties**, sorted by name, where nested values (arrays, UI
 Automation elements) open in place. In the Properties view, pin a row to its Basic view with the pin
-beside its name, kept in the user setting `wintestkit.spy.basicProperties` and never in a project. Locator quality is
+beside its name. The extension keeps your pins for you, outside VS Code settings and project files. Locator quality is
 beside **Suggested locator**.
 Selection first reads only the essential identity, state and geometry information and displays
 it before locator generation finishes; the complete property list and supported patterns follow
@@ -189,14 +189,16 @@ these example locators before using the starter tests with a different applicati
 
 | Setting | Default | Description |
 |---|---|---|
-| `wintestkit.spy.traceFile` | `""` | Append Spy diagnostic messages to a JSON lines file; empty disables tracing. |
 | `wintestkit.pythonPath` | `""` | Python interpreter to use. Empty uses the Python extension's selection. |
-| `wintestkit.codeLens.enabled` | `true` | Show Highlight, Check exists, class-wide checks and Run Flow CodeLens. |
-| `wintestkit.highlight.durationMs` | `1500` | How long a highlight stays on screen (200–10000 ms). |
-| `wintestkit.run.extraArgs` | `[]` | Extra arguments passed to `wtk run`, for both Run and Debug. |
-| `wintestkit.run.highlightActions` | `false` | Flash each element before acting during runs and debug runs from VS Code. |
 | `wintestkit.server.logLevel` | `"info"` | Log level of the Python server (shown in **Show Output**). |
-| `wintestkit.promptDisablePytestExplorer` | `true` | Offer to disable the Python extension's pytest explorer for WinTestKit projects. |
+
+**Personal preferences:** On the WinTestKit configuration page, **User Settings** saves your choices in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** is a JSON array (default `[]`) used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
+
+Use **Flash elements during test runs** in User Settings (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
+
+The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, objects defined in pages, refresh counts, and reading WPF getters without asking. Turning on getter reads without asking first asks for consent; turn it off there or with **WinTestKit: Ask Before Spy Reads WPF Getters**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
+
+Choose **Don't Ask Again** on the Python test discovery prompt to remember that choice; **WinTestKit: Ask Again About Python Test Discovery** restores the prompt.
 
 ## Troubleshooting
 

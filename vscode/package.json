@@ -40,7 +40,11 @@
   ],
   "contributes": {
     "commands": [
-      { "command": "wintestkit.saveDiagnostics", "title": "Save Diagnostics", "category": "WinTestKit" },
+      {
+        "command": "wintestkit.saveDiagnostics",
+        "title": "Save Diagnostics",
+        "category": "WinTestKit"
+      },
       {
         "command": "wintestkit.highlightElement",
         "title": "Highlight Element",
@@ -233,6 +237,32 @@
         "title": "Open Configuration",
         "category": "WinTestKit",
         "icon": "$(gear)"
+      },
+      {
+        "command": "wintestkit.spy.viewOptions",
+        "title": "Spy View Options",
+        "category": "WinTestKit",
+        "icon": "$(settings)"
+      },
+      {
+        "command": "wintestkit.spy.startTrace",
+        "title": "Start Spy Trace…",
+        "category": "WinTestKit"
+      },
+      {
+        "command": "wintestkit.spy.stopTrace",
+        "title": "Stop Spy Trace",
+        "category": "WinTestKit"
+      },
+      {
+        "command": "wintestkit.spy.resetGetterConsent",
+        "title": "Ask Before Spy Reads WPF Getters",
+        "category": "WinTestKit"
+      },
+      {
+        "command": "wintestkit.resetPytestPrompt",
+        "title": "Ask Again About Python Test Discovery",
+        "category": "WinTestKit"
       }
     ],
     "viewsContainers": {
@@ -304,6 +334,11 @@
           "command": "wintestkit.disable",
           "when": "view == wintestkit.sidebar && wintestkit.enabled",
           "group": "9_wintestkit"
+        },
+        {
+          "command": "wintestkit.spy.viewOptions",
+          "when": "view == wintestkit.spy",
+          "group": "navigation"
         }
       ],
       "webview/context": [
@@ -373,6 +408,24 @@
         {
           "command": "wintestkit.runFlow",
           "when": "false"
+        },
+        {
+          "command": "wintestkit.spy.startTrace",
+          "when": "!wintestkit.spyTracing"
+        },
+        {
+          "command": "wintestkit.spy.stopTrace",
+          "when": "wintestkit.spyTracing"
+        },
+        {
+          "command": "wintestkit.spy.resetGetterConsent",
+          "when": "wintestkit.spyGettersAllowed"
+        },
+        {
+          "command": "wintestkit.spy.viewOptions"
+        },
+        {
+          "command": "wintestkit.resetPytestPrompt"
         }
       ],
       "explorer/context": [
@@ -391,111 +444,6 @@
           "default": "",
           "description": "Python interpreter to use. Empty = the Python extension's selected interpreter."
         },
-        "wintestkit.codeLens.enabled": {
-          "type": "boolean",
-          "default": true
-        },
-        "wintestkit.codeLens.classOnly": {
-          "type": "boolean",
-          "default": false,
-          "description": "Show only the class check lens. Element highlight and check lenses are hidden; Page Tree controls remain available."
-        },
-        "wintestkit.spy.basicProperties": {
-          "type": "array",
-          "default": [
-            "Standard/Enabled",
-            "Standard/Height",
-            "Standard/Label",
-            "Standard/Parent",
-            "Standard/Visible",
-            "Standard/Width",
-            ".NET/ClrClassName",
-            ".NET/ClrFullClassName",
-            ".NET/WPFControlName",
-            ".NET/WinFormsControlName",
-            ".NET/WPFControlOrdinalNo",
-            ".NET/WPFControlText",
-            ".NET/wItemCount",
-            ".NET/wItemList",
-            ".NET/wText",
-            ".NET/WinFormsControlText",
-            "Win32 Window/Window Class",
-            "Win32 Window/Control ID",
-            "Win32 Window/Text",
-            "Win32 Window/Handle",
-            "Win32 Window/Styles"
-          ],
-          "uniqueItems": true,
-          "maxItems": 256,
-          "scope": "application",
-          "items": {
-            "type": "string",
-            "pattern": "^(Standard|Extended|\\.NET|Win32 Window|UI Automation)/.{1,200}$"
-          },
-          "markdownDescription": "The rows of the Spy Properties view's Basic view, as `Group/Row name` keys such as `Standard/Enabled`. Pin or unpin a row with the pin beside its name in the Properties view, or use **Reset Basic view** to restore this list. This is a user setting: it is kept with your VS Code settings and never in a project or its git repository."
-        },
-        "wintestkit.spy.suppressGetterWarning": {
-          "type": "boolean",
-          "default": false,
-          "scope": "application",
-          "description": "Allow Spy to automatically read public WPF getters without asking. Getters can have side effects or hang the application."
-        },
-        "wintestkit.spy.traceFile": {
-          "type": "string",
-          "default": "",
-          "scope": "machine",
-          "description": "Developer diagnostics: append every message between the Spy panel and the extension to this file as JSON lines. Leave empty to disable."
-        },
-        "wintestkit.spy.showTemplateParts": {
-          "type": "boolean",
-          "default": false,
-          "markdownDescription": "Show the full WPF visual tree in the Spy, including the parts a control's template creates and the panels that hold items. By default the Spy shows the object tree: those parts are hidden and the objects below them move up to the control that owns them, which is the tree the Python library's labels (`WPFObject(...)`, `from_label`) are written against. Labels read with this option on cannot be pasted into code, and the Spy marks them."
-        },
-        "wintestkit.spy.showRefreshCounts": {
-          "type": "boolean",
-          "default": false,
-          "description": "Show row counts after refreshing the Spy tree."
-        },
-        "wintestkit.spy.bringWindowToFront": {
-          "type": "boolean",
-          "default": false,
-          "description": "Bring an application's window to the front (without taking focus from VS Code) when you highlight one of its objects in Spy. Selecting an object only inspects it. The outline is drawn above every window either way."
-        },
-        "wintestkit.keepRunReports": {
-          "type": "number",
-          "default": 20,
-          "minimum": 1,
-          "description": "How many runs started from the Testing view keep their own report. VS Code's Test Results buttons open these; the oldest are deleted beyond this number, and a run's report is also deleted when VS Code clears that run."
-        },
-        "wintestkit.openReportOnFailure": {
-          "type": "boolean",
-          "default": true,
-          "description": "Open the HTML report straight away in the main editor area when a test run has failures. When off, a notification offers to open it."
-        },
-        "wintestkit.spy.markDefinedObjects": {
-          "type": "boolean",
-          "default": true,
-          "description": "Mark objects in the Spy tree that an element definition in your pages already points at. Turn off if the application is slow to answer UI Automation queries."
-        },
-        "wintestkit.highlight.durationMs": {
-          "type": "number",
-          "default": 1500,
-          "minimum": 200,
-          "maximum": 10000
-        },
-        "wintestkit.run.extraArgs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "description": "Extra arguments passed to `wtk run`."
-        },
-        "wintestkit.run.highlightActions": {
-          "type": "boolean",
-          "default": false,
-          "description": "Flash each element before acting during runs from VS Code."
-        },
         "wintestkit.server.logLevel": {
           "type": "string",
           "enum": [
@@ -504,11 +452,8 @@
             "warning",
             "error"
           ],
-          "default": "info"
-        },
-        "wintestkit.promptDisablePytestExplorer": {
-          "type": "boolean",
-          "default": true
+          "default": "info",
+          "description": "Server log level."
         }
       }
     },

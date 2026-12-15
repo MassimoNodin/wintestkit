@@ -93,6 +93,7 @@ beforeEach(() => {
       error: mocks.logError,
       show: mocks.show,
     } as unknown as vscode.LogOutputChannel,
+    { get: () => 2400 } as never,
   );
 });
 afterEach(() => {
@@ -109,7 +110,7 @@ describe("editor highlight commands", () => {
     await mocks.commands.get("wintestkit.highlightElement")?.(target);
     expect(mocks.request).toHaveBeenCalledWith("element.highlight", {
       ...target,
-      durationMs: 1500,
+      durationMs: 2400,
     });
     expect(mocks.progress).not.toHaveBeenCalled();
     expect(mocks.feedback.mock.calls.map((call) => call[2].status)).toEqual([

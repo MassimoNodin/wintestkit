@@ -149,3 +149,14 @@ describe("report location", () => {
     expect(reports.lastRun(project)?.dismissed).toBeUndefined();
   });
 });
+
+it("shows a notification instead of opening a report when the preference is off", async () => {
+  const reports = new Reports({} as never, {} as never, undefined, undefined, undefined, undefined, { get: () => false } as never);
+  const preview = vi.spyOn(reports, "preview").mockResolvedValue();
+  const vscode = await import("vscode");
+  vi.mocked(vscode.window.showErrorMessage).mockClear();
+  reports.record({ root: { toString: () => "file:///one" } } as Project, "/one/index.html", 1);
+  await vi.waitFor(() => expect(vscode.window.showErrorMessage).toHaveBeenCalled());
+  expect(preview).not.toHaveBeenCalled();
+});
+

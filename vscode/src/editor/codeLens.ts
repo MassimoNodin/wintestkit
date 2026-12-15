@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import type { Preferences } from "../preferences";
 import type { Projects } from "../projects";
 import type { DiscoveryStore } from "../discovery/store";
 import { buildLenses } from "./lensModel";
@@ -14,17 +15,14 @@ export class CodeLenses implements vscode.CodeLensProvider, vscode.Disposable {
     private readonly discovery: DiscoveryStore,
     private readonly checks: CheckResultsStore,
     private readonly flows: FlowRuns,
+    private readonly preferences: Preferences,
   ) {
     this.subscriptions = [
       discovery.onDidChange(() => this.refresh()),
       checks.onDidChange(() => this.refresh()),
       flows.onDidChange(() => this.refresh()),
-      vscode.workspace.onDidChangeConfiguration((event) => {
-        if (
-          event.affectsConfiguration("wintestkit.codeLens.enabled") ||
-          event.affectsConfiguration("wintestkit.codeLens.classOnly")
-        )
-          this.refresh();
+      preferences.onDidChange((key) => {
+        if (key === "codeLens.mode") this.refresh();
       }),
       vscode.languages.registerCodeLensProvider(
         { language: "python", scheme: "file" },
@@ -36,22 +34,17 @@ export class CodeLenses implements vscode.CodeLensProvider, vscode.Disposable {
     this.changed.fire();
   }
   provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
-    if (
-      !vscode.workspace
-        .getConfiguration("wintestkit", document.uri)
-        .get<boolean>("codeLens.enabled", true)
-    )
-      return [];
+    const mode = this.preferences.get("codeLens.mode");
+    if (mode === "off") return [];
     const project = this.projects.projectFor(document.uri);
     const result = project && this.discovery.get(project);
     if (!result) return [];
-    const configuration = vscode.workspace.getConfiguration("wintestkit", document.uri);
     return buildLenses(
       result,
       document.uri.fsPath,
       this.checks.feedback,
       (file, name) => this.flows.states.get(flowKey({ file, name })),
-      configuration.get<boolean>("codeLens.classOnly", false),
+      mode === "classes",
       (file, qualname) => this.checks.isPageRunning(file, qualname),
     ).map(
       (spec) =>

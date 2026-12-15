@@ -12,6 +12,21 @@ import {
 } from "../../src/settings/model";
 
 describe("YAML configuration editing", () => {
+  it("shows preferences only in User Settings and rejects them in YAML", () => {
+    const sections = settingSections("local");
+    expect(sections.map((section) => section.group)).toEqual(["Application", "Test runs", "Evidence", "Reporting", "Debugging", "Editor", "Advanced"]);
+    const prefs = settingFields.filter((field) => field.preference);
+    expect(prefs.map((field) => field.key)).toEqual(["highlight.durationMs", "codeLens.mode", "reports.keep", "reports.openOnFailure", "run.extraArgs"]);
+    const debugging = sections.find((section) => section.group === "Debugging")!.fields.map((field) => field.key);
+    expect(debugging.indexOf("highlight.durationMs")).toBe(debugging.indexOf("highlight_thickness") + 1);
+    expect(settingSections("shared").flatMap((section) => section.fields).some((field) => field.preference)).toBe(false);
+    for (const field of prefs) {
+      expect(sections.find((section) => section.group === field.group)?.fields).toContain(field);
+      expect(() => parseSettings(JSON.stringify({ [field.key]: field.default }))).toThrow("Unknown setting");
+      for (const scope of ["local", "shared"] as const)
+        expect(() => updateSetting("{}", scope, field.key, field.default, false)).toThrow();
+    }
+  });
   it("preserves comments and unrelated fields while changing a setting", () => {
     const source =
       "# My settings\ntimeout: 10 # Keep this note\napp:\n  process: App.exe\n";
@@ -140,7 +155,7 @@ describe("YAML configuration editing", () => {
   it("accepts only whole numbers where Python reads an integer", () => {
     expect(() => updateSetting("{}", "local", "highlight_thickness", 2.5, false)).toThrow("whole number");
     expect(parseSettings(updateSetting("{}", "local", "highlight_thickness", 4, false)).toJS()).toEqual({ highlight_thickness: 4 });
-    expect(settingFields.filter((field) => field.integer).map((field) => field.key).sort()).toEqual(["highlight_thickness", "slow_mo_ms"]);
+    expect(settingFields.filter((field) => field.integer && !field.preference).map((field) => field.key).sort()).toEqual(["highlight_thickness", "slow_mo_ms"]);
   });
   it("edits an empty YAML document as an ordinary mapping", () => {
     const source = updateSetting("", "local", "app.path", "C:/App.exe", false);
@@ -159,7 +174,10 @@ describe("YAML configuration editing", () => {
       "Application",
       "Test runs",
       "Evidence",
+      "Reporting",
       "Debugging",
+      "Editor",
+      "Advanced",
     ]);
     const keys = local
       .flatMap((section) => section.fields)

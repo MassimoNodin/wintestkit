@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
+import { PREFERENCE_DEFAULTS, validatePreference, type Preferences, type PreferenceValues } from "../preferences";
 import type { Projects } from "../projects";
 import { companionList, userCompanionsSetting } from "./companions";
 import { ensureLocalIgnores, readConfiguration, readOptional } from "./files";
@@ -30,10 +31,11 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
     private readonly projects: Projects,
     private readonly extensionUri: vscode.Uri,
     /** Lists the running programs to tick the companions of the app `config` describes. */
-    private readonly chooseCompanions?: (
+    private readonly chooseCompanions: ((
       root: vscode.Uri,
       config: Record<string, unknown>,
-    ) => Promise<string[] | undefined>,
+    ) => Promise<string[] | undefined>) | undefined,
+    private readonly preferences: Preferences,
   ) {}
 
   // A setting to scroll to when the page being opened for this folder and file appears.
@@ -177,7 +179,11 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
           version,
           dirty: document.isDirty,
           saving: historyPending !== undefined,
-          fields: settingFields,
+          fields: settingSections(scope).flatMap((section) => section.fields),
+          preferences: scope === "local" ? Object.fromEntries(settingFields.filter((field) => field.preference).map((field) => {
+            const key = field.preference!;
+            return [field.key, { value: this.preferences.get(key), default: PREFERENCE_DEFAULTS[key], scope: this.preferences.scopeOf(key) }];
+          })) : {},
           sections: settingSections(scope),
           values: flattenSettings(parsed.toJS({ maxAliasCount: 50 }) ?? {}),
           effective,
@@ -296,6 +302,24 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
             typeof data.key === "string" &&
             typeof data.remove === "boolean"
           ) {
+            pendingKey = data.key;
+            const field = settingFields.find((item) => item.key === data.key && item.preference);
+            if (field?.preference) {
+              if (scope !== "local") throw new Error("Edit this setting in User Settings.");
+              const key = field.preference;
+              if (data.remove) await this.preferences.reset(key);
+              else {
+                const error = validatePreference(key, data.value);
+                if (error) {
+                  await panel.webview.postMessage({ type: "error", message: error, key: data.key });
+                  return;
+                }
+                await this.preferences.set(key, data.value as PreferenceValues[typeof key]);
+              }
+              await panel.webview.postMessage({ type: "committed", key: data.key });
+              await send();
+              return;
+            }
             if (data.version !== document.version) {
               await send();
               throw new Error(
@@ -367,7 +391,9 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
     const saved = vscode.workspace.onDidSaveTextDocument(() => {
       void send();
     });
+    const preferenceChanged = this.preferences.onDidChange(() => { void send(); });
     panel.onDidDispose(() => {
+      preferenceChanged.dispose();
       disposed = true;
       sequence++;
       if (historyPending !== undefined) clearTimeout(historyPending);

@@ -40,6 +40,12 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("vscode", () => ({
+  EventEmitter: class {
+    event = vi.fn(() => ({ dispose: vi.fn() }));
+    fire = vi.fn();
+    dispose = vi.fn();
+  },
+  QuickPickItemKind: { Separator: -1 },
   window: {
     showErrorMessage: mocks.showError,
     showWarningMessage: mocks.showWarning,
@@ -60,6 +66,9 @@ vi.mock("vscode", () => ({
       onDidDelete: vi.fn(() => ({ dispose: vi.fn() })),
     })),
     workspaceFolders: [mocks.folder],
+    isTrusted: false,
+    onDidGrantWorkspaceTrust: vi.fn(() => ({ dispose: vi.fn() })),
+    getConfiguration: vi.fn(() => ({ inspect: vi.fn(), get: vi.fn() })),
     getWorkspaceFolder: () => mocks.folder,
     onDidChangeConfiguration: vi.fn(() => ({ dispose: vi.fn() })),
   },
@@ -308,8 +317,14 @@ describe("extension scaffold", () => {
       registered.add(command);
       return { dispose: vi.fn() };
     });
+    const memory = () => {
+      const values = new Map<string, unknown>();
+      return { get: (key: string) => values.get(key), update: async (key: string, value: unknown) => { if (value === undefined) values.delete(key); else values.set(key, value); } };
+    };
     activate({
       subscriptions,
+      globalState: memory(),
+      workspaceState: memory(),
       extension: { packageJSON: manifest },
       asAbsolutePath: (relative: string) => "C:/ext/" + relative,
     } as unknown as vscode.ExtensionContext);
@@ -317,6 +332,10 @@ describe("extension scaffold", () => {
 
   it("activates, logs, and registers every contributed command and view", () => {
     expect(mocks.log.info).toHaveBeenCalledWith("WinTestKit activated");
+    expect(manifest.contributes.commands.map((entry: { command: string }) => entry.command)).toEqual(expect.arrayContaining([
+      "wintestkit.spy.viewOptions", "wintestkit.spy.startTrace", "wintestkit.spy.stopTrace", "wintestkit.spy.resetGetterConsent", "wintestkit.resetPytestPrompt",
+    ]));
+    expect(Object.keys(manifest.contributes.configuration.properties).sort()).toEqual(["wintestkit.pythonPath", "wintestkit.server.logLevel"]);
     expect(
       mocks.registerCommand.mock.calls.map(([command]) => command).sort(),
     ).toEqual(
@@ -344,9 +363,9 @@ describe("extension scaffold", () => {
     expect(manifest.contributes.views["wintestkit-spy"]).toEqual([
       { id: "wintestkit.spy", name: "Spy", type: "webview", when: "wintestkit.enabled" },
     ]);
-    expect(
-      JSON.stringify(manifest.contributes.menus["view/title"]),
-    ).not.toContain("wintestkit.spy");
+    expect(manifest.contributes.menus["view/title"]).toContainEqual({
+      command: "wintestkit.spy.viewOptions", when: "view == wintestkit.spy", group: "navigation",
+    });
     expect(subscriptions.length).toBeGreaterThan(
       manifest.contributes.commands.length + 3,
     );

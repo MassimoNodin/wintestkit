@@ -1,6 +1,8 @@
 import { availableActions, labelFor, runAction, type ErrorAction } from "../errorActions";
 import { CompatibilityError, UPGRADE_LABEL } from "../compatibility";
 import { ManagedPanel } from "./managedPanel";
+import type { Preferences, PreferenceKey } from "../preferences";
+import * as os from "node:os";
 import { SpyTrace } from "./trace";
 import { isManagedNodeId, isManagedSource, ManagedInspector, managedFailure } from "./managedSession";
 import { randomBytes } from "node:crypto";
@@ -25,11 +27,9 @@ import type {
   Suggestion,
 } from "../protocol/generated";
 import {
-  BASIC_SETTING,
   DEFAULT_BASIC_PROPERTIES,
   MAX_BASIC_PROPERTIES,
   basicUiaNames,
-  normalizeBasicProperties,
 } from "./basicProperties";
 import {
   MAX_TREE_WIDTH,
@@ -87,7 +87,10 @@ const OUT_OF_SCOPE_QUIET_MS = 1500;
 type SpyConnection = { client?: JsonRpcClient; revision: number };
 
 export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
-  private readonly trace = new SpyTrace();
+  private readonly trace = new SpyTrace((file) => {
+    if (this.preferences.get("spy.traceFile") !== file) return;
+    void this.preferences.set("spy.traceFile", "").then(() => vscode.window.showWarningMessage("Couldn't write the Spy trace. Start it again and choose another file."));
+  });
   private view?: vscode.WebviewView;
   private propertiesView?: vscode.WebviewView;
   private propertiesSubscriptions: vscode.Disposable[] = [];
@@ -200,8 +203,9 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     private readonly servers: ServerManager,
     private readonly extensionUri: vscode.Uri,
     private readonly log: vscode.LogOutputChannel,
-    private readonly setup?: SetupMonitor,
-    private readonly memory?: vscode.Memento,
+    private readonly setup: SetupMonitor | undefined,
+    private readonly memory: vscode.Memento | undefined,
+    private readonly preferences: Preferences,
   ) {
     this.subscriptions = [
       ...(setup ? [setup.onDidChange(() => this.syncTour())] : []),
@@ -224,19 +228,26 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         "wintestkit.spy.revealRelocation",
         (path: string) => this.safe(() => this.revealRelocation(path)),
       ),
+      vscode.commands.registerCommand("wintestkit.spy.startTrace", () => this.startTrace()),
+      vscode.commands.registerCommand("wintestkit.spy.stopTrace", () => this.stopTrace()),
+      vscode.commands.registerCommand("wintestkit.spy.resetGetterConsent", () => this.resetGetterConsent()),
+      vscode.commands.registerCommand("wintestkit.spy.viewOptions", () => this.viewOptions()),
       projects.onDidChange(() => {
         if (this.view?.visible) void this.safe(() => this.refreshIfStale());
       }),
-      vscode.workspace.onDidChangeConfiguration((event) => {
-        if (event.affectsConfiguration("wintestkit.spy.traceFile")) this.configureTrace();
-        if (
-          event.affectsConfiguration("wintestkit.spy.bringWindowToFront") ||
-          event.affectsConfiguration("wintestkit.spy.showTemplateParts") ||
-          event.affectsConfiguration("wintestkit.spy." + BASIC_SETTING)
-        )
-          this.state();
-        if (event.affectsConfiguration("wintestkit.spy.showTemplateParts") && this.loaded && this.treeKind() !== this.treeInUse)
-          void this.safe(() => this.reloadTree());
+      preferences.onDidChange((key) => {
+        if (key === "spy.traceFile") { this.configureTrace(); this.syncContexts(); }
+        if (key === "spy.readGettersWithoutAsking") {
+          this.managedPanel?.consentPreferenceChanged(preferences.get(key));
+          this.syncContexts();
+        }
+        if (["spy.bringWindowToFront", "spy.showTemplateParts", "spy.basicProperties", "spy.showRefreshCounts"].includes(key)) this.state();
+        if (key === "spy.showTemplateParts" && this.loaded && this.treeKind() !== this.treeInUse) void this.safe(() => this.reloadTree());
+        if (key === "spy.markDefinedObjects") {
+          this.coverageRun++; this.coveragePending.clear(); clearTimeout(this.coverageTimer);
+          if (this.markersEnabled()) this.scheduleCoverage();
+          else this.post({ type: "coverage", nodeIds: [...this.loadedNodeIds], covered: {} });
+        }
       }),
       vscode.workspace.onDidSaveTextDocument((document) => {
         if (document.languageId === "python") this.scheduleCoverage();
@@ -262,12 +273,70 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         }
       }),
     ];
+    this.configureTrace();
+    this.syncContexts();
   }
-  private configureTrace(): void {
-    this.trace.configure(vscode.workspace.getConfiguration("wintestkit.spy").get<string>("traceFile", ""));
+  private syncContexts(): void {
+    void vscode.commands.executeCommand("setContext", "wintestkit.spyTracing", !!this.preferences.get("spy.traceFile"));
+    void vscode.commands.executeCommand("setContext", "wintestkit.spyGettersAllowed", this.preferences.get("spy.readGettersWithoutAsking"));
+  }
+  private configureTrace(): void { this.trace.configure(this.preferences.get("spy.traceFile")); }
+  private async startTrace(): Promise<void> {
+    const file = await vscode.window.showSaveDialog({ title: "Save Spy trace as", defaultUri: vscode.Uri.file(this.preferences.get("spy.lastTraceFile") || path.join(os.homedir(), "wintestkit-spy-trace.jsonl")), filters: { "JSON lines": ["jsonl"], "All files": ["*"] } });
+    if (!file) return;
+    await this.preferences.set("spy.lastTraceFile", file.fsPath);
+    await this.preferences.set("spy.traceFile", file.fsPath);
+    const action = await vscode.window.showInformationMessage("Spy trace started. It can contain values read from your application.", "Stop Spy Trace");
+    if (action === "Stop Spy Trace") await this.stopTrace();
+  }
+  private async stopTrace(): Promise<void> {
+    await this.preferences.set("spy.traceFile", "");
+    const action = await vscode.window.showInformationMessage("Spy trace stopped.", "Open Trace");
+    const file = this.preferences.get("spy.lastTraceFile");
+    if (action === "Open Trace" && file) await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(vscode.Uri.file(file)));
+  }
+  private async resetGetterConsent(): Promise<void> {
+    await this.preferences.set("spy.readGettersWithoutAsking", false);
+    this.managedPanel?.revokeConsent();
+    await vscode.window.showInformationMessage("Spy will ask before it reads WPF getters.");
+  }
+  private async viewOptions(): Promise<void> {
+    const toggles: Array<{ key: PreferenceKey; label: string }> = [
+      { key: "spy.bringWindowToFront", label: "Bring window to front when highlighting" },
+      { key: "spy.showTemplateParts", label: "Show template parts" },
+      { key: "spy.markDefinedObjects", label: "Mark objects defined in pages" },
+      { key: "spy.showRefreshCounts", label: "Show refresh counts" },
+      { key: "spy.readGettersWithoutAsking", label: "Read WPF getters without asking" },
+    ];
+    for (;;) {
+      const item = (entry: typeof toggles[number]) => ({ label: `${this.preferences.get(entry.key) ? "$(check)" : "$(circle-large-outline)"} ${entry.label}`, description: this.preferences.scopeOf(entry.key) === "workspace" ? "This workspace" : undefined, key: entry.key });
+      const tracing = !!this.preferences.get("spy.traceFile");
+      const selection = await vscode.window.showQuickPick([
+        ...toggles.slice(0, 4).map(item), { label: "", kind: vscode.QuickPickItemKind.Separator }, item(toggles[4]),
+        { label: "Reset Basic view", action: "reset" }, { label: "", kind: vscode.QuickPickItemKind.Separator },
+        { label: tracing ? "Stop Spy Trace" : "Start Spy Trace…", detail: this.preferences.get("spy.traceFile") || this.preferences.get("spy.lastTraceFile"), action: tracing ? "stop" : "start" },
+      ], { title: "Spy View Options" });
+      if (!selection) return;
+      if ("key" in selection && selection.key) {
+        const key = selection.key as typeof toggles[number]["key"];
+        const enabled = !this.preferences.get(key);
+        if (key === "spy.readGettersWithoutAsking" && enabled) {
+          const answer = await vscode.window.showWarningMessage(
+            "Let Spy read WPF getters without asking?",
+            { modal: true, detail: "Getters run application code. They can have side effects or hang the application, and a timeout can't stop a running getter. You can turn this off in Spy View Options." },
+            "Read Without Asking",
+          );
+          if (answer !== "Read Without Asking") continue;
+        }
+        await this.preferences.set(key as "spy.showTemplateParts", enabled);
+      } else if ("action" in selection) {
+        if (selection.action === "reset") await this.resetBasicProperties();
+        else if (selection.action === "start") await this.startTrace();
+        else if (selection.action === "stop") await this.stopTrace();
+      }
+    }
   }
   async resolveWebviewView(view: vscode.WebviewView): Promise<void> {
-    this.configureTrace();
     this.viewSubscriptions.forEach((subscription) => subscription.dispose());
     this.view = view;
     this.loaded = false; // a new webview starts empty
@@ -763,7 +832,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       basicProperties: this.basicProperties(),
       basicDefaults: [...DEFAULT_BASIC_PROPERTIES],
       ...(treeWidth === undefined ? {} : { treeWidth }),
-      showRefreshCounts: vscode.workspace.getConfiguration("wintestkit.spy").get<boolean>("showRefreshCounts", false),
+      showRefreshCounts: this.preferences.get("spy.showRefreshCounts"),
     });
     void vscode.commands.executeCommand(
       "setContext",
@@ -968,7 +1037,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         if (this.managedRetryNeeded) this.scheduleDetailsRetry();
         if (this.propertiesReady) void this.propertiesView?.webview.postMessage(message);
       }
-    });
+    }, this.preferences);
     this.managedPanel.select(this.selectedNodeId);
     this.notifications = [
       client.onNotification("spy.hover", (value) => {
@@ -2054,24 +2123,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       }
       return;
     }
-    if (message.type === "bringToFront") {
-      await vscode.workspace
-        .getConfiguration("wintestkit.spy")
-        .update(
-          "bringWindowToFront",
-          message.enabled,
-          vscode.ConfigurationTarget.Global,
-        );
-      return this.state();
-    }
-    if (message.type === "showTemplateParts") {
-      await vscode.workspace
-        .getConfiguration("wintestkit.spy")
-        .update("showTemplateParts", message.enabled, vscode.ConfigurationTarget.Global);
-      this.state();
-      if (this.treeKind() !== this.treeInUse) await this.reloadTree();
-      return;
-    }
+    if (message.type === "bringToFront") { await this.preferences.set("spy.bringWindowToFront", message.enabled); return; }
+    if (message.type === "showTemplateParts") { await this.preferences.set("spy.showTemplateParts", message.enabled); return; }
     if (message.type === "showOtherApps") return this.setShowOtherApps(message.enabled);
     if (message.type === "refresh") return this.refresh();
     if (message.type === "pick") return this.startPick();
@@ -2395,10 +2448,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   // default: the outline is drawn above every window anyway.
   /** The rows of the Basic view: a user setting, never project state. A setting that is not a list reads as empty. */
   private basicProperties(): string[] {
-    const stored = vscode.workspace
-      .getConfiguration("wintestkit.spy")
-      .get<unknown>(BASIC_SETTING, [...DEFAULT_BASIC_PROPERTIES]);
-    return normalizeBasicProperties(stored);
+    return this.preferences.get("spy.basicProperties");
   }
   /** Asks the server to read the pinned UI Automation properties along with the basic ones. */
   private includeShown(): { include?: string[] } {
@@ -2426,19 +2476,13 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       }
       const next = pinned ? [...current, ...(current.includes(key) ? [] : [key])] : current.filter((item) => item !== key);
       if (next.length === current.length && next.every((item, index) => item === current[index])) return;
-      await vscode.workspace
-        .getConfiguration("wintestkit.spy")
-        .update(BASIC_SETTING, next, vscode.ConfigurationTarget.Global);
-      this.state();
+      await this.preferences.set("spy.basicProperties", next);
     });
   }
   /** Drops the user's list, so the setting's default applies again. */
   private resetBasicProperties(): Promise<void> {
     return this.updateBasic(async () => {
-      await vscode.workspace
-        .getConfiguration("wintestkit.spy")
-        .update(BASIC_SETTING, undefined, vscode.ConfigurationTarget.Global);
-      this.state();
+      await this.preferences.reset("spy.basicProperties");
     });
   }
   // -- the split between the Objects tree and the selected object, kept for each workspace ------
@@ -2460,7 +2504,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     return this.showTemplateParts() ? "visual" : "objects";
   }
   private showTemplateParts(): boolean {
-    return vscode.workspace.getConfiguration("wintestkit.spy").get<boolean>("showTemplateParts", false);
+    return this.preferences.get("spy.showTemplateParts");
   }
   /** Loads the whole tree again in the other tree kind, keeping the selection when it can be found. */
   private reloadTree(): Promise<void> {
@@ -2471,14 +2515,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     return this.refresh();
   }
   private bringToFront(): boolean {
-    return vscode.workspace
-      .getConfiguration("wintestkit.spy")
-      .get<boolean>("bringWindowToFront", false);
+    return this.preferences.get("spy.bringWindowToFront");
   }
   private markersEnabled(): boolean {
-    return vscode.workspace
-      .getConfiguration("wintestkit.spy")
-      .get<boolean>("markDefinedObjects", true);
+    return this.preferences.get("spy.markDefinedObjects");
   }
   private trackNodes(
     client: JsonRpcClient,

@@ -1,3 +1,5 @@
+import { Preferences } from "./preferences";
+import { legacySettings, migrateSettings, migrateHighlightActions } from "./preferencesMigration";
 import { friendlyApp } from "./appName";
 import * as vscode from "vscode";
 import { plainFailure, setFailureOutput } from "./plainFailure";
@@ -84,13 +86,26 @@ export interface ExtensionApi {
 
 export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const log = createLog();
-  context.subscriptions.push(log);
+  const preferences = new Preferences(context.globalState, context.workspaceState);
+  context.subscriptions.push(log, preferences);
+  void migrateSettings(preferences, legacySettings, context.globalState, context.workspaceState, log).catch((error) => log.error(String(error)));
   log.info("WinTestKit activated");
   const servers = new ServerManager(log);
   activeServers = servers;
   const enablement = new Enablement(context.workspaceState);
   context.subscriptions.push(enablement);
   const projects = new Projects(log, enablement);
+  let highlightMigration = Promise.resolve();
+  const migrateHighlights = () => {
+    highlightMigration = highlightMigration.then(() => migrateHighlightActions(
+      projects.all.map((project) => project.root),
+      (root) => vscode.workspace.getConfiguration("wintestkit", root).get("run.highlightActions"),
+      context.workspaceState,
+      log,
+    )).catch((error) => log.error(String(error)));
+  };
+  migrateHighlights();
+  context.subscriptions.push(projects.onDidChange(migrateHighlights), vscode.workspace.onDidGrantWorkspaceTrust(migrateHighlights));
   const currentProject = (): Project | undefined => {
     const document = vscode.window.activeTextEditor?.document.uri;
     return (document && projects.projectFor(document)) || projects.all[0];
@@ -101,7 +116,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     const project = projects.projectFor(root) ?? projects.all.find((item) => item.root.toString() === root.toString());
     if (!project) throw new Error("Open a WinTestKit project to choose companion processes.");
     return chooseCompanions(servers, project, config);
-  });
+  }, preferences);
   adoptRunHistory(
     context.globalState,
     context.workspaceState,
@@ -114,6 +129,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     context.asAbsolutePath("media/report/template.html"),
     undefined,
     context.workspaceState,
+    preferences,
   );
   const installer = new PackageInstaller(log, context.workspaceState);
   context.subscriptions.push(installer);
@@ -215,7 +231,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const checkAfterFlow = new CheckAfterFlow(projects, discovery, context.workspaceState);
   const projectSweep = new ProjectSweep(projects, discovery, servers, context.workspaceState);
   const flows = new FlowRuns(projects, discovery, servers, log, (file, name) => checkAfterFlow.afterFlow(file, name));
-  const lenses = new CodeLenses(projects, discovery, checks, flows);
+  const lenses = new CodeLenses(projects, discovery, checks, flows, preferences);
   const unused = new UnusedDefinitions(projects, discovery);
   const elementPreviews = new ElementPreviews(discovery, log, () => enablement.enabled);
   const presence = new PagePresenceStore(projects, discovery, servers, log);
@@ -240,7 +256,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     projectSweep,
     unused,
   );
-  const spy = new SpyView(projects, servers, context.extensionUri, log, setupMonitor, context.workspaceState);
+  const spy = new SpyView(projects, servers, context.extensionUri, log, setupMonitor, context.workspaceState, preferences);
   context.subscriptions.push(spy);
   context.subscriptions.push(
     registerInsertElement(projects, discovery, log),
@@ -248,9 +264,9 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const tests = new TestController(projects, discovery, log, reports, {
     cleared: (project) => status.clearAttachFailure(project),
     notRunning: (project) => status.recordAttachFailure(project),
-  }, servers, spy);
+  }, servers, spy, preferences);
   context.subscriptions.push(
-    new PytestConflict(projects, context.workspaceState, log),
+    new PytestConflict(projects, context.workspaceState, log, preferences),
   );
   context.subscriptions.push(tests);
   context.subscriptions.push(registerClearResults(() => tests.prepareClearResults()));
@@ -258,7 +274,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     lenses,
     checks,
     new CheckDecorations(checks),
-    new HighlightCommands(projects, discovery, servers, checks, log),
+    new HighlightCommands(projects, discovery, servers, checks, log, preferences),
     elementPreviews,
     new RelocationActions(checks),
   );
@@ -444,7 +460,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
       vscode.commands.executeCommand("workbench.view.testing.focus"),
     "wintestkit.elements.refresh": () => projects.refresh(),
     "wintestkit.showOutput": () => log.show(),
-    "wintestkit.saveDiagnostics": () => saveDiagnostics(context, currentProject()?.root, () => ({ server: currentProject() ? servers.diagnostics(currentProject()!) : "no project", spy: spy.diagnostics() })).catch((error) => plainFailure("Couldn't save diagnostics. Try again.", error, log)),
+    "wintestkit.saveDiagnostics": () => saveDiagnostics(context, currentProject()?.root, () => ({ server: currentProject() ? servers.diagnostics(currentProject()!) : "no project", spy: spy.diagnostics() }), preferences).catch((error) => plainFailure("Couldn't save diagnostics. Try again.", error, log)),
     "wintestkit.openReport": () => reports.open(currentProject()),
     "wintestkit.exportReport": () => reports.exportHtml(currentProject()),
     "wintestkit.openPreviousReport": () => reports.openPrevious(),

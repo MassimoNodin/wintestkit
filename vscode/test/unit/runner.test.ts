@@ -43,7 +43,6 @@ describe("test subprocess runner", () => {
       runArguments(
         "tcp://127.0.0.1:123",
         ["tests/test.py::test_case[with space]"],
-        true,
         ["-k", "selected"],
       ),
     ).toEqual([
@@ -53,23 +52,28 @@ describe("test subprocess runner", () => {
       "--events",
       "tcp://127.0.0.1:123",
       "--no-html",
-      "--highlight",
       "-k",
       "selected",
       "--",
       "tests/test.py::test_case[with space]",
     ]);
   });
+  it.each([false, true])("keeps pytest arguments after the extension separator (recording %s)", (recording) => {
+    const args = runArguments("url", ["node"], ["--timeout", "5", "--", "-k", "demo"], recording);
+    expect(args).not.toContain("--highlight");
+    expect(args.slice(args.indexOf("--"))).toEqual(["--", "-k", "demo", "node"]);
+    if (recording) expect(args.indexOf("retain-on-failure")).toBeLessThan(args.indexOf("--"));
+  });
   it("enables backend replay retention for the recording profile", () => {
-    const args = runArguments("tcp://localhost:1", ["test_x"], false, ["--replay", "off"], true);
+    const args = runArguments("tcp://localhost:1", ["test_x"], ["--replay", "off"], true);
     expect(args.lastIndexOf("retain-on-failure")).toBeGreaterThan(args.indexOf("off"));
     expect(args.slice(args.lastIndexOf("--replay"), args.indexOf("--"))).toEqual(["--replay", "retain-on-failure"]);
   });
   it("records a replay by default that extra args and the recording profile can override", () => {
-    const args = runArguments("tcp://localhost:1", ["test_x"], false, ["--replay", "off"], true, true);
+    const args = runArguments("tcp://localhost:1", ["test_x"], ["--replay", "off"], true, true);
     expect(args.slice(args.indexOf("--replay"), args.indexOf("--replay") + 2)).toEqual(["--replay", "on"]);
     expect(args.slice(args.lastIndexOf("--replay"), args.indexOf("--"))).toEqual(["--replay", "retain-on-failure"]);
-    expect(runArguments("tcp://localhost:1", ["test_x"], false, [])).not.toContain("--replay");
+    expect(runArguments("tcp://localhost:1", ["test_x"], [])).not.toContain("--replay");
   });
   it("only defaults to tracing when nothing chose a replay mode", () => {
     expect(replaysByDefault({}, [], {})).toBe(true);
@@ -80,10 +84,10 @@ describe("test subprocess runner", () => {
     expect(replaysByDefault({}, [], { WTK_REPLAY: "off" })).toBe(false);
   });
   it("gives a run its own report folder when asked", () => {
-    const args = runArguments("tcp://localhost:1", ["test_x"], false, [], false, false, "C:/p/wtk-report/runs/r1");
+    const args = runArguments("tcp://localhost:1", ["test_x"], [], false, false, "C:/p/wtk-report/runs/r1");
     expect(args.slice(args.indexOf("--report"), args.indexOf("--report") + 2)).toEqual(["--report", "C:/p/wtk-report/runs/r1"]);
     expect(args.indexOf("--report")).toBeLessThan(args.indexOf("--"));
-    expect(runArguments("tcp://localhost:1", ["test_x"], false, [])).not.toContain("--report");
+    expect(runArguments("tcp://localhost:1", ["test_x"], [])).not.toContain("--report");
   });
   it("decodes chunked Unicode output and exits without leaking cancellation subscriptions", async () => {
     const child = new Child();
