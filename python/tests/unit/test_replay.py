@@ -581,8 +581,9 @@ def test_an_action_is_shown_against_the_screen_before_its_input(tmp_path: Path) 
     assert action["step"] == 4 and action["interaction"] == 0
     assert _color(tmp_path, result["frames"][action["before"]]) == GREEN
     assert action["capturedAt"] <= action["at"]
-    # The result is sampled soon after, without waiting for the next tick.
-    after = [frame for frame in result["frames"] if frame["time"] >= action["at"]]
+    # The result is sampled soon after, without waiting for the next tick. Frames are taken by
+    # index, as the player does: on a coarse clock they can share the action's timestamp.
+    after = result["frames"][action["before"] + 1 :]
     assert after and _color(tmp_path, after[0]) == BLUE
 
 
