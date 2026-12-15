@@ -370,22 +370,18 @@ pre.out{margin:0;padding:8px 10px;border:1px solid var(--border);border-radius:4
 .track .head{position:absolute;top:2px;bottom:2px;width:2px;margin-left:-1px;background:var(--strong);border-radius:1px}
 .track .head::before{content:"";position:absolute;top:-2px;left:-4px;width:10px;height:10px;border-radius:50%;background:var(--strong)}
 /* What the step did, drawn on the frame in screen coordinates: the target, the point, a label. */
-.stage .frame{--act:#d6409f}
+.stage .frame{--act:#0064c2}
 .stage .frame.pending .acts{visibility:hidden}
 .stage .frame.pending img,.stage .frame.pending video{opacity:.6}
 .controls .actnav{display:inline-flex;align-items:center;gap:2px}
 .acts{position:absolute;inset:0;pointer-events:none;overflow:hidden}
-.acts .box{position:absolute;border:2px solid var(--act);border-radius:3px;box-shadow:0 0 0 1px #00000080}
-.acts .box.soon{border-style:dashed}
-.acts .pt{position:absolute;width:0;height:0}
-.acts .pt i{position:absolute;left:-6px;top:-6px;width:12px;height:12px;border-radius:50%;background:var(--act);box-shadow:0 0 0 2px #fff,0 0 0 3px #00000080}
-.acts .pt.soon i{background:none;border:2px dashed var(--act);box-shadow:none}
-.acts .pt b{position:absolute;border:2px solid var(--act);border-radius:50%}
-.acts .lbl{position:absolute;max-width:60%;padding:2px 6px;border-radius:3px;background:var(--act);color:#fff;font-size:12px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 0 1px #00000080}
+.acts .box,.acts .spot{position:absolute;border-radius:2px;outline:2px solid var(--act);box-shadow:0 0 0 3px #fff}
+.acts .spot{width:16px;height:16px;margin:-8px 0 0 -8px}
+.acts .soon{outline-style:dashed;box-shadow:none}
 .acts svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .acts line{stroke:var(--act);stroke-width:3px;stroke-dasharray:6 4;vector-effect:non-scaling-stroke}
 .track .ticks{position:absolute;left:0;right:0;top:1px;height:6px}
-.track .ticks i{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;border-radius:1px;background:#d6409f}
+.track .ticks i{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;border-radius:1px;background:#0064c2}
 .controls{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .controls .time{font-size:12px;color:var(--muted);min-width:92px}
 .controls .grow{flex:1}
@@ -1220,9 +1216,9 @@ const topOf=(test,index)=>{let step=test.steps[index];for(let guard=0;step&&step
 /* Interactions are drawn only on the picture taken for them: after the action asked for it and before
    its input went out. That picture is shown from the moment it was taken (the action dashed, coming)
    until the first picture recorded after the input (the action solid), at most ACT_HOLD seconds; then the
-   result shows, with the action named under it. A click's ripple grows with the playhead, so a paused
+   result shows, with the action named under it. The mark is an outline around the element, so a paused
    or scrubbed replay shows the same picture every time. */
-const ACT_HOLD=1.5,RIPPLE=0.6;
+const ACT_HOLD=1.5;
 const ACT_WORDS={hover:'Hover',invoke:'Invoke',toggle:'Toggle',select:'Select',addToSelection:'Add to selection',removeFromSelection:'Remove from selection',expand:'Expand',collapse:'Collapse',setValue:'Set value'};
 function actLabel(act){const mods=typeof act.modifiers==='string'&&act.modifiers?act.modifiers+'+':'',count=Math.max(1,Number(act.count)||1),amount=Number(act.amount)||0;
   if(act.kind==='click'){const base={right:'Right-click',middle:'Middle-click'}[act.button]||'Click';return mods+(count===2&&base==='Click'?'Double-click':base+(count>1?` \u00d7${count}`:''))}
@@ -1246,10 +1242,9 @@ function actsAt(test,at){const acts=test.acts;let k=-1;
 function frameFor(test,at){const{act,phase}=actsAt(test,at);
   return act?.before&&phase!=='after'?act.before:test.frames[Math.max(0,frameAt(test.frames,at))]}
 const MISSING={timeout:'the screen could not be captured in time',truncated:'the recording had reached its size limit',error:'the screen could not be captured'};
-const reducedMotion=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 function svgEl(tag,attrs){const node=document.createElementNS(SVG_NS,tag);for(const[k,v]of Object.entries(attrs))node.setAttribute(k,String(v));return node}
-/* Draws the interaction at the playhead on its own picture once that is on screen; returns what to say
-   about it instead when it isn't drawn there. */
+/* Outlines the element of the interaction at the playhead on its own picture, once that is on screen:
+   dashed before the input, solid after. The caption names the action; returns what it should say. */
 function paintActs(ui,test,frame){ui.acts.replaceChildren();
   const{act,phase}=st.showActs?actsAt(test,st.at):{act:null,phase:null},box=frame?.view;
   if(!act)return null;
@@ -1258,27 +1253,21 @@ function paintActs(ui,test,frame){ui.acts.replaceChildren();
   if(!act.before)return `${label} (no picture of the screen before it${MISSING[act.missing]?': '+MISSING[act.missing]:''})`;
   if(act.hidden)return label+" (the element wasn't visible)";
   if(act.outside)return label+' (not in the recorded picture)';
-  if(!box||frame!==act.before||ui.displayed!==frame)return label;
+  const said=soon?'before '+label:label;
+  if(!box||frame!==act.before||ui.displayed!==frame)return said;
   const px=x=>(x-box.x)/box.w*100,py=y=>(y-box.y)/box.h*100,inside=(x,y)=>x>=box.x&&y>=box.y&&x<box.x+box.w&&y<box.y+box.h;
   const kids=[],target=act.target,point=Number.isFinite(act.x)&&Number.isFinite(act.y);
   const hasTarget=target&&Number(target.width)>0&&Number(target.height)>0;
   if(hasTarget)kids.push(el('span',{class:'box'+soon,style:{left:px(target.left)+'%',top:py(target.top)+'%',width:target.width/box.w*100+'%',height:target.height/box.h*100+'%'}}));
-  const dot=(x,y)=>{const dt=st.at-act.at,r=!soon&&dt>=0&&dt<RIPPLE&&!reducedMotion()?8+dt*60:0;
-    kids.push(el('span',{class:'pt'+soon,style:{left:px(x)+'%',top:py(y)+'%'}},el('i'),r?el('b',{style:{left:-r+'px',top:-r+'px',width:2*r+'px',height:2*r+'px',opacity:String(1-dt/RIPPLE)}}):null))};
-  /* The label goes over the target, clear of it, or beside the point when there is no target. */
-  let anchor=hasTarget&&inside(target.left+target.width/2,target.top+target.height/2)?{x:Math.max(0,px(target.left)),y:py(target.top),side:false}:null;
-  if(point&&inside(act.x,act.y)){dot(act.x,act.y);anchor??={x:px(act.x),y:py(act.y),side:true}}
+  /* Without the element's bounds, a small square outlines the point instead. */
+  const spot=(x,y)=>{if(inside(x,y))kids.push(el('span',{class:'spot'+soon,style:{left:px(x)+'%',top:py(y)+'%'}}))};
+  if(point&&!hasTarget)spot(act.x,act.y);
   if(act.kind==='drag'&&point&&Number.isFinite(act.toX)&&Number.isFinite(act.toY)){
     const svg=svgEl('svg',{viewBox:`${box.x} ${box.y} ${box.w} ${box.h}`,preserveAspectRatio:'none'});
-    svg.append(svgEl('line',{x1:act.x,y1:act.y,x2:act.toX,y2:act.toY}));kids.unshift(svg);
-    if(inside(act.toX,act.toY))dot(act.toX,act.toY)}
-  if(anchor){const right=anchor.x>70,style=right?{right:100-anchor.x+'%'}:{left:anchor.x+'%'};
-    style.top=anchor.y+'%';
-    style.transform=anchor.side?`translate(${right?'-14px':'14px'},-50%)`:anchor.y<8?'translateY(4px)':'translateY(calc(-100% - 4px))';
-    if(!anchor.side&&anchor.y<8&&hasTarget)style.top=py(target.top+target.height)+'%';
-    kids.push(el('span',{class:'lbl',style,text:label}))}
+    svg.append(svgEl('line',{x1:act.x,y1:act.y,x2:act.toX,y2:act.toY}));kids.unshift(svg);spot(act.toX,act.toY)}
   ui.acts.replaceChildren(...kids);
-  return anchor?null:point?label+' (outside the recorded window)':label}
+  const seen=hasTarget&&inside(target.left+target.width/2,target.top+target.height/2)||point&&inside(act.x,act.y);
+  return point&&!seen?said+' (outside the recorded window)':said}
 /* Each action opens at the moment its input went out, on the picture taken for it just before. */
 function actBy(direction){const test=cur();stopPlay();if(!test.acts.length)return;
   const cues=test.acts.map(act=>act.at);

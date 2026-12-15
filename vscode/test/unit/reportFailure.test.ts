@@ -264,8 +264,8 @@ describe("report layout", () => {
     const headAt = (document: Document) => (Number.parseFloat(style(document.querySelector(".track .head"))?.left ?? "") / 100) * 3;
     const button = (document: Document, key: string) => document.querySelector(`[data-k="${key}"]`) as HTMLButtonElement;
 
-    it("opens a step on its first action, drawn on the picture taken just before the input", () => {
-      const { document } = open("&s=1&tab=replay");
+    it("opens a step on its first action, outlined on the picture taken just before the input", () => {
+      const { document, texts } = open("&s=1&tab=replay");
       expect(document.defaultView?.location.hash).toContain("at=2.300");
       expect(img(document).getAttribute("src")).toBe("artifacts/replay/pre.webp");
       expect(document.querySelector(".acts")?.children).toHaveLength(0); // not until that picture is on screen
@@ -274,11 +274,9 @@ describe("report layout", () => {
       expect(box?.classList.contains("soon")).toBe(false);
       expect([style(box)?.left, style(box)?.width]).toEqual(["12.5%", "25%"]);
       expect(Number.parseFloat(style(box)?.top ?? "")).toBeCloseTo((50 / 300) * 100, 3);
-      const point = document.querySelector(".acts .pt");
-      expect(style(point)?.left).toBe("25%");
-      expect(Number.parseFloat(style(point)?.top ?? "")).toBeCloseTo((70 / 300) * 100, 3);
-      expect(point?.querySelector("b")).not.toBeNull();
-      expect(document.querySelector(".acts .lbl")?.textContent).toBe("Click");
+      // Only the element is outlined; the caption names the action.
+      expect(document.querySelector(".acts")?.children).toHaveLength(1);
+      expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Click"]);
       expect(document.querySelectorAll(".track .ticks i")).toHaveLength(1);
       button(document, "racts").click();
       expect(document.querySelector(".acts")?.children).toHaveLength(0);
@@ -286,10 +284,11 @@ describe("report layout", () => {
     });
 
     it("shows the action coming, dashed, from when its picture was taken", () => {
-      const { document } = open("&s=1&tab=replay&at=2.27");
+      const { document, texts } = open("&s=1&tab=replay&at=2.27");
       expect(img(document).getAttribute("src")).toBe("artifacts/replay/pre.webp");
       load(document);
       expect(document.querySelector(".acts .box")?.classList.contains("soon")).toBe(true);
+      expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · before Click"]);
       expect(open("&s=1&tab=replay&at=2.20").document.querySelector(".stage img")?.getAttribute("src")).toBe("artifacts/replay/2.webp");
     });
 
@@ -329,7 +328,20 @@ describe("report layout", () => {
       expect(loaded(before)).toEqual(["0%", "100%", "75%"]);
       const during = open("&s=1&tab=replay&at=2.30", tall).document;
       expect(loaded(during)).toEqual(["0%", "100%", "100%"]);
-      expect(Number.parseFloat(style(during.querySelector(".acts .pt"))?.top ?? "")).toBeCloseTo((70 / 400) * 100, 3);
+      expect(Number.parseFloat(style(during.querySelector(".acts .box"))?.top ?? "")).toBeCloseTo((50 / 400) * 100, 3);
+    });
+
+    it("outlines a small square at the point when the element's bounds weren't recorded", () => {
+      const bare = withActs([{ time: 1002.8, kind: "click", x: 150, y: 120, button: "left", count: 1 }], frames, "&s=1&tab=replay&at=2.30");
+      load(bare.document);
+      const spot = bare.document.querySelector(".acts .spot");
+      expect([bare.document.querySelector(".acts .box"), style(spot)?.left]).toEqual([null, "25%"]);
+      expect(Number.parseFloat(style(spot)?.top ?? "")).toBeCloseTo((70 / 300) * 100, 3);
+      const drag = withActs([{ ...click, kind: "drag", toX: 300, toY: 200 }], frames, "&s=1&tab=replay&at=2.30");
+      load(drag.document);
+      expect([...(drag.document.querySelector(".acts")?.children ?? [])].map((node) => node.getAttribute("class") ?? node.tagName)).toEqual(["svg", "box", "spot"]);
+      expect(style(drag.document.querySelector(".acts .spot"))?.left).toBe("62.5%");
+      expect(drag.texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Drag"]);
     });
 
     it("shows a whole-screen recording from its video, in the replay and as a step's screen", () => {
@@ -340,7 +352,7 @@ describe("report layout", () => {
       expect([player.hidden, player.getAttribute("src")]).toEqual([false, clip.path]);
       expect(img(document).hidden).toBe(true);
       // Until the video has reached that moment, the action is only named.
-      expect(document.querySelector(".acts .pt")).toBeNull();
+      expect(document.querySelector(".acts")?.children).toHaveLength(0);
       expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Click"]);
       const summary = open("&s=1", video).document;
       expect(summary.querySelector(".shot video")?.getAttribute("src")).toBe(clip.path);

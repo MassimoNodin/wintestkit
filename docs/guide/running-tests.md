@@ -350,9 +350,10 @@ pattern call goes out, the action waits until the recorder has taken a new pictu
 after the action asked, so it shows the element as it was when it was acted on: an item in a list
 that has just opened, a menu entry, a field before it was typed into. The picture is taken after
 the action has found its element and waited for it to be ready, and before any input is sent.
-The interaction is drawn only on that picture, dashed from the moment it was taken and solid once
-the input went out; when the next recorded picture (the result) appears, the marks go and the
-caption names the action it followed. Small marks above the timeline show when interactions
+The interaction is drawn only on that picture, as an outline around its element (a small square
+at the point for a click with no element), dashed from the moment it was taken and solid once the
+input went out. The caption names the action: **before Click**, then **Click**; when the next
+recorded picture (the result) appears, the outline goes and the caption reads **after Click**. Small marks above the timeline show when interactions
 happened, and **Interactions** turns them all off. Selecting a step starts the replay at its first
 interaction.
 
