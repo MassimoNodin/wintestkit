@@ -474,10 +474,10 @@ then appears on the edge of the card; click it to remove the setting from the fi
 repository value (or an enabled setting you never filled in) switches the setting off again, so
 the file never holds an empty value. A setting that
 your User Settings override shows a warning with a link to them, because it is not used on your
-machine. Small illustrations preview Input mode, the replay capture scope and the report folder; they
+machine. Small illustrations preview Input mode, the replay capture scope, the replay action color and the report folder; they
 appear only while the setting is editable, not under a blurred button. Evidence includes
-the screenshot policy, replay recording mode (`replay`), replay FPS (greater than 0 and no more than 30), and capture
-scope (**window** or **desktop**). Changes in both files are saved
+the screenshot policy, replay recording mode (`replay`), replay FPS (greater than 0 and no more than 30), capture
+scope (**window** or **desktop**), and the replay action color, the outline drawn around the element each action used in the report's replay (blue by default). Changes in both files are saved
 immediately. **Open YAML** switches to raw text for settings not shown in the form. Comments and
 other settings are preserved. Saving reloads the backend and refreshes the Test Target section. Invalid
 settings show actionable errors.

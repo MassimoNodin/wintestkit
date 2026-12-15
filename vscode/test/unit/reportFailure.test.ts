@@ -331,6 +331,17 @@ describe("report layout", () => {
       expect(Number.parseFloat(style(during.querySelector(".acts .box"))?.top ?? "")).toBeCloseTo((50 / 400) * 100, 3);
     });
 
+    it("draws actions in the colour the test was recorded with", () => {
+      const colour = (document: Document) => [".stage", ".track"].map((at) => style(document.querySelector(at))?.getPropertyValue("--act"));
+      const tinted = page(passed({ steps: [step(1), step(2, { duration: 1, interactions: [click] })], replay: { ...replay, color: "#D6409F" } }), false,
+        "#t=" + encodeURIComponent("tests/test_b.py::test_b") + "&s=1&tab=replay").document;
+      expect(colour(tinted)).toEqual(["#D6409F", "#D6409F"]);
+      // Without one, or with anything but #RRGGBB, the stylesheet's blue stays.
+      const plain = page(passed({ steps: [step(1), step(2, { duration: 1, interactions: [click] })], replay: { ...replay, color: "red;x:y" } }), false,
+        "#t=" + encodeURIComponent("tests/test_b.py::test_b") + "&s=1&tab=replay").document;
+      expect(colour(plain)).toEqual(["", ""]);
+    });
+
     it("outlines a small square at the point when the element's bounds weren't recorded", () => {
       const bare = withActs([{ time: 1002.8, kind: "click", x: 150, y: 120, button: "left", count: 1 }], frames, "&s=1&tab=replay&at=2.30");
       load(bare.document);

@@ -370,7 +370,7 @@ pre.out{margin:0;padding:8px 10px;border:1px solid var(--border);border-radius:4
 .track .head{position:absolute;top:2px;bottom:2px;width:2px;margin-left:-1px;background:var(--strong);border-radius:1px}
 .track .head::before{content:"";position:absolute;top:-2px;left:-4px;width:10px;height:10px;border-radius:50%;background:var(--strong)}
 /* What the step did, drawn on the frame in screen coordinates: the target, the point, a label. */
-.stage .frame{--act:#0064c2}
+.stage,.track{--act:#0064c2}
 .stage .frame.pending .acts{visibility:hidden}
 .stage .frame.pending img,.stage .frame.pending video{opacity:.6}
 .controls .actnav{display:inline-flex;align-items:center;gap:2px}
@@ -381,7 +381,7 @@ pre.out{margin:0;padding:8px 10px;border:1px solid var(--border);border-radius:4
 .acts svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .acts line{stroke:var(--act);stroke-width:3px;stroke-dasharray:6 4;vector-effect:non-scaling-stroke}
 .track .ticks{position:absolute;left:0;right:0;top:1px;height:6px}
-.track .ticks i{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;border-radius:1px;background:#0064c2}
+.track .ticks i{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;border-radius:1px;background:var(--act)}
 .controls{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .controls .time{font-size:12px;color:var(--muted);min-width:92px}
 .controls .grow{flex:1}
@@ -1318,6 +1318,9 @@ function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(
   track.addEventListener('pointerup',()=>writeHash());
   const time=el('span',{class:'time num'});
   const playButton=el('button',{class:'btn',type:'button','data-k':'rplay',onclick:()=>st.playing!=null?stopPlay():play()});
+  /* The colour actions are drawn in, from the replay_color setting when the test ran. */
+  const actColor=test.replay?.color;
+  if(typeof actColor==='string'&&/^#[0-9a-f]{6}$/i.test(actColor))for(const node of[stage,track])node.style.setProperty('--act',actColor);
   body.append(stage,track,el('div',{class:'controls'},
     el('button',{class:'icon-btn',type:'button',title:'Previous step (\u2190)','aria-label':'Previous step','data-k':'rprev',onclick:()=>stepBy(-1)},ic('chevron-left')),
     playButton,

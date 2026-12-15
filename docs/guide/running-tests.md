@@ -323,6 +323,7 @@ Or save the settings in shared or local YAML:
 replay: "retain-on-failure"
 replay_fps: 15
 replay_scope: window
+replay_color: "#0064C2"   # outline colour for each action in the replay, quoted because # starts a YAML comment
 replay_max_frames: 3000
 replay_max_bytes: 104857600
 ```

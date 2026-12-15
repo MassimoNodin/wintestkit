@@ -4208,6 +4208,10 @@ export interface Replay {
   duration: number;
   frames: ReplayFrame[];
   actions?: ReplayAction[];
+  /**
+   * The colour the report draws each action in (replay_color).
+   */
+  color?: string;
   truncated: boolean;
   error?: string;
 }

@@ -209,6 +209,7 @@ def test_setup_error(broken): pass
             assert replay == endings[test["id"]]["replay"]
             assert len(replay["frames"]) == 1
             assert replay["duration"] >= 0.04
+            assert replay["color"] == "#0064C2"
             assert (pytester.path / "wtk-report" / replay["frames"][0]["path"]).is_file()
             if test["name"] == "test_ok":
                 # The click waited for a picture of the screen before it was sent.

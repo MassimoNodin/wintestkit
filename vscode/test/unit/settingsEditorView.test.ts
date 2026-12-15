@@ -684,6 +684,24 @@ describe("settings editor script", () => {
     expect(view.get("highlight_color")).toBeNull();
   });
 
+  it("picks the replay action color from its own swatches and previews it as the replay draws it", () => {
+    const view = boot();
+    view.emit(state("local", 7, {}));
+    const outlined = () =>
+      view.find((node) => node.className === "mini-button replay-outlined")?.style.props;
+    expect(outlined()?.["--act"]).toBe("#0064C2");
+    expect(view.must("replay_color-blue").getAttribute("aria-checked")).toBe("true");
+    // White and yellow would vanish on the outline's white edge.
+    expect([view.get("replay_color-white"), view.get("replay_color-yellow")]).toEqual([null, null]);
+    view.must("replay_color-pink").click();
+    expect(changes(view.posts).at(-1)).toMatchObject({ key: "replay_color", value: "#D6409F", remove: false, version: 7 });
+    view.emit(state("local", 8, { replay_color: "#D6409F" }, { replay_color: "#D6409F" }));
+    expect(outlined()?.["--act"]).toBe("#D6409F");
+    expect(view.must("replay_color-pink").getAttribute("aria-checked")).toBe("true");
+    // The highlight color keeps its own palette.
+    expect(view.must("highlight_color-blue").style.props["--swatch"]).toBe("#1E90FF");
+  });
+
   it("covers a setting that uses the repository value with an Override button", () => {
     const view = boot();
     const tracked = (values: Record<string, unknown>) => ({

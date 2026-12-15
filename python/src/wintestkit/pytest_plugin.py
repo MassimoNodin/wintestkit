@@ -726,7 +726,8 @@ class _Controller:
             )
             replay_result = run.replay.stop(discard=discard)
             if not discard:
-                event["replay"] = replay_result
+                # The report draws each action in this colour.
+                event["replay"] = {**replay_result, "color": self.config.replay_color}
         if outcome == "skipped":
             skipped = next((item for item in run.reports.values() if item.skipped), None)
             if skipped is not None:

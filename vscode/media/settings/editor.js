@@ -22,6 +22,17 @@
     ["Purple", "#AA00FF"],
     ["White", "#FFFFFF"],
   ];
+  // Replay outlines sit on a white edge, so white and yellow would barely show there.
+  const colorPalettes = {
+    replay_color: [
+      ["Blue", "#0064C2"],
+      ["Pink", "#D6409F"],
+      ["Red", "#FF0000"],
+      ["Orange", "#FF8C00"],
+      ["Green", "#00C853"],
+      ["Purple", "#AA00FF"],
+    ],
+  };
   const sliders = {
     "app.startup_timeout": { min: 1, max: 120, step: 1, unit: "s" },
     "app.close_timeout": { min: 1, max: 60, step: 1, unit: "s" },
@@ -259,9 +270,29 @@
     );
     return wrap;
   }
+  function replayColorPreview() {
+    const color = String(current("replay_color") ?? "#0064C2");
+    const wrap = element("div", "highlight-demo");
+    const body = element("div", "demo-body row");
+    ["Open", "Apply", "Close"].forEach((name) => {
+      const button = element("span", "mini-button" + (name === "Apply" ? " replay-outlined" : ""), name);
+      if (name === "Apply") button.style.setProperty("--act", color);
+      body.append(button);
+    });
+    wrap.append(
+      miniWindow(body),
+      element(
+        "span",
+        "caption",
+        "The report's replay outlines the element each action used like this, dashed just before the input and solid once it went out.",
+      ),
+    );
+    return wrap;
+  }
   const previews = {
     input_mode: inputPreview,
     replay_scope: scopePreview,
+    replay_color: replayColorPreview,
     highlight_color: highlightPreview,
   };
 
@@ -397,7 +428,7 @@
     const wrap = element("div", "colors" + (view.explicit ? "" : " inherited"));
     wrap.setAttribute("role", "radiogroup");
     wrap.setAttribute("aria-label", field.label);
-    for (const [name, hex] of highlightColors) {
+    for (const [name, hex] of colorPalettes[field.key] ?? highlightColors) {
       const swatch = element("button", "swatch");
       swatch.id = field.key + "-" + name.toLowerCase();
       swatch.title = name;
