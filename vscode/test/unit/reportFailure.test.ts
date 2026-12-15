@@ -293,6 +293,19 @@ describe("report layout", () => {
       expect(Number.parseFloat(style(during.querySelector(".acts .pt"))?.top ?? "")).toBeCloseTo((70 / 400) * 100, 3);
     });
 
+    it("shows a whole-screen recording from its video, in the replay and as a step's screen", () => {
+      const clip = { path: "artifacts/replay/000000.mp4" };
+      const frames = [placed(0, "0", { ...clip, offset: 0 }), placed(1.6, "1", { ...clip, offset: 1.6 }), placed(2.6, "2", { ...clip, offset: 2.6, after: [2] })];
+      const { document } = open("&s=1&tab=replay&at=2.40", frames);
+      const video = document.querySelector(".stage video") as HTMLVideoElement;
+      expect([video.hidden, video.getAttribute("src")]).toEqual([false, clip.path]);
+      expect((document.querySelector(".stage img") as HTMLImageElement).hidden).toBe(true);
+      expect(document.querySelector(".acts .pt")).not.toBeNull();
+      const summary = open("&s=1", frames).document;
+      expect(summary.querySelector(".shot video")?.getAttribute("src")).toBe(clip.path);
+      expect(summary.querySelector(".shot img")).toBeNull();
+    });
+
     it("says what happened in the caption when an older recording can't place it", () => {
       const unplaced = replay.frames.map(({ time, path }) => ({ time, path }));
       const { document, texts } = open("&s=1&tab=replay&at=2.40", unplaced);

@@ -644,10 +644,13 @@ def test_interactions_and_placed_frames(validate: Validate) -> None:
         validate("step.schema.json", "StepEvent", step)
     frame = {"time": 0, "path": "replay/0001.webp", "left": -1920, "top": 0}
     validate("results.schema.json", "ReplayFrame", {**frame, "width": 1, "height": 1})
+    in_video = {**frame, "path": "replay/000000.mp4", "offset": 1.2333}
+    validate("results.schema.json", "ReplayFrame", in_video)
     for invalid_frame in (
         {**frame, "width": 0, "height": 1},
         {**frame, "after": [0]},
         {**frame, "after": [1.5]},
+        {**in_video, "offset": -0.1},
     ):
         with pytest.raises(ValidationError):
             validate("results.schema.json", "ReplayFrame", invalid_frame)

@@ -42,6 +42,16 @@ def _capture_bitmap(rect: Rect, hwnd: int | None = None, crop: Rect | None = Non
 
 
 def _capture_pixels(rect: Rect, hwnd: int | None = None, crop: Rect | None = None) -> Pixels:
+    width, height, bgra = _capture_bgrx(rect, hwnd, crop)
+    rgb = bytearray(width * height * 3)
+    rgb[0::3] = bgra[2::4]
+    rgb[1::3] = bgra[1::4]
+    rgb[2::3] = bgra[0::4]
+    return width, height, bytes(rgb)
+
+
+def _capture_bgrx(rect: Rect, hwnd: int | None = None, crop: Rect | None = None) -> Pixels:
+    """Like :func:`_capture_pixels` but four bytes a pixel, blue first, as GDI renders them."""
     if rect.is_empty():
         raise ValueError("cannot capture an empty rectangle")
     width, height = rect.width, rect.height
@@ -145,11 +155,7 @@ def _capture_pixels(rect: Rect, hwnd: int | None = None, crop: Rect | None = Non
             for row in range(crop.top, crop.bottom)
         )
         width, height = crop.width, crop.height
-    rgb = bytearray(width * height * 3)
-    rgb[0::3] = bgra[2::4]
-    rgb[1::3] = bgra[1::4]
-    rgb[2::3] = bgra[0::4]
-    return width, height, bytes(rgb)
+    return width, height, bgra
 
 
 def capture_screen() -> bytes:
@@ -167,6 +173,13 @@ def capture_screen_frame() -> tuple[Rect, bytes]:
     rect = win32.virtual_screen_rect()
     width, height, rgb = _capture_pixels(rect)
     return Rect(rect.left, rect.top, width, height), rgb
+
+
+def capture_screen_bgrx() -> tuple[Rect, bytes]:
+    """The whole virtual screen as four bytes a pixel, blue first, as a video encoder takes it."""
+    rect = win32.virtual_screen_rect()
+    width, height, bgrx = _capture_bgrx(rect)
+    return Rect(rect.left, rect.top, width, height), bgrx
 
 
 def capture_element(el: TargetElement) -> bytes | None:

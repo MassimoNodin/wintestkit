@@ -4210,6 +4210,7 @@ export interface Replay {
 export interface ReplayFrame {
   time: number;
   path: string;
+  offset?: number;
   left?: number;
   top?: number;
   width?: number;

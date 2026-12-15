@@ -8,6 +8,7 @@
       "properties": {
         "time": { "type": "number", "minimum": 0 },
         "path": { "type": "string" },
+        "offset": { "type": "number", "minimum": 0 },
         "left": { "type": "integer" },
         "top": { "type": "integer" },
         "width": { "type": "integer", "minimum": 1 },

@@ -1,15 +1,18 @@
 """Bounded screenshot recording, lifecycle and failure isolation."""
 
+from __future__ import annotations
+
 import threading
 import time
 from io import BytesIO
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from PIL import Image
 
-from wintestkit.replay import Captured, ReplayRecorder, ScreenFrame, _encode_frame
-from wintestkit.uia import screenshot
+from wintestkit.replay import Captured, ReplayRecorder, ScreenFrame, VideoFrame, _encode_frame
+from wintestkit.uia import screenshot, video
 from wintestkit.uia.element import Rect
 from wintestkit.uia.png import encode_png
 
@@ -126,6 +129,7 @@ def test_desktop_replay_deduplicates_before_webp_encoding(
 
     monkeypatch.setattr("wintestkit.replay._encode_frame", encode)
     replay = ReplayRecorder(tmp_path, tmp_path, scope="desktop")
+    replay._video_failed = True  # pictures, as when Windows has no H.264 encoder
     replay._sample()
     replay._sample()
     frames = replay.stop()["frames"]
@@ -158,6 +162,92 @@ def test_window_replay_records_popups_reaching_past_the_window(
     with Image.open(tmp_path / frames[0]["path"]) as image:
         assert image.mode == "RGBA"
         assert [image.getpixel((x, 0))[3] for x in range(2)] == [255, 0]
+
+
+class _Video:
+    """Stands in for the H.264 writer: records what it was given."""
+
+    made: ClassVar[list[_Video]] = []
+    refuse = False
+
+    def __init__(self, path: Path, width: int, height: int) -> None:
+        if self.refuse:
+            raise video.VideoUnavailable("no encoder")
+        self.path, self.width, self.height = path, width, height
+        self.added: list[tuple[int, float]] = []
+        self.end: float | None = None
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"mp4")
+        self.made.append(self)
+
+    def add(self, bgrx: bytes, time: float) -> float:
+        self.added.append((len(bgrx), time))
+        return round(time * 30) / 30
+
+    def close(self, end: float | None = None) -> None:
+        self.end = end
+
+
+@pytest.fixture
+def fake_video(monkeypatch: pytest.MonkeyPatch) -> type[_Video]:
+    monkeypatch.setattr(_Video, "made", [])
+    monkeypatch.setattr(video, "H264Writer", _Video)
+    return _Video
+
+
+def test_whole_screen_replay_is_video_with_a_new_file_per_screen_size(
+    tmp_path: Path, fake_video: type[_Video]
+) -> None:
+    odd = VideoFrame(Rect(-10, 0, 3, 2), bytes(range(24)))
+    wide = VideoFrame(Rect(0, 0, 4, 2), bytes(32))
+    captures = iter([odd, odd, wide])
+    replay = ReplayRecorder(tmp_path, tmp_path, capture=lambda: next(captures))
+    for _ in range(3):
+        replay._sample()
+    frames = replay.stop()["frames"]
+    assert [(frame["path"], frame["offset"]) for frame in frames] == [
+        ("replay/000000.mp4", 0.0),
+        ("replay/000001.mp4", 0.0),
+    ]
+    # H.264 needs an even size, so the last odd column is dropped.
+    assert [frames[0][key] for key in ("left", "top", "width", "height")] == [-10, 0, 2, 2]
+    first, second = fake_video.made
+    assert first.added == [(2 * 2 * 4, 0.0)]
+    assert first.end is not None and second.end is not None
+
+
+def test_whole_screen_replay_falls_back_to_pictures_without_an_encoder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_video: type[_Video]
+) -> None:
+    monkeypatch.setattr(fake_video, "refuse", True)
+    screen = Rect(0, 0, 1, 1)
+    monkeypatch.setattr(screenshot, "capture_screen_bgrx", lambda: (screen, b"\x00\x00\xff\x00"))
+    monkeypatch.setattr(screenshot, "capture_screen_frame", lambda: (screen, b"\x00\xff\x00"))
+    replay = ReplayRecorder(tmp_path, tmp_path, scope="desktop")
+    replay._sample()
+    replay._sample()
+    frames = replay.stop()["frames"]
+    assert [frame["path"] for frame in frames] == ["replay/000000.webp", "replay/000001.webp"]
+    assert all("offset" not in frame for frame in frames)
+    with Image.open(tmp_path / frames[0]["path"]) as image:
+        assert image.convert("RGB").tobytes() == b"\xff\x00\x00"  # blue-first bytes, red pixel
+
+
+def test_real_encoder_writes_an_mp4(tmp_path: Path) -> None:
+    try:
+        writer = video.H264Writer(tmp_path / "a.mp4", 64, 48)
+    except video.VideoUnavailable as exc:
+        pytest.skip(f"no H.264 encoder here: {exc}")
+    assert [writer.add(bytes([n * 40] * 4) * 64 * 48, t) for n, t in enumerate((0, 0.01, 0.5))] == [
+        0.0,
+        pytest.approx(1 / 30),
+        0.5,
+    ]
+    writer.close(1.0)
+    data = (tmp_path / "a.mp4").read_bytes()
+    assert data[4:8] == b"ftyp"
+    assert b"avc1" in data
+    assert writer.frames == 3
 
 
 def test_background_capture_failure_is_best_effort(tmp_path: Path) -> None:

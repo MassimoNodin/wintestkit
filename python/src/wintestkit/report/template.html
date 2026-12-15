@@ -281,7 +281,7 @@ h1,h2,h3,p{margin:0}
 .shot{display:block;width:100%;margin:0;padding:0;border:1px solid var(--border);border-radius:4px;overflow:hidden;background:var(--code);color:inherit;text-align:left;cursor:pointer;align-self:start}
 .shot:hover{border-color:var(--focus)}
 .shot .frame{display:block}
-.shot .frame img{display:block;width:100%;height:auto}
+.shot .frame img,.shot .frame video{display:block;width:100%;height:auto}
 .shot .cap{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;font-size:12px;color:var(--muted);background:var(--raised);border-top:1px solid var(--border)}
 .shot .cap span{display:inline-flex;align-items:center;gap:3px}
 details.full summary{cursor:pointer;color:var(--muted);font-size:12px}
@@ -356,7 +356,7 @@ pre.out{margin:0;padding:8px 10px;border:1px solid var(--border);border-radius:4
 /* The frame keeps the recording's shape and is as large as the stage allows, so the step label sits on the picture. */
 .stage{position:relative;flex:1;min-height:140px;display:grid;place-items:center;container-type:size;border:1px solid var(--border);border-radius:4px;background:var(--code);overflow:hidden}
 .stage .frame{position:relative;display:block;width:min(100cqw,calc(100cqh * var(--ar,1.6)));aspect-ratio:var(--ar,1.6)}
-.stage .frame img{display:block;width:100%;height:100%;object-fit:contain}
+.stage .frame img,.stage .frame video{display:block;width:100%;height:100%;object-fit:contain}
 .stage .empty{position:absolute;inset:0;display:grid;place-items:center;border:0;text-align:center}
 .nowstep{position:absolute;left:8px;bottom:8px;max-width:calc(100% - 16px);padding:3px 8px;border-radius:3px;background:#000000b8;color:#fff;font-size:12px;display:flex;align-items:center;gap:6px;overflow:hidden;white-space:nowrap}
 .nowstep .t{overflow:hidden;text-overflow:ellipsis}
@@ -487,7 +487,14 @@ const status=value=>value==='error'?'failed':['passed','failed','skipped','not_r
 const text=value=>value==null?'':typeof value==='string'?value:JSON.stringify(value,null,2);
 /* A path inside the report folder, or null: a URL, a rooted path or a UNC path never becomes a request. */
 const safePath=path=>typeof path!=='string'||!path||/^(?:[a-z][a-z\d+.-]*:|[\\/]{2}|[\\/])/i.test(path)?null:path.replace(/\\/g,'/');
-function image(path,alt){const src=safePath(path);return src?el('img',{src,alt,loading:'lazy'}):null}
+function image(path,alt){if(path&&typeof path==='object')return videoStill(path,alt);const src=safePath(path);return src?el('img',{src,alt,loading:'lazy'}):null}
+/* A moment of a recorded video, shown as a still. Seeking a little past the frame's time lands on it
+   rather than on the frame before. */
+const VIDEO_EPS=0.008;
+function videoStill({video,offset},alt){const src=safePath(video);if(!src)return null;
+  const node=el('video',{src,preload:'metadata','aria-label':alt,muted:true,playsinline:true,disablepictureinpicture:true,
+    onloadedmetadata:()=>{node.currentTime=offset+VIDEO_EPS}});
+  node.muted=true;return node}
 /* A picture the run saved opens in the same place as the report: as a tab in the report's own editor
    group in VS Code, or in this browser tab in a saved report. */
 function artifactLink(path,content,title,className){const src=safePath(path);if(!src)return content;
@@ -673,8 +680,10 @@ const TESTS=(Array.isArray(DATA.tests)?DATA.tests:[]).map((raw,index)=>{
      on the screen it was taken (`box`) can have clicks drawn on it; `after` lists the steps it is the
      first frame after. Older recordings have neither. */
   const frames=(Array.isArray(raw.replay?.frames)?raw.replay.frames:[]).filter(frame=>typeof frame?.path==='string')
-    .map(frame=>{const[x,y,w,h]=['left','top','width','height'].map(key=>Number(frame[key]));
-      return {time:Math.max(0,Number(frame.time)||0),path:frame.path,box:[x,y,w,h].every(Number.isFinite)&&w>0&&h>0?{x,y,w,h}:null,view:null,
+    .map(frame=>{const[x,y,w,h]=['left','top','width','height'].map(key=>Number(frame[key])),offset=frame.offset==null?NaN:Number(frame.offset);
+      /* A frame with an `offset` is a moment in the video at `path` rather than a picture. */
+      return {time:Math.max(0,Number(frame.time)||0),path:frame.path,offset:Number.isFinite(offset)&&offset>=0?offset:null,
+        box:[x,y,w,h].every(Number.isFinite)&&w>0&&h>0?{x,y,w,h}:null,view:null,
         after:Array.isArray(frame.after)?frame.after.map(Number).filter(Number.isFinite):[]}}).sort((a,b)=>a.time-b.time);
   /* Placed frames are shown in one view covering everywhere the app drew, so a list that opens past the
      window's edge doesn't shrink the window. A frame much smaller than that view (the window was moved
@@ -698,7 +707,8 @@ const TESTS=(Array.isArray(DATA.tests)?DATA.tests:[]).map((raw,index)=>{
     /* The first frame taken after the step ended; older recordings only have the last one before it ended. */
     const after=step.seq!=null?afterFrame.get(Number(step.seq)):null;
     step.after=!!after;
-    step.shot=(after||frames[frameAt(frames,step.at+step.dur)])?.path||null}
+    const shown=after||frames[frameAt(frames,step.at+step.dur)];
+    step.shot=shown?.offset!=null?{video:shown.path,offset:shown.offset}:shown?.path||null}
   /* Each log entry goes under the step it was written in: the innermost step whose time holds it,
      else the flow it was written in, else the step before it, so no entry is lost. */
   const entries=(Array.isArray(raw.log)?raw.log:[]).filter(entry=>entry&&typeof entry==='object');
@@ -1252,7 +1262,14 @@ function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(
   const img=el('img',{alt:'Recorded application window',onload:()=>{const shown=replayUi?.img===img?replayUi.shown:null;
     if(shown?.view){placeFrame(img,shown);return}
     if(img.naturalWidth&&img.naturalHeight){test._ratio=String(img.naturalWidth/img.naturalHeight);frame.style.setProperty('--ar',test._ratio)}}});
-  frame.append(img,acts,now);
+  /* A whole-screen recording is a video: the player seeks it to each frame rather than playing it, so
+     it follows the playhead at any speed or spacing. One seek runs at a time and the latest wins. */
+  const video=el('video',{hidden:true,preload:'auto',muted:true,playsinline:true,disablepictureinpicture:true,'aria-label':'Recorded screen',
+    onloadedmetadata:()=>seekVideo(),onseeked:()=>{if(!seekVideo()&&replayUi?.video===video&&replayUi.shown?.offset!=null)placeFrame(video,replayUi.shown)}});
+  video.muted=true;
+  function seekVideo(){const want=replayUi?.video===video?replayUi.want:null;
+    if(want==null||video.readyState<1||video.seeking||Math.abs(video.currentTime-want)<1e-3)return false;video.currentTime=want;return true}
+  frame.append(img,video,acts,now);
   const stage=el('div',{class:'stage'},test.frames.length?frame:[el('div',{class:'empty',text:test.replay?.error||'The replay has no images.'}),now]);
   const segs=el('div',{class:'segs'},...tops.map((top,k)=>el('i',{'data-i':top.i,class:top.status,title:`${top.i+1}. ${top.name}`,
     style:spaced?{left:k/tops.length*100+'%',width:`calc(${100/tops.length}% - 2px)`}:{left:top.at/total*100+'%',width:`calc(${top.dur/total*100}% - 2px)`}})));
@@ -1274,15 +1291,17 @@ function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(
       onclick:()=>{st.showActs=!st.showActs;refreshDetail({focus:'racts'})}},ic(st.showActs?'check':'target'),'Interactions'):null,
     tablist('Timeline spacing',[['time','Real time'],['steps','Even steps']].map(([key,label])=>({k:'sp-'+key,label,on:st.spacing===key,title:key==='time'?'Each step as long as it really took':'Every step the same width',onclick:()=>{if(st.spacing===key)return;st.spacing=key;refreshDetail({focus:'sp-'+key})}})),'seg small'),
     tablist('Playback speed',[0.5,1,2,4].map(value=>({k:'sv-'+value,label:value+'\u00d7',on:st.speed===value,onclick:()=>{st.speed=value;refreshDetail({focus:'sv-'+value})}})),'seg small')));
-  replayUi={test,img,frame,acts,now,head,track,time,playButton,segs};
+  replayUi={test,img,video,seekVideo,frame,acts,now,head,track,time,playButton,segs,shown:null,want:null};
   paintReplay({force:true})}
 /* Updates only the frame, playhead, clock and step selection, so playback doesn't rebuild the page. */
 function paintReplay({follow=false,force=false}={}){const ui=replayUi;if(!ui||ui.test!==cur()||!force&&!ui.track.isConnected)return;
   const test=ui.test,{total}=timeline(test),index=frameAt(test.frames,st.at),frame=test.frames[Math.max(0,index)];
-  if(frame){const src=safePath(frame.path);ui.shown=frame;
-    if(src&&ui.img.getAttribute('src')!==src)ui.img.setAttribute('src',src);else placeFrame(ui.img,frame);
+  if(frame){const src=safePath(frame.path),inVideo=frame.offset!=null,node=inVideo?ui.video:ui.img;ui.shown=frame;
+    ui.img.hidden=inVideo;ui.video.hidden=!inVideo;
+    if(inVideo){ui.want=frame.offset+VIDEO_EPS;if(src&&ui.video.getAttribute('src')!==src)ui.video.setAttribute('src',src);else if(!ui.seekVideo())placeFrame(node,frame)}
+    else if(src&&ui.img.getAttribute('src')!==src)ui.img.setAttribute('src',src);else placeFrame(node,frame);
     if(frame.view)ui.frame.style.setProperty('--ar',String(frame.view.w/frame.view.h));
-    for(let next=Math.max(0,index)+1;next<Math.min(test.frames.length,index+30);next++)preload(test.frames[next].path)}
+    for(let next=Math.max(0,index)+1;next<Math.min(test.frames.length,index+30);next++)if(test.frames[next].offset==null)preload(test.frames[next].path)}
   const said=paintActs(ui,test,frame);
   let i=st.step,step=test.steps[i];
   if(follow){const found=stepAt(test,st.at);if(found>=0&&found!==st.step){i=found;step=test.steps[i];st.step=i;markSteps();$('#dhead')?.replaceChildren(...detailHeading(step));$('#dtabs')?.replaceChildren(detailTabs(test,step))}}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import threading
@@ -17,6 +18,7 @@ from wintestkit.uia.webp import encode_webp
 
 if TYPE_CHECKING:
     from wintestkit.uia.element import Rect
+    from wintestkit.uia.video import H264Writer
 
 Pixels = tuple[int, int, bytes]
 
@@ -33,12 +35,39 @@ class ScreenFrame(NamedTuple):
     alpha: bytes | None = None
 
 
-Captured = bytes | Pixels | ScreenFrame
+class VideoFrame(NamedTuple):
+    """Four bytes a pixel, blue first, and the screen rectangle: a frame for the video."""
+
+    rect: Rect
+    bgrx: bytes
+
+
+Picture = bytes | Pixels | ScreenFrame
+Captured = Picture | VideoFrame
 
 log = logging.getLogger("wintestkit.replay")
 
 
-def _encode_frame(captured: Captured) -> bytes:
+def _rgb(frame: VideoFrame) -> ScreenFrame:
+    rgb = bytearray(len(frame.bgrx) // 4 * 3)
+    rgb[0::3] = frame.bgrx[2::4]
+    rgb[1::3] = frame.bgrx[1::4]
+    rgb[2::3] = frame.bgrx[0::4]
+    return ScreenFrame(frame.rect, bytes(rgb))
+
+
+def _even(frame: VideoFrame) -> VideoFrame:
+    """Drop a last odd column or row: H.264 needs an even frame size."""
+    rect = frame.rect
+    width, height = rect.width - rect.width % 2, rect.height - rect.height % 2
+    if (width, height) == (rect.width, rect.height):
+        return frame
+    stride = rect.width * 4
+    bgrx = b"".join(frame.bgrx[row * stride : row * stride + width * 4] for row in range(height))
+    return VideoFrame(type(rect)(rect.left, rect.top, width, height), bgrx)
+
+
+def _encode_frame(captured: Picture) -> bytes:
     if isinstance(captured, ScreenFrame):
         return encode_webp(captured.rect.width, captured.rect.height, captured.rgb, captured.alpha)
     if isinstance(captured, tuple):
@@ -54,6 +83,10 @@ class ReplayRecorder:
     ``height``) so a report can place clicks and targets on them. A step that asks for a frame
     when it ends (:meth:`request_frame` with its number) is listed in ``after`` of the first
     frame sampled after that request: the screen as it was right after the step.
+
+    Whole-screen recordings are H.264 video when Windows can encode it: each frame's ``path`` is
+    the video and ``offset`` the second it appears at. A new video starts when the screen size
+    changes. Without an encoder, frames are WebP pictures as for window recordings.
     """
 
     def __init__(
@@ -86,6 +119,11 @@ class ReplayRecorder:
         self._taken: list[int] = []  # marks the sample in progress will place
         self._marks_lock = threading.Condition()
         self._samples = 0
+        self._video: H264Writer | None = None
+        self._last_video: VideoFrame | None = None
+        self._video_start = 0.0
+        self._video_failed = False
+        self._closed_video_bytes = 0
         self._capture = capture or self._capture_window
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -138,7 +176,9 @@ class ReplayRecorder:
         from wintestkit.uia import screenshot
 
         if self.scope == "desktop":
-            return ScreenFrame(*screenshot.capture_screen_frame())
+            if self._video_failed:
+                return ScreenFrame(*screenshot.capture_screen_frame())
+            return VideoFrame(*screenshot.capture_screen_bgrx())
         if self.window is None:
             return None
         frame = screenshot.capture_app_frame(self.window, self.window_pid)
@@ -169,6 +209,20 @@ class ReplayRecorder:
         if not captured or self._stop.is_set():
             return False
         placed: Rect | None = None
+        if isinstance(captured, VideoFrame):
+            # A whole screen is tens of megabytes: comparing it with the last one is far quicker
+            # than hashing it.
+            if captured == self._last_video:
+                return True
+            if self._video_failed:
+                self._last_video = None
+            else:
+                shown = self._add_to_video(_even(captured), timestamp)
+                if shown is not None:
+                    if shown:
+                        self._last_video = captured
+                    return shown
+            captured = _rgb(captured)  # no encoder: this and later frames are pictures
         if isinstance(captured, ScreenFrame):
             placed = captured.rect
             digest = hashlib.sha256(
@@ -204,23 +258,84 @@ class ReplayRecorder:
         self._digest = digest
         return True
 
+    def _add_to_video(self, frame: VideoFrame, timestamp: float) -> bool | None:
+        """Add a changed frame to the video: whether it was recorded, ``None`` without a video."""
+        from wintestkit.uia.video import H264Writer, VideoUnavailable
+
+        if len(self.frames) >= self.max_frames:
+            self.truncated = True
+            return False
+        rect, video = frame.rect, self._video
+        if video is None or (video.width, video.height) != (rect.width, rect.height):
+            self._close_video(timestamp)
+            try:
+                video = H264Writer(
+                    self.directory / f"{len(self.frames):06d}.mp4", rect.width, rect.height
+                )
+            except VideoUnavailable as exc:
+                log.info("whole-screen replay is saved as pictures: %s", exc)
+                self._video_failed = True
+                return None
+            self._video, self._video_start = video, timestamp
+        try:
+            offset = video.add(frame.bgrx, timestamp - self._video_start)
+        except OSError as exc:
+            log.warning("replay video failed, saving pictures instead: %s", exc)
+            self._close_video(timestamp)
+            self._video_failed = True
+            return None
+        self.frames.append(
+            {
+                "time": timestamp,
+                "path": video.path.relative_to(self.report_dir).as_posix(),
+                "offset": round(offset, 4),
+                "left": rect.left,
+                "top": rect.top,
+                "width": rect.width,
+                "height": rect.height,
+            }
+        )
+        try:
+            written = video.path.stat().st_size
+        except OSError:
+            written = 0
+        if self._bytes + self._closed_video_bytes + written > self.max_bytes:
+            self.truncated = True
+        return True
+
+    def _close_video(self, end: float) -> None:
+        video, self._video = self._video, None
+        if video is None:
+            return
+        try:
+            video.close(end - self._video_start)
+        except OSError as exc:
+            log.warning("could not finish the replay video: %s", exc)
+            self.error = self.error or f"The replay video could not be finished: {exc}"
+        with contextlib.suppress(OSError):
+            self._closed_video_bytes += video.path.stat().st_size
+
     def _run(self) -> None:
         # Ticks keep a fixed cadence so capture time does not stretch the interval; a tick that
         # is already late is skipped rather than queued.
         due = time.monotonic()
-        while not self._stop.is_set() and not self.truncated:
-            self._wake.clear()
-            try:
-                self._sample()
-            except Exception as exc:
-                if self.error is None:
-                    log.warning("replay capture failed: %s", exc)
-                self.error = f"Screenshot capture failed: {exc}"
-            finally:
-                self._initial_sample_done.set()
-            now = time.monotonic()
-            due = max(due + self.interval, now)
-            self._wake.wait(due - now)
+        try:
+            while not self._stop.is_set() and not self.truncated:
+                self._wake.clear()
+                try:
+                    self._sample()
+                except Exception as exc:
+                    if self.error is None:
+                        log.warning("replay capture failed: %s", exc)
+                    self.error = f"Screenshot capture failed: {exc}"
+                finally:
+                    self._initial_sample_done.set()
+                now = time.monotonic()
+                due = max(due + self.interval, now)
+                self._wake.wait(due - now)
+        finally:
+            # The encoder belongs to this thread, so the video is finished here.
+            self._close_video(max(0.0, time.monotonic() - self.started))
 
     def stop(self, *, discard: bool = False) -> dict[str, Any]:
         if self._result is not None:
@@ -232,6 +347,8 @@ class ReplayRecorder:
         self._wake.set()
         if self._thread.ident is not None:
             self._thread.join(timeout=max(0.0, deadline - time.monotonic()))
+        else:
+            self._close_video(max(0.0, time.monotonic() - self.started))  # sampled on this thread
         duration = max(0.0, time.monotonic() - self.started)
         result: dict[str, Any] = {
             "startedAt": self.started_at,

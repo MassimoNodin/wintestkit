@@ -4,7 +4,19 @@ Status: prototype findings (phase 2). The benchmark scripts were thrown away on 
 keeps what they showed.
 
 Since then, window scope paints owned popups over the window (`screenshot.capture_app_frame`).
-Desktop scope is being moved to H.264 using Windows' own encoder.
+Desktop scope writes H.264 MP4 through Media Foundation's sink writer (`uia/video.py`). Two
+findings from building it:
+
+- The encoder turns a variable-rate input into a constant 30 frames a second by repeating
+  frames. If two frames fall into one slot, one of them is dropped. Frames are therefore given
+  their own slot on a 1/30 s grid, and each appears at exactly its stored `offset`.
+- With B-frames (the default for the High profile), every frame lands one slot late. They are
+  turned off.
+
+On the 3440×1440 test machine a whole-screen recording now gets about 13 frames a second, up from
+2.5. Most of each frame's time goes on `BitBlt` (about 86 ms); handing the frame to the encoder
+takes about 5 ms. A recording averaged about 34 KiB a frame including key frames, against about
+170 KiB as WebP.
 
 ## Question
 

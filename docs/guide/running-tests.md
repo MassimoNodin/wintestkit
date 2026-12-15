@@ -353,7 +353,12 @@ Recording is off by default for `pytest` and `wtk run` (runs started from the VS
 turn it on unless a replay mode is set) and independent of the existing screenshots setting. A background
 worker targets 15 frames per second, with additional capture requests after actions. It keeps
 only changed frames as lossless WebP images (`replay/*.webp`), preserving their original pixels
-and dimensions. Older PNG recordings remain readable; failure and step screenshots also use WebP.
+and dimensions. Whole-screen recordings are saved as H.264 video instead (`replay/*.mp4`), made
+with the encoder built into Windows, because a whole screen takes far longer to save as a
+picture. A new video file starts when the screen size changes. When Windows has no H.264 encoder
+(N editions without the Media Feature Pack), or the screen is larger than 4096 × 2304 pixels,
+whole-screen frames are saved as WebP images too. Older PNG recordings remain readable; failure
+and step screenshots also use WebP.
 The worker drops missed sampling ticks rather than building a queue, and stops at
 the per-test frame or byte limit. The report marks truncated and unavailable recordings.
 Capture failures do not change the test outcome. Passing and skipped replays are deleted in
@@ -368,8 +373,8 @@ Minimized or closed windows may have no frames, and applications that do not sup
 rendering can produce blank frames. A window that the main window doesn't own, such as a second
 top-level window, isn't included. Choose `--replay-scope desktop` explicitly when you need to see
 everything on the screen and focus changes. That records the entire virtual desktop, including
-other applications, and on a large or high-resolution desktop it records far fewer frames per
-second, because each frame takes longer to save. All replays can contain visible
+other applications, and on a large or high-resolution desktop it records fewer frames per second,
+because copying the whole screen takes longer. All replays can contain visible
 passwords or other sensitive data; screenshot pixels are not redacted. Review artifacts before
 sharing them. `--no-report` disables recording. Copy the whole report directory, including
 `artifacts/`, when moving or sharing a recording; `wtk report` can regenerate the player from
