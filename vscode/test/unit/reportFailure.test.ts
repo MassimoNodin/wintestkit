@@ -372,6 +372,20 @@ describe("report layout", () => {
       expect(played(false)).toBeCloseTo(0.1, 1);
     });
 
+    it("keeps the play button's icon in place while playing, so a press on the icon still pauses", () => {
+      const queued: ((now: number) => void)[] = [];
+      const requestAnimationFrame = (callback: (now: number) => void) => queued.push(callback);
+      const { document, window } = withActs([click], replay.frames, "&s=1&tab=replay&at=0", { requestAnimationFrame, cancelAnimationFrame: () => {} });
+      button(document, "rplay").click();
+      const icon = button(document, "rplay").querySelector("svg");
+      expect(icon).not.toBeNull();
+      queued.splice(0).forEach((tick) => tick(window.performance.now() + 100));
+      expect(button(document, "rplay").querySelector("svg")).toBe(icon);
+      expect(button(document, "rplay").textContent).toBe("Pause");
+      icon?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+      expect(button(document, "rplay").textContent).toBe("Play");
+    });
+
     it("hides the interaction while its picture is still loading", async () => {
       const { document } = withActs([click], replay.frames, "&s=1&tab=replay&at=2.40");
       const frame = document.querySelector(".stage .frame") as HTMLElement;

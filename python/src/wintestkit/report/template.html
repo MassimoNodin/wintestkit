@@ -1359,7 +1359,7 @@ function paintReplay({follow=false,force=false}={}){const ui=replayUi;if(!ui||ui
   ui.track.setAttribute('aria-valuenow',st.at.toFixed(1));ui.track.setAttribute('aria-valuetext',`${fmt(st.at)}, `+(before?'before the first step':`step ${i+1}`));
   ui.time.textContent=`${fmt(st.at)} / ${fmt(total)}`;
   const top=topOf(test,i);ui.segs.querySelectorAll('i').forEach(seg=>seg.classList.toggle('cur',Number(seg.dataset.i)===top));
-  const playing=st.playing!=null;ui.playButton.replaceChildren(ic(playing?'debug-pause':'play'),playing?'Pause':'Play')}
+  const playing=st.playing!=null;if(ui.playing!==playing){ui.playing=playing;ui.playButton.replaceChildren(ic(playing?'debug-pause':'play'),playing?'Pause':'Play')}}
 function seek(at){const test=cur();stopPlay();st.at=Math.max(0,Math.min(timeline(test).total,at));paintReplay({follow:true})}
 function stepBy(direction){const test=cur();stopPlay();const{marks,total}=timeline(test),starts=[...new Set(marks.map(cueOf))].sort((a,b)=>a-b);
   const target=direction>0?starts.find(start=>start>st.at+0.01):starts.filter(start=>start<st.at-0.25).at(-1);
