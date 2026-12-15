@@ -11,7 +11,14 @@ from typing import ClassVar
 import pytest
 from PIL import Image
 
-from wintestkit.replay import Captured, ReplayRecorder, ScreenFrame, VideoFrame, _encode_frame
+from wintestkit.replay import (
+    Captured,
+    ReplayRecorder,
+    ScreenFrame,
+    VideoFrame,
+    _encode_frame,
+    _next_tick,
+)
 from wintestkit.uia import screenshot, video
 from wintestkit.uia.element import Rect
 from wintestkit.uia.png import encode_png
@@ -169,6 +176,7 @@ class _Video:
 
     made: ClassVar[list[_Video]] = []
     refuse = False
+    final_size = 3  # bytes in the file once finished
 
     def __init__(self, path: Path, width: int, height: int) -> None:
         if self.refuse:
@@ -177,15 +185,19 @@ class _Video:
         self.added: list[tuple[int, float]] = []
         self.end: float | None = None
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"mp4")
+        path.write_bytes(b"")  # Media Foundation writes the file only as it finishes it
         self.made.append(self)
 
     def add(self, bgrx: bytes, time: float) -> float:
         self.added.append((len(bgrx), time))
         return round(time * 30) / 30
 
+    def encoded_bytes(self) -> int:
+        return len(self.added)
+
     def close(self, end: float | None = None) -> None:
         self.end = end
+        self.path.write_bytes(bytes(self.final_size))
 
 
 @pytest.fixture
@@ -233,6 +245,48 @@ def test_whole_screen_replay_falls_back_to_pictures_without_an_encoder(
         assert image.convert("RGB").tobytes() == b"\xff\x00\x00"  # blue-first bytes, red pixel
 
 
+def test_finished_video_over_the_byte_limit_marks_the_recording_truncated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_video: type[_Video]
+) -> None:
+    monkeypatch.setattr(fake_video, "final_size", 50)
+    captures = iter([VideoFrame(Rect(0, 0, 2, 2), bytes(16))])
+    replay = ReplayRecorder(tmp_path, tmp_path, max_bytes=40, capture=lambda: next(captures))
+    replay._sample()
+    assert not replay.truncated  # one byte encoded so far: under the limit
+    result = replay.stop()
+    assert result["truncated"]
+    assert len(result["frames"]) == 1
+
+
+def test_pictures_after_a_video_count_the_video_against_the_byte_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_video: type[_Video]
+) -> None:
+    # The encoder takes the first screen size, then refuses the next (it is too large).
+    monkeypatch.setattr(fake_video, "final_size", 30)
+    made = 0
+
+    def writer(path: Path, width: int, height: int) -> _Video:
+        nonlocal made
+        made += 1
+        if made > 1:
+            raise video.VideoUnavailable("too large")
+        return _Video(path, width, height)
+
+    monkeypatch.setattr(video, "H264Writer", writer)
+    picture = _encode_frame(ScreenFrame(Rect(0, 0, 4, 2), bytes(24)))
+    captures = iter(
+        [VideoFrame(Rect(0, 0, 2, 2), bytes(16)), VideoFrame(Rect(0, 0, 4, 2), bytes(32))]
+    )
+    replay = ReplayRecorder(
+        tmp_path, tmp_path, max_bytes=30 + len(picture) - 1, capture=lambda: next(captures)
+    )
+    replay._sample()
+    replay._sample()  # the video is finished (30 bytes); the picture would pass the limit
+    result = replay.stop()
+    assert result["truncated"]
+    assert [frame["path"] for frame in result["frames"]] == ["replay/000000.mp4"]
+
+
 def test_real_encoder_writes_an_mp4(tmp_path: Path) -> None:
     try:
         writer = video.H264Writer(tmp_path / "a.mp4", 64, 48)
@@ -243,11 +297,51 @@ def test_real_encoder_writes_an_mp4(tmp_path: Path) -> None:
         pytest.approx(1 / 30),
         0.5,
     ]
+    assert writer.encoded_bytes() >= 0
     writer.close(1.0)
     data = (tmp_path / "a.mp4").read_bytes()
     assert data[4:8] == b"ftyp"
     assert b"avc1" in data
     assert writer.frames == 3
+
+
+def test_next_tick_ignores_samples_asked_for_between_ticks() -> None:
+    assert _next_tick(1.0, 0.5, 0.6, 0.2) == 1.0  # an early, requested sample
+    assert _next_tick(1.0, 1.0, 1.05, 0.2) == 1.2  # the regular tick
+    assert _next_tick(1.0, 1.5, 1.6, 0.2) == 1.6  # late: skip ahead rather than catch up
+
+
+def test_a_burst_of_requests_does_not_delay_the_regular_ticks(tmp_path: Path) -> None:
+    clock = [0.0]
+    requests = [0.05, 0.1, 0.15]  # three interactions in quick succession
+    samples: list[float] = []
+    replay = ReplayRecorder(tmp_path, tmp_path, fps=5, capture=lambda: None)
+
+    class Wake:
+        def set(self) -> None:
+            pass
+
+        def clear(self) -> None:
+            pass
+
+        def wait(self, timeout: float) -> bool:
+            # Sleep until the timeout, or until the next request comes in first.
+            if requests and requests[0] < clock[0] + timeout:
+                clock[0] = requests.pop(0)
+                return True
+            clock[0] += timeout
+            return False
+
+    def sample() -> None:
+        samples.append(round(clock[0], 3))
+        if len(samples) == 8:
+            replay._stop.set()
+
+    replay._clock = lambda: clock[0]
+    replay._wake = Wake()  # type: ignore[assignment]
+    replay._sample = sample  # type: ignore[method-assign]
+    replay._run()
+    assert samples == [0.0, 0.05, 0.1, 0.15, 0.2, 0.4, 0.6, 0.8]
 
 
 def test_background_capture_failure_is_best_effort(tmp_path: Path) -> None:

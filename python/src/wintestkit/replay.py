@@ -48,6 +48,18 @@ Captured = Picture | VideoFrame
 log = logging.getLogger("wintestkit.replay")
 
 
+def _next_tick(due: float, started: float, now: float, interval: float) -> float:
+    """When the next regular sample is due, after a sample that started at ``started``.
+
+    Only a sample taken at ``due`` (or within a millisecond before it, as a timed wait can return)
+    or later moves it on; a late one moves it to ``now`` rather than catching up. A sample asked
+    for early leaves it alone.
+    """
+    if started < due - 0.001:
+        return due
+    return max(due + interval, now)
+
+
 def _rgb(frame: VideoFrame) -> ScreenFrame:
     rgb = bytearray(len(frame.bgrx) // 4 * 3)
     rgb[0::3] = frame.bgrx[2::4]
@@ -125,6 +137,7 @@ class ReplayRecorder:
         self._video_failed = False
         self._closed_video_bytes = 0
         self._capture = capture or self._capture_window
+        self._clock: Callable[[], float] = time.monotonic
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._initial_sample_done = threading.Event()
@@ -238,7 +251,10 @@ class ReplayRecorder:
         if digest == self._digest:
             return True
         encoded = _encode_frame(captured)
-        if len(self.frames) >= self.max_frames or self._bytes + len(encoded) > self.max_bytes:
+        if (
+            len(self.frames) >= self.max_frames
+            or self._used_bytes() + len(encoded) > self.max_bytes
+        ):
             self.truncated = True
             return False
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -295,13 +311,21 @@ class ReplayRecorder:
                 "height": rect.height,
             }
         )
-        try:
-            written = video.path.stat().st_size
-        except OSError:
-            written = 0
-        if self._bytes + self._closed_video_bytes + written > self.max_bytes:
+        if self._used_bytes() > self.max_bytes:
             self.truncated = True
         return True
+
+    def _used_bytes(self) -> int:
+        """Bytes saved so far: pictures, finished videos and what the open video has encoded.
+
+        The encoder holds up to about a second of frames before it reports them, so a video can
+        end slightly over the limit; :meth:`_close_video` marks the recording truncated then.
+        """
+        encoded = 0
+        if self._video is not None:
+            with contextlib.suppress(OSError):
+                encoded = self._video.encoded_bytes()
+        return self._bytes + self._closed_video_bytes + encoded
 
     def _close_video(self, end: float) -> None:
         video, self._video = self._video, None
@@ -314,14 +338,18 @@ class ReplayRecorder:
             self.error = self.error or f"The replay video could not be finished: {exc}"
         with contextlib.suppress(OSError):
             self._closed_video_bytes += video.path.stat().st_size
+        if self._used_bytes() > self.max_bytes:
+            self.truncated = True
 
     def _run(self) -> None:
         # Ticks keep a fixed cadence so capture time does not stretch the interval; a tick that
-        # is already late is skipped rather than queued.
-        due = time.monotonic()
+        # is already late is skipped rather than queued. A sample asked for between ticks (an
+        # interaction, a step ending) leaves the next tick where it was.
+        due = self._clock()
         try:
             while not self._stop.is_set() and not self.truncated:
                 self._wake.clear()
+                started = self._clock()
                 try:
                     self._sample()
                 except Exception as exc:
@@ -330,9 +358,9 @@ class ReplayRecorder:
                     self.error = f"Screenshot capture failed: {exc}"
                 finally:
                     self._initial_sample_done.set()
-                now = time.monotonic()
-                due = max(due + self.interval, now)
-                self._wake.wait(due - now)
+                now = self._clock()
+                due = _next_tick(due, started, now, self.interval)
+                self._wake.wait(max(0.0, due - now))
         finally:
             # The encoder belongs to this thread, so the video is finished here.
             self._close_video(max(0.0, time.monotonic() - self.started))

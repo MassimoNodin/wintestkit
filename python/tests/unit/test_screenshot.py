@@ -75,7 +75,7 @@ def test_failure_and_step_artifacts_are_webp(
     captured = encode_webp(WIDTH, HEIGHT, PIXELS)
     app = Mock()
     app.main_window.return_value.native_window_handle = 42
-    monkeypatch.setattr(screenshot, "capture_window", lambda hwnd: captured)
+    monkeypatch.setattr(screenshot, "capture_app_window", lambda hwnd: captured)
     monkeypatch.setattr(screenshot, "capture_screen", lambda: captured)
     monkeypatch.setattr(treedump, "dump", lambda *args, **kwargs: "Window")
     failure = artifacts.capture_failure(app, tmp_path)
@@ -97,7 +97,7 @@ def test_failure_artifacts_include_the_wpf_object_snapshot(
 
     app = Mock()
     app.main_window.return_value.native_window_handle = 42
-    monkeypatch.setattr(screenshot, "capture_window", lambda hwnd: None)
+    monkeypatch.setattr(screenshot, "capture_app_window", lambda hwnd: None)
     monkeypatch.setattr(treedump, "dump", lambda *args, **kwargs: "Window")
     taken: list[Path] = []
 
@@ -125,7 +125,7 @@ def test_failed_window_capture_does_not_prevent_desktop_artifact(
     def unavailable(hwnd: int) -> bytes:
         raise OSError("window unavailable")
 
-    monkeypatch.setattr(screenshot, "capture_window", unavailable)
+    monkeypatch.setattr(screenshot, "capture_app_window", unavailable)
     monkeypatch.setattr(screenshot, "capture_screen", lambda: encode_webp(WIDTH, HEIGHT, PIXELS))
     monkeypatch.setattr(treedump, "dump", lambda *args, **kwargs: "Window")
     assert artifacts.capture_step_screenshot(Mock(), tmp_path, 1) is None

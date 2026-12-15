@@ -73,7 +73,30 @@ _SET_UINT32, _SET_UINT64, _SET_GUID = 21, 22, 24
 _BUFFER_LOCK, _BUFFER_UNLOCK, _BUFFER_SET_LENGTH = 3, 4, 6
 _SAMPLE_SET_TIME, _SAMPLE_SET_DURATION, _SAMPLE_ADD_BUFFER = 36, 38, 42
 _WRITER_ADD_STREAM, _WRITER_SET_INPUT, _WRITER_BEGIN = 3, 4, 5
-_WRITER_WRITE, _WRITER_FINALIZE = 6, 11
+_WRITER_WRITE, _WRITER_FINALIZE, _WRITER_STATISTICS = 6, 11, 13
+
+
+class _Statistics(ctypes.Structure):
+    """MF_SINK_WRITER_STATISTICS."""
+
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("last_received", c_int64),
+        ("last_encoded", c_int64),
+        ("last_processed", c_int64),
+        ("last_tick", c_int64),
+        ("last_request", c_int64),
+        ("received", c_uint64),
+        ("encoded", c_uint64),
+        ("processed", c_uint64),
+        ("ticks", c_uint64),
+        ("queued_bytes", wintypes.DWORD),
+        ("processed_bytes", c_uint64),
+        ("outstanding", wintypes.DWORD),
+        ("rate_received", wintypes.DWORD),
+        ("rate_encoded", wintypes.DWORD),
+        ("rate_processed", wintypes.DWORD),
+    ]
 
 
 def _call(obj: c_void_p, slot: int, *args: object, types: tuple[Any, ...]) -> None:
@@ -183,7 +206,9 @@ class H264Writer:
         try:
             mf.attributes(byref(attributes), 2)
             _set(attributes, _HARDWARE_TRANSFORMS, 0)  # the software encoder is faster here
-            _set(attributes, _DISABLE_THROTTLING, 1)
+            # Throttled: a frame waits while the encoder is behind instead of queueing, so memory
+            # stays bounded (a whole screen is ~20 MB) and the recorder skips ticks instead.
+            _set(attributes, _DISABLE_THROTTLING, 0)
             self.path.parent.mkdir(parents=True, exist_ok=True)
             mf.sink_writer(str(self.path), None, attributes, byref(self._writer))
             size, rate, square = (
@@ -284,6 +309,21 @@ class H264Writer:
         finally:
             _release(sample)
             _release(buffer)
+
+    def encoded_bytes(self) -> int:
+        """Bytes of video encoded so far. The file itself stays nearly empty until :meth:`close`."""
+        if self._closed:
+            return self.path.stat().st_size if self.path.exists() else 0
+        stats = _Statistics()
+        stats.cb = ctypes.sizeof(_Statistics)
+        _call(
+            self._writer,
+            _WRITER_STATISTICS,
+            self._stream,
+            byref(stats),
+            types=(wintypes.DWORD, POINTER(_Statistics)),
+        )
+        return int(stats.processed_bytes)
 
     def close(self, end: float | None = None) -> None:
         """Write the last frame, lasting until ``end`` seconds, and finish the file."""

@@ -42,7 +42,7 @@ function step(seq: number, extra: object = {}) {
   return { seq, action: "click", target: `Home.b${seq}`, locator: 'Button[Name="B"]', args: {}, start: 1000 + seq, duration: 0.1, status: "passed", ...extra };
 }
 
-function page(test: { id: string; [key: string]: unknown }, host = false, hash = "#t=" + encodeURIComponent(test.id)) {
+function page(test: { id: string; [key: string]: unknown }, host = false, hash = "#t=" + encodeURIComponent(test.id), globals: object = {}) {
   const results = { version: 1, root: ROOT, startedAt: 999, finishedAt: 1100, duration: 101, tests: [test] };
   const messages: unknown[] = [];
   const dom = new JSDOM(TEMPLATE.replace("__WTK_DATA__", () => scriptSafeJson(results)), {
@@ -52,12 +52,13 @@ function page(test: { id: string; [key: string]: unknown }, host = false, hash =
       Object.assign(window, {
         matchMedia: () => ({ matches: false, addEventListener: () => {} }),
         ...(host ? { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => messages.push(message) }) } : {}),
+        ...globals,
       });
     },
   });
   const document = dom.window.document;
   const texts = (selector: string) => [...document.querySelectorAll(selector)].map((node) => node.textContent?.replace(/\s+/g, " ").trim());
-  return { document, texts, messages };
+  return { document, texts, messages, window: dom.window };
 }
 
 const failedTest = (steps: object[], location: object | undefined = { ...FRAMES[1], frames: FRAMES }) => ({
@@ -319,6 +320,91 @@ describe("report layout", () => {
       expect(texts(".shot .cap > span:first-child")).toEqual(["Screen after this step"]);
       (document.querySelector('.step[data-step="0"]') as HTMLElement).click();
       expect(texts(".shot .cap > span:first-child")).toEqual(["Last screen recorded before this step ended"]);
+    });
+
+    const withActs = (interactions: object[], frames: object[], hash: string, globals: object = {}) =>
+      page(passed({ steps: [step(1), step(2, { duration: 1, interactions })], replay: { ...replay, frames } }), false,
+        "#t=" + encodeURIComponent("tests/test_b.py::test_b") + hash, globals);
+    const atOf = (document: Document) => Number(new URLSearchParams(document.defaultView?.location.hash.slice(1)).get("at"));
+    const button = (document: Document, key: string) => document.querySelector(`[data-k="${key}"]`) as HTMLButtonElement;
+
+    it("moves between actions, stopping on the first picture recorded after each", () => {
+      // The expand at 2.4 s opened a list that the next picture, at 2.6 s, shows. The click at 2.3 s
+      // has no picture of its own before the expand, so it stops at the click itself.
+      const expand = { time: 1002.9, kind: "expand", target: { left: 100, top: 100, width: 100, height: 40 } };
+      const { document, texts, window } = withActs([click, expand], replay.frames, "&s=0&tab=replay&at=1.00");
+      expect(texts(".step.sel .n")).toEqual(["1"]);
+      button(document, "ranext").click();
+      expect(atOf(document)).toBe(2.3);
+      expect(texts(".step.sel .n")).toEqual(["2"]);
+      button(document, "ranext").click();
+      expect(atOf(document)).toBe(2.6);
+      expect(document.querySelector(".stage img")?.getAttribute("src")).toBe("artifacts/replay/3.webp");
+      button(document, "ranext").click();
+      expect(atOf(document)).toBe(2.6);
+      button(document, "raprev").click();
+      expect(atOf(document)).toBe(2.3);
+      button(document, "raprev").click();
+      expect(atOf(document)).toBe(2.3);
+      document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true }));
+      expect(atOf(document)).toBe(2.6);
+    });
+
+    it("slows playback near an action so a short-lived picture stays up, unless turned off", () => {
+      const frames = [placed(0, "0"), placed(0.6, "1"), placed(2.3, "2"), placed(2.33, "3", { after: [2] }), placed(2.6, "4")];
+      const played = (slow: boolean) => {
+        const queued: ((now: number) => void)[] = [];
+        const requestAnimationFrame = (callback: (now: number) => void) => queued.push(callback);
+        const { document, window } = withActs([click], frames, "&s=1&tab=replay&at=2.30", { requestAnimationFrame, cancelAnimationFrame: () => {} });
+        const toggle = button(document, "rslow");
+        expect(toggle.getAttribute("aria-pressed")).toBe("true");
+        if (!slow) {
+          toggle.click();
+          expect(button(document, "rslow").getAttribute("aria-pressed")).toBe("false");
+        }
+        button(document, "rplay").click();
+        queued.splice(0).forEach((tick) => tick(window.performance.now() + 100));
+        button(document, "rplay").click();
+        return atOf(document) - 2.3;
+      };
+      // The picture at 2.3 s lasts 0.03 s, so 0.1 s of playback near the click covers a tenth as much.
+      expect(played(true)).toBeCloseTo(0.01, 2);
+      expect(played(false)).toBeCloseTo(0.1, 1);
+    });
+
+    it("hides the interaction while its picture is still loading", async () => {
+      const { document } = withActs([click], replay.frames, "&s=1&tab=replay&at=2.40");
+      const frame = document.querySelector(".stage .frame") as HTMLElement;
+      expect(frame.classList.contains("pending")).toBe(false); // a quick swap does not flicker
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(frame.classList.contains("pending")).toBe(true);
+      const img = document.querySelector(".stage img") as HTMLImageElement;
+      img.dispatchEvent(new (document.defaultView as unknown as typeof globalThis).Event("load"));
+      expect(frame.classList.contains("pending")).toBe(false);
+      expect(img.style.width).toBe("100%");
+    });
+
+    it("says why a recorded screen video can't be shown, in the replay and the step's screen", () => {
+      const clip = { path: "artifacts/replay/000000.mp4" };
+      const frames = [placed(0, "0", { ...clip, offset: 0 }), placed(2.6, "1", { ...clip, offset: 2.6, after: [2] })];
+      const { document, texts, window } = withActs([click], frames, "&s=1&tab=replay&at=2.40");
+      document.querySelector(".stage video")?.dispatchEvent(new window.Event("error"));
+      expect(texts(".stage .media-error")).toEqual([
+        "The recorded screen can't be shown here: the video could not be loaded. Open the report's index.html in a web browser to watch it.",
+      ]);
+      expect((document.querySelector(".stage .frame") as HTMLElement).hidden).toBe(true);
+      const summary = withActs([click], frames, "&s=1");
+      summary.document.querySelector(".shot video")?.dispatchEvent(new summary.window.Event("error"));
+      expect(summary.document.querySelector(".shot video")).toBeNull();
+      expect(summary.texts(".shot .still-error")).toEqual(["The recorded screen can't be shown here. Open the report in a web browser to see it."]);
+    });
+
+    it("counts the keys typed as characters without saying which", () => {
+      const unplaced = replay.frames.map(({ time, path }) => ({ time, path }));
+      const typed = { time: 1002.8, kind: "keys", count: 7 };
+      expect(withActs([typed], unplaced, "&s=1&tab=replay&at=2.40").texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Press 7 keys"]);
+      const shortcut = { time: 1002.8, kind: "keys", keys: "Ctrl+S" };
+      expect(withActs([shortcut], unplaced, "&s=1&tab=replay&at=2.40").texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Press Ctrl+S"]);
     });
   });
 });

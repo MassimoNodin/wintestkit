@@ -392,11 +392,26 @@ def hold_modifiers(modifiers: tuple[int, ...]) -> Generator[None]:
         _release_quietly(_modifier_events(modifiers, True))
 
 
+_CHARACTER_KEYS = frozenset({0x20, 0xBB, 0xBC, 0xBD, 0xBE, *range(0x30, 0x3A), *range(0x41, 0x5B)})
+_COMMAND_MODIFIERS = frozenset({0x11, 0x12, 0x5B})  # Ctrl, Alt, Win: not Shift
+
+
+def _types_characters(combo: KeyCombo) -> bool:
+    """Whether the press would type a character, which a sequence could spell a secret with."""
+    __tracebackhide__ = True
+    return combo.key in _CHARACTER_KEYS and not _COMMAND_MODIFIERS.intersection(combo.modifiers)
+
+
 def press(keys: str) -> None:
     """Press key combos such as ``"Ctrl+S"`` or ``"Ctrl+A Delete"``."""
     __tracebackhide__ = True
     combos = parse_keys(keys)
-    runtime.record_interaction("keys", keys=" ".join(keys.split()))
+    # Shortcuts and named keys are recorded as written; presses that type characters are only
+    # counted, like typed text.
+    if any(_types_characters(combo) for combo in combos):
+        runtime.record_interaction("keys", count=len(combos))
+    else:
+        runtime.record_interaction("keys", keys=" ".join(keys.split()))
     for combo in combos:
         events = [_key_event(vk, up=False) for vk in combo.modifiers]
         events.append(_key_event(combo.key, up=False))

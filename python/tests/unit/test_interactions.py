@@ -105,6 +105,27 @@ def test_input_records_where_and_what_without_typed_text(sent: list[int]) -> Non
     assert sent
 
 
+@pytest.mark.parametrize(
+    ("keys", "recorded"),
+    [
+        (
+            "Ctrl+S Alt+F4 Win+R Shift+Tab F5 Enter",
+            {"keys": "Ctrl+S Alt+F4 Win+R Shift+Tab F5 Enter"},
+        ),
+        ("h u n t e r 2", {"count": 7}),  # spells a secret one key at a time
+        ("Shift+A Enter", {"count": 2}),  # Shift still types a character
+        ("space", {"count": 1}),
+        ("Ctrl+Shift+period minus", {"count": 2}),
+    ],
+)
+def test_key_presses_that_type_characters_are_only_counted(
+    sent: list[int], keys: str, recorded: dict[str, object]
+) -> None:
+    with runtime.step("press", "keyboard", "") as record:
+        input.press(keys)
+    assert interactions(record) == [{"kind": "keys", **recorded}]
+
+
 def test_actions_record_the_element_they_act_on(
     sent: list[int], monkeypatch: pytest.MonkeyPatch
 ) -> None:

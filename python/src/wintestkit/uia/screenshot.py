@@ -324,6 +324,19 @@ def capture_app_frame(hwnd: int, expected_pid: int | None = None) -> AppFrame | 
     return _compose(layers)
 
 
+def capture_app_window(hwnd: int, expected_pid: int | None = None) -> bytes | None:
+    """Like :func:`capture_window`, with the popups the window owns drawn on top.
+
+    Where a popup reaches past the window, the picture grows to cover it and the area no window
+    covers is transparent.
+    """
+    frame = capture_app_frame(hwnd, expected_pid)
+    if frame is None:
+        return None
+    rect, rgb, alpha = frame
+    return encode_webp(rect.width, rect.height, rgb, alpha)
+
+
 def _compose(layers: list[tuple[Rect, bytes]]) -> AppFrame:
     """Paint each layer over the ones before it on one canvas covering all of them."""
     left = min(rect.left for rect, _ in layers)

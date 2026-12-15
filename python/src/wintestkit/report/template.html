@@ -282,6 +282,7 @@ h1,h2,h3,p{margin:0}
 .shot:hover{border-color:var(--focus)}
 .shot .frame{display:block}
 .shot .frame img,.shot .frame video{display:block;width:100%;height:auto}
+.shot .still-error{display:block;padding:24px 12px;color:var(--muted);text-align:center}
 .shot .cap{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;font-size:12px;color:var(--muted);background:var(--raised);border-top:1px solid var(--border)}
 .shot .cap span{display:inline-flex;align-items:center;gap:3px}
 details.full summary{cursor:pointer;color:var(--muted);font-size:12px}
@@ -370,6 +371,9 @@ pre.out{margin:0;padding:8px 10px;border:1px solid var(--border);border-radius:4
 .track .head::before{content:"";position:absolute;top:-2px;left:-4px;width:10px;height:10px;border-radius:50%;background:var(--strong)}
 /* What the step did, drawn on the frame in screen coordinates: the target, the point, a label. */
 .stage .frame{--act:#d6409f}
+.stage .frame.pending .acts{visibility:hidden}
+.stage .frame.pending img,.stage .frame.pending video{opacity:.6}
+.controls .actnav{display:inline-flex;align-items:center;gap:2px}
 .acts{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .acts .box{position:absolute;border:2px solid var(--act);border-radius:3px;box-shadow:0 0 0 1px #00000080}
 .acts .box.soon{border-style:dashed}
@@ -493,7 +497,8 @@ function image(path,alt){if(path&&typeof path==='object')return videoStill(path,
 const VIDEO_EPS=0.008;
 function videoStill({video,offset},alt){const src=safePath(video);if(!src)return null;
   const node=el('video',{src,preload:'metadata','aria-label':alt,muted:true,playsinline:true,disablepictureinpicture:true,
-    onloadedmetadata:()=>{node.currentTime=offset+VIDEO_EPS}});
+    onloadedmetadata:()=>{node.currentTime=offset+VIDEO_EPS},
+    onerror:()=>node.replaceWith(el('span',{class:'still-error',text:"The recorded screen can't be shown here. Open the report in a web browser to see it."}))});
   node.muted=true;return node}
 /* A picture the run saved opens in the same place as the report: as a tab in the report's own editor
    group in VS Code, or in this browser tab in a saved report. */
@@ -741,7 +746,7 @@ const hasOutput=test=>Object.values(test.out).some(lines=>lines.length);
 
 /* ---------- state and the address bar ---------- */
 const st={view:'overview',sel:null,step:0,tab:'summary',listTest:true,listOverview:false,narrow:false,collapsed:new Set(),q:'',folded:new Set(),cand:0,
-  treeKind:null,treeSel:null,treeQ:'',treeOpen:new Map(),revealTree:false,treeReveal:null,outKind:null,at:0,pos:0,playing:null,speed:1,spacing:'time',showActs:true,stepsW:null,stepsH:null};
+  treeKind:null,treeSel:null,treeQ:'',treeOpen:new Map(),revealTree:false,treeReveal:null,outKind:null,at:0,pos:0,playing:null,speed:1,spacing:'time',showActs:true,slowActs:true,stepsW:null,stepsH:null};
 const byId=id=>TEST_BY_ID.get(id);
 const cur=()=>byId(st.sel);
 const defaultStep=test=>test.failIdx>=0?test.failIdx:0;
@@ -1213,7 +1218,7 @@ function actLabel(act){const mods=typeof act.modifiers==='string'&&act.modifiers
   if(act.kind==='click'){const base={right:'Right-click',middle:'Middle-click'}[act.button]||'Click';return mods+(count===2&&base==='Click'?'Double-click':base+(count>1?` \u00d7${count}`:''))}
   if(act.kind==='drag')return mods+'Drag';
   if(act.kind==='scroll')return `Scroll ${act.horizontal?(amount>0?'right':'left'):(amount>0?'up':'down')} ${Math.abs(amount)}`;
-  if(act.kind==='keys')return typeof act.keys==='string'&&act.keys?'Press '+act.keys:'Press keys (hidden)';
+  if(act.kind==='keys')return typeof act.keys==='string'&&act.keys?'Press '+act.keys:Number(act.count)>0?'Press '+plural(count,'key'):'Press keys (hidden)';
   if(act.kind==='type')return 'Type '+plural(Math.max(0,Number(act.chars)||0),'character');
   return ACT_WORDS[act.kind]||cap(String(act.kind))}
 function actsAt(test,at){const acts=test.acts;let k=-1;
@@ -1248,6 +1253,22 @@ function paintActs(ui,test,frame){ui.acts.replaceChildren();
     kids.push(el('span',{class:'lbl',style,text:label}))}
   ui.acts.replaceChildren(...kids);
   return anchor?null:point?label+' (outside the recorded window)':label}
+/* Each action opens on the first frame recorded after it, before the next action, so a state that
+   lasted a moment (a list open between opening and picking from it) can be stopped on. With no such
+   frame it opens at the action itself: nothing is shown that wasn't recorded. */
+function actCue(test,k){const act=test.acts[k],limit=Math.min(test.acts[k+1]?.at??Infinity,act.at+ACT_HOLD);
+  const next=test.frames[frameAt(test.frames,act.at-1e-6)+1];
+  return next&&next.time<limit?Math.max(act.at,next.time):act.at}
+function actBy(direction){const test=cur();stopPlay();if(!test.acts.length)return;
+  const cues=test.acts.map((_,k)=>actCue(test,k));
+  const target=direction>0?cues.find(at=>at>st.at+1e-3):cues.filter(at=>at<st.at-1e-3).at(-1);
+  if(target==null)return;st.at=target;paintReplay({follow:true});writeHash()}
+/* Slow at actions: near an action, playback slows so each recorded picture stays up for at least
+   SLOW_SHOW seconds, then returns to the chosen speed. */
+const SLOW_SHOW=0.3,SLOW_BEFORE=0.1,SLOW_AFTER=0.6;
+function slowFactor(test,at){if(!st.slowActs||!test.acts.some(act=>at>=act.at-SLOW_BEFORE&&at<=act.at+SLOW_AFTER))return 1;
+  const k=frameAt(test.frames,at);if(k<0)return 1;
+  const lasts=(test.frames[k+1]?.time??Infinity)-test.frames[k].time;return Math.max(0.1,Math.min(1,lasts/SLOW_SHOW))}
 function placeFrame(img,frame){const v=frame.view,b=frame.box;
   if(!v){img.removeAttribute('style');return}
   Object.assign(img.style,{position:'absolute',left:(b.x-v.x)/v.w*100+'%',top:(b.y-v.y)/v.h*100+'%',width:b.w/v.w*100+'%',height:b.h/v.h*100+'%'})}
@@ -1257,25 +1278,30 @@ let replayUi=null;
 function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(test);
   st.at=Math.max(0,Math.min(total,Number.isFinite(st.at)?st.at:0));
   const now=el('span',{class:'nowstep'}),frame=el('span',{class:'frame',style:test._ratio?{'--ar':test._ratio}:null}),acts=el('span',{class:'acts','aria-hidden':'true'});
-  /* A placed frame moves to its place in the view once its picture has loaded, so the previous picture
-     is never stretched to the new place. An older recording takes the shape of its first picture. */
-  const img=el('img',{alt:'Recorded application window',onload:()=>{const shown=replayUi?.img===img?replayUi.shown:null;
-    if(shown?.view){placeFrame(img,shown);return}
-    if(img.naturalWidth&&img.naturalHeight){test._ratio=String(img.naturalWidth/img.naturalHeight);frame.style.setProperty('--ar',test._ratio)}}});
+  /* The frame asked for (`shown`) and the one on screen (`displayed`) differ while a picture loads or
+     the video seeks. A frame moves to its place in the view only once it is on screen, so the previous
+     picture is never stretched to the new place. An older recording takes the shape of its first picture. */
+  const img=el('img',{alt:'Recorded application window',onload:()=>{if(replayUi?.img!==img)return;const shown=replayUi.shown;
+    if(shown&&shown.offset==null&&img.getAttribute('src')===safePath(shown.path))displayed(replayUi,shown);
+    if(!shown?.view&&img.naturalWidth&&img.naturalHeight){test._ratio=String(img.naturalWidth/img.naturalHeight);frame.style.setProperty('--ar',test._ratio)}}});
   /* A whole-screen recording is a video: the player seeks it to each frame rather than playing it, so
      it follows the playhead at any speed or spacing. One seek runs at a time and the latest wins. */
+  const settle=()=>{if(replayUi?.video===video&&seekVideo()==='done'&&replayUi.shown?.offset!=null)displayed(replayUi,replayUi.shown)};
   const video=el('video',{hidden:true,preload:'auto',muted:true,playsinline:true,disablepictureinpicture:true,'aria-label':'Recorded screen',
-    onloadedmetadata:()=>seekVideo(),onseeked:()=>{if(!seekVideo()&&replayUi?.video===video&&replayUi.shown?.offset!=null)placeFrame(video,replayUi.shown)}});
+    onloadedmetadata:settle,onloadeddata:settle,onseeked:settle,onerror:()=>{if(replayUi?.video===video)videoFailed(replayUi)}});
   video.muted=true;
   function seekVideo(){const want=replayUi?.video===video?replayUi.want:null;
-    if(want==null||video.readyState<1||video.seeking||Math.abs(video.currentTime-want)<1e-3)return false;video.currentTime=want;return true}
+    if(want==null||video.readyState<1||video.seeking)return 'pending';
+    if(Math.abs(video.currentTime-want)>=1e-3){video.currentTime=want;return 'pending'}
+    return video.readyState<2?'pending':'done'}
+  const failed=el('div',{class:'empty media-error',hidden:true,role:'alert'});
   frame.append(img,video,acts,now);
-  const stage=el('div',{class:'stage'},test.frames.length?frame:[el('div',{class:'empty',text:test.replay?.error||'The replay has no images.'}),now]);
+  const stage=el('div',{class:'stage'},test.frames.length?[frame,failed]:[el('div',{class:'empty',text:test.replay?.error||'The replay has no images.'}),now]);
   const segs=el('div',{class:'segs'},...tops.map((top,k)=>el('i',{'data-i':top.i,class:top.status,title:`${top.i+1}. ${top.name}`,
     style:spaced?{left:k/tops.length*100+'%',width:`calc(${100/tops.length}% - 2px)`}:{left:top.at/total*100+'%',width:`calc(${top.dur/total*100}% - 2px)`}})));
   const head=el('div',{class:'head'}),ticks=el('div',{class:'ticks',hidden:!st.showActs},...test.acts.map(act=>el('i',{style:{left:posOf(test,act.at)*100+'%'}})));
   const track=el('div',{class:'track',role:'slider',tabindex:'0','aria-label':'Playback position','aria-valuemin':'0','aria-valuemax':total.toFixed(1),'data-k':'track',
-    onkeydown:event=>{if(event.key==='ArrowRight'||event.key==='ArrowLeft'){event.preventDefault();stepBy(event.key==='ArrowRight'?1:-1)}}},segs,ticks,head);
+    onkeydown:event=>{if(event.key==='ArrowRight'||event.key==='ArrowLeft'){event.preventDefault();(event.shiftKey?actBy:stepBy)(event.key==='ArrowRight'?1:-1)}}},segs,ticks,head);
   const fromPointer=event=>{const rect=track.getBoundingClientRect();if(rect.width>0)seek(atOf(test,(event.clientX-rect.left)/rect.width))};
   track.addEventListener('pointerdown',event=>{stopPlay();track.setPointerCapture?.(event.pointerId);fromPointer(event)});
   track.addEventListener('pointermove',event=>{if(track.hasPointerCapture?.(event.pointerId))fromPointer(event)});
@@ -1287,19 +1313,41 @@ function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(
     playButton,
     el('button',{class:'icon-btn',type:'button',title:'Next step (\u2192)','aria-label':'Next step','data-k':'rnext',onclick:()=>stepBy(1)},ic('chevron-right')),
     time,el('span',{class:'grow'}),
-    test.acts.length?el('button',{class:'btn secondary',type:'button','data-k':'racts','aria-pressed':String(st.showActs),title:'Show what each step clicked, typed or changed',
-      onclick:()=>{st.showActs=!st.showActs;refreshDetail({focus:'racts'})}},ic(st.showActs?'check':'target'),'Interactions'):null,
+    test.acts.length?el('span',{class:'actnav'},
+      el('button',{class:'icon-btn',type:'button',title:'Previous action (Shift+\u2190)','aria-label':'Previous action','data-k':'raprev',onclick:()=>actBy(-1)},ic('chevron-left')),
+      el('button',{class:'btn secondary',type:'button','data-k':'racts','aria-pressed':String(st.showActs),title:'Show what each step clicked, typed or changed',
+        onclick:()=>{st.showActs=!st.showActs;refreshDetail({focus:'racts'})}},ic(st.showActs?'check':'target'),'Interactions'),
+      el('button',{class:'icon-btn',type:'button',title:'Next action (Shift+\u2192)','aria-label':'Next action','data-k':'ranext',onclick:()=>actBy(1)},ic('chevron-right'))):null,
+    test.acts.length?el('button',{class:'btn secondary',type:'button','data-k':'rslow','aria-pressed':String(st.slowActs),
+      title:`While playing, keep each picture near an action up for at least ${SLOW_SHOW} s`,
+      onclick:()=>{st.slowActs=!st.slowActs;refreshDetail({focus:'rslow'})}},ic(st.slowActs?'check':'circle-large'),'Slow at actions'):null,
     tablist('Timeline spacing',[['time','Real time'],['steps','Even steps']].map(([key,label])=>({k:'sp-'+key,label,on:st.spacing===key,title:key==='time'?'Each step as long as it really took':'Every step the same width',onclick:()=>{if(st.spacing===key)return;st.spacing=key;refreshDetail({focus:'sp-'+key})}})),'seg small'),
     tablist('Playback speed',[0.5,1,2,4].map(value=>({k:'sv-'+value,label:value+'\u00d7',on:st.speed===value,onclick:()=>{st.speed=value;refreshDetail({focus:'sv-'+value})}})),'seg small')));
-  replayUi={test,img,video,seekVideo,frame,acts,now,head,track,time,playButton,segs,shown:null,want:null};
+  replayUi={test,img,video,seekVideo,failed,frame,acts,now,head,track,time,playButton,segs,shown:null,displayed:null,want:null,pendingTimer:null};
   paintReplay({force:true})}
+/* A frame is on screen: put it in its place and show what happened on it. The overlay is hidden while
+   a frame takes longer than PENDING_MS to arrive, so it never describes a picture still on its way;
+   quicker swaps keep it, so playback doesn't flicker. */
+const PENDING_MS=150;
+function displayed(ui,frame){ui.displayed=frame;placeFrame(frame.offset!=null?ui.video:ui.img,frame);pending(ui)}
+function pending(ui){const waiting=ui.displayed!==ui.shown;
+  if(!waiting){clearTimeout(ui.pendingTimer);ui.pendingTimer=null;ui.frame.classList.remove('pending');return}
+  if(ui.pendingTimer==null)ui.pendingTimer=setTimeout(()=>{ui.pendingTimer=null;if(ui.displayed!==ui.shown)ui.frame.classList.add('pending')},PENDING_MS)}
+function videoFailed(ui){const code=ui.video.error?.code,why={3:'the video could not be decoded',4:'this viewer cannot play H.264 video'}[code]||'the video could not be loaded';
+  ui.failed.textContent=`The recorded screen can't be shown here: ${why}. Open the report's index.html in a web browser to watch it.`;
+  ui.failed.hidden=false;ui.frame.hidden=true}
 /* Updates only the frame, playhead, clock and step selection, so playback doesn't rebuild the page. */
 function paintReplay({follow=false,force=false}={}){const ui=replayUi;if(!ui||ui.test!==cur()||!force&&!ui.track.isConnected)return;
   const test=ui.test,{total}=timeline(test),index=frameAt(test.frames,st.at),frame=test.frames[Math.max(0,index)];
-  if(frame){const src=safePath(frame.path),inVideo=frame.offset!=null,node=inVideo?ui.video:ui.img;ui.shown=frame;
+  if(frame&&frame!==ui.shown){const src=safePath(frame.path),inVideo=frame.offset!=null;ui.shown=frame;
     ui.img.hidden=inVideo;ui.video.hidden=!inVideo;
-    if(inVideo){ui.want=frame.offset+VIDEO_EPS;if(src&&ui.video.getAttribute('src')!==src)ui.video.setAttribute('src',src);else if(!ui.seekVideo())placeFrame(node,frame)}
-    else if(src&&ui.img.getAttribute('src')!==src)ui.img.setAttribute('src',src);else placeFrame(node,frame);
+    if(!inVideo){ui.failed.hidden=true;ui.frame.hidden=false}
+    if(inVideo){ui.want=frame.offset+VIDEO_EPS;
+      if(src&&ui.video.getAttribute('src')!==src){ui.failed.hidden=true;ui.frame.hidden=false;ui.video.setAttribute('src',src)}
+      else if(ui.seekVideo()==='done')displayed(ui,frame)}
+    else if(src&&ui.img.getAttribute('src')!==src)ui.img.setAttribute('src',src);
+    else if(ui.img.complete&&ui.img.naturalWidth)displayed(ui,frame);
+    if(ui.displayed!==frame)pending(ui);
     if(frame.view)ui.frame.style.setProperty('--ar',String(frame.view.w/frame.view.h));
     for(let next=Math.max(0,index)+1;next<Math.min(test.frames.length,index+30);next++)if(test.frames[next].offset==null)preload(test.frames[next].path)}
   const said=paintActs(ui,test,frame);
@@ -1318,7 +1366,7 @@ function stepBy(direction){const test=cur();stopPlay();const{marks,total}=timeli
   st.at=target??(direction>0?total:0);paintReplay({follow:true});writeHash()}
 function play(){const test=cur(),{total,tops}=timeline(test);if(st.at>=total-0.05)st.at=0;stopPlay();st.pos=posOf(test,st.at);let last=performance.now();
   /* Even steps: each top-level step plays for one second at 1x, however long it really took. */
-  const tick=now=>{const dt=Math.min(0.25,(now-last)/1000)*st.speed;last=now;
+  const tick=now=>{const dt=Math.min(0.25,(now-last)/1000)*st.speed*slowFactor(test,st.at);last=now;
     if(even(test)){st.pos=Math.min(1,st.pos+dt/tops.length);st.at=atOf(test,st.pos)}else st.at=Math.min(total,st.at+dt);
     if(st.at>=total-1e-6||even(test)&&st.pos>=1){st.at=total;st.playing=null;paintReplay({follow:true});writeHash();return}
     st.playing=raf(tick);paintReplay({follow:true})};
@@ -1326,7 +1374,7 @@ function play(){const test=cur(),{total,tops}=timeline(test);if(st.at>=total-0.0
 function stopPlay(){if(st.playing==null)return;cancelRaf(st.playing);st.playing=null;paintReplay();writeHash()}
 document.addEventListener('keydown',event=>{if(event.defaultPrevented||st.view!=='test'||st.tab!=='replay'||!replayUi?.track.isConnected||event.target.matches?.('input,textarea'))return;
   if(event.key===' '&&!event.target.matches?.('button,[role="slider"],[role="tab"],summary')){event.preventDefault();st.playing!=null?stopPlay():play()}
-  if((event.key==='ArrowLeft'||event.key==='ArrowRight')&&!event.target.closest?.('.steps,[role="tablist"],.uitree')){event.preventDefault();stepBy(event.key==='ArrowRight'?1:-1)}});
+  if((event.key==='ArrowLeft'||event.key==='ArrowRight')&&!event.target.closest?.('.steps,[role="tablist"],.uitree')){event.preventDefault();(event.shiftKey?actBy:stepBy)(event.key==='ArrowRight'?1:-1)}});
 
 /* ---------- render, keeping focus and scroll where the reader left them ---------- */
 function restoreFocus(key){if(!key)return;const node=[...document.querySelectorAll('[data-k]')].find(candidate=>candidate.dataset.k===key);

@@ -62,13 +62,16 @@ def relative_to_report(path: Path, report_dir: Path) -> str:
 
 
 def capture_step_screenshot(app: App | None, directory: Path, seq: int) -> Path | None:
-    """Screenshot of the application's main window after step ``seq``; never raises."""
+    """Screenshot of the application's main window and its open popups after step ``seq``.
+
+    Never raises.
+    """
     if app is None:
         return None
     try:
         from wintestkit.uia import screenshot
 
-        image = screenshot.capture_window(app.main_window().native_window_handle)
+        image = screenshot.capture_app_window(app.main_window().native_window_handle)
         if image is None:
             return None
         return screenshot.save(image, directory / "steps" / f"{seq}.webp")
@@ -95,7 +98,7 @@ def capture_failure(
             window = app.main_window()
             from wintestkit.uia import screenshot
 
-            image = screenshot.capture_window(window.native_window_handle)
+            image = screenshot.capture_app_window(window.native_window_handle)
             if image is not None:
                 artifacts.add_screenshot(screenshot.save(image, directory / "window.webp"))
         except Exception:

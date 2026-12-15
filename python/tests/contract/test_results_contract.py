@@ -24,7 +24,7 @@ def test_webp_screenshots_flow_through_results_and_events(
     runtime.reset()
     pixels = b"\x11\x77\xee"
     captured = encode_webp(1, 1, pixels)
-    monkeypatch.setattr(screenshot, "capture_window", lambda hwnd: captured)
+    monkeypatch.setattr(screenshot, "capture_app_window", lambda hwnd: captured)
     monkeypatch.setattr(screenshot, "capture_screen", lambda: captured)
     monkeypatch.setattr(treedump, "dump", lambda *args, **kwargs: "Window")
     pytester.makepyprojecttoml(

@@ -264,7 +264,10 @@ element lookup or a plain `assert`, is listed as the failed step, and the failur
 your code where it happened and the calls that led there, each with a button that opens it in the
 editor. Failure artifacts are stored under
 `wtk-report/artifacts/<test>/` (`window.webp`, `tree.txt`, `objects.json`). Set `screenshots_desktop: true` to also capture
-`desktop.webp`, which includes all applications visible on the desktop. Failure and step
+`desktop.webp`, which includes all applications visible on the desktop. `window.webp` and step
+screenshots show the app's main window with the windows it owns on top, such as an open drop-down
+list, menu or dialog, as window replays do; where one reaches past the main window the picture
+grows to include it, and the part no window covers is transparent. Failure and step
 screenshots, like replay frames, use lossless WebP with unchanged pixels and dimensions.
 Older PNG reports remain readable. Results are also saved
 as `wtk-report/results.json`.
@@ -330,19 +333,29 @@ recording's own clock, so the replay keeps the pace of the real run, including w
 screen does not change; the speed can be set from 0.5× to 4×. With **Real time** each step's
 segment on the timeline is as long as the step took, so the playhead moves at a constant speed;
 **Even steps** gives every step the same width and plays each one for a second at 1×. Drag or click
-the timeline, or use the arrow keys to move between steps, and Space to play or pause. This is
-visual replay, not an interactive UI Automation snapshot or an MP4 recording.
+the timeline, or use the arrow keys to move between steps, and Space to play or pause. This is a
+visual replay, not an interactive UI Automation snapshot.
 
 The replay also shows what each step did. A click is drawn where it happened, with an outline
 around the element it clicked and a label such as **Click**, **Right-click** or **Ctrl+Click**;
 drags, scrolls and hovers are drawn the same way. Steps that use no mouse are labelled on the
 element they changed: **Expand**, **Select**, **Toggle**, **Set value**, **Press Ctrl+S** or
-**Type 6 characters**. The typed text itself is never stored with the interaction, and keys
-pressed in a secret step are left out. Each interaction appears, dashed, just before it happens
-and stays until the next one; small marks above the timeline show when they happened, and
-**Interactions** turns them all off. Selecting a step starts the replay just before its first
-interaction rather than at the start of its wait. Recordings made by older versions play without
-these marks.
+**Type 6 characters**. The typed text itself is never stored with the interaction: a key press
+that types any character, such as `press("h u n t e r 2")`, is stored only as a count (**Press 7
+keys**), and keys pressed in a secret step are left out. Each interaction appears, dashed, just
+before it happens and stays until the next one; small marks above the timeline show when they
+happened, and **Interactions** turns them all off. Selecting a step starts the replay just before
+its first interaction rather than at the start of its wait. Recordings made by older versions play
+without these marks.
+
+The arrows beside **Interactions**, or Shift+← and Shift+→, move from one interaction to the next
+and stop on the first frame recorded after it, so a list that was open only for a moment can be
+looked at. When no frame was recorded before the next interaction, they stop on the interaction
+itself; the player never makes up a picture that wasn't recorded. **Slow at actions**, on by
+default, slows playback near each interaction so that every frame stays up for at least 0.3
+seconds. While a frame is still loading, its interaction marks are hidden, so they never describe
+a picture that isn't on screen yet. If the viewer can't play a whole-screen video, the **Replay**
+tab says why; open the report's `index.html` in a web browser to watch it.
 
 A step's **Summary** shows the first frame captured after the step ended, labelled **Screen after
 this step**. A recording from an older version has no such frame; its picture is the last frame
@@ -360,7 +373,9 @@ picture. A new video file starts when the screen size changes. When Windows has 
 whole-screen frames are saved as WebP images too. Older PNG recordings remain readable; failure
 and step screenshots also use WebP.
 The worker drops missed sampling ticks rather than building a queue, and stops at
-the per-test frame or byte limit. The report marks truncated and unavailable recordings.
+the per-test frame or byte limit. A video's size is only known about a second behind, so a
+whole-screen recording can pass the byte limit by about a second of video. The report marks
+truncated and unavailable recordings.
 Capture failures do not change the test outcome. Passing and skipped replays are deleted in
 `retain-on-failure` mode; failed tests and setup/teardown errors retain them.
 

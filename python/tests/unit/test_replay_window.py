@@ -127,6 +127,36 @@ def test_app_frame_grows_to_cover_a_popup_past_the_window(
     assert alpha == bytes([255] * 4 + [0] + [255] * 4 + [0] + [255] * 5 + [0, 0, 0, 255, 255])
 
 
+def test_app_window_picture_keeps_popups_and_clears_what_no_window_covers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shots = {1: _solid(Rect(0, 0, 4, 3), 10), 5: _solid(Rect(3, 2, 2, 2), 30)}
+    pids: list[int | None] = []
+
+    def frame(hwnd: int, pid: int | None = None, **_: object) -> tuple[Rect, bytes]:
+        pids.append(pid)
+        return shots[hwnd]
+
+    monkeypatch.setattr(screenshot, "capture_window_frame", frame)
+    monkeypatch.setattr(screenshot, "owned_popups", lambda hwnd, pid: [5])
+    monkeypatch.setattr(screenshot, "_see_through", lambda hwnd: False)
+    monkeypatch.setattr(win32, "window_pid", lambda hwnd: 100)
+    encoded = screenshot.capture_app_window(1)
+    assert encoded is not None
+    with Image.open(BytesIO(encoded)) as image:
+        assert image.size == (5, 4)
+        assert image.mode == "RGBA"
+        assert image.getpixel((4, 3)) == (30, 30, 30, 255)  # the popup, past the window
+        assert image.getpixel((4, 0))[3] == 0  # beside the window, above the popup
+        assert image.getpixel((0, 0)) == (10, 10, 10, 255)
+    assert pids == [None, 100]  # the popup must belong to the window's process
+    monkeypatch.setattr(screenshot, "owned_popups", lambda hwnd, pid: [])
+    with Image.open(BytesIO(screenshot.capture_app_window(1) or b"")) as image:
+        assert (image.size, image.mode) == ((4, 3), "RGB")  # no popup: as before
+    monkeypatch.setattr(screenshot, "capture_window_frame", lambda hwnd, pid, **_: None)
+    assert screenshot.capture_app_window(1) is None
+
+
 def test_see_through_popups_lose_their_clear_margin(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[int, int]] = []
 
