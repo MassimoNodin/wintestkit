@@ -18,12 +18,28 @@
       "required": ["time", "path"],
       "additionalProperties": false
     },
+    "ReplayAction": {
+      "type": "object",
+      "description": "The picture of the screen taken just before one interaction was sent.",
+      "properties": {
+        "step": { "type": "integer", "minimum": 1, "description": "The step's seq." },
+        "interaction": { "type": "integer", "minimum": 0, "description": "Index in the step's interactions." },
+        "at": { "type": "number", "minimum": 0, "description": "Seconds from the start of the replay when the input was sent." },
+        "before": { "type": "integer", "minimum": 0, "description": "Index in frames of the picture taken after the request and before the input." },
+        "capturedAt": { "type": "number", "minimum": 0 },
+        "outside": { "type": "boolean", "description": "The point acted on is not on any window in that picture." },
+        "missing": { "type": "string", "enum": ["timeout", "truncated", "stopped", "noFrame", "error"] }
+      },
+      "required": ["step", "interaction", "at"],
+      "additionalProperties": false
+    },
     "Replay": {
       "type": "object",
       "properties": {
         "startedAt": { "type": "number" },
         "duration": { "type": "number", "minimum": 0 },
         "frames": { "type": "array", "items": { "$ref": "results.schema.json#/$defs/ReplayFrame" } },
+        "actions": { "type": "array", "items": { "$ref": "results.schema.json#/$defs/ReplayAction" } },
         "truncated": { "type": "boolean" },
         "error": { "type": "string" }
       },

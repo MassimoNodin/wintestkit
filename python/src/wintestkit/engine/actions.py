@@ -140,6 +140,44 @@ def _note_target(rect: Rect | None) -> None:
         runtime.note_target(rect.left, rect.top, rect.width, rect.height)
 
 
+def _note_live(el: TargetElement) -> None:
+    """Note where ``el`` is now, read afresh, or that it is off screen or hidden.
+
+    For actions that need no visible area (patterns), whose element may have moved since it
+    was last read or may not be on screen at all.
+    """
+    __tracebackhide__ = True
+    with contextlib.suppress(Exception):
+        if isinstance(el, WpfElement):
+            state = el.client.state_get(el.ref, timeout_ms=2000, deadline=operation_deadline(2))
+            hidden = not state.visible or state.offscreen
+            bounds = state.bounds
+            rect = (
+                None
+                if bounds is None
+                else Rect(
+                    round(bounds.x),
+                    round(bounds.y),
+                    round(bounds.x + bounds.width) - round(bounds.x),
+                    round(bounds.y + bounds.height) - round(bounds.y),
+                )
+            )
+        else:
+            hidden, rect = el.is_offscreen, el.rect
+        if hidden:
+            runtime.note_target(0, 0, 0, 0, hidden=True)
+        else:
+            _note_target(rect)
+
+
+def note_action(el: TargetElement, kind: str) -> None:
+    """Record an action the test asked for that the engine performs without other input."""
+    __tracebackhide__ = True
+    if runtime.in_step():
+        _note_live(el)
+        runtime.record_interaction(kind)
+
+
 def _note_element(el: TargetElement) -> None:
     """Note ``el``'s rectangle for the replay; a rectangle that can't be read is left out."""
     __tracebackhide__ = True
@@ -154,8 +192,7 @@ def _wpf_act(
     __tracebackhide__ = True
     kind = _WPF_INTERACTIONS.get(verb)
     if kind is not None and runtime.in_step():
-        with contextlib.suppress(Exception):
-            _note_target(el.rect)
+        _note_live(el)
         runtime.record_interaction(kind)
     try:
         method = getattr(el.client, "act_" + verb)

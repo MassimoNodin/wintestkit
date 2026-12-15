@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from _pytest._code.code import ReprFileLocation, TerminalRepr
@@ -484,11 +484,7 @@ class _Controller:
             return
         run = self.runs.get(test_id)
         if run is not None and run.replay is not None:
-            from wintestkit.uia import win32
-
-            window = run.replay.window
-            if self.current is not None and (window is None or not win32.IsWindow(window)):
-                self._replay_window(run.replay, _funcarg(self.current, "app"))
+            self._refresh_replay_window(run.replay)
             run.replay.request_frame(record.seq)
         if (
             self.report_enabled
@@ -508,8 +504,27 @@ class _Controller:
     def _on_interaction(self, record: runtime.StepRecord, entry: dict[str, Any]) -> None:
         test_id = runtime.current_test()
         run = self.runs.get(test_id) if test_id else None
-        if run is not None and run.replay is not None:
-            run.replay.request_frame()
+        if run is None or run.replay is None:
+            return
+        # The window may have been replaced since the last step: find it before the picture.
+        self._refresh_replay_window(run.replay)
+        point: tuple[int, int] | None = None
+        x, y, target = entry.get("x"), entry.get("y"), entry.get("target")
+        if isinstance(x, int) and isinstance(y, int):
+            point = (x, y)
+        elif isinstance(target, dict):
+            box = cast(dict[str, int], target)
+            point = (box["left"] + box["width"] // 2, box["top"] + box["height"] // 2)
+        run.replay.capture_before(record.seq, len(record.interactions) - 1, point)
+
+    def _refresh_replay_window(self, replay: ReplayRecorder) -> None:
+        if self.current is None or replay.scope != "window":
+            return
+        from wintestkit.uia import win32
+
+        window = replay.window
+        if window is None or not win32.IsWindow(window):
+            self._replay_window(replay, _funcarg(self.current, "app"))
 
     def _on_log(self, entry: dict[str, Any]) -> None:
         test_id = runtime.current_test()

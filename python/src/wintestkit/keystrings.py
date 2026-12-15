@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
+from wintestkit import runtime
 from wintestkit.uia import input as keyboard
 
 __all__ = ["KeySegment", "parse_keys", "play_keys", "to_keys"]
@@ -181,12 +182,39 @@ def to_keys(text: str) -> str | None:
     return " ".join(result)
 
 
+def _record_presses(run: Sequence[KeySegment], held: Sequence[int]) -> None:
+    """Record a run of key combinations as one interaction, like :func:`keyboard.press` does.
+
+    Presses that type characters are only counted; shortcuts and named keys are named.
+    """
+    __tracebackhide__ = True
+    combos = [
+        replace(segment.combo, modifiers=(*held, *segment.combo.modifiers))
+        for segment in run
+        if segment.combo is not None
+    ]
+    if any(cast(Any, keyboard)._types_characters(combo) for combo in combos):
+        runtime.record_interaction("keys", count=len(combos))
+        return
+    names = {0x11: "Ctrl", 0x12: "Alt", 0x10: "Shift", 0x5B: "Win"}
+    keys = [
+        "+".join([*(names.get(modifier, "") for modifier in combo.modifiers), segment.text])
+        for segment, combo in zip(run, combos, strict=True)
+    ]
+    runtime.record_interaction("keys", keys=" ".join(keys))
+
+
 def play_keys(segments: Sequence[KeySegment]) -> None:
     """Send parsed segments to whatever has the keyboard focus; held modifiers are always freed."""
     __tracebackhide__ = True
     held: list[int] = []
     try:
-        for segment in segments:
+        for index, segment in enumerate(segments):
+            if segment.kind == "key" and (index == 0 or segments[index - 1].kind != "key"):
+                end = index
+                while end < len(segments) and segments[end].kind == "key":
+                    end += 1
+                _record_presses(segments[index:end], held)
             if segment.kind == "text":
                 keyboard.type_text(segment.text)
             elif segment.kind == "hold":

@@ -47,6 +47,26 @@ Captured = Picture | VideoFrame
 
 log = logging.getLogger("wintestkit.replay")
 
+#: How long an action waits for the picture taken before it, by recording scope. Past that the
+#: action goes ahead and the replay says the picture is missing.
+BEFORE_TIMEOUT = {"window": 0.25, "desktop": 0.5}
+#: How soon after an action starts the recorder samples again, for the picture of its result.
+AFTER_DELAY = 0.03
+
+
+class _Before:
+    """One action's request for the picture of the screen just before it."""
+
+    __slots__ = ("captured_at", "done", "frame", "missing", "outside", "point")
+
+    def __init__(self, point: tuple[int, int] | None) -> None:
+        self.point = point
+        self.done = False
+        self.frame: int | None = None
+        self.missing: str | None = None
+        self.outside = False
+        self.captured_at = 0.0
+
 
 def _next_tick(due: float, started: float, now: float, interval: float) -> float:
     """When the next regular sample is due, after a sample that started at ``started``.
@@ -99,6 +119,11 @@ class ReplayRecorder:
     Whole-screen recordings are H.264 video when Windows can encode it: each frame's ``path`` is
     the video and ``offset`` the second it appears at. A new video starts when the screen size
     changes. Without an encoder, frames are WebP pictures as for window recordings.
+
+    Each action of a step calls :meth:`capture_before` just before its input or pattern call. That
+    waits for a sample that started after the call, so the picture shows the screen as it was when
+    the action was sent, and lists the action in ``actions`` with the index of that frame
+    (``before``) or the reason there is none (``missing``).
     """
 
     def __init__(
@@ -131,6 +156,12 @@ class ReplayRecorder:
         self._taken: list[int] = []  # marks the sample in progress will place
         self._marks_lock = threading.Condition()
         self._samples = 0
+        self.actions: list[dict[str, Any]] = []
+        self._requests: list[_Before] = []
+        self._stalled_at: int | None = None  # samples done when a request last timed out
+        self._soon: float | None = None  # when to sample for the result of the last action
+        self._last_rect: Rect | None = None
+        self._last_alpha: bytes | None = None
         self._video: H264Writer | None = None
         self._last_video: VideoFrame | None = None
         self._video_start = 0.0
@@ -160,6 +191,90 @@ class ReplayRecorder:
             with self._marks_lock:
                 self._marks.append(step)
         self._wake.set()
+
+    def capture_before(
+        self, step: int, interaction: int, point: tuple[int, int] | None = None
+    ) -> None:
+        """Wait for a picture of the screen taken now, before an action sends its input.
+
+        ``step`` and ``interaction`` (its position in the step's interactions) name the action;
+        ``point`` is where it acts, to tell whether the picture covers it. A sample already
+        running when this is called cannot answer it: it may have started before the screen
+        reached its last state. Waits at most :data:`BEFORE_TIMEOUT`; after a timeout, later
+        actions don't wait again until the recorder has finished a sample.
+        """
+        request = _Before(point)
+        timeout = BEFORE_TIMEOUT.get(self.scope, BEFORE_TIMEOUT["window"])
+        with self._marks_lock:
+            if self._thread.ident is None or not self._thread.is_alive() or self._stop.is_set():
+                request.missing = "stopped"
+            elif self.truncated:
+                request.missing = "truncated"
+            elif self._stalled_at is not None and self._stalled_at == self._samples:
+                request.missing = "timeout"
+            else:
+                self._requests.append(request)
+                self._wake.set()
+                deadline = time.monotonic() + timeout
+                while not request.done and not self._stop.is_set():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not self._thread.is_alive():
+                        break
+                    self._marks_lock.wait(remaining)
+                if not request.done:
+                    # A sample finishing later must not answer it.
+                    with contextlib.suppress(ValueError):
+                        self._requests.remove(request)
+                    if self.truncated:
+                        request.missing = "truncated"
+                    elif self._stop.is_set() or not self._thread.is_alive():
+                        request.missing = "stopped"
+                    else:
+                        request.missing = "timeout"
+                        self._stalled_at = self._samples
+                else:
+                    self._stalled_at = None
+            entry: dict[str, Any] = {
+                "step": step,
+                "interaction": interaction,
+                "at": round(max(0.0, time.monotonic() - self.started), 4),
+            }
+            if request.frame is not None:
+                entry["before"] = request.frame
+                entry["capturedAt"] = round(request.captured_at, 4)
+                if request.outside:
+                    entry["outside"] = True
+            else:
+                entry["missing"] = request.missing or "noFrame"
+            self.actions.append(entry)
+            if request.missing != "stopped":
+                self._soon = self._clock() + AFTER_DELAY
+        self._wake.set()
+
+    def _answer(self, requests: list[_Before], shown: bool, failed: bool) -> None:
+        """Give the requests a sample claimed the frame it left last, or why there is none."""
+        captured_at = max(0.0, time.monotonic() - self.started)
+        for request in requests:
+            request.done = True
+            if shown and self.frames:
+                request.frame = len(self.frames) - 1
+                request.captured_at = captured_at
+                request.outside = not self._covers(request.point)
+            else:
+                request.missing = (
+                    "error" if failed else "truncated" if self.truncated else "noFrame"
+                )
+
+    def _covers(self, point: tuple[int, int] | None) -> bool:
+        """Whether the last picture shows ``point``: inside it and on a window it captured."""
+        rect = self._last_rect
+        if point is None or rect is None:
+            return True
+        x, y = point[0] - rect.left, point[1] - rect.top
+        if not (0 <= x < rect.width and 0 <= y < rect.height):
+            return False
+        alpha = self._last_alpha
+        return alpha is None or alpha[y * rect.width + x] != 0
 
     def flush(self, timeout: float = 1.0) -> None:
         """Wait up to ``timeout`` seconds for the frame shown after the steps that asked for one.
@@ -201,11 +316,17 @@ class ReplayRecorder:
         with self._marks_lock:
             marks, self._marks = self._marks, []
             self._taken = marks
-        shown = False
+            # Claimed before the capture starts, so the picture is newer than each request.
+            requests, self._requests = self._requests, []
+        shown = failed = False
         try:
             shown = self._sample_frame()
+        except BaseException:
+            failed = True
+            raise
         finally:
             with self._marks_lock:
+                self._answer(requests, shown, failed)
                 if marks and shown and self.frames:
                     self.frames[-1].setdefault("after", []).extend(marks)
                 elif marks:
@@ -227,6 +348,7 @@ class ReplayRecorder:
             # than hashing it.
             if captured == self._last_video:
                 return True
+            self._last_rect, self._last_alpha = captured.rect, None
             if self._video_failed:
                 self._last_video = None
             else:
@@ -238,15 +360,18 @@ class ReplayRecorder:
             captured = _rgb(captured)  # no encoder: this and later frames are pictures
         if isinstance(captured, ScreenFrame):
             placed = captured.rect
+            self._last_rect, self._last_alpha = captured.rect, captured.alpha
             digest = hashlib.sha256(
                 b"%d,%d,%d,%d," % (placed.left, placed.top, placed.width, placed.height)
                 + captured.rgb
                 + (captured.alpha or b"")
             ).digest()
         elif isinstance(captured, tuple):
+            self._last_rect = self._last_alpha = None
             width, height, rgb = captured
             digest = hashlib.sha256(b"%d,%d," % (width, height) + rgb).digest()
         else:
+            self._last_rect = self._last_alpha = None
             digest = hashlib.sha256(captured).digest()
         if digest == self._digest:
             return True
@@ -360,7 +485,11 @@ class ReplayRecorder:
                     self._initial_sample_done.set()
                 now = self._clock()
                 due = _next_tick(due, started, now, self.interval)
-                self._wake.wait(max(0.0, due - now))
+                soon = self._soon
+                if soon is not None and started >= soon:
+                    self._soon = soon = None
+                wake = due if soon is None else min(due, soon)
+                self._wake.wait(max(0.0, wake - now))
         finally:
             # The encoder belongs to this thread, so the video is finished here.
             self._close_video(max(0.0, time.monotonic() - self.started))
@@ -373,6 +502,8 @@ class ReplayRecorder:
             self._initial_sample_done.wait(timeout=max(0.0, deadline - time.monotonic()))
         self._stop.set()
         self._wake.set()
+        with self._marks_lock:
+            self._marks_lock.notify_all()
         if self._thread.ident is not None:
             self._thread.join(timeout=max(0.0, deadline - time.monotonic()))
         else:
@@ -382,6 +513,7 @@ class ReplayRecorder:
             "startedAt": self.started_at,
             "duration": duration,
             "frames": list(self.frames),
+            "actions": list(self.actions),
             "truncated": self.truncated,
         }
         error = self.error
@@ -402,5 +534,6 @@ class ReplayRecorder:
                 except OSError as exc:
                     log.warning("could not discard replay frame: %s", exc)
             result["frames"] = []
+            result["actions"] = []
         self._result = result
         return result

@@ -59,7 +59,9 @@ class StepRecord:
     group: bool = False
     interactions: list[dict[str, Any]] = field(default_factory=lambda: [])
     # The screen rectangle of the element the next interaction acts on (left, top, width, height).
-    pending_target: tuple[int, int, int, int] | None = field(default=None, repr=False)
+    pending_target: tuple[int, int, int, int] | Literal["hidden"] | None = field(
+        default=None, repr=False
+    )
 
     def set_arguments(self, args: Mapping[str, Any], *, secret: bool) -> None:
         __tracebackhide__ = True
@@ -150,8 +152,6 @@ def record_backend(element: object) -> None:
         record.backend = "wpf" if isinstance(element, WpfElement) else "uia"
 
 
-# A step that loops (a long drag, a scroll until found) keeps its first interactions only.
-MAX_INTERACTIONS = 100
 InteractionListener = Callable[["StepRecord", dict[str, Any]], None]
 _interaction_listeners: list[InteractionListener] = []
 
@@ -162,33 +162,42 @@ def in_step() -> bool:
     return _current_step.get() is not None
 
 
-def note_target(left: int, top: int, width: int, height: int) -> None:
-    """Remember the screen rectangle the current step's next interaction acts on."""
+def note_target(left: int, top: int, width: int, height: int, *, hidden: bool = False) -> None:
+    """Remember the screen rectangle the current step's next interaction acts on.
+
+    ``hidden`` says the element was off screen or not visible (a pattern can act on such an
+    element), so the replay doesn't point at where it would be.
+    """
     __tracebackhide__ = True
     record = _current_step.get()
-    if record is not None and width > 0 and height > 0:
+    if record is None:
+        return
+    if hidden:
+        record.pending_target = "hidden"
+    elif width > 0 and height > 0:
         record.pending_target = (int(left), int(top), int(width), int(height))
 
 
 def record_interaction(kind: str, **details: Any) -> None:
     """Record what the current step is about to do to the screen (a click, keys, a pattern).
 
-    Called just before the input or pattern call, so ``time`` precedes its effect. The target
-    noted with :func:`note_target` is attached and then forgotten. Details that are ``None`` are
-    left out; keys pressed during a sensitive step are never stored.
+    Called just before the input or pattern call. Listeners run first (the replay waits there
+    for a picture of the screen as it is), then ``time`` is set, so it is when the input was
+    sent. The target noted with :func:`note_target` is attached and then forgotten. Details that
+    are ``None`` are left out; keys pressed during a sensitive step are never stored.
     """
     __tracebackhide__ = True
     record = _current_step.get()
     if record is None:
         return
     target, record.pending_target = record.pending_target, None
-    if len(record.interactions) >= MAX_INTERACTIONS:
-        return
     entry: dict[str, Any] = {"time": time.time(), "kind": kind}
     for key, value in details.items():
         if value is not None and not (key == "keys" and record.sensitive):
             entry[key] = value
-    if target is not None:
+    if target == "hidden":
+        entry["hidden"] = True
+    elif target is not None:
         entry["target"] = dict(zip(("left", "top", "width", "height"), target, strict=True))
     record.interactions.append(entry)
     with _lock:
@@ -198,6 +207,7 @@ def record_interaction(kind: str, **details: Any) -> None:
             listener(record, entry)
         except Exception:
             log.exception("interaction listener %r failed", listener)
+    entry["time"] = time.time()
 
 
 def add_interaction_listener(fn: InteractionListener) -> Callable[[], None]:

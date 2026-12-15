@@ -340,22 +340,42 @@ The replay also shows what each step did. A click is drawn where it happened, wi
 around the element it clicked and a label such as **Click**, **Right-click** or **Ctrl+Click**;
 drags, scrolls and hovers are drawn the same way. Steps that use no mouse are labelled on the
 element they changed: **Expand**, **Select**, **Toggle**, **Set value**, **Press Ctrl+S** or
-**Type 6 characters**. The typed text itself is never stored with the interaction: a key press
-that types any character, such as `press("h u n t e r 2")`, is stored only as a count (**Press 7
-keys**), and keys pressed in a secret step are left out. Each interaction appears, dashed, just
-before it happens and stays until the next one; small marks above the timeline show when they
-happened, and **Interactions** turns them all off. Selecting a step starts the replay just before
-its first interaction rather than at the start of its wait. Recordings made by older versions play
-without these marks.
+**Type 6 characters**, **Focus** or **Scroll into view**. The typed text itself is never stored
+with the interaction: a key press that types any character, such as `press("h u n t e r 2")`, is
+stored only as a count (**Press 7 keys**), and keys pressed in a secret step are left out. Every
+interaction of a step is kept, however many there are.
+
+Each interaction is shown against a picture of the screen taken for it: before its input or
+pattern call goes out, the action waits until the recorder has taken a new picture, one started
+after the action asked, so it shows the element as it was when it was acted on: an item in a list
+that has just opened, a menu entry, a field before it was typed into. The picture is taken after
+the action has found its element and waited for it to be ready, and before any input is sent.
+The interaction is drawn only on that picture, dashed from the moment it was taken and solid once
+the input went out; when the next recorded picture (the result) appears, the marks go and the
+caption names the action it followed. Small marks above the timeline show when interactions
+happened, and **Interactions** turns them all off. Selecting a step starts the replay at its first
+interaction.
+
+When an interaction has no picture of its own, the caption says so and nothing is drawn: the
+recorder took longer than 0.25 seconds (0.5 seconds for a whole-screen recording) to take it, the
+recording had reached its size limit, or nothing could be captured. The action still runs; a
+missing picture never stops or fails a test. After a timeout, later actions don't wait again
+until the recorder has caught up. An element a pattern acts on while it isn't visible (an item of
+a closed list, or one still sliding into view, for example) is named in the caption rather than
+pointed at, and so is an action whose point isn't on any window in the picture. The picture shows what was on the
+screen when it was taken: if the application hadn't finished drawing the element yet, the
+replay shows that too.
+
+Waiting for these pictures makes each action a little slower while recording: about the time one
+capture takes, typically 10–30 ms for a window and 80–100 ms for a whole screen. Rapid sequences
+run slightly slower when a replay is recorded than when it isn't.
 
 The arrows beside **Interactions**, or Shift+← and Shift+→, move from one interaction to the next
-and stop on the first frame recorded after it, so a list that was open only for a moment can be
-looked at. When no frame was recorded before the next interaction, they stop on the interaction
-itself; the player never makes up a picture that wasn't recorded. **Slow at actions**, on by
-default, slows playback near each interaction so that every frame stays up for at least 0.3
-seconds. While a frame is still loading, its interaction marks are hidden, so they never describe
-a picture that isn't on screen yet. If the viewer can't play a whole-screen video, the **Replay**
-tab says why; open the report's `index.html` in a web browser to watch it.
+and stop on its picture. **Slow at actions**, on by default, stops playback for 0.6 seconds on each
+interaction's picture once it is on screen, and slows playback near each interaction so that
+other short-lived frames stay up for at least 0.3 seconds. While a frame is still loading, nothing
+is drawn on it. If the viewer can't play a whole-screen video, the **Replay** tab says why; open
+the report's `index.html` in a web browser to watch it.
 
 A step's **Summary** shows the first frame captured after the step ended, labelled **Screen after
 this step**. A recording from an older version has no such frame; its picture is the last frame
@@ -364,7 +384,7 @@ step acted.
 
 Recording is off by default for `pytest` and `wtk run` (runs started from the VS Code Testing view
 turn it on unless a replay mode is set) and independent of the existing screenshots setting. A background
-worker targets 15 frames per second, with additional capture requests after actions. It keeps
+worker targets 15 frames per second, plus a picture before each action and one shortly after it. It keeps
 only changed frames as lossless WebP images (`replay/*.webp`), preserving their original pixels
 and dimensions. Whole-screen recordings are saved as H.264 video instead (`replay/*.mp4`), made
 with the encoder built into Windows, because a whole screen takes far longer to save as a

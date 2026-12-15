@@ -1259,6 +1259,7 @@ export interface ProtocolContracts {
   ReleaseResult?: ReleaseResult;
   Relocation?: Relocation;
   Replay?: Replay;
+  ReplayAction?: ReplayAction;
   ReplayFrame?: ReplayFrame;
   RequestEnvelope?: RequestEnvelope;
   ResolveParams?: ResolveParams;
@@ -3756,7 +3757,9 @@ export interface Interaction {
     | "removeFromSelection"
     | "expand"
     | "collapse"
-    | "setValue";
+    | "setValue"
+    | "focus"
+    | "scrollIntoView";
   x?: number;
   y?: number;
   toX?: number;
@@ -3769,6 +3772,10 @@ export interface Interaction {
   keys?: string;
   chars?: number;
   target?: Rect;
+  /**
+   * The element was off screen or not visible when acted on (a pattern needs no visible area).
+   */
+  hidden?: boolean;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -4200,6 +4207,7 @@ export interface Replay {
   startedAt: number;
   duration: number;
   frames: ReplayFrame[];
+  actions?: ReplayAction[];
   truncated: boolean;
   error?: string;
 }
@@ -4216,6 +4224,36 @@ export interface ReplayFrame {
   width?: number;
   height?: number;
   after?: number[];
+}
+/**
+ * The picture of the screen taken just before one interaction was sent.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "ReplayAction".
+ */
+export interface ReplayAction {
+  /**
+   * The step's seq.
+   */
+  step: number;
+  /**
+   * Index in the step's interactions.
+   */
+  interaction: number;
+  /**
+   * Seconds from the start of the replay when the input was sent.
+   */
+  at: number;
+  /**
+   * Index in frames of the picture taken after the request and before the input.
+   */
+  before?: number;
+  capturedAt?: number;
+  /**
+   * The point acted on is not on any window in that picture.
+   */
+  outside?: boolean;
+  missing?: "timeout" | "truncated" | "stopped" | "noFrame" | "error";
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

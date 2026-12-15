@@ -543,3 +543,145 @@ def test_flush_gives_up_when_nothing_can_be_captured(tmp_path: Path) -> None:
     replay.flush(timeout=5)
     assert time.monotonic() - started < 2
     replay.stop()
+
+
+# -- the picture before each action ---------------------------------------------------------------
+
+RED, GREEN, BLUE = b"\xff\x00\x00", b"\x00\xff\x00", b"\x00\x00\xff"
+
+
+def _color(tmp_path: Path, frame: dict[str, object]) -> bytes:
+    with Image.open(tmp_path / str(frame["path"])) as image:
+        return bytes(image.convert("RGB").getpixel((0, 0)))  # type: ignore[arg-type]
+
+
+class _Screen:
+    """A one-pixel screen an action changes the moment it is sent."""
+
+    def __init__(self, color: bytes) -> None:
+        self.color = color
+
+    def capture(self) -> tuple[int, int, bytes]:
+        return (1, 1, self.color)
+
+
+def test_an_action_is_shown_against_the_screen_before_its_input(tmp_path: Path) -> None:
+    screen = _Screen(RED)
+    replay = ReplayRecorder(tmp_path, tmp_path, fps=0.2, capture=screen.capture)
+    replay.start()
+    assert replay._initial_sample_done.wait(2)
+    screen.color = GREEN  # a list opens: no regular tick will catch it for five seconds
+    replay.capture_before(4, 0, None)
+    screen.color = BLUE  # the click picks from the list and it closes at once
+    deadline = time.monotonic() + 2
+    while len(replay.frames) < 3 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    result = replay.stop()
+    (action,) = result["actions"]
+    assert action["step"] == 4 and action["interaction"] == 0
+    assert _color(tmp_path, result["frames"][action["before"]]) == GREEN
+    assert action["capturedAt"] <= action["at"]
+    # The result is sampled soon after, without waiting for the next tick.
+    after = [frame for frame in result["frames"] if frame["time"] >= action["at"]]
+    assert after and _color(tmp_path, after[0]) == BLUE
+
+
+def test_a_sample_already_running_cannot_answer_an_action(tmp_path: Path) -> None:
+    screen = _Screen(RED)
+    entered, release = threading.Event(), threading.Event()
+    calls = 0
+
+    def capture() -> tuple[int, int, bytes]:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            entered.set()
+            assert release.wait(2)
+            return (1, 1, RED)  # started before the screen reached its last state
+        return screen.capture()
+
+    replay = ReplayRecorder(tmp_path, tmp_path, fps=0.2, capture=capture)
+    replay.start()
+    assert replay._initial_sample_done.wait(2)
+    replay.request_frame()
+    assert entered.wait(2)
+    screen.color = GREEN
+    waiter = threading.Thread(target=replay.capture_before, args=(1, 0, None))
+    waiter.start()
+    deadline = time.monotonic() + 2
+    while not replay._requests and time.monotonic() < deadline:
+        time.sleep(0.001)
+    release.set()
+    waiter.join(2)
+    result = replay.stop()
+    (action,) = result["actions"]
+    assert _color(tmp_path, result["frames"][action["before"]]) == GREEN
+
+
+def test_a_late_picture_never_answers_an_action_that_gave_up(tmp_path: Path) -> None:
+    stuck, release = threading.Event(), threading.Event()
+    calls = 0
+
+    def capture() -> tuple[int, int, bytes]:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            stuck.set()
+            assert release.wait(5)
+        return (1, 1, bytes([calls, 0, 0]))
+
+    replay = ReplayRecorder(tmp_path, tmp_path, fps=0.2, capture=capture)
+    replay.start()
+    assert replay._initial_sample_done.wait(2)
+    started = time.monotonic()
+    replay.capture_before(1, 0, None)
+    assert stuck.is_set()
+    assert 0.2 <= time.monotonic() - started < 1
+    started = time.monotonic()
+    replay.capture_before(1, 1, None)  # the recorder is still stuck: don't wait again
+    assert time.monotonic() - started < 0.1
+    release.set()
+    deadline = time.monotonic() + 2
+    while replay._samples < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    replay.capture_before(2, 0, None)  # it moved on: wait again
+    result = replay.stop()
+    assert [action.get("missing") for action in result["actions"]] == ["timeout", "timeout", None]
+    assert "before" in result["actions"][2]
+
+
+def test_an_action_says_when_the_picture_does_not_show_where_it_acts(tmp_path: Path) -> None:
+    # A window 2x1 wide with a popup area no window covered (alpha 0) on the right.
+    frame = ScreenFrame(Rect(10, 10, 2, 1), RED + RED, b"\xff\x00")
+    replay = ReplayRecorder(tmp_path, tmp_path, fps=0.2, capture=lambda: frame)
+    replay.start()
+    assert replay._initial_sample_done.wait(2)
+    replay.capture_before(1, 0, (10, 10))
+    replay.capture_before(1, 1, (11, 10))  # on the uncovered area
+    replay.capture_before(1, 2, (50, 50))  # outside the picture
+    replay.capture_before(1, 3, None)  # no point: nothing to check
+    result = replay.stop()
+    assert [action.get("outside", False) for action in result["actions"]] == [
+        False,
+        True,
+        True,
+        False,
+    ]
+
+
+def test_actions_without_a_recording_say_why(tmp_path: Path) -> None:
+    replay = ReplayRecorder(tmp_path, tmp_path, capture=lambda: (1, 1, RED))
+    replay.capture_before(1, 0, None)  # never started
+    started = ReplayRecorder(tmp_path / "b", tmp_path, fps=30, capture=lambda: None)
+    started.start()
+    started.capture_before(2, 0, None)  # nothing can be captured
+    assert [a["missing"] for a in replay.stop()["actions"]] == ["stopped"]
+    assert [a["missing"] for a in started.stop()["actions"]] == ["noFrame"]
+
+
+def test_a_discarded_recording_drops_its_actions(tmp_path: Path) -> None:
+    replay = ReplayRecorder(tmp_path, tmp_path, fps=0.2, capture=lambda: (1, 1, RED))
+    replay.start()
+    replay.capture_before(1, 0, None)
+    result = replay.stop(discard=True)
+    assert result["frames"] == [] and result["actions"] == []

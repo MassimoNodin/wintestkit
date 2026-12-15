@@ -408,6 +408,7 @@ def definition_examples() -> dict[str, dict[str, Any]]:
                 "truncated": False,
             },
             "ReplayFrame": results["tests"][0]["replay"]["frames"][1],
+            "ReplayAction": {"step": 1, "interaction": 0, "at": 0.4, "before": 2},
         },
         "rpc.schema.json": rpc,
     }
@@ -654,6 +655,23 @@ def test_interactions_and_placed_frames(validate: Validate) -> None:
     ):
         with pytest.raises(ValidationError):
             validate("results.schema.json", "ReplayFrame", invalid_frame)
+    action = {"step": 3, "interaction": 0, "at": 1.25}
+    for valid in (
+        {**action, "before": 4, "capturedAt": 1.2, "outside": True},
+        {**action, "missing": "timeout"},
+    ):
+        validate("results.schema.json", "ReplayAction", valid)
+    for invalid_action in (
+        {**action, "missing": "late"},
+        {**action, "before": -1},
+        {"step": 3, "at": 1.25},
+        {**action, "frame": 4},
+    ):
+        with pytest.raises(ValidationError):
+            validate("results.schema.json", "ReplayAction", invalid_action)
+    hidden = {"time": 1.0, "kind": "scrollIntoView", "hidden": True}
+    validate("step.schema.json", "Interaction", hidden)
+    validate("step.schema.json", "Interaction", {"time": 1.0, "kind": "focus"})
 
 
 def test_report_metadata_fields(validate: Validate) -> None:

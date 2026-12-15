@@ -1,5 +1,6 @@
 """What a step did to the screen, recorded for the replay: no real input is sent."""
 
+import itertools
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -61,12 +62,29 @@ def test_an_empty_target_is_not_noted() -> None:
     assert interactions(record) == [{"kind": "invoke"}]
 
 
-def test_a_long_step_keeps_its_first_interactions() -> None:
+def test_a_long_step_keeps_every_interaction() -> None:
     with runtime.step("drag", "A.b", "") as record:
-        for x in range(runtime.MAX_INTERACTIONS + 5):
+        for x in range(250):
             runtime.record_interaction("hover", x=x, y=0)
-    assert len(record.interactions) == runtime.MAX_INTERACTIONS
-    assert record.interactions[-1]["x"] == runtime.MAX_INTERACTIONS - 1
+    assert [entry["x"] for entry in record.interactions] == list(range(250))
+
+
+def test_an_interaction_is_timed_when_its_input_is_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = itertools.count(100.0)
+    monkeypatch.setattr(runtime.time, "time", lambda: float(next(clock)))
+    heard: list[float] = []
+    # A listener (the replay) may wait before the input goes out.
+    runtime.add_interaction_listener(lambda record, entry: heard.append(entry["time"]))
+    with runtime.step("click", "A.b", "") as record:
+        runtime.record_interaction("click", x=1, y=2)
+    assert record.interactions[0]["time"] > heard[0]
+
+
+def test_an_element_off_screen_is_marked_hidden_not_pointed_at() -> None:
+    with runtime.step("select", "A.b", "") as record:
+        runtime.note_target(5, 6, 7, 8, hidden=True)
+        runtime.record_interaction("select")
+    assert interactions(record) == [{"kind": "select", "hidden": True}]
 
 
 def test_keys_of_a_sensitive_step_are_never_stored() -> None:
@@ -170,4 +188,40 @@ def test_pattern_calls_are_recorded_with_the_element(monkeypatch: pytest.MonkeyP
     assert calls == ["Invoke"]
     assert interactions(record) == [
         {"kind": "invoke", "target": {"left": 1, "top": 2, "width": 3, "height": 4}}
+    ]
+
+
+def test_key_strings_record_each_run_of_presses(sent: list[int]) -> None:
+    from wintestkit.keystrings import parse_keys, play_keys
+
+    with runtime.step("keys", "keyboard", "") as record:
+        play_keys(parse_keys("^s[Enter]abc[Tab]"))
+    with runtime.step("keys", "keyboard", "") as typed:
+        play_keys(parse_keys("[Enter]!a[Tab]"))  # Shift+A types a character
+    assert interactions(record) == [
+        {"kind": "keys", "keys": "Ctrl+S Enter"},
+        {"kind": "type", "chars": 3},
+        {"kind": "keys", "keys": "Tab"},
+    ]
+    assert interactions(typed) == [{"kind": "keys", "count": 3}]
+
+
+def test_scroll_focus_and_scroll_into_view_are_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Pattern:
+        def Scroll(self, horizontal: object, vertical: object) -> None:
+            pass
+
+    monkeypatch.setattr(patterns, "_pattern", lambda el, name: Pattern())
+    pane = FakeElement("Pane", rect=Rect(1, 2, 3, 4))
+    hidden = FakeElement("ListItem", rect=Rect(1, 2, 3, 4))
+    hidden.is_offscreen = True
+    with runtime.step("scroll", "A.b", "") as record:
+        patterns.scroll(pane, vertical="small_inc")
+        actions.note_action(pane, "focus")
+        actions.note_action(hidden, "scrollIntoView")
+    rect = {"left": 1, "top": 2, "width": 3, "height": 4}
+    assert interactions(record) == [
+        {"kind": "scroll", "target": rect},
+        {"kind": "focus", "target": rect},
+        {"kind": "scrollIntoView", "hidden": True},
     ]

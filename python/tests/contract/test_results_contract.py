@@ -175,6 +175,10 @@ from wintestkit import runtime
 def test_ok():
     with runtime.step("wait", "Main", "Window", {}):
         time.sleep(0.06)
+        runtime.note_target(0, 0, 1, 1)
+        runtime.record_interaction("click", x=0, y=0)
+        runtime.note_target(0, 0, 1, 1)
+        runtime.record_interaction("invoke")  # placed by its target alone
 def test_failure():
     time.sleep(0.06)
     assert False, "replay failure"
@@ -206,6 +210,16 @@ def test_setup_error(broken): pass
             assert len(replay["frames"]) == 1
             assert replay["duration"] >= 0.04
             assert (pytester.path / "wtk-report" / replay["frames"][0]["path"]).is_file()
+            if test["name"] == "test_ok":
+                # The click waited for a picture of the screen before it was sent.
+                assert [
+                    (a["step"], a["interaction"], a.get("before")) for a in replay["actions"]
+                ] == [
+                    (1, 0, 0),
+                    (1, 1, 0),
+                ]
+            else:
+                assert replay["actions"] == []
     expected = 3 if mode == "on" else 2
     assert len(list((pytester.path / "wtk-report").rglob("*.webp"))) == expected
     runtime.reset()

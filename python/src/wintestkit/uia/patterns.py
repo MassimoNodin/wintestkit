@@ -71,7 +71,10 @@ def _record(el: UIAElement, kind: str) -> None:
         return
     with contextlib.suppress(Exception):
         rect = el.rect
-        if rect is not None:
+        if el.is_offscreen:
+            # A pattern can act on an element that isn't on screen; don't point at where it'd be.
+            runtime.note_target(0, 0, 0, 0, hidden=True)
+        elif rect is not None:
             runtime.note_target(rect.left, rect.top, rect.width, rect.height)
     runtime.record_interaction(kind)
 
@@ -319,6 +322,7 @@ def scroll(el: TargetElement, horizontal: str = "none", vertical: str = "none") 
             )
     module = com.uia_module()
     pattern = _pattern(el, "Scroll")
+    _record(el, "scroll")
     with com.wrap_com_errors:
         pattern.Scroll(
             getattr(module, _SCROLL_AMOUNTS[horizontal]),

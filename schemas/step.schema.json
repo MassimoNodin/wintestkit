@@ -143,7 +143,9 @@
             "removeFromSelection",
             "expand",
             "collapse",
-            "setValue"
+            "setValue",
+            "focus",
+            "scrollIntoView"
           ]
         },
         "x": {
@@ -188,6 +190,10 @@
         },
         "target": {
           "$ref": "common.schema.json#/$defs/Rect"
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "The element was off screen or not visible when acted on (a pattern needs no visible area)."
         }
       },
       "required": [

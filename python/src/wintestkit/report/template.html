@@ -684,12 +684,17 @@ const TESTS=(Array.isArray(DATA.tests)?DATA.tests:[]).map((raw,index)=>{
   /* Times are seconds from the start of the replay (or of the first step). A frame that records where
      on the screen it was taken (`box`) can have clicks drawn on it; `after` lists the steps it is the
      first frame after. Older recordings have neither. */
-  const frames=(Array.isArray(raw.replay?.frames)?raw.replay.frames:[]).filter(frame=>typeof frame?.path==='string')
-    .map(frame=>{const[x,y,w,h]=['left','top','width','height'].map(key=>Number(frame[key])),offset=frame.offset==null?NaN:Number(frame.offset);
-      /* A frame with an `offset` is a moment in the video at `path` rather than a picture. */
-      return {time:Math.max(0,Number(frame.time)||0),path:frame.path,offset:Number.isFinite(offset)&&offset>=0?offset:null,
+  const frames=(Array.isArray(raw.replay?.frames)?raw.replay.frames:[]).map((frame,n)=>{if(typeof frame?.path!=='string')return null;
+      const[x,y,w,h]=['left','top','width','height'].map(key=>Number(frame[key])),offset=frame.offset==null?NaN:Number(frame.offset);
+      /* A frame with an `offset` is a moment in the video at `path` rather than a picture. `n` is its place
+         in the recording, which the actions refer to. */
+      return {n,time:Math.max(0,Number(frame.time)||0),path:frame.path,offset:Number.isFinite(offset)&&offset>=0?offset:null,
         box:[x,y,w,h].every(Number.isFinite)&&w>0&&h>0?{x,y,w,h}:null,view:null,
-        after:Array.isArray(frame.after)?frame.after.map(Number).filter(Number.isFinite):[]}}).sort((a,b)=>a.time-b.time);
+        after:Array.isArray(frame.after)?frame.after.map(Number).filter(Number.isFinite):[]}}).filter(Boolean).sort((a,b)=>a.time-b.time);
+  const frameByN=new Map(frames.map(frame=>[frame.n,frame]));
+  /* The picture each action was shown against: taken after it asked and before its input went out. */
+  const samples=new Map();for(const sample of Array.isArray(raw.replay?.actions)?raw.replay.actions:[])
+    if(sample&&typeof sample==='object')samples.set(`${sample.step}:${sample.interaction}`,sample);
   /* Placed frames are shown in one view covering everywhere the app drew, so a list that opens past the
      window's edge doesn't shrink the window. A frame much smaller than that view (the window was moved
      far or maximized) fills the stage on its own. */
@@ -707,8 +712,11 @@ const TESTS=(Array.isArray(DATA.tests)?DATA.tests:[]).map((raw,index)=>{
     const start=Number(step.start);
     step.at=start>0&&t0>0?Math.max(0,start-t0):elapsed;
     elapsed=Math.max(elapsed,step.at+step.dur);
-    step.acts=(Array.isArray(step.interactions)?step.interactions:[]).filter(act=>act&&typeof act==='object'&&typeof act.kind==='string')
-      .map(act=>({...act,at:Number(act.time)>0&&t0>0?Math.max(0,Number(act.time)-t0):step.at,si:step.i})).sort((a,b)=>a.at-b.at);
+    step.acts=(Array.isArray(step.interactions)?step.interactions:[]).map((act,n)=>({act,n})).filter(({act})=>act&&typeof act==='object'&&typeof act.kind==='string')
+      .map(({act,n})=>{const sample=samples.get(`${step.seq}:${n}`),at=Number(sample?.at);
+        return {...act,n,si:step.i,at:sample&&Number.isFinite(at)?Math.max(0,at):Number(act.time)>0&&t0>0?Math.max(0,Number(act.time)-t0):step.at,
+          before:Number.isInteger(sample?.before)?frameByN.get(sample.before)||null:null,
+          missing:sample?(typeof sample.missing==='string'?sample.missing:null):'none',outside:!!sample?.outside}}).sort((a,b)=>a.at-b.at);
     /* The first frame taken after the step ended; older recordings only have the last one before it ended. */
     const after=step.seq!=null?afterFrame.get(Number(step.seq)):null;
     step.after=!!after;
@@ -764,7 +772,7 @@ function readHash(initialTest){const p=new URLSearchParams(initialTest?'':locati
   st.at=Number.isFinite(at)?at:replayTimeFor(test,st.step)}
 function writeHash(){const p=new URLSearchParams();
   if(st.view==='test'&&st.sel!=null){p.set('t',st.sel);p.set('s',String(st.step));p.set('tab',st.tab);
-    if(st.tab==='replay'){p.set('at',Number(st.at||0).toFixed(2));if(st.spacing==='steps')p.set('sp','steps')}}
+    if(st.tab==='replay'){p.set('at',Number(st.at||0).toFixed(3));if(st.spacing==='steps')p.set('sp','steps')}}
   try{history.replaceState(null,'',location.href.split('#')[0]+'#'+p)}catch{}}
 
 const listOpen=()=>st.view==='overview'?st.listOverview:st.listTest;
@@ -1193,9 +1201,9 @@ function timeline(test){if(test._timeline)return test._timeline;
   /* Even steps: each top-level step gets the same width, from its start to the next one's. */
   const anchors=[];for(const step of tops)anchors.push(Math.max(step.at,(anchors.at(-1)??-1)+1e-3));anchors.push(Math.max(total,(anchors.at(-1)??0)+1e-3));
   return test._timeline={marks,tops,total,anchors}}
-/* A step opens just before its first interaction (else at its start) so playing it shows the action;
-   the failure opens at the moment it failed. */
-const cueOf=step=>step.acts?.length?Math.max(step.at,step.acts[0].at-ACT_LEAD):step.at;
+/* A step opens at its first interaction, on the picture taken for it (else at its start); the failure
+   opens at the moment it failed. */
+const cueOf=step=>step.acts?.length?Math.max(step.at,step.acts[0].at):step.at;
 function replayTimeFor(test,index){const{total}=timeline(test),step=test.steps[index];
   if(!step||step.at==null)return total;
   return index===test.failIdx?Math.max(step.at,step.at+step.dur-0.001):cueOf(step)}
@@ -1209,10 +1217,12 @@ function stepAt(test,at){const{total}=timeline(test);let found=-1;
   test.steps.forEach((step,i)=>{if(step.at!=null&&!step.synthetic&&step.at<=at+1e-3)found=i});
   if(test.failIdx>=0&&test.steps[test.failIdx].synthetic&&at>=total-0.01)return test.failIdx;return found}
 const topOf=(test,index)=>{let step=test.steps[index];for(let guard=0;step&&step.up!=null&&guard<64;guard++)step=test.steps[step.up];return step?.i??-1};
-/* Interactions: each is shown, dashed, from ACT_LEAD seconds before it happened, then solid until the
-   next one or for ACT_HOLD seconds. A click's ripple grows with the playhead, so a paused or scrubbed
-   replay shows the same picture every time. */
-const ACT_LEAD=0.6,ACT_HOLD=1.5,RIPPLE=0.6;
+/* Interactions are drawn only on the picture taken for them: after the action asked for it and before
+   its input went out. That picture is shown from the moment it was taken (the action dashed, coming)
+   until the first picture recorded after the input (the action solid), at most ACT_HOLD seconds; then the
+   result shows, with the action named under it. A click's ripple grows with the playhead, so a paused
+   or scrubbed replay shows the same picture every time. */
+const ACT_HOLD=1.5,RIPPLE=0.6;
 const ACT_WORDS={hover:'Hover',invoke:'Invoke',toggle:'Toggle',select:'Select',addToSelection:'Add to selection',removeFromSelection:'Remove from selection',expand:'Expand',collapse:'Collapse',setValue:'Set value'};
 function actLabel(act){const mods=typeof act.modifiers==='string'&&act.modifiers?act.modifiers+'+':'',count=Math.max(1,Number(act.count)||1),amount=Number(act.amount)||0;
   if(act.kind==='click'){const base={right:'Right-click',middle:'Middle-click'}[act.button]||'Click';return mods+(count===2&&base==='Click'?'Double-click':base+(count>1?` \u00d7${count}`:''))}
@@ -1221,18 +1231,34 @@ function actLabel(act){const mods=typeof act.modifiers==='string'&&act.modifiers
   if(act.kind==='keys')return typeof act.keys==='string'&&act.keys?'Press '+act.keys:Number(act.count)>0?'Press '+plural(count,'key'):'Press keys (hidden)';
   if(act.kind==='type')return 'Type '+plural(Math.max(0,Number(act.chars)||0),'character');
   return ACT_WORDS[act.kind]||cap(String(act.kind))}
+/* When action k's own picture stops showing: at the next action, the first picture after its input, or ACT_HOLD. */
+function actEnd(test,k){const act=test.acts[k],after=test.frames[frameAt(test.frames,act.at)+1];
+  return Math.min(test.acts[k+1]?.at??Infinity,act.at+ACT_HOLD,after?Math.max(after.time,act.at+1e-3):Infinity)}
+/* The action at `at`: `now` while its picture shows after its input, `soon` while it shows before, `after`
+   while its result shows. */
 function actsAt(test,at){const acts=test.acts;let k=-1;
   for(let i=0;i<acts.length&&acts[i].at<=at+1e-6;i++)k=i;
-  const now=k>=0&&at-acts[k].at<=ACT_HOLD?acts[k]:null,ahead=acts[k+1];
-  return {now,next:!now&&ahead&&ahead.at-at<=ACT_LEAD+1e-3?ahead:null}}
+  if(k>=0&&at<actEnd(test,k))return {act:acts[k],phase:'now'};
+  const ahead=acts[k+1];if(ahead?.before&&at>=ahead.before.time-1e-6)return {act:ahead,phase:'soon'};
+  if(k>=0&&at-acts[k].at<=ACT_HOLD)return {act:acts[k],phase:'after'};
+  return {act:null,phase:null}}
+/* The frame to show at `at`: an action's own picture while it is current, else the last one taken. */
+function frameFor(test,at){const{act,phase}=actsAt(test,at);
+  return act?.before&&phase!=='after'?act.before:test.frames[Math.max(0,frameAt(test.frames,at))]}
+const MISSING={timeout:'the screen could not be captured in time',truncated:'the recording had reached its size limit',error:'the screen could not be captured'};
 const reducedMotion=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 function svgEl(tag,attrs){const node=document.createElementNS(SVG_NS,tag);for(const[k,v]of Object.entries(attrs))node.setAttribute(k,String(v));return node}
-/* Draws the interaction at the playhead on the frame; returns its label when it couldn't be drawn there. */
+/* Draws the interaction at the playhead on its own picture once that is on screen; returns what to say
+   about it instead when it isn't drawn there. */
 function paintActs(ui,test,frame){ui.acts.replaceChildren();
-  const{now,next}=st.showActs?actsAt(test,st.at):{now:null,next:null},act=now||next,box=frame?.view;
+  const{act,phase}=st.showActs?actsAt(test,st.at):{act:null,phase:null},box=frame?.view;
   if(!act)return null;
-  const label=actLabel(act),soon=act===next?' soon':'';
-  if(!box)return label;
+  const label=actLabel(act),soon=phase==='soon'?' soon':'';
+  if(phase==='after')return 'after '+label;
+  if(!act.before)return `${label} (no picture of the screen before it${MISSING[act.missing]?': '+MISSING[act.missing]:''})`;
+  if(act.hidden)return label+" (the element wasn't visible)";
+  if(act.outside)return label+' (not in the recorded picture)';
+  if(!box||frame!==act.before||ui.displayed!==frame)return label;
   const px=x=>(x-box.x)/box.w*100,py=y=>(y-box.y)/box.h*100,inside=(x,y)=>x>=box.x&&y>=box.y&&x<box.x+box.w&&y<box.y+box.h;
   const kids=[],target=act.target,point=Number.isFinite(act.x)&&Number.isFinite(act.y);
   const hasTarget=target&&Number(target.width)>0&&Number(target.height)>0;
@@ -1253,19 +1279,14 @@ function paintActs(ui,test,frame){ui.acts.replaceChildren();
     kids.push(el('span',{class:'lbl',style,text:label}))}
   ui.acts.replaceChildren(...kids);
   return anchor?null:point?label+' (outside the recorded window)':label}
-/* Each action opens on the first frame recorded after it, before the next action, so a state that
-   lasted a moment (a list open between opening and picking from it) can be stopped on. With no such
-   frame it opens at the action itself: nothing is shown that wasn't recorded. */
-function actCue(test,k){const act=test.acts[k],limit=Math.min(test.acts[k+1]?.at??Infinity,act.at+ACT_HOLD);
-  const next=test.frames[frameAt(test.frames,act.at-1e-6)+1];
-  return next&&next.time<limit?Math.max(act.at,next.time):act.at}
+/* Each action opens at the moment its input went out, on the picture taken for it just before. */
 function actBy(direction){const test=cur();stopPlay();if(!test.acts.length)return;
-  const cues=test.acts.map((_,k)=>actCue(test,k));
+  const cues=test.acts.map(act=>act.at);
   const target=direction>0?cues.find(at=>at>st.at+1e-3):cues.filter(at=>at<st.at-1e-3).at(-1);
   if(target==null)return;st.at=target;paintReplay({follow:true});writeHash()}
 /* Slow at actions: near an action, playback slows so each recorded picture stays up for at least
    SLOW_SHOW seconds, then returns to the chosen speed. */
-const SLOW_SHOW=0.3,SLOW_BEFORE=0.1,SLOW_AFTER=0.6;
+const SLOW_SHOW=0.3,SLOW_BEFORE=0.1,SLOW_AFTER=0.6,DWELL=0.6,DWELL_WAIT=3;
 function slowFactor(test,at){if(!st.slowActs||!test.acts.some(act=>at>=act.at-SLOW_BEFORE&&at<=act.at+SLOW_AFTER))return 1;
   const k=frameAt(test.frames,at);if(k<0)return 1;
   const lasts=(test.frames[k+1]?.time??Infinity)-test.frames[k].time;return Math.max(0.1,Math.min(1,lasts/SLOW_SHOW))}
@@ -1319,7 +1340,7 @@ function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(
         onclick:()=>{st.showActs=!st.showActs;refreshDetail({focus:'racts'})}},ic(st.showActs?'check':'target'),'Interactions'),
       el('button',{class:'icon-btn',type:'button',title:'Next action (Shift+\u2192)','aria-label':'Next action','data-k':'ranext',onclick:()=>actBy(1)},ic('chevron-right'))):null,
     test.acts.length?el('button',{class:'btn secondary',type:'button','data-k':'rslow','aria-pressed':String(st.slowActs),
-      title:`While playing, keep each picture near an action up for at least ${SLOW_SHOW} s`,
+      title:`While playing, stop for ${DWELL} s on the picture taken just before each action`,
       onclick:()=>{st.slowActs=!st.slowActs;refreshDetail({focus:'rslow'})}},ic(st.slowActs?'check':'circle-large'),'Slow at actions'):null,
     tablist('Timeline spacing',[['time','Real time'],['steps','Even steps']].map(([key,label])=>({k:'sp-'+key,label,on:st.spacing===key,title:key==='time'?'Each step as long as it really took':'Every step the same width',onclick:()=>{if(st.spacing===key)return;st.spacing=key;refreshDetail({focus:'sp-'+key})}})),'seg small'),
     tablist('Playback speed',[0.5,1,2,4].map(value=>({k:'sv-'+value,label:value+'\u00d7',on:st.speed===value,onclick:()=>{st.speed=value;refreshDetail({focus:'sv-'+value})}})),'seg small')));
@@ -1329,7 +1350,7 @@ function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(
    a frame takes longer than PENDING_MS to arrive, so it never describes a picture still on its way;
    quicker swaps keep it, so playback doesn't flicker. */
 const PENDING_MS=150;
-function displayed(ui,frame){ui.displayed=frame;placeFrame(frame.offset!=null?ui.video:ui.img,frame);pending(ui)}
+function displayed(ui,frame){ui.displayed=frame;placeFrame(frame.offset!=null?ui.video:ui.img,frame);pending(ui);if(!ui.painting)paintReplay({force:true})}
 function pending(ui){const waiting=ui.displayed!==ui.shown;
   if(!waiting){clearTimeout(ui.pendingTimer);ui.pendingTimer=null;ui.frame.classList.remove('pending');return}
   if(ui.pendingTimer==null)ui.pendingTimer=setTimeout(()=>{ui.pendingTimer=null;if(ui.displayed!==ui.shown)ui.frame.classList.add('pending')},PENDING_MS)}
@@ -1337,8 +1358,10 @@ function videoFailed(ui){const code=ui.video.error?.code,why={3:'the video could
   ui.failed.textContent=`The recorded screen can't be shown here: ${why}. Open the report's index.html in a web browser to watch it.`;
   ui.failed.hidden=false;ui.frame.hidden=true}
 /* Updates only the frame, playhead, clock and step selection, so playback doesn't rebuild the page. */
-function paintReplay({follow=false,force=false}={}){const ui=replayUi;if(!ui||ui.test!==cur()||!force&&!ui.track.isConnected)return;
-  const test=ui.test,{total}=timeline(test),index=frameAt(test.frames,st.at),frame=test.frames[Math.max(0,index)];
+function paintReplay(options={}){const ui=replayUi;if(!ui||ui.test!==cur()||!options.force&&!ui.track.isConnected)return;
+  ui.painting=true;try{paintReplayNow(ui,options)}finally{ui.painting=false}}
+function paintReplayNow(ui,{follow=false}){
+  const test=ui.test,{total}=timeline(test),frame=frameFor(test,st.at),index=test.frames.indexOf(frame);
   if(frame&&frame!==ui.shown){const src=safePath(frame.path),inVideo=frame.offset!=null;ui.shown=frame;
     ui.img.hidden=inVideo;ui.video.hidden=!inVideo;
     if(!inVideo){ui.failed.hidden=true;ui.frame.hidden=false}
@@ -1365,9 +1388,19 @@ function stepBy(direction){const test=cur();stopPlay();const{marks,total}=timeli
   const target=direction>0?starts.find(start=>start>st.at+0.01):starts.filter(start=>start<st.at-0.25).at(-1);
   st.at=target??(direction>0?total:0);paintReplay({follow:true});writeHash()}
 function play(){const test=cur(),{total,tops}=timeline(test);if(st.at>=total-0.05)st.at=0;stopPlay();st.pos=posOf(test,st.at);let last=performance.now();
+  /* Slow at actions: playback stops on each action's own picture for DWELL seconds once it is on screen
+     (waiting at most DWELL_WAIT seconds for it to load), however many actions one tick passes. */
+  let dwelt=test.acts.findLastIndex(act=>act.at<st.at-1e-6),dwell=null;
   /* Even steps: each top-level step plays for one second at 1x, however long it really took. */
-  const tick=now=>{const dt=Math.min(0.25,(now-last)/1000)*st.speed*slowFactor(test,st.at);last=now;
+  const tick=now=>{
+    if(dwell){const act=test.acts[dwell.k];
+      if(replayUi?.displayed===act.before)dwell.since??=now;
+      if(dwell.since==null?now-dwell.started<DWELL_WAIT*1000:now-dwell.since<DWELL*1000){st.playing=raf(tick);return}
+      dwell=null;last=now}
+    const dt=Math.min(0.25,(now-last)/1000)*st.speed*slowFactor(test,st.at),from=st.at;last=now;
     if(even(test)){st.pos=Math.min(1,st.pos+dt/tops.length);st.at=atOf(test,st.pos)}else st.at=Math.min(total,st.at+dt);
+    if(st.slowActs){const k=test.acts.findIndex((act,i)=>i>dwelt&&act.before&&act.at>=from-1e-9&&act.at<=st.at);
+      if(k>=0){dwelt=k;dwell={k,since:null,started:now};st.at=test.acts[k].at;st.pos=posOf(test,st.at)}}
     if(st.at>=total-1e-6||even(test)&&st.pos>=1){st.at=total;st.playing=null;paintReplay({follow:true});writeHash();return}
     st.playing=raf(tick);paintReplay({follow:true})};
   st.playing=raf(tick);paintReplay()}
