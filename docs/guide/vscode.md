@@ -31,14 +31,15 @@ test. Its title bar shows the status (**Running**, **Stopped**, **Starting…**,
 that opens the settings.
 
 - **Application** (icon and name, process IDs while running). Click it to browse for an executable
-  to launch, attach to a running app that has a window, choose its companion processes, or open
-  the settings. The choice is saved to `wintestkit.local.yaml`.
+  to launch, attach to a running app (programs with a window first, then background processes),
+  choose its companion processes, or open the settings. The choice is saved to `wintestkit.local.yaml`.
 - **Companion processes** (`app.companions`; see
   [companion processes](running-tests.md#companion-processes)) are listed under the application
   tile, one row each with the program's icon, its name and its process IDs, **Not running**, or
   nothing while the app itself is stopped. Click a row, or **Companion processes…** in the
-  application menu, to tick programs from the running ones; programs already chosen stay listed
-  even when they are not running. The choice is saved to `wintestkit.local.yaml`, and removed from
+  application menu, to tick programs from the running ones, including background processes
+  without a window; programs already chosen stay listed even when they are not running, and one
+  that runs without a window shows its process IDs and **no window**. The choice is saved to `wintestkit.local.yaml`, and removed from
   it when it matches what Repository Settings give. The Configuration page has the same list as
   **Companion processes** in the Application section, with a **Choose…** button that opens the same
   picker and saves to the file being edited.

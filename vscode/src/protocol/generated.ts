@@ -220,11 +220,6 @@ export type AppCloseResult = null;
 export type AppLaunchParams = Record<string, never>;
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
- * via the `definition` "AppProcessesParams".
- */
-export type AppProcessesParams = Record<string, never>;
-/**
- * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "AppStatusParams".
  */
 export type AppStatusParams = Record<string, never>;
@@ -1524,6 +1519,16 @@ export interface AllowEntry {
  */
 export interface AppLaunchResult {
   pids: number[];
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "AppProcessesParams".
+ */
+export interface AppProcessesParams {
+  /**
+   * Also list processes of the current session that show no window, with an empty windowTitle.
+   */
+  background?: boolean;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

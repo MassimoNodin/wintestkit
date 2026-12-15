@@ -9,15 +9,15 @@ type RunningProcess = AppProcessesResult["processes"][number];
 /** A row of the picker; `process` is the name saved as `app.process`, absent on separators. */
 export type RunningAppItem = vscode.QuickPickItem & { process?: string };
 
+const processIds = (entry: RunningProcess): string =>
+  entry.pids.length > 1 ? entry.pids.length + " processes" : "PID " + entry.pids[0];
+
 function row(
   entry: RunningProcess,
   icons: Record<string, string>,
   current = false,
 ): RunningAppItem {
-  const id =
-    entry.pids.length > 1
-      ? entry.pids.length + " processes"
-      : "PID " + entry.pids[0];
+  const id = processIds(entry);
   const icon = entry.pids.map((pid) => icons[String(pid)]).find(Boolean);
   return {
     // The window title is what people recognise; the process name is what is saved.
@@ -93,6 +93,14 @@ export function companionItems(
   );
   const chosenRows = current.map((name): RunningAppItem => {
     const entry = processes.find((candidate) => sameName(candidate.name, name));
+    if (entry && !entry.windowTitle)
+      // Running without a window, as a helper started hidden is.
+      return {
+        ...row(entry, icons),
+        label: entry.name.replace(/\.exe$/i, ""),
+        description: `${entry.name}  ·  ${processIds(entry)}  ·  no window`,
+        picked: true,
+      };
     return entry
       ? { ...row(entry, icons), picked: true }
       : {
@@ -176,7 +184,10 @@ export async function chooseCompanions(
   config: Record<string, unknown>,
 ): Promise<string[] | undefined> {
   const connection = await servers.get(project);
-  const { processes } = await connection.client.request<AppProcessesResult>("app.processes");
+  // Companions often run without a window, so processes without one are listed too.
+  const { processes } = await connection.client.request<AppProcessesResult>("app.processes", {
+    background: true,
+  });
   return pickCompanionProcesses(processes, companionList(config["app.companions"]), mainProcess(config));
 }
 

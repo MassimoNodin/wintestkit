@@ -66,6 +66,7 @@ def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: 
         ("app.status", {}, "AppStatusResult"),
         ("app.launch", {}, "AppLaunchResult"),
         ("app.processes", {}, "AppProcessesResult"),
+        ("app.processes", {"background": True}, "AppProcessesResult"),
         (
             "element.highlight",
             {"file": "page.py", "qualname": "Main.ok"},

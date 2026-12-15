@@ -170,7 +170,7 @@ def definition_examples() -> dict[str, dict[str, Any]]:
                 {"process": "DemoViewer.exe", "pids": []},
             ],
         },
-        "AppProcessesParams": {},
+        "AppProcessesParams": {"background": True},
         "RunningProcess": {
             "name": "CalculatorApp.exe",
             "pids": [38000],
@@ -178,7 +178,8 @@ def definition_examples() -> dict[str, dict[str, Any]]:
         },
         "AppProcessesResult": {
             "processes": [
-                {"name": "CalculatorApp.exe", "pids": [38000], "windowTitle": "Calculator"}
+                {"name": "CalculatorApp.exe", "pids": [38000], "windowTitle": "Calculator"},
+                {"name": "DemoHelper.exe", "pids": [1240], "windowTitle": ""},
             ]
         },
         "AppLaunchParams": {},

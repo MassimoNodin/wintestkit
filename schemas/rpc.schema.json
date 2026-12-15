@@ -352,7 +352,12 @@
     },
     "AppProcessesParams": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "background": {
+          "type": "boolean",
+          "description": "Also list processes of the current session that show no window, with an empty windowTitle."
+        }
+      },
       "required": [],
       "additionalProperties": false
     },

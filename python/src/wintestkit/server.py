@@ -56,7 +56,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "app.status": (set(), set()),
     "app.launch": (set(), set()),
     "app.close": (set(), set()),
-    "app.processes": (set(), set()),
+    "app.processes": (set(), {"background"}),
     "element.highlight": ({"file", "qualname"}, {"durationMs"}),
     "element.check": ({"file", "qualname"}, set()),
     "page.check": ({"file", "page"}, set()),
@@ -658,7 +658,13 @@ class Server:
             elif key == "foregroundForProcessId":
                 if type(value) is not int or value <= 0:
                     raise RpcError(-32602, "foregroundForProcessId must be a positive integer")
-            elif key in ("full", "includeAncestors", "includeOtherApps", "bringToFront"):
+            elif key in (
+                "full",
+                "includeAncestors",
+                "includeOtherApps",
+                "bringToFront",
+                "background",
+            ):
                 if not isinstance(value, bool):
                     raise RpcError(-32602, f"{key} must be a boolean")
             elif key == "tree":
@@ -3086,10 +3092,16 @@ class Server:
         if method == "app.processes":
             from wintestkit.uia import win32
 
+            # background also lists processes without a window, such as a hidden companion.
+            listed = (
+                win32.running_processes()
+                if params.get("background")
+                else win32.windowed_processes()
+            )
             return {
                 "processes": [
                     {"name": name, "pids": pids, "windowTitle": title}
-                    for name, pids, title in win32.windowed_processes()
+                    for name, pids, title in listed
                 ]
             }
         if method == "app.close":

@@ -610,7 +610,9 @@ export class TestAppView implements vscode.Disposable {
     } else {
       const connection = await this.servers.get(project);
       const { processes } =
-        await connection.client.request<AppProcessesResult>("app.processes");
+        await connection.client.request<AppProcessesResult>("app.processes", {
+          background: true,
+        });
       const config = await readConfiguration(project.root);
       // Both settings can name the current application: a process, or an exe that is launched.
       const current = [config["app.process"], config["app.path"]].flatMap(

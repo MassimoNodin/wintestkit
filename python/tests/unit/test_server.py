@@ -3,6 +3,7 @@
 import io
 import json
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Any
@@ -446,6 +447,58 @@ def test_app_processes_lists_the_running_apps_with_windows(
             {"name": "code.exe", "pids": [7, 9], "windowTitle": "Code"},
         ]
     }
+
+
+def test_app_processes_lists_windowless_processes_only_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, _button = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    monkeypatch.setattr(
+        "wintestkit.uia.win32.windowed_processes", lambda: [("App.exe", [8], "Main")]
+    )
+    monkeypatch.setattr(
+        "wintestkit.uia.win32.running_processes",
+        lambda: [("App.exe", [8], "Main"), ("Helper.exe", [12], "")],
+    )
+
+    def names(params: dict[str, Any]) -> list[str]:
+        result = request(server, output, "app.processes", params)["result"]
+        return [entry["name"] for entry in result["processes"]]
+
+    assert names({}) == ["App.exe"]
+    assert names({"background": False}) == ["App.exe"]
+    assert names({"background": True}) == ["App.exe", "Helper.exe"]
+    error = request(server, output, "app.processes", {"background": "yes"})["error"]
+    assert error["code"] == -32602
+
+
+def test_running_processes_adds_windowless_processes_of_this_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wintestkit.uia import win32
+
+    monkeypatch.setattr(win32, "windowed_processes", lambda: [("App.exe", [8], "Main")])
+    monkeypatch.setattr(
+        win32,
+        "list_processes",
+        lambda: [
+            (0, "[System Process]"),
+            (4, "System"),
+            (8, "App.exe"),
+            (9, "app.exe"),
+            (12, "Helper.exe"),
+            (13, "Helper.exe"),
+            (20, "Service.exe"),
+            (21, "Unreadable.exe"),
+        ],
+    )
+    sessions = {os.getpid(): 1, 12: 1, 13: 1, 9: 1, 20: 0}
+    monkeypatch.setattr(win32, "process_session", lambda pid: sessions.get(pid))
+    assert win32.running_processes() == [
+        ("App.exe", [8], "Main"),
+        ("Helper.exe", [12, 13], ""),
+    ]
 
 
 def test_tutorial_roots_use_only_the_verified_host_window(

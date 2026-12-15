@@ -94,7 +94,7 @@ describe("companionItems", () => {
     const items = companionItems(processes, ["textinputhost", "Gone.exe"], "ChatGPT.exe");
     expect(items.map((item) => item.label)).toEqual([
       "Companions",
-      "TextInputHost.exe",
+      "TextInputHost",
       "Gone",
       "Windows",
       "Temp - File Explorer",
@@ -106,6 +106,27 @@ describe("companionItems", () => {
       picked: true,
     });
     expect(items[4]).not.toHaveProperty("picked");
+  });
+
+  it("shows a chosen companion that runs without a window as running", () => {
+    const items = companionItems(processes, ["TextInputHost.exe"], "ChatGPT.exe");
+    expect(items[1]).toMatchObject({
+      label: "TextInputHost",
+      description: "TextInputHost.exe  ·  PID 7952  ·  no window",
+      process: "TextInputHost.exe",
+      picked: true,
+    });
+    expect(items[1]?.description).not.toContain("not running");
+  });
+
+  it("lists other windowless processes under Background processes", () => {
+    const items = companionItems(processes, [], "ChatGPT.exe");
+    expect(items.map((item) => item.label)).toEqual([
+      "Windows",
+      "Temp - File Explorer",
+      "Background processes",
+      "TextInputHost.exe",
+    ]);
   });
 });
 

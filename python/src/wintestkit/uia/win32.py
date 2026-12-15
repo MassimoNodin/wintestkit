@@ -570,6 +570,38 @@ def windowed_processes() -> list[tuple[str, list[int], str]]:
     )
 
 
+def process_session(pid: int) -> int | None:
+    """The Windows session a process runs in, or ``None`` when it cannot be read."""
+    session = wintypes.DWORD(0)
+    if not ProcessIdToSessionId(pid, ctypes.byref(session)):
+        return None
+    return int(session.value)
+
+
+def running_processes() -> list[tuple[str, list[int], str]]:
+    """Every application of the current session: ``(exe name, pids, first window title)``.
+
+    Applications with a window come as :func:`windowed_processes` gives them. Processes without
+    one, such as a helper an application starts hidden, follow with an empty title; only those
+    in this process's session are listed, so services and other users' programs stay out.
+    """
+    windowed = windowed_processes()
+    listed = {name.lower() for name, _pids, _title in windowed}
+    session = process_session(os.getpid())
+    background: dict[str, list[int]] = {}
+    for pid, name in list_processes():
+        # The UWP frame host stands in for other apps; windowed_processes leaves it out too.
+        if pid in (0, 4) or not name or name.lower() in listed | {"applicationframehost.exe"}:
+            continue
+        if session is None or process_session(pid) != session:
+            continue
+        background.setdefault(name, []).append(pid)
+    return sorted(
+        [*windowed, *((name, sorted(pids), "") for name, pids in background.items())],
+        key=lambda item: item[0].lower(),
+    )
+
+
 def window_pid(hwnd: int) -> int:
     pid = wintypes.DWORD(0)
     GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
