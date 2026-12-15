@@ -42,7 +42,7 @@ function step(seq: number, extra: object = {}) {
   return { seq, action: "click", target: `Home.b${seq}`, locator: 'Button[Name="B"]', args: {}, start: 1000 + seq, duration: 0.1, status: "passed", ...extra };
 }
 
-function page(test: { id: string; [key: string]: unknown }, host = false, hash = "#t=" + encodeURIComponent(test.id)) {
+function page(test: { id: string; [key: string]: unknown }, host = false, hash = "#t=" + encodeURIComponent(test.id), globals: object = {}) {
   const results = { version: 1, root: ROOT, startedAt: 999, finishedAt: 1100, duration: 101, tests: [test] };
   const messages: unknown[] = [];
   const dom = new JSDOM(TEMPLATE.replace("__WTK_DATA__", () => scriptSafeJson(results)), {
@@ -52,12 +52,13 @@ function page(test: { id: string; [key: string]: unknown }, host = false, hash =
       Object.assign(window, {
         matchMedia: () => ({ matches: false, addEventListener: () => {} }),
         ...(host ? { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => messages.push(message) }) } : {}),
+        ...globals,
       });
     },
   });
   const document = dom.window.document;
   const texts = (selector: string) => [...document.querySelectorAll(selector)].map((node) => node.textContent?.replace(/\s+/g, " ").trim());
-  return { document, texts, messages };
+  return { document, texts, messages, window: dom.window };
 }
 
 const failedTest = (steps: object[], location: object | undefined = { ...FRAMES[1], frames: FRAMES }) => ({
@@ -242,6 +243,251 @@ describe("report layout", () => {
     expect(texts(".step.sel .n")).toEqual(["1"]);
     expect(document.querySelector(".stage img")?.getAttribute("src")).toBe("artifacts/replay/0.png");
     expect(document.defaultView?.location.hash).toContain("tab=replay");
+  });
+
+  describe("interactions on the replay", () => {
+    const placed = (time: number, name: string, extra: object = {}) => ({ time, path: `artifacts/replay/${name}.webp`, left: 50, top: 50, width: 400, height: 300, ...extra });
+    const click = { time: 1002.8, kind: "click", x: 150, y: 120, button: "left", count: 1, target: { left: 100, top: 100, width: 100, height: 40 } };
+    // Frame 3 ("pre") was taken after the click asked for it and before its input went out at 2.3 s.
+    const frames = [placed(0, "0"), placed(0.6, "1"), placed(1.6, "2"), placed(2.25, "pre"), placed(2.6, "3", { after: [2] })];
+    const own = [{ step: 2, interaction: 0, at: 2.3, before: 3, capturedAt: 2.27 }];
+    const replay = { startedAt: 1000.5, duration: 3, frames, actions: own };
+    const withActs = (interactions: object[], shown: object[], hash: string, globals: object = {}, actions: object[] = own) =>
+      page(passed({ steps: [step(1), step(2, { duration: 1, interactions })], replay: { ...replay, frames: shown, actions } }), false,
+        "#t=" + encodeURIComponent("tests/test_b.py::test_b") + hash, globals);
+    const open = (hash: string, shown: object[] = frames, actions: object[] = own) => withActs([click], shown, hash, {}, actions);
+    const style = (node: Element | null) => (node as HTMLElement | null)?.style;
+    const img = (document: Document) => document.querySelector(".stage img") as HTMLImageElement;
+    const load = (document: Document) => img(document).dispatchEvent(new (document.defaultView as unknown as typeof globalThis).Event("load"));
+    const atOf = (document: Document) => Number(new URLSearchParams(document.defaultView?.location.hash.slice(1)).get("at"));
+    // The playhead's position: the replay lasts 3 s, so its left edge is at/3 of the track.
+    const headAt = (document: Document) => (Number.parseFloat(style(document.querySelector(".track .head"))?.left ?? "") / 100) * 3;
+    const button = (document: Document, key: string) => document.querySelector(`[data-k="${key}"]`) as HTMLButtonElement;
+
+    it("opens a step on its first action, outlined on the picture taken just before the input", () => {
+      const { document, texts } = open("&s=1&tab=replay");
+      expect(document.defaultView?.location.hash).toContain("at=2.300");
+      expect(img(document).getAttribute("src")).toBe("artifacts/replay/pre.webp");
+      expect(document.querySelector(".acts")?.children).toHaveLength(0); // not until that picture is on screen
+      load(document);
+      const box = document.querySelector(".acts .box");
+      expect(box?.classList.contains("soon")).toBe(false);
+      expect([style(box)?.left, style(box)?.width]).toEqual(["12.5%", "25%"]);
+      expect(Number.parseFloat(style(box)?.top ?? "")).toBeCloseTo((50 / 300) * 100, 3);
+      // Only the element is outlined; the caption names the action.
+      expect(document.querySelector(".acts")?.children).toHaveLength(1);
+      expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Click"]);
+      expect(document.querySelectorAll(".track .ticks i")).toHaveLength(1);
+      button(document, "racts").click();
+      expect(document.querySelector(".acts")?.children).toHaveLength(0);
+      expect(document.querySelector(".track .ticks")?.hasAttribute("hidden")).toBe(true);
+    });
+
+    it("shows the action coming, dashed, from when its picture was taken", () => {
+      const { document, texts } = open("&s=1&tab=replay&at=2.27");
+      expect(img(document).getAttribute("src")).toBe("artifacts/replay/pre.webp");
+      load(document);
+      expect(document.querySelector(".acts .box")?.classList.contains("soon")).toBe(true);
+      expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · before Click"]);
+      expect(open("&s=1&tab=replay&at=2.20").document.querySelector(".stage img")?.getAttribute("src")).toBe("artifacts/replay/2.webp");
+    });
+
+    it("shows the result after the input, naming the action but not drawing it there", () => {
+      const { document, texts } = open("&s=1&tab=replay&at=2.70");
+      expect(img(document).getAttribute("src")).toBe("artifacts/replay/3.webp");
+      load(document);
+      expect(document.querySelector(".acts")?.children).toHaveLength(0);
+      expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · after Click"]);
+    });
+
+    it("never draws an action on a picture that wasn't taken for it", () => {
+      const missing = [{ step: 2, interaction: 0, at: 2.3, missing: "timeout" }];
+      const { document, texts } = open("&s=1&tab=replay&at=2.30", frames, missing);
+      expect(img(document).getAttribute("src")).toBe("artifacts/replay/pre.webp"); // the last one taken
+      load(document);
+      expect(document.querySelector(".acts")?.children).toHaveLength(0);
+      expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Click (no picture of the screen before it: the screen could not be captured in time)"]);
+      const outside = open("&s=1&tab=replay&at=2.30", frames, [{ ...own[0], outside: true }]);
+      load(outside.document);
+      expect(outside.document.querySelector(".acts")?.children).toHaveLength(0);
+      expect(outside.texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Click (not in the recorded picture)"]);
+      const hidden = withActs([{ time: 1002.8, kind: "select", hidden: true }], frames, "&s=1&tab=replay&at=2.30");
+      load(hidden.document);
+      expect(hidden.texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Select (the element wasn't visible)"]);
+    });
+
+    it("keeps the window in place when a frame reaches past it, such as an open list", () => {
+      // The picture before the click has a list open that hangs 100 px below the window.
+      const tall = [placed(0, "0"), placed(0.6, "1"), placed(1.6, "2"), placed(2.25, "pre", { height: 400 }), placed(2.6, "3", { after: [2] })];
+      const loaded = (document: Document) => {
+        load(document);
+        return [img(document).style.top, img(document).style.width, img(document).style.height];
+      };
+      const before = open("&s=1&tab=replay&at=1.00", tall).document;
+      expect(style(before.querySelector(".stage .frame"))?.getPropertyValue("--ar")).toBe("1");
+      expect(loaded(before)).toEqual(["0%", "100%", "75%"]);
+      const during = open("&s=1&tab=replay&at=2.30", tall).document;
+      expect(loaded(during)).toEqual(["0%", "100%", "100%"]);
+      expect(Number.parseFloat(style(during.querySelector(".acts .box"))?.top ?? "")).toBeCloseTo((50 / 400) * 100, 3);
+    });
+
+    it("draws actions in the colour the test was recorded with", () => {
+      const colour = (document: Document) => [".stage", ".track"].map((at) => style(document.querySelector(at))?.getPropertyValue("--act"));
+      const tinted = page(passed({ steps: [step(1), step(2, { duration: 1, interactions: [click] })], replay: { ...replay, color: "#D6409F" } }), false,
+        "#t=" + encodeURIComponent("tests/test_b.py::test_b") + "&s=1&tab=replay").document;
+      expect(colour(tinted)).toEqual(["#D6409F", "#D6409F"]);
+      // Without one, or with anything but #RRGGBB, the stylesheet's blue stays.
+      const plain = page(passed({ steps: [step(1), step(2, { duration: 1, interactions: [click] })], replay: { ...replay, color: "red;x:y" } }), false,
+        "#t=" + encodeURIComponent("tests/test_b.py::test_b") + "&s=1&tab=replay").document;
+      expect(colour(plain)).toEqual(["", ""]);
+    });
+
+    it("outlines a small square at the point when the element's bounds weren't recorded", () => {
+      const bare = withActs([{ time: 1002.8, kind: "click", x: 150, y: 120, button: "left", count: 1 }], frames, "&s=1&tab=replay&at=2.30");
+      load(bare.document);
+      const spot = bare.document.querySelector(".acts .spot");
+      expect([bare.document.querySelector(".acts .box"), style(spot)?.left]).toEqual([null, "25%"]);
+      expect(Number.parseFloat(style(spot)?.top ?? "")).toBeCloseTo((70 / 300) * 100, 3);
+      const drag = withActs([{ ...click, kind: "drag", toX: 300, toY: 200 }], frames, "&s=1&tab=replay&at=2.30");
+      load(drag.document);
+      expect([...(drag.document.querySelector(".acts")?.children ?? [])].map((node) => node.getAttribute("class") ?? node.tagName)).toEqual(["svg", "box", "spot"]);
+      expect(style(drag.document.querySelector(".acts .spot"))?.left).toBe("62.5%");
+      expect(drag.texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Drag"]);
+    });
+
+    it("shows a whole-screen recording from its video, in the replay and as a step's screen", () => {
+      const clip = { path: "artifacts/replay/000000.mp4" };
+      const video = [placed(0, "0", { ...clip, offset: 0 }), placed(1.6, "1", { ...clip, offset: 1.6 }), placed(2.25, "2", { ...clip, offset: 2.2667 }), placed(2.6, "3", { ...clip, offset: 2.6, after: [2] })];
+      const { document, texts } = open("&s=1&tab=replay&at=2.30", video, [{ ...own[0], before: 2 }]);
+      const player = document.querySelector(".stage video") as HTMLVideoElement;
+      expect([player.hidden, player.getAttribute("src")]).toEqual([false, clip.path]);
+      expect(img(document).hidden).toBe(true);
+      // Until the video has reached that moment, the action is only named.
+      expect(document.querySelector(".acts")?.children).toHaveLength(0);
+      expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Click"]);
+      const summary = open("&s=1", video).document;
+      expect(summary.querySelector(".shot video")?.getAttribute("src")).toBe(clip.path);
+      expect(summary.querySelector(".shot img")).toBeNull();
+    });
+
+    it("says what happened in the caption when a recording can't place it", () => {
+      const unplaced = frames.map(({ time, path }) => ({ time, path }));
+      const { document, texts } = open("&s=1&tab=replay&at=2.30", unplaced);
+      load(document);
+      expect(document.querySelector(".acts")?.children).toHaveLength(0);
+      expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Click"]);
+    });
+
+    it("shows the first frame after a step as its screen, and says when only an earlier one exists", () => {
+      const { document, texts } = open("&s=1");
+      expect(document.querySelector(".shot img")?.getAttribute("src")).toBe("artifacts/replay/3.webp");
+      expect(texts(".shot .cap > span:first-child")).toEqual(["Screen after this step"]);
+      (document.querySelector('.step[data-step="0"]') as HTMLElement).click();
+      expect(texts(".shot .cap > span:first-child")).toEqual(["Last screen recorded before this step ended"]);
+    });
+
+    it("moves between actions, stopping on the picture taken just before each", () => {
+      // The expand at 2.4 s has its own picture, taken at 2.35 s after the click's list opened.
+      const expand = { time: 1002.9, kind: "expand", target: { left: 100, top: 100, width: 100, height: 40 } };
+      const both = [...frames.slice(0, 4), placed(2.35, "mid"), frames[4]];
+      const actions = [own[0], { step: 2, interaction: 1, at: 2.4, before: 4 }];
+      const { document, texts, window } = withActs([click, expand], both, "&s=0&tab=replay&at=1.00", {}, actions);
+      expect(texts(".step.sel .n")).toEqual(["1"]);
+      button(document, "ranext").click();
+      expect(atOf(document)).toBe(2.3);
+      expect(img(document).getAttribute("src")).toBe("artifacts/replay/pre.webp");
+      expect(texts(".step.sel .n")).toEqual(["2"]);
+      button(document, "ranext").click();
+      expect(atOf(document)).toBe(2.4);
+      expect(img(document).getAttribute("src")).toBe("artifacts/replay/mid.webp");
+      button(document, "ranext").click();
+      expect(atOf(document)).toBe(2.4);
+      button(document, "raprev").click();
+      expect(atOf(document)).toBe(2.3);
+      button(document, "raprev").click();
+      expect(atOf(document)).toBe(2.3);
+      document.dispatchEvent(new window.KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true }));
+      expect(atOf(document)).toBe(2.4);
+    });
+
+    it("stops playback on each action's picture once it is on screen, unless turned off", () => {
+      const played = (slow: boolean) => {
+        const queued: ((now: number) => void)[] = [];
+        const requestAnimationFrame = (callback: (now: number) => void) => queued.push(callback);
+        const { document, window } = withActs([click], frames, "&s=1&tab=replay&at=2.20", { requestAnimationFrame, cancelAnimationFrame: () => {} });
+        if (!slow) button(document, "rslow").click();
+        const start = window.performance.now();
+        const tick = (ms: number) => queued.splice(0).forEach((callback) => callback(start + ms));
+        button(document, "rplay").click();
+        tick(150); // passes the click at 2.3 s
+        const stops = [headAt(document)];
+        tick(2000); // its picture hasn't loaded yet: still waiting for it
+        stops.push(headAt(document));
+        load(document);
+        tick(2100);
+        tick(2500); // on screen for 0.4 s
+        stops.push(headAt(document));
+        tick(2800); // 0.7 s: playback moves on
+        tick(2900);
+        stops.push(headAt(document));
+        button(document, "rplay").click();
+        return stops;
+      };
+      const [crossed, waiting, shown, after] = played(true);
+      expect(crossed).toBeCloseTo(2.3, 4);
+      expect(waiting).toBeCloseTo(2.3, 4);
+      expect(shown).toBeCloseTo(2.3, 4);
+      expect(after).toBeGreaterThan(2.35);
+      expect(played(false)[0]).toBeCloseTo(2.35, 2); // goes straight past it
+    });
+
+    it("keeps the play button's icon in place while playing, so a press on the icon still pauses", () => {
+      const queued: ((now: number) => void)[] = [];
+      const requestAnimationFrame = (callback: (now: number) => void) => queued.push(callback);
+      const { document, window } = withActs([click], frames, "&s=1&tab=replay&at=0", { requestAnimationFrame, cancelAnimationFrame: () => {} });
+      button(document, "rplay").click();
+      const icon = button(document, "rplay").querySelector("svg");
+      expect(icon).not.toBeNull();
+      queued.splice(0).forEach((tick) => tick(window.performance.now() + 100));
+      expect(button(document, "rplay").querySelector("svg")).toBe(icon);
+      expect(button(document, "rplay").textContent).toBe("Pause");
+      icon?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+      expect(button(document, "rplay").textContent).toBe("Play");
+    });
+
+    it("dims the stage while a picture is still loading", async () => {
+      const { document } = open("&s=1&tab=replay&at=2.30");
+      const frame = document.querySelector(".stage .frame") as HTMLElement;
+      expect(frame.classList.contains("pending")).toBe(false); // a quick swap does not flicker
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(frame.classList.contains("pending")).toBe(true);
+      load(document);
+      expect(frame.classList.contains("pending")).toBe(false);
+      expect(img(document).style.width).toBe("100%");
+    });
+
+    it("says why a recorded screen video can't be shown, in the replay and the step's screen", () => {
+      const clip = { path: "artifacts/replay/000000.mp4" };
+      const video = [placed(0, "0", { ...clip, offset: 0 }), placed(2.6, "1", { ...clip, offset: 2.6, after: [2] })];
+      const { document, texts, window } = withActs([click], video, "&s=1&tab=replay&at=2.40", {}, [{ ...own[0], before: 0 }]);
+      document.querySelector(".stage video")?.dispatchEvent(new window.Event("error"));
+      expect(texts(".stage .media-error")).toEqual([
+        "The recorded screen can't be shown here: the video could not be loaded. Open the report's index.html in a web browser to watch it.",
+      ]);
+      expect((document.querySelector(".stage .frame") as HTMLElement).hidden).toBe(true);
+      const summary = withActs([click], video, "&s=1");
+      summary.document.querySelector(".shot video")?.dispatchEvent(new summary.window.Event("error"));
+      expect(summary.document.querySelector(".shot video")).toBeNull();
+      expect(summary.texts(".shot .still-error")).toEqual(["The recorded screen can't be shown here. Open the report in a web browser to see it."]);
+    });
+
+    it("counts the keys typed as characters without saying which", () => {
+      const unplaced = frames.map(({ time, path }) => ({ time, path }));
+      const typed = { time: 1002.8, kind: "keys", count: 7 };
+      expect(withActs([typed], unplaced, "&s=1&tab=replay&at=2.30").texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Press 7 keys"]);
+      const shortcut = { time: 1002.8, kind: "keys", keys: "Ctrl+S" };
+      expect(withActs([shortcut], unplaced, "&s=1&tab=replay&at=2.30").texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Press Ctrl+S"]);
+    });
   });
 });
 

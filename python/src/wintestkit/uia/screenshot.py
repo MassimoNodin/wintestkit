@@ -42,6 +42,16 @@ def _capture_bitmap(rect: Rect, hwnd: int | None = None, crop: Rect | None = Non
 
 
 def _capture_pixels(rect: Rect, hwnd: int | None = None, crop: Rect | None = None) -> Pixels:
+    width, height, bgra = _capture_bgrx(rect, hwnd, crop)
+    rgb = bytearray(width * height * 3)
+    rgb[0::3] = bgra[2::4]
+    rgb[1::3] = bgra[1::4]
+    rgb[2::3] = bgra[0::4]
+    return width, height, bytes(rgb)
+
+
+def _capture_bgrx(rect: Rect, hwnd: int | None = None, crop: Rect | None = None) -> Pixels:
+    """Like :func:`_capture_pixels` but four bytes a pixel, blue first, as GDI renders them."""
     if rect.is_empty():
         raise ValueError("cannot capture an empty rectangle")
     width, height = rect.width, rect.height
@@ -145,11 +155,7 @@ def _capture_pixels(rect: Rect, hwnd: int | None = None, crop: Rect | None = Non
             for row in range(crop.top, crop.bottom)
         )
         width, height = crop.width, crop.height
-    rgb = bytearray(width * height * 3)
-    rgb[0::3] = bgra[2::4]
-    rgb[1::3] = bgra[1::4]
-    rgb[2::3] = bgra[0::4]
-    return width, height, bytes(rgb)
+    return width, height, bgra
 
 
 def capture_screen() -> bytes:
@@ -160,6 +166,20 @@ def capture_screen() -> bytes:
 def capture_screen_pixels() -> Pixels:
     """Capture uncompressed desktop pixels so replay can deduplicate before encoding."""
     return _capture_pixels(win32.virtual_screen_rect())
+
+
+def capture_screen_frame() -> tuple[Rect, bytes]:
+    """Like :func:`capture_screen_pixels`, with the screen rectangle the pixels came from."""
+    rect = win32.virtual_screen_rect()
+    width, height, rgb = _capture_pixels(rect)
+    return Rect(rect.left, rect.top, width, height), rgb
+
+
+def capture_screen_bgrx() -> tuple[Rect, bytes]:
+    """The whole virtual screen as four bytes a pixel, blue first, as a video encoder takes it."""
+    rect = win32.virtual_screen_rect()
+    width, height, bgrx = _capture_bgrx(rect)
+    return Rect(rect.left, rect.top, width, height), bgrx
 
 
 def capture_element(el: TargetElement) -> bytes | None:
@@ -206,8 +226,13 @@ def capture_window_pixels(hwnd: int, expected_pid: int | None = None) -> Pixels 
     return bounds.width, bounds.height, rgb
 
 
-def capture_window_frame(hwnd: int, expected_pid: int | None = None) -> tuple[Rect, bytes] | None:
-    """Render one HWND, retaining the screen origin through frame cropping and black trim."""
+def capture_window_frame(
+    hwnd: int, expected_pid: int | None = None, *, trim_limit: int = 2
+) -> tuple[Rect, bytes] | None:
+    """Render one HWND, retaining the screen origin through frame cropping and black trim.
+
+    ``trim_limit`` is how many pure-black outer rows and columns may be dropped.
+    """
     if expected_pid is not None and win32.window_pid(hwnd) != expected_pid:
         return None
     if not win32.IsWindowVisible(hwnd) or win32.IsIconic(hwnd):
@@ -231,7 +256,7 @@ def capture_window_frame(hwnd: int, expected_pid: int | None = None) -> tuple[Re
         return None
     if expected_pid is not None and win32.window_pid(hwnd) != expected_pid:
         return None
-    trimmed, pixels = _trim_black_frame(width, height, rgb)
+    trimmed, pixels = _trim_black_frame(width, height, rgb, trim_limit)
     if not win32.IsWindowVisible(hwnd) or win32.IsIconic(hwnd):
         return None
     return Rect(
@@ -240,6 +265,96 @@ def capture_window_frame(hwnd: int, expected_pid: int | None = None) -> tuple[Re
         trimmed.width,
         trimmed.height,
     ), pixels
+
+
+def owned_popups(hwnd: int, pid: int) -> list[int]:
+    """Visible windows of process ``pid`` that ``hwnd`` owns, directly or through another popup.
+
+    These are its drop-down lists, menus, tooltips and dialogs. Bottom of the z-order first.
+    """
+    found: list[int] = []
+    for top in win32.top_level_windows({pid}):
+        if top == hwnd:
+            continue
+        seen = {top}
+        owner = win32.window_owner(top)
+        while owner and owner not in seen:
+            if owner == hwnd:
+                found.append(top)
+                break
+            seen.add(owner)
+            owner = win32.window_owner(owner)
+    found.reverse()
+    return found
+
+
+def _see_through(hwnd: int) -> bool:
+    return bool(int(win32.GetWindowLongW(hwnd, win32.GWL_EXSTYLE)) & win32.WS_EX_LAYERED)
+
+
+AppFrame = tuple[Rect, bytes, bytes | None]
+"""Screen rectangle, RGB rows and, when some of it is not covered by any window, an alpha mask."""
+
+
+def capture_app_frame(hwnd: int, expected_pid: int | None = None) -> AppFrame | None:
+    """Render a window with the popups it owns (drop-down lists, menus, dialogs) on top.
+
+    Only windows of the same process are rendered, each on its own, so another app's windows
+    never appear. When a popup reaches past the window the frame grows to cover it, and the
+    mask marks the area no window covers (255 where a window is, 0 elsewhere).
+    """
+    base = capture_window_frame(hwnd, expected_pid)
+    if base is None:
+        return None
+    pid = expected_pid if expected_pid is not None else win32.window_pid(hwnd)
+    layers = [base]
+    for popup in owned_popups(hwnd, pid):
+        # A see-through popup (WPF draws its shadow that way) renders its clear margin as black:
+        # PrintWindow gives no alpha. Shadows flatten to black too, so the margin is whole rows
+        # and columns at the edges and trimming them leaves what is actually drawn.
+        see_through = _see_through(popup)
+        try:
+            shot = capture_window_frame(popup, pid, trim_limit=1 << 16 if see_through else 2)
+        except (EnvironmentNotReadyError, OSError, ValueError):
+            continue  # it closed while being captured
+        if shot is not None and any(shot[1]):
+            layers.append(shot)
+    if len(layers) == 1:
+        return base[0], base[1], None
+    return _compose(layers)
+
+
+def capture_app_window(hwnd: int, expected_pid: int | None = None) -> bytes | None:
+    """Like :func:`capture_window`, with the popups the window owns drawn on top.
+
+    Where a popup reaches past the window, the picture grows to cover it and the area no window
+    covers is transparent.
+    """
+    frame = capture_app_frame(hwnd, expected_pid)
+    if frame is None:
+        return None
+    rect, rgb, alpha = frame
+    return encode_webp(rect.width, rect.height, rgb, alpha)
+
+
+def _compose(layers: list[tuple[Rect, bytes]]) -> AppFrame:
+    """Paint each layer over the ones before it on one canvas covering all of them."""
+    left = min(rect.left for rect, _ in layers)
+    top = min(rect.top for rect, _ in layers)
+    right = max(rect.right for rect, _ in layers)
+    bottom = max(rect.bottom for rect, _ in layers)
+    union = Rect(left, top, right - left, bottom - top)
+    canvas = bytearray(union.width * union.height * 3)
+    covered = layers[0][0] == union
+    mask = None if covered else bytearray(union.width * union.height)
+    for rect, rgb in layers:
+        x, row = rect.left - left, rect.width * 3
+        for y in range(rect.height):
+            at = (rect.top - top + y) * union.width + x
+            canvas[at * 3 : at * 3 + row] = rgb[y * row : (y + 1) * row]
+            if mask is not None:
+                mask[at : at + rect.width] = b"\xff" * rect.width
+    return union, bytes(canvas), bytes(mask) if mask is not None else None
 
 
 def trim_black_edges(width: int, height: int, rgb: bytes, limit: int = 2) -> Pixels:

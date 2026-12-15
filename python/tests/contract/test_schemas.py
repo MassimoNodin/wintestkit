@@ -386,7 +386,10 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             },
             "DiscoveryError": discovery["errors"][0],
         },
-        "step.schema.json": {"StepEvent": fixture_data("step.json")},
+        "step.schema.json": {
+            "StepEvent": fixture_data("step.json"),
+            "Interaction": fixture_data("step.json")["interactions"][0],
+        },
         "events.schema.json": {
             "RunEvent": events[0],
             "LogEntry": results["tests"][0]["log"][0],
@@ -404,6 +407,8 @@ def definition_examples() -> dict[str, dict[str, Any]]:
                 "frames": [{"time": 0.1, "path": "replay/0001.png"}],
                 "truncated": False,
             },
+            "ReplayFrame": results["tests"][0]["replay"]["frames"][1],
+            "ReplayAction": {"step": 1, "interaction": 0, "at": 0.4, "before": 2},
         },
         "rpc.schema.json": rpc,
     }
@@ -617,6 +622,56 @@ def test_step_backend_contract(validate: Validate) -> None:
     step["backend"] = "other"
     with pytest.raises(ValidationError):
         validate("step.schema.json", "StepEvent", step)
+
+
+def test_interactions_and_placed_frames(validate: Validate) -> None:
+    step = fixture_data("step.json")
+    keys = {"time": 1.0, "kind": "keys", "keys": "Ctrl+A Delete"}
+    drag = {"time": 1.0, "kind": "drag", "x": 1, "y": 2, "toX": -30, "toY": 4, "modifiers": "Ctrl"}
+    scroll = {"time": 1.0, "kind": "scroll", "x": 5, "y": 6, "amount": -3, "horizontal": True}
+    for interaction in (keys, drag, scroll, {"time": 1.0, "kind": "expand"}):
+        validate("step.schema.json", "Interaction", interaction)
+    for invalid in (
+        {"time": 1.0, "kind": "teleport"},
+        {"kind": "click"},
+        {"time": 1.0, "kind": "click", "x": 1.5},
+        {"time": 1.0, "kind": "click", "count": 0},
+        {"time": 1.0, "kind": "type", "text": "secret"},
+    ):
+        with pytest.raises(ValidationError):
+            validate("step.schema.json", "Interaction", invalid)
+    step["interactions"] = [{"time": 1.0, "kind": "click", "button": "back"}]
+    with pytest.raises(ValidationError):
+        validate("step.schema.json", "StepEvent", step)
+    frame = {"time": 0, "path": "replay/0001.webp", "left": -1920, "top": 0}
+    validate("results.schema.json", "ReplayFrame", {**frame, "width": 1, "height": 1})
+    in_video = {**frame, "path": "replay/000000.mp4", "offset": 1.2333}
+    validate("results.schema.json", "ReplayFrame", in_video)
+    for invalid_frame in (
+        {**frame, "width": 0, "height": 1},
+        {**frame, "after": [0]},
+        {**frame, "after": [1.5]},
+        {**in_video, "offset": -0.1},
+    ):
+        with pytest.raises(ValidationError):
+            validate("results.schema.json", "ReplayFrame", invalid_frame)
+    action = {"step": 3, "interaction": 0, "at": 1.25}
+    for valid in (
+        {**action, "before": 4, "capturedAt": 1.2, "outside": True},
+        {**action, "missing": "timeout"},
+    ):
+        validate("results.schema.json", "ReplayAction", valid)
+    for invalid_action in (
+        {**action, "missing": "late"},
+        {**action, "before": -1},
+        {"step": 3, "at": 1.25},
+        {**action, "frame": 4},
+    ):
+        with pytest.raises(ValidationError):
+            validate("results.schema.json", "ReplayAction", invalid_action)
+    hidden = {"time": 1.0, "kind": "scrollIntoView", "hidden": True}
+    validate("step.schema.json", "Interaction", hidden)
+    validate("step.schema.json", "Interaction", {"time": 1.0, "kind": "focus"})
 
 
 def test_report_metadata_fields(validate: Validate) -> None:

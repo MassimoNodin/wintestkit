@@ -11,7 +11,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Literal
 
-from wintestkit import effects
+from wintestkit import effects, runtime
 from wintestkit.errors import ActionError
 from wintestkit.uia import win32
 
@@ -214,6 +214,7 @@ def _move_event(x: int, y: int) -> win32.INPUT:
 def move_mouse(x: int, y: int) -> None:
     """Move the cursor to physical screen coordinates."""
     __tracebackhide__ = True
+    runtime.record_interaction("hover", x=x, y=y)
     _send([_move_event(x, y)])
 
 
@@ -233,6 +234,15 @@ def parse_modifiers(text: str | None) -> tuple[int, ...]:
         if code not in codes:
             codes.append(code)
     return tuple(codes)
+
+
+_MODIFIER_LABELS = {0x11: "Ctrl", 0x10: "Shift", 0x12: "Alt", 0x5B: "Win"}
+
+
+def _modifier_label(modifiers: tuple[int, ...]) -> str | None:
+    """``"Ctrl+Shift"`` for held modifier codes, ``None`` when there are none (for the replay)."""
+    __tracebackhide__ = True
+    return "+".join(_MODIFIER_LABELS.get(vk, f"{vk:#x}") for vk in modifiers) or None
 
 
 def _modifier_events(modifiers: tuple[int, ...], up: bool) -> list[win32.INPUT]:
@@ -269,6 +279,9 @@ def click(
     """Click ``count`` times at physical screen coordinates, holding ``modifiers`` throughout."""
     __tracebackhide__ = True
     down, up = _BUTTON_FLAGS[button]
+    runtime.record_interaction(
+        "click", x=x, y=y, button=button, count=count, modifiers=_modifier_label(modifiers)
+    )
     events = [_move_event(x, y)]
     for _ in range(count):
         events.append(_mouse_event(down))
@@ -291,6 +304,9 @@ def scroll_wheel(x: int, y: int, clicks: int, horizontal: bool = False) -> None:
     """Scroll the wheel at a position; positive ``clicks`` scroll up (or right if horizontal)."""
     __tracebackhide__ = True
     flag = win32.MOUSEEVENTF_HWHEEL if horizontal else win32.MOUSEEVENTF_WHEEL
+    runtime.record_interaction(
+        "scroll", x=x, y=y, amount=clicks, horizontal=True if horizontal else None
+    )
     _send([_move_event(x, y), _mouse_event(flag, data=clicks * WHEEL_DELTA)])
     time.sleep(INPUT_SETTLE_S)
 
@@ -333,6 +349,15 @@ def drag(
     __tracebackhide__ = True
     down, up = _BUTTON_FLAGS[button]
     pressed = False
+    runtime.record_interaction(
+        "drag",
+        x=x1,
+        y=y1,
+        toX=x2,
+        toY=y2,
+        button=button,
+        modifiers=_modifier_label(modifiers),
+    )
     try:
         _send([*_modifier_events(modifiers, False), _move_event(x1, y1)])
         time.sleep(DRAG_STEP_DELAY_S)
@@ -367,10 +392,27 @@ def hold_modifiers(modifiers: tuple[int, ...]) -> Generator[None]:
         _release_quietly(_modifier_events(modifiers, True))
 
 
+_CHARACTER_KEYS = frozenset({0x20, 0xBB, 0xBC, 0xBD, 0xBE, *range(0x30, 0x3A), *range(0x41, 0x5B)})
+_COMMAND_MODIFIERS = frozenset({0x11, 0x12, 0x5B})  # Ctrl, Alt, Win: not Shift
+
+
+def _types_characters(combo: KeyCombo) -> bool:
+    """Whether the press would type a character, which a sequence could spell a secret with."""
+    __tracebackhide__ = True
+    return combo.key in _CHARACTER_KEYS and not _COMMAND_MODIFIERS.intersection(combo.modifiers)
+
+
 def press(keys: str) -> None:
     """Press key combos such as ``"Ctrl+S"`` or ``"Ctrl+A Delete"``."""
     __tracebackhide__ = True
-    for combo in parse_keys(keys):
+    combos = parse_keys(keys)
+    # Shortcuts and named keys are recorded as written; presses that type characters are only
+    # counted, like typed text.
+    if any(_types_characters(combo) for combo in combos):
+        runtime.record_interaction("keys", count=len(combos))
+    else:
+        runtime.record_interaction("keys", keys=" ".join(keys.split()))
+    for combo in combos:
         events = [_key_event(vk, up=False) for vk in combo.modifiers]
         events.append(_key_event(combo.key, up=False))
         events.append(_key_event(combo.key, up=True))
@@ -388,6 +430,8 @@ def _utf16_units(char: str) -> list[int]:
 def type_text(text: str, interval: float = 0.0) -> None:
     """Type text using Unicode key events; ``\\n`` presses Enter and ``\\t`` presses Tab."""
     __tracebackhide__ = True
+    # Only the length: typed text may be a secret, and the step's arguments already show it.
+    runtime.record_interaction("type", chars=len(text))
     for char in text:
         if char == "\n":
             events = [_key_event(0x0D, up=False), _key_event(0x0D, up=True)]

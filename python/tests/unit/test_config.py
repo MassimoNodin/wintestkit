@@ -78,6 +78,7 @@ def test_defaults_without_pyproject(tmp_path: Path) -> None:
     assert config.slow_mo_ms == 0
     assert config.python_paths == (tmp_path.resolve(),)
     assert (config.replay, config.replay_fps, config.replay_scope) == ("off", 15.0, "window")
+    assert config.replay_color == "#0064C2"
     assert (config.replay_max_frames, config.replay_max_bytes) == (3000, 104857600)
 
 
@@ -94,9 +95,10 @@ def test_backend_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 def test_replay_config_and_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write_pyproject(
         tmp_path,
-        '[tool.wintestkit]\nreplay = "retain-on-failure"\nreplay_fps = 12\nreplay_scope = "desktop"\nreplay_max_frames = 40\nreplay_max_bytes = 4096\n',
+        '[tool.wintestkit]\nreplay = "retain-on-failure"\nreplay_fps = 12\nreplay_scope = "desktop"\nreplay_color = "#d6409f"\nreplay_max_frames = 40\nreplay_max_bytes = 4096\n',
     )
     cfg = load_config(tmp_path)
+    assert cfg.replay_color == "#D6409F"
     assert (cfg.replay, cfg.replay_fps, cfg.replay_scope) == ("retain-on-failure", 12.0, "desktop")
     assert (cfg.replay_max_frames, cfg.replay_max_bytes) == (40, 4096)
     monkeypatch.setenv("WTK_REPLAY", "on")
@@ -309,6 +311,7 @@ def test_bad_values_name_the_key(tmp_path: Path) -> None:
         ('highlight_color = "red"', "highlight_color", "colour like '#FF0000'"),
         ('highlight_color = "#FFF"', "highlight_color", "colour like '#FF0000'"),
         ("highlight_color = 16711680", "highlight_color", "colour like '#FF0000'"),
+        ('replay_color = "blue"', "replay_color", "colour like '#FF0000'"),
         ("python_paths = [1]", "python_paths", "list of strings"),
         ('report_dir = ""', "report_dir", "non-empty string"),
     ]

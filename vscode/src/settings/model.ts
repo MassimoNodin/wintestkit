@@ -266,6 +266,14 @@ export const settingFields: SettingField[] = [
     group: "Evidence",
   },
   {
+    key: "replay_color",
+    label: "Replay action color",
+    kind: "color",
+    description: same("Outline color for the element each action used, in the report's replay."),
+    default: "#0064C2",
+    group: "Evidence",
+  },
+  {
     key: "report_dir",
     label: "Report directory",
     kind: "string",

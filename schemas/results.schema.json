@@ -3,12 +3,44 @@
   "$id": "https://wintestkit.dev/schemas/results.schema.json",
   "$ref": "#/$defs/Results",
   "$defs": {
+    "ReplayFrame": {
+      "type": "object",
+      "properties": {
+        "time": { "type": "number", "minimum": 0 },
+        "path": { "type": "string" },
+        "offset": { "type": "number", "minimum": 0 },
+        "left": { "type": "integer" },
+        "top": { "type": "integer" },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "after": { "type": "array", "items": { "type": "integer", "minimum": 1 } }
+      },
+      "required": ["time", "path"],
+      "additionalProperties": false
+    },
+    "ReplayAction": {
+      "type": "object",
+      "description": "The picture of the screen taken just before one interaction was sent.",
+      "properties": {
+        "step": { "type": "integer", "minimum": 1, "description": "The step's seq." },
+        "interaction": { "type": "integer", "minimum": 0, "description": "Index in the step's interactions." },
+        "at": { "type": "number", "minimum": 0, "description": "Seconds from the start of the replay when the input was sent." },
+        "before": { "type": "integer", "minimum": 0, "description": "Index in frames of the picture taken after the request and before the input." },
+        "capturedAt": { "type": "number", "minimum": 0 },
+        "outside": { "type": "boolean", "description": "The point acted on is not on any window in that picture." },
+        "missing": { "type": "string", "enum": ["timeout", "truncated", "stopped", "noFrame", "error"] }
+      },
+      "required": ["step", "interaction", "at"],
+      "additionalProperties": false
+    },
     "Replay": {
       "type": "object",
       "properties": {
         "startedAt": { "type": "number" },
         "duration": { "type": "number", "minimum": 0 },
-        "frames": { "type": "array", "items": { "type": "object", "properties": { "time": { "type": "number", "minimum": 0 }, "path": { "type": "string" } }, "required": ["time", "path"], "additionalProperties": false } },
+        "frames": { "type": "array", "items": { "$ref": "results.schema.json#/$defs/ReplayFrame" } },
+        "actions": { "type": "array", "items": { "$ref": "results.schema.json#/$defs/ReplayAction" } },
+        "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "The colour the report draws each action in (replay_color)." },
         "truncated": { "type": "boolean" },
         "error": { "type": "string" }
       },

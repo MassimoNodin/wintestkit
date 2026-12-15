@@ -8,10 +8,13 @@ import { RpcError } from "../../src/server/jsonrpc";
 const mocks = vi.hoisted(() => ({
   commands: new Map<string, () => Promise<void>>(),
   request: vi.fn(),
+  running: true,
   info: vi.fn(),
   warning: vi.fn(),
   status: vi.fn(),
   progress: vi.fn(),
+  progressShown: vi.fn(),
+  progressOpen: false,
   recover: vi.fn(),
   failure: vi.fn(),
   cancelFromProgress: undefined as (() => void) | undefined,
@@ -32,12 +35,13 @@ vi.mock("vscode", () => {
       isCancellationRequested: false,
       onCancellationRequested: (listener: () => void) => {
         this.listeners.push(listener);
-        return { dispose() {} };
+        return { dispose: () => (this.listeners = this.listeners.filter((item) => item !== listener)) };
       },
     };
     cancel() {
+      if (this.token.isCancellationRequested) return;
       this.token.isCancellationRequested = true;
-      this.listeners.forEach((listener) => listener());
+      [...this.listeners].forEach((listener) => listener());
     }
     dispose() {}
   }
@@ -56,12 +60,18 @@ vi.mock("vscode", () => {
       showWarningMessage: mocks.warning,
       setStatusBarMessage: mocks.status,
       withProgress: async (
-        _options: unknown,
+        options: unknown,
         task: (progress: { report: typeof mocks.progress }, token: unknown) => Promise<void>,
       ) => {
+        mocks.progressShown(options);
         const source = new CancellationTokenSource();
         mocks.cancelFromProgress = () => source.cancel();
-        return task({ report: mocks.progress }, source.token);
+        mocks.progressOpen = true;
+        try {
+          return await task({ report: mocks.progress }, source.token);
+        } finally {
+          mocks.progressOpen = false;
+        }
       },
     },
   };
@@ -85,19 +95,29 @@ const pages = (count: number): DiscoveryResult["pages"] =>
   }));
 let discovered: DiscoveryResult["pages"] = [];
 let store: PagePresenceStore;
+type Batch = { pages: Array<{ file: string; page: string }> };
+type Options = { cancellation?: { onCancellationRequested(listener: () => void): unknown } };
+/** Answers page.presence like the server, and app.status from mocks.running. */
 const answer = (statuses: (index: number) => string) =>
-  mocks.request.mockImplementation(async (_method: string, params: { pages: Array<{ file: string; page: string }> }) => ({
-    results: params.pages.map((page) => ({
-      ...page,
-      status: statuses(Number(page.page.slice(4))),
-      durationMs: 1,
-      anchor: "ok",
-    })),
-  }));
+  mocks.request.mockImplementation(async (method: string, params: Batch) =>
+    method === "app.status"
+      ? { running: mocks.running }
+      : {
+          results: params.pages.map((page) => ({
+            ...page,
+            status: statuses(Number(page.page.slice(4))),
+            durationMs: 1,
+            anchor: "ok",
+          })),
+        },
+  );
+const presenceCalls = () => mocks.request.mock.calls.filter(([method]) => method === "page.presence");
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.commands.clear();
+  mocks.running = true;
   discovered = pages(7);
+  answer(() => "absent");
   store = new PagePresenceStore(
     { all: [project] } as unknown as Projects,
     { get: () => ({ pages: discovered }) } as unknown as DiscoveryStore,
@@ -112,7 +132,7 @@ describe("Check open pages", () => {
     const changes = vi.fn();
     store.onDidChange(changes);
     await mocks.commands.get("wintestkit.checkOpenPages")!();
-    expect(mocks.request.mock.calls.map(([method, params]) => [method, params.pages.length])).toEqual([
+    expect(presenceCalls().map(([method, params]) => [method, params.pages.length])).toEqual([
       ["page.presence", PRESENCE_BATCH],
       ["page.presence", 7 - PRESENCE_BATCH],
     ]);
@@ -121,45 +141,103 @@ describe("Check open pages", () => {
     expect(store.progress).toEqual({ running: false, done: 7, total: 7 });
     expect(mocks.progress).toHaveBeenLastCalledWith({ message: "7 of 7", increment: (100 * 2) / 7 });
     expect(mocks.status).toHaveBeenCalledWith("$(check) 3 of 7 pages open", 5000);
+    expect(mocks.recover).not.toHaveBeenCalled();
     expect(changes.mock.calls.length).toBeGreaterThanOrEqual(3);
     store.clear();
     expect(store.get("/project/pages/p1.py", "Page1")).toBeUndefined();
   });
-  it("stops between batches when the button is pressed again or the progress is cancelled", async () => {
-    let release!: () => void;
-    mocks.request.mockImplementationOnce(async (_method: string, params: { pages: Array<{ file: string; page: string }> }) => {
-      await new Promise<void>((resolve) => (release = resolve));
-      return { results: params.pages.map((page) => ({ ...page, status: "present", durationMs: 1 })) };
+  it.each([
+    ["the button is pressed again", () => store.toggle()],
+    ["the progress is cancelled", () => mocks.cancelFromProgress!()],
+  ])("stops at once, without waiting for the batch, when %s", async (_case, stop) => {
+    // Like the real client: the request rejects as soon as its cancellation fires.
+    mocks.request.mockImplementation(async (method: string, params: Batch, _timeout: number, options: Options) => {
+      if (method === "app.status") return { running: true };
+      if (params.pages[0]?.page !== "Page5")
+        return { results: params.pages.map((page) => ({ ...page, status: "present", durationMs: 1 })) };
+      return new Promise((_resolve, reject) =>
+        options.cancellation?.onCancellationRequested(() => reject(new RpcError(-32800, "request cancelled"))),
+      );
     });
     const running = store.toggle();
-    await vi.waitFor(() => expect(store.progress.running).toBe(true));
-    await store.toggle();
-    release();
+    await vi.waitFor(() => expect(presenceCalls()).toHaveLength(2));
+    await stop();
     await running;
-    expect(mocks.request).toHaveBeenCalledOnce();
+    expect(presenceCalls()[1]?.[3]).toHaveProperty("cancellation");
     expect(store.progress).toEqual({ running: false, done: PRESENCE_BATCH, total: 7 });
     expect(mocks.status).toHaveBeenCalledWith("$(check) 5 of 5 pages open (stopped early)", 5000);
+    expect(mocks.failure).not.toHaveBeenCalled();
   });
-  it("offers to start a stopped app and retries the batch", async () => {
-    mocks.request.mockRejectedValueOnce(new RpcError(-32002, "App is not running."));
-    answer(() => "absent");
-    mocks.recover.mockResolvedValue(true);
+  it("asks to start a stopped app before showing any progress, and checks once it runs", async () => {
+    mocks.running = false;
+    mocks.recover.mockImplementation(async () => {
+      expect(mocks.progressShown).not.toHaveBeenCalled();
+      mocks.running = true;
+      return true;
+    });
     await store.toggle();
-    expect(mocks.recover).toHaveBeenCalledWith(project, expect.anything());
+    expect(mocks.recover).toHaveBeenCalledWith(project, expect.anything(), expect.anything());
     expect(store.progress.done).toBe(7);
-    mocks.request.mockReset();
-    mocks.request.mockRejectedValue(new RpcError(-32002, "App is not running."));
+    vi.clearAllMocks();
+    mocks.running = false;
     mocks.recover.mockResolvedValue(false);
     await store.toggle();
-    expect(store.progress).toEqual({ running: false, done: 0, total: 7 });
+    expect(mocks.recover).toHaveBeenCalledOnce();
+    expect(mocks.progressShown).not.toHaveBeenCalled();
+    expect(presenceCalls()).toHaveLength(0);
+    expect(store.progress.running).toBe(false);
   });
-  it("asks for an update when the server predates the check, and reports other failures", async () => {
-    mocks.request.mockRejectedValue(new RpcError(-32601, "method not found"));
+  it("pressing Check again while it asks to start the app replaces the question", async () => {
+    mocks.running = false;
+    const tokens: Array<{ isCancellationRequested: boolean }> = [];
+    mocks.recover.mockImplementation(async (_project, _servers, token) => {
+      tokens.push(token);
+      return tokens.length > 1;
+    });
+    mocks.recover.mockImplementationOnce(async (_project, _servers, token) => {
+      tokens.push(token);
+      await new Promise<void>((resolve) => token.onCancellationRequested(resolve));
+      return false;
+    });
+    const first = store.toggle();
+    await vi.waitFor(() => expect(tokens).toHaveLength(1));
+    expect(store.progress.running).toBe(false);
+    await store.toggle();
+    await first;
+    expect(tokens.map((token) => token.isCancellationRequested)).toEqual([true, false]);
+    expect(mocks.progressShown).toHaveBeenCalledOnce();
+  });
+  it("closes the progress when the app stops during the check, then asks, and checks again once started", async () => {
+    mocks.request.mockImplementationOnce(async () => ({ running: true }));
+    mocks.request.mockImplementationOnce(async () => {
+      throw new RpcError(-32002, "App is not running.");
+    });
+    mocks.recover.mockImplementation(async () => {
+      expect(mocks.progressOpen).toBe(false);
+      return true;
+    });
+    await store.toggle();
+    expect(mocks.recover).toHaveBeenCalledOnce();
+    expect(mocks.progressShown).toHaveBeenCalledTimes(2);
+    expect(store.progress).toEqual({ running: false, done: 7, total: 7 });
+  });
+  it("shows failures once the progress has closed: an update for an old server, details for others", async () => {
+    const closed = () => expect(mocks.progressOpen).toBe(false);
+    mocks.warning.mockImplementation(closed);
+    mocks.failure.mockImplementation(closed);
+    mocks.request.mockImplementation(async (method: string) => {
+      if (method === "app.status") return { running: true };
+      throw new RpcError(-32601, "method not found");
+    });
     await store.toggle();
     expect(mocks.warning).toHaveBeenCalledWith("Update WinTestKit to check which pages are open.");
-    mocks.request.mockRejectedValue(new Error("pipe closed"));
+    mocks.request.mockImplementation(async (method: string) => {
+      if (method === "app.status") return { running: true };
+      throw new Error("pipe closed");
+    });
     await store.toggle();
     expect(mocks.failure).toHaveBeenCalledWith(expect.stringContaining("Couldn't check which pages are open"), expect.any(Error), undefined);
+    expect(store.progress.running).toBe(false);
   });
   it("says so when there are no pages, and describes each answer for a tooltip", async () => {
     discovered = [];

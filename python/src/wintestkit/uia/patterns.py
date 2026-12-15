@@ -7,11 +7,13 @@ support the required pattern. COM failures surface as ``UIAError``.
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any, NamedTuple
 
 import comtypes
 import comtypes.automation
 
+from wintestkit import runtime
 from wintestkit.backends.element import TargetElement, WpfElement, uia_of
 from wintestkit.effects import effect
 from wintestkit.errors import ActionError
@@ -62,6 +64,21 @@ def _pattern(el: UIAElement, name: str) -> Any:
     return pattern.QueryInterface(interface)
 
 
+def _record(el: UIAElement, kind: str) -> None:
+    """Record a pattern call for the replay, with the element's rectangle when it has one."""
+    __tracebackhide__ = True
+    if not runtime.in_step():
+        return
+    with contextlib.suppress(Exception):
+        rect = el.rect
+        if el.is_offscreen:
+            # A pattern can act on an element that isn't on screen; don't point at where it'd be.
+            runtime.note_target(0, 0, 0, 0, hidden=True)
+        elif rect is not None:
+            runtime.note_target(rect.left, rect.top, rect.width, rect.height)
+    runtime.record_interaction(kind)
+
+
 def has_pattern(el: TargetElement, name: str) -> bool:
     __tracebackhide__ = True
     if name not in PATTERN_IDS:
@@ -97,6 +114,7 @@ def invoke(el: TargetElement) -> None:
     __tracebackhide__ = True
     el = uia_of(el)
     pattern = _pattern(el, "Invoke")
+    _record(el, "invoke")
     with com.wrap_com_errors:
         pattern.Invoke()
 
@@ -114,6 +132,7 @@ def set_value(el: TargetElement, value: str) -> None:
     __tracebackhide__ = True
     el = uia_of(el)
     pattern = _pattern(el, "Value")
+    _record(el, "setValue")
     with com.wrap_com_errors:
         pattern.SetValue(value)
 
@@ -131,6 +150,7 @@ def toggle(el: TargetElement) -> None:
     __tracebackhide__ = True
     el = uia_of(el)
     pattern = _pattern(el, "Toggle")
+    _record(el, "toggle")
     with com.wrap_com_errors:
         pattern.Toggle()
 
@@ -179,6 +199,7 @@ def set_range_value(el: TargetElement, value: float) -> None:
     __tracebackhide__ = True
     el = uia_of(el)
     pattern = _pattern(el, "RangeValue")
+    _record(el, "setValue")
     with com.wrap_com_errors:
         pattern.SetValue(float(value))
 
@@ -191,6 +212,7 @@ def select_item(el: TargetElement) -> None:
     __tracebackhide__ = True
     el = uia_of(el)
     pattern = _pattern(el, "SelectionItem")
+    _record(el, "select")
     with com.wrap_com_errors:
         pattern.Select()
 
@@ -200,6 +222,7 @@ def add_to_selection(el: TargetElement) -> None:
     __tracebackhide__ = True
     el = uia_of(el)
     pattern = _pattern(el, "SelectionItem")
+    _record(el, "addToSelection")
     with com.wrap_com_errors:
         pattern.AddToSelection()
 
@@ -209,6 +232,7 @@ def remove_from_selection(el: TargetElement) -> None:
     __tracebackhide__ = True
     el = uia_of(el)
     pattern = _pattern(el, "SelectionItem")
+    _record(el, "removeFromSelection")
     with com.wrap_com_errors:
         pattern.RemoveFromSelection()
 
@@ -250,6 +274,7 @@ def expand(el: TargetElement) -> None:
     __tracebackhide__ = True
     el = uia_of(el)
     pattern = _pattern(el, "ExpandCollapse")
+    _record(el, "expand")
     with com.wrap_com_errors:
         pattern.Expand()
 
@@ -259,6 +284,7 @@ def collapse(el: TargetElement) -> None:
     __tracebackhide__ = True
     el = uia_of(el)
     pattern = _pattern(el, "ExpandCollapse")
+    _record(el, "collapse")
     with com.wrap_com_errors:
         pattern.Collapse()
 
@@ -296,6 +322,7 @@ def scroll(el: TargetElement, horizontal: str = "none", vertical: str = "none") 
             )
     module = com.uia_module()
     pattern = _pattern(el, "Scroll")
+    _record(el, "scroll")
     with com.wrap_com_errors:
         pattern.Scroll(
             getattr(module, _SCROLL_AMOUNTS[horizontal]),

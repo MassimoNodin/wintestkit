@@ -1725,8 +1725,14 @@ class BoundControl(_BoundBase):
 
     def focus(self, *, timeout: float | None = None) -> None:
         __tracebackhide__ = True
+
+        def focus(el: TargetElement) -> None:
+            __tracebackhide__ = True
+            actions.note_action(el, "focus")
+            actions.focus(el)
+
         with self.step("focus"):
-            self.perform(timeout, actions.focus)
+            self.perform(timeout, focus)
 
     def activate(self, *, timeout: float | None = None) -> None:
         """Bring the window that holds the element to the foreground (``ActionError`` if refused).
@@ -1751,6 +1757,7 @@ class BoundControl(_BoundBase):
         __tracebackhide__ = True
         with self.step("scroll_into_view"):
             element = self.resolve(timeout)
+            actions.note_action(element, "scrollIntoView")
             if not isinstance(element, WpfElement):
                 if patterns.has_pattern(element, "VirtualizedItem"):
                     patterns.realize(element)

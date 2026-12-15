@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from _pytest._code.code import ReprFileLocation, TerminalRepr
@@ -397,11 +397,13 @@ class _Controller:
         self.restore_config: WtkConfig | None = None
         self.remove_listener = runtime.add_step_listener(self._on_step)
         self.remove_log_listener = runtime.add_log_listener(self._on_log)
+        self.remove_interaction_listener = runtime.add_interaction_listener(self._on_interaction)
 
     def close(self) -> None:
         runtime.close_inspector_sessions()
         self.remove_listener()
         self.remove_log_listener()
+        self.remove_interaction_listener()
         for run in self.runs.values():
             if run.replay is not None:
                 run.replay.stop()
@@ -482,9 +484,8 @@ class _Controller:
             return
         run = self.runs.get(test_id)
         if run is not None and run.replay is not None:
-            if run.replay.window is None and self.current is not None:
-                self._replay_window(run.replay, _funcarg(self.current, "app"))
-            run.replay.request_frame()
+            self._refresh_replay_window(run.replay)
+            run.replay.request_frame(record.seq)
         if (
             self.report_enabled
             and self.config.screenshots == "every-step"
@@ -499,6 +500,31 @@ class _Controller:
                 if run is not None:
                     run.step_screenshots.append(path)
         self._emit({"event": "step", "id": test_id, "step": record.to_dict()})
+
+    def _on_interaction(self, record: runtime.StepRecord, entry: dict[str, Any]) -> None:
+        test_id = runtime.current_test()
+        run = self.runs.get(test_id) if test_id else None
+        if run is None or run.replay is None:
+            return
+        # The window may have been replaced since the last step: find it before the picture.
+        self._refresh_replay_window(run.replay)
+        point: tuple[int, int] | None = None
+        x, y, target = entry.get("x"), entry.get("y"), entry.get("target")
+        if isinstance(x, int) and isinstance(y, int):
+            point = (x, y)
+        elif isinstance(target, dict):
+            box = cast(dict[str, int], target)
+            point = (box["left"] + box["width"] // 2, box["top"] + box["height"] // 2)
+        run.replay.capture_before(record.seq, len(record.interactions) - 1, point)
+
+    def _refresh_replay_window(self, replay: ReplayRecorder) -> None:
+        if self.current is None or replay.scope != "window":
+            return
+        from wintestkit.uia import win32
+
+        window = replay.window
+        if window is None or not win32.IsWindow(window):
+            self._replay_window(replay, _funcarg(self.current, "app"))
 
     def _on_log(self, entry: dict[str, Any]) -> None:
         test_id = runtime.current_test()
@@ -597,6 +623,9 @@ class _Controller:
             ]
         if report.when == "setup" and run.replay is not None:
             self._replay_window(run.replay, _funcarg(item, "app"))
+        if report.when == "call" and run.replay is not None:
+            # Before teardown closes the app, so the last step still gets the screen it left.
+            run.replay.flush()
         if call.excinfo is not None and isinstance(call.excinfo.value, WtkError):
             report.longrepr = _PlainWtkRepr(call.excinfo, item)
         if call.excinfo is not None:
@@ -697,7 +726,8 @@ class _Controller:
             )
             replay_result = run.replay.stop(discard=discard)
             if not discard:
-                event["replay"] = replay_result
+                # The report draws each action in this colour.
+                event["replay"] = {**replay_result, "color": self.config.replay_color}
         if outcome == "skipped":
             skipped = next((item for item in run.reports.values() if item.skipped), None)
             if skipped is not None:

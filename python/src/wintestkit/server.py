@@ -561,6 +561,8 @@ class Server:
         self._node_lock = threading.Lock()
         self._spy_lock = threading.RLock()
         self._stopping = threading.Event()
+        # Per thread: set once every caller of the request being handled has cancelled it.
+        self._request_scope = threading.local()
         self._spy_epoch = 0
         self._managed_lock = threading.RLock()
         self._managed_rpc_lock = threading.RLock()
@@ -3128,7 +3130,13 @@ class Server:
                 ((self.cfg.root / Path(item["file"])).resolve(), item["page"])
                 for item in params["pages"]
             ]
-            return {"results": [r.to_dict() for r in page_presence(app, self.loader, pages)]}
+            cancelled: threading.Event | None = getattr(self._request_scope, "cancelled", None)
+            results = page_presence(
+                app, self.loader, pages, cancelled.is_set if cancelled is not None else None
+            )
+            if cancelled is not None and cancelled.is_set():
+                raise RpcError(-32800, "request cancelled")
+            return {"results": [r.to_dict() for r in results]}
         if method in ("element.highlight", "element.check", "page.check"):
             app = self._app()
             assert app is not None
@@ -3788,12 +3796,17 @@ class Server:
         pending_lock = threading.Lock()
         pending: dict[str, dict[str, Any]] = {}
         queued: dict[Any, dict[str, Any]] = {}
+        # The ids the worker is answering now, and the event a cancel of all of them sets.
+        running_ids: set[Any] = set()
+        running_cancelled = threading.Event()
 
         def work() -> None:
+            nonlocal running_cancelled
             while not self._stopping.is_set():
                 entry = requests.get()
                 if entry is finished:
                     break
+                cancelled = threading.Event()
                 with pending_lock:
                     key = entry["key"]
                     if key is not None:
@@ -3801,9 +3814,18 @@ class Server:
                     ids = entry["ids"]
                     for request_id in ids:
                         queued.pop(request_id, None)
-                # Cancelled queued requests receive no response: the client has timed out.
+                    running_ids.clear()
+                    running_ids.update(ids)
+                    running_cancelled = cancelled
+                # Cancelled queued requests receive no response: the client stopped waiting.
                 if ids or not entry["has_id"]:
-                    self.handle(entry["request"], ids if entry["has_id"] else None)
+                    self._request_scope.cancelled = cancelled
+                    try:
+                        self.handle(entry["request"], ids if entry["has_id"] else None)
+                    finally:
+                        self._request_scope.cancelled = None
+                with pending_lock:
+                    running_ids.clear()
 
         worker = threading.Thread(target=work, name="wtk-rpc-worker", daemon=True)
         previous_stdout = sys.stdout
@@ -3845,6 +3867,11 @@ class Server:
                             entry = queued.pop(cancel_id, None)
                             if entry is not None:
                                 entry["ids"].remove(cancel_id)
+                            elif cancel_id in running_ids:
+                                # Work that checks the event stops early; the rest finishes unseen.
+                                running_ids.discard(cancel_id)
+                                if not running_ids:
+                                    running_cancelled.set()
                 elif (
                     message is not None
                     and message.get("method") == "app.status"

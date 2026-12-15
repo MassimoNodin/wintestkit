@@ -535,6 +535,11 @@ input[type="color"] {
     outline: 3px solid var(--highlight, #ff0000);
     outline-offset: 2px;
 }
+/* As the report's replay draws it: the outline on a thin white edge. */
+.mini-button.replay-outlined {
+    outline: 2px solid var(--act, #0064c2);
+    box-shadow: 0 0 0 3px #fff;
+}
 .demo-body.row {
     display: flex;
     align-items: center;

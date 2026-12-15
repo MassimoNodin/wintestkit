@@ -282,6 +282,47 @@ def test_page_presence_rejects_bad_page_lists(tmp_path, monkeypatch, pages):
     assert request(server, output, "page.presence", {"pages": pages})["error"]["code"] == -32602
 
 
+def test_cancel_stops_a_running_page_presence_between_pages(tmp_path, monkeypatch):
+    from wintestkit import targets
+
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    entered, release = threading.Event(), threading.Event()
+    looked: list[str] = []
+
+    def look(app: Any, loader: Any, file: Path, name: str) -> Any:
+        looked.append(name)
+        entered.set()
+        assert release.wait(5)
+        return targets.PresenceResult(file.as_posix(), name, "absent", 0, None, None)
+
+    monkeypatch.setattr(targets, "_page_presence", look)
+
+    class Input:
+        def __iter__(self) -> Any:
+            pages = [{"file": "page.py", "page": "Main"}] * 3
+            yield (
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 7,
+                        "method": "page.presence",
+                        "params": {"pages": pages},
+                    }
+                )
+                + "\n"
+            ).encode()
+            assert entered.wait(5)
+            # serve() reads the next line only after it has handled this one.
+            yield b'{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":7}}\n'
+            release.set()
+
+    assert server.serve(Input()) == 0
+    responses = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert [r["error"]["code"] for r in responses if r.get("id") == 7] == [-32800]
+    assert looked == ["Main"]
+
+
 def test_page_presence_needs_a_running_app(tmp_path, monkeypatch):
     server, output, _ = make_server(tmp_path, monkeypatch)
     request(server, output, "initialize", {"root": str(tmp_path)})

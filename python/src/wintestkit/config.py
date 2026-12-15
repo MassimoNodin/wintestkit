@@ -93,6 +93,7 @@ _TOP_LEVEL_KEYS = {
     "replay",
     "replay_fps",
     "replay_scope",
+    "replay_color",
     "replay_max_frames",
     "replay_max_bytes",
     "object_previews",
@@ -203,6 +204,7 @@ class WtkConfig:
     replay: ReplayMode = "off"
     replay_fps: float = 15.0
     replay_scope: Literal["window", "desktop"] = "window"
+    replay_color: str = "#0064C2"
     replay_max_frames: int = 3000
     replay_max_bytes: int = 104857600
     object_previews: bool = True
@@ -723,6 +725,7 @@ def load_config(start: Path | None = None, overrides: Mapping[str, Any] | None =
             "Literal['window', 'desktop']",
             _enum("replay_scope", values.get("replay_scope", "window"), ("window", "desktop")),
         ),
+        replay_color=_hex_color("replay_color", values.get("replay_color", "#0064C2")),
         replay_max_frames=_positive_int("replay_max_frames", values.get("replay_max_frames", 3000)),
         replay_max_bytes=_positive_int(
             "replay_max_bytes", values.get("replay_max_bytes", 104857600)

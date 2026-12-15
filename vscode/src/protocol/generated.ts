@@ -1180,6 +1180,7 @@ export interface ProtocolContracts {
   InspectRootsParams?: InspectRootsParams;
   InspectRootsResult?: InspectRootsResult;
   InspectionProperty?: InspectionProperty;
+  Interaction?: Interaction;
   Item?: Item;
   ItemMatch?: ItemMatch;
   ItemSearch?: ItemSearch;
@@ -1258,6 +1259,8 @@ export interface ProtocolContracts {
   ReleaseResult?: ReleaseResult;
   Relocation?: Relocation;
   Replay?: Replay;
+  ReplayAction?: ReplayAction;
+  ReplayFrame?: ReplayFrame;
   RequestEnvelope?: RequestEnvelope;
   ResolveParams?: ResolveParams;
   ResourceParams?: ResourceParams;
@@ -3736,6 +3739,46 @@ export interface InspectRootsParams {
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "Interaction".
+ */
+export interface Interaction {
+  time: number;
+  kind:
+    | "click"
+    | "hover"
+    | "drag"
+    | "scroll"
+    | "keys"
+    | "type"
+    | "invoke"
+    | "toggle"
+    | "select"
+    | "addToSelection"
+    | "removeFromSelection"
+    | "expand"
+    | "collapse"
+    | "setValue"
+    | "focus"
+    | "scrollIntoView";
+  x?: number;
+  y?: number;
+  toX?: number;
+  toY?: number;
+  button?: "left" | "right" | "middle";
+  count?: number;
+  modifiers?: string;
+  amount?: number;
+  horizontal?: boolean;
+  keys?: string;
+  chars?: number;
+  target?: Rect;
+  /**
+   * The element was off screen or not visible when acted on (a pattern needs no visible area).
+   */
+  hidden?: boolean;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "ItemsParams".
  */
 export interface ItemsParams {
@@ -4163,12 +4206,58 @@ export interface ReleaseResult {
 export interface Replay {
   startedAt: number;
   duration: number;
-  frames: {
-    time: number;
-    path: string;
-  }[];
+  frames: ReplayFrame[];
+  actions?: ReplayAction[];
+  /**
+   * The colour the report draws each action in (replay_color).
+   */
+  color?: string;
   truncated: boolean;
   error?: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "ReplayFrame".
+ */
+export interface ReplayFrame {
+  time: number;
+  path: string;
+  offset?: number;
+  left?: number;
+  top?: number;
+  width?: number;
+  height?: number;
+  after?: number[];
+}
+/**
+ * The picture of the screen taken just before one interaction was sent.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "ReplayAction".
+ */
+export interface ReplayAction {
+  /**
+   * The step's seq.
+   */
+  step: number;
+  /**
+   * Index in the step's interactions.
+   */
+  interaction: number;
+  /**
+   * Seconds from the start of the replay when the input was sent.
+   */
+  at: number;
+  /**
+   * Index in frames of the picture taken after the request and before the input.
+   */
+  before?: number;
+  capturedAt?: number;
+  /**
+   * The point acted on is not on any window in that picture.
+   */
+  outside?: boolean;
+  missing?: "timeout" | "truncated" | "stopped" | "noFrame" | "error";
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -4375,6 +4464,7 @@ export interface StepEvent {
   error?: ErrorInfo;
   screenshot?: string;
   parent?: number;
+  interactions?: Interaction[];
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

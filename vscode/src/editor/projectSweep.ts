@@ -128,7 +128,7 @@ export class ProjectSweep implements vscode.Disposable {
         const stopIfGone = async (index: number, error?: unknown): Promise<"retry" | "stop" | "continue"> => {
           if (!(await appGone(connection.client, error))) return "continue";
           // A launch that fails shows its own message; the sweep then stops and still writes its report.
-          if (await recoverStoppedApp(project, this.servers).catch(() => false)) return "retry";
+          if (await recoverStoppedApp(project, this.servers, token).catch(() => false)) return "retry";
           appStopped = true;
           unvisited = supported.length - index;
           return "stop";

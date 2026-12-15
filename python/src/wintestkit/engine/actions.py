@@ -37,7 +37,7 @@ from wintestkit.inspector.models import ElementState, ItemMatch
 from wintestkit.inspector.paths import PathSegment
 from wintestkit.uia import element, input, patterns, win32
 from wintestkit.uia.constants import ExpandCollapseState, ToggleState
-from wintestkit.uia.element import UIAElement
+from wintestkit.uia.element import Rect, UIAElement
 
 log = logging.getLogger("wintestkit.actions")
 
@@ -120,10 +120,80 @@ def _wpf_patterns(el: WpfElement) -> set[str]:
     return set(str(_wpf_read(el, "supported_patterns")).split(","))
 
 
+# Agent verbs a viewer of the replay would see, as interaction kinds. Focus and scrolling an
+# element into view only prepare another action and are left out.
+_WPF_INTERACTIONS = {
+    "invoke": "invoke",
+    "toggle": "toggle",
+    "select": "select",
+    "expand": "expand",
+    "collapse": "collapse",
+    "set_value": "setValue",
+    "set_range": "setValue",
+}
+
+
+def _note_target(rect: Rect | None) -> None:
+    """Tell the replay which rectangle the next interaction of this step acts on."""
+    __tracebackhide__ = True
+    if rect is not None:
+        runtime.note_target(rect.left, rect.top, rect.width, rect.height)
+
+
+def _note_live(el: TargetElement) -> None:
+    """Note where ``el`` is now, read afresh, or that it is off screen or hidden.
+
+    For actions that need no visible area (patterns), whose element may have moved since it
+    was last read or may not be on screen at all.
+    """
+    __tracebackhide__ = True
+    with contextlib.suppress(Exception):
+        if isinstance(el, WpfElement):
+            state = el.client.state_get(el.ref, timeout_ms=2000, deadline=operation_deadline(2))
+            hidden = not state.visible or state.offscreen
+            bounds = state.bounds
+            rect = (
+                None
+                if bounds is None
+                else Rect(
+                    round(bounds.x),
+                    round(bounds.y),
+                    round(bounds.x + bounds.width) - round(bounds.x),
+                    round(bounds.y + bounds.height) - round(bounds.y),
+                )
+            )
+        else:
+            hidden, rect = el.is_offscreen, el.rect
+        if hidden:
+            runtime.note_target(0, 0, 0, 0, hidden=True)
+        else:
+            _note_target(rect)
+
+
+def note_action(el: TargetElement, kind: str) -> None:
+    """Record an action the test asked for that the engine performs without other input."""
+    __tracebackhide__ = True
+    if runtime.in_step():
+        _note_live(el)
+        runtime.record_interaction(kind)
+
+
+def _note_element(el: TargetElement) -> None:
+    """Note ``el``'s rectangle for the replay; a rectangle that can't be read is left out."""
+    __tracebackhide__ = True
+    if runtime.in_step():
+        with contextlib.suppress(Exception):
+            _note_target(el.rect)
+
+
 def _wpf_act(
     el: WpfElement, verb: str, pattern: str | None = None, value: str | float | None = None
 ) -> None:
     __tracebackhide__ = True
+    kind = _WPF_INTERACTIONS.get(verb)
+    if kind is not None and runtime.in_step():
+        _note_live(el)
+        runtime.record_interaction(kind)
     try:
         method = getattr(el.client, "act_" + verb)
         args = (el.ref,) if value is None else (el.ref, value)
@@ -809,6 +879,10 @@ def _wpf_mouse_target(
                 "The target window changed or lost focus. Bring it to the front and retry."
             )
         _validate_point(hwnd, el.process_id, x, y)
+    left, top = round(bounds.x), round(bounds.y)
+    runtime.note_target(
+        left, top, round(bounds.x + bounds.width) - left, round(bounds.y + bounds.height) - top
+    )
     return x, y
 
 
@@ -887,6 +961,7 @@ def _mouse_target(
             f"Couldn't click {_short(el)} because it has no "
             f"visible area. Make it visible and retry."
         )
+    _note_target(rect)
     if offset is not None:
         return _offset_point(_short(el), rect.left, rect.top, rect.width, rect.height, offset)
     return rect.center
@@ -1200,7 +1275,9 @@ def type_text(
                             return "value"
                 except (NoUiaPeerError, InspectorError, UIAError):
                     log.debug("Focused element has no usable ValuePattern; falling back to keys")
+            _note_element(el)
             input.press("Ctrl+A Delete" if clear else "Ctrl+End")
+            _note_element(el)
             input.type_text(text)
         return "keys"
     el = uia_of(el)
@@ -1213,8 +1290,10 @@ def type_text(
     focus(el)
     # Appending needs the caret at the end: SetValue and focus changes can leave it at the start.
     _keyboard_target(el)
+    _note_element(el)
     input.press("Ctrl+A Delete" if clear else "Ctrl+End")
     _keyboard_target(el)
+    _note_element(el)
     input.type_text(text)
     return "keys"
 
@@ -1232,6 +1311,7 @@ def clear(el: TargetElement) -> None:
             return
         focus(el)
         _wpf_keyboard_target(el)
+        _note_element(el)
         input.press("Ctrl+A Delete")
         return
     el = uia_of(el)
@@ -1243,6 +1323,7 @@ def clear(el: TargetElement) -> None:
             log.debug("ValuePattern.SetValue failed; falling back to keys")
     focus(el)
     _keyboard_target(el)
+    _note_element(el)
     input.press("Ctrl+A Delete")
 
 
@@ -1252,11 +1333,13 @@ def press(el: TargetElement, keys: str) -> None:
     if isinstance(el, WpfElement):
         focus(el)
         _wpf_keyboard_target(el)
+        _note_element(el)
         input.press(keys)
         return
     el = uia_of(el)
     focus(el)
     _keyboard_target(el)
+    _note_element(el)
     input.press(keys)
 
 

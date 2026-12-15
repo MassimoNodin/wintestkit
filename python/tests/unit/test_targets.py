@@ -535,6 +535,9 @@ def test_page_presence_looks_for_the_window_then_the_anchor(
     ]
     on_screen.clear()
     assert [status for status, _ in statuses()] == ["absent", "absent", "absent", "error"]
+    asked: list[int] = []
+    stop = lambda: asked.append(1) or len(asked) > 2  # noqa: E731
+    assert [r.page for r in targets.page_presence(app, loader, pages, stop)] == ["Main", "Child"]
     result = targets.page_presence(app, loader, [(file, "Main")])[0].to_dict()
     assert result.keys() == {"file", "page", "status", "durationMs", "anchor"}
     assert result["file"] == file.as_posix()

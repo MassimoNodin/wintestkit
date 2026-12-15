@@ -101,6 +101,12 @@
         "parent": {
           "type": "integer",
           "minimum": 1
+        },
+        "interactions": {
+          "type": "array",
+          "items": {
+            "$ref": "step.schema.json#/$defs/Interaction"
+          }
         }
       },
       "required": [
@@ -112,6 +118,87 @@
         "start",
         "duration",
         "status"
+      ],
+      "additionalProperties": false
+    },
+    "Interaction": {
+      "type": "object",
+      "properties": {
+        "time": {
+          "type": "number"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "click",
+            "hover",
+            "drag",
+            "scroll",
+            "keys",
+            "type",
+            "invoke",
+            "toggle",
+            "select",
+            "addToSelection",
+            "removeFromSelection",
+            "expand",
+            "collapse",
+            "setValue",
+            "focus",
+            "scrollIntoView"
+          ]
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "toX": {
+          "type": "integer"
+        },
+        "toY": {
+          "type": "integer"
+        },
+        "button": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right",
+            "middle"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "modifiers": {
+          "type": "string"
+        },
+        "amount": {
+          "type": "integer"
+        },
+        "horizontal": {
+          "type": "boolean"
+        },
+        "keys": {
+          "type": "string"
+        },
+        "chars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "target": {
+          "$ref": "common.schema.json#/$defs/Rect"
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "The element was off screen or not visible when acted on (a pattern needs no visible area)."
+        }
+      },
+      "required": [
+        "time",
+        "kind"
       ],
       "additionalProperties": false
     }

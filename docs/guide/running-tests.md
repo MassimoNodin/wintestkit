@@ -264,7 +264,10 @@ element lookup or a plain `assert`, is listed as the failed step, and the failur
 your code where it happened and the calls that led there, each with a button that opens it in the
 editor. Failure artifacts are stored under
 `wtk-report/artifacts/<test>/` (`window.webp`, `tree.txt`, `objects.json`). Set `screenshots_desktop: true` to also capture
-`desktop.webp`, which includes all applications visible on the desktop. Failure and step
+`desktop.webp`, which includes all applications visible on the desktop. `window.webp` and step
+screenshots show the app's main window with the windows it owns on top, such as an open drop-down
+list, menu or dialog, as window replays do; where one reaches past the main window the picture
+grows to include it, and the part no window covers is transparent. Failure and step
 screenshots, like replay frames, use lossless WebP with unchanged pixels and dimensions.
 Older PNG reports remain readable. Results are also saved
 as `wtk-report/results.json`.
@@ -320,6 +323,7 @@ Or save the settings in shared or local YAML:
 replay: "retain-on-failure"
 replay_fps: 15
 replay_scope: window
+replay_color: "#0064C2"   # outline colour for each action in the replay, quoted because # starts a YAML comment
 replay_max_frames: 3000
 replay_max_bytes: 104857600
 ```
@@ -330,24 +334,84 @@ recording's own clock, so the replay keeps the pace of the real run, including w
 screen does not change; the speed can be set from 0.5× to 4×. With **Real time** each step's
 segment on the timeline is as long as the step took, so the playhead moves at a constant speed;
 **Even steps** gives every step the same width and plays each one for a second at 1×. Drag or click
-the timeline, or use the arrow keys to move between steps, and Space to play or pause. This is
-visual replay, not an interactive UI Automation snapshot or an MP4 recording.
+the timeline, or use the arrow keys to move between steps, and Space to play or pause. This is a
+visual replay, not an interactive UI Automation snapshot.
+
+The replay also shows what each step did. A click is drawn where it happened, with an outline
+around the element it clicked and a label such as **Click**, **Right-click** or **Ctrl+Click**;
+drags, scrolls and hovers are drawn the same way. Steps that use no mouse are labelled on the
+element they changed: **Expand**, **Select**, **Toggle**, **Set value**, **Press Ctrl+S** or
+**Type 6 characters**, **Focus** or **Scroll into view**. The typed text itself is never stored
+with the interaction: a key press that types any character, such as `press("h u n t e r 2")`, is
+stored only as a count (**Press 7 keys**), and keys pressed in a secret step are left out. Every
+interaction of a step is kept, however many there are.
+
+Each interaction is shown against a picture of the screen taken for it: before its input or
+pattern call goes out, the action waits until the recorder has taken a new picture, one started
+after the action asked, so it shows the element as it was when it was acted on: an item in a list
+that has just opened, a menu entry, a field before it was typed into. The picture is taken after
+the action has found its element and waited for it to be ready, and before any input is sent.
+The interaction is drawn only on that picture, as an outline around its element (a small square
+at the point for a click with no element), dashed from the moment it was taken and solid once the
+input went out. The caption names the action: **before Click**, then **Click**; when the next
+recorded picture (the result) appears, the outline goes and the caption reads **after Click**. Small marks above the timeline show when interactions
+happened, and **Interactions** turns them all off. Selecting a step starts the replay at its first
+interaction.
+
+When an interaction has no picture of its own, the caption says so and nothing is drawn: the
+recorder took longer than 0.25 seconds (0.5 seconds for a whole-screen recording) to take it, the
+recording had reached its size limit, or nothing could be captured. The action still runs; a
+missing picture never stops or fails a test. After a timeout, later actions don't wait again
+until the recorder has caught up. An element a pattern acts on while it isn't visible (an item of
+a closed list, or one still sliding into view, for example) is named in the caption rather than
+pointed at, and so is an action whose point isn't on any window in the picture. The picture shows what was on the
+screen when it was taken: if the application hadn't finished drawing the element yet, the
+replay shows that too.
+
+Waiting for these pictures makes each action a little slower while recording: about the time one
+capture takes, typically 10–30 ms for a window and 80–100 ms for a whole screen. Rapid sequences
+run slightly slower when a replay is recorded than when it isn't.
+
+The arrows beside **Interactions**, or Shift+← and Shift+→, move from one interaction to the next
+and stop on its picture. **Slow at actions**, on by default, stops playback for 0.6 seconds on each
+interaction's picture once it is on screen, and slows playback near each interaction so that
+other short-lived frames stay up for at least 0.3 seconds. While a frame is still loading, nothing
+is drawn on it. If the viewer can't play a whole-screen video, the **Replay** tab says why; open
+the report's `index.html` in a web browser to watch it.
+
+A step's **Summary** shows the first frame captured after the step ended, labelled **Screen after
+this step**. A recording from an older version has no such frame; its picture is the last frame
+captured before the step ended and is labelled that way, since it can show the screen before the
+step acted.
 
 Recording is off by default for `pytest` and `wtk run` (runs started from the VS Code Testing view
 turn it on unless a replay mode is set) and independent of the existing screenshots setting. A background
-worker targets 15 frames per second, with additional capture requests after actions. It keeps
+worker targets 15 frames per second, plus a picture before each action and one shortly after it. It keeps
 only changed frames as lossless WebP images (`replay/*.webp`), preserving their original pixels
-and dimensions. Older PNG recordings remain readable; failure and step screenshots also use WebP.
+and dimensions. Whole-screen recordings are saved as H.264 video instead (`replay/*.mp4`), made
+with the encoder built into Windows, because a whole screen takes far longer to save as a
+picture. A new video file starts when the screen size changes. When Windows has no H.264 encoder
+(N editions without the Media Feature Pack), or the screen is larger than 4096 × 2304 pixels,
+whole-screen frames are saved as WebP images too. Older PNG recordings remain readable; failure
+and step screenshots also use WebP.
 The worker drops missed sampling ticks rather than building a queue, and stops at
-the per-test frame or byte limit. The report marks truncated and unavailable recordings.
+the per-test frame or byte limit. A video's size is only known about a second behind, so a
+whole-screen recording can pass the byte limit by about a second of video. The report marks
+truncated and unavailable recordings.
 Capture failures do not change the test outcome. Passing and skipped replays are deleted in
 `retain-on-failure` mode; failed tests and setup/teardown errors retain them.
 
-Window mode renders the application's main window without copying overlapping desktop
-windows. Minimized or closed windows may have no frames; applications that do not support
-window rendering can produce blank frames. Separate popups are not included. Choose
-`--replay-scope desktop` explicitly when you need to see popups and focus changes: this records
-the entire virtual desktop, including other applications. All replays can contain visible
+Window mode renders the application's main window, and the windows it owns on top of it, without
+copying overlapping desktop windows. Owned windows include open drop-down lists, menus, tooltips
+and dialogs. Each window is rendered on its own, so another application's window that covers the
+app never appears. When a popup reaches past the main window, the frame grows to include it, and
+the part no window covers is left empty. The player keeps the window in place while that happens.
+Minimized or closed windows may have no frames, and applications that do not support window
+rendering can produce blank frames. A window that the main window doesn't own, such as a second
+top-level window, isn't included. Choose `--replay-scope desktop` explicitly when you need to see
+everything on the screen and focus changes. That records the entire virtual desktop, including
+other applications, and on a large or high-resolution desktop it records fewer frames per second,
+because copying the whole screen takes longer. All replays can contain visible
 passwords or other sensitive data; screenshot pixels are not redacted. Review artifacts before
 sharing them. `--no-report` disables recording. Copy the whole report directory, including
 `artifacts/`, when moving or sharing a recording; `wtk report` can regenerate the player from

@@ -32,6 +32,8 @@ from wintestkit.errors import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from wintestkit.app import App
     from wintestkit.engine.diagnose import Diagnostic
     from wintestkit.model import Page
@@ -705,16 +707,25 @@ def presence_anchor(page: type[Page]) -> str | None:
 
 
 def page_presence(
-    app: App, loader: ModuleLoader, pages: list[tuple[Path, str]]
+    app: App,
+    loader: ModuleLoader,
+    pages: list[tuple[Path, str]],
+    stop: Callable[[], bool] | None = None,
 ) -> list[PresenceResult]:
     """Look once, without waiting, for each page's window and anchor element.
 
-    Cheaper than :func:`check_page`: one element per page, and no diagnosis of a miss.
+    Cheaper than :func:`check_page`: one element per page, and no diagnosis of a miss. Once
+    ``stop`` returns true it looks no further and returns the pages looked at so far.
     """
     from wintestkit.engine.resolve import shared_missing_scopes
 
+    results: list[PresenceResult] = []
     with runtime.config_scope(loader.cfg), shared_missing_scopes():
-        return [_page_presence(app, loader, file, name) for file, name in pages]
+        for file, name in pages:
+            if stop is not None and stop():
+                break
+            results.append(_page_presence(app, loader, file, name))
+    return results
 
 
 def _page_presence(app: App, loader: ModuleLoader, file: Path, name: str) -> PresenceResult:
