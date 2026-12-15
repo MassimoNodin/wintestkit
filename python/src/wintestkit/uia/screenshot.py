@@ -162,6 +162,13 @@ def capture_screen_pixels() -> Pixels:
     return _capture_pixels(win32.virtual_screen_rect())
 
 
+def capture_screen_frame() -> tuple[Rect, bytes]:
+    """Like :func:`capture_screen_pixels`, with the screen rectangle the pixels came from."""
+    rect = win32.virtual_screen_rect()
+    width, height, rgb = _capture_pixels(rect)
+    return Rect(rect.left, rect.top, width, height), rgb
+
+
 def capture_element(el: TargetElement) -> bytes | None:
     """Capture an element's visible area; ``None`` if it has no on-screen rectangle."""
     rect = el.rect

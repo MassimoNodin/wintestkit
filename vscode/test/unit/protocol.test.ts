@@ -218,6 +218,18 @@ const step = {
   duration: 0.05,
   status: "passed",
   screenshot: "artifacts/sign-in/step-1.png",
+  interactions: [
+    {
+      time: 1791936000.01,
+      kind: "click",
+      x: 412,
+      y: 230,
+      button: "left",
+      count: 1,
+      target: { left: 300, top: 218, width: 224, height: 24 },
+    },
+    { time: 1791936000.02, kind: "type", chars: 6, target: { left: 300, top: 218, width: 224, height: 24 } },
+  ],
 } satisfies StepEvent;
 
 const results = {
@@ -274,7 +286,15 @@ const results = {
         duration: 0.2,
         frames: [
           { time: 0, path: "artifacts/sign-in/replay/0001.png" },
-          { time: 0.1, path: "artifacts/sign-in/replay/0002.png" },
+          {
+            time: 0.1,
+            path: "artifacts/sign-in/replay/0002.png",
+            left: 100,
+            top: 80,
+            width: 800,
+            height: 600,
+            after: [1],
+          },
         ],
         truncated: false,
       },

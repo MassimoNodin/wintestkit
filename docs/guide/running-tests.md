@@ -333,6 +333,22 @@ segment on the timeline is as long as the step took, so the playhead moves at a 
 the timeline, or use the arrow keys to move between steps, and Space to play or pause. This is
 visual replay, not an interactive UI Automation snapshot or an MP4 recording.
 
+The replay also shows what each step did. A click is drawn where it happened, with an outline
+around the element it clicked and a label such as **Click**, **Right-click** or **Ctrl+Click**;
+drags, scrolls and hovers are drawn the same way. Steps that use no mouse are labelled on the
+element they changed: **Expand**, **Select**, **Toggle**, **Set value**, **Press Ctrl+S** or
+**Type 6 characters**. The typed text itself is never stored with the interaction, and keys
+pressed in a secret step are left out. Each interaction appears, dashed, just before it happens
+and stays until the next one; small marks above the timeline show when they happened, and
+**Interactions** turns them all off. Selecting a step starts the replay just before its first
+interaction rather than at the start of its wait. Recordings made by older versions play without
+these marks.
+
+A step's **Summary** shows the first frame captured after the step ended, labelled **Screen after
+this step**. A recording from an older version has no such frame; its picture is the last frame
+captured before the step ended and is labelled that way, since it can show the screen before the
+step acted.
+
 Recording is off by default for `pytest` and `wtk run` (runs started from the VS Code Testing view
 turn it on unless a replay mode is set) and independent of the existing screenshots setting. A background
 worker targets 15 frames per second, with additional capture requests after actions. It keeps
@@ -345,9 +361,12 @@ Capture failures do not change the test outcome. Passing and skipped replays are
 
 Window mode renders the application's main window without copying overlapping desktop
 windows. Minimized or closed windows may have no frames; applications that do not support
-window rendering can produce blank frames. Separate popups are not included. Choose
-`--replay-scope desktop` explicitly when you need to see popups and focus changes: this records
-the entire virtual desktop, including other applications. All replays can contain visible
+window rendering can produce blank frames. Separate popups, such as an open drop-down list or a
+context menu, are not included, although the click that opened them and the item chosen are still
+drawn on the window. Choose `--replay-scope desktop` explicitly when you need to see popups and
+focus changes: this records the entire virtual desktop, including other applications, and on a
+large or high-resolution desktop it records far fewer frames per second, because each frame takes
+longer to save. All replays can contain visible
 passwords or other sensitive data; screenshot pixels are not redacted. Review artifacts before
 sharing them. `--no-report` disables recording. Copy the whole report directory, including
 `artifacts/`, when moving or sharing a recording; `wtk report` can regenerate the player from

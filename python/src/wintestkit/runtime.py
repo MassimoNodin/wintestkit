@@ -57,6 +57,9 @@ class StepRecord:
     sensitive: bool = field(default=False, repr=False)
     parent: int | None = None
     group: bool = False
+    interactions: list[dict[str, Any]] = field(default_factory=lambda: [])
+    # The screen rectangle of the element the next interaction acts on (left, top, width, height).
+    pending_target: tuple[int, int, int, int] | None = field(default=None, repr=False)
 
     def set_arguments(self, args: Mapping[str, Any], *, secret: bool) -> None:
         __tracebackhide__ = True
@@ -83,6 +86,13 @@ class StepRecord:
             data["backend"] = self.backend
         if self.audits:
             data["audits"] = self.audits
+        if self.interactions:
+            data["interactions"] = [
+                {key: value for key, value in entry.items() if key != "keys"}
+                if self.sensitive
+                else dict(entry)
+                for entry in self.interactions
+            ]
         if self.error is not None:
             data["error"] = self.error
         if self.screenshot is not None:
@@ -138,6 +148,71 @@ def record_backend(element: object) -> None:
     record = _current_step.get()
     if record is not None:
         record.backend = "wpf" if isinstance(element, WpfElement) else "uia"
+
+
+# A step that loops (a long drag, a scroll until found) keeps its first interactions only.
+MAX_INTERACTIONS = 100
+InteractionListener = Callable[["StepRecord", dict[str, Any]], None]
+_interaction_listeners: list[InteractionListener] = []
+
+
+def in_step() -> bool:
+    """Whether a step is running in this context (so interactions would be recorded)."""
+    __tracebackhide__ = True
+    return _current_step.get() is not None
+
+
+def note_target(left: int, top: int, width: int, height: int) -> None:
+    """Remember the screen rectangle the current step's next interaction acts on."""
+    __tracebackhide__ = True
+    record = _current_step.get()
+    if record is not None and width > 0 and height > 0:
+        record.pending_target = (int(left), int(top), int(width), int(height))
+
+
+def record_interaction(kind: str, **details: Any) -> None:
+    """Record what the current step is about to do to the screen (a click, keys, a pattern).
+
+    Called just before the input or pattern call, so ``time`` precedes its effect. The target
+    noted with :func:`note_target` is attached and then forgotten. Details that are ``None`` are
+    left out; keys pressed during a sensitive step are never stored.
+    """
+    __tracebackhide__ = True
+    record = _current_step.get()
+    if record is None:
+        return
+    target, record.pending_target = record.pending_target, None
+    if len(record.interactions) >= MAX_INTERACTIONS:
+        return
+    entry: dict[str, Any] = {"time": time.time(), "kind": kind}
+    for key, value in details.items():
+        if value is not None and not (key == "keys" and record.sensitive):
+            entry[key] = value
+    if target is not None:
+        entry["target"] = dict(zip(("left", "top", "width", "height"), target, strict=True))
+    record.interactions.append(entry)
+    with _lock:
+        listeners = list(_interaction_listeners)
+    for listener in listeners:
+        try:
+            listener(record, entry)
+        except Exception:
+            log.exception("interaction listener %r failed", listener)
+
+
+def add_interaction_listener(fn: InteractionListener) -> Callable[[], None]:
+    """Register ``fn`` to hear each interaction as it starts; returns a function that removes it."""
+    __tracebackhide__ = True
+    with _lock:
+        _interaction_listeners.append(fn)
+
+    def remove() -> None:
+        __tracebackhide__ = True
+        with _lock:
+            if fn in _interaction_listeners:
+                _interaction_listeners.remove(fn)
+
+    return remove
 
 
 StepListener = Callable[[StepRecord], None]
@@ -651,6 +726,7 @@ def reset() -> None:
         _seq = 0
         _listeners.clear()
         _log_listeners.clear()
+        _interaction_listeners.clear()
 
 
 # -- steps ----------------------------------------------------------------------------------------

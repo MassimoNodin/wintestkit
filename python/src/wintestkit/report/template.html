@@ -368,6 +368,20 @@ pre.out{margin:0;padding:8px 10px;border:1px solid var(--border);border-radius:4
 .track .segs i.cur{outline:1px solid var(--strong)}
 .track .head{position:absolute;top:2px;bottom:2px;width:2px;margin-left:-1px;background:var(--strong);border-radius:1px}
 .track .head::before{content:"";position:absolute;top:-2px;left:-4px;width:10px;height:10px;border-radius:50%;background:var(--strong)}
+/* What the step did, drawn on the frame in screen coordinates: the target, the point, a label. */
+.stage .frame{--act:#d6409f}
+.acts{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.acts .box{position:absolute;border:2px solid var(--act);border-radius:3px;box-shadow:0 0 0 1px #00000080}
+.acts .box.soon{border-style:dashed}
+.acts .pt{position:absolute;width:0;height:0}
+.acts .pt i{position:absolute;left:-6px;top:-6px;width:12px;height:12px;border-radius:50%;background:var(--act);box-shadow:0 0 0 2px #fff,0 0 0 3px #00000080}
+.acts .pt.soon i{background:none;border:2px dashed var(--act);box-shadow:none}
+.acts .pt b{position:absolute;border:2px solid var(--act);border-radius:50%}
+.acts .lbl{position:absolute;max-width:60%;padding:2px 6px;border-radius:3px;background:var(--act);color:#fff;font-size:12px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 0 0 1px #00000080}
+.acts svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.acts line{stroke:var(--act);stroke-width:3px;stroke-dasharray:6 4;vector-effect:non-scaling-stroke}
+.track .ticks{position:absolute;left:0;right:0;top:1px;height:6px}
+.track .ticks i{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;border-radius:1px;background:#d6409f}
 .controls{flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .controls .time{font-size:12px;color:var(--muted);min-width:92px}
 .controls .grow{flex:1}
@@ -655,19 +669,29 @@ const TESTS=(Array.isArray(DATA.tests)?DATA.tests:[]).map((raw,index)=>{
     const up=step.parent!=null&&!step.synthetic?bySeq.get(step.parent):null;
     step.depth=step.synthetic?0:depth;step.up=up&&up!==step&&up.i<step.i?up.i:null;
     if(step.up!=null)steps[step.up].kids.push(step.i)}
-  /* Times are seconds from the start of the replay (or of the first step). */
+  /* Times are seconds from the start of the replay (or of the first step). A frame that records where
+     on the screen it was taken (`box`) can have clicks drawn on it; `after` lists the steps it is the
+     first frame after. Older recordings have neither. */
   const frames=(Array.isArray(raw.replay?.frames)?raw.replay.frames:[]).filter(frame=>typeof frame?.path==='string')
-    .map(frame=>({time:Math.max(0,Number(frame.time)||0),path:frame.path})).sort((a,b)=>a.time-b.time);
+    .map(frame=>{const[x,y,w,h]=['left','top','width','height'].map(key=>Number(frame[key]));
+      return {time:Math.max(0,Number(frame.time)||0),path:frame.path,box:[x,y,w,h].every(Number.isFinite)&&w>0&&h>0?{x,y,w,h}:null,
+        after:Array.isArray(frame.after)?frame.after.map(Number).filter(Number.isFinite):[]}}).sort((a,b)=>a.time-b.time);
+  const afterFrame=new Map();for(const frame of frames)for(const seq of frame.after)if(!afterFrame.has(seq))afterFrame.set(seq,frame);
   const replayStart=Number(raw.replay?.startedAt)||0;
   const firstStart=steps.reduce((min,step)=>Number(step.start)>0?Math.min(min,Number(step.start)):min,Infinity);
   const t0=replayStart||(Number.isFinite(firstStart)?firstStart:0);
   let elapsed=0;
-  for(const step of steps){
+  for(const step of steps){step.acts=[];
     if(step.synthetic||step.status==='not_run'){step.at=null;step.shot=null;continue}
     const start=Number(step.start);
     step.at=start>0&&t0>0?Math.max(0,start-t0):elapsed;
     elapsed=Math.max(elapsed,step.at+step.dur);
-    step.shot=frames[frameAt(frames,step.at+step.dur)]?.path||null}
+    step.acts=(Array.isArray(step.interactions)?step.interactions:[]).filter(act=>act&&typeof act==='object'&&typeof act.kind==='string')
+      .map(act=>({...act,at:Number(act.time)>0&&t0>0?Math.max(0,Number(act.time)-t0):step.at,si:step.i})).sort((a,b)=>a.at-b.at);
+    /* The first frame taken after the step ended; older recordings only have the last one before it ended. */
+    const after=step.seq!=null?afterFrame.get(Number(step.seq)):null;
+    step.after=!!after;
+    step.shot=(after||frames[frameAt(frames,step.at+step.dur)])?.path||null}
   /* Each log entry goes under the step it was written in: the innermost step whose time holds it,
      else the flow it was written in, else the step before it, so no entry is lost. */
   const entries=(Array.isArray(raw.log)?raw.log:[]).filter(entry=>entry&&typeof entry==='object');
@@ -683,6 +707,7 @@ const TESTS=(Array.isArray(DATA.tests)?DATA.tests:[]).map((raw,index)=>{
   const failIdx=failedTest?(failed?steps.indexOf(failed):steps.length-1):-1;
   return {...raw,id:raw.id||'test-'+index,index,file:(raw.id?.split('::')[0]||raw.file||'Unknown file').replace(/\\/g,'/'),status:status(raw.outcome),dur:Number(raw.duration)||0,
     line:Number(raw.line||0)+1,name:raw.name||raw.id||'Unnamed test',steps,error,diagnostic,summary,failIdx,frames,hasReplay:frames.length>0,
+    acts:steps.flatMap(step=>step.acts).sort((a,b)=>a.at-b.at),
     failureShot:raw.screenshots?.[0]||failed?.screenshot||null,skip:text(raw.message)||'No skip reason was recorded.',entries,homeless,
     warnings:entries.filter(entry=>entry.level==='warning').length,errors:entries.filter(entry=>entry.level==='error').length,
     audits:steps.flatMap(step=>(step.audits||[]).map(audit=>({audit,step:step.i}))),
@@ -699,7 +724,7 @@ const hasOutput=test=>Object.values(test.out).some(lines=>lines.length);
 
 /* ---------- state and the address bar ---------- */
 const st={view:'overview',sel:null,step:0,tab:'summary',listTest:true,listOverview:false,narrow:false,collapsed:new Set(),q:'',folded:new Set(),cand:0,
-  treeKind:null,treeSel:null,treeQ:'',treeOpen:new Map(),revealTree:false,treeReveal:null,outKind:null,at:0,pos:0,playing:null,speed:1,spacing:'time',stepsW:null,stepsH:null};
+  treeKind:null,treeSel:null,treeQ:'',treeOpen:new Map(),revealTree:false,treeReveal:null,outKind:null,at:0,pos:0,playing:null,speed:1,spacing:'time',showActs:true,stepsW:null,stepsH:null};
 const byId=id=>TEST_BY_ID.get(id);
 const cur=()=>byId(st.sel);
 const defaultStep=test=>test.failIdx>=0?test.failIdx:0;
@@ -955,7 +980,8 @@ function summaryTab(test,step,body){
   auditRows(step,rows);
   if(step.kids.length)rows.push(el('dt',{text:'Ran'}),el('dd',{},el('ul',{class:'children'},...step.kids.map(i=>{const kid=test.steps[i];
     return el('li',{},sIcon(kid.status),el('button',{class:'link',type:'button',onclick:()=>selectStep(i)},kid.name),el('span',{class:'muted num',text:fmt(kid.dur)}))}))));
-  const facts=el('dl',{class:'facts'},...rows),shot=shotFigure(test,step,step.screenshot||step.shot,'Screen after this step');
+  const caption=step.screenshot||step.after?'Screen after this step':'Last screen recorded before this step ended';
+  const facts=el('dl',{class:'facts'},...rows),shot=shotFigure(test,step,step.screenshot||step.shot,caption);
   body.append(shot?el('div',{class:'sum2'},facts,shot):facts)}
 
 /* ---------- matches ---------- */
@@ -1145,10 +1171,12 @@ function timeline(test){if(test._timeline)return test._timeline;
   /* Even steps: each top-level step gets the same width, from its start to the next one's. */
   const anchors=[];for(const step of tops)anchors.push(Math.max(step.at,(anchors.at(-1)??-1)+1e-3));anchors.push(Math.max(total,(anchors.at(-1)??0)+1e-3));
   return test._timeline={marks,tops,total,anchors}}
-/* A step opens at its start so playing it shows the action; the failure opens at the moment it failed. */
+/* A step opens just before its first interaction (else at its start) so playing it shows the action;
+   the failure opens at the moment it failed. */
+const cueOf=step=>step.acts?.length?Math.max(step.at,step.acts[0].at-ACT_LEAD):step.at;
 function replayTimeFor(test,index){const{total}=timeline(test),step=test.steps[index];
   if(!step||step.at==null)return total;
-  return index===test.failIdx?Math.max(step.at,step.at+step.dur-0.001):step.at}
+  return index===test.failIdx?Math.max(step.at,step.at+step.dur-0.001):cueOf(step)}
 const even=test=>st.spacing==='steps'&&timeline(test).tops.length>0;
 function posOf(test,at){const{total,tops,anchors}=timeline(test);if(!even(test))return Math.min(1,Math.max(0,at/total));
   if(at<=anchors[0])return 0;let k=0;while(k<tops.length-1&&at>=anchors[k+1])k++;return Math.min(1,(k+Math.min(1,(at-anchors[k])/(anchors[k+1]-anchors[k])))/tops.length)}
@@ -1159,21 +1187,65 @@ function stepAt(test,at){const{total}=timeline(test);let found=-1;
   test.steps.forEach((step,i)=>{if(step.at!=null&&!step.synthetic&&step.at<=at+1e-3)found=i});
   if(test.failIdx>=0&&test.steps[test.failIdx].synthetic&&at>=total-0.01)return test.failIdx;return found}
 const topOf=(test,index)=>{let step=test.steps[index];for(let guard=0;step&&step.up!=null&&guard<64;guard++)step=test.steps[step.up];return step?.i??-1};
+/* Interactions: each is shown, dashed, from ACT_LEAD seconds before it happened, then solid until the
+   next one or for ACT_HOLD seconds. A click's ripple grows with the playhead, so a paused or scrubbed
+   replay shows the same picture every time. */
+const ACT_LEAD=0.6,ACT_HOLD=1.5,RIPPLE=0.6;
+const ACT_WORDS={hover:'Hover',invoke:'Invoke',toggle:'Toggle',select:'Select',addToSelection:'Add to selection',removeFromSelection:'Remove from selection',expand:'Expand',collapse:'Collapse',setValue:'Set value'};
+function actLabel(act){const mods=typeof act.modifiers==='string'&&act.modifiers?act.modifiers+'+':'',count=Math.max(1,Number(act.count)||1),amount=Number(act.amount)||0;
+  if(act.kind==='click'){const base={right:'Right-click',middle:'Middle-click'}[act.button]||'Click';return mods+(count===2&&base==='Click'?'Double-click':base+(count>1?` \u00d7${count}`:''))}
+  if(act.kind==='drag')return mods+'Drag';
+  if(act.kind==='scroll')return `Scroll ${act.horizontal?(amount>0?'right':'left'):(amount>0?'up':'down')} ${Math.abs(amount)}`;
+  if(act.kind==='keys')return typeof act.keys==='string'&&act.keys?'Press '+act.keys:'Press keys (hidden)';
+  if(act.kind==='type')return 'Type '+plural(Math.max(0,Number(act.chars)||0),'character');
+  return ACT_WORDS[act.kind]||cap(String(act.kind))}
+function actsAt(test,at){const acts=test.acts;let k=-1;
+  for(let i=0;i<acts.length&&acts[i].at<=at+1e-6;i++)k=i;
+  const now=k>=0&&at-acts[k].at<=ACT_HOLD?acts[k]:null,ahead=acts[k+1];
+  return {now,next:!now&&ahead&&ahead.at-at<=ACT_LEAD+1e-3?ahead:null}}
+const reducedMotion=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+function svgEl(tag,attrs){const node=document.createElementNS(SVG_NS,tag);for(const[k,v]of Object.entries(attrs))node.setAttribute(k,String(v));return node}
+/* Draws the interaction at the playhead on the frame; returns its label when it couldn't be drawn there. */
+function paintActs(ui,test,frame){ui.acts.replaceChildren();
+  const{now,next}=st.showActs?actsAt(test,st.at):{now:null,next:null},act=now||next,box=frame?.box;
+  if(!act)return null;
+  const label=actLabel(act),soon=act===next?' soon':'';
+  if(!box)return label;
+  const px=x=>(x-box.x)/box.w*100,py=y=>(y-box.y)/box.h*100,inside=(x,y)=>x>=box.x&&y>=box.y&&x<box.x+box.w&&y<box.y+box.h;
+  const kids=[],target=act.target,point=Number.isFinite(act.x)&&Number.isFinite(act.y);
+  const hasTarget=target&&Number(target.width)>0&&Number(target.height)>0;
+  if(hasTarget)kids.push(el('span',{class:'box'+soon,style:{left:px(target.left)+'%',top:py(target.top)+'%',width:target.width/box.w*100+'%',height:target.height/box.h*100+'%'}}));
+  const dot=(x,y)=>{const dt=st.at-act.at,r=!soon&&dt>=0&&dt<RIPPLE&&!reducedMotion()?8+dt*60:0;
+    kids.push(el('span',{class:'pt'+soon,style:{left:px(x)+'%',top:py(y)+'%'}},el('i'),r?el('b',{style:{left:-r+'px',top:-r+'px',width:2*r+'px',height:2*r+'px',opacity:String(1-dt/RIPPLE)}}):null))};
+  /* The label goes over the target, clear of it, or beside the point when there is no target. */
+  let anchor=hasTarget&&inside(target.left+target.width/2,target.top+target.height/2)?{x:Math.max(0,px(target.left)),y:py(target.top),side:false}:null;
+  if(point&&inside(act.x,act.y)){dot(act.x,act.y);anchor??={x:px(act.x),y:py(act.y),side:true}}
+  if(act.kind==='drag'&&point&&Number.isFinite(act.toX)&&Number.isFinite(act.toY)){
+    const svg=svgEl('svg',{viewBox:`${box.x} ${box.y} ${box.w} ${box.h}`,preserveAspectRatio:'none'});
+    svg.append(svgEl('line',{x1:act.x,y1:act.y,x2:act.toX,y2:act.toY}));kids.unshift(svg);
+    if(inside(act.toX,act.toY))dot(act.toX,act.toY)}
+  if(anchor){const right=anchor.x>70,style=right?{right:100-anchor.x+'%'}:{left:anchor.x+'%'};
+    style.top=anchor.y+'%';
+    style.transform=anchor.side?`translate(${right?'-14px':'14px'},-50%)`:anchor.y<8?'translateY(4px)':'translateY(calc(-100% - 4px))';
+    if(!anchor.side&&anchor.y<8&&hasTarget)style.top=py(target.top+target.height)+'%';
+    kids.push(el('span',{class:'lbl',style,text:label}))}
+  ui.acts.replaceChildren(...kids);
+  return anchor?null:point?label+' (outside the recorded window)':label}
 const preloaded=new Map();
 function preload(path){const src=safePath(path);if(!src||preloaded.has(src))return;if(preloaded.size>200)preloaded.clear();const img=new Image();img.decoding='async';img.src=src;preloaded.set(src,img)}
 let replayUi=null;
 function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(test);
   st.at=Math.max(0,Math.min(total,Number.isFinite(st.at)?st.at:0));
-  const now=el('span',{class:'nowstep'}),frame=el('span',{class:'frame',style:test._ratio?{'--ar':test._ratio}:null});
+  const now=el('span',{class:'nowstep'}),frame=el('span',{class:'frame',style:test._ratio?{'--ar':test._ratio}:null}),acts=el('span',{class:'acts','aria-hidden':'true'});
   /* The frame takes the recording's shape once the first picture has loaded. */
   const img=el('img',{alt:'Recorded application window',onload:()=>{if(img.naturalWidth&&img.naturalHeight){test._ratio=String(img.naturalWidth/img.naturalHeight);frame.style.setProperty('--ar',test._ratio)}}});
-  frame.append(img,now);
+  frame.append(img,acts,now);
   const stage=el('div',{class:'stage'},test.frames.length?frame:[el('div',{class:'empty',text:test.replay?.error||'The replay has no images.'}),now]);
   const segs=el('div',{class:'segs'},...tops.map((top,k)=>el('i',{'data-i':top.i,class:top.status,title:`${top.i+1}. ${top.name}`,
     style:spaced?{left:k/tops.length*100+'%',width:`calc(${100/tops.length}% - 2px)`}:{left:top.at/total*100+'%',width:`calc(${top.dur/total*100}% - 2px)`}})));
-  const head=el('div',{class:'head'});
+  const head=el('div',{class:'head'}),ticks=el('div',{class:'ticks',hidden:!st.showActs},...test.acts.map(act=>el('i',{style:{left:posOf(test,act.at)*100+'%'}})));
   const track=el('div',{class:'track',role:'slider',tabindex:'0','aria-label':'Playback position','aria-valuemin':'0','aria-valuemax':total.toFixed(1),'data-k':'track',
-    onkeydown:event=>{if(event.key==='ArrowRight'||event.key==='ArrowLeft'){event.preventDefault();stepBy(event.key==='ArrowRight'?1:-1)}}},segs,head);
+    onkeydown:event=>{if(event.key==='ArrowRight'||event.key==='ArrowLeft'){event.preventDefault();stepBy(event.key==='ArrowRight'?1:-1)}}},segs,ticks,head);
   const fromPointer=event=>{const rect=track.getBoundingClientRect();if(rect.width>0)seek(atOf(test,(event.clientX-rect.left)/rect.width))};
   track.addEventListener('pointerdown',event=>{stopPlay();track.setPointerCapture?.(event.pointerId);fromPointer(event)});
   track.addEventListener('pointermove',event=>{if(track.hasPointerCapture?.(event.pointerId))fromPointer(event)});
@@ -1185,26 +1257,30 @@ function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(
     playButton,
     el('button',{class:'icon-btn',type:'button',title:'Next step (\u2192)','aria-label':'Next step','data-k':'rnext',onclick:()=>stepBy(1)},ic('chevron-right')),
     time,el('span',{class:'grow'}),
+    test.acts.length?el('button',{class:'btn secondary',type:'button','data-k':'racts','aria-pressed':String(st.showActs),title:'Show what each step clicked, typed or changed',
+      onclick:()=>{st.showActs=!st.showActs;refreshDetail({focus:'racts'})}},ic(st.showActs?'check':'target'),'Interactions'):null,
     tablist('Timeline spacing',[['time','Real time'],['steps','Even steps']].map(([key,label])=>({k:'sp-'+key,label,on:st.spacing===key,title:key==='time'?'Each step as long as it really took':'Every step the same width',onclick:()=>{if(st.spacing===key)return;st.spacing=key;refreshDetail({focus:'sp-'+key})}})),'seg small'),
     tablist('Playback speed',[0.5,1,2,4].map(value=>({k:'sv-'+value,label:value+'\u00d7',on:st.speed===value,onclick:()=>{st.speed=value;refreshDetail({focus:'sv-'+value})}})),'seg small')));
-  replayUi={test,img,now,head,track,time,playButton,segs};
+  replayUi={test,img,frame,acts,now,head,track,time,playButton,segs};
   paintReplay({force:true})}
 /* Updates only the frame, playhead, clock and step selection, so playback doesn't rebuild the page. */
 function paintReplay({follow=false,force=false}={}){const ui=replayUi;if(!ui||ui.test!==cur()||!force&&!ui.track.isConnected)return;
   const test=ui.test,{total}=timeline(test),index=frameAt(test.frames,st.at),frame=test.frames[Math.max(0,index)];
   if(frame){const src=safePath(frame.path);if(src&&ui.img.getAttribute('src')!==src)ui.img.setAttribute('src',src);
+    if(frame.box)ui.frame.style.setProperty('--ar',String(frame.box.w/frame.box.h));
     for(let next=Math.max(0,index)+1;next<Math.min(test.frames.length,index+30);next++)preload(test.frames[next].path)}
+  const said=paintActs(ui,test,frame);
   let i=st.step,step=test.steps[i];
   if(follow){const found=stepAt(test,st.at);if(found>=0&&found!==st.step){i=found;step=test.steps[i];st.step=i;markSteps();$('#dhead')?.replaceChildren(...detailHeading(step));$('#dtabs')?.replaceChildren(detailTabs(test,step))}}
   const before=stepAt(test,st.at)<0;
-  ui.now.replaceChildren(...(before?[el('span',{class:'t',text:'Before the first step'})]:[sIcon(step.status),el('span',{class:'t',text:step.synthetic?'Outside any step':`Step ${i+1} \u00b7 ${step.name}`})]));
+  ui.now.replaceChildren(...(before?[el('span',{class:'t',text:'Before the first step'})]:[sIcon(step.status),el('span',{class:'t',text:(step.synthetic?'Outside any step':`Step ${i+1} \u00b7 ${step.name}`)+(said?` \u00b7 ${said}`:'')})]));
   ui.head.style.left=posOf(test,st.at)*100+'%';
   ui.track.setAttribute('aria-valuenow',st.at.toFixed(1));ui.track.setAttribute('aria-valuetext',`${fmt(st.at)}, `+(before?'before the first step':`step ${i+1}`));
   ui.time.textContent=`${fmt(st.at)} / ${fmt(total)}`;
   const top=topOf(test,i);ui.segs.querySelectorAll('i').forEach(seg=>seg.classList.toggle('cur',Number(seg.dataset.i)===top));
   const playing=st.playing!=null;ui.playButton.replaceChildren(ic(playing?'debug-pause':'play'),playing?'Pause':'Play')}
 function seek(at){const test=cur();stopPlay();st.at=Math.max(0,Math.min(timeline(test).total,at));paintReplay({follow:true})}
-function stepBy(direction){const test=cur();stopPlay();const{marks,total}=timeline(test),starts=[...new Set(marks.map(step=>step.at))].sort((a,b)=>a-b);
+function stepBy(direction){const test=cur();stopPlay();const{marks,total}=timeline(test),starts=[...new Set(marks.map(cueOf))].sort((a,b)=>a-b);
   const target=direction>0?starts.find(start=>start>st.at+0.01):starts.filter(start=>start<st.at-0.25).at(-1);
   st.at=target??(direction>0?total:0);paintReplay({follow:true});writeHash()}
 function play(){const test=cur(),{total,tops}=timeline(test);if(st.at>=total-0.05)st.at=0;stopPlay();st.pos=posOf(test,st.at);let last=performance.now();

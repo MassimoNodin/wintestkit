@@ -1,14 +1,16 @@
 """Bounded screenshot recording, lifecycle and failure isolation."""
 
 import threading
+import time
 from io import BytesIO
 from pathlib import Path
 
 import pytest
 from PIL import Image
 
-from wintestkit.replay import ReplayRecorder, _encode_frame
+from wintestkit.replay import Captured, ReplayRecorder, ScreenFrame, _encode_frame
 from wintestkit.uia import screenshot
+from wintestkit.uia.element import Rect
 from wintestkit.uia.png import encode_png
 
 
@@ -112,21 +114,29 @@ def test_no_window_does_not_capture_desktop(tmp_path: Path) -> None:
 def test_desktop_replay_deduplicates_before_webp_encoding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(screenshot, "capture_screen_pixels", lambda: (1, 1, b"\xff\x00\x00"))
+    screen = Rect(-1920, 0, 1, 1)
+    monkeypatch.setattr(screenshot, "capture_screen_frame", lambda: (screen, b"\xff\x00\x00"))
     calls = 0
 
-    def encode(captured: bytes | tuple[int, int, bytes]) -> bytes:
+    def encode(captured: Captured) -> bytes:
         nonlocal calls
         calls += 1
-        assert captured == (1, 1, b"\xff\x00\x00")
+        assert captured == (screen, b"\xff\x00\x00")
         return _encode_frame(captured)
 
     monkeypatch.setattr("wintestkit.replay._encode_frame", encode)
     replay = ReplayRecorder(tmp_path, tmp_path, scope="desktop")
     replay._sample()
     replay._sample()
-    assert len(replay.stop()["frames"]) == 1
+    frames = replay.stop()["frames"]
+    assert len(frames) == 1
     assert calls == 1
+    assert (frames[0]["left"], frames[0]["top"], frames[0]["width"], frames[0]["height"]) == (
+        -1920,
+        0,
+        1,
+        1,
+    )
 
 
 def test_background_capture_failure_is_best_effort(tmp_path: Path) -> None:
@@ -266,3 +276,65 @@ def test_discard_file_error_does_not_break_tests(
 
     monkeypatch.setattr(Path, "unlink", denied)
     assert replay.stop(discard=True)["frames"] == []
+
+
+def test_placed_frames_keep_their_screen_rectangle(tmp_path: Path) -> None:
+    red = b"\xff\x00\x00"
+    shots = iter(
+        [
+            ScreenFrame(Rect(10, 20, 1, 1), red),
+            ScreenFrame(Rect(10, 20, 1, 1), red),
+            ScreenFrame(Rect(-5, 20, 1, 1), red),
+        ]
+    )
+    replay = ReplayRecorder(tmp_path, tmp_path, capture=lambda: next(shots))
+    for _ in range(3):
+        replay._sample()
+    frames = replay.stop()["frames"]
+    # The same pixels somewhere else are a new frame: clicks are drawn relative to it.
+    assert [(f["left"], f["top"], f["width"], f["height"]) for f in frames] == [
+        (10, 20, 1, 1),
+        (-5, 20, 1, 1),
+    ]
+
+
+def test_a_step_is_marked_on_the_first_frame_sampled_after_it(tmp_path: Path) -> None:
+    red, blue = (1, 1, b"\xff\x00\x00"), (1, 1, b"\x00\x00\xff")
+    replay: ReplayRecorder
+
+    def step_ends_during_capture() -> tuple[int, int, bytes]:
+        replay.request_frame(3)
+        return blue
+
+    shots = iter([red, red, None, step_ends_during_capture, red])
+    replay = ReplayRecorder(
+        tmp_path, tmp_path, capture=lambda: shot() if callable(shot := next(shots)) else shot
+    )
+    replay._sample()
+    replay.request_frame(1)
+    replay._sample()  # unchanged: the existing frame shows the screen after step 1
+    replay.request_frame(2)
+    replay._sample()  # nothing captured: step 2 waits for the next frame
+    replay._sample()  # step 3 ends while this frame is being captured
+    replay._sample()
+    frames = replay.stop()["frames"]
+    assert [frame.get("after") for frame in frames] == [[1], [2], [3]]
+
+
+def test_flush_waits_for_the_frame_after_the_last_step(tmp_path: Path) -> None:
+    replay = ReplayRecorder(tmp_path, tmp_path, fps=0.2, capture=lambda: (1, 1, b"\xff\x00\x00"))
+    replay.start()
+    assert replay._initial_sample_done.wait(2)
+    replay.request_frame(7)
+    replay.flush(timeout=2)  # the next tick is 5 s away: the request wakes the worker
+    assert replay.stop()["frames"][-1]["after"] == [7]
+
+
+def test_flush_gives_up_when_nothing_can_be_captured(tmp_path: Path) -> None:
+    replay = ReplayRecorder(tmp_path, tmp_path, fps=30, capture=lambda: None)
+    replay.start()
+    replay.request_frame(1)
+    started = time.monotonic()
+    replay.flush(timeout=5)
+    assert time.monotonic() - started < 2
+    replay.stop()

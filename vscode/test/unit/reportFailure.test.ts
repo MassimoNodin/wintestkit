@@ -243,6 +243,55 @@ describe("report layout", () => {
     expect(document.querySelector(".stage img")?.getAttribute("src")).toBe("artifacts/replay/0.png");
     expect(document.defaultView?.location.hash).toContain("tab=replay");
   });
+
+  describe("interactions on the replay", () => {
+    const placed = (time: number, name: string, extra: object = {}) => ({ time, path: `artifacts/replay/${name}.webp`, left: 50, top: 50, width: 400, height: 300, ...extra });
+    const click = { time: 1002.8, kind: "click", x: 150, y: 120, button: "left", count: 1, target: { left: 100, top: 100, width: 100, height: 40 } };
+    const replay = { startedAt: 1000.5, duration: 3, frames: [placed(0, "0"), placed(0.6, "1"), placed(1.6, "2"), placed(2.6, "3", { after: [2] })] };
+    const test = (frames: { time: number; path: string }[] = replay.frames) => passed({ steps: [step(1), step(2, { duration: 1, interactions: [click] })], replay: { ...replay, frames } });
+    const open = (hash: string, frames?: { time: number; path: string }[]) => page(test(frames), false, "#t=" + encodeURIComponent("tests/test_b.py::test_b") + hash);
+    const style = (node: Element | null) => (node as HTMLElement | null)?.style;
+
+    it("opens a step just before its click, outlining the element it is about to click", () => {
+      const { document } = open("&s=1&tab=replay");
+      expect(document.defaultView?.location.hash).toContain("at=1.70");
+      const box = document.querySelector(".acts .box");
+      expect(box?.classList.contains("soon")).toBe(true);
+      expect([style(box)?.left, style(box)?.width]).toEqual(["12.5%", "25%"]);
+      expect(Number.parseFloat(style(box)?.top ?? "")).toBeCloseTo((50 / 300) * 100, 3);
+      expect(document.querySelector(".acts .pt")?.classList.contains("soon")).toBe(true);
+      expect(document.querySelector(".acts .lbl")?.textContent).toBe("Click");
+      expect(document.querySelectorAll(".track .ticks i")).toHaveLength(1);
+    });
+
+    it("draws the click where it happened, with a ripple that follows the playhead", () => {
+      const { document, texts } = open("&s=1&tab=replay&at=2.40");
+      expect(document.querySelector(".acts .box")?.classList.contains("soon")).toBe(false);
+      const point = document.querySelector(".acts .pt");
+      expect(style(point)?.left).toBe("25%");
+      expect(Number.parseFloat(style(point)?.top ?? "")).toBeCloseTo((70 / 300) * 100, 3);
+      expect(point?.querySelector("b")).not.toBeNull();
+      expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2"]);
+      (document.querySelector('[data-k="racts"]') as HTMLButtonElement).click();
+      expect(document.querySelector(".acts")?.children).toHaveLength(0);
+      expect(document.querySelector(".track .ticks")?.hasAttribute("hidden")).toBe(true);
+    });
+
+    it("says what happened in the caption when an older recording can't place it", () => {
+      const unplaced = replay.frames.map(({ time, path }) => ({ time, path }));
+      const { document, texts } = open("&s=1&tab=replay&at=2.40", unplaced);
+      expect(document.querySelector(".acts")?.children).toHaveLength(0);
+      expect(texts(".nowstep")).toEqual(["Step 2 · click Home.b2 · Click"]);
+    });
+
+    it("shows the first frame after a step as its screen, and says when only an earlier one exists", () => {
+      const { document, texts } = open("&s=1");
+      expect(document.querySelector(".shot img")?.getAttribute("src")).toBe("artifacts/replay/3.webp");
+      expect(texts(".shot .cap > span:first-child")).toEqual(["Screen after this step"]);
+      (document.querySelector('.step[data-step="0"]') as HTMLElement).click();
+      expect(texts(".shot .cap > span:first-child")).toEqual(["Last screen recorded before this step ended"]);
+    });
+  });
 });
 
 const COLUMNS = ["Standard/Label", "Standard/Visible", ".NET/ClrClassName", ".NET/WPFControlText", ".NET/wItemCount", ".NET/WinFormsControlName"];

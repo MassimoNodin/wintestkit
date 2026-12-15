@@ -7,6 +7,9 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Test report, Replay:** the replay shows what each step did. A click is drawn where it happened, with an outline around the element it clicked and a label such as **Click** or **Ctrl+Click**; drags, scrolls and hovers are drawn too, and steps that use no mouse are labelled on the element they changed, such as **Expand**, **Select** or **Type 6 characters**. Typed text is never stored with them, and keys pressed in a secret step are left out. Each one appears just before it happens, marks above the timeline show when, and **Interactions** hides them. Selecting a step starts the replay just before its first interaction instead of at the start of its wait.
+- **Test report, Summary:** a step's picture is the first frame captured after the step ended. Before, it was the last frame captured before the step ended, which could show the screen before the step acted, such as a drop-down list not yet opened. Reports of older runs label that picture **Last screen recorded before this step ended**.
+
 ## [0.3.0rc9] - 2026-12-14
 
 Ninth 0.3 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.3.0rc9"`; add the `web` extra (`"wintestkit[inspector,web]==0.3.0rc9"`) for WebView2 content.

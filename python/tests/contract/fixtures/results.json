@@ -54,7 +54,7 @@
         "duration": 0.2,
         "frames": [
           { "time": 0, "path": "artifacts/sign-in/replay/0001.png" },
-          { "time": 0.1, "path": "artifacts/sign-in/replay/0002.png" }
+          { "time": 0.1, "path": "artifacts/sign-in/replay/0002.png", "left": 100, "top": 80, "width": 800, "height": 600, "after": [1] }
         ],
         "truncated": false
       },

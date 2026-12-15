@@ -1180,6 +1180,7 @@ export interface ProtocolContracts {
   InspectRootsParams?: InspectRootsParams;
   InspectRootsResult?: InspectRootsResult;
   InspectionProperty?: InspectionProperty;
+  Interaction?: Interaction;
   Item?: Item;
   ItemMatch?: ItemMatch;
   ItemSearch?: ItemSearch;
@@ -1258,6 +1259,7 @@ export interface ProtocolContracts {
   ReleaseResult?: ReleaseResult;
   Relocation?: Relocation;
   Replay?: Replay;
+  ReplayFrame?: ReplayFrame;
   RequestEnvelope?: RequestEnvelope;
   ResolveParams?: ResolveParams;
   ResourceParams?: ResourceParams;
@@ -3736,6 +3738,40 @@ export interface InspectRootsParams {
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "Interaction".
+ */
+export interface Interaction {
+  time: number;
+  kind:
+    | "click"
+    | "hover"
+    | "drag"
+    | "scroll"
+    | "keys"
+    | "type"
+    | "invoke"
+    | "toggle"
+    | "select"
+    | "addToSelection"
+    | "removeFromSelection"
+    | "expand"
+    | "collapse"
+    | "setValue";
+  x?: number;
+  y?: number;
+  toX?: number;
+  toY?: number;
+  button?: "left" | "right" | "middle";
+  count?: number;
+  modifiers?: string;
+  amount?: number;
+  horizontal?: boolean;
+  keys?: string;
+  chars?: number;
+  target?: Rect;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "ItemsParams".
  */
 export interface ItemsParams {
@@ -4163,12 +4199,22 @@ export interface ReleaseResult {
 export interface Replay {
   startedAt: number;
   duration: number;
-  frames: {
-    time: number;
-    path: string;
-  }[];
+  frames: ReplayFrame[];
   truncated: boolean;
   error?: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "ReplayFrame".
+ */
+export interface ReplayFrame {
+  time: number;
+  path: string;
+  left?: number;
+  top?: number;
+  width?: number;
+  height?: number;
+  after?: number[];
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -4375,6 +4421,7 @@ export interface StepEvent {
   error?: ErrorInfo;
   screenshot?: string;
   parent?: number;
+  interactions?: Interaction[];
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

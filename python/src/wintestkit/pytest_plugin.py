@@ -397,11 +397,13 @@ class _Controller:
         self.restore_config: WtkConfig | None = None
         self.remove_listener = runtime.add_step_listener(self._on_step)
         self.remove_log_listener = runtime.add_log_listener(self._on_log)
+        self.remove_interaction_listener = runtime.add_interaction_listener(self._on_interaction)
 
     def close(self) -> None:
         runtime.close_inspector_sessions()
         self.remove_listener()
         self.remove_log_listener()
+        self.remove_interaction_listener()
         for run in self.runs.values():
             if run.replay is not None:
                 run.replay.stop()
@@ -482,9 +484,12 @@ class _Controller:
             return
         run = self.runs.get(test_id)
         if run is not None and run.replay is not None:
-            if run.replay.window is None and self.current is not None:
+            from wintestkit.uia import win32
+
+            window = run.replay.window
+            if self.current is not None and (window is None or not win32.IsWindow(window)):
                 self._replay_window(run.replay, _funcarg(self.current, "app"))
-            run.replay.request_frame()
+            run.replay.request_frame(record.seq)
         if (
             self.report_enabled
             and self.config.screenshots == "every-step"
@@ -499,6 +504,12 @@ class _Controller:
                 if run is not None:
                     run.step_screenshots.append(path)
         self._emit({"event": "step", "id": test_id, "step": record.to_dict()})
+
+    def _on_interaction(self, record: runtime.StepRecord, entry: dict[str, Any]) -> None:
+        test_id = runtime.current_test()
+        run = self.runs.get(test_id) if test_id else None
+        if run is not None and run.replay is not None:
+            run.replay.request_frame()
 
     def _on_log(self, entry: dict[str, Any]) -> None:
         test_id = runtime.current_test()
@@ -597,6 +608,9 @@ class _Controller:
             ]
         if report.when == "setup" and run.replay is not None:
             self._replay_window(run.replay, _funcarg(item, "app"))
+        if report.when == "call" and run.replay is not None:
+            # Before teardown closes the app, so the last step still gets the screen it left.
+            run.replay.flush()
         if call.excinfo is not None and isinstance(call.excinfo.value, WtkError):
             report.longrepr = _PlainWtkRepr(call.excinfo, item)
         if call.excinfo is not None:
