@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   JsonRpcClient,
   LineSplitter,
+  REQUEST_CANCELLED,
   RpcError,
 } from "../../src/server/jsonrpc";
 
@@ -70,6 +71,41 @@ describe("JSON-RPC client", () => {
     await pending;
     await expect(client.request("after")).rejects.toThrow("server stopped");
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it("stops waiting for a cancelled request at once and asks the server to drop it", async () => {
+    vi.useFakeTimers();
+    const write = vi.fn();
+    const client = new JsonRpcClient(write);
+    const listeners: Array<() => void> = [];
+    const signal = {
+      isCancellationRequested: false,
+      onCancellationRequested: (listener: () => void) => {
+        listeners.push(listener);
+        return { dispose: () => listeners.splice(listeners.indexOf(listener), 1) };
+      },
+    };
+    const answered = client.request("fast", {}, 1000, { cancellation: signal });
+    client.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 1, result: "done" }));
+    await expect(answered).resolves.toBe("done");
+    expect(listeners).toHaveLength(0);
+    const slow = expect(client.request("slow", {}, 1000, { cancellation: signal })).rejects.toMatchObject({
+      code: REQUEST_CANCELLED,
+    });
+    signal.isCancellationRequested = true;
+    listeners.forEach((listener) => listener());
+    await slow;
+    expect(JSON.parse(write.mock.calls.at(-1)![0])).toEqual({
+      jsonrpc: "2.0", method: "$/cancelRequest", params: { id: 2 },
+    });
+    expect(client.foregroundPending).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+    client.handleLine(JSON.stringify({ jsonrpc: "2.0", id: 2, result: "late" }));
+    const writes = write.mock.calls.length;
+    await expect(client.request("after", {}, 1000, { cancellation: signal })).rejects.toMatchObject({
+      code: REQUEST_CANCELLED,
+    });
+    expect(write).toHaveBeenCalledTimes(writes);
+    client.dispose();
   });
   it("delivers notifications with isolated callbacks and removable listeners", () => {
     const client = new JsonRpcClient(() => {});

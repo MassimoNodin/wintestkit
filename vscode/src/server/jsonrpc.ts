@@ -22,6 +22,15 @@ function serialize(value: unknown): string {
 export interface Disposable {
   dispose(): void;
 }
+/** The JSON-RPC code of a request the caller stopped waiting for. */
+export const REQUEST_CANCELLED = -32800;
+
+/** Asks a request to stop: VS Code's CancellationToken fits this shape. */
+export interface CancellationSignal {
+  readonly isCancellationRequested: boolean;
+  onCancellationRequested(listener: () => void): Disposable;
+}
+
 export class RpcError extends Error {
   constructor(
     public readonly code: number,
@@ -69,6 +78,11 @@ interface Pending {
 export interface RequestOptions {
   /** Low-priority work: it is not a user action, so other background work does not wait for it. */
   background?: boolean;
+  /**
+   * Stops waiting at once when cancelled: the request rejects with REQUEST_CANCELLED and the
+   * server is told to drop it (work it already started may stop early or finish unseen).
+   */
+  cancellation?: CancellationSignal;
 }
 
 export class JsonRpcClient implements Disposable {
@@ -89,22 +103,32 @@ export class JsonRpcClient implements Disposable {
     options: RequestOptions = {},
   ): Promise<Result> {
     if (this.stopped) return Promise.reject(new RpcError(-1, "server stopped"));
+    if (options.cancellation?.isCancellationRequested)
+      return Promise.reject(new RpcError(REQUEST_CANCELLED, `request cancelled: ${method}`));
     const requestId = ++this.nextId;
-    return new Promise<Result>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.forget(requestId);
+    return new Promise<Result>((resolveRequest, rejectRequest) => {
+      // Assigned once the request is written; settling disposes it.
+      let cancelled: Disposable | undefined = undefined;
+      const resolve = (value: unknown): void => {
+        cancelled?.dispose();
+        resolveRequest(value as Result);
+      };
+      const reject = (error: unknown): void => {
+        cancelled?.dispose();
+        rejectRequest(error);
+      };
+      // Stops waiting for a request and asks the server to drop it; a late answer is ignored.
+      const abandon = (error: RpcError): void => {
+        if (!this.forget(requestId)) return;
+        clearTimeout(timer);
         try {
           this.write(serialize({ jsonrpc: "2.0", method: "$/cancelRequest", params: { id: requestId } }) + "\n");
-        } catch { /* The timeout remains the relevant error if the transport is closed. */ }
-        reject(new RpcError(-1, `request timed out: ${method}`));
-      }, timeoutMs);
+        } catch { /* The timeout or cancellation remains the relevant error if the transport is closed. */ }
+        reject(error);
+      };
+      const timer = setTimeout(() => abandon(new RpcError(-1, `request timed out: ${method}`)), timeoutMs);
       const background = options.background === true;
-      this.pending.set(requestId, {
-        resolve: (value) => resolve(value as Result),
-        reject,
-        timer,
-        background,
-      });
+      this.pending.set(requestId, { resolve, reject, timer, background });
       if (!background) this.foreground++;
       try {
         this.write(
@@ -115,7 +139,13 @@ export class JsonRpcClient implements Disposable {
         clearTimeout(timer);
         this.forget(requestId);
         reject(error);
+        return;
       }
+      cancelled = options.cancellation?.onCancellationRequested(() =>
+        abandon(new RpcError(REQUEST_CANCELLED, `request cancelled: ${method}`)),
+      );
+      // A transport that answers while writing has already settled the request.
+      if (!this.pending.has(requestId)) cancelled?.dispose();
     });
   }
   /** Requests a user action is still waiting for (anything not sent as background work). */

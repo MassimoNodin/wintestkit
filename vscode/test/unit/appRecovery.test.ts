@@ -61,6 +61,38 @@ describe("stopped app recovery", () => {
     expect(mocks.request).toHaveBeenCalledWith("app.status");
   });
 
+  it("stops waiting when cancelled, and a later click on Start still starts the app", async () => {
+    vi.mocked(readConfiguration).mockResolvedValue({ launch: "per-test" });
+    let click!: (choice: string | undefined) => void;
+    mocks.info.mockReturnValue(new Promise((resolve) => (click = resolve)));
+    let cancel!: () => void;
+    let cancelled = false;
+    const token = {
+      get isCancellationRequested() {
+        return cancelled;
+      },
+      onCancellationRequested: (listener: () => void) => {
+        cancel = () => {
+          cancelled = true;
+          listener();
+        };
+        return { dispose() {} };
+      },
+    };
+    const recovery = recoverStoppedApp(project, servers, token as never);
+    await vi.waitFor(() => expect(mocks.info).toHaveBeenCalled());
+    cancel();
+    await expect(recovery).resolves.toBe(false);
+    click("Start the application");
+    await vi.waitFor(() =>
+      expect(mocks.execute).toHaveBeenCalledWith("wintestkit.launchApp", { resourceUri: project.root }),
+    );
+    expect(mocks.execute).not.toHaveBeenCalledWith("wintestkit.launchAppStrict", expect.anything());
+    mocks.info.mockClear();
+    await expect(recoverStoppedApp(project, servers, token as never)).resolves.toBe(false);
+    expect(mocks.info).not.toHaveBeenCalled();
+  });
+
   it("does not report recovery after launch command rejects", async () => {
     vi.mocked(readConfiguration).mockResolvedValue({ launch: "per-test" });
     mocks.info.mockResolvedValue("Start the application");
