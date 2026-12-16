@@ -831,6 +831,12 @@ def _wpf_mouse_target(
     if first.offscreen or (role is None and first.click_point is None and first.clipped):
         _wpf_act(el, "scroll_into_view" if "ScrollItem" in _wpf_patterns(el) else "bring_into_view")
         first = read()
+    if role == "gridRowHeader" and not any(
+        part.role == role and part.bounds and part.bounds.width > 0 and part.bounds.height > 0
+        for part in first.parts
+    ):
+        # A grid can hide row headers permanently. Let selection use its fallback immediately.
+        raise _hidden_error(el)
     try:
         target(first)
     except ActionError as hidden:

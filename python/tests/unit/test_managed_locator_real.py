@@ -35,7 +35,7 @@ def test_owned_fixture_managed_locator(tmp_path, monkeypatch):
             "backend": "auto",
             "inspector.enabled": True,
             "inspector.attach": "on-demand",
-            "property_aliases": {"ClrFullClassName": "type:FullName"},
+            "property_aliases": {"FixtureType": "ClrFullClassName"},
         },
     )
     before = _hashes()
@@ -71,7 +71,8 @@ def test_owned_fixture_managed_locator(tmp_path, monkeypatch):
         with runtime.config_scope(cfg):
             for where in (
                 (("type:FullName", "WinTestKit.Fixture.MainWindow"),),
-                (("ClrFullClassName", re.compile(r"Fixture\.MainWindow$")),),
+                (("FixtureType", "WinTestKit.Fixture.MainWindow"),),
+                (("type:FullName", re.compile(r"Fixture\.MainWindow$")),),
                 (("clr:Title", "WinTestKit WPF Fixture"),),
             ):
                 assert resolve_window(scope.app, WindowLocator(where=where)).name == (
@@ -98,7 +99,7 @@ def test_owned_fixture_managed_locator(tmp_path, monkeypatch):
             locator = Locator(
                 automation_id="FixtureControl",
                 where=(
-                    ("ClrFullClassName", "WinTestKit.Fixture.FixtureControl"),
+                    ("FixtureType", "WinTestKit.Fixture.FixtureControl"),
                     ("field:PublicField", "public field"),
                     ("clr:DataContext.Customer.Address.City", re.compile("^Sydney$")),
                     (

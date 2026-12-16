@@ -485,6 +485,22 @@ def test_mouse_scrolls_offscreen_before_click(mouse):
     assert events[0][:2] == (60, 40)
 
 
+@pytest.mark.parametrize("bounds", [None, (0, 0, 0, 0)])
+def test_grid_without_row_header_does_not_wait_for_one(mouse, monkeypatch, bounds):
+    from dataclasses import replace
+
+    from wintestkit.inspector.models import PartGeometry, Rect
+
+    client, el, state, events = mouse
+    part = PartGeometry("header", "gridRowHeader", Rect(*bounds) if bounds else None)
+    client.state_get = lambda *args, **kwargs: replace(state, parts=(part,))
+    monkeypatch.setattr(actions, "_short", lambda el: "row")
+    monkeypatch.setattr(actions, "_await_reveal", lambda *args: pytest.fail("waited for header"))
+    with actions.revealing(actions.time.monotonic() + 5), pytest.raises(ActionError):
+        actions._wpf_mouse_target(el, "gridRowHeader")
+    assert not events
+
+
 def _hidden(state):
     """The state of a drop-down entry while its popup slides open: clipped away entirely."""
     from dataclasses import replace

@@ -50,6 +50,11 @@ def _read_property(element: TargetElement, name: str, *, target: Any = None) -> 
             f"Couldn't read this property. Check that it is "
             f"available.\nDetails: Legacy helper {target!r} is unavailable."
         )
+    from wintestkit.engine.names import resolve_name
+    from wintestkit.uia.constants import PROPERTY_IDS
+
+    if target not in PROPERTY_IDS and not is_managed_key(target):
+        target = resolve_name(target)
     if not is_managed_key(target):
         return element.get_property(target)
     if managed_capable(element):

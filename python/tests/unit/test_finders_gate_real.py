@@ -1,6 +1,7 @@
 """Reviewable Suite migration samples against the owned WPF fixture."""
 
 import os
+import re
 from dataclasses import replace
 from xml.sax.saxutils import escape
 
@@ -77,17 +78,17 @@ SAMPLES = [
     ),
     (
         'p.FindChild(["WPFControlName", "ClrFullClassName"], ["FancyXName", "*FancyButton"], 20)',
-        'find_child(page, ["WPFControlName", "ClrFullClassName"], ["FancyXName", "*FancyButton"], 20)',
+        'find_child(page, ["WPFControlName", "ClrFullClassName"], ["FancyXName", re.compile("FancyButton$")], 20)',
         "fancy",
     ),
     (
         'p.FindChild("WPFControlName", "FancyX*", 20)',
-        'find_child(page, "WPFControlName", "FancyX*", 20)',
+        'find_child(page, "WPFControlName", re.compile("^FancyX.*$"), 20)',
         "fancy",
     ),
     (
         'p.FindChild("WPFControlName", "FancyXNam?", 20)',
-        'find_child(page, "WPFControlName", "FancyXNam?", 20)',
+        'find_child(page, "WPFControlName", re.compile("^FancyXNam.$"), 20)',
         "fancy",
     ),
     (
@@ -168,6 +169,7 @@ def test_migration_samples(owned, backend, record_property):
                             "find_child": find_child,
                             "find_all_children": find_all_children,
                             "find": find,
+                            "re": re,
                             "page": page,
                         },
                     ).resolve_once()
@@ -179,6 +181,7 @@ def test_migration_samples(owned, backend, record_property):
                     "find_child": find_child,
                     "find_all_children": find_all_children,
                     "find": find,
+                    "re": re,
                     "page": page,
                 },
             )
@@ -300,7 +303,9 @@ def test_object_tree_keys_as_locator_options(owned):
 def test_hidden_member_path_and_condition(owned):
     scope, path = owned
     with runtime.config_scope(replace(config(path, "agent"), backend="auto")):
-        panel = find_child(scope.app, "Name", "schedulePanel", None)
+        panel = find_child(scope.app, "WPFControlName", "schedulePanel", None)
         assert panel.get("HiddenModel.Value") == 2
-        match = find_child(scope.app, ["Name", "HiddenModel.Value"], ["schedulePanel", 2], None)
+        match = find_child(
+            scope.app, ["WPFControlName", "HiddenModel.Value"], ["schedulePanel", 2], None
+        )
         assert match.exists(timeout=1)
