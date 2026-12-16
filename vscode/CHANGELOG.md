@@ -7,6 +7,10 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+## [0.4.0rc2] - 2026-12-17
+
+Second 0.4 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.4.0rc2"`; add the `web` extra for WebView2 content and the `mcp` extra (`"wintestkit[inspector,mcp]==0.4.0rc2"`) for the MCP server.
+
 - **Live duplicates and WPF:** `wtk duplicates --live` now compares definitions that resolve to WPF objects, through each object's UI Automation peer; such groups say `"identityBasis": "uia-peer"`. Before, every WPF-backed definition was skipped. A WPF object without a peer is listed in `exclusions` as `unavailable`. Every member of a collection is compared, not only the first eight.
 - **Live duplicates without references:** `wtk duplicates --live` no longer fails when a control has no reference, for example when the app runs at a different elevation; the groups are reported without `ref`.
 - **Password-like defaults:** defaults of flow and intent parameters named like passwords, tokens or keys show as `<redacted>` in `flow list`, `find`, `describe` and the MCP tools; before, the value was shown. A flow run that leaves such a parameter at its default withholds the flow's output.
@@ -14,6 +18,9 @@ Unreleased changes must be moved to a dated candidate section before a release c
 - **MCP references:** `validate_locator` now returns a reference for a definition that resolves to a WPF object, and `find_duplicates` in live mode returns session references that other tools accept.
 - **Command line:** removed `--fresh` from `wtk locate` and `wtk suggest`; it had no effect, because every run resolves definitions again.
 - **Example project:** the WPF example's `suggestion` selector now matches the button only; before, it also matched the text inside the button, so it was ambiguous.
+- **Not-found errors in WPF windows:** when a plain UI Automation locator finds nothing in a WPF window with `backend: auto`, the error now lists UI Automation candidates, the same as with `backend: uia`; before, it listed WPF objects. Object-tree steps and CLR conditions still list WPF objects.
+- **CLR class names:** reading a property by its Spy name, such as `get("ClrFullClassName")`, now reads the WPF object itself; before, it failed with "has no UI Automation peer" for an object without one, such as a window's root visual.
+- **Grid selection by mouse:** selecting a grid row with the mouse when the grid shows no row headers no longer waits until the inspector times out; the row is selected another way at once.
 
 ## [0.4.0rc1] - 2026-12-16
 
