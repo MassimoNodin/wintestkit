@@ -2,7 +2,7 @@
 
 ## Distribution policy: public Python and public pre-release extension
 
-The intended 0.1 prerelease is a public Python package on PyPI and a public **pre-release**
+Releases are a public Python package on PyPI and a public **pre-release**
 VS Code extension on the Visual Studio Marketplace (the pre-release channel opts users in;
 it is not an access control). Open VSX and raw VSIX downloads (Actions artifacts and GitHub
 Release assets) are optional and disabled by default. Everything is opt-in per gate, so a
@@ -11,7 +11,7 @@ private-only setup remains possible by leaving the extension gates unset.
 All four gates must be **repository Actions variables**, with the exact lowercase value
 `true` to enable them. Unset or `false` means disabled:
 
-| Repository variable | 0.1 prerelease setup | Effect when true |
+| Repository variable | Recommended | Effect when true |
 | --- | --- | --- |
 | `PUBLISH_PYPI` | `true` after trusted publisher setup | Publish Python distributions using PyPI OIDC |
 | `PUBLISH_MARKETPLACE` | `true` after Marketplace setup | Publish both VSIX Windows targets to Marketplace |
@@ -28,23 +28,9 @@ Python distributions, test results and release notes remain ordinary CI artifact
 A successful tagged release creates a GitHub Release with Python assets, but includes
 VSIX assets only with the public VSIX gate. This gate does not delete historical uploads.
 
-### Verified configuration and required user migration
-
-Read-only inspection on **2026-10-22** confirmed the local remote and GitHub repository:
-`MassimoNodin/wintestkit`, default branch `master`, public repository. The checked-in
-workflow is `.github/workflows/release.yml` and publishing jobs use environment `release`.
-The Python project is `wintestkit`. No candidate version has been selected or bumped.
-
-At inspection, `PUBLISH_PYPI=true` existed only in the **release environment**, while
-`PUBLISH_OVSX=false` was a repository variable. The new job-level PyPI gate cannot read
-an environment-only variable before the job starts. **User action required:** add
-`PUBLISH_PYPI=true` under repository **Settings -> Secrets and variables -> Actions ->
-Variables**, after completing PyPI authorization. Remove the environment-only duplicate
-(or leave it unset) so all gates have one repository-scoped source of truth. Add
-`PUBLISH_MARKETPLACE=true` there only after completing the Marketplace setup below; keep
-`PUBLISH_PUBLIC_VSIX` unset/false and retain `PUBLISH_OVSX=false` unless you opt into them.
-Do not define environment-scoped copies of gate variables, which could disagree with
-job-level repository gates. This change does not modify settings or perform publication.
+Define the gates only as repository variables, never as environment-scoped copies: a
+job-level gate cannot read an environment variable before the job starts, and two copies
+could disagree.
 
 ## Required user account setup: PyPI
 
@@ -101,19 +87,17 @@ Tags are `v` followed by the **Python** version; changelog sections also use tha
 
 VSIX versions remain numeric `X.Y.Z`. A formal prerelease requires the maintainer to choose
 an explicit numeric version: `bump_version.py PYTHON_VERSION --extension-version VSIX_VERSION`.
-There is no automatic mapping and this change does not choose a candidate. Manifest,
+There is no automatic mapping. Manifest,
 lockfile/root package and `compatibility.json.extensionVersion` must agree numerically.
 The bump sets `compatibility.json.python.minimum` to the full Python version, including any prerelease tag, and raises `maximumExclusive` to the next minor when needed. `--check` rejects a stale minimum. Older packages and mismatched inspector versions block Spy and tests; the upgrade button installs the matching `wintestkit[inspector]` release in the selected interpreter and restarts the server.
 
 `compatibility.json.channel` is `"prerelease"` for formal prereleases; stable bumps remove
 it, preserving compatibility with older policies where absence means stable.
 
-**Collision decision required before selecting a candidate:** Marketplace cannot publish
-the same numeric version as both prerelease and stable. Choose unused, monotonically
-increasing numeric VSIX versions and reserve a distinct later version for the next stable
-release. Pass `--extension-version` for stable releases too when necessary to avoid a
-numeric rollback; stable Python and VSIX versions may differ when explicitly chosen. Do not
-reuse `0.1.1` as both a prerelease and stable VSIX. No candidate is selected here.
+The Marketplace cannot publish the same numeric version as both prerelease and stable.
+Choose unused, increasing VSIX versions and reserve a distinct later version for the next
+stable release. Pass `--extension-version` for stable releases too when needed to avoid a
+numeric rollback; stable Python and VSIX versions may then differ.
 
 `vsce package` and registry publication pass `--pre-release` for the prerelease channel;
 GitHub Releases use `--prerelease`. The Python artifact keeps its canonical PEP 440 version.
@@ -126,8 +110,7 @@ Official reference: [VS Code prerelease extensions](https://code.visualstudio.co
 
 ## Prepare and validate: no publication
 
-After the user selects candidate versions, run from the repository root. Replace the
-uppercase placeholders; these commands are templates, not a chosen version:
+From the repository root, with the uppercase placeholders replaced:
 
 ~~~powershell
 python scripts/bump_version.py PYTHON_VERSION --extension-version VSIX_VERSION
@@ -141,9 +124,8 @@ For stable releases, `--extension-version` may be omitted and defaults to Python
 A leading `v` is accepted by the bump CLI; release notes require the canonical version.
 Move **all** substantive `[Unreleased]` entries into a nonempty
 `## [PYTHON_VERSION] - YYYY-MM-DD` section. Leaving newer Unreleased work while selecting
-older notes is an error, not a silent fallback. Current Unreleased work intentionally
-remains unstaged until the user selects/dates the candidate; a release dry run will block.
-The checker does not stage files in Git or choose a release date.
+older notes is an error, not a silent fallback. The checker does not stage files in Git or
+choose a release date.
 
 Use the normal full unit/build checks described in `docs/development.md` before releasing.
 A manual Release workflow dispatch defaults to `dry_run=true` and builds/validates without
@@ -176,7 +158,7 @@ unrelated prerelease. Until publication, use a locally built wheel instead. The 
 prerelease channel authorizes prerelease installation; a stable extension does not silently
 opt into it. Neither a local build nor a successful dry run proves PyPI availability.
 
-## Publishing is a later, explicit user action
+## Publishing
 
 No helper here pushes, tags or publishes when validating. Once the candidate and notes
 are approved, the user may commit/push and create/push the corresponding immutable version

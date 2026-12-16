@@ -1,6 +1,6 @@
 # Shared data contracts
 
-These six JSON Schema draft 2020-12 documents are the source of truth for interfaces, unions,
+These JSON Schema draft 2020-12 documents are the source of truth for interfaces, unions,
 method parameters/results, and notification payloads.
 
 | Schema | Definitions |
@@ -8,9 +8,9 @@ method parameters/results, and notification payloads.
 | `common.schema.json` | Positions, ranges, rectangles, UIA snapshots, locators, diagnostics, errors |
 | `discovery.schema.json` | Discovery results, test/page/flow/element entries, discovery errors |
 | `step.schema.json` | Per-test action events |
-| `events.schema.json` | All seven run-event variants, collection records, outcomes, summaries |
+| `events.schema.json` | Run-event variants, collection records, outcomes, summaries |
 | `results.schema.json` | Report results and per-test results |
-| `rpc.schema.json` | Editor/inspector results, all 16 method parameter/result pairs, four notifications |
+| `rpc.schema.json` | Editor server method parameters and results, notifications |
 
 Every definition is in `$defs` under its contract name. For dotted RPC names, capitalize each
 part: `element.highlight` becomes `ElementHighlightParams` / `ElementHighlightResult`.
@@ -18,11 +18,11 @@ Methods without parameters use a closed empty object; methods without results us
 RPC schemas describe the payload, not the JSON-RPC transport envelope.
 
 Discovery results optionally include `flows`, an array of public module-level functions
-under `flows/` directories. Older backends may omit this field; editors treat it as empty.
+under `flows/` directories.
 A flow's optional `runnable` is true when it can be called with the running application and the
 editor's supported scalar inputs. `parameters` describes annotated `str`, `int`, `float`, and `bool`
 arguments, including literal scalar defaults. The editor validates supplied values against these
-types; flow input is never evaluated as Python. Older backends may omit both fields.
+types; flow input is never evaluated as Python.
 
 Discovery, step, events, and results documents reference their primary type at the root.
 Common and RPC documents are definition libraries; select a named definition to validate them.
@@ -40,7 +40,7 @@ require a column, regex flags are limited to `imsx`, and diagnostics include at 
 Paths follow the protocol's absolute forward-slash convention, except relative report artifact
 paths. Schemas check their string type, not filesystem existence or path normalization. They
 do not verify cross-field arithmetic, timestamp ordering, regex compilation, secret redaction,
-or whether a locator is unique; producers and their later tests enforce those semantics.
+or whether a locator is unique; producers and their tests enforce those.
 
 ## Validate and regenerate
 
@@ -56,14 +56,14 @@ npm run typecheck
 npm test
 ```
 
-The Python `validate` fixture is reusable by future producer tests:
+The Python `validate` fixture checks a payload against a named definition:
 
 ```python
 def test_snapshot(validate):
     validate("common.schema.json", "ElementInfo", snapshot.to_dict())
 ```
 
-Its registry resolves references from the six local files, with no remote retrieval. Tests cover
+Its registry resolves references from the local files, with no remote retrieval. Tests cover
 every named definition, all run-event variants, optional/null fields, and invalid values/keys.
 The JSON/NDJSON examples live in `python/tests/contract/fixtures`. The TypeScript fixture test
 uses `satisfies` on concrete examples and compares every example with those same files;

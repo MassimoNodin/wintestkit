@@ -100,15 +100,11 @@ inspector:
 
 Redaction names from configuration layers are additive. There are no inspector environment
 variable overrides. By default, the inspector attaches after the first WPF window appears.
-An attach that a lookup starts on its own (`on-launch` or `on-demand`) always gets the whole
-`attach_timeout`, even when the lookup has less time left, so the first managed lookup of a process
-can take up to that long to inject and connect; an explicit attach keeps the deadline it is given.
-Waiting for another WinTestKit process, and copying and checking the inspector files, do not count
-against either budget; together they can add up to 60 s, and each wait gives up after about 30 s.
-If such an attach
-times out, later lookups try again, since a slow start can outlast one budget; after three timeouts
-in a row, lookups report the last failure until an explicit attach. A launch whose attach times out
-still succeeds, with a warning in the log; its first managed lookup attaches again.
+An automatic attach (`on-launch` or `on-demand`) always gets the whole `attach_timeout`, so the
+first managed lookup of a process can take that long. Waiting for another WinTestKit process and
+copying the inspector files come on top. If an automatic attach times out, later lookups try again;
+after three timeouts in a row they report the last failure until an explicit attach. A launch whose
+attach times out still succeeds, with a warning in the log.
 If the application restarts itself, the new process is attached when a test touches its window.
 Set `attach: on-demand` to attach on the first managed query, `enabled: false` to disable
 inspection, or `attach: manual` to require explicit attachment.
@@ -187,7 +183,7 @@ are not members of the selected element, so they have no locator and cannot be s
 To keep the list readable, Spy leaves out rows that carry no information: empty strings, absent
 values, a `Delay` of 0, flags that are `false` (`IsAsync`, `NotifyOn...`, `ValidatesOnDataErrors`,
 `ValidatesOnExceptions`, `HasError`, `HasValidationError`), and `ValidatesOnNotifyDataErrors` while it
-has its default value `true`. The protocol itself always reports the flags of a `Binding`.
+has its default value `true`.
 
 The agent reads what WPF already holds. It does not call converters, read source getters, update the
 target or the source, or force the binding to resolve. Redaction applies as it does to reads:
@@ -202,10 +198,8 @@ target or the source, or force the binding to resolve. Redaction applies as it d
 
 ### Collection items
 
-Expanding a member whose value is an object also asks the agent for that object's items
-(the `members.items` request, advertised as the `membersItems` feature; restart a target that
-still runs an older agent). Spy lists them as child rows directly under the object, before
-its members:
+Expanding a member whose value is an object also lists that object's items, as child rows
+directly under the object, before its members:
 
 - `Count`, when the collection reports one (a real `Count` member keeps its own row, and the
   items row is then labelled `Count (items)`);
@@ -221,16 +215,12 @@ items. Strings and protected identities (password controls) list no items, and a
 never in the automatic read. Item rows cannot be read again or copied as locator paths.
 
 Python code can read the same pages with `InspectorClient.items(object_id, generation,
-page_size=..., page_token=..., deadline=...)`, and the extension uses the
-`inspect.managed.items` request, which takes `sessionId`, `objectId`, `generation`, and optional
-`pageSize` and `pageToken`, and returns `kind` (`array`, `list`, `dictionary`, `enumerable` or
-`notEnumerable`), `count`, `items`, `nextPageToken`, `complete` and an optional page `error`.
+page_size=..., page_token=..., deadline=...)`.
 
 ### Style, templates and resources
 
-Selecting a `FrameworkElement` or `FrameworkContentElement` also asks the agent for its styling
-(the `members.styling` request, advertised as the `membersStyling` feature; restart a target that
-still runs an older agent). Spy shows it under **.NET > Style and template** and **.NET > Resources**:
+Selecting a `FrameworkElement` or `FrameworkContentElement` also shows its styling under
+**.NET > Style and template** and **.NET > Resources**:
 
 - **Style:** the style the element uses with its target type and key. The source says how it was
   found: `local` (set on the element, including by an `ItemContainerStyle`), `implicit` (an
@@ -263,8 +253,8 @@ still runs an older agent). Spy shows it under **.NET > Style and template** and
   `DataType` lookup has no `ContentTemplate` to show.
 - **Resources:** one row per entry in the element's own `Resources`, named by its key (a type key
   by the type name, a `ComponentResourceKey` or `DataTemplateKey` by what it names). The listing
-  names keys only, so each row says `(expand to read)`; expanding it reads that one value (the
-  `members.resource` request, see below) and shows its text or, for an object, its members and
+  names keys only, so each row says `(expand to read)`; expanding it reads that one value (see
+  below) and shows its text or, for an object, its members and
   items like any other row. Then the `MergedDictionaries` sources (`(inline)` for a dictionary
   without a `Source`) and an **Application resources** row with the entry count that opens to the
   first 100 keys of `Application.Resources`. An element without resources gets none created.
@@ -282,34 +272,23 @@ with a `...Truncated` flag and a total next to each cut list. A password control
 not a framework element, returns an empty, not applicable result.
 
 Python code can read the same result with `InspectorClient.styling(object_id, generation,
-deadline=...)`, and the extension uses the `inspect.managed.styling` request, which takes
-`sessionId`, `objectId` and `generation` and returns `applicable`, `style`, `templates`,
-`resources` and `application`. An entry of `resources` or `application` is `key`, `keyKind` (`string`,
-`type`, `componentResourceKey` or `other`) and `index`, the key's position in the dictionary's key order.
+deadline=...)`.
 
 #### Reading one resource
 
-Reading a resource's value is a request of its own because it is the one thing that can run
-application code: looking a deferred resource up creates it in the target (its constructor runs, and
-a resource that is not shared is created again). `members.resource` (the `membersStyling` feature)
-takes the object handle plus the reference the listing returned, `scope` (`local` for the element's
-own `Resources`, `application` for `Application.Current.Resources`), `key`, `keyKind` and the optional
-`index`, and returns `found` with `valueType` and a `value` (an object handle for objects, so the
-members and items of the value expand through the usual requests). The agent finds the key at `index`
-when it still matches, otherwise the first key with the same text and kind; a key that is gone, a
-password control and an object that is not a framework element answer `found: false`. A resource
-whose key matches a redaction rule is never read: its value is redacted and its type is not named.
-Merged dictionaries are not searched, only the dictionary the key was listed in. Python code uses
-`InspectorClient.resource(object_id, generation, scope=..., key=..., key_kind=..., index=...,
-deadline=...)`, and the extension uses `inspect.managed.resource`.
+Reading a resource's value is separate because it is the one thing here that can run application
+code: looking a deferred resource up creates it in the target (its constructor runs, and a resource
+that is not shared is created again). A key that is gone, a password control and an object that is
+not a framework element read as not found. A resource whose key matches a redaction rule is never
+read: its value is redacted and its type is not named. Merged dictionaries are not searched, only
+the dictionary the key was listed in. Python code uses `InspectorClient.resource(object_id,
+generation, scope=..., key=..., key_kind=..., index=..., deadline=...)`.
 
 ### Events
 
-Selecting an object also asks the agent for its events (the `members.events` request, advertised as
-the `membersEvents` feature; restart a target that still runs an older agent). Spy shows them under
-**.NET > Events**, one row per event, after the members and without spending the automatic read
-budget, because only metadata and delegate lists are read: **no handler or subscriber is ever
-invoked**.
+Selecting an object also lists its events under **.NET > Events**, one row per event, after the
+members and without spending the automatic read budget, because only metadata and delegate lists
+are read: **no handler or subscriber is ever invoked**.
 
 - **Routed events:** every routed event that applies to the object's type, found with
   `EventManager.GetRoutedEventsForOwner` for the type and each base type (class handlers are not
@@ -341,13 +320,8 @@ invoked**.
   no handlers stay in the list.
 
 Search and the collapsible **Events** heading work like those of the other sub-groups. Events are
-paged like members (up to 200 per page, `pageSize` and `pageToken`); Spy loads up to ten pages. On
-the wire a routed event names its list `handlersKnown`, `handlerCount`, `handlersTruncated` and
-`handlers`, and a CLR event `subscribersKnown`, `subscriberCount`, `subscribersTruncated` and
-`subscribers`, with `kind` (`routed` or `clr`) telling them apart. Python code reads the same page with
-`InspectorClient.events(object_id, generation, page_size=..., page_token=..., deadline=...)`, and the
-extension uses the `inspect.managed.events` request, which takes `sessionId`, `objectId`, `generation`,
-`pageSize` and `pageToken`.
+paged like members, 200 per page, and Spy loads up to ten pages. Python code reads the same page with
+`InspectorClient.events(object_id, generation, page_size=..., page_token=..., deadline=...)`.
 
 Reading getters, property descriptors, or creating automation peers can execute application
 code, change state, or hang the UI. Timeouts bound waiting; they do **not** sandbox code or
@@ -419,9 +393,9 @@ Element(["ClrClassName", "SeriesCount"], ["SeriesChartControl", 5])
 
 - **Safety.** Reads execute the control's getters on its UI thread under the usual time limit; a
   getter that throws is unreadable for that candidate, not a failure of the search. A password text
-  box and the names in `inspector.redact` are redacted, and a password box never matches a value.
-  Writes and method calls (`set_property`, `call`) need the same allowlist entries, naming the
-  control's full type, and are audited. `` keys have no meaning on WinForms.
+  box and the names in `inspector.redact_names` are redacted, and a password box never matches a
+  value. Writes and method calls (`set_property`, `call`) need the same allowlist entries, naming
+  the control's full type, and are audited. WinForms has no dependency properties.
 - **Limits.** The Spy tree does not show a hosted control below its `WindowsFormsHost` node (pick it
   with the pointer), and `parent` of a hosted control stops at the host's container.
 
@@ -506,18 +480,11 @@ type name matching a redaction rule, gives a redacted result instead of text), a
 condition, so it does not fail a search that passes it. `WPFControlText` and
 `WPFControlOrdinalNo` work in locators, in `el.get(...)` and in aliases.
 
-Agent queries search the combined WPF tree, including elements without UIA peers.
-The agent returns at most 200 matches. A traversal that does not fit one request's time and
-object budget (2 s and 10,000 elements) pauses and WinTestKit resumes it with further requests,
-so very large trees are searched completely; the whole search stays within the locator
-timeout, and the agent stops a single search at 250,000 elements. A query therefore either
-completes, or raises a limit error when it runs out of time or elements; 200 incomplete matches
-are returned because ambiguity is already evident.
-Within one search a path such as `DataContext.Status` is evaluated once per distinct
-intermediate object (elements sharing a DataContext read it once), type and identity conditions
-run before member reads, and per-type member lookups are cached. A path is finite, so an object
-met twice on it is not a cycle: an element that is its own DataContext (`DataContext = this`) or a view
-model that points back at its view reads normally inside a search. Managed keys require `backend: auto` and a WPF window; they are not supported by the UIA
+Agent queries search the combined WPF tree, including elements without UIA peers. Very large
+trees are searched completely within the locator timeout (up to 250,000 elements); a search that
+runs out of time or elements raises a limit error. An element that is its own DataContext
+(`DataContext = this`), or a view model that points back at its view, reads normally inside a
+search. Managed keys require `backend: auto` and a WPF window; they are not supported by the UIA
 backend. Equality and regular expressions use the
 normal locator matching rules; managed scalar comparison distinguishes booleans from numbers
 and supports enum names or integer values. Redacted, unsupported or ambiguous values cannot
@@ -566,17 +533,18 @@ For help investigating an error, [save and review local diagnostics](diagnostics
 | `agentNotStarted` | Restart the application and retry; run `wtk doctor --agent` if needed. |
 | `agentVersionMismatch` | Restart the target after upgrading, then attach again. |
 | `alreadyAttached` | Another WinTestKit session owns the agent; close that session or restart the application. |
-| `inspectorDisabled` | Set `[tool.wintestkit.inspector] enabled = true` in the project config. |
+| `inspectorDisabled` | Set `inspector.enabled: true` in `wintestkit.yaml`. |
 | `notAttached` | Explicitly attach to the target. |
 | `attachFailed` | Check target compatibility, permissions and `wtk doctor`. |
 | `processExited`, `processReused`, `sessionStale`, `objectStale` | Reselect the live process or element and reattach. |
 | `mappingFailed` | Select a UIA element with a supported, unambiguous peer. |
 | `memberAmbiguous` | Multiple members cannot be ordered, such as unrelated interface properties or overloaded indexers. Reinspect the element and use the observed member identity. |
 | `memberNotFound` | Reinspect the element and use the observed member identity. |
-| `dispatcherUnavailable`, `timeout`, `busy` | Dispatcher diagnostics distinguish `queueWait` (the UI thread did not start the request within 500 ms), `workTimeout` (the inspector request started but exceeded its deadline), and `earlierWorkRunning` (a previous overrun is still running). Details can include `queuedMs`, `ranMs`, `runningForMs`, `runningMethod`, `runningObjectId`, `escalated` (raised to normal priority after 250 ms), and `dispatcherBusy`. Client cancellation asks cooperative work to stop; admission remains held until running work finishes, and only an overrun marks the dispatcher unavailable. The attachment remains ready; cancellation cannot stop uncooperative running code. |
+| `dispatcherUnavailable`, `timeout`, `busy` | The application's UI thread is busy or a getter is still running. Wait for the application to become responsive and retry; restart it if a getter hung. The details say whether the request never started (`queueWait`), ran too long (`workTimeout`) or waited behind an earlier overrun (`earlierWorkRunning`). |
 | `limitExceeded` | Narrow the locator or request fewer paths. |
 | `cancelled` | Retry if the operation is still needed. |
 | `internalError` | Collect non-sensitive diagnostics and report the failure. |
+
 ## Writes and method calls
 
 Managed writes and method calls are denied by default. To permit specific members, add

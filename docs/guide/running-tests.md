@@ -510,7 +510,8 @@ unavailable.
 
 ## Comparing UIA and auto runs
 
-For the Phase 8 gate, run from the suite project directory with identical tests and configuration.
+To check that a suite behaves the same on both backends, run it twice from the suite project
+directory with identical tests and configuration.
 Use an unlocked, awake display and keep the desktop free; ensure security software permits the
 inspector agent, and check prerequisites with `uv run wtk doctor --agent`. Keep both reports
 outside the test tree or in separate directories: a run replaces owned files in its report directory.
@@ -527,8 +528,8 @@ uv run wtk compare .wtk-uia/results.json .wtk-auto/results.json --baseline-uia
 
 `WTK_BACKEND` overrides local and shared configuration for each process. Preserve any prior value
 and restore it instead of removing it if needed. A failing UIA run is expected when tests use
-managed property names. `--baseline-uia` marks the specific D8 InvalidLocatorError as
-**expected under uia**; these baseline failures are not auto regressions. Fixes can include them.
+managed property names. `--baseline-uia` marks the `InvalidLocatorError` that managed property
+names raise under the UIA backend as **expected under uia**; these baseline failures are not auto regressions. Fixes can include them.
 Regressions are baseline passes that fail or error in auto and yield exit code 1. Still-failing,
 only-in-one, and other outcome changes need review too: a passing exit code alone does not prove
 suite parity. Durations show each matched test and wall-clock total; `SLOWDOWN` means at least

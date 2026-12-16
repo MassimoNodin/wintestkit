@@ -5,16 +5,10 @@ Install the prerelease `wintestkit[inspector]` and pytest in a Python 3.12+ virt
 environment as shown in the README. Pin `wintestkit` and `wintestkit-inspector` to the same
 exact version. `backend: auto` attaches an agent to WPF applications and uses UI Automation for non-WPF windows; see
 [managed inspection](managed-inspection.md) for compatibility and security.
-It covers:
 
-1. Preparing Windows, Python and your application.
-2. Installing the Python backend and optional VS Code extension.
-3. Creating a test project with `wtk init --app "C:/Apps/Orders.exe"`.
-4. Using Spy to find controls and build a page class.
-5. Writing a pytest test with the `app` fixture and `expect` assertions.
-6. Running the suite and reading its HTML report.
+## What `wtk init` creates
 
-Project initialization creates or extends `.gitignore` without replacing existing rules.
+`wtk init --app "C:/Apps/Orders.exe"` creates or extends `.gitignore` without replacing existing rules.
 It ignores `wintestkit.local.yaml`, `wintestkit.local.toml`, `.venv/`, `__pycache__/`,
 `.pytest_cache/`, `.ruff_cache/`, `wtk-report/` and `wtk-results/`.
 Rerunning initialization adds missing rules without duplicating them. The new

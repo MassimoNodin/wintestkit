@@ -250,7 +250,7 @@ def test_create_a_customer(customer: CustomerPage) -> None:
 | `ToolBar` | `BoundToolBar` | `click_button(name)` |
 | `StatusBar` | `BoundStatusBar` | `texts()` |
 
-The new types validate the resolved control as follows: `Menu` accepts Menu or MenuBar;
+These types validate the resolved control as follows: `Menu` accepts Menu or MenuBar;
 `ContextMenu` accepts Menu. Slider, ScrollBar, ProgressBar, Hyperlink, ToolBar and StatusBar
 check their corresponding control type. `DatePicker` requires a class name containing
 `DatePicker`; `Expander` requires a Group whose class ends in `Expander`; `ToggleButton` requires
@@ -267,7 +267,7 @@ Every typed element, and the plain `Element`, also has the **common** members: `
 realized (a virtualized list yields only those on screen). `row()`, `cell()` and `find_row()` return
 a plain bound element.
 
-`Element(...)` is unchanged and stays the generic fallback for controls without a fitting type.
+`Element(...)` stays the generic fallback for controls without a fitting type.
 There are no typed `Elements(...)` collections; those keep returning plain bound elements.
 
 In an editor, `page.save` is the bound class (`BoundButton`), and `CustomerPage.save` on the class

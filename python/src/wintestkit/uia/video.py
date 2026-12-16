@@ -4,6 +4,10 @@
 Frames arrive only when the screen changed, so the video has a variable frame rate: each frame
 is stamped with its time and lasts until the next one. Every call must come from the thread that
 created the writer.
+
+Media Foundation ships with Windows, so this adds no package. PyAV would add about 80 MB, and its
+bundled FFmpeg includes x264, which is GPL. The per-step pictures in the report stay stills,
+because they must be exact and a video seek is not.
 """
 
 from __future__ import annotations

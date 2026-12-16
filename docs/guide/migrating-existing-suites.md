@@ -217,8 +217,7 @@ among siblings. A WPF window is `HwndSource: <x:Name of the root visual>`, or `H
 visual has no x:Name. The Properties view of the Spy shows the label as **Name**, the chain from the process as
 **FullName** and the parent's label as **Parent**, and its actions menu copies the chain (**Copy label chain**) or the
 statement `from_label(app, '<chain>')` (**Copy as code**). The Spy's *Show template parts* option shows the full
-visual tree instead; its labels are marked as not pasteable. The Spy and the library are held to one set of cases
-(`python/tests/fixtures/label_conformance.json`), so the two cannot drift apart.
+visual tree instead; its labels are marked as not pasteable.
 
 ```python
 # pseudo-code
@@ -521,10 +520,8 @@ generic and described in [WebView2 content](webview2-content.md); install `winte
 
 The capitalised spellings (`Page`, `FindElement`, `FindElements`, `QuerySelector`, `ShadowRoot`,
 `Click`, `SetText`) are aliases of the snake_case methods, in the same way as `app.WPFObject(...)`,
-so a ported chain reads as it did. Enumerating pages is `app.web_pages()` rather than a
-find-all of `ObjectType == "Page"` on purpose: `finders.find_all_children` returns desktop
-elements, and giving it a second return type for one property value would hide the difference
-from type checkers and readers.
+so a ported chain reads as it did. Enumerate pages with `app.web_pages()`, not a find-all of
+`ObjectType == "Page"`: `finders.find_all_children` returns desktop elements only.
 
 ```python
 # pseudo-code
@@ -599,14 +596,11 @@ close.
 
 ### Idle sessions
 
-The inspector agent drops a session that receives no request for five minutes. A test may legitimately idle that long (a long
-`time.sleep`, a wait that only uses UI Automation). WinTestKit attaches again on the next managed lookup, automatically and
-only for that case (an idle drop is recognised by the time since the last request); a process that exited, a detach and a
-connection that failed while busy keep raising "explicitly attach again" (and `inspector.attach: manual` never attaches on its own).
-It chose this over a keepalive thread because the agent has no ping: a keepalive would have to issue real inspector requests (work on
-the target's UI thread) for the whole life of every session, to avoid a re-attach that costs a moment and only happens
-after a real idle period. Bound elements re-resolve on every use, so tests are not affected; only an object a test kept from before
-the drop (a raw `get` handle) must be read again.
+The inspector agent drops a session that receives no request for five minutes, for example during a long
+`time.sleep` or a wait that only uses UI Automation. WinTestKit attaches again on the next managed lookup, automatically and
+only for that case; a process that exited, a detach and a connection that failed while busy keep raising "explicitly attach
+again" (and `inspector.attach: manual` never attaches on its own). Bound elements re-resolve on every use, so tests are not
+affected; only an object a test kept from before the drop (a raw `get` handle) must be read again.
 
 ### Delays, data-driven loops and project variables
 
@@ -664,10 +658,8 @@ The importer writes the new property-name and value form. It converts wildcard v
 whole-value regular expressions and number-like strings to `AsText` where needed. Review every
 generated locator. `--managed-class-names` selects managed class names and the object tree.
 
-Input is limited to 10 MiB. DTD/entity declarations and malformed XML are rejected. This parser
-does not execute XML or resolve external entities. It reads properties only from each mapped
-object's own `Properties`, avoiding ancestor/descendant property duplication. Files in other
-shapes (for example `Item` or `MappedObject` elements) are not recognised.
+Input is limited to 10 MiB, and DTD or entity declarations are rejected. Files in other shapes
+(for example `Item` or `MappedObject` elements) are not recognised.
 
 ## A migrated test
 

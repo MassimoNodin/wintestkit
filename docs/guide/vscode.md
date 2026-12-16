@@ -20,9 +20,9 @@ whether the application is running; click it for **Launch App**, **Close App**, 
 
 ### Package compatibility
 
-The extension requires `wintestkit>=0.3.0rc10,<0.4.0` and RPC protocol 1. Its minimum is the Python version released with the extension. If installed, `wintestkit-inspector` must match the core package. Prereleases are accepted on the prerelease channel; stable releases reject them.
+The extension requires the `wintestkit` release it shipped with, or a later one in the same minor version, and the same RPC protocol. If installed, `wintestkit-inspector` must match the core package. Prereleases are accepted on the prerelease channel; stable releases reject them.
 
-An older or mismatched package blocks Spy and test runs. Select **Upgrade wintestkit to 0.3.0rc10** to install `wintestkit[inspector]==0.3.0rc10` in the selected interpreter and restart the server. A newer backend offers **Update Extension**. After a manual repair, use **Restart Server**.
+An older or mismatched package blocks Spy and test runs. Select **Upgrade wintestkit to <version>** to install the matching `wintestkit[inspector]` in the selected interpreter and restart the server. A newer backend offers **Update Extension**. After a manual repair, use **Restart Server**.
 
 ### Application controls
 
@@ -508,8 +508,6 @@ Use **Flash elements during test runs** in User Settings (`highlight_actions` in
 The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, objects defined in pages, refresh counts, and reading WPF getters without asking. Turning on getter reads without asking first asks for consent; turn it off there or with **WinTestKit: Ask Before Spy Reads WPF Getters**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
 
 Choose **Don't Ask Again** on the Python test discovery prompt to remember that choice; **WinTestKit: Ask Again About Python Test Discovery** restores the prompt.
-
-**After updating:** On first start, explicit old settings are copied once. User values stay personal; workspace values apply only to that workspace. Getter consent is copied only from user settings. If the old run highlight setting was true, `highlight_actions: true` is written to each trusted project's `wintestkit.local.yaml` unless already set there. In a multi-root workspace, folder-level values are copied only when all folders agree. Changes to old settings after the first start are ignored. `settings.json` is never changed or cleaned up, so old entries appear as unknown settings and can be deleted by hand.
 
 Logs are in the **WinTestKit** output channel (**WinTestKit: Show Output**).
 

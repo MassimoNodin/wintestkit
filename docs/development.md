@@ -57,8 +57,7 @@ instead of silently installing a remote package.
 Build the Python wheel with `uv build --directory python` from the repository
 root; select the resulting file under `python/dist/`. Use a new Python package
 version for each update test: pip may skip an already-installed wheel with the
-same version. This first increment does not publish a local feed or discover
-new local releases automatically.
+same version.
 
 Switching to Remote and clicking **Install remote package** deliberately
 reinstalls from the configured pip index, including resolved dependencies, so
@@ -67,15 +66,9 @@ can also fetch missing dependencies from that index; they are not offline
 installs. Use an isolated test environment and restart the WinTestKit server
 after replacing a package used by an existing backend process.
 
-Normal `npm run build` and `npm run package` always compile local installation
-support out. They expose no package-source selector and reject source-change
-messages, even with saved development state. There is no workspace setting or
-environment-variable switch to enable it in a production VSIX; install the
-regular VSIX again to remove development functionality. Production no longer
-offers editable local installs based on a workspace `pyproject.toml`. This
-separates the extension's install paths; it is not a sandbox for Python itself
-and cannot protect an interpreter or pip configuration already compromised
-outside the extension.
+Normal `npm run build` and `npm run package` compile local installation support
+out, and no setting or environment variable turns it back on; install the
+regular VSIX again to remove development functionality.
 
 ## Retesting the introduction
 
@@ -96,10 +89,8 @@ are not permanent storage. Linked cleanup targets are refused.
 
 The command clears WinTestKit workspace state and reloads the window. Click
 **Enable for this workspace** to start the introduction again; interpreter and
-package checks still reflect what is actually installed. This command and cleanup
-implementation are absent from the standard VSIX. Setup instructions point to
-the real UI controls; only introduction navigation and cancellation remain in
-the guide itself.
+package checks still reflect what is actually installed. This command is absent
+from the standard VSIX.
 
 ## Desktop tests and Calculator example
 
@@ -188,9 +179,8 @@ or `Package` as appropriate). Matrix and live integration require suitable runti
 architectures and an interactive desktop; packaging alone does not verify them. The owned
 fixture supplies controlled WPF targets and a test-only control pipe. Set
 `WTK_INSPECTOR_REAL=1` for the Python live inspector tests on a suitable Windows desktop.
-CI/non-desktop checks are not a substitute for these live gates. See the
-[verification notes](plans/wpf-inspector-implementation-brief.md#s8-managed-locator-verification-2026-10-29)
-and [release guide](releasing.md) before claiming compatibility or publishing.
+CI/non-desktop checks are not a substitute for these live gates. The pipe protocol is described
+in the [protocol reference](../wpf-inspector/protocol/README.md).
 
 ## Editor server
 
@@ -207,14 +197,7 @@ nodes, suggestions and Spy notifications, as specified in `schemas/rpc.schema.js
 
 ## Releasing
 
-Follow the [release guide](releasing.md) for PyPI trusted-publisher setup, independent
-publication switches, local validation, dry runs, version/channel selection and recovery
-from partial publication. PyPI, Marketplace, Open VSX and public VSIX uploads are
-independent switches; leave a switch off to keep that destination unpublished. Only enabled
-targets require publishing credentials.
-Packaging success does not establish installed-extension, native WPF or ARM64 acceptance.
-Raw VSIX files are not uploaded publicly by default; the Marketplace is the distribution
-channel, and Marketplace pre-releases are public channels, not private access controls.
+Follow the [release guide](releasing.md).
 
 ## Commit messages
 

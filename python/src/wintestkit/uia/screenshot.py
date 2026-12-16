@@ -302,6 +302,9 @@ def capture_app_frame(hwnd: int, expected_pid: int | None = None) -> AppFrame | 
     Only windows of the same process are rendered, each on its own, so another app's windows
     never appear. When a popup reaches past the window the frame grows to cover it, and the
     mask marks the area no window covers (255 where a window is, 0 elsewhere).
+
+    Windows Graphics Capture's ``IncludeSecondaryWindows`` is not used instead: it needs Windows 11
+    24H2, and it silently drops an open list whenever another app's window overlaps the main one.
     """
     base = capture_window_frame(hwnd, expected_pid)
     if base is None:

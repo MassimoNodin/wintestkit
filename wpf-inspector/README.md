@@ -1,21 +1,20 @@
 # WinTestKit WPF inspector
 
-The inspector is in development. It provides an optional managed-object inspector for WPF targets alongside WinTestKit's existing UI Automation support. See the [implementation plan](../docs/plans/wpf-dotnet-attribute-analyzer.md) for the architecture and release gates.
+The optional managed-object inspector for WPF targets. `src/Protocol` is the wire codec,
+`src/Agent` the in-process inspector, `src/Launcher` the attach transport, `protocol` the schema,
+fixtures and [protocol reference](protocol/README.md), and `tests` the unit, integration and target
+fixtures. `third_party` holds the pinned launcher source.
 
-The intended layout contains `src/Protocol` for the wire codec, `src/Agent` for the in-process inspector, `src/Launcher` for the attach transport, `protocol` for schemas and fixtures, and `tests` for unit, integration, and target fixtures. `third_party` holds the pinned launcher source; `artifacts` contains generated output.
-
-Use the SDK pinned in `global.json` to build and test from the repository root:
+Build and test from the repository root with the SDK pinned in `global.json`:
 
 ```powershell
-$env:DOTNET_ROOT = 'C:\Users\massi\AppData\Local\wintestkit-dev\dotnet'
-$env:DOTNET_MULTILEVEL_LOOKUP = '0'
-& "$env:DOTNET_ROOT\dotnet.exe" build wpf-inspector/WinTestKit.Inspector.sln -c Release
-& "$env:DOTNET_ROOT\dotnet.exe" test wpf-inspector/WinTestKit.Inspector.sln -c Release --filter Category=Unit
+dotnet build wpf-inspector/WinTestKit.Inspector.sln -c Release
+dotnet test wpf-inspector/WinTestKit.Inspector.sln -c Release --filter Category=Unit
 ```
 
-Agent and Protocol have no third-party runtime dependencies in the target process. This avoids assembly binding conflicts with packages already loaded by the application and avoids requiring binding redirects or downloads during attachment.
-# Protocol metadata representation
+`scripts/build_inspector.ps1` and `scripts/check_inspector.ps1` wrap these; see
+[development](../docs/development.md).
 
-Dependency metadata represents `isAttached` as the closed strings `true`, `false`,
-or `unknown`; the last value means attachment could not be determined. Attribute
-argument literals use `{kind, value}` objects, with at most one array level.
+Agent and Protocol have no third-party runtime dependencies in the target process. This avoids
+assembly binding conflicts with packages the application already loaded, and needs no binding
+redirects or downloads during attachment.
