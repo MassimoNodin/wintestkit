@@ -28,6 +28,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from wintestkit.inventory.model import FlowInfo, Inventory, Parameter
+from wintestkit.sensitive import is_sensitive_name
 
 if TYPE_CHECKING:
     from wintestkit.app import App
@@ -115,11 +116,12 @@ def signature_text(flow: FlowInfo) -> str:
             parts.append("*")
             keyword_marker = False
         text = {"var-positional": "*", "var-keyword": "**"}.get(parameter.kind, "") + parameter.name
+        default = parameter.display_default
         if parameter.annotation is not None:
             text += f": {parameter.annotation}"
-            text += f" = {parameter.default}" if parameter.default is not None else ""
-        elif parameter.default is not None:
-            text += f"={parameter.default}"
+            text += f" = {default}" if default is not None else ""
+        elif default is not None:
+            text += f"={default}"
         parts.append(text)
         previous_positional_only = parameter.kind == "positional-only"
     if previous_positional_only:
@@ -142,7 +144,7 @@ def flow_result(flow: FlowInfo) -> dict[str, Any]:
             "name": p.name,
             "kind": p.kind,
             "annotation": p.annotation,
-            "default": p.default,
+            "default": p.display_default,
             "required": p.required,
             "type": scalar_type(p),
             "settable": scalar_type(p) is not None,
@@ -415,7 +417,6 @@ def validate_flow_arguments(
 
 # -- running ---------------------------------------------------------------------------------------
 
-_SECRET_NAME = re.compile(r"pass|pwd|secret|token|key|credential|auth", re.IGNORECASE)
 _SECRET_PAIR = re.compile(
     r"""(?ix)\b(pass(?:word|wd)?|pwd|secret|token|api[_-]?key|access[_-]?key|authorization|credential)s?\b
     (?P<sep>['"]?\s*[:=]\s*)(?P<value>"[^"]*"|'[^']*'|[^\s,;)}\]]+)"""
@@ -533,10 +534,21 @@ def post_run_notice(flow: FlowInfo, *, references_invalidated: bool = False) -> 
     }
 
 
-def withheld_text(secrets: Sequence[str]) -> str:
+DEFAULT_WITHHELD = "Output withheld because a sensitive default was used."
+
+
+def withholds_output(check: ArgumentCheck) -> bool:
+    """Whether a run must withhold project output: an omitted sensitive parameter's default
+    is evaluated only in the flow, so its value is unknown and cannot be hidden by search."""
+    return any(is_sensitive_name(name) for name in check.defaults)
+
+
+def withheld_text(secrets: Sequence[str], *, default_used: bool = False) -> str:
     """Explain withheld details without reproducing a supplied sensitive value."""
     candidates = (
-        "Output withheld because a sensitive argument is shorter than four characters.",
+        DEFAULT_WITHHELD
+        if default_used
+        else "Output withheld because a sensitive argument is shorter than four characters.",
         "Output hidden: short password.",
         "Text withheld: tiny private input.",
         "Output not shown: short password.",
@@ -554,9 +566,7 @@ def withheld_text(secrets: Sequence[str]) -> str:
 
 def _secret_values(check: ArgumentCheck) -> list[str]:
     return [
-        str(value)
-        for name, value in check.values.items()
-        if _SECRET_NAME.search(name) and str(value)
+        str(value) for name, value in check.values.items() if is_sensitive_name(name) and str(value)
     ]
 
 
@@ -590,12 +600,17 @@ def run_flow(
     *,
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     cancel: threading.Event | None = None,
+    managed_denial: str | None = None,
 ) -> FlowRun:
     """Run trusted project code once in a child attached to the existing application.
 
+    ``managed_denial`` refuses the WPF inspector in the child with that reason (a host whose
+    user did not grant it).
+
     Timeout or cancellation stops the child and descendants. The application is left running and
     may be part-way through the flow. Output and exception text are sanitized; when a supplied
-    sensitive value is shorter than four characters, project output and messages are withheld.
+    sensitive value is shorter than four characters, or a sensitive parameter keeps its default,
+    project output and messages are withheld.
     """
     from wintestkit import runtime
     from wintestkit.live import generations
@@ -605,7 +620,8 @@ def run_flow(
         raise ValueError(f"timeout must be between 0 and {MAX_TIMEOUT_SECONDS:g} seconds")
     root = loader.root
     secrets = _secret_values(check)
-    short_secret = any(len(value) < 4 for value in secrets)
+    default_used = withholds_output(check)
+    withhold = default_used or any(len(value) < 4 for value in secrets)
     started = time.monotonic()
     status: RunStatus = "failed"
     message: str | None = None
@@ -636,6 +652,9 @@ def run_flow(
                 "flow_name": flow.name,
                 "arguments": check.values,
                 "secrets": secrets,
+                "withhold_output": withhold,
+                "default_used": default_used,
+                "managed_denial": managed_denial,
             }
             with tempfile.TemporaryDirectory(prefix="wtk-flow-") as directory:
                 request_path = Path(directory) / "request.json"
@@ -743,10 +762,10 @@ def run_flow(
                             invalidated = False
                     except Exception:
                         invalidated = False
-    if short_secret:
-        output = withheld_text(secrets)
+    if withhold:
+        output = withheld_text(secrets, default_used=default_used)
         if message is not None:
-            message = withheld_text(secrets)
+            message = withheld_text(secrets, default_used=default_used)
     else:
         message = sanitize_text(message, root, secrets) if message is not None else None
         output = sanitize_text(output, root, secrets, MAX_OUTPUT_CHARS)

@@ -4,27 +4,43 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from threading import Event
 from typing import Any, cast
 
 from wintestkit import envelope, runtime
+from wintestkit.backends.element import WpfElement
 from wintestkit.commands.common import attach_app
 from wintestkit.config import load_config
+from wintestkit.errors import WtkError
 from wintestkit.inventory import build_inventory, source_revision
 from wintestkit.live.inspection import app_pids, inspect_windows, process_start, select_windows
-from wintestkit.live.nodes import Backend, NodeFilter, parse_control_type, parse_matcher
+from wintestkit.live.nodes import (
+    Backend,
+    NodeFilter,
+    is_sensitive_text,
+    parse_control_type,
+    parse_matcher,
+)
 from wintestkit.live.refs import REF_PREFIX, TargetRef
 from wintestkit.live.targets import resolve_ref
-from wintestkit.mcp_server.failures import ToolFailure
+from wintestkit.mcp_server.failures import ToolFailure, permission_denied
+from wintestkit.mcp_server.permissions import FLAGS
 from wintestkit.mcp_server.session import Session
 from wintestkit.targets import ModuleLoader, check_element, page_presence, parse_target
 
 
 class LiveContext:
-    def __init__(self, root: Path, factory: Callable[[Any], Any] = attach_app) -> None:
+    """``managed`` says whether the user granted the WPF inspector (``--allow-managed``); without
+    it every call and flow run refuses managed inspection, also for the project's own pages."""
+
+    def __init__(
+        self, root: Path, factory: Callable[[Any], Any] = attach_app, *, managed: bool = False
+    ) -> None:
         self.root = root
         self.factory = factory
+        self.managed = managed
         self.session = Session()
         self.cfg: Any = None
         self.app: Any = None
@@ -56,6 +72,12 @@ class LiveContext:
     def call(
         self, name: str, args: dict[str, Any], deadline: float, cancelled: Event
     ) -> dict[str, Any]:
+        with nullcontext() if self.managed else runtime.managed_denied():
+            return self._call(name, args, deadline, cancelled)
+
+    def _call(
+        self, name: str, args: dict[str, Any], deadline: float, cancelled: Event
+    ) -> dict[str, Any]:
         if name == "run_flow":
             return self.run_flow(args, deadline, cancelled)
         self.prepare()
@@ -80,31 +102,32 @@ class LiveContext:
             if info.kind != "element":
                 raise ToolFailure("not-an-element", "Choose an existing element binding.")
             result = check_element(self.app, self.loader, target)
+            if result.result.code == "managedNotAllowed":
+                raise permission_denied("validate_locator", ("managed",), (FLAGS["managed"],))
             evidence = result.result.to_dict()
-            if result.result.uia is not None and not cancelled.is_set():
-                # A fresh traversal supplies the window and ancestors required by a portable ref.
-                with runtime.config_scope(self.cfg):
-                    snapshot = inspect_windows(
-                        self.app,
-                        list(self.app.top_level_windows()),
-                        max_nodes=2000,
-                        max_results=500,
-                        max_seconds=max(0.001, deadline - time.monotonic()),
-                    )
-                matches = [
-                    node
-                    for node in snapshot.nodes
-                    if node.element is not None and node.element.same_as(result.result.uia)
-                ]
-                if len(matches) == 1 and matches[0].ref is not None and not cancelled.is_set():
-                    entry_id = self.session.issue(TargetRef.decode(matches[0].ref))
+            element = result.result.uia
+            if element is not None and not cancelled.is_set():
+                ref = (
+                    self._object_ref(element, deadline)
+                    if isinstance(element, WpfElement)
+                    else self._control_ref(element, deadline)
+                )
+                if ref is not None and not cancelled.is_set():
+                    entry_id = self.session.issue(TargetRef.decode(ref))
                     evidence["ref"] = self.session.lookup(entry_id).portable
                     evidence["sessionRef"] = entry_id
                 else:
                     evidence["referenceUnavailable"] = True
             elif result.result.status == "found":
-                # The check service exposes no portable object-tree reference here.
                 evidence["referenceUnavailable"] = True
+            if isinstance(element, WpfElement):
+                shown = evidence.get("element")
+                if isinstance(shown, dict):
+                    shown = cast(dict[str, Any], shown)
+                    if str(shown.get("runtimeId") or "").startswith("wpf:"):
+                        shown["runtimeId"] = None  # a session-local id, never shown
+                    if _sensitive_object(element):
+                        shown["name"] = None
             return envelope.document(
                 "check",
                 results=[evidence],
@@ -130,6 +153,59 @@ class LiveContext:
             diagnostics=inventory.diagnostics,
         )
 
+    def _control_ref(self, element: Any, deadline: float) -> str | None:
+        """A portable reference to a UI Automation control: a fresh traversal supplies the
+        window and ancestors it needs. ``None`` unless exactly one control is that element."""
+        with runtime.config_scope(self.cfg):
+            snapshot = inspect_windows(
+                self.app,
+                list(self.app.top_level_windows()),
+                max_nodes=2000,
+                max_results=500,
+                max_seconds=max(0.001, deadline - time.monotonic()),
+            )
+        matches = [
+            node
+            for node in snapshot.nodes
+            if node.element is not None and node.element.same_as(element)
+        ]
+        return matches[0].ref if len(matches) == 1 else None
+
+    def _object_ref(self, element: WpfElement, deadline: float) -> str | None:
+        """A portable reference to a WPF object, from its label path in a fresh object-tree walk.
+
+        ``None`` (no reference) when the walk was cut short, the object is gone, or not exactly
+        one object of the same process is the same handle.
+        """
+        windows = [w for w in self.app.top_level_windows() if w.framework_id == "WPF"]
+        if not windows:
+            return None
+        with runtime.config_scope(self.cfg):
+            snapshot = inspect_windows(
+                self.app,
+                windows,
+                backend="wpf",
+                max_nodes=2000,
+                max_results=500,
+                max_seconds=max(0.001, deadline - time.monotonic()),
+            )
+            if snapshot.truncation is not None or not snapshot.complete:
+                return None
+            matches = [
+                node
+                for node in snapshot.nodes
+                if isinstance(node.element, WpfElement)
+                and node.element.process_id == element.process_id
+                and node.element.same_as(element)
+            ]
+            if len(matches) != 1 or matches[0].ref is None:
+                return None
+            try:
+                alive = element.is_alive()
+            except WtkError:
+                alive = False
+        return matches[0].ref if alive else None
+
     def entry(self, text: str) -> Any:
         return (
             self.session.lookup_ref(text)
@@ -138,12 +214,17 @@ class LiveContext:
         )
 
     def issue_results(self, doc: dict[str, Any]) -> None:
+        """Issue a session entry for every reference in ``doc`` (one per distinct reference)."""
+        issued: dict[str, str] = {}
+
         def visit(value: Any) -> None:
             if isinstance(value, dict):
                 item = cast(dict[str, Any], value)
                 ref = item.get("ref")
                 if isinstance(ref, str) and ref.startswith(REF_PREFIX):
-                    entry_id = self.session.issue(TargetRef.decode(ref))
+                    if ref not in issued:
+                        issued[ref] = self.session.issue(TargetRef.decode(ref))
+                    entry_id = issued[ref]
                     item["sessionRef"] = entry_id
                     item["ref"] = self.session.lookup(entry_id).portable
                 elif "ref" in item and ref is None:
@@ -191,6 +272,7 @@ class LiveContext:
                 check,
                 timeout=max(0.001, min(service.MAX_TIMEOUT_SECONDS, deadline - time.monotonic())),
                 cancel=cancelled,
+                managed_denial=None if self.managed else runtime.MANAGED_NOT_ALLOWED,
             )
         except Exception as exc:
             raise ToolFailure(
@@ -216,9 +298,12 @@ class LiveContext:
         inventory = build_inventory(self.root)
         budget = max(0.001, min(args.get("budget", 10.0), deadline - time.monotonic()))
         if name == "live_duplicates":
-            return find_live_duplicates(
-                self.app, coverage, inventory=inventory, max_seconds=budget
+            doc = find_live_duplicates(
+                self.app, coverage, inventory=inventory, max_seconds=budget, stop=cancelled.is_set
             ).to_document()
+            if not cancelled.is_set():
+                self.issue_results(doc)
+            return doc
         entry = self.entry(args["control"]) if "control" in args else None
         if name == "coverage":
             page = (
@@ -336,3 +421,13 @@ class LiveContext:
         data["ref"] = entry.portable
         data["sessionRef"] = entry.id
         return envelope.document("get_control_properties", results=[data])
+
+
+def _sensitive_object(element: WpfElement) -> bool:
+    try:
+        kind = element.ref.type
+        return is_sensitive_text(
+            element.automation_id, element.class_name, kind.name, kind.full_name
+        )
+    except WtkError:
+        return True

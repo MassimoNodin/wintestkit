@@ -203,9 +203,9 @@ class Session:
     def lookup(self, entry_id: str) -> RefEntry:
         """The entry of ``entry_id`` if it is still usable, else a :class:`ToolFailure`.
 
-        Unusable means: not issued by this session (``unknown-ref``), evicted (``expired``), past
-        its expiry (``expired``) or issued before a generation change (``stale``). A successful
-        lookup marks the entry as recently used.
+        Every unusable entry is answered ``stale``, with a message saying why: never issued by
+        this session, evicted to make room, past its age limit, or issued before a generation
+        change (``extra.staleReason``). A successful lookup marks the entry as recently used.
         """
         with self._lock:
             entry = self._entries.get(entry_id)

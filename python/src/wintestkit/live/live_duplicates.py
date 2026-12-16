@@ -6,22 +6,26 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from wintestkit import runtime
 from wintestkit.backends.element import WpfElement
-from wintestkit.coverage import DEFAULT_EVALUATE_SECONDS, _SnapshotApp
-from wintestkit.envelope import Truncation, document
-from wintestkit.errors import AppNotRunningError
+from wintestkit.coverage import DEFAULT_EVALUATE_SECONDS, _failure, _SnapshotApp, resolve_binding
+from wintestkit.engine.managed import query_budget
+from wintestkit.envelope import Diagnostic, Truncation, document
+from wintestkit.errors import AppNotRunningError, WtkError
 from wintestkit.live.coverage_report import _binding, _definition_id
 from wintestkit.live.inspection import (
     DEFAULT_MAX_NODES,
     MAX_NODES_CEILING,
+    InspectedNode,
     inspect_windows,
     select_windows,
 )
 from wintestkit.live.lookup import project_path
+from wintestkit.live.nodes import is_sensitive_text
 
 if TYPE_CHECKING:
     from wintestkit.app import App
@@ -53,6 +57,115 @@ class LiveDuplicates:
         )
 
 
+@dataclass
+class _Outcome:
+    """What one resolution key reached in the snapshot.
+
+    ``hits`` maps a snapshot control (process id, runtime id) to how it was reached: ``uia``
+    directly, ``uia-peer`` through the automation peer of a WPF object. ``reason`` is the
+    exclusion to report (the resolution was incomplete or failed), ``None`` when it was not.
+    """
+
+    hits: dict[tuple[int, str], str] = field(default_factory=lambda: {})
+    reason: str | None = None
+    sensitive: bool = False
+
+
+def _peer_key(element: WpfElement) -> tuple[tuple[int, str] | None, str | None]:
+    """The snapshot key of a WPF object's automation peer, or why there is none.
+
+    The peer is read again under the object's own handle and must equal the one seen when the
+    definition resolved: a stale handle, a changed generation or a moved peer is ``partial``; an
+    object with no peer is ``unavailable``. Never joined by a synthetic id, a window handle, a name
+    or a position.
+    """
+    try:
+        original = tuple(element.state().uia_runtime_id or ())
+        live = tuple(element.as_live().state().uia_runtime_id or ())
+        process_id = int(element.process_id)
+    except (WtkError, OSError, ValueError):
+        return None, "partial"
+    if not live:
+        return None, "unavailable"
+    if live != original or process_id <= 0:
+        return None, "partial"
+    return (process_id, ".".join(map(str, live))), None
+
+
+def _sensitive(element: WpfElement) -> bool:
+    try:
+        node = element.ref.type
+        return is_sensitive_text(
+            element.automation_id, element.class_name, node.name, node.full_name
+        )
+    except (WtkError, OSError):
+        return True
+
+
+def _evaluate(
+    app: Any,
+    binding: Any,
+    index: dict[tuple[int, str], list[InspectedNode]],
+    deadline: float,
+    stopped: Callable[[], bool],
+    peers: dict[tuple[int, str], WpfElement],
+) -> _Outcome:
+    """Resolve ``binding`` once and keep only the members verified in the snapshot.
+
+    ``peers`` keeps the WPF object that first claimed each peer, across bindings: a different
+    object claiming the same peer makes the later resolution uncertain. Holding the object keeps
+    its handle leased, so resolving the same object again hands out the same handle; a released
+    object would come back under a new one and look like a second object.
+    """
+    try:
+        with query_budget(deadline):
+            found = resolve_binding(app, binding)
+    except Exception as error:
+        if getattr(error, "code", None) == "managedNotAllowed":
+            return _Outcome(reason="permission-denied")
+        return _Outcome(reason=_failure(error).kind)
+    outcome = _Outcome()
+    uncertain = peerless = absent = False
+    for element in found:
+        if time.monotonic() >= deadline or stopped():
+            uncertain = True
+            break
+        if isinstance(element, WpfElement):
+            key, problem = _peer_key(element)
+            if key is None:
+                peerless |= problem == "unavailable"
+                uncertain |= problem == "partial"
+                continue
+            held = peers.setdefault(key, element)
+            if held is not element and not held.same_as(element):  # two objects claim one peer
+                uncertain = True
+                continue
+            outcome.sensitive |= _sensitive(element)
+            evidence = "uia-peer"
+        else:
+            try:
+                key = (int(element.process_id), str(element.runtime_id))
+            except (WtkError, OSError, ValueError):
+                uncertain = True
+                continue
+            evidence = "uia"
+        candidates = index.get(key, [])
+        if not candidates:
+            absent = True
+            continue
+        if len(candidates) != 1 or key[0] <= 0:
+            uncertain = True
+            continue
+        outcome.hits[key] = evidence
+    if uncertain:
+        outcome.reason = "partial"
+    elif peerless:
+        outcome.reason = "unavailable"
+    elif absent and not outcome.hits:
+        outcome.reason = "not-inspected"
+    return outcome
+
+
 def find_live_duplicates(
     app: App | None,
     coverage: Coverage,
@@ -61,14 +174,18 @@ def find_live_duplicates(
     max_nodes: int = DEFAULT_MAX_NODES,
     max_seconds: float = DEFAULT_EVALUATE_SECONDS,
     inventory: Inventory | None = None,
+    stop: Callable[[], bool] | None = None,
 ) -> LiveDuplicates:
     """Inspect one window and compare freshly resolved bindings; imports trusted pages.
 
-    Only identities seen in the bounded UI Automation snapshot can form a group. The
-    engine resolves each effective binding once, with its normal strict semantics.
+    Only identities seen in the bounded UI Automation snapshot can form a group. A WPF object
+    counts through its automation peer (``identityBasis: uia-peer``); one without a peer is
+    excluded as ``unavailable``. Each effective binding is resolved once, with the engine's
+    strict semantics, within ``max_seconds``; ``stop`` ends the comparison early (cancellation).
     """
     if app is None or not app.is_running():
         raise AppNotRunningError("The application is not running.")
+    stopped = stop or (lambda: False)
     root = coverage.cfg.root.resolve()
     with runtime.config_scope(coverage.cfg):
         windows = select_windows(app, window)
@@ -86,61 +203,41 @@ def find_live_duplicates(
         catalogue = coverage.catalogue
         assert catalogue is not None
         deadline = time.monotonic() + max_seconds
-        nodes: dict[str, list[Any]] = {}
+        index: dict[tuple[int, str], list[InspectedNode]] = {}
         for node in inspection.nodes:
-            if node.view.runtime_id:
-                nodes.setdefault(node.view.runtime_id, []).append(node)
-        overlaps: dict[str, dict[str, list[Any]]] = {}
+            if node.view.runtime_id and node.view.process_id > 0:
+                index.setdefault((node.view.process_id, node.view.runtime_id), []).append(node)
+        overlaps: dict[tuple[int, str], dict[str, list[Any]]] = {}
+        evidence: dict[tuple[int, str], set[str]] = {}
+        sensitive: set[tuple[int, str]] = set()
         exclusions: list[dict[str, Any]] = []
         pending = 0
-        seen: set[Any] = set()
+        denied = False
+        outcomes: dict[Any, _Outcome] = {}
+        peers: dict[tuple[int, str], WpfElement] = {}  # kept alive until the comparison ends
         resolved: set[str] = set()
         for binding in catalogue.bindings:
             key = binding.resolution_key
             target = f"{binding.page_id.split('::', 1)[0]}::{binding.page_path}"
-            if key not in seen:
-                if time.monotonic() >= deadline:
+            if key not in outcomes:
+                if time.monotonic() >= deadline or stopped():
                     pending += 1
                     exclusions.append({"target": target, "reason": "partial"})
                     continue
-                coverage._ids(snapshot, binding)
-                seen.add(key)
-            ids = coverage._resolved[key]
-            failure = coverage._failures.get(key)
-            if not ids:
-                exclusions.append(
-                    {"target": target, "reason": failure.kind if failure else "unresolved"}
-                )
-                continue
-            # A managed identity is not interchangeable with a UI Automation identity.
-            if any(isinstance(item, WpfElement) for item in coverage._elements.get(key, ())):
-                exclusions.append({"target": target, "reason": "unavailable"})
-                continue
-            matched = False
-            tracked = {item.runtime_id: item for item in coverage._elements.get(key, ())}
-            unverified = False
-            for node_id in ids:
-                candidates = nodes.get(node_id, [])
-                if not candidates:
-                    continue
-                element = tracked.get(node_id)
-                if len(candidates) != 1 or element is None:
-                    unverified = True
-                    continue
-                node = candidates[0]
-                if element.process_id != node.view.process_id:
-                    unverified = True
-                    continue
-                overlaps.setdefault(node_id, {}).setdefault(binding.definition_id, []).append(
+                outcomes[key] = _evaluate(snapshot, binding, index, deadline, stopped, peers)
+            outcome = outcomes[key]
+            if outcome.reason is not None:
+                exclusions.append({"target": target, "reason": outcome.reason})
+                denied |= outcome.reason == "permission-denied"
+            for node_key, how in outcome.hits.items():
+                overlaps.setdefault(node_key, {}).setdefault(binding.definition_id, []).append(
                     binding
                 )
-                matched = True
-            if matched:
+                evidence.setdefault(node_key, set()).add(how)
+                if outcome.sensitive:
+                    sensitive.add(node_key)
+            if outcome.hits:
                 resolved.add(binding.definition_id)
-            if unverified:
-                exclusions.append({"target": target, "reason": "partial"})
-            elif not matched:
-                exclusions.append({"target": target, "reason": "not-inspected"})
         errors = [
             {"file": project_path(e.get("file", ""), root), "reason": "page-import-error"}
             for e in catalogue.errors
@@ -157,10 +254,12 @@ def find_live_duplicates(
                 if (binding.page_id, binding.path) not in known:
                     exclusions.append({"target": binding.target, "reason": "not-loaded"})
         results: list[dict[str, Any]] = []
-        for node_id, declarations in overlaps.items():
+        for node_key, declarations in overlaps.items():
             if len(declarations) < 2:
                 continue
-            node = nodes[node_id][0]
+            node = index[node_key][0]
+            hidden = bool(node.view.redacted) or node_key in sensitive
+            peer = "uia-peer" in evidence[node_key]
             entries: list[dict[str, Any]] = []
             for identifier, bindings in declarations.items():
                 declaration = catalogue.definitions[identifier]
@@ -171,7 +270,7 @@ def find_live_duplicates(
                 if declaration.range is not None:
                     source["range"] = declaration.range
                 paths = [_binding(b.to_dict(), root) for b in bindings]
-                if node.view.redacted:
+                if hidden:
                     for path in paths:
                         path["locator"] = "[redacted]"
                 entries.append(
@@ -198,33 +297,47 @@ def find_live_duplicates(
                 groups.append(("duplicate", singles))
             if collections and len(entries) > 1:
                 groups.append(("containment", entries))
+            # A ref carries the control's name: never hand it out for a hidden control.
+            ref = None if hidden and not node.view.redacted else node.ref
             for kind, members in groups:
-                results.append(
-                    {
-                        "kind": kind,
-                        "node": {
-                            **({"ref": node.ref} if node.ref is not None else {}),
-                            "backend": node.view.backend,
-                            "controlType": node.view.control_type,
-                            "automationId": node.view.automation_id,
-                            "name": node.view.name,
-                        },
-                        "declarations": members,
-                        "evidence": "exact",
-                        "explanation": (
-                            "These definitions resolve to the same control in this state; "
-                            "they may differ in other states."
-                        ),
-                    }
-                )
+                group: dict[str, Any] = {
+                    "kind": kind,
+                    "node": {
+                        **({"ref": ref} if ref is not None else {}),
+                        "backend": node.view.backend,
+                        "controlType": node.view.control_type,
+                        "automationId": node.view.automation_id,
+                        "name": None if hidden else node.view.name,
+                    },
+                    "declarations": members,
+                    "evidence": "exact",
+                    "explanation": (
+                        "These definitions reach the same UI Automation peer in this state; "
+                        "they may differ in other states."
+                        if peer
+                        else "These definitions resolve to the same control in this state; "
+                        "they may differ in other states."
+                    ),
+                }
+                if peer:
+                    group["identityBasis"] = "uia-peer"
+                results.append(group)
+        # A control can lack a reference (process identity unreadable): never sort on it alone.
         results.sort(
             key=lambda g: (
                 g["declarations"][0]["definition"]["source"]["file"],
                 g["declarations"][0]["definition"]["source"]["line"],
-                g["node"]["ref"],
+                [d["definition"]["id"] for d in g["declarations"]],
+                g["kind"],
+                g["node"].get("ref", ""),
             )
         )
         exclusions.sort(key=lambda e: (e.get("target", e.get("file", "")), e["reason"]))
+        diagnostics = tuple(inspection.diagnostics)
+        if denied:
+            diagnostics += (
+                Diagnostic("permission-denied", runtime.MANAGED_NOT_ALLOWED, "warning"),
+            )
         total_results = len(results)
         total_exclusions = len(exclusions)
         output_limited = total_results > 1000 or total_exclusions > 1000
@@ -254,7 +367,7 @@ def find_live_duplicates(
                 "budgetSeconds": max_seconds,
                 "windows": [w.to_dict() for w in inspection.windows],
             },
-            inspection.diagnostics,
+            diagnostics,
             not partial,
             truncation,
             inspection.exit_code,

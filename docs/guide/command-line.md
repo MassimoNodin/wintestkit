@@ -16,17 +16,20 @@ source offline without imports. `find` accepts `--automation-id`, `--name`, `--t
 tree or filter with `--window`, `--search`, `--automation-id`, `--name`, `--type` and
 `--class-name`. `--depth`, `--max-nodes` and `--limit` bound inspection. Use a returned reference
 with `wtk locate --ref REF --json` and `wtk suggest --ref REF --json` to find, repair or propose
-definitions. Both import project pages and inspect the app. `--fresh` resolves again and
-`--max-seconds` limits lookup; `suggest --new` requests a suggestion even when reuse is possible.
+definitions. Both import project pages and inspect the app, and each run resolves definitions
+again; `--max-seconds` limits lookup and `suggest --new` requests a suggestion even when reuse is possible.
 `wtk coverage --json` imports pages and reports coverage of inspected controls; `--page`, `--ref`,
-`--objects`, `--depth`, `--max-nodes`, `--budget` and `--limit` scope or bound it.
+`--objects`, `--depth`, `--max-nodes`, `--budget` and `--limit` scope or bound it. `--page` and
+`--ref` still read the whole window first, so a large window can make a scoped answer partial.
 
 `wtk flow run FILE::name --arg NAME=VALUE --json` executes trusted project code and drives the
-app. Re-inspect after running a flow. `wtk init --agents-md` optionally adds a marked skill and
+app. Re-inspect after running a flow. Defaults of password-like parameters are never shown, and a
+run that relies on one withholds the flow's output. `wtk init --agents-md` optionally adds a marked skill and
 guide pointer to `AGENTS.md`; `--force` updates the marked block while preserving other content.
 
 `wtk usages FILE::Page.member --json` shows impact before a shared change. `wtk duplicates --json`
-compares source; `--live` imports pages and inspects the app. `wtk lint --strict` includes warnings
+compares source; `--live` imports pages and compares the controls of one inspected window (a WPF
+object through its UI Automation peer; see `exclusions` for what could not be compared). `wtk lint --strict` includes warnings
 in its exit status, and `wtk unused --json` estimates unused definitions. `wtk mcp --stdio` serves
 optional agent tools; see the guide for permissions and installation.
 

@@ -43,7 +43,11 @@ def create_server(
     """Create a server; the caller must invoke its cleanup after the connection closes."""
     sanitizer = Sanitizer(root)
     registry = {item.name: item for item in TOOLS}
-    context = LiveContext(root) if factory is None else LiveContext(root, factory)
+    context = (
+        LiveContext(root, managed=permissions.managed)
+        if factory is None
+        else LiveContext(root, factory, managed=permissions.managed)
+    )
     desktop = ThreadPoolExecutor(max_workers=1, thread_name_prefix="wtk-mcp-desktop")
     static = ThreadPoolExecutor(max_workers=3, thread_name_prefix="wtk-mcp-static")
 

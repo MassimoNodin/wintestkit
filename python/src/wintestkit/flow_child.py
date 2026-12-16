@@ -106,15 +106,18 @@ def _config(raw: dict[str, Any]) -> WtkConfig:
 def execute(request: dict[str, Any]) -> dict[str, Any]:
     cfg = _config(request["config"])
     secrets: list[str] = request["secrets"]
-    short_secret = any(len(value) < 4 for value in secrets)
+    default_used = bool(request.get("default_used"))
+    withhold = bool(request.get("withhold_output")) or any(len(value) < 4 for value in secrets)
     capture = _Capture(MAX_OUTPUT_CHARS + max(map(len, secrets), default=0))
     status = "failed"
     message: str | None = None
     try:
+        denial = request.get("managed_denial")
         with (
             contextlib.redirect_stdout(capture),
             contextlib.redirect_stderr(capture),
             runtime.config_scope(cfg),
+            runtime.managed_denied(denial) if denial else contextlib.nullcontext(),
         ):
             app = _attach_application(request)
             loader = ModuleLoader(cfg)
@@ -135,10 +138,10 @@ def execute(request: dict[str, Any]) -> dict[str, Any]:
         message = f"{type(exc).__name__}: {exc}"
     finally:
         runtime.close_inspector_sessions()
-    if short_secret:
-        output = withheld_text(secrets)
+    if withhold:
+        output = withheld_text(secrets, default_used=default_used)
         if message is not None:
-            message = withheld_text(secrets)
+            message = withheld_text(secrets, default_used=default_used)
     else:
         output = sanitize_text(capture.text, cfg.root, secrets, MAX_OUTPUT_CHARS)
         if message is not None:

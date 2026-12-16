@@ -205,8 +205,8 @@ from pathlib import Path
 query.make_condition = lambda **props: props
 app = FakeApp([stabilize(FakeElement('Window', 'Orders', children=[FakeElement('Button', 'Save', 'save')]))])
 class Context(LiveContext):
-    def __init__(self, root):
-        super().__init__(root, lambda cfg: app)
+    def __init__(self, root, **options):
+        super().__init__(root, lambda cfg: app, **options)
 server.LiveContext = Context
 server.serve(Path(sys.argv[1]), Permissions.from_flags(allow_inspect=True, trust_project=True))
 """

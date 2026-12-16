@@ -39,7 +39,7 @@ def test_locate_reports_only_the_right_hand_binding(
     project: Project, capsys: pytest.CaptureFixture[str]
 ) -> None:
     ref = ref_of(project, project.nodes["right"])
-    code, data = run_cli(project, capsys, "locate", "--ref", ref, "--fresh")
+    code, data = run_cli(project, capsys, "locate", "--ref", ref)
     assert (code, data["command"], data["status"], data["complete"]) == (0, "locate", "ok", True)
     assert data["target"] == {"backend": "uia", "ref": ref}
     (item,) = data["results"]
@@ -51,6 +51,15 @@ def test_locate_reports_only_the_right_hand_binding(
     assert item["state"]["fresh"] is True and item["state"]["cached"] is False
     assert TargetRef.decode(item["node"]["ref"]).fp == TargetRef.decode(ref).fp
     assert str(project.root) not in json.dumps(data)
+
+
+@pytest.mark.parametrize("command", ["locate", "suggest"])
+def test_the_removed_fresh_option_is_a_usage_error(
+    project: Project, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    ref = ref_of(project, project.nodes["right"])
+    code, data = run_cli(project, capsys, command, "--ref", ref, "--fresh")
+    assert code == 2 and data["status"] == "error" and data["error"]["code"] == "usage"
 
 
 def test_a_complete_search_without_a_match_is_empty_and_exits_zero(

@@ -103,7 +103,9 @@ the walk with `--depth`, `--max-nodes`, `--limit` and a time budget; narrow the 
 with appropriate limits when truncated. `locate` and `suggest` use `--max-seconds`; pending work
 makes their evidence incomplete. `coverage --json` imports pages and reads the app, categorizing
 only inspected controls; `--page`, `--ref`, `--objects`, `--depth`, `--max-nodes`, `--budget` and
-`--limit` scope or bound it. Hidden and unrealized controls are not proof of missing coverage.
+`--limit` scope or bound it. `--page` and `--ref` still read the whole window before narrowing, so
+on a large window a scoped answer can come back partial; raise `--max-nodes` and repeat. Hidden and
+unrealized controls are not proof of missing coverage.
 
 References beginning `wtkref1.` are opaque and expire after 15 minutes. They are validated against
 process, window and control identity, including fingerprints; wrong-window, recycled, disappeared
@@ -125,7 +127,12 @@ imports and reports direct and transitive uses, certainty, call chains and affec
 mount-specific root override can affect only that mount; a shared member reaches all its mounts.
 `wtk duplicates --json` compares source selectors in their effective scopes without importing the
 project. `wtk duplicates --live --json` imports trusted page code and reads the running app; it
-finds definitions resolving to the same control, not proof that deletion is safe.
+finds definitions resolving to the same control, not proof that deletion is safe. Two single
+definitions on one control are a `duplicate` group; a collection that overlaps another definition
+is a `containment` group. A WPF object counts through its UI Automation peer, and such groups say
+`"identityBasis": "uia-peer"`. Definitions that could not be compared are listed in `exclusions`
+with a reason, for example `unavailable` for a WPF object without a peer; check them before
+treating a control as defined once.
 
 `wtk lint --json` reads source offline and reports rule IDs, severity and suggested remediation;
 `wtk lint --strict` also exits 1 for warnings (errors exit 1 either way). `wtk unused --json` is
@@ -144,7 +151,9 @@ executes trusted project code once in a separate process and can change the app.
 NAME=VALUE` for arguments and `--timeout SECONDS` for a deadline. Timeout or cancellation stops
 the runner; the app stays running and may be mid-flow. No automatic retry is made. Sensitive
 values are redacted; captured output is withheld when very short secrets cannot be safely
-redacted. Re-inspect before using earlier refs: a flow changes the navigation token. If recording
+redacted. Defaults of parameters named like passwords, tokens or keys show as `<redacted>` in
+`flow list`, `find` and `describe`, and a run that leaves such a parameter at its default withholds
+the flow's output. Re-inspect before using earlier refs: a flow changes the navigation token. If recording
 the token fails, the result warns that automatic invalidation failed; discard earlier refs anyway.
 
 ## MCP for coding agents
@@ -167,8 +176,13 @@ project explicitly. A generic client configuration is:
 With no permission flags, only static read-only tools are available. A trusted project can run
 code; this is not a sandbox. `--allow-managed` grants inspection as well as WPF object-tree access.
 `--allow-run-flow` requires inspection and `--trust-project`. WPF-backed live operations also
-require `--allow-managed`, including when a reference names a WPF control. Tools are exposed only
-when their required permissions are granted.
+require `--allow-managed`, including when a reference names a WPF control. Without it, definitions
+that need the WPF inspector are refused even when the project's own pages or a flow run through
+`run_flow` use them: `validate_locator` answers `permission-denied`, `find_duplicates` lists them in
+`exclusions` as `permission-denied`, and the other live tools report them as unavailable. With
+`backend: auto` every definition in a WPF window resolves through the inspector, so all of them need
+`--allow-managed`; with `backend: uia`, or in other windows, definitions are answered as usual.
+Tools are exposed only when their required permissions are granted.
 
 | MCP tool | Required startup flags | CLI equivalent |
 |---|---|---|
@@ -187,8 +201,12 @@ when their required permissions are granted.
 | `run_flow` | `--allow-inspect`, `--trust-project`, `--allow-run-flow` | `wtk flow run` |
 
 MCP tools have typed, bounded inputs: inspect the client tool schema for filters and limits.
-`sessionRef` identifies a control only in the current server session. A portable `wtkref1.` ref can
-be passed between CLI processes and revalidated; neither is a persistent identifier. Both can become
+`sessionRef` identifies a control only in the current server session. The server accepts only
+references it issued in this session (a `sessionRef` or the `ref` it returned with one); a
+`wtkref1.` ref from `wtk inspect` or an earlier session is `stale`. A portable ref can be passed
+between CLI processes and revalidated; neither is a persistent identifier. `validate_locator`
+returns a reference when it finds exactly one live control or WPF object, and otherwise sets
+`referenceUnavailable`. Both can become
 stale before the 15-minute limit after source or application changes. A restart, vanished window,
 recycled process or control, or flow navigation requires a fresh inspection.
 
@@ -206,8 +224,7 @@ test code; WinTestKit does not edit it.
 | `timeout`, `cancelled` | Wait for any continuing desktop call; inspect again, especially after a flow. |
 | `busy` | Wait for the earlier desktop operation to finish, then retry. |
 | `shutting-down` | Restart the server and inspect again. |
-| `unknown-ref` | Inspect in this session and use its new reference. |
-| `expired`, `stale`, `recycled` | Inspect again and use the new reference. |
+| `expired`, `stale`, `recycled` | Inspect again in this session and use the new reference. References from `wtk inspect` or an earlier session are `stale` here. |
 | `wrong-window` | Select the original window or inspect the intended window again. |
 | `ambiguous` | Narrow the window and filters using observed properties. |
 | `not-found` | Check the app state, window and filters; inspect again. |

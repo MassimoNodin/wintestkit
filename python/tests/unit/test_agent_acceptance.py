@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import shutil
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -245,14 +246,14 @@ def managed_example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
                 "GroupBox",
                 "",
                 "SuggestionLeft",
-                Node("Button", "Scoped suggestion"),
+                Node("Button", "Scoped suggestion", "", Node("Text", "Scoped suggestion")),
                 Node("Button", "Clear", "clearMark"),
             ),
             Node(
                 "GroupBox",
                 "",
                 "SuggestionRight",
-                Node("Button", "Scoped suggestion"),
+                Node("Button", "Scoped suggestion", "", Node("Text", "Scoped suggestion")),
                 Node("Button", "Clear", "clearMark"),
             ),
         ),
@@ -277,6 +278,17 @@ def managed_example(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         ),
     )
     monkeypatch.setattr(uia_element, "from_handle", lambda hwnd: fake.windows[0])
+    from wintestkit.backends.element import WpfElement
+
+    plain_info = WpfElement.info
+
+    def info(element: WpfElement, with_patterns: bool = False) -> Any:
+        """Buttons and their text report a UI Automation control type, as real peers do."""
+        found = plain_info(element, with_patterns)
+        type_name = fake.inspector.node_of(element).type_name
+        return replace(found, control_type=type_name) if type_name in ("Button", "Text") else found
+
+    monkeypatch.setattr(WpfElement, "info", info)
     monkeypatch.setattr(wpf_resolve, "route", lambda window, **kwargs: fake.route(window))
     from wintestkit.engine.wpf_resolve import QueryMatches
 
@@ -357,13 +369,13 @@ def test_managed_existing_and_extend(
     assert candidate["verified"] and candidate["relativeTo"] == "pages.py::FixturePage.right"
     page = root / "pages.py"
     source = page.read_text(encoding="utf-8")
-    anchor = '    suggestion = Button("Name", "Scoped suggestion")'
+    anchor = '    suggestion = Button(["ControlType", "Name"], ["Button", "Scoped suggestion"])'
     assert source.count(anchor) == 1
     page.write_text(
         source.replace(anchor, anchor + "\n    clear = " + candidate["code"]), encoding="utf-8"
     )
-    for side in ("left", "right"):
-        code, doc = run(root, capsys, "check", f"pages.py::FixturePage.{side}.clear")
+    for target in ("left.clear", "right.clear", "left.suggestion", "right.suggestion"):
+        code, doc = run(root, capsys, "check", f"pages.py::FixturePage.{target}")
         assert (
             code == 0
             and doc["complete"]

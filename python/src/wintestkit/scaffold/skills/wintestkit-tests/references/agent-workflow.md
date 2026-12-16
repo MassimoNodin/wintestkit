@@ -11,6 +11,9 @@ tree. Select a unique result's `ref`; run `wtk locate --ref REF --json` and
 completeness, diagnostics, evidence and ownership. Repair broken roots first; otherwise extend the
 owning component when needed. Add a page selector only as a last resort. A failed or partial lookup
 never proves a selector is missing. Re-inspect after navigation, `wtk flow run`, or a stale ref.
+Over MCP, use only references from the same server session; a WPF app (`backend: auto`) needs the
+server started with `--allow-managed`. Before calling a control defined once, check `exclusions` in
+`wtk duplicates --live --json`: a definition that could not be compared proves nothing.
 
 Do not guess IDs, add sleeps or arbitrary indexes, weaken shared selectors, or duplicate windows.
 Before changing a shared member, run `wtk usages FILE::Page.member --json` and review its callers and mounts. After editing run `wtk check FILE::Page.member --json` for the exact member, check all mounts and

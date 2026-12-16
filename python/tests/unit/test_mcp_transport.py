@@ -32,7 +32,7 @@ inspection.process_start = lambda pid: '2026-01-01T00:00:00Z'
 generations.root_override = Path(sys.argv[1]) / 'nav'
 app = FakeApp([stabilize(FakeElement('Window', 'Orders', children=[FakeElement('Button', 'Save', 'save')]))])
 class Context(LiveContext):
-    def __init__(self, root): super().__init__(root, lambda cfg: app)
+    def __init__(self, root, **options): super().__init__(root, lambda cfg: app, **options)
     def inspect(self, name, args, deadline, cancelled):
         if args.get('search') == 'slow': time.sleep(0.6)
         return super().inspect(name, args, deadline, cancelled)
@@ -40,7 +40,7 @@ server.LiveContext = Context
 original = server.create_server
 def create(root, permissions): return original(root, permissions, deadline=0.2)
 server.create_server = create
-def run(app, loader, flow, check, *, timeout, cancel=None):
+def run(app, loader, flow, check, *, timeout, cancel=None, managed_denial=None):
     return SimpleNamespace(passed=True, to_dict=lambda: {'invalidated': {'references': True, 'reinspect': 'inspect_window'}})
 flows_service.run_flow = run
 server.serve(Path(sys.argv[1]), Permissions.from_flags(allow_inspect=True, trust_project=True, allow_run_flow=True))

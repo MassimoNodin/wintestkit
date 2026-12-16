@@ -66,8 +66,8 @@ Rules:
   type, and for anything unusual. `Elements` is for repeated items (`texts()`, `count()`).
 - For a **custom WPF control** with its own behaviour, write a type once (see
   [API cheat sheet](references/api.md#custom-controls)) instead of scattering `Element` calls.
-- A typed element does not add a `ControlType` filter, so custom controls reporting `Custom` still
-  match. Use `validate=False` only for a control that truly lacks the patterns.
+- A typed element adds no `ControlType` filter; if a child shares the name, add it yourself:
+  `Button(["ControlType", "Name"], ["Button", "Save"])`. Use `validate=False` only when needed.
 
 **Naming:** name an element after what the user sees or what it is for, never after its locator:
 `sign_in`, `street`, `vip`, `orders`, not `button_3`, `edit_7`. Name a component after the box

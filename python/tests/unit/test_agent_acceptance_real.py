@@ -81,21 +81,22 @@ def test_owned_fixture_right_binding(
         right = next(node for node in doc["results"] if "SuggestionRight" in str(node["ancestors"]))
         page = root / "pages.py"
         untouched = sources(root)
-        # The example's selector also matches the Text element WPF exposes inside the button, so
-        # it is reported as ambiguous, never as a verified match, and nothing is written.
-        code, doc = run(root, capsys, "locate", "--ref", right["ref"])
-        assert code == 0 and doc["complete"] and doc["results"][0]["status"] == "ambiguous"
-        assert sources(root) == untouched
-        # Narrowed to the button in this copy, the right-hand mount is the one exact binding.
-        original = page.read_text(encoding="utf-8")
-        loose = '    suggestion = Button("Name", "Scoped suggestion")'
-        anchor = '    suggestion = Button(["ControlType", "Name"], ["Button", "Scoped suggestion"])'
-        assert original.count(loose) == 1
-        page.write_text(original.replace(loose, anchor), encoding="utf-8")
+        # The example matches the button itself, so the right-hand mount is the one exact binding.
         code, doc = run(root, capsys, "locate", "--ref", right["ref"])
         assert code == 0 and doc["complete"] and doc["results"][0]["status"] == "exact"
         bindings = [b["target"] for entry in doc["results"][0]["exact"] for b in entry["bindings"]]
         assert bindings == ["pages.py::FixturePage.right.suggestion"]
+        assert sources(root) == untouched
+        # Loosened in this copy, the selector also matches the Text element WPF exposes inside
+        # the button: it is reported as ambiguous, never as a verified match.
+        original = page.read_text(encoding="utf-8")
+        anchor = '    suggestion = Button(["ControlType", "Name"], ["Button", "Scoped suggestion"])'
+        loose = '    suggestion = Button("Name", "Scoped suggestion")'
+        assert original.count(anchor) == 1
+        page.write_text(original.replace(anchor, loose), encoding="utf-8")
+        code, doc = run(root, capsys, "locate", "--ref", right["ref"])
+        assert code == 0 and doc["complete"] and doc["results"][0]["status"] == "ambiguous"
+        page.write_text(original, encoding="utf-8")
         # The fixture has the same child in both boxes; make it undeclared in this copy.
         original = page.read_text(encoding="utf-8")
         page.write_text(original.replace(anchor, ""), encoding="utf-8")

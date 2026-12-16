@@ -55,12 +55,6 @@ def add_search_arguments(parser: argparse.ArgumentParser) -> None:
     """The options ``locate`` and ``suggest`` share."""
     add_target_arguments(parser)
     parser.add_argument(
-        "--fresh",
-        action="store_true",
-        help="resolve every definition again, without any cached result (a command-line run "
-        "always does)",
-    )
-    parser.add_argument(
         "--max-seconds",
         type=_seconds,
         default=None,

@@ -231,6 +231,31 @@ _lock = threading.Lock()
 _config: WtkConfig | None = None
 _scoped_config: ContextVar[WtkConfig | None] = ContextVar("wtk_config", default=None)
 _attach_suppressed: ContextVar[bool] = ContextVar("wtk_attach_suppressed", default=False)
+_managed_denial: ContextVar[str | None] = ContextVar("wtk_managed_denial", default=None)
+
+#: Why managed inspection is refused when a host (the MCP server) was not granted it.
+MANAGED_NOT_ALLOWED = "Restart the server with --allow-managed to check managed controls."
+
+
+@contextmanager
+def managed_denied(message: str = MANAGED_NOT_ALLOWED) -> Generator[None]:
+    """Refuse managed inspection (attaching and using sessions) in this context.
+
+    For a host whose user did not grant the WPF inspector: definitions that need it fail with
+    ``managedNotAllowed`` while UI Automation definitions resolve as usual.
+    """
+    __tracebackhide__ = True
+    token = _managed_denial.set(message)
+    try:
+        yield
+    finally:
+        _managed_denial.reset(token)
+
+
+def managed_denial() -> str | None:
+    """The reason managed inspection is refused in this context, if it is."""
+    __tracebackhide__ = True
+    return _managed_denial.get()
 
 
 @contextmanager
@@ -314,6 +339,9 @@ def require_managed(*, values: bool = True) -> None:
     __tracebackhide__ = True
     from wintestkit.errors import InspectorUnavailableError
 
+    denial = _managed_denial.get()
+    if denial is not None:
+        raise InspectorUnavailableError(denial, code="managedNotAllowed")
     config = get_config().inspector
     if not config.enabled:
         raise InspectorUnavailableError(

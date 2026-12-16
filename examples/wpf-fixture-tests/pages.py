@@ -3,7 +3,7 @@ from wintestkit import Button, Element, ListBox, Page, Window
 
 class SuggestionBox(Page):
     root = Element("AutomationId", "SuggestionLeft")
-    suggestion = Button("Name", "Scoped suggestion")
+    suggestion = Button(["ControlType", "Name"], ["Button", "Scoped suggestion"])
 
 
 class FixturePage(Page):

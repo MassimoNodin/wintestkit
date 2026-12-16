@@ -15,11 +15,12 @@ Error codes (``error.code``):
 ``cancelled``          the client cancelled the call
 ``busy``               an earlier call still holds the desktop worker
 ``shutting-down``      the server is closing
-``unknown-ref``        the session reference was never issued here or was evicted
 ``expired`` ``stale`` ``recycled`` ``wrong-window`` ``ambiguous`` ``not-found`` ``unavailable``
                        a control reference no longer identifies the same control
-                       (see :mod:`wintestkit.live.targets`; ``stale`` also covers navigation, a
-                       source change and an application restart)
+                       (see :mod:`wintestkit.live.targets`). ``stale`` also covers a reference
+                       this server session never issued (including one from ``wtk inspect`` or
+                       an earlier session), one evicted to make room, one past its age limit, and
+                       one issued before navigation, a source change or an application restart
 ``app-not-running`` ``no-app-configured`` ``environment``
                        the application or the desktop is not available
 ``invalid-target`` ``unknown-target`` ``not-an-element`` ``outside-project`` ``project-error``
@@ -139,6 +140,8 @@ def from_exception(tool: str, exc: BaseException) -> ToolFailure:
 
     if isinstance(exc, ToolFailure):
         return exc
+    if isinstance(exc, WtkError) and getattr(exc, "code", None) == "managedNotAllowed":
+        return permission_denied(tool, ("managed",), ("--allow-managed",))
     if isinstance(exc, CommandError):
         return ToolFailure(
             "app-not-running",

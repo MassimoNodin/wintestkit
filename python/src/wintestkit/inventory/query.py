@@ -173,8 +173,9 @@ def signature_text(name: str, parameters: Sequence[Parameter], returns: str | No
         text = {"var-positional": "*", "var-keyword": "**"}.get(parameter.kind, "") + parameter.name
         if parameter.annotation is not None:
             text += f": {parameter.annotation}"
-        if parameter.default is not None:
-            text += f" = {parameter.default}" if parameter.annotation else f"={parameter.default}"
+        default = parameter.display_default
+        if default is not None:
+            text += f" = {default}" if parameter.annotation else f"={default}"
         parts.append(text)
         previous_positional_only = parameter.kind == "positional-only"
     if previous_positional_only:

@@ -296,6 +296,35 @@ def test_eviction_and_restart_are_stale(tmp_path: Path) -> None:
     assert restarted.value.extra["staleReason"] == "app-restarted"
 
 
+def test_unknown_expired_and_outside_references_are_stale(tmp_path: Path) -> None:
+    from wintestkit.live.inspection import inspect_windows
+    from wintestkit.live.refs import TargetRef
+    from wintestkit.mcp_server.failures import ToolFailure
+    from wintestkit.mcp_server.session import Session
+
+    window = stabilize(FakeElement("Window", "Orders", children=[FakeElement("Button", "Save")]))
+    nodes = inspect_windows(FakeApp([window]), [window]).nodes
+    now = [1000.0]
+    session = Session(max_age=60, clock=lambda: now[0])
+    issued = session.issue(TargetRef.decode(nodes[1].ref))
+    portable = session.lookup(issued).portable
+    assert session.lookup_ref(portable).id == issued  # issued here: accepted
+    for unknown in ("ctl-0000-1", "ctl-nope"):
+        with pytest.raises(ToolFailure) as failure:
+            session.lookup(unknown)
+        assert failure.value.code == "stale"
+    with pytest.raises(ToolFailure) as outside:  # a ref from `wtk inspect`, never issued here
+        session.lookup_ref(nodes[1].ref)
+    assert outside.value.code == "stale"
+    with pytest.raises(ToolFailure) as earlier:  # a ref issued by an earlier session
+        Session(max_age=60, clock=lambda: now[0]).lookup_ref(portable)
+    assert earlier.value.code == "stale"
+    now[0] += 61
+    with pytest.raises(ToolFailure) as expired:
+        session.lookup(issued)
+    assert expired.value.code == "stale"
+
+
 def test_cancelled_client_does_not_publish_late_result(tmp_path: Path) -> None:
     import time
 
@@ -393,7 +422,14 @@ def test_flow_once_invalidates_existing_references(
     calls: list[int] = []
 
     def execute(
-        app: object, loader: object, flow: object, check: Any, *, timeout: float, cancel: Any = None
+        app: object,
+        loader: object,
+        flow: object,
+        check: Any,
+        *,
+        timeout: float,
+        cancel: Any = None,
+        managed_denial: str | None = None,
     ) -> Any:
         calls.append(check.values["count"])
         return SimpleNamespace(

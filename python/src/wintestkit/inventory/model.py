@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from wintestkit.discovery import Range
 from wintestkit.envelope import Diagnostic, Truncation
+from wintestkit.sensitive import REDACTED, is_sensitive_name
 
 __all__ = [
     "Binding",
@@ -250,12 +251,19 @@ class Parameter:
     default: str | None
     required: bool
 
+    @property
+    def display_default(self) -> str | None:
+        """The default as shown: hidden for a password-like name (``default`` stays raw)."""
+        if self.default is None:
+            return None
+        return REDACTED if is_sensitive_name(self.name) else self.default
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "kind": self.kind,
             "annotation": self.annotation,
-            "default": self.default,
+            "default": self.display_default,
             "required": self.required,
         }
 

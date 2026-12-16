@@ -127,6 +127,11 @@ CATALOGUE: dict[str, tuple[str, str, tuple[str, ...]]] = {
         "Set inspector.enabled to true in the project settings.",
         ("openSettings",),
     ),
+    "managedNotAllowed": (
+        "WPF inspection isn't allowed here.",
+        "Restart the server with --allow-managed to check managed controls.",
+        ("details",),
+    ),
 }
 CATALOGUE["ambiguous"] = (
     "More than one WPF object matches this element.",

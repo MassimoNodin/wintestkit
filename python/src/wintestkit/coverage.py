@@ -613,6 +613,19 @@ def _failure(error: BaseException) -> Failure:
     return Failure("error", "The definition could not be resolved.")
 
 
+def resolve_binding(app: Any, binding: _Binding) -> tuple[Any, ...]:
+    """Every control ``binding`` resolves to now, with the engine's strict semantics.
+
+    A single definition gives one control or raises (not found, ambiguous); a collection gives
+    all its matches. Raises what resolving raises.
+    """
+    with quiet_diagnostics():
+        _chain_to, bound, _mount_only = _bind(binding.page_class(app), binding.attribute)
+        if binding.kind == "elements":
+            return tuple(bound.resolve_all())
+        return (bound.resolve_once(),)
+
+
 @dataclass(frozen=True)
 class CandidateMatch:
     """A definition whose own properties fit a node but that did not resolve to exactly it.
@@ -823,12 +836,7 @@ class Coverage:
         self._failures.pop(key, None)
         self._elements.pop(key, None)
         try:
-            with quiet_diagnostics():
-                _chain_to, bound, _mount_only = _bind(binding.page_class(app), binding.attribute)
-                if binding.kind == "elements":
-                    found = tuple(bound.resolve_all())
-                else:
-                    found = (bound.resolve_once(),)
+            found = resolve_binding(app, binding)
             self._elements[key] = found[:TRACKED_ELEMENTS]
             return frozenset(element.runtime_id for element in found)
         except WtkError as error:
