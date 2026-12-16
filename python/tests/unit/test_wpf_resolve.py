@@ -417,7 +417,7 @@ def test_ambiguity_and_not_found_use_uia_root(setup, monkeypatch):
     monkeypatch.setattr(resolver, "diagnose_not_found", diagnose)
     with pytest.raises(ElementNotFoundError, match="not found"):
         resolver.resolve(scope, Locator(automation_id="missing"))
-    assert seen == [None]
+    assert seen == [window]
 
 
 def test_popup_uses_its_own_mapped_root(setup, monkeypatch):

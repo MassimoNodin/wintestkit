@@ -115,7 +115,9 @@ def test_second_session(tmp_path: Path, target: Any) -> None:
         registry.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
         error = rpc_attach(tmp_path, target, True)
         assert error["data"]["code"] == "alreadyAttached"
-        assert error["data"]["hint"] == inspector_error_hint("alreadyAttached")
+        assert error["data"]["hint"] == inspector_error_hint(
+            "alreadyAttached", app="WinTestKit.Fixture"
+        )
     finally:
         registry.close_all()
 
@@ -277,7 +279,7 @@ def test_check_reports_other_owner(target: Any) -> None:
         result = _check(server, output)
         assert result["status"] == "error", result
         assert result["code"] == "alreadyAttached", result
-        assert result["hint"] == inspector_error_hint("alreadyAttached")
+        assert result["hint"] == inspector_error_hint("alreadyAttached", app="WinTestKit.Fixture")
     finally:
         registry.close_all()
 

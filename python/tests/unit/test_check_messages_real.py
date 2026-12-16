@@ -52,4 +52,7 @@ def test_check_messages(tmp_path: Path, target: Any, name: str, enabled: bool) -
     elif enabled:
         assert result["status"] == "found"
     else:
-        assert "`clr:Name` needs the .NET inspector, which is disabled" in result["message"]
+        assert (
+            "WPF inspection is turned off for this project. Set inspector.enabled to true"
+            in result["message"]
+        )

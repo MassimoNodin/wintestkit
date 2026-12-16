@@ -726,7 +726,15 @@ def _resolve_link(
     if not matches:
         diagnostic_root: UIAElement | None = None
         candidates: list[WpfElement] | None = None
-        if isinstance(root, WpfElement):
+        if isinstance(root, WpfElement) and link.tree is None and not link.where:
+            # Ordinary UIA locators should report the same UIA candidates on either backend.
+            with contextlib.suppress(NoUiaPeerError):
+                diagnostic_root = (
+                    (window_root() if callable(window_root) else window_root)
+                    if first
+                    else uia_of(root)
+                )
+        if isinstance(root, WpfElement) and diagnostic_root is None:
             try:
                 candidates = list(
                     wpf_query(
@@ -736,7 +744,7 @@ def _resolve_link(
                 )[:200]
             except WtkError:
                 candidates = []
-        else:
+        elif not isinstance(root, WpfElement):
             try:
                 diagnostic_root = uia_of(root)
             except NoUiaPeerError:

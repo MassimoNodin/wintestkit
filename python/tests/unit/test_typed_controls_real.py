@@ -80,7 +80,7 @@ def test_slider_set_value(controls, backend, mode):
         assert page.volume.value == 65
         page.volume.set_value(30)
         assert page.volume.value == 30
-        with pytest.raises(ActionError, match="outside the range"):
+        with pytest.raises(ActionError, match="Choose a value in its range"):
             page.volume.set_value(101)
 
 
@@ -112,7 +112,7 @@ def test_scroll_bar_pattern_and_mouse(controls, backend):
         assert page.scroll.value == 40
         assert (page.scroll.minimum, page.scroll.maximum) == (0, 100)
     with runtime.config_scope(settings(path, backend, "mouse")):
-        with pytest.raises(ActionError, match="needs input_mode pattern"):
+        with pytest.raises(ActionError, match="Use mode='pattern' instead"):
             page.scroll.set_value(60)
         page.scroll.set_value(60, mode="pattern")
         assert page.scroll.value == 60
@@ -167,7 +167,7 @@ def test_hyperlink_click(controls, backend, mode):
     with runtime.config_scope(settings(path, backend, mode)):
         if backend == "auto":
             # The agent has neither geometry nor an automation peer for a hyperlink.
-            with pytest.raises(ActionError, match="cannot act on"):
+            with pytest.raises(ActionError, match="Cannot act on"):
                 page.help.click()
             return
         page.help.click()

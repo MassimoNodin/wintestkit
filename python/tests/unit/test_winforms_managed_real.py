@@ -152,7 +152,7 @@ def test_migrated_finder_names_map_to_the_control(winforms: App) -> None:
 
 def test_a_password_box_is_never_exposed(winforms: App) -> None:
     box = finders.find_child(winforms, "AutomationId", "passwordBox", depth=None)
-    with pytest.raises(ActionError, match="redacted"):
+    with pytest.raises(ActionError, match="This property is hidden"):
         box.get("clr:Text")
     assert resolve_all(Scope(winforms), Locator(where=(("clr:Text", "hunter2"),))) == []
 

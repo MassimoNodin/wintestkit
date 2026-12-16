@@ -1878,7 +1878,7 @@ def test_window_move_resize_and_rect(owned):
         assert (rect.width, rect.height) == (900, 650)
         assert (rect.left, rect.top) == (60, 70)
         page.window.maximize()
-        with pytest.raises(ActionError, match="call restore"):
+        with pytest.raises(ActionError, match=r"Call restore\(\) first"):
             page.window.move(0, 0)
         page.window.restore()
 
