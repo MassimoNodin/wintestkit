@@ -280,16 +280,6 @@ export type CandidateResult = CandidateResult1;
 export type Mapping = Mapping1;
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
- * via the `definition` "CloseParams".
- */
-export type CloseParams = Record<string, never>;
-/**
- * This interface was referenced by `ProtocolContracts`'s JSON-Schema
- * via the `definition` "ClrMemberEvent".
- */
-export type ClrMemberEvent = ClrMemberEvent1;
-/**
- * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "Matcher".
  */
 export type Matcher =
@@ -313,6 +303,16 @@ export type ItemSelectorData =
       row: number;
       column: number | string;
     };
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "CloseParams".
+ */
+export type CloseParams = Record<string, never>;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "ClrMemberEvent".
+ */
+export type ClrMemberEvent = ClrMemberEvent1;
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "EventKind".
@@ -1078,8 +1078,10 @@ export interface ProtocolContracts {
   ClrMemberEvent?: ClrMemberEvent;
   CollectError?: CollectError;
   CollectedTest?: CollectedTest;
+  DefinitionBinding?: DefinitionBinding;
   DefinitionError?: DefinitionError;
   DefinitionMatch?: DefinitionMatch;
+  DefinitionOverride?: DefinitionOverride;
   DependencyMetadata?: DependencyMetadata;
   DependencySource?: DependencySource;
   Diagnostic?: Diagnostic;
@@ -1214,6 +1216,7 @@ export interface ProtocolContracts {
   MethodPage?: MethodPage;
   MethodParameter?: MethodParameter;
   Mismatch?: Mismatch;
+  MountOverride?: MountOverride;
   NativeWindowInfo?: NativeWindowInfo;
   NativeWindowStyle?: NativeWindowStyle;
   NodeCoverage?: NodeCoverage;
@@ -1987,6 +1990,8 @@ export interface ChildPageEntry {
   pageId: string;
   range: Range;
   nameRange: Range;
+  root?: MountOverride;
+  window?: MountOverride;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2003,6 +2008,74 @@ export interface Range {
 export interface Position {
   line: number;
   character: number;
+}
+/**
+ * The root= or window= keyword of a component mount: replaces the component's root or window for that one use. range covers the keyword as written (root=Element(...)), the place to edit. locator is the overriding locator as an element declaration's (a root's locator, or {"window": {...}} for a window), empty when it cannot be read statically.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "MountOverride".
+ */
+export interface MountOverride {
+  range: Range;
+  locator: LocatorData;
+  /**
+   * True when some part of the override is not a literal and was not read.
+   */
+  dynamic: boolean;
+  /**
+   * The class the root is declared with. Absent for windows and for values that are not a call.
+   */
+  elementType?: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "LocatorData".
+ */
+export interface LocatorData {
+  where?: {
+    [k: string]: Matcher | AsTextMatcher | boolean | number;
+  };
+  automationId?: Matcher;
+  name?: Matcher;
+  controlType?: string;
+  className?: Matcher;
+  index?: number;
+  depth?: number;
+  tree?: "objects";
+  within?: LocatorData;
+  window?: WindowLocatorData;
+  item?: ItemSelectorData;
+  /**
+   * @minItems 2
+   */
+  anyOf?: [LocatorData, LocatorData, ...LocatorData[]];
+  has?: LocatorData;
+  /**
+   * How the declaration spelled each property, in the order it wrote them: property key to written name.
+   */
+  written?: {
+    [k: string]: string;
+  };
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "WindowLocatorData".
+ */
+export interface WindowLocatorData {
+  where?: {
+    [k: string]: Matcher | AsTextMatcher | boolean | number;
+  };
+  title?: Matcher;
+  process?: string;
+  className?: Matcher;
+  automationId?: Matcher;
+  index?: number;
+  /**
+   * How the declaration spelled each property, in the order it wrote them: property key to written name.
+   */
+  written?: {
+    [k: string]: string;
+  };
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2069,6 +2142,32 @@ export interface CollectedTest {
   parent: string | null;
 }
 /**
+ * One accessible path that reaches a definition, as bound at that path.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "DefinitionBinding".
+ */
+export interface DefinitionBinding {
+  path: string;
+  pageId: string;
+  locator: string;
+  window?: string;
+  override?: DefinitionOverride;
+  windowOverride?: DefinitionOverride;
+}
+/**
+ * Where a mount writes the root= or window= keyword that replaces the component's own.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "DefinitionOverride".
+ */
+export interface DefinitionOverride {
+  keyword: "root" | "window";
+  file: string;
+  line: number;
+  range?: Range;
+}
+/**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "DefinitionError".
  */
@@ -2077,6 +2176,8 @@ export interface DefinitionError {
   message: string;
 }
 /**
+ * A definition and the paths that reach it with one effective locator and scope. The shared member is at file/line/range; locator, window and override describe the binding, so they are true of every listed path.
+ *
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "DefinitionMatch".
  */
@@ -2086,11 +2187,16 @@ export interface DefinitionMatch {
   kind: "element" | "elements" | "window";
   elementType?: string;
   locator: string;
+  window?: string;
   file: string;
   line: number;
   range?: Range;
+  override?: DefinitionOverride;
+  windowOverride?: DefinitionOverride;
   pages: string[];
   pageCount: number;
+  bindings: DefinitionBinding[];
+  bindingsTruncated: boolean;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2185,56 +2291,6 @@ export interface ElementEntry {
    */
   elementType?: string;
   dynamic: boolean;
-}
-/**
- * This interface was referenced by `ProtocolContracts`'s JSON-Schema
- * via the `definition` "LocatorData".
- */
-export interface LocatorData {
-  where?: {
-    [k: string]: Matcher | AsTextMatcher | boolean | number;
-  };
-  automationId?: Matcher;
-  name?: Matcher;
-  controlType?: string;
-  className?: Matcher;
-  index?: number;
-  depth?: number;
-  tree?: "objects";
-  within?: LocatorData;
-  window?: WindowLocatorData;
-  item?: ItemSelectorData;
-  /**
-   * @minItems 2
-   */
-  anyOf?: [LocatorData, LocatorData, ...LocatorData[]];
-  has?: LocatorData;
-  /**
-   * How the declaration spelled each property, in the order it wrote them: property key to written name.
-   */
-  written?: {
-    [k: string]: string;
-  };
-}
-/**
- * This interface was referenced by `ProtocolContracts`'s JSON-Schema
- * via the `definition` "WindowLocatorData".
- */
-export interface WindowLocatorData {
-  where?: {
-    [k: string]: Matcher | AsTextMatcher | boolean | number;
-  };
-  title?: Matcher;
-  process?: string;
-  className?: Matcher;
-  automationId?: Matcher;
-  index?: number;
-  /**
-   * How the declaration spelled each property, in the order it wrote them: property key to written name.
-   */
-  written?: {
-    [k: string]: string;
-  };
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2686,6 +2742,7 @@ export interface InspectCoverageResult {
  */
 export interface NodeCoverage {
   count: number;
+  bindingCount: number;
   first: string;
 }
 /**

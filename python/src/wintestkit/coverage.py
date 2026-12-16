@@ -5,7 +5,10 @@ object) and "which of these loaded tree nodes are defined at all?" (many objects
 matters). Both are answered from one lazily built index:
 
 * a **catalogue** of every definition reachable from the project's pages, built once per change to
-  the project's files (it imports the pages, so it is not rebuilt per request);
+  the project's files (it imports the pages, so it is not rebuilt per request). A *declaration* is
+  one member written in the source; a *binding* is that member as one page reaches it under one
+  path, with the locator, window and mount overrides in force there. Bindings are never merged
+  into their declaration, because a component mounted twice is bound twice, differently;
 * a **sound pre-filter** that compares a node's cheap, already-read properties with each
   definition's own properties, so only definitions that *can* match are ever resolved;
 * a **resolution cache** that resolves each distinct (window, locator) once per UI epoch and keeps
@@ -17,8 +20,12 @@ exactly the node. Misses are cheap: diagnostics are switched off and relocation 
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
+import sys
 import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -26,11 +33,18 @@ from typing import TYPE_CHECKING, Any
 from wintestkit import runtime
 from wintestkit.engine.diagnose import quiet_diagnostics
 from wintestkit.engine.locator import Locator, WindowLocator, match_value
-from wintestkit.errors import WtkError
+from wintestkit.errors import (
+    ElementTypeError,
+    InspectorUnavailableError,
+    LocatorError,
+    WtkError,
+)
+from wintestkit.model import PageObject, Window, scope_window
 from wintestkit.uia import win32
 
 if TYPE_CHECKING:
     from wintestkit.config import WtkConfig
+    from wintestkit.discovery import ChildPageEntry, PageEntry
     from wintestkit.targets import ModuleLoader
     from wintestkit.uia.element import ElementInfo
 
@@ -40,6 +54,16 @@ log = logging.getLogger("wintestkit.coverage")
 DEFAULT_BUDGET_SECONDS = 0.25
 #: Page paths listed per definition (the rest are only counted).
 MAX_PAGES_LISTED = 5
+#: Bindings listed per match; ``pageCount`` stays exact and ``bindingsTruncated`` says when cut.
+MAX_BINDINGS_LISTED = 200
+#: Wall-clock budget of one :meth:`Coverage.evaluate` call (resolving definitions, not importing).
+DEFAULT_EVALUATE_SECONDS = 10.0
+#: A cached resolution is trusted this long (seconds) before its controls are probed again.
+PROBE_INTERVAL = 1.0
+#: Controls kept per resolution to probe later; the id set itself always holds every id.
+TRACKED_ELEMENTS = 8
+#: Longest diagnostic message kept for a definition that did not resolve.
+MAX_MESSAGE_CHARS = 200
 
 
 @dataclass(frozen=True)
@@ -55,6 +79,21 @@ class _Prefilter:
     class_name: Any = None
     control_type: str | None = None
     unfiltered: bool = False
+
+    def fit(self) -> tuple[str, ...]:
+        """The names of the properties this filter constrains (none for an unfiltered one)."""
+        if self.unfiltered:
+            return ()
+        return tuple(
+            name
+            for name, value in (
+                ("automationId", self.automation_id),
+                ("name", self.name),
+                ("className", self.class_name),
+                ("controlType", self.control_type),
+            )
+            if value is not None
+        )
 
     def accepts(self, info: ElementInfo) -> bool:
         if self.unfiltered:
@@ -87,27 +126,81 @@ def _prefilter(locator: Locator | WindowLocator, *, window: bool) -> _Prefilter:
 
 
 @dataclass(frozen=True)
-class _Entry:
-    """One (page, attribute) pair and the definition it reaches."""
+class _Override:
+    """Where a mount writes the ``root=`` or ``window=`` that replaces a component's own."""
 
-    page_class: type
-    attribute: str  # dotted path through mounted components, e.g. ``address.street``
-    page_path: str  # ``Page.address.street``
-    definition_id: str  # shared by every path that reaches the same definition
-    resolution_key: Any  # equal keys resolve identically, so they share one resolution
-    prefilter: _Prefilter
-    kind: str  # "element" | "elements" | "window"
+    keyword: str  # "root" | "window"
+    file: str
+    line: int  # 1-based
+    #: Follows from the keyword's place, so it neither tells two overrides apart nor is hashed.
+    range: dict[str, Any] | None = field(compare=False, hash=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"keyword": self.keyword, "file": self.file, "line": self.line}
+        if self.range is not None:
+            data["range"] = self.range
+        return data
 
 
 @dataclass(frozen=True)
-class _Definition:
-    """What the editor needs to show and open one definition."""
+class _Binding:
+    """One (page, accessible path) pair: the declaration it reaches, as bound at that path.
+
+    The declaration is shared by every path that reaches it. What differs from path to path is
+    the effective locator (a mount may replace the component's root), the window it is searched
+    in and where the mount writes the replacement, so those live here and never on the declaration.
+    """
+
+    page_class: type
+    attribute: str  # dotted path through mounted components, e.g. ``address.street``
+    page_id: str  # ``pages/main.py::Page``
+    page_path: str  # ``Page.address.street``
+    definition_id: str  # the shared declaration this path reaches
+    kind: str  # "element" | "elements" | "window"
+    locator: str  # the effective locator, in its written form
+    window: str | None  # the effective window, in its written form
+    override: _Override | None  # the mount keyword that replaces the root (else the window)
+    window_override: _Override | None  # the window keyword, when a root override leads
+    resolution_key: Any  # equal keys resolve identically, so they share one resolution
+    prefilter: _Prefilter
+
+    @property
+    def group_key(self) -> tuple[Any, ...]:
+        """Paths with equal keys reach one declaration with one effective scope and locator."""
+        return self.definition_id, self.resolution_key, self.override, self.window_override
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "path": self.page_path,
+            "pageId": self.page_id,
+            "locator": self.locator,
+        }
+        _put_scope(data, self.window, self.override, self.window_override)
+        return data
+
+
+def _put_scope(
+    data: dict[str, Any],
+    window: str | None,
+    override: _Override | None,
+    window_override: _Override | None,
+) -> None:
+    if window is not None:
+        data["window"] = window
+    if override is not None:
+        data["override"] = override.to_dict()
+    if window_override is not None:
+        data["windowOverride"] = window_override.to_dict()
+
+
+@dataclass(frozen=True)
+class _Declaration:
+    """What the editor needs to open one shared member (or a mount-only root)."""
 
     id: str
     qualname: str
     kind: str
     element_type: str | None
-    locator: str
     file: str
     line: int  # 1-based
     range: dict[str, Any] | None
@@ -115,9 +208,11 @@ class _Definition:
 
 @dataclass
 class Catalogue:
-    entries: list[_Entry] = field(default_factory=lambda: list[_Entry]())
-    definitions: dict[str, _Definition] = field(default_factory=lambda: dict[str, _Definition]())
+    bindings: list[_Binding] = field(default_factory=lambda: list[_Binding]())
+    definitions: dict[str, _Declaration] = field(default_factory=lambda: dict[str, _Declaration]())
     errors: list[dict[str, str]] = field(default_factory=lambda: list[dict[str, str]]())
+    #: Fingerprint of the sources the catalogue was built from (``inventory.source_revision``).
+    revision: str = ""
 
 
 class _Placeholder:
@@ -163,20 +258,175 @@ def _range_dict(range_: Any) -> dict[str, Any]:
     return dict(range_.to_dict())
 
 
+class _MountIndex:
+    """Finds a mount's ``root=`` / ``window=`` keyword from the discovery data of the project.
+
+    Discovery already reads every mount of every page class without importing it
+    (:class:`wintestkit.discovery.ChildPageEntry`), with the range of each keyword argument, so the
+    catalogue uses that one source of truth instead of parsing the page files again.
+    """
+
+    def __init__(self, pages: Iterable[PageEntry]) -> None:
+        self._mounts: dict[tuple[str, str, str], ChildPageEntry] = {}
+        for page in pages:
+            for child in page.children:
+                self._mounts[(_normal(page.file), page.qualname, child.name)] = child
+
+    def keyword(
+        self, declaring: type, attribute: str, keyword: str
+    ) -> tuple[str, int, dict[str, Any]] | None:
+        """File, 1-based line and range of ``keyword=...`` in ``attribute = Component(...)``."""
+        module = sys.modules.get(declaring.__module__)
+        file = getattr(module, "__file__", None)
+        if not file:
+            return None
+        entry = self._mounts.get((_normal(file), declaring.__qualname__, attribute))
+        if entry is None:
+            return None
+        override = entry.root if keyword == "root" else entry.window
+        if override is None:
+            return None
+        range_ = _range_dict(override.range)
+        return Path(file).as_posix(), int(range_["start"]["line"]) + 1, range_
+
+
+def _normal(file: str) -> str:
+    """A key for a file path that ignores case, separators and ``..`` (Windows paths)."""
+    return os.path.normcase(os.path.abspath(file))
+
+
+class _Mount:
+    """One step of a path: the page object reached and the attribute that mounts it."""
+
+    def __init__(self, page: PageObject, attribute: str | None, parent: PageObject | None) -> None:
+        self.page = page
+        self.attribute = attribute  # ``None`` for the page itself
+        self.parent = parent
+
+
+def _chain(page: PageObject, attribute: str) -> tuple[list[_Mount], str]:
+    """The page objects along ``attribute`` (outermost first) and the final member name."""
+    *components, last = attribute.split(".")
+    chain = [_Mount(page, None, None)]
+    node = page
+    for part in components:
+        child: PageObject = getattr(node, part)
+        chain.append(_Mount(child, part, node))
+        node = child
+    return chain, last
+
+
+def _bind(page: PageObject, attribute: str) -> tuple[list[_Mount], Any, bool]:
+    """The bound target at ``attribute``, the page objects leading to it and whether it is a root
+    written only by a mount.
+
+    The target itself is ``page.bound_at(attribute)``; the flag marks a root that only the mount
+    declares (no class-level ``root``), whose declaration is the mount's keyword.
+    """
+    chain, last = _chain(page, attribute)
+    owner = chain[-1].page
+    root, _window = owner.mount_overrides()
+    mount_only = last == "root" and root is not None and type(owner).root is None
+    return chain, page.bound_at(attribute), mount_only
+
+
+class _Scopes:
+    """Reads the effective window and the mount keywords behind one bound path."""
+
+    def __init__(self, sources: _MountIndex) -> None:
+        self._sources = sources
+
+    def _keyword(self, mount: _Mount, keyword: str, written: Any) -> _Override | None:
+        """The ``keyword=`` of ``mount``, else where the element or window itself was written."""
+        if mount.attribute is None or mount.parent is None:
+            return None
+        declaring = next(
+            (
+                klass
+                for klass in type(mount.parent).__mro__
+                if isinstance(vars(klass).get(mount.attribute), PageObject)
+            ),
+            None,
+        )
+        found = (
+            self._sources.keyword(declaring, mount.attribute, keyword)
+            if declaring is not None
+            else None
+        )
+        if found is not None:
+            file, line, range_ = found
+            return _Override(keyword, file, line, range_)
+        source = getattr(written, "source", None)
+        if not source:
+            return None
+        return _Override(keyword, Path(source[0]).as_posix(), int(source[1]), None)
+
+    @staticmethod
+    def _window_origin(chain: list[_Mount]) -> _Mount | None:
+        """The mount whose ``window=`` decides the window, as ``model._scope`` walks outwards."""
+        for mount in reversed(chain):
+            root, window = mount.page.mount_overrides()
+            if window is not None:
+                return mount
+            effective = root if root is not None else type(mount.page).root
+            if effective is not None and effective.window is not None:
+                return None
+            if type(mount.page).window is not None:
+                return None
+        return None
+
+    def effective(
+        self, chain: list[_Mount], bound: Any, *, window: bool
+    ) -> tuple[str | None, _Override | None, _Override | None]:
+        """The effective window text and the mount keywords that shape this binding."""
+        owner = chain[-1]
+        root_override, window_override = owner.page.mount_overrides()
+        if window:  # a window definition: the mount's window replaces the component's own
+            if window_override is not None and bound.definition is type(owner.page).window:
+                return None, self._keyword(owner, "window", window_override), None
+            return None, None, None
+        definition = bound.definition
+        locator = bound.locator
+        is_root = definition is root_override or definition is type(owner.page).root
+        own_window = getattr(definition, "window", None)
+        if own_window is not None and not is_root:
+            return locator.window.describe() if locator.window is not None else None, None, None
+        scope = scope_window(owner.page)
+        text = scope.describe() if scope is not None else None
+        root_written = (
+            self._keyword(owner, "root", root_override) if root_override is not None else None
+        )
+        origin = self._window_origin(chain)
+        window_written = (
+            self._keyword(origin, "window", origin.page.mount_overrides()[1])
+            if origin is not None
+            else None
+        )
+        if root_written is not None:
+            return text, root_written, window_written
+        return text, window_written, None
+
+
 def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
-    """Import the project's pages and index every definition reachable from them."""
+    """Import the project's pages and index every definition reachable from them.
+
+    A definition is recorded once, however many paths reach it; each accessible path of each page
+    gets its own binding carrying the locator, window and mount overrides in force at that path.
+    """
     from wintestkit.discovery import discover
-    from wintestkit.model import BoundWindow, Elements, kind_name, scope_window
+    from wintestkit.model import BoundWindow, Elements, kind_name
     from wintestkit.targets import TargetError
 
     catalogue = Catalogue()
     root = cfg.root.resolve()
+    catalogue.revision = _source_revision(root)
     discovered = discover(root)
     ranges = {element.id: element.range for page in discovered.pages for element in page.elements}
     files = sorted({Path(page.file) for page in discovered.pages})
     placeholder = _Placeholder()  # never resolved: only used to build bound definitions
     mounted: set[type] = set()
     pages_by_file: dict[Path, dict[str, type]] = {}
+    scopes = _Scopes(_MountIndex(discovered.pages))
     with runtime.config_scope(cfg):
         for file in files:
             try:
@@ -184,32 +434,32 @@ def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
             except TargetError as exc:
                 catalogue.errors.append({"file": file.as_posix(), "message": str(exc)})
         mounted = loader.mounted_components()
-        for pages in pages_by_file.values():
+        for file, pages in pages_by_file.items():
             for page_name, page_class in pages.items():
                 if page_class in mounted:
                     continue  # reached through the pages that mount it, under dotted paths
                 for attribute in loader.element_names(page_class):
                     try:
                         page = page_class(placeholder)
-                        bound = page.bound_at(attribute)
+                        chain, bound, mount_only = _bind(page, attribute)
                         definition = bound.definition
                         window = isinstance(bound, BoundWindow)
                         locator = bound.locator
-                        page_window = None if window else scope_window(page)
+                        window_text, override, window_override = scopes.effective(
+                            chain, bound, window=window
+                        )
+                        page_window = None if window else scope_window(chain[-1].page)
                     except Exception:  # a definition that cannot even be bound is not indexable
                         log.debug("skipping %s.%s", page_name, attribute, exc_info=True)
                         continue
                     owner = getattr(definition, "owner", None)
                     name = getattr(definition, "name", None)
                     source = getattr(definition, "source", None)
-                    file_path = Path(source[0]) if source else None
-                    if owner is not None and name is not None and file_path is not None:
-                        rel = _relative(file_path, root)
-                        definition_id = f"{rel}::{owner.__qualname__}.{name}"
-                        qualname = f"{owner.__qualname__}.{name}"
-                    else:  # a root supplied by a mount, or an undeclared window
-                        definition_id = f"{page_name}.{attribute}"
-                        qualname = definition_id
+                    if owner is None or name is None or not source:
+                        continue  # nothing declared to open (an undeclared window, say)
+                    file_path = Path(source[0])
+                    rel = _relative(file_path, root)
+                    definition_id = f"{rel}::{owner.__qualname__}.{name}"
                     kind = (
                         "window"
                         if window
@@ -217,29 +467,29 @@ def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
                         if isinstance(definition, Elements)
                         else "element"
                     )
-                    if definition_id not in catalogue.definitions and file_path is not None:
-                        catalogue.definitions[definition_id] = _Definition(
-                            id=definition_id,
-                            qualname=qualname,
-                            kind=kind,
-                            element_type=None if window else type(definition).__name__,
-                            locator=locator.describe(kind_name(definition)),
-                            file=file_path.as_posix(),
-                            line=int(source[1]) if source else 1,
-                            range=(
-                                _range_dict(ranges[definition_id])
-                                if definition_id in ranges
-                                else None
-                            ),
-                        )
                     if definition_id not in catalogue.definitions:
-                        continue  # no source file to open: not worth listing
-                    catalogue.entries.append(
-                        _Entry(
+                        catalogue.definitions[definition_id] = _declaration(
+                            definition_id,
+                            f"{owner.__qualname__}.{name}",
+                            kind,
+                            definition,
+                            file_path,
+                            int(source[1]),
+                            ranges.get(definition_id),
+                            override=override if mount_only else None,
+                        )
+                    catalogue.bindings.append(
+                        _Binding(
                             page_class=page_class,
                             attribute=attribute,
+                            page_id=f"{_relative(file, root)}::{page_name}",
                             page_path=f"{page_name}.{attribute}",
                             definition_id=definition_id,
+                            kind=kind,
+                            locator=locator.describe(kind_name(definition)),
+                            window=window_text,
+                            override=override,
+                            window_override=window_override,
                             resolution_key=(
                                 kind,
                                 page_window,
@@ -248,10 +498,56 @@ def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
                                 getattr(definition, "validate", True),
                             ),
                             prefilter=_prefilter(locator, window=window),
-                            kind=kind,
                         )
                     )
     return catalogue
+
+
+def _declaration(
+    definition_id: str,
+    qualname: str,
+    kind: str,
+    definition: Any,
+    file_path: Path,
+    line: int,
+    range_: Any,
+    *,
+    override: _Override | None,
+) -> _Declaration:
+    """The record of one declaration.
+
+    A root written only by a mount (``box = Box(root=Element(...))``) has no member to open: its
+    declaration is the mount's ``root=`` keyword, which is also where its binding is edited.
+    """
+    if override is not None and override.keyword == "root":
+        return _Declaration(
+            definition_id,
+            qualname,
+            kind,
+            type(definition).__name__,
+            override.file,
+            override.line,
+            override.range,
+        )
+    return _Declaration(
+        id=definition_id,
+        qualname=qualname,
+        kind=kind,
+        element_type=None if isinstance(definition, Window) else type(definition).__name__,
+        file=file_path.as_posix(),
+        line=line,
+        range=_range_dict(range_) if range_ is not None else None,
+    )
+
+
+def _source_revision(root: Path) -> str:
+    """The fingerprint of the project's sources, or ``""`` when it cannot be read."""
+    from wintestkit.inventory.build import source_revision
+
+    try:
+        return source_revision(root)
+    except (OSError, ValueError):
+        return ""
 
 
 def _relative(path: Path, root: Path) -> str:
@@ -259,6 +555,146 @@ def _relative(path: Path, root: Path) -> str:
         return path.resolve().relative_to(root).as_posix()
     except (ValueError, OSError):
         return path.as_posix()
+
+
+# -- why a definition did not resolve --------------------------------------------------------------
+
+_FAILURE_KINDS = {
+    "not_found": "unresolved",
+    "ambiguous": "ambiguous",
+    "window_not_found": "window-unresolved",
+    "within_failed": "root-unresolved",
+    "index_out_of_range": "unresolved",
+    "app_not_running": "unavailable",
+}
+
+
+def _bounded(text: str) -> str:
+    """The first line of ``text``, cut to :data:`MAX_MESSAGE_CHARS`."""
+    line = text.strip().split("\n", 1)[0].strip()
+    return line if len(line) <= MAX_MESSAGE_CHARS else line[: MAX_MESSAGE_CHARS - 1] + "…"
+
+
+@dataclass(frozen=True)
+class Failure:
+    """Why one definition did not resolve: a code, one bounded line and, when ambiguous, a count.
+
+    ``kind`` is ``unresolved`` (nothing matched), ``ambiguous`` (more than one control matched),
+    ``root-unresolved`` (the component's root, or another ``within`` scope, did not resolve),
+    ``window-unresolved``, ``type-mismatch`` (a control matched but is not of the declared type),
+    ``unavailable`` (the application, or a provider the definition needs, is not reachable) or
+    ``error``. Only the first line of the engine's message is kept, and the text of an
+    unexpected error is never kept at all.
+    """
+
+    kind: str
+    message: str
+    match_count: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"kind": self.kind, "message": self.message}
+        if self.match_count is not None:
+            data["matchCount"] = self.match_count
+        return data
+
+
+def _failure(error: BaseException) -> Failure:
+    if isinstance(error, LocatorError):
+        diagnostic = error.diagnostic
+        kind = _FAILURE_KINDS.get(diagnostic.kind, "unresolved")
+        count = diagnostic.match_count if kind == "ambiguous" else None
+        return Failure(kind, _bounded(str(error)), count)
+    if isinstance(error, ElementTypeError):
+        return Failure("type-mismatch", _bounded(str(error)))
+    if isinstance(error, InspectorUnavailableError):
+        return Failure("unavailable", _bounded(str(error)))
+    if isinstance(error, WtkError):
+        return Failure("error", _bounded(str(error)))
+    return Failure("error", "The definition could not be resolved.")
+
+
+@dataclass(frozen=True)
+class CandidateMatch:
+    """A definition whose own properties fit a node but that did not resolve to exactly it.
+
+    ``reason`` is ``resolved-elsewhere`` (it resolved to other controls), ``pending`` (the time
+    budget ended before it was resolved) or the kind of its :class:`Failure`. ``match`` has the
+    shape of an entry of ``inspect.definitions`` (the shared declaration and the paths that reach
+    it the same way). ``contains_node`` says, for ``ambiguous``, whether the node is among the
+    matches.
+    """
+
+    reason: str
+    match: dict[str, Any]
+    failure: Failure | None = None
+    resolved_count: int | None = None
+    contains_node: bool | None = None
+    #: The properties of the definition that the node satisfies (its evidence for fitting).
+    fit: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    """Everything the catalogue says about one node in the current state of the application.
+
+    ``exact`` holds the definitions whose strict resolution is the node (the entries of
+    ``inspect.definitions``); ``candidates`` those that fit its properties but did not. ``pending``
+    counts the candidate bindings the time budget left unresolved: while it is above zero the
+    answer is incomplete. ``cached`` is true when some resolution was served from the cache
+    rather than made now; ``revision`` and ``epoch`` identify the state the answer is true of.
+    """
+
+    exact: tuple[dict[str, Any], ...] = ()
+    candidates: tuple[CandidateMatch, ...] = ()
+    considered: int = 0
+    total: int = 0
+    pending: int = 0
+    errors: tuple[dict[str, str], ...] = ()
+    app_running: bool = True
+    cached: bool = False
+    cache_age: float | None = None
+    revision: str = ""
+    generation: int = 0
+    epoch: str = ""
+    resolutions: int = 0
+    page_count: int = 0
+
+    @property
+    def complete(self) -> bool:
+        """Every candidate was resolved and every page imported."""
+        return self.pending == 0 and not self.errors and self.app_running
+
+
+@dataclass(frozen=True)
+class BatchEvaluation:
+    """:class:`Evaluation` of many nodes against one state of the application.
+
+    ``nodes`` follows the order of the nodes asked about. Its entries may share match
+    dictionaries, so copy one before changing it.
+    """
+
+    nodes: tuple[Evaluation, ...] = ()
+    total: int = 0
+    errors: tuple[dict[str, str], ...] = ()
+    app_running: bool = True
+    revision: str = ""
+    epoch: str = ""
+
+
+@dataclass
+class _Shared:
+    """What the scans of one batch share, so each definition is probed and listed only once."""
+
+    #: Resolution keys already resolved or probed.
+    seen: set[Any] = field(default_factory=lambda: set[Any]())
+    #: Projected matches, by the bindings they were built from.
+    matches: dict[tuple[int, ...], dict[str, Any]] = field(
+        default_factory=lambda: dict[tuple[int, ...], dict[str, Any]]()
+    )
+    #: The controls each ambiguous resolution key matches (``None``: they cannot be listed).
+    listed: dict[Any, tuple[Any, ...] | None] = field(
+        default_factory=lambda: dict[Any, tuple[Any, ...] | None]()
+    )
 
 
 class Coverage:
@@ -271,66 +707,155 @@ class Coverage:
         self._generation = -1
         self._epoch: tuple[Any, ...] | None = None
         self._resolved: dict[Any, frozenset[str]] = {}
+        #: The controls (a few) behind each resolution, to notice one that no longer exists.
+        self._elements: dict[Any, tuple[Any, ...]] = {}
+        #: The keys resolved since the current :meth:`evaluate` call started.
+        self._made: set[Any] = set()
+        #: Why a resolution found nothing, by resolution key.
+        self._failures: dict[Any, Failure] = {}
+        self._resolved_at: dict[Any, float] = {}
+        self._probed: dict[Any, float] = {}
+        #: Incremented whenever resolutions are discarded; part of the state a result is true of.
+        self._resolution_generation = 0
 
     # -- freshness ------------------------------------------------------------------------------
 
     def invalidate(self) -> None:
-        """Forget every resolution (the UI may have changed); the catalogue is kept."""
-        self._resolved.clear()
+        """Forget every resolution (the UI changed, the application navigated or was refreshed).
+
+        The catalogue is kept; it only depends on the project's files.
+        """
+        self._forget()
         self._epoch = None
 
-    def _ensure_fresh(self, app: Any) -> None:
+    def _forget(self) -> None:
+        self._resolved.clear()
+        self._elements.clear()
+        self._failures.clear()
+        self._resolved_at.clear()
+        self._probed.clear()
+        self._resolution_generation += 1
+
+    def _ensure_fresh(self, app: Any, *, sources: bool = False) -> None:
+        """Rebuild what the project's files or the running application made out of date.
+
+        ``sources`` also compares the files' fingerprint with the catalogue's, which stats every
+        file; the editor's hot paths leave it off and rely on the loader's own throttled scan.
+        """
         self.loader.refresh()
+        if sources and self.catalogue is not None:
+            from wintestkit.inventory.build import source_revision
+
+            try:
+                changed = bool(self.catalogue.revision) and (
+                    source_revision(self.cfg.root.resolve()) != self.catalogue.revision
+                )
+            except (OSError, ValueError):
+                changed = False
+            if changed:
+                self.loader.refresh(force=True)
+                self._generation = -1  # rebuild below even if the loader saw nothing new
         if self.catalogue is None or self._generation != self.loader.generation:
             self._generation = self.loader.generation
             self.catalogue = build_catalogue(self.loader, self.cfg)
-            self._resolved.clear()
+            self._forget()
         epoch = self._ui_epoch(app) if app is not None else None
         if epoch != self._epoch:
             self._epoch = epoch
-            self._resolved.clear()
+            self._forget()
 
     @staticmethod
     def _ui_epoch(app: Any) -> tuple[Any, ...]:
-        """What invalidates resolutions on its own: other processes or other (real) windows."""
+        """What invalidates resolutions on its own: other processes (or the same pid, restarted)
+        or other (real) windows."""
         pids = tuple(sorted(app.pids))
         windows = frozenset(
             hwnd
             for hwnd in win32.top_level_windows(set(pids))
             if win32.window_class_name(hwnd) not in _TRANSIENT_WINDOW_CLASSES
         )
-        return pids, windows
+        starts = tuple(win32.process_creation_time(pid) for pid in pids)
+        return pids, windows, starts
+
+    def epoch_token(self) -> str:
+        """A short text that changes whenever the resolutions are discarded or the epoch moves."""
+        digest = hashlib.sha1(repr(self._epoch).encode(), usedforsecurity=False).hexdigest()
+        return f"{self._resolution_generation}.{digest[:8]}"
+
+    def _usable(self, key: Any, *, force: bool = False, misses_expire: bool = False) -> bool:
+        """Whether the cached resolution of ``key`` may still be used.
+
+        A resolution holds the controls it found. When one of them no longer exists the UI was
+        rebuilt under an unchanged epoch (a control replaced inside the same window), so every
+        resolution is dropped. Probing costs a call per control, so it is repeated at most once per
+        :data:`PROBE_INTERVAL` per resolution unless ``force`` is set.
+
+        A resolution that found nothing holds no control to probe: with ``misses_expire`` (a query
+        about one control, which may have just appeared) it is only trusted for that interval.
+        """
+        if key not in self._resolved:
+            return False
+        now = time.monotonic()
+        age = time.time() - self._resolved_at.get(key, 0.0)
+        if misses_expire and not self._resolved[key] and age >= PROBE_INTERVAL:
+            return False
+        if not force and now - self._probed.get(key, 0.0) < PROBE_INTERVAL:
+            return True
+        self._probed[key] = now
+        for element in self._elements.get(key, ()):
+            try:
+                alive = bool(element.is_alive())
+            except Exception:
+                alive = False
+            if not alive:
+                self._forget()
+                return False
+        return True
 
     # -- resolution -----------------------------------------------------------------------------
 
-    def _resolve(self, app: Any, entry: _Entry) -> frozenset[str]:
-        """The runtime ids ``entry`` resolves to now (empty when it does not resolve)."""
+    def _resolve(self, app: Any, binding: _Binding) -> frozenset[str]:
+        """The runtime ids ``binding`` resolves to now (empty when it does not resolve).
+
+        What it found, or why it found nothing, is remembered under the binding's resolution key.
+        """
+        key = binding.resolution_key
+        self._failures.pop(key, None)
+        self._elements.pop(key, None)
         try:
             with quiet_diagnostics():
-                bound = entry.page_class(app).bound_at(entry.attribute)
-                if entry.kind == "elements":
-                    return frozenset(element.runtime_id for element in bound.resolve_all())
-                return frozenset({bound.resolve_once().runtime_id})
-        except WtkError:
+                _chain_to, bound, _mount_only = _bind(binding.page_class(app), binding.attribute)
+                if binding.kind == "elements":
+                    found = tuple(bound.resolve_all())
+                else:
+                    found = (bound.resolve_once(),)
+            self._elements[key] = found[:TRACKED_ELEMENTS]
+            return frozenset(element.runtime_id for element in found)
+        except WtkError as error:
+            self._failures[key] = _failure(error)
             return frozenset()
-        except Exception:
-            log.debug("could not resolve %s", entry.page_path, exc_info=True)
+        except Exception as error:
+            log.debug("could not resolve %s", binding.page_path, exc_info=True)
+            self._failures[key] = _failure(error)
             return frozenset()
 
-    def _ids(self, app: Any, entry: _Entry, *, fresh: bool = False) -> frozenset[str]:
-        key = entry.resolution_key
-        if fresh or key not in self._resolved:
-            self._resolved[key] = self._resolve(app, entry)
+    def _ids(self, app: Any, binding: _Binding, *, misses_expire: bool = False) -> frozenset[str]:
+        key = binding.resolution_key
+        if not self._usable(key, misses_expire=misses_expire):
+            self._resolved[key] = self._resolve(app, binding)
+            self._made.add(key)
+            self._resolved_at[key] = time.time()
+            self._probed[key] = time.monotonic()
         return self._resolved[key]
 
     # -- queries --------------------------------------------------------------------------------
 
-    def _candidates(self, info: ElementInfo, kinds: tuple[str, ...]) -> list[_Entry]:
+    def _candidates(self, info: ElementInfo, kinds: tuple[str, ...]) -> list[_Binding]:
         assert self.catalogue is not None
         return [
-            entry
-            for entry in self.catalogue.entries
-            if entry.kind in kinds and entry.prefilter.accepts(info)
+            binding
+            for binding in self.catalogue.bindings
+            if binding.kind in kinds and binding.prefilter.accepts(info)
         ]
 
     @staticmethod
@@ -346,7 +871,12 @@ class Coverage:
         )
 
     def definitions_of(self, app: Any, node_id: str, info: ElementInfo) -> dict[str, Any]:
-        """Every definition that resolves to exactly ``node_id`` in the current epoch."""
+        """Every definition that resolves to exactly ``node_id`` in the current epoch.
+
+        Only the bindings whose own resolution is the node are projected. Paths join one match only
+        when they reach the same declaration with the same effective scope and locator, so a
+        match's ``locator`` is true of every path it lists.
+        """
         with runtime.config_scope(self.cfg):
             snapshot = _SnapshotApp(app) if app is not None else None
             self._ensure_fresh(snapshot)
@@ -355,45 +885,313 @@ class Coverage:
                 return {
                     "definitions": [],
                     "errors": self.catalogue.errors,
-                    "pageCount": len({entry.page_class for entry in self.catalogue.entries}),
+                    "pageCount": len({entry.page_class for entry in self.catalogue.bindings}),
                     "appRunning": False,
                 }
             fresh: dict[Any, frozenset[str]] = {}
-            grouped: dict[str, list[str]] = {}
-            for entry in self._candidates(info, self._kinds(info)):
-                key = entry.resolution_key
+            grouped: dict[tuple[Any, ...], list[_Binding]] = {}
+            for binding in self._candidates(info, self._kinds(info)):
+                key = binding.resolution_key
                 if key not in fresh:
-                    fresh[key] = self._ids(snapshot, entry)
+                    fresh[key] = self._ids(snapshot, binding, misses_expire=True)
                 if node_id in fresh[key]:
-                    grouped.setdefault(entry.definition_id, []).append(entry.page_path)
+                    grouped.setdefault(binding.group_key, []).append(binding)
             matches = [
-                self._match(self.catalogue.definitions[definition_id], paths)
-                for definition_id, paths in grouped.items()
+                self._match(self.catalogue.definitions[members[0].definition_id], members)
+                for members in grouped.values()
             ]
             return {
-                "definitions": sorted(matches, key=lambda m: (m["file"], m["line"])),
+                "definitions": sorted(matches, key=lambda m: (m["file"], m["line"], m["id"])),
                 "errors": self.catalogue.errors,
-                "pageCount": len({entry.page_class for entry in self.catalogue.entries}),
+                "pageCount": len({binding.page_class for binding in self.catalogue.bindings}),
                 "appRunning": True,
             }
 
+    def evaluate(
+        self,
+        app: Any,
+        node_id: str,
+        info: ElementInfo,
+        *,
+        node: Any = None,
+        fresh: bool = False,
+        max_seconds: float = DEFAULT_EVALUATE_SECONDS,
+    ) -> Evaluation:
+        """What the catalogue says about one node: exact matches and why the others did not match.
+
+        The node is described by its runtime id (``node_id``), its properties (``info``) and, when
+        the caller has it, the live control (``node``: a peerless WPF object is recognised by
+        identity, not by id text). Resolutions are made now (``fresh``) or taken from the cache
+        when they are still trustworthy: the epoch is unchanged, the sources are unchanged and
+        every control a cached resolution found still exists. Nothing is resolved after
+        ``max_seconds``; those candidates are reported ``pending`` and the answer is incomplete.
+        """
+        with runtime.config_scope(self.cfg):
+            snapshot = _SnapshotApp(app) if app is not None else None
+            self._ensure_fresh(snapshot, sources=True)
+            assert self.catalogue is not None
+            catalogue = self.catalogue
+            page_count = len({binding.page_class for binding in catalogue.bindings})
+            if app is None:
+                return Evaluation(
+                    total=len(catalogue.bindings),
+                    errors=tuple(catalogue.errors),
+                    app_running=False,
+                    revision=catalogue.revision,
+                    generation=self._generation,
+                    epoch=self.epoch_token(),
+                    page_count=page_count,
+                )
+            if fresh:
+                self._forget()
+            self._made.clear()
+            mark = self._resolution_generation
+
+            def scan() -> Evaluation:
+                deadline = time.monotonic() + max_seconds
+                return self._scan(snapshot, node_id, info, node, deadline, page_count, _Shared())
+
+            result = scan()
+            if self._resolution_generation != mark:
+                # A control vanished while the scan used the cache: the first pass mixed old and
+                # new resolutions, so make the second from scratch.
+                result = scan()
+            return result
+
+    def evaluate_nodes(
+        self,
+        app: Any,
+        nodes: Sequence[tuple[str, ElementInfo, Any]],
+        *,
+        fresh: bool = False,
+        max_seconds: float = DEFAULT_EVALUATE_SECONDS,
+    ) -> BatchEvaluation:
+        """What the catalogue says about each of ``nodes`` (runtime id, properties, control).
+
+        Each definition is resolved at most once for the whole batch and nothing is resolved after
+        ``max_seconds``: a node with an unresolved candidate reports it ``pending``. The budget
+        covers resolving, not importing the pages.
+        """
+        with runtime.config_scope(self.cfg):
+            snapshot = _SnapshotApp(app) if app is not None else None
+            self._ensure_fresh(snapshot, sources=True)
+            assert self.catalogue is not None
+            catalogue = self.catalogue
+            if app is None:
+                return BatchEvaluation(
+                    total=len(catalogue.bindings),
+                    errors=tuple(catalogue.errors),
+                    app_running=False,
+                    revision=catalogue.revision,
+                    epoch=self.epoch_token(),
+                )
+            page_count = len({binding.page_class for binding in catalogue.bindings})
+            if fresh:
+                self._forget()
+
+            def scan_all() -> tuple[Evaluation, ...]:
+                self._made.clear()
+                shared = _Shared()
+                deadline = time.monotonic() + max_seconds
+                return tuple(
+                    self._scan(snapshot, node_id, info, node, deadline, page_count, shared)
+                    for node_id, info, node in nodes
+                )
+
+            mark = self._resolution_generation
+            found = scan_all()
+            if self._resolution_generation != mark:
+                found = scan_all()  # a control vanished during the first pass, as in evaluate
+            return BatchEvaluation(
+                nodes=found,
+                total=len(catalogue.bindings),
+                errors=tuple(catalogue.errors),
+                revision=catalogue.revision,
+                epoch=self.epoch_token(),
+            )
+
+    def _scan(
+        self,
+        app: Any,
+        node_id: str,
+        info: ElementInfo,
+        node: Any,
+        deadline: float,
+        page_count: int,
+        shared: _Shared,
+    ) -> Evaluation:
+        assert self.catalogue is not None
+        catalogue = self.catalogue
+        exact: dict[tuple[Any, ...], list[_Binding]] = {}
+        other: dict[tuple[Any, ...], tuple[str, list[_Binding], Failure | None, int | None]] = {}
+        contains: dict[tuple[Any, ...], bool | None] = {}
+        considered = 0
+        pending = 0
+        cached = False
+        oldest: float | None = None
+        seen = shared.seen
+        for binding in self._candidates(info, self._kinds(info)):
+            considered += 1
+            key = binding.resolution_key
+            if key in seen and key in self._resolved:
+                pass  # resolved or probed earlier in this pass
+            elif self._usable(key, force=True, misses_expire=True):
+                stamp = self._resolved_at.get(key)
+                if stamp is not None and key not in self._made:
+                    cached = True
+                    oldest = stamp if oldest is None else min(oldest, stamp)
+                seen.add(key)
+            elif time.monotonic() >= deadline:
+                pending += 1
+                group = other.setdefault(
+                    (binding.group_key, "pending"), ("pending", [], None, None)
+                )
+                group[1].append(binding)
+                continue
+            else:
+                self._resolved.pop(key, None)  # an expired miss is resolved again
+                self._ids(app, binding)
+                seen.add(key)
+            if self._is_node(key, node_id, node):
+                exact.setdefault(binding.group_key, []).append(binding)
+                continue
+            ids = self._resolved[key]
+            failure = self._failures.get(key)
+            if ids:
+                reason, count = "resolved-elsewhere", len(ids)
+            elif failure is not None:
+                reason, count = failure.kind, failure.match_count
+            else:
+                reason, count = "unresolved", None
+            slot = (binding.group_key, reason)
+            group = other.setdefault(slot, (reason, [], failure if not ids else None, count))
+            group[1].append(binding)
+            if reason == "ambiguous" and slot not in contains:
+                if key not in shared.listed:
+                    shared.listed[key] = self._ambiguous_matches(app, binding)
+                contains[slot] = self._contains(shared.listed[key], node_id, node)
+
+        def projected(members: list[_Binding]) -> dict[str, Any]:
+            built = tuple(id(member) for member in members)
+            if built not in shared.matches:
+                declaration = catalogue.definitions[members[0].definition_id]
+                shared.matches[built] = self._match(declaration, members)
+            return shared.matches[built]
+
+        exact_matches = sorted(
+            (projected(members) for members in exact.values()),
+            key=lambda m: (m["file"], m["line"], m["id"]),
+        )
+        candidates = sorted(
+            (
+                CandidateMatch(
+                    reason,
+                    projected(members),
+                    failure,
+                    count if reason == "resolved-elsewhere" else None,
+                    contains.get(slot),
+                    members[0].prefilter.fit(),
+                )
+                for slot, (reason, members, failure, count) in other.items()
+            ),
+            key=lambda c: (c.match["file"], c.match["line"], c.match["id"], c.reason),
+        )
+        return Evaluation(
+            exact=tuple(exact_matches),
+            candidates=tuple(candidates),
+            considered=considered,
+            total=len(catalogue.bindings),
+            pending=pending,
+            errors=tuple(catalogue.errors),
+            app_running=True,
+            cached=cached,
+            cache_age=None if oldest is None else max(0.0, time.time() - oldest),
+            revision=catalogue.revision,
+            generation=self._generation,
+            epoch=self.epoch_token(),
+            resolutions=len(self._resolved),
+            page_count=page_count,
+        )
+
+    def _is_node(self, key: Any, node_id: str, node: Any) -> bool:
+        """Whether the resolution under ``key`` is the node (by id, or by identity for a WPF
+        object, whose id text depends on how the object was handed out)."""
+        if node_id in self._resolved[key]:
+            return True
+        if node is None:
+            return False
+        from wintestkit.backends.element import WpfElement
+
+        if not isinstance(node, WpfElement):
+            return False
+        for element in self._elements.get(key, ()):
+            try:
+                if element.same_as(node):
+                    return True
+            except Exception:
+                log.debug("could not compare a resolved control", exc_info=True)
+        return False
+
+    def _ambiguous_matches(self, app: Any, binding: _Binding) -> tuple[Any, ...] | None:
+        """The controls an ambiguous definition matches; ``None`` when they cannot be listed."""
+        from wintestkit.engine.resolve import Scope, resolve_all
+
+        try:
+            with quiet_diagnostics():
+                chain, bound, _mount_only = _bind(binding.page_class(app), binding.attribute)
+                scope = Scope(app, scope_window(chain[-1].page))
+                return tuple(resolve_all(scope, bound.locator))
+        except Exception:
+            log.debug("could not list the matches of %s", binding.page_path, exc_info=True)
+            return None
+
     @staticmethod
-    def _match(definition: _Definition, paths: list[str]) -> dict[str, Any]:
-        unique = list(dict.fromkeys(paths))
+    def _contains(found: tuple[Any, ...] | None, node_id: str, node: Any) -> bool | None:
+        """Whether the node is among the controls ``found`` (``None``: unknown)."""
+        if found is None:
+            return None
+        from wintestkit.backends.element import WpfElement
+
+        for element in found:
+            if element.runtime_id == node_id:
+                return True
+            if isinstance(node, WpfElement):
+                try:
+                    if element.same_as(node):
+                        return True
+                except Exception:
+                    log.debug("could not compare a matched control", exc_info=True)
+        return False
+
+    def known_paths(self) -> frozenset[tuple[str, str]]:
+        """The ``(page id, path)`` of every binding the runtime catalogue holds."""
+        if self.catalogue is None:
+            return frozenset()
+        return frozenset(
+            (binding.page_id, binding.attribute) for binding in self.catalogue.bindings
+        )
+
+    @staticmethod
+    def _match(declaration: _Declaration, members: list[_Binding]) -> dict[str, Any]:
+        """One match: the shared declaration and the bindings that reach it the same way."""
+        first = members[0]
         data: dict[str, Any] = {
-            "id": definition.id,
-            "qualname": definition.qualname,
-            "kind": definition.kind,
-            "locator": definition.locator,
-            "file": definition.file,
-            "line": definition.line,
-            "pages": unique[:MAX_PAGES_LISTED],
-            "pageCount": len(unique),
+            "id": declaration.id,
+            "qualname": declaration.qualname,
+            "kind": declaration.kind,
+            "locator": first.locator,
+            "file": declaration.file,
+            "line": declaration.line,
+            "pages": [binding.page_path for binding in members[:MAX_PAGES_LISTED]],
+            "pageCount": len(members),
+            "bindings": [binding.to_dict() for binding in members[:MAX_BINDINGS_LISTED]],
+            "bindingsTruncated": len(members) > MAX_BINDINGS_LISTED,
         }
-        if definition.element_type:
-            data["elementType"] = definition.element_type
-        if definition.range is not None:
-            data["range"] = definition.range
+        _put_scope(data, first.window, first.override, first.window_override)
+        if declaration.element_type:
+            data["elementType"] = declaration.element_type
+        if declaration.range is not None:
+            data["range"] = declaration.range
         return data
 
     def covered_nodes(
@@ -403,6 +1201,9 @@ class Coverage:
         budget: float = DEFAULT_BUDGET_SECONDS,
     ) -> dict[str, Any]:
         """For each node id, how many definitions resolve to it, resolving as little as possible.
+
+        ``count`` is the distinct declarations and ``bindingCount`` the accessible paths whose own
+        resolution is the node; a path that resolves elsewhere is not counted.
 
         Stops starting new resolutions once ``budget`` seconds are spent; the node ids it could
         not finish are returned as ``pending`` so the caller can ask again.
@@ -417,19 +1218,25 @@ class Coverage:
             pending: list[str] = []
             for node_id, info in nodes.items():
                 defined: dict[str, None] = {}  # distinct definitions, in catalogue order
+                bindings = 0
                 complete = True
-                for entry in self._candidates(info, self._kinds(info)):
-                    key = entry.resolution_key
-                    if key not in self._resolved:
+                for binding in self._candidates(info, self._kinds(info)):
+                    key = binding.resolution_key
+                    if not self._usable(key):
                         if time.monotonic() >= deadline:
                             complete = False
                             continue
-                        self._ids(snapshot, entry)
+                        self._ids(snapshot, binding)
                     if node_id in self._resolved[key]:
-                        defined[entry.definition_id] = None
+                        defined[binding.definition_id] = None
+                        bindings += 1
                 if defined:
                     first = self.catalogue.definitions[next(iter(defined))].qualname
-                    covered[node_id] = {"count": len(defined), "first": first}
+                    covered[node_id] = {
+                        "count": len(defined),
+                        "bindingCount": bindings,
+                        "first": first,
+                    }
                 if not complete:
                     pending.append(node_id)
             return {"covered": covered, "pending": pending}

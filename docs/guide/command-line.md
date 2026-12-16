@@ -5,6 +5,31 @@ These commands find and check controls from any terminal, without VS Code. Run `
 controls; [running tests](running-tests.md) covers `wtk run` and reports, and
 [troubleshooting](troubleshooting.md) covers `wtk doctor`.
 
+## Find and reuse existing code
+
+See [working with coding agents](coding-agents.md) for a complete workflow and JSON evidence.
+`wtk describe FILE::Page --json`, `wtk find TEXT --json` and `wtk flow list --json` read
+source offline without imports. `find` accepts `--automation-id`, `--name`, `--type`, `--page`,
+`--component`, `--intent`, `--kind`, `--limit` and `--max-bindings`.
+
+`wtk inspect --nodes --json` returns live controls and references; add `--objects` for the WPF
+tree or filter with `--window`, `--search`, `--automation-id`, `--name`, `--type` and
+`--class-name`. `--depth`, `--max-nodes` and `--limit` bound inspection. Use a returned reference
+with `wtk locate --ref REF --json` and `wtk suggest --ref REF --json` to find, repair or propose
+definitions. Both import project pages and inspect the app. `--fresh` resolves again and
+`--max-seconds` limits lookup; `suggest --new` requests a suggestion even when reuse is possible.
+`wtk coverage --json` imports pages and reports coverage of inspected controls; `--page`, `--ref`,
+`--objects`, `--depth`, `--max-nodes`, `--budget` and `--limit` scope or bound it.
+
+`wtk flow run FILE::name --arg NAME=VALUE --json` executes trusted project code and drives the
+app. Re-inspect after running a flow. `wtk init --agents-md` optionally adds a marked skill and
+guide pointer to `AGENTS.md`; `--force` updates the marked block while preserving other content.
+
+`wtk usages FILE::Page.member --json` shows impact before a shared change. `wtk duplicates --json`
+compares source; `--live` imports pages and inspects the app. `wtk lint --strict` includes warnings
+in its exit status, and `wtk unused --json` estimates unused definitions. `wtk mcp --stdio` serves
+optional agent tools; see the guide for permissions and installation.
+
 ## Check and highlight page elements
 
 `wtk highlight` and `wtk check` take a target: a page file, a page class or one element.
@@ -39,7 +64,8 @@ wtk inspect --at 400,300 --json
 
 - `--window TITLE` or `--window /REGEX/` selects a window, and `--all-windows` inspects every
   window of the app. `--depth N` bounds the tree (0 to 50, default 12).
-- `--json` prints a tree object, or a `windows` array with `--all-windows`.
+- Unfiltered `--json` prints a tree object, or a `windows` array with `--all-windows`.
+  With `--nodes`, `--objects` or a filter it prints a flat agent document with references.
 - `--at X,Y` reports the element at a point and its ancestors, nearest first, with their supported
   patterns. Coordinates are physical screen pixels; write `--at=-100,200` for a negative one. A
   point outside the configured app fails without inspecting another process. `--at` and the window

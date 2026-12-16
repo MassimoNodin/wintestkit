@@ -176,7 +176,11 @@ def test_check_json_and_exit_status(
     result = CheckResult(status, 0, qualname="Main.ok", locator='Button[Name="OK"]')
     monkeypatch.setattr(targets, "check_page", lambda *args: [result])
     assert invoke(command_setup, "check", "main.py::Main", "--json") == code
-    assert json.loads(capsys.readouterr().out) == {"results": [result.to_dict()]}
+    document = json.loads(capsys.readouterr().out)
+    assert document["results"] == [result.to_dict()]
+    assert document["command"] == "check" and document["status"] == "ok"
+    assert document["target"] == "main.py::Main" and document["targetKind"] == "page"
+    assert document["passed"] is (code == 0)
 
 
 def test_check_summary_counts_broken_moved_and_exits_nonzero(
@@ -255,3 +259,55 @@ def test_check_reports_indexed_multiple_matches() -> None:
     assert "1 of 3 matches; index 0 picks it" in format_results([result])
     assert summary([result]) == "1 found (1 picked by index from several matches), 0 broken/moved"
     assert result.to_dict()["matchCount"] == 3
+
+
+def test_check_json_file_target_and_target_errors(
+    command_setup: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = CheckResult("found", 0, qualname="Main.ok", locator="OK")
+    monkeypatch.setattr(targets, "check_page", lambda *args: [result])
+    assert invoke(command_setup, "check", "main.py", "--json") == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document["target"] == "main.py" and document["targetKind"] == "file"
+    monkeypatch.setattr(targets.ModuleLoader, "pages_in", lambda *args: {})
+    assert invoke(command_setup, "check", "main.py", "--json") == 2
+    document = json.loads(capsys.readouterr().out)
+    assert document["status"] == "error" and document["error"]["code"] == "target"
+    assert document["error"]["message"] == "main.py defines no pages"
+
+
+def test_check_dispatches_element_targets_to_the_single_element_check(
+    command_setup: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def names_an_element(self: Any, target: Any) -> None:
+        raise targets.NotAPageError("an element, not a page")
+
+    seen: list[Any] = []
+
+    def check(app: Any, loader: Any, target: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append((target.qualname, args, kwargs))
+        result = CheckResult("found", 0, qualname=target.qualname, locator="Plus", match_count=1)
+        return targets.ElementCheck(result)
+
+    monkeypatch.setattr(targets.ModuleLoader, "get_page", names_an_element)
+    monkeypatch.setattr(
+        targets.ModuleLoader,
+        "classify",
+        lambda self, target: targets.TargetClass("element", "main.py::Main.ok", object, "ok"),
+    )
+    monkeypatch.setattr(targets, "check_element", check)
+    monkeypatch.setattr(
+        targets, "check_page", lambda *args: pytest.fail("an element must not check its page")
+    )
+    assert invoke(command_setup, "check", "main.py::Main.ok", "--json") == 0
+    document = json.loads(capsys.readouterr().out)
+    assert document["targetKind"] == "element" and document["target"] == "main.py::Main.ok"
+    expected = {"status": "found", "durationMs": 0.0, "qualname": "Main.ok", "matchCount": 1}
+    assert document["results"] == [expected]
+    assert seen == [("Main.ok", (), {})]
+    assert invoke(command_setup, "check", "main.py::Main.ok") == 0
+    assert capsys.readouterr().out.splitlines() == ["✓ Main.ok  Plus", "found"]

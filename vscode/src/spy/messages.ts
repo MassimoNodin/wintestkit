@@ -62,7 +62,8 @@ export type SpyRequest =
   /** The width the user gave the Objects pane; null forgets it and returns to the default split. */
   | { type: "treeWidth"; width: number | null }
   | { type: "openPreview"; view: "element" | "window"; dataUrl: string }
-  | { type: "openDefinition"; id: string };
+  /** `index` is the match's place in the last `definitions` message (ids repeat across mounts); `target` opens the mount keyword instead of the shared member. */
+  | { type: "openDefinition"; id: string; index?: number; target?: "override" | "windowOverride" };
 export type SpyResponse =
   | { type: "managedReadComplete" }
   | { type: "helperReadResult"; nodeId: string; name: string; value?: string | boolean | null; error?: string }
@@ -236,9 +237,16 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
   if (
     message.type === "openDefinition" &&
     typeof message.id === "string" &&
-    message.id.length <= 2048
+    message.id.length <= 2048 &&
+    (message.index === undefined || (Number.isInteger(message.index) && (message.index as number) >= 0 && (message.index as number) < 100_000)) &&
+    (message.target === undefined || message.target === "override" || message.target === "windowOverride")
   )
-    return { type: "openDefinition", id: message.id };
+    return {
+      type: "openDefinition",
+      id: message.id,
+      ...(message.index === undefined ? {} : { index: message.index as number }),
+      ...(message.target === undefined ? {} : { target: message.target }),
+    };
 }
 
 /** Managed messages have a closed shape; identities always come from the host. */

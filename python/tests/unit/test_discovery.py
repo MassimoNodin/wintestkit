@@ -1023,3 +1023,153 @@ def test_discovery_of_generated_positional_locators(tmp_path: Path) -> None:
     assert elements["save"].locator["name"] == "Save"
     assert elements["save"].locator["where"] == {"type:Name@DataContext": "Order"}
     assert not elements["save"].dynamic
+
+
+# -- component mounts -----------------------------------------------------------------------------
+
+MOUNTS = """
+from wintestkit import Button, Element, Page, Window
+
+class Box(Page):
+    root = Element("AutomationId", "left")
+    ok = Button("Name", "OK")
+
+class Bare(Page):
+    label = Button("Name", "Label")
+
+class Main(Page):
+    window = Window("Name", "Main")
+    plain = Box()
+    right = Box(root=Element("AutomationId", "right", within=window_panel))
+    popup = Bare(window=Window("Name", "Popup", process="app.exe"))
+    both = Bare(root=Button("Name", "Both"), window=Window("Name", "Both window"))
+    unknown = Bare(root=make_root(), window=some_window)
+    odd = Bare(1, flavour="x")
+"""
+
+
+def test_child_pages_keep_the_root_and_window_a_mount_writes(tmp_path: Path) -> None:
+    write(tmp_path, "pages.py", MOUNTS)
+    main = next(p for p in discover(tmp_path).pages if p.name == "Main")
+    children = {child.name: child for child in main.children}
+    # A mount with arguments the runtime would reject or that are not read stays out, as before.
+    assert set(children) == {"plain", "right", "popup", "both", "unknown"}
+    assert children["plain"].root is None and children["plain"].window is None
+    assert "root" not in children["plain"].to_dict()
+
+    right = children["right"].root
+    assert right is not None and right.keyword == "root"
+    assert right.element_type == "Element" and right.dynamic  # ``within=`` names an unknown element
+    assert right.locator["automationId"] == "right"
+    line = children["right"].range.start.line
+    assert (right.range.start.line, right.range.end.line) == (line, line)
+    text = dedent(MOUNTS).lstrip("\n").splitlines()[line]
+    assert text[right.range.start.character : right.range.end.character].startswith("root=Element(")
+    assert text[right.range.start.character : right.range.end.character].endswith("window_panel)")
+
+    popup = children["popup"].window
+    assert popup is not None and popup.keyword == "window" and not popup.dynamic
+    assert popup.locator == {
+        "window": {"title": "Popup", "process": "app.exe", "written": {"title": "Name"}}
+    }
+    assert popup.element_type is None
+
+    both = children["both"]
+    assert both.root is not None and both.root.element_type == "Button"
+    assert both.root.locator["name"] == "Both"
+    assert both.window is not None and both.window.locator["window"]["title"] == "Both window"
+
+    unknown = children["unknown"]
+    assert unknown.root is not None and unknown.root.dynamic and unknown.root.locator == {}
+    assert unknown.window is not None and unknown.window.dynamic
+    data = children["right"].to_dict()
+    assert set(data["root"]) == {"range", "locator", "dynamic", "elementType"}
+
+
+def test_mounts_are_found_through_bases_and_aliases(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "pages/base.py",
+        """
+        from wintestkit import Element, Page
+
+        class Part(Page):
+            root = Element("AutomationId", "part")
+
+        Alias = Part
+
+        class Shell(Page):
+            first = Alias()
+        """,
+    )
+    write(
+        tmp_path,
+        "pages/main.py",
+        """
+        from pages import base
+        from pages.base import Alias as Renamed
+        from wintestkit import Element
+
+        class Main(base.Shell):
+            second = Renamed(root=Element("AutomationId", "second"))
+        """,
+    )
+    main = next(p for p in discover(tmp_path).pages if p.name == "Main")
+    assert [(c.name, c.page_id) for c in main.children] == [
+        ("first", "pages/base.py::Part"),
+        ("second", "pages/base.py::Part"),
+    ]
+    assert main.children[1].root is not None
+
+
+def test_modules_below_a_configured_python_path_resolve_by_their_import_name(
+    tmp_path: Path,
+) -> None:
+    write(tmp_path, "wintestkit.yaml", "python_paths: [src]\n")
+    write(
+        tmp_path,
+        "src/shop/pages.py",
+        "from wintestkit import Button, Page\nclass Base(Page):\n    ok = Button('Name', 'OK')\n",
+    )
+    write(
+        tmp_path,
+        "tests/pages.py",
+        "from shop.pages import Base\nclass Child(Base):\n    pass\n",
+    )
+    pages = {page.id: page for page in discover(tmp_path).pages}
+    assert set(pages) == {"src/shop/pages.py::Base", "tests/pages.py::Child"}
+
+
+def test_any_of_and_has_are_read_as_literal_locators(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "pages.py",
+        """
+        import re
+        from wintestkit import Element, Page
+
+        class Items(Page):
+            either = Element("ControlType", "Button", any_of=[("AutomationId", "a"), (["Name", "ControlType"], ["b", "Text"])])
+            holder = Element("ControlType", "Group", has=Element("AutomationId", "inner", index=1))
+            lonely = Element("ControlType", "Group", any_of=[("AutomationId", "only")])
+            computed = Element("ControlType", "Group", any_of=[(NAME, "x"), ("Name", "y")])
+            unknown_has = Element("ControlType", "Group", has=lookup())
+        """,
+    )
+    (page,) = discover(tmp_path).pages
+    elements = {e.name: e for e in page.elements}
+    assert elements["either"].locator["anyOf"] == [
+        {"automationId": "a", "written": {"automationId": "AutomationId"}},
+        {
+            "name": "b",
+            "controlType": "Text",
+            "written": {"name": "Name", "controlType": "ControlType"},
+        },
+    ]
+    assert not elements["either"].dynamic
+    assert elements["holder"].locator["has"]["automationId"] == "inner"
+    assert elements["holder"].locator["has"]["index"] == 1
+    assert not elements["holder"].dynamic
+    for name in ("lonely", "computed", "unknown_has"):
+        assert elements[name].dynamic, name
+        assert "anyOf" not in elements[name].locator and "has" not in elements[name].locator

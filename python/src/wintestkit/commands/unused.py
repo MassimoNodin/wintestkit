@@ -37,6 +37,9 @@ def add_parser(subparsers: Any) -> None:
 def run(args: argparse.Namespace) -> int:
     root = common.resolve_root(args)
     result = discover(root)
+    from wintestkit.inventory import build_inventory
+
+    inventory = build_inventory(root)
     # Parse the project once. Any source syntax/encoding error suppresses positive findings,
     # since a missed reference would otherwise create a false unused marker.
     sources: dict[str, ast.Module] = {}
@@ -54,7 +57,15 @@ def run(args: argparse.Namespace) -> int:
         for element in page.elements:
             definitions_by_name.setdefault(element.name, []).append((page, element))
     used: set[tuple[str, str]] = set()
-    if errors:
+    dynamic = any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in {"getattr", "setattr", "delattr", "vars"}
+        and (len(node.args) < 2 or not isinstance(node.args[1], ast.Constant))
+        for tree in sources.values()
+        for node in ast.walk(tree)
+    )
+    if errors or not inventory.complete or inventory.unknowns or dynamic:
         used.update((page.file, element.name) for page in result.pages for element in page.elements)
     else:
         for page in result.pages:
@@ -108,6 +119,10 @@ def run(args: argparse.Namespace) -> int:
     if args.json or not common.is_tty():
         common.print_json(
             {
+                "complete": not (errors or not inventory.complete or inventory.unknowns or dynamic),
+                "status": "partial"
+                if (errors or not inventory.complete or inventory.unknowns or dynamic)
+                else "ok",
                 "estimate": True,
                 "label": "Static estimate; dynamic references may be missed.",
                 "errors": errors,
@@ -118,4 +133,6 @@ def run(args: argparse.Namespace) -> int:
         print("Unused definitions (static estimate; dynamic references may be missed)")
         for item in candidates:
             print(f"  {item['name']}  {item['file']}:{item['line']}")
+        if errors or not inventory.complete or inventory.unknowns or dynamic:
+            print("Analysis incomplete; dynamic references or unreadable files may hide uses.")
     return common.EXIT_OK

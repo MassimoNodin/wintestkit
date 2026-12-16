@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fakes import FakeElement
+from fakes import FakeApp, FakeElement
 
 from wintestkit import model, object_previews, targets
 from wintestkit.config import load_config
@@ -102,6 +102,90 @@ def test_bad_element_name(project: tuple[ModuleLoader, Path], qualname: str) -> 
     loader, file = project
     with pytest.raises(TargetError):
         loader.get_element(Target(file, qualname))
+
+
+MOUNT_SOURCE = (
+    "from wintestkit import Page, Window, Element\n"
+    "class Box(Page):\n"
+    "    item = Element('Name', 'Item')\n"
+    "class Rooted(Page):\n"
+    "    root = Element('AutomationId', 'Own')\n"
+    "class Outer(Page):\n"
+    "    box = Box(root=Element('AutomationId', 'Inner'))\n"
+    "class Home(Page):\n"
+    "    window = Window('Name', 'Demo')\n"
+    "    box = Box(root=Element('AutomationId', 'BoxPanel'))\n"
+    "    bare = Box()\n"
+    "    rooted = Rooted()\n"
+    "    outer = Outer()\n"
+)
+
+
+@pytest.fixture
+def mounts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[ModuleLoader, Path]]:
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.wintestkit]\nbackend = 'uia'\n[tool.wintestkit.app]\nprocess = 'Demo.exe'\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    package = tmp_path / "mount_target_pages"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    file = package / "main.py"
+    file.write_text(MOUNT_SOURCE, encoding="utf-8")
+    loader = ModuleLoader(load_config(tmp_path))
+    yield loader, file
+    loader._purge_project_modules()
+
+
+def test_root_is_an_element_where_the_mount_or_the_class_supplies_one(
+    mounts: tuple[ModuleLoader, Path],
+) -> None:
+    loader, file = mounts
+    home = loader.get_page(Target(file, "Home"))
+    for qualname, path in [
+        ("Home.box.root", "box.root"),
+        ("Home.outer.box.root", "outer.box.root"),
+        ("Home.rooted.root", "rooted.root"),
+    ]:
+        assert loader.get_element(Target(file, qualname)) == (home, path)
+        classified = loader.classify(Target(file, qualname))
+        assert (classified.kind, classified.page, classified.attribute) == ("element", home, path)
+    assert loader.element_names(home) == [
+        "window",
+        "box.root",
+        "box.item",
+        "bare.item",
+        "rooted.root",
+        "outer.box.root",
+        "outer.box.item",
+    ]
+
+
+def test_root_stays_unavailable_without_any_root(mounts: tuple[ModuleLoader, Path]) -> None:
+    loader, file = mounts
+    with pytest.raises(TargetError, match=r"Box has no element 'root' \(elements: item\)"):
+        loader.get_element(Target(file, "Home.bare.root"))
+    with pytest.raises(targets.UnknownTargetError, match="declares no root of its own"):
+        loader.classify(Target(file, "Home.bare.root"))
+    with pytest.raises(targets.UnknownTargetError, match=r"Did you mean 'item'\?"):
+        loader.classify(Target(file, "Home.box.itme"))
+    # a bare page (no component on the way) has no mount to supply a root
+    with pytest.raises(TargetError):
+        loader.get_element(Target(file, "Home.root"))
+
+
+def test_resolve_target_finds_the_mount_only_root(
+    mounts: tuple[ModuleLoader, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.engine import query
+
+    monkeypatch.setattr(query, "make_condition", lambda **props: props)
+    loader, file = mounts
+    panel = FakeElement("Group", "Panel", automation_id="BoxPanel")
+    app: Any = FakeApp([FakeElement("Window", "Demo", children=[panel])])
+    outcome = targets.resolve_target(app, loader, Target(file, "Home.box.root"))
+    assert outcome.status == "found" and outcome.uia is panel
 
 
 def test_element_is_not_a_page(project: tuple[ModuleLoader, Path]) -> None:

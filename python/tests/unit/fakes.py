@@ -24,10 +24,13 @@ class FakeElement:
         children: list[FakeElement] | None = None,
         rect: Rect | None = DEFAULT_RECT,
         properties: dict[str, Any] | None = None,
+        patterns: tuple[str, ...] | None = None,
     ) -> None:
         _COUNTER[0] += 1
         self.control_type = control_type
         self.properties = properties or {}
+        #: What ``info(with_patterns=True)`` reports as supported patterns (``None``: unknown).
+        self.pattern_names = patterns
         self.name = name
         self.automation_id = automation_id
         self.class_name = class_name
@@ -78,7 +81,7 @@ class FakeElement:
             is_offscreen=self.is_offscreen,
             has_keyboard_focus=self.has_keyboard_focus,
             runtime_id=self.runtime_id,
-            patterns=None,
+            patterns=self.pattern_names if with_patterns else None,
         )
 
     def parent(self) -> FakeElement | None:
@@ -187,3 +190,23 @@ class FakeApp:
             if window.control_type == "Window":
                 return window
         raise AssertionError("no main window in fake app")
+
+
+def stabilize(window: FakeElement, handle: int = 100) -> FakeElement:
+    """Give a tree runtime ids and a window handle that depend only on its shape.
+
+    Two builds of the same tree then look like the same application to a reference made from
+    one of them (fresh objects, same identities).
+    """
+    counter = [0]
+
+    def visit(element: FakeElement) -> None:
+        counter[0] += 1
+        element.runtime_id = f"42.{handle}.{counter[0]}"
+        element.native_window_handle = 0
+        for child in element.children_list:
+            visit(child)
+
+    visit(window)
+    window.native_window_handle = handle
+    return window

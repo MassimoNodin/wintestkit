@@ -12,6 +12,10 @@ structure below exactly; do not invent API. Longer material: [API cheat sheet](r
 [fixing breakages](references/fixing-breakages.md). A complete reference implementation is the
 Calculator example (`examples/calculator-tests` in the WinTestKit repository).
 
+Follow the [reuse-first workflow](references/agent-workflow.md): search flows and intents, inspect
+the effective page and live state, reuse or extend the owning component, check usages before changing
+a shared member, validate all mounts, and run lint and duplicates afterwards. MCP is optional.
+
 ## Project layout
 
 ```text
@@ -53,10 +57,6 @@ Rules:
 
 ## Elements: typed, plain or custom
 
-```python
-from wintestkit import Button, CheckBox, ComboBox, Element, Page, TextBox, Window
-```
-
 - Prefer a **typed element** when a built-in fits: `Button`, `TextBox`, `CheckBox`, `RadioButton`,
   `ComboBox`, `ListBox`, `ListItem`, `DataGrid`, `TreeView`, `TabControl`, `Text`, `Menu`, `ContextMenu`, `Slider`,
   `ScrollBar`, `ProgressBar`, `DatePicker`, `Expander`, `ToggleButton`, `Hyperlink`, `ToolBar`, `StatusBar`. The bound element offers
@@ -84,7 +84,7 @@ self-healing). Choose, in this order:
 4. The **component root** (or, for a lone element, `within=` on a uniquely identifiable container).
    When only the direct children of a container should match, use `panel.Button(...)` /
    `panel.Element(...)` (see the API cheat sheet) instead of `within=` with `depth=1`.
-5. `index=`: last resort; breaks when controls are added or reordered.
+5. Position-based locators are fragile; do not add an arbitrary `index=` to resolve ambiguity.
 
 `Name`, `ClassName`, `AutomationId` accept a string (exact) or a compiled regex (`re.search`).
 Confirm every locator in the Spy (`wtk spy`, Ctrl+Click) or with `wtk inspect` (see below); never
@@ -276,7 +276,8 @@ change; see [references/fixing-breakages.md](references/fixing-breakages.md):
   `window=Window(...)` to the mount);
 - a single element found elsewhere -> declare it on the page of that window or give it `window=`;
 - found in the same window under a different container -> change the component's `root` once;
-- ambiguous (`2 elements match`) -> add a property, then a component root, then `index=`.
+- ambiguous (`2 elements match`) -> inspect the candidates and distinguish them by an observed
+  property or component root.
 
 Never loosen a locator to make a test pass, never add `index=` to hide ambiguity you have not
 understood, and never use found-elsewhere elements through a workaround.

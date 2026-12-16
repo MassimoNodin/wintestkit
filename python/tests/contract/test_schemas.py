@@ -311,9 +311,44 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             "file": "C:/wtk/pages/main.py",
             "line": 12,
             "range": common["Range"],
+            "window": 'Window[Name="Main"]',
+            "override": {
+                "keyword": "root",
+                "file": "C:/wtk/pages/main.py",
+                "line": 20,
+                "range": common["Range"],
+            },
+            "windowOverride": {"keyword": "window", "file": "C:/wtk/pages/main.py", "line": 21},
             "pages": ["MainPage.sign_in", "OtherPage.sign_in"],
             "pageCount": 2,
+            "bindings": [
+                {
+                    "path": "MainPage.sign_in",
+                    "pageId": "pages/main.py::MainPage",
+                    "locator": 'Button[Name="Sign in"]',
+                    "window": 'Window[Name="Main"]',
+                    "override": {"keyword": "root", "file": "C:/wtk/pages/main.py", "line": 20},
+                    "windowOverride": {
+                        "keyword": "window",
+                        "file": "C:/wtk/pages/main.py",
+                        "line": 21,
+                        "range": common["Range"],
+                    },
+                },
+                {
+                    "path": "OtherPage.sign_in",
+                    "pageId": "pages/other.py::OtherPage",
+                    "locator": 'Button[Name="Sign in"]',
+                },
+            ],
+            "bindingsTruncated": False,
         },
+        "DefinitionBinding": {
+            "path": "MainPage.sign_in",
+            "pageId": "pages/main.py::MainPage",
+            "locator": 'Button[Name="Sign in"]',
+        },
+        "DefinitionOverride": {"keyword": "window", "file": "C:/wtk/pages/main.py", "line": 21},
         "DefinitionError": {"file": "C:/wtk/pages/broken.py", "message": "cannot import broken.py"},
         "InspectDefinitionsParams": {"nodeId": node["nodeId"]},
         "InspectDefinitionsResult": {
@@ -329,15 +364,30 @@ def definition_examples() -> dict[str, dict[str, Any]]:
                     "range": common["Range"],
                     "pages": ["MainPage.sign_in", "OtherPage.sign_in"],
                     "pageCount": 2,
+                    "bindings": [
+                        {
+                            "path": "MainPage.sign_in",
+                            "pageId": "pages/main.py::MainPage",
+                            "locator": 'Button[Name="Sign in"]',
+                        },
+                        {
+                            "path": "OtherPage.sign_in",
+                            "pageId": "pages/other.py::OtherPage",
+                            "locator": 'Button[Name="Sign in"]',
+                        },
+                    ],
+                    "bindingsTruncated": False,
                 }
             ],
             "errors": [{"file": "C:/wtk/pages/broken.py", "message": "cannot import broken.py"}],
             "pageCount": 3,
         },
-        "NodeCoverage": {"count": 1, "first": "MainPage.sign_in"},
+        "NodeCoverage": {"count": 1, "bindingCount": 2, "first": "MainPage.sign_in"},
         "InspectCoverageParams": {"nodeIds": [node["nodeId"]]},
         "InspectCoverageResult": {
-            "covered": {node["nodeId"]: {"count": 1, "first": "MainPage.sign_in"}},
+            "covered": {
+                node["nodeId"]: {"count": 1, "bindingCount": 2, "first": "MainPage.sign_in"}
+            },
             "pending": ["1.2.3"],
         },
         "SpyRepickParams": {"x": 1, "y": 2},
@@ -384,6 +434,17 @@ def definition_examples() -> dict[str, dict[str, Any]]:
                 "pageId": "pages/boxes.py::AddressBox",
                 "range": discovery["pages"][0]["range"],
                 "nameRange": discovery["pages"][0]["nameRange"],
+                "root": {
+                    "range": discovery["pages"][0]["range"],
+                    "locator": discovery["pages"][0]["elements"][0]["locator"],
+                    "dynamic": False,
+                    "elementType": "Element",
+                },
+            },
+            "MountOverride": {
+                "range": discovery["pages"][0]["range"],
+                "locator": {"window": {"title": "Edit Customer"}},
+                "dynamic": False,
             },
             "DiscoveryError": discovery["errors"][0],
         },

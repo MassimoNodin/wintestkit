@@ -94,3 +94,51 @@ def test_every_feature_validates(tmp_path: Path, validate: Validate) -> None:
 def test_empty_results_validate(tmp_path: Path, validate: Validate, source: str) -> None:
     (tmp_path / "test_empty.py").write_text(source, encoding="utf-8")
     validate("discovery.schema.json", "DiscoveryResult", discover(tmp_path).to_dict())
+
+
+def test_mount_overrides_validate(tmp_path: Path, validate: Validate) -> None:
+    source = """
+        from wintestkit import Element, Page, Window
+
+        class Box(Page):
+            root = Element("AutomationId", "left")
+
+        class Main(Page):
+            left = Box()
+            right = Box(root=Element("AutomationId", "right"), window=Window("Name", "Popup"))
+            odd = Box(root=make_root(), window=some_window)
+        """
+    path = tmp_path / "pages.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(dedent(source).lstrip("\n"), encoding="utf-8")
+    payload = discover(tmp_path).to_dict()
+    validate("discovery.schema.json", "DiscoveryResult", payload)
+    main = next(page for page in payload["pages"] if page["name"] == "Main")
+    children = {child["name"]: child for child in main["children"]}
+    assert "root" not in children["left"] and "window" not in children["left"]
+    assert children["right"]["root"]["locator"]["automationId"] == "right"
+    assert children["right"]["root"]["elementType"] == "Element"
+    assert children["right"]["window"]["locator"]["window"]["title"] == "Popup"
+    assert children["odd"]["root"] == {
+        "range": children["odd"]["root"]["range"],
+        "locator": {},
+        "dynamic": True,
+    }
+    assert children["odd"]["window"]["dynamic"] is True
+
+
+def test_any_of_and_has_locators_validate(tmp_path: Path, validate: Validate) -> None:
+    source = """
+        from wintestkit import Element, Page
+
+        class P(Page):
+            a = Element("ControlType", "Group", any_of=[("AutomationId", "x"), ("Name", "y")])
+            b = Element("ControlType", "Group", has=Element("AutomationId", "inner"))
+        """
+    path = tmp_path / "pages.py"
+    path.write_text(dedent(source).lstrip("\n"), encoding="utf-8")
+    payload = discover(tmp_path).to_dict()
+    validate("discovery.schema.json", "DiscoveryResult", payload)
+    elements = {e["name"]: e for e in payload["pages"][0]["elements"]}
+    assert len(elements["a"]["locator"]["anyOf"]) == 2
+    assert elements["b"]["locator"]["has"]["automationId"] == "inner"

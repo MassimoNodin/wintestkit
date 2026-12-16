@@ -117,6 +117,8 @@ tests run, so it can't run headless. The agent supports WPF and WinForms on .NET
 
 ## Get started
 
+For agent-assisted test development and the optional MCP extra, see [working with coding agents](docs/guide/coding-agents.md).
+
 This walkthrough takes you from installation to a basic test suite against **your own
 application**. No example applications or application binaries are bundled. The
 [Calculator example](examples/calculator-tests) demonstrates page models, reusable navigation

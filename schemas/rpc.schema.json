@@ -790,7 +790,34 @@
     "SuggestLocatorResult": {
       "$ref": "rpc.schema.json#/$defs/Suggestion"
     },
+    "DefinitionOverride": {
+      "description": "Where a mount writes the root= or window= keyword that replaces the component's own.",
+      "type": "object",
+      "properties": {
+        "keyword": { "enum": ["root", "window"] },
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "range": { "$ref": "common.schema.json#/$defs/Range" }
+      },
+      "required": ["keyword", "file", "line"],
+      "additionalProperties": false
+    },
+    "DefinitionBinding": {
+      "description": "One accessible path that reaches a definition, as bound at that path.",
+      "type": "object",
+      "properties": {
+        "path": { "type": "string" },
+        "pageId": { "type": "string" },
+        "locator": { "type": "string" },
+        "window": { "type": "string" },
+        "override": { "$ref": "rpc.schema.json#/$defs/DefinitionOverride" },
+        "windowOverride": { "$ref": "rpc.schema.json#/$defs/DefinitionOverride" }
+      },
+      "required": ["path", "pageId", "locator"],
+      "additionalProperties": false
+    },
     "DefinitionMatch": {
+      "description": "A definition and the paths that reach it with one effective locator and scope. The shared member is at file/line/range; locator, window and override describe the binding, so they are true of every listed path.",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -798,13 +825,32 @@
         "kind": { "enum": ["element", "elements", "window"] },
         "elementType": { "type": "string" },
         "locator": { "type": "string" },
+        "window": { "type": "string" },
         "file": { "type": "string" },
         "line": { "type": "integer", "minimum": 1 },
         "range": { "$ref": "common.schema.json#/$defs/Range" },
+        "override": { "$ref": "rpc.schema.json#/$defs/DefinitionOverride" },
+        "windowOverride": { "$ref": "rpc.schema.json#/$defs/DefinitionOverride" },
         "pages": { "type": "array", "items": { "type": "string" } },
-        "pageCount": { "type": "integer", "minimum": 1 }
+        "pageCount": { "type": "integer", "minimum": 1 },
+        "bindings": {
+          "type": "array",
+          "items": { "$ref": "rpc.schema.json#/$defs/DefinitionBinding" }
+        },
+        "bindingsTruncated": { "type": "boolean" }
       },
-      "required": ["id", "qualname", "kind", "locator", "file", "line", "pages", "pageCount"],
+      "required": [
+        "id",
+        "qualname",
+        "kind",
+        "locator",
+        "file",
+        "line",
+        "pages",
+        "pageCount",
+        "bindings",
+        "bindingsTruncated"
+      ],
       "additionalProperties": false
     },
     "DefinitionError": {
@@ -847,9 +893,10 @@
       "type": "object",
       "properties": {
         "count": { "type": "integer", "minimum": 1 },
+        "bindingCount": { "type": "integer", "minimum": 1 },
         "first": { "type": "string" }
       },
-      "required": ["count", "first"],
+      "required": ["count", "bindingCount", "first"],
       "additionalProperties": false
     },
     "InspectCoverageParams": {

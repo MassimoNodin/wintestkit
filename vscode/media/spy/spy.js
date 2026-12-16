@@ -407,6 +407,18 @@
     marker.setAttribute("aria-label", marker.title);
     if (!existing) entry.label.append(marker);
   };
+  // "Bound as ... in ..." and the paths a match lists, for a definition's tooltip (empty without them).
+  const boundDetails = (definition) => {
+    let text = "";
+    if (definition.locator)
+      text += "\n  Bound as " + definition.locator + (definition.window ? " in " + definition.window : "");
+    const pages = definition.pages || [];
+    if (pages.length) {
+      const more = (definition.pageCount || pages.length) - pages.length;
+      text += "\n  Reached as " + pages.join(", ") + (more > 0 ? " and " + more + " more" : "");
+    }
+    return text;
+  };
   const definitionsStatus = (text) => {
     element("definitions-status").textContent = text;
   };
@@ -452,14 +464,15 @@
     }
     const errors = message.errors || [];
     // One row per file: definitions in the same file share it (the first, by line, is opened).
+    // A match keeps its place in the message: two paths of one declaration may be bound differently.
     const files = new Map();
-    for (const definition of message.definitions || []) {
+    (message.definitions || []).forEach((definition, index) => {
       const group = files.get(definition.file) || [];
-      group.push(definition);
+      group.push({ definition, index });
       files.set(definition.file, group);
-    }
+    });
     for (const [path, group] of files) {
-      group.sort((a, b) => a.line - b.line);
+      group.sort((a, b) => a.definition.line - b.definition.line || a.index - b.index);
       const segments = path.split(/[\\/]/);
       const name = segments.pop();
       const folder = segments.pop();
@@ -467,7 +480,10 @@
       const button = document.createElement("button");
       button.className = "definition secondary";
       button.title = group
-        .map((d) => "Open " + d.qualname + " (" + name + ":" + d.line + ")")
+        .map(
+          ({ definition: d }) =>
+            "Open " + d.qualname + " (" + name + ":" + d.line + ")" + boundDetails(d),
+        )
         .join("\n");
       const icon = document.createElement("span");
       icon.className = "file-icon";
@@ -488,16 +504,43 @@
       }
       const caption = document.createElement("span");
       caption.className = "definition-caption";
-      caption.textContent = group.map((d) => d.qualname).join(", ");
+      caption.textContent = [
+        ...new Set(group.map(({ definition: d }) => d.qualname)),
+      ].join(", ");
       text.append(title, caption);
+      // What each match is bound to here: a component mounted twice has one declaration, two locators.
+      for (const { definition: d } of group) {
+        if (!d.locator) continue;
+        const bound = document.createElement("span");
+        bound.className = "definition-locator";
+        bound.textContent = d.locator;
+        bound.title = boundDetails(d).trim();
+        text.append(bound);
+      }
       const open = document.createElement("span");
       open.className = "definition-open codicon codicon-go-to-file";
       open.setAttribute("aria-hidden", "true");
       button.append(icon, text, open);
       button.addEventListener("click", () =>
-        post("openDefinition", { id: group[0].id }),
+        post("openDefinition", { id: group[0].definition.id, index: group[0].index }),
       );
       item.append(button);
+      // A mount that replaces the root or window is edited at the mount, not at the shared member.
+      for (const { definition: d, index } of group)
+        for (const key of ["override", "windowOverride"]) {
+          const written = d[key];
+          if (!written || (written.file === d.file && written.line === d.line)) continue;
+          const open = document.createElement("button");
+          open.className = "definition-override secondary";
+          const place = written.file.split(/[\\/]/).pop() + ":" + written.line;
+          open.textContent = written.keyword + "= written at " + place;
+          open.title =
+            "Open the " + written.keyword + "= that " + (d.pages[0] || d.qualname) + " is mounted with (" + place + ")";
+          open.addEventListener("click", () =>
+            post("openDefinition", { id: d.id, index, target: key }),
+          );
+          item.append(open);
+        }
       list.append(item);
     }
     const parts = [];

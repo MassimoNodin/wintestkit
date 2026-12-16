@@ -19,12 +19,13 @@ from wintestkit.errors import ConfigError
 def add_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser("init", help="create a WinTestKit project")
     parser.add_argument("directory", nargs="?", metavar="DIR")
+    parser.add_argument("--agents-md", action="store_true", help="add a skill pointer to AGENTS.md")
     parser.add_argument("--app", metavar="PATH")
     parser.add_argument("--args", default="", metavar="ARGS", help="application launch arguments")
     parser.add_argument(
         "--force",
         action="store_true",
-        help="replace existing starter Python files and the agent skill",
+        help="replace starter Python files and the agent skill; update the marked AGENTS.md block",
     )
     parser.set_defaults(handler=run)
 
@@ -53,6 +54,38 @@ def _write(path: Path, text: str, *, force: bool) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     print(f"Created {path}")
+
+
+_AGENTS_START = "<!-- wintestkit:begin -->"
+_AGENTS_END = "<!-- wintestkit:end -->"
+_AGENTS_BLOCK = (
+    f"{_AGENTS_START}\n"
+    "For WinTestKit tests, follow `.claude/skills/wintestkit-tests/SKILL.md` and the "
+    "[coding agents guide](https://github.com/MassimoNodin/wintestkit/blob/master/docs/guide/coding-agents.md).\n"
+    f"{_AGENTS_END}"
+)
+
+
+def _write_agents_pointer(path: Path, *, force: bool) -> None:
+    original = path.read_bytes() if path.exists() else b""
+    start, end = _AGENTS_START.encode(), _AGENTS_END.encode()
+    newline = b"\r\n" if b"\r\n" in original else b"\n"
+    block = _AGENTS_BLOCK.encode().replace(b"\n", newline)
+    if start in original or end in original:
+        if not force or original.count(start) != 1 or original.count(end) != 1:
+            return
+        first, last = original.index(start), original.index(end)
+        if last < first:
+            return
+        updated = original[:first] + block + original[last + len(end) :]
+    else:
+        separator = (
+            b"" if not original else (newline if original.endswith(newline) else newline * 2)
+        )
+        updated = original + separator + block + newline
+    if updated != original:
+        path.write_bytes(updated)
+        print(f"Updated {path}" if original else f"Created {path}")
 
 
 def _starter_process(root: Path, app_path: Path | None) -> str:
@@ -142,6 +175,8 @@ def run(args: argparse.Namespace) -> int:
         _write(root / relative, content, force=args.force)
     for relative, text in skill_files().items():
         _write(root / ".claude/skills/wintestkit-tests" / relative, text, force=args.force)
+    if args.agents_md:
+        _write_agents_pointer(root / "AGENTS.md", force=args.force)
     ignore_path = root / ".gitignore"
     old_ignore = ignore_path.read_bytes() if ignore_path.exists() else None
     ensure_local_ignores(root)

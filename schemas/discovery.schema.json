@@ -171,9 +171,29 @@
         "name": { "type": "string" },
         "pageId": { "type": "string" },
         "range": { "$ref": "common.schema.json#/$defs/Range" },
-        "nameRange": { "$ref": "common.schema.json#/$defs/Range" }
+        "nameRange": { "$ref": "common.schema.json#/$defs/Range" },
+        "root": { "$ref": "discovery.schema.json#/$defs/MountOverride" },
+        "window": { "$ref": "discovery.schema.json#/$defs/MountOverride" }
       },
       "required": ["name", "pageId", "range", "nameRange"],
+      "additionalProperties": false
+    },
+    "MountOverride": {
+      "description": "The root= or window= keyword of a component mount: replaces the component's root or window for that one use. range covers the keyword as written (root=Element(...)), the place to edit. locator is the overriding locator as an element declaration's (a root's locator, or {\"window\": {...}} for a window), empty when it cannot be read statically.",
+      "type": "object",
+      "properties": {
+        "range": { "$ref": "common.schema.json#/$defs/Range" },
+        "locator": { "$ref": "common.schema.json#/$defs/LocatorData" },
+        "dynamic": {
+          "description": "True when some part of the override is not a literal and was not read.",
+          "type": "boolean"
+        },
+        "elementType": {
+          "type": "string",
+          "description": "The class the root is declared with. Absent for windows and for values that are not a call."
+        }
+      },
+      "required": ["range", "locator", "dynamic"],
       "additionalProperties": false
     },
     "ElementEntry": {

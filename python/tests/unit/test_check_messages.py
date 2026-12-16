@@ -56,3 +56,23 @@ def test_inspector_failure(code: str) -> None:
     assert result.code == code and result.actions == expected.actions
     assert code not in result.message and "failure" not in result.message
     assert result.to_dict()["actions"] == expected.actions
+
+
+def test_element_check_text_formats() -> None:
+    from wintestkit.commands.check import element_summary, format_element
+    from wintestkit.targets import CheckResult, ElementCheck
+
+    found = ElementCheck(CheckResult("found", 0, qualname="P.rows", locator="Rows", match_count=3))
+    assert format_element(found) == "✓ P.rows  Rows (1 of 3 matches; index None picks it)"
+    collection = ElementCheck(found.result, collection=True)
+    assert format_element(collection) == "✓ P.rows  Rows (3 matches)"
+    assert element_summary(collection) == "found (3 matches)"
+    assert element_summary(found) == "found"
+    twins = ElementCheck(CheckResult("ambiguous", 0, qualname="P.t", match_count=2))
+    assert element_summary(twins) == "ambiguous: 2 matches"
+    assert element_summary(ElementCheck(CheckResult("ambiguous", 0))) == "ambiguous"
+    assert element_summary(ElementCheck(CheckResult("not_found", 0))) == "not found"
+    assert element_summary(ElementCheck(CheckResult("not_responding", 0))) == (
+        "application not responding"
+    )
+    assert element_summary(ElementCheck(CheckResult("error", 0))) == "error"

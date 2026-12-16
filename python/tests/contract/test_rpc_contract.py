@@ -21,6 +21,50 @@ def test_stopped_app_definitions_contract(
     assert result["pageCount"] == 1
 
 
+def test_mounted_component_definitions_and_coverage_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: Any
+) -> None:
+    from fakes import FakeApp
+
+    from wintestkit import runtime
+
+    monkeypatch.setenv("WTK_BACKEND", "uia")
+    runtime.reset()
+    try:
+        server, output, _button = make_server(tmp_path, monkeypatch)
+        (tmp_path / "page.py").write_text(
+            "from wintestkit import Button, Element, Page, Window\n\n\n"
+            "class Box(Page):\n"
+            '    root = Element("AutomationId", "Left")\n'
+            '    ok = Button("Name", "OK", validate=False)\n\n\n'
+            "class Main(Page):\n"
+            '    window = Window("Name", "Demo")\n'
+            "    left = Box()\n"
+            '    right = Box(root=Element("AutomationId", "Right"))\n',
+            encoding="utf-8",
+        )
+        from rpc_support import RpcElement
+
+        right = RpcElement("Group", automation_id="Right", children=[RpcElement("Button", "OK")])
+        left = RpcElement("Group", automation_id="Left", children=[RpcElement("Button", "OK")])
+        server.app = FakeApp([RpcElement("Window", "Demo", children=[left, right])])
+        request(server, output, "initialize", {"root": str(tmp_path)})
+        node = server._register(right.children_list[0])
+        result = request(server, output, "inspect.definitions", {"nodeId": node["nodeId"]})[
+            "result"
+        ]
+        validate("rpc.schema.json", "InspectDefinitionsResult", result)
+        (match,) = result["definitions"]
+        assert match["pages"] == ["Main.right.ok"]
+        assert match["override"]["keyword"] == "root"
+        assert match["bindings"][0]["pageId"] == "page.py::Main"
+        coverage = request(server, output, "inspect.coverage", {"nodeIds": [node["nodeId"]]})
+        validate("rpc.schema.json", "InspectCoverageResult", coverage["result"])
+        assert coverage["result"]["covered"][node["nodeId"]]["bindingCount"] == 1
+    finally:
+        runtime.reset()
+
+
 def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: Any) -> None:
     from wintestkit.engine import spy
 

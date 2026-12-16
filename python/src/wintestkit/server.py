@@ -3123,7 +3123,8 @@ class Server:
                     self.node_infos.clear()
             return None
         if method == "flow.run":
-            from wintestkit.targets import run_flow
+            from wintestkit.live import generations
+            from wintestkit.targets import TargetError, run_flow
 
             app = self._app()
             assert app is not None
@@ -3132,7 +3133,16 @@ class Server:
             if not isinstance(arguments, dict):
                 raise RpcError(-32602, "flow arguments must be an object")
             flow_arguments = cast("dict[str, Any]", arguments)
-            return run_flow(app, self.loader, file, params["name"], flow_arguments).to_dict()
+            try:
+                result = run_flow(app, self.loader, file, params["name"], flow_arguments)
+            except TargetError:
+                raise  # the flow was not found or cannot be called: it never ran
+            except BaseException:
+                generations.record_app_navigation(app)
+                raise
+            # The flow drove the app: references made before it must not resolve any more.
+            generations.record_app_navigation(app)
+            return result.to_dict()
         if method == "page.presence":
             from wintestkit.targets import page_presence
 
@@ -3582,10 +3592,15 @@ class Server:
                 raise RpcError(-32005, "unknown node id")
             if method == "suggest.locator":
                 from wintestkit import runtime
-                from wintestkit.engine.suggest import WindowSelectedError, suggest_locator
+                from wintestkit.engine.suggest import (
+                    WindowSelectedError,
+                    suggest_locator,
+                    unsupported_reason,
+                )
 
-                if selected.ref.is_winforms:
-                    raise RpcError(-32006, "Locator suggestions are not available for WinForms yet")
+                reason = unsupported_reason(selected)
+                if reason is not None:
+                    raise RpcError(-32006, reason)
                 wpf_ancestors: list[WpfElement] = []
                 with self._node_lock:
                     parent_id = self._wpf_parents.get(params["nodeId"])

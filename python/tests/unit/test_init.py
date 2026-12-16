@@ -257,3 +257,42 @@ def test_init_reports_next_steps_and_gitignore(
 def test_init_prompts_for_missing_app(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["init", str(tmp_path)]) == 0
     assert "select your app" in capsys.readouterr().out
+
+
+def test_agents_pointer_is_opt_in_and_idempotent(tmp_path: Path) -> None:
+    assert main(["init", str(tmp_path)]) == 0
+    path = tmp_path / "AGENTS.md"
+    assert not path.exists()
+    original = b"# Team instructions\r\nKeep this."
+    path.write_bytes(original)
+    assert main(["init", str(tmp_path), "--agents-md"]) == 0
+    added = path.read_bytes()
+    assert added.startswith(original + b"\r\n\r\n")
+    assert b".claude/skills/wintestkit-tests/SKILL.md" in added
+    assert b"docs/guide/coding-agents.md" in added
+    assert main(["init", str(tmp_path), "--agents-md"]) == 0
+    assert path.read_bytes() == added
+
+
+def test_agents_force_updates_only_marked_block(tmp_path: Path) -> None:
+    path = tmp_path / "AGENTS.md"
+    path.write_bytes(
+        b"before\r\n<!-- wintestkit:begin -->\r\nold\r\n<!-- wintestkit:end -->\r\nafter"
+    )
+    assert main(["init", str(tmp_path), "--agents-md"]) == 0
+    assert b"old" in path.read_bytes()
+    assert main(["init", str(tmp_path), "--agents-md", "--force"]) == 0
+    updated = path.read_bytes()
+    assert updated.startswith(b"before\r\n<!-- wintestkit:begin -->\r\n")
+    assert updated.endswith(b"<!-- wintestkit:end -->\r\nafter")
+    assert b"old" not in updated
+    assert main(["init", str(tmp_path), "--agents-md", "--force"]) == 0
+    assert path.read_bytes() == updated
+
+
+def test_agents_malformed_markers_are_left_alone(tmp_path: Path) -> None:
+    path = tmp_path / "AGENTS.md"
+    original = b"instructions\n<!-- wintestkit:begin -->\nkeep"
+    path.write_bytes(original)
+    assert main(["init", str(tmp_path), "--agents-md", "--force"]) == 0
+    assert path.read_bytes() == original

@@ -141,9 +141,15 @@ class FakeApp:
                 framework_id="WPF",
                 root=root,
                 info=lambda: SimpleNamespace(short=lambda: "window"),
+                name=f"Window {index}",
+                class_name="HwndWrapper",
+                native_window_handle=1000 + index,
+                process_id=1,
             )
-            for root in roots
+            for index, root in enumerate(roots, start=1)
         ]
+        for window in self.windows:
+            window.same_as = lambda other, window=window: other is window
         app = object.__new__(App)
         app.process_name = process_name
         monkeypatch.setattr(app, "top_level_windows", lambda: self.windows)

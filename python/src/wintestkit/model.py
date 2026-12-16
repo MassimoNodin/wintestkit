@@ -418,6 +418,11 @@ class PageObject:
         __tracebackhide__ = True
         return self._window_override if self._window_override is not None else type(self).window
 
+    def mount_overrides(self) -> tuple[_AnyElement | None, Window | None]:
+        """The ``root=`` and ``window=`` this instance was mounted with (read-only)."""
+        __tracebackhide__ = True
+        return self._root_override, self._window_override
+
     def _is_root(self, definition: _AnyElement) -> bool:
         __tracebackhide__ = True
         return definition is self._root_override or definition is type(self).root
@@ -447,8 +452,9 @@ class PageObject:
     def bound_at(self, path: str) -> Any:
         """The bound element or window at a dotted path such as ``address.street``.
 
-        A component on its own means its ``root``, or its window when it declares no root. A
-        window that is not declared falls back to the application's main window.
+        A component on its own means its ``root`` (the mount's ``root=`` when the class declares
+        none), or its window when it declares no root. A window that is not declared falls back to
+        the application's main window.
         """
         __tracebackhide__ = True
         owner: PageObject = self
@@ -463,6 +469,9 @@ class PageObject:
             owner = bound
             last = "root" if owner._effective_root() is not None else "window"
             bound = getattr(owner, last, None)
+        if bound is None and last == "root" and owner._root_override is not None:
+            # A root written only by the mount: the class has nothing for the attribute to find.
+            bound = owner._root_override.__get__(owner, type(owner))
         if bound is None:
             return BoundWindow(owner, owner._effective_window() or Window())
         return bound

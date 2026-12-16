@@ -12,6 +12,7 @@ from fakes import FakeApp, FakeElement
 from wintestkit import model, targets
 from wintestkit.config import load_config
 from wintestkit.discovery import discover
+from wintestkit.engine import query
 from wintestkit.engine.diagnose import Diagnostic
 from wintestkit.engine.locator import Locator, WindowLocator
 from wintestkit.errors import ElementNotFoundError
@@ -472,6 +473,139 @@ def test_bound_at_resolves_paths(project: tuple[ModuleLoader, Path]) -> None:
     assert host.bound_at("window").locator == WindowLocator(title="Host")
     with pytest.raises(AttributeError):
         host.bound_at("panel.field")
+
+
+def test_bound_at_a_root_written_only_by_the_mount_is_the_override_element() -> None:
+    class Box(Page):
+        item = Element("AutomationId", "Item")
+
+    panel = Element("AutomationId", "BoxPanel")
+
+    class Home(Page):
+        window = Window("Name", "Main")
+        box = Box(root=panel)
+
+    home = Home(APP)
+    for path in ("box.root", "box"):
+        bound = home.bound_at(path)
+        assert isinstance(bound, model.BoundElement) and not isinstance(bound, BoundWindow)
+        assert bound.definition is panel and bound.page is home.box
+        assert bound.locator == locator("BoxPanel")
+        assert model.scope_window(bound.page) == Home.window.locator  # searched in the page window
+    # The component's own scope is the same element: what check() resolves for ``box.root``.
+    assert home.box.item.locator.within == home.bound_at("box.root").locator
+    assert home.box.declared()["root"] is panel
+
+
+def test_bound_at_a_nested_mount_only_root() -> None:
+    class Box(Page):
+        item = Element("AutomationId", "Item")
+
+    panel = Element("AutomationId", "InnerPanel")
+
+    class Outer(Page):
+        box = Box(root=panel)
+
+    class Home(Page):
+        window = Window("Name", "Main")
+        outer = Outer()
+
+    home = Home(APP)
+    for path in ("outer.box.root", "outer.box"):
+        bound = home.bound_at(path)
+        assert isinstance(bound, model.BoundElement)
+        assert bound.definition is panel and bound.page is home.outer.box
+        assert bound.locator == locator("InnerPanel")
+        assert model.scope_window(bound.page) == Home.window.locator
+
+
+def test_bound_at_a_class_root_with_a_mount_override_is_unchanged() -> None:
+    class Box(Page):
+        root = Element("AutomationId", "BoxClass")
+        item = Element("AutomationId", "Item")
+
+    class Home(Page):
+        window = Window("Name", "Main")
+        plain = Box()
+        moved = Box(root=Element("AutomationId", "BoxMoved"))
+
+    home = Home(APP)
+    for path in ("moved.root", "moved"):
+        bound = home.bound_at(path)
+        assert bound.definition is Box.root  # the class root's declaration...
+        assert bound.locator == locator("BoxMoved")  # ...with the mount's locator
+    assert home.bound_at("plain.root").locator == locator("BoxClass")
+
+
+def test_bound_at_a_component_without_a_root_is_its_window() -> None:
+    class Box(Page):
+        item = Element("AutomationId", "Item")
+
+    class Dialog(Page):
+        window = Window("Name", "Dialog")
+
+    class Home(Page):
+        window = Window("Name", "Main")
+        box = Box()
+        dialog = Dialog()
+        moved = Box(window=Window("Name", "Elsewhere"))
+
+    home = Home(APP)
+    undeclared = home.bound_at("box")  # nothing declared: the application's main window
+    assert isinstance(undeclared, BoundWindow) and undeclared.page is home.box
+    assert undeclared.locator == WindowLocator()
+    assert home.bound_at("dialog").locator == WindowLocator(title="Dialog")
+    assert home.bound_at("moved").locator == WindowLocator(title="Elsewhere")
+
+
+MOUNT_ONLY_PAGES = dedent(
+    """
+    from wintestkit import Element, Page, Window
+
+    class Box(Page):
+        item = Element("Name", "Go")
+
+    class Home(Page):
+        window = Window("Name", "Main")
+        box = Box(root=Element("AutomationId", "BoxPanel"))
+    """
+)
+
+
+def test_resolving_a_mount_only_root_target_finds_the_override_not_the_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.wintestkit]\nbackend = 'uia'\n[tool.wintestkit.app]\nprocess = 'Demo.exe'\n",
+        encoding="utf-8",
+    )
+    package = tmp_path / "mount_only_pages"
+    package.mkdir()
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    file = package / "main.py"
+    file.write_text(MOUNT_ONLY_PAGES, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(query, "make_condition", lambda **props: props)
+    go = FakeElement("Text", "Go")
+    panel = FakeElement("Group", "Box panel", automation_id="BoxPanel", children=[go])
+    app: Any = FakeApp([FakeElement("Window", "Main", children=[panel])])
+    loader = ModuleLoader(load_config(tmp_path))
+    try:
+        found = targets.resolve_target(app, loader, Target(file, "Home.box"))
+        explicit = targets.resolve_target(app, loader, Target(file, "Home.box.root"))
+        item = targets.resolve_target(app, loader, Target(file, "Home.box.item"))
+        names = loader.element_names(loader.get_page(Target(file, "Home")))
+        home, attribute = loader.get_element(Target(file, "Home.box.root"))
+    finally:
+        loader._purge_project_modules()
+    assert found.status == "found" and found.element is not None
+    assert found.element.automation_id == "BoxPanel"  # the panel, not the Main window
+    assert found.element.control_type == "Group"
+    assert found.uia is panel
+    assert explicit.status == "found" and explicit.uia is panel  # the same node, named outright
+    assert item.status == "found" and item.uia is go
+    assert names == ["window", "box.root", "box.item"]
+    assert (home.__name__, attribute) == ("Home", "box.root")
 
 
 # -- discovery ------------------------------------------------------------------------------------

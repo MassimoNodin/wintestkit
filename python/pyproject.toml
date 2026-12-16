@@ -41,9 +41,11 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-inspector = ["wintestkit-inspector==0.3.0rc10"]
+inspector = ["wintestkit-inspector==0.4.0rc1"]
 # Optional WebView2 content support; it attaches to the running WebView2, no browser download.
 web = ["playwright==1.65.1"]
+# Optional MCP server (wtk mcp --stdio) for long-running local agents; stdio only, no network listener.
+mcp = ["mcp==2.3.0"]
 
 [project.urls]
 Homepage = "https://github.com/MassimoNodin/wintestkit"
@@ -78,6 +80,8 @@ dev = [
     "referencing>=0.35",
     "types-pyyaml>=6.0.12.20260906",
     "twine>=7,<8",
+    # Type-check and test the optional MCP server (the `mcp` extra) in the default environment.
+    "mcp==2.3.0",
 ]
 
 [tool.ruff]

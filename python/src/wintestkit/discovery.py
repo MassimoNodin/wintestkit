@@ -28,6 +28,7 @@ __all__ = [
     "DiscoveryResult",
     "ElementEntry",
     "FlowEntry",
+    "MountOverride",
     "PageEntry",
     "Position",
     "Range",
@@ -341,19 +342,56 @@ _MOUNT_KEYWORDS = frozenset({"root", "window"})
 
 
 @dataclass(frozen=True)
+class MountOverride:
+    """A ``root=`` or ``window=`` keyword of a component mount, read without evaluating it.
+
+    ``range`` covers the keyword argument as written (``root=Element(...)``), the place to edit
+    when the override changes. ``locator`` has the same shape as an element declaration's: the
+    root's locator, or ``{"window": {...}}`` for a window. A value that is not a literal
+    ``Element(...)``/``Window(...)`` call (a variable, a function call) is ``dynamic`` with an
+    empty locator.
+    """
+
+    keyword: str
+    range: Range
+    locator: dict[str, Any]
+    dynamic: bool
+    element_type: str | None = None
+    # ``window=`` written on the root element itself (``Element(..., window=Window(...))``).
+    root_window: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {
+            "range": self.range.to_dict(),
+            "locator": self.locator,
+            "dynamic": self.dynamic,
+        }
+        if self.element_type is not None:
+            data["elementType"] = self.element_type
+        return data
+
+
+@dataclass(frozen=True)
 class ChildPageEntry:
     name: str
     page_id: str
     range: Range
     name_range: Range
+    root: MountOverride | None = None
+    window: MountOverride | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "name": self.name,
             "pageId": self.page_id,
             "range": self.range.to_dict(),
             "nameRange": self.name_range.to_dict(),
         }
+        if self.root is not None:
+            data["root"] = self.root.to_dict()
+        if self.window is not None:
+            data["window"] = self.window.to_dict()
+        return data
 
 
 @dataclass(frozen=True)
@@ -546,6 +584,20 @@ class _ClassInfo:
     other_calls: dict[str, ast.Call] = field(default_factory=lambda: {})
 
 
+@dataclass(frozen=True)
+class MountDecl:
+    """One component mount in a class body: ``name = Component(root=..., window=...)``."""
+
+    name: str
+    owner: _ClassInfo
+    child: _ClassInfo
+    call: ast.Call
+    entry: ChildPageEntry
+    # What the declaration does that cannot be read statically (positional arguments, unknown
+    # keywords, ``**kwargs``).
+    problems: tuple[str, ...]
+
+
 def _base_text(base: ast.expr) -> str:
     return ast.unparse(base)
 
@@ -625,12 +677,26 @@ class _Built:
     window_name: str | None = None
 
 
+def _module_of(rel: str) -> str:
+    """Dotted module name of a project-relative file path."""
+    return rel.removesuffix(".py").replace("/", ".").removesuffix(".__init__")
+
+
 class _Index:
     """All classes of the project, to resolve ``within=`` across inheritance."""
 
-    def __init__(self, classes: Sequence[_ClassInfo], modules: Sequence[_Source] = ()) -> None:
+    def __init__(
+        self,
+        classes: Sequence[_ClassInfo],
+        modules: Sequence[_Source] = (),
+        python_prefixes: Sequence[str] = (),
+    ) -> None:
+        """``python_prefixes``: project-relative folders on the import path (``src``): modules
+        below them are also known by the name they are imported with."""
         self.by_name: dict[str, list[_ClassInfo]] = {}
         self.by_symbol: dict[str, _ClassInfo] = {}
+        self._module_aliases: dict[str, dict[str, str]] = {}
+        self._linearized: dict[int, tuple[list[_ClassInfo], list[str], bool]] = {}
         # Modules without classes still matter: a package ``__init__`` re-exports classes.
         self.sources: dict[str, _Source] = {self.module_name(m): m for m in modules}
         for info in classes:
@@ -638,6 +704,16 @@ class _Index:
             module = self.module_name(info.source)
             self.sources[module] = info.source
             self.by_symbol[module + "." + info.qualname] = info
+        for prefix in python_prefixes:
+            cut = prefix.strip("/") + "/"
+            for source in list(self.sources.values()):
+                if source.rel.startswith(cut):
+                    alias = _module_of(source.rel.removeprefix(cut))
+                    self.sources.setdefault(alias, source)
+            for info in classes:
+                if info.source.rel.startswith(cut):
+                    alias = _module_of(info.source.rel.removeprefix(cut))
+                    self.by_symbol.setdefault(alias + "." + info.qualname, info)
         for info in classes:  # user subclasses of Element: ``date = DatePicker(...)``
             for attribute, call in info.other_calls.items():
                 resolved = self.resolve_class(info, call.func)
@@ -647,7 +723,7 @@ class _Index:
 
     @staticmethod
     def module_name(source: _Source) -> str:
-        return source.rel.removesuffix(".py").replace("/", ".").removesuffix(".__init__")
+        return _module_of(source.rel)
 
     def reference(self, source: _Source, expression: str) -> str:
         head, separator, tail = expression.partition(".")
@@ -683,7 +759,25 @@ class _Index:
             target = self.reference(source, name)
             if target != symbol:
                 return self.resolve_symbol(target, seen | {symbol})
+            alias = self._module_alias(source).get(name)  # ``Alias = Base`` at module level
+            if alias is not None:
+                target = self.reference(source, alias)
+                if target != symbol:
+                    return self.resolve_symbol(target, seen | {symbol})
         return None
+
+    def _module_alias(self, source: _Source) -> dict[str, str]:
+        """Module-level ``Name = other.Name`` assignments of ``source``: name to expression."""
+        found = self._module_aliases.get(source.rel)
+        if found is None:
+            found = {}
+            if source.tree is not None:
+                for statement in source.tree.body:
+                    name, value = _assignment(statement)
+                    if name is not None and isinstance(value, ast.Name | ast.Attribute):
+                        found[name] = ast.unparse(value)
+            self._module_aliases[source.rel] = found
+        return found
 
     def resolve_class(self, info: _ClassInfo, expression: ast.expr) -> _ClassInfo | None:
         return self.resolve_in(info.source, expression)
@@ -755,6 +849,95 @@ class _Index:
                 return True
         return False
 
+    def mount_decls(self, info: _ClassInfo) -> dict[str, MountDecl]:
+        """The components ``info`` mounts in its own body (``box = Box(root=...)``), in order.
+
+        A later binding of the same name replaces the mount. Calls with positional arguments or
+        other keywords still count as mounts (the runtime would build the component) and list
+        what could not be read in ``problems``.
+        """
+        decls: dict[str, MountDecl] = {}
+        for statement in info.node.body:
+            name, value = _assignment(statement)
+            if name is None:
+                continue
+            decls.pop(name, None)
+            if not isinstance(value, ast.Call):
+                continue
+            child = self.resolve_class(info, value.func)
+            if child is None or not self.is_page(child):
+                continue
+            problems: list[str] = []
+            if value.args:
+                problems.append("positional arguments")
+            for keyword in value.keywords:
+                if keyword.arg is None:
+                    problems.append("**kwargs")
+                elif keyword.arg not in _MOUNT_KEYWORDS:
+                    problems.append(f"keyword {keyword.arg}=")
+            target = (
+                statement.targets[0]
+                if isinstance(statement, ast.Assign)
+                else cast("ast.AnnAssign", statement).target
+            )
+            root = self._mount_override(info, value, "root")
+            window = self._mount_override(info, value, "window")
+            decls[name] = MountDecl(
+                name=name,
+                owner=info,
+                child=child,
+                call=value,
+                entry=ChildPageEntry(
+                    name,
+                    child.source.rel + "::" + child.qualname,
+                    info.source.range_of(statement),
+                    info.source.range_of(target),
+                    root,
+                    window,
+                ),
+                problems=tuple(problems),
+            )
+        return decls
+
+    def _mount_override(
+        self, owner: _ClassInfo, call: ast.Call, keyword_name: str
+    ) -> MountOverride | None:
+        """The ``root=``/``window=`` keyword of a mount call, as a locator, never evaluated."""
+        keyword = next((k for k in call.keywords if k.arg == keyword_name), None)
+        if keyword is None:
+            return None
+        value = keyword.value
+        range_ = owner.source.range_of(keyword)
+        built = _Built()
+        element_type: str | None = None
+        root_window: dict[str, Any] | None = None
+        if keyword_name == "window":
+            _resolve_window(value, built, owner, self)
+            return MountOverride("window", range_, built.locator, built.dynamic)
+        definition: ast.Call | None = None
+        if isinstance(value, ast.Call):
+            definition = value
+        elif isinstance(value, ast.Name):  # ``root=panel``: an element declared earlier
+            found = self.find_element(owner, value.id)
+            if found is not None and found[1] == "element":
+                definition = found[2]
+        if definition is not None and _call_kind(definition) == "element":
+            built = _build(definition, "element", owner, self)
+            element_type = _call_name(definition)
+            window_keyword = next((k for k in definition.keywords if k.arg == "window"), None)
+            if window_keyword is not None and not (
+                isinstance(window_keyword.value, ast.Constant)
+                and window_keyword.value.value is None
+            ):
+                root_window = dict(built.locator.get("window", {}))
+        else:
+            built.dynamic = True  # a call or name the declaration cannot be read from
+            if isinstance(definition, ast.Call) and _call_kind(definition) is not None:
+                element_type = _call_name(definition)  # e.g. ``Elements``, which is not a root
+        return MountOverride(
+            "root", range_, built.locator, built.dynamic, element_type, root_window
+        )
+
     def child_pages(
         self, info: _ClassInfo, seen: frozenset[int] = frozenset()
     ) -> dict[str, ChildPageEntry]:
@@ -765,29 +948,78 @@ class _Index:
             parent = self.resolve_class(info, base)
             if parent is not None:
                 children.update(self.child_pages(parent, seen | {id(info)}))
+        own = self.mount_decls(info)
         for statement in info.node.body:
-            name, value = _assignment(statement)
+            name, _ = _assignment(statement)
             if name is None:
                 continue
             children.pop(name, None)
-            if not isinstance(value, ast.Call) or value.args:
-                continue
-            if any(keyword.arg not in _MOUNT_KEYWORDS for keyword in value.keywords):
-                continue
-            child = self.resolve_class(info, value.func)
-            if child is not None and self.is_page(child):
-                target = (
-                    statement.targets[0]
-                    if isinstance(statement, ast.Assign)
-                    else cast("ast.AnnAssign", statement).target
-                )
-                children[name] = ChildPageEntry(
-                    name,
-                    child.source.rel + "::" + child.qualname,
-                    info.source.range_of(statement),
-                    info.source.range_of(target),
-                )
+            decl = own.get(name)
+            if decl is not None and not decl.problems:
+                children[name] = decl.entry
         return children
+
+    def linearize(
+        self, info: _ClassInfo, active: frozenset[int] = frozenset()
+    ) -> tuple[list[_ClassInfo], list[str], bool]:
+        """The project classes in ``info``'s method resolution order, as the runtime computes it.
+
+        Returns ``(order, unresolved, consistent)``: ``order`` starts with ``info`` and holds only
+        classes of the project; ``unresolved`` lists base expressions that name no project class
+        (the wintestkit page base excluded); ``consistent`` is false when the bases cannot be
+        ordered (the runtime would refuse the class), in which case ``order`` is a depth-first
+        walk so analysis can go on.
+        """
+        cached = self._linearized.get(id(info))
+        if cached is not None:
+            return cached
+        if id(info) in active:
+            return [info], [], False
+        unresolved: list[str] = []
+        parents: list[_ClassInfo] = []
+        for base in info.node.bases:
+            expression = base.value if isinstance(base, ast.Subscript) else base
+            parent = self.resolve_class(info, expression)
+            if parent is not None:
+                parents.append(parent)
+            elif not _is_framework_base(self, info.source, expression):
+                unresolved.append(ast.unparse(base))
+        consistent = True
+        sequences: list[list[_ClassInfo]] = []
+        for parent in parents:
+            order, parent_unresolved, parent_consistent = self.linearize(
+                parent, active | {id(info)}
+            )
+            sequences.append(list(order))
+            unresolved.extend(u for u in parent_unresolved if u not in unresolved)
+            consistent = consistent and parent_consistent
+        sequences.append(list(parents))
+        merged: list[_ClassInfo] = []
+        pending: list[list[_ClassInfo]] = [list(sequence) for sequence in sequences if sequence]
+        while pending:
+            head: _ClassInfo | None = None
+            for sequence in pending:
+                candidate = sequence[0]
+                if not any(candidate in other[1:] for other in pending):
+                    head = candidate
+                    break
+            if head is None:
+                consistent = False
+                break
+            merged.append(head)
+            reduced: list[list[_ClassInfo]] = []
+            for sequence in pending:
+                rest = [item for item in sequence if item is not head]
+                if rest:
+                    reduced.append(rest)
+            pending = reduced
+        if not consistent:  # fall back to a depth-first walk without repeats
+            merged = []
+            for sequence in sequences[:-1]:
+                merged.extend(item for item in sequence if item not in merged)
+        result = ([info, *merged], unresolved, consistent)
+        self._linearized[id(info)] = result
+        return result
 
     def find_element(
         self, cls: _ClassInfo, attribute: str, seen: frozenset[int] = frozenset()
@@ -804,6 +1036,22 @@ class _Index:
                 if found is not None:
                     return found
         return None
+
+
+_FRAMEWORK_BASES = frozenset(
+    {"Page", "PageObject", "object", "ABC", "Generic", "Protocol", "NamedTuple", "TypedDict"}
+)
+
+
+def _is_framework_base(index: _Index, source: _Source, expression: ast.expr) -> bool:
+    """Whether a base is the page base itself or a typing helper, not a project class."""
+    text = ast.unparse(expression)
+    if text in _FRAMEWORK_BASES:
+        return True
+    reference = index.reference(source, text)
+    return reference.startswith(("wintestkit.", "typing.", "abc.", "typing_extensions.")) or (
+        reference.rpartition(".")[2] in _FRAMEWORK_BASES
+    )
 
 
 def _literal(node: ast.expr) -> Any:
@@ -1002,6 +1250,14 @@ def _build(
             _resolve_within(keyword.value, built, cls, index, visiting, own_name)
         elif arg == "window":
             _resolve_window(keyword.value, built, cls, index)
+        elif arg == "any_of":
+            alternatives = _alternatives(keyword.value)
+            if alternatives is None:
+                built.dynamic = True
+            else:
+                built.locator["anyOf"] = alternatives
+        elif arg == "has":
+            _resolve_has(keyword.value, built, cls, index, visiting)
         elif arg in _LOCATOR_KEYS:
             key = _LOCATOR_KEYS[arg]
             value = _locator_value(key, keyword.value)
@@ -1085,6 +1341,45 @@ def _resolve_within(
     built.dynamic = built.dynamic or inner.dynamic
 
 
+def _alternatives(node: ast.expr) -> list[dict[str, Any]] | None:
+    """The ``any_of=[(names, values), ...]`` alternatives as locators; ``None`` if unreadable.
+
+    The locator schema wants at least two alternatives, so a single one stays unread.
+    """
+    if not isinstance(node, ast.List | ast.Tuple) or len(node.elts) < 2:
+        return None
+    found: list[dict[str, Any]] = []
+    for item in node.elts:
+        if not isinstance(item, ast.List | ast.Tuple) or len(item.elts) != 2:
+            return None
+        pair = ast.Call(func=ast.Name(id="any_of"), args=list(item.elts), keywords=[])
+        data, dynamic = _positional_data(pair)
+        if dynamic or not data:
+            return None
+        found.append(data)
+    return found
+
+
+def _resolve_has(
+    node: ast.expr,
+    built: _Built,
+    cls: _ClassInfo,
+    index: _Index,
+    visiting: frozenset[tuple[int, str]],
+) -> None:
+    """``has=Element(...)``: the child the element must contain, read as a nested locator."""
+    if not isinstance(node, ast.Call) or _call_kind(node) != "element":
+        built.dynamic = True
+        return
+    inner = _build(node, "element", cls, index, visiting)
+    built.dynamic = built.dynamic or inner.dynamic
+    locator = {k: v for k, v in inner.locator.items() if k != "window"}
+    if locator:
+        built.locator["has"] = locator
+    else:
+        built.dynamic = True
+
+
 def _resolve_window(node: ast.expr, built: _Built, cls: _ClassInfo, index: _Index) -> None:
     if isinstance(node, ast.Call) and _call_kind(node) == "window":
         data, dynamic = _window_data(node)
@@ -1119,6 +1414,38 @@ def _page_names(classes: Sequence[_ClassInfo]) -> set[str]:
     return names
 
 
+def _element_entries(source: _Source, info: _ClassInfo, index: _Index) -> list[ElementEntry]:
+    """The element and window declarations written in one class body, in source order."""
+    elements: list[ElementEntry] = []
+    for stmt in info.node.body:
+        name, value = _assignment(stmt)
+        if not name or not isinstance(value, ast.Call):
+            continue
+        kind = info.elements[name][0] if name in info.elements else None
+        if kind is None or info.elements[name][1] is not value:
+            continue
+        built = _build(value, kind, info, index, own_name=name)
+        target: ast.AST = (
+            stmt.targets[0] if isinstance(stmt, ast.Assign) else cast("ast.AnnAssign", stmt).target
+        )
+        elements.append(
+            ElementEntry(
+                id=f"{source.rel}::{info.qualname}.{name}",
+                name=name,
+                qualname=f"{info.qualname}.{name}",
+                kind=kind,
+                range=source.range_of(stmt),
+                name_range=source.range_of(target),
+                locator=built.locator,
+                dynamic=built.dynamic,
+                within_name=built.within_name,
+                window_name=built.window_name,
+                element_type=None if kind == "window" else _call_name(value),
+            )
+        )
+    return elements
+
+
 def _page_entries(
     source: _Source, classes: Sequence[_ClassInfo], pages: set[str], index: _Index
 ) -> list[PageEntry]:
@@ -1126,35 +1453,6 @@ def _page_entries(
     for info in classes:
         if info.source is not source or not index.is_page(info):
             continue
-        elements: list[ElementEntry] = []
-        for stmt in info.node.body:
-            name, value = _assignment(stmt)
-            if not name or not isinstance(value, ast.Call):
-                continue
-            kind = info.elements[name][0] if name in info.elements else None
-            if kind is None or info.elements[name][1] is not value:
-                continue
-            built = _build(value, kind, info, index, own_name=name)
-            target: ast.AST = (
-                stmt.targets[0]
-                if isinstance(stmt, ast.Assign)
-                else cast("ast.AnnAssign", stmt).target
-            )
-            elements.append(
-                ElementEntry(
-                    id=f"{source.rel}::{info.qualname}.{name}",
-                    name=name,
-                    qualname=f"{info.qualname}.{name}",
-                    kind=kind,
-                    range=source.range_of(stmt),
-                    name_range=source.range_of(target),
-                    locator=built.locator,
-                    dynamic=built.dynamic,
-                    within_name=built.within_name,
-                    window_name=built.window_name,
-                    element_type=None if kind == "window" else _call_name(value),
-                )
-            )
         entries.append(
             PageEntry(
                 id=f"{source.rel}::{info.qualname}",
@@ -1164,7 +1462,7 @@ def _page_entries(
                 bases=info.bases,
                 range=source.range_of(info.node),
                 name_range=source.name_range(info.node),
-                elements=tuple(elements),
+                elements=tuple(_element_entries(source, info, index)),
                 children=tuple(index.child_pages(info).values()),
             )
         )
@@ -1290,19 +1588,40 @@ def _testpath_roots(root: Path, rules: PytestRules) -> list[Path]:
     return roots
 
 
-def discover(
-    root: Path,
-    *,
-    paths: Sequence[Path] | None = None,
-    overrides: Mapping[Path, str] | None = None,
-) -> DiscoveryResult:
-    """Discover tests, pages and public functions in ``flows/`` directories under ``root``.
+@dataclass
+class _Workspace:
+    """The project's parsed sources and class index, shared by discovery and the inventory."""
 
-    ``paths`` restricts which files are *reported*; the whole project is still read (from a
-    cache) so pages that inherit from a page in another file are recognized. ``overrides``
-    maps absolute paths to unsaved editor contents, which win over the files on disk.
-    """
-    root = root.resolve()
+    root: Path
+    sources: list[_Source]
+    classes: list[_ClassInfo]
+    index: _Index
+    rules: PytestRules
+
+    @property
+    def parsed(self) -> list[_Source]:
+        return [source for source in self.sources if source.tree is not None]
+
+
+def _python_prefixes(root: Path) -> list[str]:
+    """Project-relative folders of the configured ``python_paths`` (not the root itself)."""
+    try:
+        configured = load_config(root).python_paths
+    except ConfigError:
+        return []
+    prefixes: list[str] = []
+    for path in configured:
+        try:
+            relative = path.resolve().relative_to(root).as_posix()
+        except (ValueError, OSError):
+            continue
+        if relative not in (".", ""):
+            prefixes.append(relative)
+    return prefixes
+
+
+def _load_workspace(root: Path, overrides: Mapping[Path, str] | None = None) -> _Workspace:
+    """Read and index every Python file under ``root``; ``overrides`` win over files on disk."""
     contents = {p.resolve(): text for p, text in (overrides or {}).items()}
     rules = load_pytest_rules(root)
     disk_files = _scan(root, _report_dir(root))
@@ -1318,22 +1637,60 @@ def discover(
             sources.append(_read_source(path, rel, contents))
         except OSError:
             continue  # deleted between the scan and the read
-    selected = [p.resolve() for p in paths] if paths else None
-    testpath_roots = _testpath_roots(root, rules) if rules.testpaths else None
-
     parsed = [s for s in sources if s.tree is not None]
     classes: list[_ClassInfo] = []
     for source in parsed:
         assert source.tree is not None
         classes.extend(_collect_classes(source, source.tree.body))
-    pages = _page_names(classes)
-    index = _Index(classes, parsed)
+    index = _Index(classes, parsed, _python_prefixes(root))
+    return _Workspace(root, sources, classes, index, rules)
+
+
+def _flow_entries(source: _Source, index: _Index) -> list[FlowEntry]:
+    """The public functions of a ``flows/`` module, with what can be read of their signatures."""
+    if "flows" not in Path(source.rel).parts[:-1] or source.tree is None:
+        return []
+    return [
+        FlowEntry(
+            id=f"{source.rel}::{node.name}",
+            file=source.path.as_posix(),
+            name=node.name,
+            range=source.range_of(node),
+            name_range=source.name_range(node),
+            runnable=_editor_runnable(node),
+            parameters=_flow_parameters(node),
+            start_page=_flow_start_page(node, source, index),
+        )
+        for node in source.tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        and not node.name.startswith("_")
+    ]
+
+
+def discover(
+    root: Path,
+    *,
+    paths: Sequence[Path] | None = None,
+    overrides: Mapping[Path, str] | None = None,
+) -> DiscoveryResult:
+    """Discover tests, pages and public functions in ``flows/`` directories under ``root``.
+
+    ``paths`` restricts which files are *reported*; the whole project is still read (from a
+    cache) so pages that inherit from a page in another file are recognized. ``overrides``
+    maps absolute paths to unsaved editor contents, which win over the files on disk.
+    """
+    root = root.resolve()
+    workspace = _load_workspace(root, overrides)
+    rules = workspace.rules
+    selected = [p.resolve() for p in paths] if paths else None
+    testpath_roots = _testpath_roots(root, rules) if rules.testpaths else None
+    pages = _page_names(workspace.classes)
 
     tests: list[TestEntry] = []
     page_entries: list[PageEntry] = []
     flows: list[FlowEntry] = []
     errors: list[DiscoveryError] = []
-    for source in sources:
+    for source in workspace.sources:
         if selected is not None and not _within(source.path, selected):
             continue
         if source.error is not None:
@@ -1343,24 +1700,8 @@ def discover(
             testpath_roots is None or _within(source.path, testpath_roots)
         ):
             tests.extend(_test_entries(source, rules))
-        page_entries.extend(_page_entries(source, classes, pages, index))
-        if "flows" in Path(source.rel).parts[:-1]:
-            assert source.tree is not None
-            flows.extend(
-                FlowEntry(
-                    id=f"{source.rel}::{node.name}",
-                    file=source.path.as_posix(),
-                    name=node.name,
-                    range=source.range_of(node),
-                    name_range=source.name_range(node),
-                    runnable=_editor_runnable(node),
-                    parameters=_flow_parameters(node),
-                    start_page=_flow_start_page(node, source, index),
-                )
-                for node in source.tree.body
-                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-                and not node.name.startswith("_")
-            )
+        page_entries.extend(_page_entries(source, workspace.classes, pages, workspace.index))
+        flows.extend(_flow_entries(source, workspace.index))
     return DiscoveryResult(
         root=root.as_posix(),
         tests=tuple(tests),
@@ -1389,3 +1730,54 @@ def discover_file(
     index = _Index(classes)
     tests = _test_entries(parsed, rules) if _is_test_file(rel, rules) else []
     return tests, _page_entries(parsed, classes, _page_names(classes), index), []
+
+
+# -- shared with the inventory ---------------------------------------------------------------------
+#
+# The static inventory (``wintestkit.inventory``) builds on this module's parser and class index.
+# These are the public names it uses; the underscore names stay implementation details here.
+
+Workspace = _Workspace
+ClassInfo = _ClassInfo
+Source = _Source
+Index = _Index
+
+
+def load_workspace(root: Path, overrides: Mapping[Path, str] | None = None) -> Workspace:
+    """Read and index every Python file under ``root`` (``overrides``: unsaved contents)."""
+    return _load_workspace(root.resolve(), overrides)
+
+
+def element_entries(info: ClassInfo, index: Index) -> list[ElementEntry]:
+    """The element and window declarations in one class body, in source order."""
+    return _element_entries(info.source, info, index)
+
+
+def flow_entries(source: Source, index: Index) -> list[FlowEntry]:
+    """The public functions of one ``flows/`` module."""
+    return _flow_entries(source, index)
+
+
+def assigned_name(statement: ast.stmt) -> tuple[str | None, ast.expr | None]:
+    """``(name, value)`` of a class-body ``name = value`` / ``name: T = value`` statement."""
+    return _assignment(statement)
+
+
+def call_name(call: ast.Call) -> str | None:
+    """The function name a call spells (``Button`` for ``Button(...)`` and ``wt.Button(...)``)."""
+    return _call_name(call)
+
+
+def call_kind(call: ast.Call) -> str | None:
+    """``element``/``elements``/``window`` for a built-in declaration call, else ``None``."""
+    return _call_kind(call)
+
+
+def scanned_files(root: Path) -> list[Path]:
+    """The Python files discovery reads under ``root``, sorted."""
+    root = root.resolve()
+    return [
+        path
+        for path in _scan(root, _report_dir(root))
+        if not any(part.startswith(".") for part in path.resolve().relative_to(root).parts[:-1])
+    ]

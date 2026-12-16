@@ -10,6 +10,7 @@ No application source changes or image matching are required.
 | Page | What it covers |
 |---|---|
 | [Getting started](getting-started.md) | Install, create a project, write and run the first test |
+| [Working with coding agents](coding-agents.md) | Find and reuse existing flows, intents and selectors |
 | [Pages and elements](pages-and-elements.md) | `Page`, `Window`, `Element`, `Elements`, `within`, organizing pages |
 | [Locators for WPF](locators-for-wpf.md) | Strict matching, diagnostics, locator strategies, lists, grids, dialogs |
 | [Property matching](property-matching.md) | Written property names, values, and find helpers |

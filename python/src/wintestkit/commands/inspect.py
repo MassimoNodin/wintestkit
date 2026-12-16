@@ -3,15 +3,44 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import re
+import sys
 import time
 from typing import TYPE_CHECKING, Any
 
 from wintestkit.commands import common
+from wintestkit.live.nodes import NodeFilter, matcher_text
+from wintestkit.live.targets import add_filter_arguments, filter_from_args
 
 if TYPE_CHECKING:
     from wintestkit.config import WtkConfig
+    from wintestkit.live.inspection import InspectionResult
     from wintestkit.uia.element import UIAElement
+
+_DESCRIPTION = """\
+Inspect the application's UI Automation tree (default) or its WPF object tree (--objects).
+
+Output
+  text (default)     the tree as indented lines; --objects prints pasteable object labels
+  --json             the nested tree document {info, children, properties?, truncated?}; with
+                     --all-windows {windows: [...]}, with --managed also {managed: ...}; with
+                     --at {element, ancestors, properties}. This shape is unchanged.
+  --json with --objects, --nodes or any filter (--search, --automation-id, --name, --type,
+  --class-name)
+                     one agent document (version, command, status, complete, results,
+                     diagnostics, truncated, continuation) whose results are a flat list of
+                     controls with ordered ancestors, backend, state, geometry (screen pixels)
+                     and a ref: an opaque, portable handle that other wtk processes can re-validate.
+                     status is ok, empty (nothing matched, search complete) or partial (a limit
+                     stopped the search or a window could not be inspected: see windows[].status
+                     unavailable/unsupported). Password-like controls keep their identity but
+                     their names and text are withheld.
+
+Limits (all bound the walk itself): --depth, --max-nodes (controls read), --limit (controls
+returned) and a 30 second time budget. Counts reconcile:
+visited = emitted + filtered + unreadable + foreign.
+"""
 
 
 def _depth(value: str) -> int:
@@ -36,6 +65,18 @@ def _max_nodes(value: str) -> int:
     except ValueError as exc:
         raise argparse.ArgumentTypeError(
             "The node limit is invalid. Enter a positive whole number."
+        ) from exc
+    return count
+
+
+def _limit(value: str) -> int:
+    try:
+        count = int(value)
+        if count < 1:
+            raise ValueError
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            "The result limit is invalid. Enter a positive whole number."
         ) from exc
     return count
 
@@ -67,14 +108,39 @@ def _title(value: str) -> str | re.Pattern[str]:
 
 
 def add_parser(subparsers: Any) -> None:
-    parser = subparsers.add_parser("inspect", help="inspect the application UI Automation tree")
+    parser = subparsers.add_parser(
+        "inspect",
+        help="inspect the application UI Automation tree",
+        description=_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--window", type=_title, metavar="TITLE|/REGEX/")
     selection.add_argument("--all-windows", action="store_true")
     selection.add_argument("--at", type=_point, metavar="X,Y")
     parser.add_argument("--depth", type=_depth, default=None, metavar="N")
-    parser.add_argument("--max-nodes", type=_max_nodes, default=2000, metavar="N")
+    parser.add_argument(
+        "--max-nodes",
+        type=_max_nodes,
+        default=2000,
+        metavar="N",
+        help="read at most N controls (default: 2000)",
+    )
+    parser.add_argument(
+        "--limit",
+        type=_limit,
+        default=None,
+        metavar="N",
+        help="return at most N controls (default: the smaller of --max-nodes and 500)",
+    )
     parser.add_argument("--objects", action="store_true", help="print object-tree labels")
+    parser.add_argument(
+        "--nodes",
+        action="store_true",
+        help="list controls with ancestors and refs instead of printing the tree "
+        "(implied by the filters)",
+    )
+    add_filter_arguments(parser)
     parser.add_argument("--json", action="store_true", help="print inspection data as JSON")
     parser.add_argument(
         "--managed", action="store_true", help="attach temporarily and list managed metadata"
@@ -191,38 +257,11 @@ def _objects(app: Any, windows: list[UIAElement], depth: int, max_nodes: int) ->
     from wintestkit import labels
     from wintestkit.backends.element import WpfElement
     from wintestkit.engine import objects
-    from wintestkit.engine.wpf_resolve import route
+    from wintestkit.live.inspection import object_roots
 
-    window_nodes = objects.window_nodes(app)
-    top_windows = objects.top_level_windows(app)
-    window_steps = objects.child_steps(window_nodes)
-    top_steps = objects.child_steps(top_windows)
-    pending: list[tuple[Any, labels.Step, int, bool]] = []
-    for window in windows:
-        if window.framework_id == "WPF":
-            root = route(window)
-            if isinstance(root, WpfElement):
-                step = next(
-                    (
-                        step
-                        for child, step in zip(window_nodes, window_steps, strict=True)
-                        if child.element.same_as(root)  # type: ignore[arg-type]
-                    ),
-                    None,
-                )
-                if step is not None:
-                    pending.append((root, step, 0, True))
-                    continue
-        step = next(
-            (
-                step
-                for child, step in zip(top_windows, top_steps, strict=True)
-                if child.element.same_as(window)
-            ),
-            None,
-        )
-        if step is not None:
-            pending.append((window, step, 0, False))
+    pending: list[tuple[Any, labels.Step, int, bool]] = [
+        (root.element, root.step, 0, root.window_node) for root in object_roots(app, windows)
+    ]
     pending.reverse()
     shown = 0
     omitted = 0
@@ -253,23 +292,208 @@ def _objects(app: Any, windows: list[UIAElement], depth: int, max_nodes: int) ->
         print(f"... at least {omitted} more objects not shown (raise --max-nodes or --depth)")
 
 
-def run(args: argparse.Namespace) -> int:
+def _check_combinations(args: argparse.Namespace, filters: NodeFilter) -> None:
+    """Reject option combinations that cannot work together (usage error, exit 2)."""
+    lists_nodes = args.nodes or filters.active
+    if args.objects and (args.at is not None or args.managed or args.read_managed):
+        raise common.CommandError(
+            "--objects cannot be combined with --at, --managed or --read-managed.",
+            common.EXIT_USAGE,
+        )
+    if lists_nodes and (args.at is not None or args.managed or args.read_managed):
+        raise common.CommandError(
+            "--nodes, --search and the control filters cannot be combined with --at, --managed "
+            "or --read-managed.",
+            common.EXIT_USAGE,
+        )
+    if args.limit is not None and not (lists_nodes or args.objects):
+        raise common.CommandError(
+            "--limit applies to --nodes, --objects --json and the control filters.",
+            common.EXIT_USAGE,
+        )
+
+
+def _select(app: Any, args: argparse.Namespace) -> list[UIAElement]:
+    from wintestkit.live.inspection import WindowSelectionError, select_windows
+
+    try:
+        return select_windows(
+            app, args.window, all_windows=args.all_windows, default_all=args.objects
+        )
+    except WindowSelectionError as exc:
+        raise common.CommandError(str(exc)) from exc
+
+
+def _quote(text: str) -> str:
+    return text if re.fullmatch(r"[\w./:\\=-]+", text) else '"' + text.replace('"', '\\"') + '"'
+
+
+def _command_line(args: argparse.Namespace, overrides: dict[str, int]) -> str:
+    """The command that repeats this inspection, with some numeric options replaced."""
+    parts = ["wtk"]
+    if args.root:
+        parts += ["--root", _quote(args.root)]
+    parts.append("inspect")
+    if args.objects:
+        parts.append("--objects")
+    if args.json:
+        parts.append("--json")
+    if args.nodes:
+        parts.append("--nodes")
+    if args.all_windows:
+        parts.append("--all-windows")
+    if args.window is not None:
+        parts += ["--window", _quote(matcher_text(args.window))]
+    numeric = {
+        "--depth": args.depth,
+        "--max-nodes": args.max_nodes if args.max_nodes != 2000 else None,
+        "--limit": args.limit,
+    }
+    numeric.update(overrides)
+    for flag in ("--depth", "--max-nodes", "--limit"):
+        if numeric[flag] is not None:
+            parts += [flag, str(numeric[flag])]
+    for flag, value in (
+        ("--search", args.search),
+        ("--automation-id", args.automation_id),
+        ("--name", args.name),
+        ("--type", args.type),
+        ("--class-name", args.class_name),
+    ):
+        if value is not None:
+            text = value if isinstance(value, str) else matcher_text(value)
+            parts += [flag, _quote(text)]
+    return " ".join(parts)
+
+
+def _continuation(args: argparse.Namespace, result: InspectionResult) -> str | None:
+    """The command that repeats a truncated inspection with more room, if one would help."""
+    if result.truncation is None:
+        return None
+    if result.raise_option is not None:
+        flag, value = result.raise_option
+        return _command_line(args, {flag: value})
+    if result.truncation.reason == "timeout":
+        return _command_line(args, {})
+    return None
+
+
+def _node_line(node: Any) -> str:
     from wintestkit.engine import treedump
-    from wintestkit.engine.locator import match_value
+    from wintestkit.uia.element import ElementInfo
+
+    view = node.view
+    info = ElementInfo(
+        view.automation_id,
+        view.name or "",
+        view.control_type or view.type_name or "",
+        view.class_name,
+        view.framework_id,
+        view.process_id,
+        view.rect,
+        view.enabled,
+        view.offscreen,
+        False,
+        view.runtime_id or "",
+    )
+    line = treedump.format_node(info)
+    if view.label:
+        line += f"  # {view.label}"
+    return line
+
+
+def _ancestor_text(ancestor: dict[str, str]) -> str:
+    from wintestkit.engine.diagnose import quote
+
+    kind = ancestor.get("controlType") or ancestor.get("typeName", "")
+    name = ancestor.get("name")
+    return f"{kind} {quote(name)}" if name else kind
+
+
+def _print_nodes(result: InspectionResult) -> None:
+    """The text form of a node list: one control per block, with where it sits and its ref."""
+    for node in result.nodes:
+        print(_node_line(node))
+        place = " > ".join(_ancestor_text(ancestor) for ancestor in node.ancestors)
+        if place:
+            print(f"  in: {place}")
+        print(f"  ref: {node.ref}")
+    if not result.nodes and result.complete:
+        print("No control matched.")
+    if result.advice is not None:
+        print(f"... {result.advice}")
+
+
+def _inspect_nodes(
+    args: argparse.Namespace, filters: NodeFilter, cfg: WtkConfig
+) -> InspectionResult:
+    from wintestkit import runtime
+    from wintestkit.live.inspection import inspect_windows
+
+    app = common.attach_app(cfg)
+    windows = _select(app, args)
+    depth = args.depth if args.depth is not None else (8 if args.objects else 12)
+    with runtime.config_scope(cfg):
+        return inspect_windows(
+            app,
+            windows,
+            backend="wpf" if args.objects else "uia",
+            filters=filters,
+            max_depth=depth,
+            max_nodes=args.max_nodes,
+            max_results=args.limit,
+        )
+
+
+def _agent_document(args: argparse.Namespace, filters: NodeFilter) -> tuple[dict[str, Any], int]:
+    cfg = common.load(args)
+    _check_combinations(args, filters)
+    result = _inspect_nodes(args, filters, cfg)
+    return result.to_document("inspect", continuation=_continuation(args, result)), result.exit_code
+
+
+def run(args: argparse.Namespace) -> int:
+    from wintestkit import envelope
+
+    filters = filter_from_args(args)
+    if args.json and (args.objects or args.nodes or filters.active):
+        return envelope.run_json("inspect", lambda: _agent_document(args, filters))
+    if args.json:
+
+        def body() -> tuple[dict[str, Any], int]:
+            with contextlib.redirect_stdout(sys.stderr):
+                result = _run_legacy(args, filters)
+            assert isinstance(result, dict)
+            return result, common.EXIT_OK
+
+        return envelope.run_json("inspect", body)
+    result = _run_legacy(args, filters)
+    assert isinstance(result, int)
+    return result
+
+
+def _run_legacy(args: argparse.Namespace, filters: NodeFilter) -> int | dict[str, Any]:
+    from wintestkit.engine import treedump
     from wintestkit.engine.properties import inspection_values
     from wintestkit.uia.element import from_point
 
     cfg = common.load(args)
-    if args.objects and (args.at is not None or args.managed or args.json or args.read_managed):
-        raise common.CommandError(
-            "--objects cannot be combined with --at, --managed, --read-managed or --json.",
-            common.EXIT_USAGE,
-        )
+    _check_combinations(args, filters)
     depth = args.depth if args.depth is not None else (8 if args.objects else 12)
     if args.read_managed and not args.managed:
         raise common.CommandError(
             "--read-managed needs the inspector. Add --managed and try again.", common.EXIT_USAGE
         )
+    if args.nodes or filters.active:
+        result = _inspect_nodes(args, filters, cfg)
+        if not any(item.status == "ok" for item in result.windows):
+            reasons = " ".join(str(item.reason) for item in result.windows)
+            raise common.CommandError(reasons, result.exit_code)
+        for item in result.windows:
+            if item.status != "ok":
+                print(f'wtk: window "{item.window.title}": {item.reason}', file=sys.stderr)
+        _print_nodes(result)
+        return common.EXIT_OK
     if args.managed:
         from wintestkit import runtime
 
@@ -297,7 +521,7 @@ def run(args: argparse.Namespace) -> int:
             }
             if managed is not None:
                 data["managed"] = managed[0]
-            common.print_json(data)
+            return data
         else:
             print(treedump.format_node(info))
             print("Patterns: " + (", ".join(info.patterns or ()) or "none"))
@@ -309,20 +533,7 @@ def run(args: argparse.Namespace) -> int:
                 print("Managed metadata:")
                 common.print_json(managed[0], pretty=True)
         return common.EXIT_OK
-    if args.all_windows or args.window is not None or args.objects:
-        windows = app.top_level_windows()
-        if args.window is not None:
-            windows = [window for window in windows if match_value(args.window, window.name)]
-        if not windows:
-            raise common.CommandError(
-                "No application window matched. Check the window title and try again."
-            )
-        if args.window is not None and not args.all_windows and len(windows) > 1:
-            raise common.CommandError(
-                "More than one window matched. Use a more specific window title."
-            )
-    else:
-        windows = [app.main_window()]
+    windows = _select(app, args)
     if args.objects:
         from wintestkit import runtime
 
@@ -337,18 +548,32 @@ def run(args: argparse.Namespace) -> int:
         return common.EXIT_OK
     managed = _managed(windows, cfg, args.read_managed) if args.managed else None
     if args.json:
-        trees = [
-            treedump.dump_json(window, max_depth=depth, property_aliases=cfg.property_aliases)
-            for window in windows
-        ]
+        trees: list[dict[str, Any]] = []
+        for window in windows:
+            stats = treedump.TreeStats()
+            tree = treedump.dump_json(
+                window,
+                max_depth=depth,
+                max_nodes=args.max_nodes,
+                property_aliases=cfg.property_aliases,
+                stats=stats,
+            )
+            if stats.exhausted:
+                tree["truncated"] = {"reason": "max-nodes", "limit": args.max_nodes}
+            trees.append(tree)
         tree_data: dict[str, Any] = {"windows": trees} if args.all_windows else trees[0]
         if managed is not None:
             tree_data["managed"] = managed if args.all_windows else managed[0]
-        common.print_json(tree_data)
+        return tree_data
     else:
         print(
             "\n\n".join(
-                treedump.dump(window, max_depth=depth, property_aliases=cfg.property_aliases)
+                treedump.dump(
+                    window,
+                    max_depth=depth,
+                    max_nodes=args.max_nodes,
+                    property_aliases=cfg.property_aliases,
+                )
                 for window in windows
             )
         )

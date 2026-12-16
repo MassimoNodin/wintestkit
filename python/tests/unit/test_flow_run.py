@@ -123,3 +123,32 @@ def test_flow_run_over_rpc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     server.app = None
     stopped = request(server, output, "flow.run", params)
     assert stopped["error"]["code"] == -32002
+
+
+def test_editor_flow_run_invalidates_earlier_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.live import generations, inspection
+
+    monkeypatch.setattr(generations, "root_override", tmp_path / "navigation")
+    monkeypatch.setattr(inspection, "app_pids", lambda app: frozenset({4242}))
+    monkeypatch.setattr(inspection, "process_start", lambda pid: "2026-01-01T00:00:00Z")
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    write_flows(
+        tmp_path, "def tour(app):\n    pass\n\ndef broken(app):\n    raise ValueError('x')\n"
+    )
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    assert generations.navigation_token(4242, "2026-01-01T00:00:00Z") == ""
+
+    missing = request(server, output, "flow.run", {"file": "flows/tour.py", "name": "nope"})
+    assert missing["error"]["code"] == -32003
+    assert generations.navigation_token(4242, "2026-01-01T00:00:00Z") == ""
+
+    params = {"file": "flows/tour.py", "name": "tour"}
+    assert request(server, output, "flow.run", params)["result"]["status"] == "passed"
+    first = generations.navigation_token(4242, "2026-01-01T00:00:00Z")
+    assert first
+
+    failed = request(server, output, "flow.run", {**params, "name": "broken"})
+    assert failed["result"]["status"] == "failed"
+    assert generations.navigation_token(4242, "2026-01-01T00:00:00Z") not in ("", first)

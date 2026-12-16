@@ -631,3 +631,59 @@ it("covers the tree only for whole-tree loads, not one row's children", () => {
   expect(dom.window.document.getElementById("tree-overlay-title")?.textContent).toBe("Reloading objects…");
   dom.window.close();
 });
+
+it("shows the locator each listed definition is bound to and opens its declaration and mount keyword", () => {
+  const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "properties-view"), { runScripts: "outside-only" });
+  const posts: unknown[] = [];
+  Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posts.push(message), getState: () => ({}), setState() {} }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
+  dom.window.eval(readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8"));
+  const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
+  const doc = dom.window.document;
+  const file = "C:/demo/pages/main.py";
+  const rightRoot = {
+    id: "pages/main.py::SuggestionBox.root", qualname: "SuggestionBox.root", kind: "element", file, line: 5,
+    locator: 'Element[AutomationId="SuggestionRight"]', window: 'Window[Name="Demo"]',
+    override: { keyword: "root", file, line: 12, range: { start: { line: 11, character: 12 }, end: { line: 11, character: 60 } } },
+    pages: ["FixturePage.right.root", "FixturePage.second.root"], pageCount: 4, bindings: [], bindingsTruncated: false,
+  };
+  const suggestion = {
+    id: "pages/main.py::SuggestionBox.suggestion", qualname: "SuggestionBox.suggestion", kind: "element", file, line: 6,
+    locator: 'Button[Name="Scoped suggestion", within=Element[AutomationId="SuggestionRight"]]',
+    override: { keyword: "root", file, line: 12 }, windowOverride: { keyword: "window", file: "C:/demo/pages/other.py", line: 3 },
+    pages: ["FixturePage.right.suggestion"], pageCount: 1, bindings: [], bindingsTruncated: false,
+  };
+  const win = { nodeId: "win", source: "wpf", hasChildren: true, info: { controlType: "Window", name: "Fixture", processId: 1 } };
+  const node = { nodeId: "n", source: "wpf", hasChildren: false, info: { controlType: "Button", name: "Save", isEnabled: true } };
+  send({ type: "roots", nodes: [win] });
+  send({ type: "children", nodeId: "win", nodes: [node], expanded: true });
+  send({ type: "selected", nodeId: "n", properties: { source: "wpf", info: node.info, properties: {}, uiaMapped: false } });
+  send({ type: "definitions", nodeId: "n", state: "ready", definitions: [suggestion, rightRoot] });
+  const rows = doc.querySelectorAll("#definitions-list li");
+  expect(rows).toHaveLength(1); // one row per file, as before
+  const main = rows[0].querySelector<HTMLButtonElement>("button.definition")!;
+  // The caption names each declaration once; the locator line is the one this node is bound to.
+  expect(main.querySelector(".definition-caption")?.textContent).toBe("SuggestionBox.root, SuggestionBox.suggestion");
+  expect([...main.querySelectorAll(".definition-locator")].map((line) => line.textContent)).toEqual([rightRoot.locator, suggestion.locator]);
+  expect(main.title).toContain('Bound as Element[AutomationId="SuggestionRight"] in Window[Name="Demo"]');
+  expect(main.title).toContain("Reached as FixturePage.right.root, FixturePage.second.root and 2 more");
+  main.click();
+  expect(posts.at(-1)).toEqual({ type: "openDefinition", id: rightRoot.id, index: 1 });
+  const keywords = [...rows[0].querySelectorAll<HTMLButtonElement>("button.definition-override")];
+  expect(keywords.map((button) => button.textContent)).toEqual([
+    "root= written at main.py:12",
+    "root= written at main.py:12",
+    "window= written at other.py:3",
+  ]);
+  keywords[1].click();
+  expect(posts.at(-1)).toEqual({ type: "openDefinition", id: suggestion.id, index: 0, target: "override" });
+  keywords[2].click();
+  expect(posts.at(-1)).toEqual({ type: "openDefinition", id: suggestion.id, index: 0, target: "windowOverride" });
+  // A mount-only root is declared at its keyword: one place, one button.
+  send({ type: "definitions", nodeId: "n", state: "ready", definitions: [{ ...rightRoot, line: 12, override: { keyword: "root", file, line: 12 } }] });
+  expect(doc.querySelectorAll("#definitions-list button.definition-override")).toHaveLength(0);
+  // An older server sends neither locators nor overrides: the row is as it was.
+  send({ type: "definitions", nodeId: "n", state: "ready", definitions: [{ kind: "element", qualname: "Page.save", file: "page.py", line: 1, pages: [], pageCount: 1 }] });
+  expect(doc.querySelectorAll("#definitions-list .definition-locator")).toHaveLength(0);
+  expect(doc.querySelectorAll("#definitions-list button")).toHaveLength(1);
+  dom.window.close();
+});

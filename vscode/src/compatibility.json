@@ -1,8 +1,8 @@
 {
-  "extensionVersion": "0.3.10",
+  "extensionVersion": "0.4.1",
   "python": {
-    "minimum": "0.3.0rc10",
-    "maximumExclusive": "0.4.0"
+    "minimum": "0.4.0rc1",
+    "maximumExclusive": "0.5.0"
   },
   "protocolVersion": 1,
   "channel": "prerelease"

@@ -79,3 +79,16 @@ def test_unreadable_directory_suppresses_positive_findings(tmp_path, capsys, mon
     result = json.loads(capsys.readouterr().out)
     assert result["errors"]
     assert result["unused"] == []
+
+
+def test_unknown_dynamic_access_and_unresolved_import_suppress_unused(tmp_path, capsys):
+    _project(tmp_path)
+    path = tmp_path / "tests" / "test_dynamic.py"
+    path.write_text("def test_it(page, name):\n    getattr(page, name)\n", encoding="utf-8")
+    assert main(["--root", str(tmp_path), "unused", "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["unused"] == []
+    assert result["status"] == "partial" and not result["complete"]
+    path.write_text("from pages.main import missing\n", encoding="utf-8")
+    assert main(["--root", str(tmp_path), "unused", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["unused"] == []

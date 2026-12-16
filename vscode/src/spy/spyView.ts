@@ -171,8 +171,9 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private disposed = false;
   private suggestion?: Suggestion;
   private generatingLocatorFor?: number;
-  // The definitions last shown for the selected object, so the panel can ask to open one by id.
-  private definitionTargets = new Map<string, DefinitionMatch>();
+  // The definitions last shown for the selected object, in the order sent, so the panel can ask to open one.
+  // Several matches may share an id: one declaration mounted twice is bound twice, so the position tells them apart.
+  private definitionTargets: DefinitionMatch[] = [];
   // Tree nodes the panel currently shows, so markers can be refreshed after a page file is saved.
   private loadedNodeIds = new Set<string>();
   private coverageRun = 0;
@@ -757,9 +758,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         "The active VS Code window changed while preparing the example.",
       );
     this.suggestion = suggestion;
-    this.definitionTargets = new Map(
-      definitions.definitions.map((definition) => [definition.id, definition]),
-    );
+    this.definitionTargets = definitions.definitions;
     const snapshot: SpyResponse[] = [
       {
         type: "state",
@@ -794,7 +793,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           covered: first
             ? {
                 [target.nodeId]: {
-                  count: definitions.definitions.length,
+                  count: new Set(definitions.definitions.map((definition) => definition.id)).size,
+                  bindingCount: definitions.definitions.reduce((total, definition) => total + definition.pageCount, 0),
                   first: first.qualname,
                 },
               }
@@ -2162,8 +2162,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       return;
     }
     if (message.type === "openDefinition") {
-      const definition = this.definitionTargets.get(message.id);
-      if (definition) await this.openDefinition(definition);
+      const definition = this.findDefinition(message.id, message.index);
+      if (definition) await this.openDefinition(definition, message.target);
       return;
     }
     if (message.type === "addToPage") {
@@ -2384,7 +2384,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       !this.tutorialActive() &&
       selection === this.selection &&
       client === this.client;
-    this.definitionTargets = new Map();
+    this.definitionTargets = [];
     this.post({ type: "definitions", nodeId, state: "loading" });
     try {
       const response = await this.pickedCall(client, nodeId, (id) => client.request<InspectDefinitionsResult>("inspect.definitions", { nodeId: id }));
@@ -2400,9 +2400,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         });
         return;
       }
-      this.definitionTargets = new Map(
-        result.definitions.map((definition) => [definition.id, definition]),
-      );
+      this.definitionTargets = result.definitions;
       this.post({
         type: "definitions",
         nodeId,
@@ -2423,20 +2421,32 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       });
     }
   }
-  private async openDefinition(definition: DefinitionMatch): Promise<void> {
+  /** The listed match the panel means: by position when it says so (ids repeat across mounts), else the first with the id. */
+  private findDefinition(id: string, index?: number): DefinitionMatch | undefined {
+    if (index === undefined) return this.definitionTargets.find((definition) => definition.id === id);
+    const definition = this.definitionTargets[index];
+    return definition?.id === id ? definition : undefined;
+  }
+  /** Opens the shared member of a match, or the mount keyword that replaces its root or window. */
+  private async openDefinition(
+    definition: DefinitionMatch,
+    target?: "override" | "windowOverride",
+  ): Promise<void> {
+    const location = target ? definition[target] : definition;
+    if (!location) return;
     const document = await vscode.workspace.openTextDocument(
-      vscode.Uri.file(definition.file),
+      vscode.Uri.file(location.file),
     );
-    const start = definition.range
+    const start = location.range
       ? new vscode.Position(
-          definition.range.start.line,
-          definition.range.start.character,
+          location.range.start.line,
+          location.range.start.character,
         )
-      : new vscode.Position(Math.max(definition.line - 1, 0), 0);
-    const end = definition.range
+      : new vscode.Position(Math.max(location.line - 1, 0), 0);
+    const end = location.range
       ? new vscode.Position(
-          definition.range.end.line,
-          definition.range.end.character,
+          location.range.end.line,
+          location.range.end.character,
         )
       : start;
     await vscode.window.showTextDocument(document, {

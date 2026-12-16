@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   execute: vi.fn(async (...args: unknown[]): Promise<unknown> => void args),
   interpreter: vi.fn(async (): Promise<string | undefined> => "C:/py/python.exe"),
-  installed: vi.fn(async (): Promise<{ installed: boolean; version?: string }> => ({ installed: true, version: "0.3.0" })),
+  installed: vi.fn(async (): Promise<{ installed: boolean; version?: string }> => ({ installed: true, version: "0.4.0" })),
   config: vi.fn(async (): Promise<Record<string, unknown>> => ({ "app.path": "C:/Apps/Demo.exe" })),
   warning: vi.fn(async (): Promise<string | undefined> => undefined),
   running: false,
@@ -86,7 +86,7 @@ const make = (options: { enabled?: boolean; memento?: Record<string, unknown> } 
     log as never,
     enablement as never,
     installer as never,
-    "0.3.0",
+    "0.4.0",
   );
   return { monitor, values, installer, memento, log };
 };
@@ -99,7 +99,7 @@ describe("setup monitor", () => {
     vi.useFakeTimers();
     vi.clearAllMocks();
     mocks.interpreter.mockResolvedValue("C:/py/python.exe");
-    mocks.installed.mockResolvedValue({ installed: true, version: "0.3.0" });
+    mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
     mocks.config.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe" });
     mocks.execute.mockResolvedValue(undefined);
     mocks.warning.mockResolvedValue(undefined);
@@ -517,7 +517,7 @@ describe("setup monitor", () => {
     expect(monitor.tour?.step).toBe("package");
     // The sidebar is already showing it, so there is no pop-up as well.
     expect(mocks.warning).not.toHaveBeenCalled();
-    mocks.installed.mockResolvedValue({ installed: true, version: "0.3.0" });
+    mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
     await monitor.check();
     expect(monitor.tour).toBeUndefined();
     monitor.dispose();
@@ -530,7 +530,7 @@ describe("setup monitor", () => {
     mocks.config.mockResolvedValue({});
     await monitor.check();
     expect(monitor.tour).toMatchObject({ step: "package", phase: "repair", canBack: false, canNext: false });
-    mocks.installed.mockResolvedValue({ installed: true, version: "0.3.0" });
+    mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
     await monitor.check();
     expect(monitor.tour).toMatchObject({ step: "app", phase: "repair", canBack: false, canNext: false });
     expect(monitor.tour?.progress).toBeUndefined();

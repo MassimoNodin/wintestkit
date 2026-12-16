@@ -2652,6 +2652,64 @@ describe("Spy view bridge", () => {
     );
     fixture.provider.dispose();
   });
+  it("opens the shared member or the mount keyword of the match the panel names", async () => {
+    // One component mounted twice: the same declaration, two bindings, the right one overridden.
+    const shared = {
+      id: "pages/main.py::SuggestionBox.root",
+      qualname: "SuggestionBox.root",
+      kind: "element",
+      file: "C:/demo/pages/main.py",
+      line: 5,
+      pages: [],
+      pageCount: 1,
+    };
+    const left = { ...shared, locator: 'Element[AutomationId="SuggestionLeft"]' };
+    const right = {
+      ...shared,
+      locator: 'Element[AutomationId="SuggestionRight"]',
+      override: {
+        keyword: "root",
+        file: "C:/demo/pages/main.py",
+        line: 12,
+        range: { start: { line: 11, character: 12 }, end: { line: 11, character: 60 } },
+      },
+      windowOverride: { keyword: "window", file: "C:/demo/pages/other.py", line: 3 },
+    };
+    selectWith({
+      "inspect.definitions": { definitions: [left, right], errors: [], pageCount: 1 },
+    });
+    const fixture = await create();
+    fixture.receive({ type: "select", nodeId: "save" });
+    await vi.waitFor(() => expect(sawDefinitions(fixture, "ready")).toBe(true));
+    const startsAt = () => {
+      const call = mocks.showDocument.mock.calls.at(-1) as unknown as [unknown, { selection: { start: unknown } }];
+      return call[1].selection.start;
+    };
+    // Both matches carry one id: the position says which is meant.
+    fixture.receive({ type: "openDefinition", id: shared.id, index: 1, target: "override" });
+    await vi.waitFor(() => expect(mocks.showDocument).toHaveBeenCalledTimes(1));
+    expect(mocks.openDocument).toHaveBeenLastCalledWith({ fsPath: "C:/demo/pages/main.py" });
+    expect(startsAt()).toMatchObject({ line: 11, character: 12 });
+    fixture.receive({ type: "openDefinition", id: shared.id, index: 1, target: "windowOverride" });
+    await vi.waitFor(() => expect(mocks.showDocument).toHaveBeenCalledTimes(2));
+    expect(mocks.openDocument).toHaveBeenLastCalledWith({ fsPath: "C:/demo/pages/other.py" });
+    expect(startsAt()).toMatchObject({ line: 2, character: 0 });
+    fixture.receive({ type: "openDefinition", id: shared.id, index: 1 });
+    await vi.waitFor(() => expect(mocks.showDocument).toHaveBeenCalledTimes(3));
+    expect(mocks.openDocument).toHaveBeenLastCalledWith({ fsPath: "C:/demo/pages/main.py" });
+    expect(startsAt()).toMatchObject({ line: 4, character: 0 });
+    // A match without the override, a position that is not that id and a stale position open nothing.
+    fixture.receive({ type: "openDefinition", id: shared.id, index: 0, target: "override" });
+    fixture.receive({ type: "openDefinition", id: "pages/other.py::X.y", index: 1 });
+    fixture.receive({ type: "openDefinition", id: shared.id, index: 7 });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(mocks.showDocument).toHaveBeenCalledTimes(3);
+    // Without a position the first match with the id opens.
+    fixture.receive({ type: "openDefinition", id: shared.id });
+    await vi.waitFor(() => expect(mocks.showDocument).toHaveBeenCalledTimes(4));
+    expect(startsAt()).toMatchObject({ line: 4, character: 0 });
+    fixture.provider.dispose();
+  });
   const rootsWithCoverage = (coverage: () => unknown): void => {
     mocks.request.mockImplementation((method: string) => {
       if (method === "app.status")

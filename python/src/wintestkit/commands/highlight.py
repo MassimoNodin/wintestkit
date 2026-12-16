@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
+import sys
 from typing import TYPE_CHECKING, Any
 
 from wintestkit.commands import common
@@ -52,6 +54,21 @@ def format_result(result: ElementResult) -> str:
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.json:
+        from wintestkit import envelope
+
+        def body() -> tuple[dict[str, Any], int]:
+            with contextlib.redirect_stdout(sys.stderr):
+                result, code = _execute(args)
+            return result.to_dict(), code
+
+        return envelope.run_json("highlight", body)
+    result, code = _execute(args)
+    print(format_result(result))
+    return code
+
+
+def _execute(args: argparse.Namespace) -> tuple[ElementResult, int]:
     from wintestkit.engine import overlay
     from wintestkit.targets import ModuleLoader, parse_target, resolve_target
 
@@ -94,11 +111,7 @@ def run(args: argparse.Namespace) -> int:
                     thickness=cfg.highlight_thickness,
                     block=True,
                 )
-        if args.json:
-            common.print_json(result.to_dict())
-        else:
-            print(format_result(result))
-        return common.EXIT_OK if result.status == "found" else common.EXIT_FAILURE
+        return result, common.EXIT_OK if result.status == "found" else common.EXIT_FAILURE
     finally:
         if app.launched:
             app.close(timeout=cfg.app.close_timeout if cfg.app is not None else 10.0)

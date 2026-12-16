@@ -8,6 +8,7 @@ edits in the editor take effect without restarting the server.
 from __future__ import annotations
 
 import asyncio
+import difflib
 import importlib
 import importlib.util
 import inspect
@@ -15,11 +16,12 @@ import os
 import sys
 import time
 import traceback
+import weakref
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from wintestkit import runtime
 from wintestkit.config import WtkConfig
@@ -40,10 +42,27 @@ if TYPE_CHECKING:
     from wintestkit.uia.element import ElementInfo, UIAElement
 
 _SCAN_INTERVAL = 0.2
+_MISSING: Any = object()
 
 
 class TargetError(WtkError):
     """A target that cannot be resolved to a page or element definition."""
+
+
+class InvalidTargetError(TargetError):
+    """A target that is not written as ``FILE`` or ``FILE::Page.element``."""
+
+
+class UnknownTargetError(TargetError):
+    """A well-formed target that names a page, component or element that does not exist."""
+
+
+class NotAPageError(TargetError):
+    """A target that names an element where a page was expected."""
+
+
+class NotAnElementError(TargetError):
+    """A target that names a member of a page that is not an element (a method, say)."""
 
 
 @dataclass(frozen=True)
@@ -65,14 +84,30 @@ def parse_target(text: str, root: Path, *, require_qualname: bool = False) -> Ta
     """Parse ``FILE::Page.element``. Relative files are resolved against ``root``."""
     file_part, separator, qualname = text.partition("::")
     if not file_part.strip():
-        raise TargetError(f"invalid target {text!r}: expected FILE::Page.element")
+        raise InvalidTargetError(f"invalid target {text!r}: expected FILE::Page.element")
     if (separator and not qualname.strip()) or (require_qualname and not separator):
-        raise TargetError(f"invalid target {text!r}: expected FILE::Page.element")
+        raise InvalidTargetError(f"invalid target {text!r}: expected FILE::Page.element")
     if qualname and not all(part.isidentifier() for part in qualname.strip().split(".")):
-        raise TargetError(f"invalid target {text!r}: expected a dotted page attribute")
+        raise InvalidTargetError(f"invalid target {text!r}: expected a dotted page attribute")
     path = Path(file_part)
     file = path if path.is_absolute() else root / path
     return Target(file.resolve(), qualname.strip())
+
+
+@dataclass(frozen=True)
+class TargetClass:
+    """What a target names: a whole file, one page or component, or one element.
+
+    ``target`` is the canonical ``FILE::Qualname`` (project-relative when the file is inside the
+    project). For an element, ``page`` is the page class the path starts from and ``attribute``
+    the dotted path below it (``operators.plus``); a component or page on its own means its
+    root or window, as in :meth:`ModuleLoader.get_element`.
+    """
+
+    kind: Literal["file", "page", "element"]
+    target: str
+    page: type[Page] | None = None
+    attribute: str | None = None
 
 
 # -- results --------------------------------------------------------------------------------------
@@ -144,6 +179,10 @@ class FlowResult:
 # -- module loading -------------------------------------------------------------------------------
 
 
+# The identity prevents an unrelated re-import from inheriting an old stamp for the same path.
+_imported_stamps: dict[Path, tuple[weakref.ReferenceType[ModuleType], tuple[int, int]]] = {}
+
+
 class ModuleLoader:
     """Imports user modules by file and reloads them when the project's files change."""
 
@@ -186,8 +225,11 @@ class ModuleLoader:
                     stamps[path] = (stat.st_mtime_ns, stat.st_size)
         return stamps
 
-    def _purge_project_modules(self) -> None:
-        for name, module in list(sys.modules.items()):
+    def _project_modules(
+        self, candidates: list[tuple[str, ModuleType]] | None = None
+    ) -> list[tuple[str, ModuleType, Path]]:
+        modules: list[tuple[str, ModuleType, Path]] = []
+        for name, module in candidates if candidates is not None else list(sys.modules.items()):
             if name == "wintestkit" or name.startswith("wintestkit."):
                 continue
             file = getattr(module, "__file__", None)
@@ -197,12 +239,33 @@ class ModuleLoader:
             if self.root in path.parents and not any(
                 part in EXCLUDED_DIRS for part in path.relative_to(self.root).parts
             ):
+                modules.append((name, module, path))
+        return modules
+
+    def _purge_project_modules(self) -> None:
+        for name, module, path in self._project_modules():
+            if sys.modules.get(name) is module:
                 del sys.modules[name]
-                if path.suffix == ".py":
-                    cached = Path(importlib.util.cache_from_source(str(path)))
-                    if cached.parent == path.parent / "__pycache__":
-                        cached.unlink(missing_ok=True)
+            _imported_stamps.pop(path, None)
+            if path.suffix == ".py":
+                cached = Path(importlib.util.cache_from_source(str(path)))
+                if cached.parent == path.parent / "__pycache__":
+                    cached.unlink(missing_ok=True)
         importlib.invalidate_caches()
+
+    def _record_imports(self, before: dict[str, ModuleType]) -> None:
+        # Record dependencies as well as the requested module, using the pre-import scan so an
+        # edit during import cannot be mistaken for the source that was actually loaded.
+        assert self._stamps is not None
+        imported = [
+            (name, module)
+            for name, module in list(sys.modules.items())
+            if before.get(name) is not module
+        ]
+        for _, module, path in self._project_modules(imported):
+            stamp = self._stamps.get(path)
+            if stamp is not None:
+                _imported_stamps[path] = (weakref.ref(module), stamp)
 
     def refresh(self, *, force: bool = False) -> bool:
         """Reload-on-change: purge the project's modules if any file changed; ``True`` if purged."""
@@ -211,7 +274,15 @@ class ModuleLoader:
             return False
         self._last_scan = now
         stamps = self._scan()
-        changed = self._stamps is not None and stamps != self._stamps
+        if self._stamps is None:
+            changed = any(
+                (record := _imported_stamps.get(path)) is None
+                or record[0]() is not module
+                or record[1] != stamps.get(path)
+                for _, module, path in self._project_modules()
+            )
+        else:
+            changed = stamps != self._stamps
         self._stamps = stamps
         if changed:
             self._purge_project_modules()
@@ -259,10 +330,13 @@ class ModuleLoader:
                     if cached_name == prefix or cached_name.startswith(prefix + "."):
                         del sys.modules[cached_name]
                 importlib.invalidate_caches()
+        before = dict(sys.modules)
         try:
             return importlib.import_module(name)
         except Exception as exc:
             raise TargetError(self._summarize(file, exc)) from exc
+        finally:
+            self._record_imports(before)
 
     def _summarize(self, file: Path, exc: BaseException) -> str:
         """``cannot import FILE: ErrorType: message (file:line)`` — the user's innermost frame."""
@@ -339,7 +413,7 @@ class ModuleLoader:
                 break
         if page is None:
             names = ", ".join(sorted(self.pages_in(target.file))) or "none"
-            raise TargetError(
+            raise UnknownTargetError(
                 f"{target.file.name} has no page {parts[0]!r} (pages in this file: {names})"
             )
         return page, parts[page_parts:]
@@ -347,7 +421,7 @@ class ModuleLoader:
     def get_page(self, target: Target) -> type[Page]:
         page, remaining = self._walk(target)
         if remaining:
-            raise TargetError(
+            raise NotAPageError(
                 f"{target.qualname!r} names an element, not a page; use FILE::{page.__name__}"
             )
         return page
@@ -364,19 +438,84 @@ class ModuleLoader:
         if not remaining:
             return page, "window"
         owner: type[Page] = page
+        mount: PageObject | None = None
         for part in remaining[:-1]:
             child: Any = getattr(owner, part, None)
             if not isinstance(child, PageObject):
                 raise TargetError(f"{target.qualname!r} is not a page attribute")
             owner = type(child)
+            mount = child
         attribute = remaining[-1]
         definition: Any = getattr(owner, attribute, None)
         if isinstance(definition, PageObject):
             return page, ".".join(remaining)
+        if definition is None and attribute == "root" and _mount_supplies_root(mount):
+            return page, ".".join(remaining)  # a root written only by the mount
         if not isinstance(definition, Element | Window):
             known = ", ".join(sorted(self.element_names(owner))) or "none"
             raise TargetError(f"{owner.__name__} has no element {attribute!r} (elements: {known})")
         return page, ".".join(remaining)
+
+    def classify(self, target: Target) -> TargetClass:
+        """Say whether ``target`` names a file, a page (or component) or an element.
+
+        Unlike :meth:`get_element` this tells the failures apart: :class:`UnknownTargetError` for
+        a page or element that does not exist (naming what does exist nearby) and
+        :class:`NotAnElementError` for a method, property or other non-element member.
+        """
+        from wintestkit.model import Element, PageObject, Window
+
+        shown = target.display(self.root)
+        if not target.qualname:
+            return TargetClass("file", shown)
+        page, remaining = self._walk(target)
+        if not remaining:
+            return TargetClass("page", shown, page)
+        owner: type[Page] = page
+        mount: PageObject | None = None
+        for position, part in enumerate(remaining):
+            last = position == len(remaining) - 1
+            member: Any = getattr(owner, part, _MISSING)
+            if isinstance(member, PageObject):
+                owner = type(member)  # a mounted component; on its own it means its root
+                mount = member
+                continue
+            if last and isinstance(member, Element | Window):
+                break
+            if last and member is None and part == "root" and _mount_supplies_root(mount):
+                break  # a root written only by the mount
+            raise self._member_error(owner, part, member, last, target.qualname)
+        return TargetClass("element", shown, page, ".".join(remaining))
+
+    def _member_error(
+        self, owner: type[Page], part: str, member: Any, last: bool, qualname: str
+    ) -> TargetError:
+        """Why ``part`` cannot be used as an element of ``owner`` (as a distinct error type)."""
+        from wintestkit.model import Element, Window
+
+        name = owner.__name__
+        if member is _MISSING:
+            known = self.element_names(owner)
+            heads = sorted({text.split(".")[0] for text in known})
+            near = difflib.get_close_matches(part, heads, n=3)
+            hint = f" Did you mean {', '.join(repr(text) for text in near)}?" if near else ""
+            shown = ", ".join(known[:12]) + (", ..." if len(known) > 12 else "") or "none"
+            return UnknownTargetError(f"{name} has no element {part!r}.{hint} (elements: {shown})")
+        if isinstance(member, Element | Window):
+            return NotAnElementError(
+                f"{part} is an element of {name}; nothing can be addressed below it"
+            )
+        if member is None and part == "root" and last and "." in qualname:
+            component = qualname.rsplit(".", 1)[0]
+            return UnknownTargetError(
+                f"{name} declares no root of its own; a mount may supply one, "
+                f"so check the component itself ({component})"
+            )
+        if inspect.isroutine(member) or isinstance(member, property | classmethod | staticmethod):
+            return NotAnElementError(f"{part} is a method of {name}, not an element")
+        if last:
+            return NotAnElementError(f"{part} is not an element of {name}")
+        return NotAnElementError(f"{part} is not a component of {name}")
 
     @staticmethod
     def element_names(page: type[Page], _seen: tuple[type, ...] = ()) -> list[str]:
@@ -401,6 +540,13 @@ class ModuleLoader:
 
 
 # -- resolving ------------------------------------------------------------------------------------
+
+
+def _mount_supplies_root(mount: Any) -> bool:
+    """Whether a mounted component was mounted with ``root=`` (read from the mount itself)."""
+    from wintestkit.model import PageObject
+
+    return isinstance(mount, PageObject) and mount.mount_overrides()[0] is not None
 
 
 def _bound_for(app: App, page_class: type[Page], attribute: str) -> Any:
@@ -650,6 +796,74 @@ def _check_page(
                 )
             )
     return results
+
+
+@dataclass
+class ElementCheck:
+    """The check of one element target: its result plus what kind of definition it was."""
+
+    result: CheckResult
+    collection: bool = False
+
+
+def check_element(
+    app: App, loader: ModuleLoader, target: Target, timeout: float = 0.0, *, capture: bool = False
+) -> ElementCheck:
+    """Resolve exactly one element target, the way the editor's ``element.check`` does.
+
+    The resolution itself is :func:`resolve_target`, so only the named member is searched (never
+    its siblings) and nothing is highlighted. The result adds the declared locator and, when it
+    is known, how many elements the locator matched: the strict resolver's count for an ambiguous
+    result, the number of matches of a collection or an indexed locator that was found, and 1 for
+    any other found element.
+    """
+    from wintestkit.engine.resolve import resolve_all
+    from wintestkit.model import BoundControl, BoundElements, _scope  # pyright: ignore[reportPrivateUsage]
+
+    outcome = resolve_target(app, loader, target, timeout, capture=capture)
+    locator_text = ""
+    match_count: int | None = None
+    index: int | None = None
+    collection = False
+    with runtime.config_scope(loader.cfg), suppress(WtkError, TypeError, AttributeError):
+        page_class, attribute = loader.get_element(target)
+        bound = _bound_for(app, page_class, attribute)
+        locator = getattr(bound, "locator", None)
+        if locator is not None:
+            locator_text = locator.describe()
+            index = getattr(locator, "index", None)
+        collection = isinstance(bound, BoundElements)
+        if outcome.status == "found":
+            match_count = 1
+            if isinstance(bound, BoundControl | BoundElements) and (
+                collection or index is not None
+            ):
+                try:
+                    match_count = len(resolve_all(_scope(bound.page), bound.locator))
+                except WtkError:
+                    match_count = None
+        elif outcome.diagnostic is not None:
+            match_count = outcome.diagnostic.match_count
+    if collection and match_count is not None and match_count > 1 and outcome.status == "found":
+        index = 0  # the collection's first match is the one that was resolved
+    return ElementCheck(
+        CheckResult(
+            status=outcome.status,
+            duration_ms=outcome.duration_ms,
+            element=outcome.element,
+            diagnostic=outcome.diagnostic,
+            message=outcome.message,
+            code=outcome.code,
+            hint=outcome.hint,
+            actions=outcome.actions,
+            uia=outcome.uia,
+            qualname=target.qualname,
+            locator=locator_text,
+            match_count=match_count,
+            index=index,
+        ),
+        collection,
+    )
 
 
 # -- which pages are open -------------------------------------------------------------------------

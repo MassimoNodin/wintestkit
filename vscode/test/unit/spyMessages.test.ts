@@ -8,6 +8,23 @@ describe("Spy message contract", () => {
     for (const action of [undefined, "launch", "pickApp", "execute", 12])
       expect(parseSpyRequest({ type: "tour", action })).toBeUndefined();
   });
+  it("accepts a definition's place and the mount keyword to open, and nothing else", () => {
+    expect(
+      parseSpyRequest({ type: "openDefinition", id: "a::B.c", index: 2, target: "override", x: 1 }),
+    ).toEqual({ type: "openDefinition", id: "a::B.c", index: 2, target: "override" });
+    expect(
+      parseSpyRequest({ type: "openDefinition", id: "a::B.c", target: "windowOverride" }),
+    ).toEqual({ type: "openDefinition", id: "a::B.c", target: "windowOverride" });
+    for (const invalid of [
+      { index: -1 },
+      { index: 1.5 },
+      { index: "1" },
+      { index: 100000 },
+      { target: "declaration" },
+      { target: 1 },
+    ])
+      expect(parseSpyRequest({ type: "openDefinition", id: "a::B.c", ...invalid })).toBeUndefined();
+  });
   it("allows only known message types and validates payloads", () => {
     expect(
       parseSpyRequest({ type: "select", nodeId: "node:1", extra: "ignored" }),

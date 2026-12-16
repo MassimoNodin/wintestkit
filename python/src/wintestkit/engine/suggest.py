@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import keyword
+import logging
 import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, cast
@@ -17,6 +18,8 @@ from wintestkit.errors import WtkError
 if TYPE_CHECKING:
     from wintestkit.app import App
     from wintestkit.uia.element import ElementInfo, UIAElement
+
+log = logging.getLogger("wintestkit.suggest")
 
 
 class WindowSelectedError(WtkError):
@@ -49,6 +52,13 @@ class Suggestion:
     match_count: int
     strategy: str
     window: tuple[str, WindowLocator] | None = None
+    #: The typed element the code declares (``Button``, ``TextBox``, ... or ``Element``).
+    element_class: str = "Element"
+    #: Whether resolving the locator now gives exactly the selected control (``None``: not
+    #: checked). A unique match on another control is ``False``.
+    verified: bool | None = None
+    #: How many controls the locator matches before its ``index`` applies (``None``: unknown).
+    candidate_matches: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -109,6 +119,11 @@ def attribute_name_for(info: ElementInfo, locator: Locator | None = None) -> str
     if keyword.iskeyword(name):
         name += "_"
     return name
+
+
+def _own_name(info: ElementInfo, private: bool, locator: Locator | None = None) -> str:
+    """The attribute name of the selected control, without its name when that is withheld."""
+    return attribute_name_for(replace(info, name="") if private else info, locator)
 
 
 def _render_matcher(value: Matcher) -> str:
@@ -219,7 +234,7 @@ def _usable_name(name: str) -> bool:
     )
 
 
-def _candidates(element: UIAElement) -> list[tuple[str, Locator]]:
+def _candidates(element: UIAElement, private: bool = False) -> list[tuple[str, Locator]]:
     candidates: list[tuple[str, Locator]] = []
     if element.automation_id and not element.automation_id.isdecimal():
         candidates.append(
@@ -228,7 +243,7 @@ def _candidates(element: UIAElement) -> list[tuple[str, Locator]]:
                 Locator(automation_id=element.automation_id, control_type=element.control_type),
             )
         )
-    usable = _usable_name(element.name)
+    usable = not private and _usable_name(element.name)
     if usable:
         candidates.append(("name", Locator(control_type=element.control_type, name=element.name)))
     if element.class_name:
@@ -246,7 +261,7 @@ def _candidates(element: UIAElement) -> list[tuple[str, Locator]]:
 
 
 def _unique_candidate(
-    element: UIAElement, root: UIAElement, typed: bool = False
+    element: UIAElement, root: UIAElement, typed: bool = False, private: bool = False
 ) -> tuple[str, Locator] | None:
     """The first strategy that finds exactly ``element``.
 
@@ -254,7 +269,7 @@ def _unique_candidate(
     is still unique without the ``control_type`` filter is preferred: a typed element never needs
     one, and a custom control that reports ``Custom`` would not match it anyway.
     """
-    for strategy, locator in _candidates(element):
+    for strategy, locator in _candidates(element, private):
         matches = query_all(root, locator)
         if len(matches) == 1 and matches[0].same_as(element):
             if typed and locator.control_type is not None:
@@ -280,10 +295,11 @@ def _ancestors(element: UIAElement, top: UIAElement) -> list[UIAElement]:
 
 
 def _stable_locator(
-    element: UIAElement, top: UIAElement, helper_depth: int
+    element: UIAElement, top: UIAElement, helper_depth: int, private: bool = False
 ) -> tuple[str, Locator, tuple[tuple[str, str, Locator], ...]] | None:
+    """``private`` keeps the element's own name (not its ancestors') out of the locator."""
     typed = helper_depth == 0 and element.control_type in TYPED_ELEMENT_FOR_CONTROL
-    candidate = _unique_candidate(element, top, typed)
+    candidate = _unique_candidate(element, top, typed, private)
     if candidate is not None:
         return candidate[0], candidate[1], ()
     if helper_depth >= 2:
@@ -293,7 +309,7 @@ def _stable_locator(
             ancestor.name or ancestor.automation_id
         ):
             continue
-        scoped = _unique_candidate(element, ancestor, typed)
+        scoped = _unique_candidate(element, ancestor, typed, private)
         if scoped is None:
             continue
         helper = _stable_locator(ancestor, top, helper_depth + 1)
@@ -301,7 +317,7 @@ def _stable_locator(
             continue
         _, helper_locator, helpers = helper
         helper_name = attribute_name_for(ancestor.info())
-        used = {name for name, _, _ in helpers} | {attribute_name_for(element.info())}
+        used = {name for name, _, _ in helpers} | {_own_name(element.info(), private)}
         while helper_name in used:
             helper_name += "_scope"
         prior_name = helpers[-1][0] if helpers else None
@@ -411,7 +427,10 @@ def _wpf_candidates(element: WpfElement) -> list[tuple[str, Locator]]:
 
 
 def _suggest_wpf(
-    element: WpfElement, app: App | None, ancestors: tuple[WpfElement, ...]
+    element: WpfElement,
+    app: App | None,
+    ancestors: tuple[WpfElement, ...],
+    private: bool = False,
 ) -> Suggestion:
     from wintestkit.engine.managed import query_budget
     from wintestkit.engine.resolve import Scope, resolve
@@ -436,6 +455,11 @@ def _suggest_wpf(
         root = route(top, force=True)
         assert isinstance(root, WpfElement)
         candidates = _wpf_candidates(element)
+        if private:
+            candidates = [
+                (strategy, replace(locator, name=None) if locator.name is not None else locator)
+                for strategy, locator in candidates
+            ]
         fallback_strategy, fallback = candidates[0]
         count = 0
 
@@ -468,7 +492,7 @@ def _suggest_wpf(
             matches: int,
             helpers: tuple[tuple[str, str, Locator], ...] = (),
         ) -> Suggestion:
-            name = attribute_name_for(element.info(), locator)
+            name = _own_name(element.info(), private, locator)
             return Suggestion(
                 locator,
                 render_element_code(locator, helpers[-1][0] if helpers else None),
@@ -478,6 +502,7 @@ def _suggest_wpf(
                 matches,
                 strategy,
                 (render_window_code(window), window),
+                verified=unique,
             )
 
         for strategy, locator in candidates:
@@ -500,7 +525,7 @@ def _suggest_wpf(
                     ):
                         continue
                     helper_name = attribute_name_for(ancestor.info())
-                    if helper_name == attribute_name_for(element.info()):
+                    if helper_name == _own_name(element.info(), private):
                         helper_name += "_scope"
                     helpers = ((helper_name, render_element_code(parent_locator), parent_locator),)
                     for _, locator in candidates:
@@ -528,17 +553,30 @@ def _suggest_wpf(
 
 
 def suggest_locator(
-    el: TargetElement, app: App | None = None, *, ancestors: tuple[WpfElement, ...] = ()
+    el: TargetElement,
+    app: App | None = None,
+    *,
+    ancestors: tuple[WpfElement, ...] = (),
+    verify: bool = False,
+    private: bool = False,
 ) -> Suggestion:
+    """The best locator for ``el``.
+
+    ``verify`` also resolves a UI Automation suggestion the way a test would and compares the
+    result with ``el`` (``verified``, ``candidate_matches``); it needs the project's configuration
+    scope. A WPF object-tree suggestion is always verified that way while it is built.
+    ``private`` (a password or other sensitive control) keeps the control's name out of the
+    locator and the attribute name.
+    """
     if isinstance(el, WpfElement):
-        return _suggest_wpf(el, app, ancestors)
+        return _suggest_wpf(el, app, ancestors, private)
     el = uia_of(el)
     owner, process = _window_owner(el.process_id, app)
     top = _top_window(el, owner)
     if top.same_as(el):
         raise WindowSelectedError("Select an element inside the window to generate its locator.")
     window_locator = _window_locator(top, owner, process)
-    stable = _stable_locator(el, top, 0)
+    stable = _stable_locator(el, top, 0, private)
     if stable is not None:
         strategy, locator, helpers = stable
     else:
@@ -552,7 +590,7 @@ def suggest_locator(
                 continue
             _, helper_locator, helpers = helper
             helper_name = attribute_name_for(ancestor.info())
-            while helper_name in {name for name, _, _ in helpers} | {attribute_name_for(el.info())}:
+            while helper_name in {name for name, _, _ in helpers} | {_own_name(el.info(), private)}:
                 helper_name += "_scope"
             prior_name = helpers[-1][0] if helpers else None
             helpers += (
@@ -568,15 +606,348 @@ def suggest_locator(
         locator = replace(base, index=position, within=helpers[-1][2] if helpers else None)
         strategy = "index"
     within_name = helpers[-1][0] if helpers else None
+    element_class = TYPED_ELEMENT_FOR_CONTROL.get(el.control_type, "Element")
+    if verify and element_class != "Element" and not _fits_type(element_class, el):
+        element_class = "Element"  # the typed declaration would fail its check in a test
+    verified: bool | None = None
+    found_count: int | None = None
+    if verify and owner is not None:
+        verified, found_count = verify_locator(owner, window_locator, locator, el)
+    match_count = found_count if found_count is not None and locator.index is None else 1
     return Suggestion(
         locator,
-        render_element_code(
-            locator, within_name, TYPED_ELEMENT_FOR_CONTROL.get(el.control_type, "Element")
-        ),
-        attribute_name_for(el.info()),
+        render_element_code(locator, within_name, element_class),
+        _own_name(el.info(), private),
+        helpers,
+        match_count == 1,
+        match_count,
+        strategy,
+        (render_window_code(window_locator), window_locator),
+        element_class=element_class,
+        verified=verified,
+        candidate_matches=found_count,
+    )
+
+
+def suggest_within(
+    element: TargetElement, scope: TargetElement, *, private: bool = False
+) -> Suggestion | None:
+    """The best locator for ``element`` searched beneath ``scope`` (a component's root or a
+    window): the declaration to add to the class that owns that scope.
+
+    ``None`` when ``element`` cannot be found beneath ``scope``. ``verified`` is left unset: the
+    caller resolves the locator under each mount of the owning class. Needs the project's
+    configuration scope.
+    """
+    if isinstance(element, WpfElement):
+        return _wpf_within(element, scope, private)
+    el = uia_of(element)
+    top = uia_of(scope)
+    stable = _stable_locator(el, top, 0, private)
+    if stable is not None:
+        strategy, locator, helpers = stable
+    else:
+        base = Locator(control_type=el.control_type, class_name=el.class_name or None)
+        matches = query_all(top, base)
+        position = next((index for index, match in enumerate(matches) if match.same_as(el)), None)
+        if position is None:
+            return None
+        strategy, locator, helpers = "index", replace(base, index=position), ()
+    element_class = TYPED_ELEMENT_FOR_CONTROL.get(el.control_type, "Element")
+    if element_class != "Element" and not _fits_type(element_class, el):
+        element_class = "Element"
+    return Suggestion(
+        locator,
+        render_element_code(locator, helpers[-1][0] if helpers else None, element_class),
+        _own_name(el.info(), private),
         helpers,
         True,
         1,
         strategy,
-        (render_window_code(window_locator), window_locator),
+        element_class=element_class,
     )
+
+
+def _wpf_within(element: WpfElement, scope: TargetElement, private: bool) -> Suggestion | None:
+    from wintestkit.engine.managed import query_budget
+    from wintestkit.engine.wpf_resolve import query, route
+
+    @query_budget()
+    def build() -> Suggestion | None:
+        root = scope if isinstance(scope, WpfElement) else route(uia_of(scope), force=True)
+        if not isinstance(root, WpfElement):
+            return None
+        candidates = _wpf_candidates(element)
+        if private:
+            candidates = [(strategy, replace(loc, name=None)) for strategy, loc in candidates]
+
+        def described(strategy: str, locator: Locator) -> Suggestion:
+            name = _own_name(element.info(), private, locator)
+            return Suggestion(locator, render_element_code(locator), name, (), True, 1, strategy)
+
+        for strategy, locator in candidates:
+            found = query(root, locator)
+            if found.complete and len(found) == 1 and found[0].same_as(element):
+                return described(strategy, locator)
+        base = candidates[-1][1]
+        found = query(root, base)
+        if found.complete:
+            for position, match in enumerate(found):
+                if match.same_as(element):
+                    return described("index", replace(base, index=position))
+        return None
+
+    return build()
+
+
+def _fits_type(element_class: str, element: UIAElement) -> bool:
+    """Whether the control passes the check a typed declaration makes on every resolution."""
+    from wintestkit import controls
+    from wintestkit.uia import patterns
+
+    declared = getattr(controls, f"Bound{element_class}")
+    try:
+        if declared.required_patterns:
+            return all(
+                any(patterns.has_pattern(element, name) for name in spec.split("|"))
+                for spec in declared.required_patterns
+            )
+        accepted = declared.accepted_control_types
+        return not accepted or element.control_type in accepted
+    except Exception:
+        log.debug("could not check the control against %s", element_class, exc_info=True)
+        return True
+
+
+def verify_locator(
+    app: App, window: WindowLocator | None, locator: Locator, element: TargetElement
+) -> tuple[bool | None, int | None]:
+    """Resolve ``locator`` the way a test would and compare the result with ``element``.
+
+    The first value is ``True`` only when the strict single-match resolution returns the very same
+    control (a unique match on a different control is ``False``) and ``None`` when the check could
+    not be made. The second is how many controls match before the locator's ``index`` applies.
+    """
+    from wintestkit.engine.diagnose import quiet_diagnostics
+    from wintestkit.engine.resolve import Scope, resolve, resolve_all
+
+    scope = Scope(app, window)
+    try:
+        with quiet_diagnostics():
+            found = resolve(scope, locator)
+            if isinstance(element, WpfElement):
+                verified = element.same_as(cast("UIAElement", found))
+            else:
+                verified = bool(found.same_as(cast("UIAElement", element)))
+    except WtkError:
+        verified = False
+    except Exception:
+        log.debug("could not verify the generated locator", exc_info=True)
+        return None, None
+    try:
+        with quiet_diagnostics():
+            matches: int | None = len(resolve_all(scope, replace(locator, index=None)))
+    except Exception:
+        matches = None
+    return verified, matches
+
+
+def unsupported_reason(element: TargetElement) -> str | None:
+    """Why a locator cannot be suggested for ``element``, or ``None`` when it can."""
+    if isinstance(element, WpfElement) and element.ref.is_winforms:
+        return "Locator suggestions are not available for WinForms yet"
+    return None
+
+
+# -- what an agent needs next to the locator -----------------------------------------------------
+
+# Names the page class already uses; an element declared under one would shadow it.
+_RESERVED_ATTRIBUTES = frozenset(
+    {"window", "root", "app", "check", "declared", "elements", "children", "bound_at"}
+)
+_KNOWN_CLASSES = frozenset({*TYPED_ELEMENT_FOR_CONTROL.values(), "Element", "Window"})
+
+
+def page_attribute_name(suggestion: Suggestion) -> str:
+    """The attribute to declare: the suggestion's name, renamed when a page already uses it."""
+    name = suggestion.attribute_name
+    return name + "_control" if name in _RESERVED_ATTRIBUTES else name
+
+
+def required_imports(*code: str) -> list[str]:
+    """The import lines the given pieces of generated code need."""
+    used = {
+        name for text in code for name in re.findall(r"\b([A-Z][A-Za-z]+)\(", text)
+    } & _KNOWN_CLASSES
+    lines: list[str] = []
+    if any("re." in text for text in code):
+        lines.append("import re")
+    if used:
+        lines.append("from wintestkit import " + ", ".join(sorted(used)))
+    return lines
+
+
+def _indent(text: str, prefix: str = "    ") -> str:
+    return "\n".join(prefix + line if line else line for line in text.split("\n"))
+
+
+def render_snippet(suggestion: Suggestion) -> str:
+    """The declarations to paste into a page class: the scope helpers, then the element."""
+    lines = [f"{name} = {code}" for name, code, _ in suggestion.helpers]
+    lines.append(f"{page_attribute_name(suggestion)} = {suggestion.code}")
+    return "\n".join(_indent(line) for line in lines)
+
+
+def render_page_module(suggestion: Suggestion, class_name: str = "SuggestedPage") -> str:
+    """A complete page module with the window, the helpers and the element (for trying it out)."""
+    code = [suggestion.code, *(helper[1] for helper in suggestion.helpers)]
+    window_code = suggestion.window[0] if suggestion.window is not None else None
+    if window_code is not None:
+        code.append(window_code)
+    imports = required_imports(*code)
+    imports = [line for line in imports if not line.startswith("from wintestkit")]
+    classes = sorted(
+        {name for text in code for name in re.findall(r"\b([A-Z][A-Za-z]+)\(", text)}
+        & _KNOWN_CLASSES
+        | {"Page"}
+    )
+    imports.append("from wintestkit import " + ", ".join(classes))
+    body: list[str] = []
+    if window_code is not None:
+        body.append(_indent(f"window = {window_code}"))
+    body.append(render_snippet(suggestion))
+    return "\n".join([*imports, "", "", f"class {class_name}(Page):", *body, ""])
+
+
+def uses_name(suggestion: Suggestion) -> bool:
+    """Whether the locator, or one of its scope helpers, matches on the control's name."""
+    links = [suggestion.locator, *(helper[2] for helper in suggestion.helpers)]
+    return any(
+        link.name is not None or any(key.endswith("Name") for key, _ in link.where)
+        for chain in links
+        for link in chain.chain()
+    )
+
+
+def fragility(suggestion: Suggestion, *, evidence: str | None = None) -> list[dict[str, str]]:
+    """What can make the suggested locator stop matching, one entry per concern."""
+
+    def note(code: str, message: str, severity: str = "warning") -> dict[str, str]:
+        return {"code": code, "severity": severity, "message": message}
+
+    notes: list[dict[str, str]] = []
+    strategy = suggestion.strategy
+    locator = suggestion.locator
+    if strategy == "index" or locator.index is not None:
+        notes.append(
+            note(
+                "index-fallback",
+                "The locator picks the control by position among similar controls, so it breaks "
+                "when controls are added, removed or reordered. Prefer an automation id.",
+            )
+        )
+    if strategy in ("name", "x_name") or (
+        locator.automation_id is None and locator.name is not None and strategy != "index"
+    ):
+        notes.append(
+            note(
+                "name-only",
+                "The locator relies on the control's name or text, which changes with the "
+                "language, the data or a rewording.",
+            )
+        )
+    if strategy == "class_name":
+        notes.append(
+            note(
+                "class-name",
+                "The locator relies on the control's class name, which says little about which "
+                "control it is.",
+            )
+        )
+    if strategy == "type_name":
+        notes.append(
+            note(
+                "type-name",
+                "The locator relies on the control's runtime type, which many controls share.",
+            )
+        )
+    if suggestion.helpers:
+        notes.append(
+            note(
+                "scoped",
+                f"The locator is relative to {len(suggestion.helpers)} scope "
+                f"element{'s' if len(suggestion.helpers) > 1 else ''}; they must resolve first.",
+                "info",
+            )
+        )
+    if not suggestion.unique:
+        notes.append(
+            note(
+                "not-unique",
+                f"The locator matches {suggestion.match_count} controls, not one. Do not use it "
+                "as it is.",
+            )
+        )
+    if suggestion.verified is False:
+        notes.append(
+            note(
+                "unverified",
+                "Resolving the locator did not give the selected control. Do not use it as it is.",
+            )
+        )
+    elif suggestion.verified is None:
+        notes.append(
+            note("unchecked", "The locator could not be resolved here to check it.", "info")
+        )
+    if evidence is not None:
+        notes.append(note("partial-evidence", evidence))
+    return notes
+
+
+def describe_suggestion(suggestion: Suggestion, *, evidence: str | None = None) -> dict[str, Any]:
+    """One generated candidate for an agent: the typed snippet and everything to judge it by.
+
+    ``evidence`` says why the surrounding evidence is partial (a search that stopped at a limit),
+    which is reported as a fragility rather than hidden.
+    """
+    code = [suggestion.code, *(helper[1] for helper in suggestion.helpers)]
+    window: dict[str, Any] | None = None
+    if suggestion.window is not None:
+        window = {
+            "code": suggestion.window[0],
+            "snippet": f"    window = {suggestion.window[0]}",
+            "locator": suggestion.window[1].to_dict(),
+            "note": "Declare it only when the page has no window yet.",
+        }
+        code.append(suggestion.window[0])
+    verified = suggestion.verified
+    return {
+        "strategy": suggestion.strategy,
+        "locator": suggestion.locator.to_dict(),
+        "elementClass": suggestion.element_class,
+        "attributeName": page_attribute_name(suggestion),
+        "code": suggestion.code,
+        "snippet": render_snippet(suggestion),
+        "imports": required_imports(*code),
+        "parentChain": [
+            {"attributeName": name, "code": helper_code, "locator": locator.to_dict()}
+            for name, helper_code, locator in suggestion.helpers
+        ],
+        "window": window,
+        "matchCount": suggestion.match_count,
+        "candidateMatches": suggestion.candidate_matches,
+        "unique": suggestion.unique,
+        "verified": verified is True,
+        "verification": {
+            "method": "resolve-and-compare",
+            "sameTarget": verified,
+            "note": (
+                "Resolving the locator returned the selected control."
+                if verified
+                else "Resolving the locator did not return the selected control."
+                if verified is False
+                else "The locator could not be resolved here."
+            ),
+        },
+        "fragility": fragility(suggestion, evidence=evidence),
+    }
