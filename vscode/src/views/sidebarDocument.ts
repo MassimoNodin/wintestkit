@@ -22,6 +22,7 @@ export function sidebarDocument(options: {
   scriptHref: string;
   section: NavigationSection;
   treeHtml: string;
+  search?: string;
 }): string {
   const { nonce } = options;
   return `<!doctype html>
@@ -42,7 +43,7 @@ export function sidebarDocument(options: {
 <div id="target-notices" aria-live="polite"></div>
 </main>
 <section id="pages" aria-label="Pages and Flows" hidden>
-${navigationMarkup({ section: options.section, treeHtml: options.treeHtml })}
+${navigationMarkup({ section: options.section, treeHtml: options.treeHtml, search: options.search })}
 </section>
 <script nonce="${nonce}">${NAVIGATION_SCRIPT}</script>
 <script nonce="${nonce}" src="${options.scriptHref}"></script>

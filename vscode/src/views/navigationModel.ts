@@ -125,6 +125,25 @@ export interface TreeSource {
   children: readonly TreeSource[];
 }
 
+/** Literal, Unicode-aware matching, shared by filtering and highlighting. */
+export function searchMatcher(query: string): RegExp | undefined {
+  const trimmed = query.trim();
+  return trimmed ? new RegExp(trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu") : undefined;
+}
+
+export function searchTree<T extends TreeSource>(nodes: readonly T[], query: string): { nodes: T[]; revealed: Set<string> } {
+  const matcher = searchMatcher(query);
+  const revealed = new Set<string>();
+  if (!matcher) return { nodes: [...nodes], revealed };
+  const visit = (list: readonly T[]): T[] => list.flatMap((node) => {
+    const children = visit(node.children as readonly T[]);
+    if (children.length) revealed.add(node.id);
+    if (matcher.test(node.label)) return [node];
+    return children.length ? [{ ...node, children }] : [];
+  });
+  return { nodes: visit(nodes), revealed };
+}
+
 export interface VisibleRow {
   id: string;
   parentId?: string;
@@ -251,6 +270,8 @@ export function segmentKey(
 export class NavigationSession {
   readonly expanded: Record<NavigationSection, Set<string>>;
   readonly focus: Partial<Record<NavigationSection, string>> = {};
+  readonly search: Record<NavigationSection, string> = { pages: "", flows: "" };
+  private readonly collapsed: Record<NavigationSection, Set<string>> = { pages: new Set(), flows: new Set() };
   private typed = "";
   private typedAt = 0;
   constructor(
@@ -266,12 +287,32 @@ export class NavigationSession {
     this.section = section;
     this.typed = "";
   }
+  setSearch(query: string): boolean {
+    const trimmed = query.trim();
+    if (this.search[this.section] === trimmed) return false;
+    this.search[this.section] = trimmed;
+    this.collapsed[this.section].clear();
+    return true;
+  }
+  effectiveExpanded(nodes: readonly TreeSource[]): Set<string> {
+    const open = new Set(this.expanded[this.section]);
+    for (const id of searchTree(nodes, this.search[this.section]).revealed)
+      if (!this.collapsed[this.section].has(id)) open.add(id);
+    return open;
+  }
+  private setOpen(id: string, open: boolean): void {
+    if (open) {
+      this.expanded[this.section].add(id);
+      this.collapsed[this.section].delete(id);
+    } else {
+      this.expanded[this.section].delete(id);
+      if (this.search[this.section]) this.collapsed[this.section].add(id);
+    }
+  }
   toggle(id: string, nodes: readonly TreeSource[]): boolean {
     const node = findNode(nodes, id);
     if (!node?.children.length) return false;
-    const open = this.expanded[this.section];
-    if (open.has(id)) open.delete(id);
-    else open.add(id);
+    this.setOpen(id, !this.effectiveExpanded(nodes).has(id));
     return true;
   }
   key(
@@ -280,7 +321,7 @@ export class NavigationSession {
     now: number,
   ): { open: boolean; changed: boolean } {
     const before = this.signature();
-    const rows = visibleRows(nodes, this.expanded[this.section]);
+    const rows = visibleRows(nodes, this.effectiveExpanded(nodes));
     if (key.length === 1 && key !== " ") {
       if (now - this.typedAt > 700) this.typed = "";
       this.typedAt = now;
@@ -294,8 +335,8 @@ export class NavigationSession {
     const result = treeKeyAction(rows, this.focus[this.section], key);
     if (!result) return { open: false, changed: false };
     this.focus[this.section] = result.focusId;
-    if (result.expand) this.expanded[this.section].add(result.focusId);
-    if (result.collapse) this.expanded[this.section].delete(result.focusId);
+    if (result.expand) this.setOpen(result.focusId, true);
+    if (result.collapse) this.setOpen(result.focusId, false);
     return {
       open: result.open === true,
       changed: this.signature() !== before || result.open === true,
@@ -319,12 +360,13 @@ export class NavigationSession {
     return (
       (this.focus[this.section] ?? "") +
       "\n" +
-      [...this.expanded[this.section]].join("\n")
+      [...this.expanded[this.section]].join("\n") + "\n" + [...this.collapsed[this.section]].join("\n")
     );
   }
 }
 
 export type NavigationMessage =
+  | { type: "search"; query: string }
   | { type: "ready" }
   | { type: "select"; section: NavigationSection }
   | { type: "segmentKey" | "key"; key: string }
@@ -338,6 +380,8 @@ export function parseNavigationMessage(
     return undefined;
   const message = value as Record<string, unknown>;
   if ("command" in message || "commandId" in message) return undefined;
+  if (message.type === "search" && typeof message.query === "string" && message.query.length <= 200)
+    return { type: "search", query: message.query };
   if (message.type === "ready") return { type: "ready" };
   if (message.type === "select" && isSection(message.section))
     return { type: "select", section: message.section };
@@ -382,6 +426,8 @@ export function reduceNavigation(
   now: number,
 ): NavigationEffect | undefined {
   switch (message.type) {
+    case "search":
+      return session.setSearch(message.query) ? { type: "render" } : undefined;
     case "ready":
       return { type: "render" };
     case "select":

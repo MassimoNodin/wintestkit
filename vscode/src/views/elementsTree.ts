@@ -20,6 +20,7 @@ import {
   readExpanded,
   readSection,
   reduceNavigation,
+  searchTree,
   toNavNodes,
   NavigationSession,
   type NavigationAction,
@@ -96,9 +97,9 @@ export class ElementsTree implements vscode.Disposable {
     ];
   }
   /** What the sidebar page shows for this part before the first update arrives. */
-  initial(): { section: NavigationSection; treeHtml: string } {
-    const { section, html } = this.payload();
-    return { section, treeHtml: html };
+  initial(): { section: NavigationSection; treeHtml: string; search: string } {
+    const { section, html, search } = this.payload();
+    return { section, treeHtml: html, search };
   }
   /** Takes a message from the sidebar page; the ones that are not this part's are ignored. */
   handleMessage(value: unknown): void {
@@ -222,7 +223,7 @@ export class ElementsTree implements vscode.Disposable {
     }
     const message = parseNavigationMessage(value);
     if (!message) return;
-    const nodes = this.sectionNodes();
+    const nodes = this.visibleTree().source;
     const effect = reduceNavigation(this.session, nodes, message, Date.now());
     if (!effect) return;
     if (
@@ -317,9 +318,23 @@ export class ElementsTree implements vscode.Disposable {
     if (!this.view || this.disposed || !this.setup) return;
     void this.view.webview.postMessage({ type: "tour", dim: this.setup.focus.dim });
   }
+  private visibleTree(discoveries = this.discoveries()): {
+    source: ElementNode[]; beforeSearch: ElementNode[]; unusedState?: UnusedToolsState; presenceState?: PresenceToolsState;
+  } {
+    const full = this.sectionNodes(discoveries);
+    this.session.prune(full);
+    const unusedState = this.unusedState();
+    let source = unusedState ? annotateUnused(full, this.unusedLookup(), unusedState.filtering) : full;
+    const presenceState = this.presenceState(discoveries);
+    if (presenceState?.filtering) source = this.onlyOpen(source);
+    const beforeSearch = source;
+    source = searchTree(source, this.session.search[this.session.section]).nodes;
+    return { source, beforeSearch, unusedState, presenceState };
+  }
   private payload(reveal = false): {
     type: "render";
     section: NavigationSection;
+    search: string;
     html: string;
     reveal?: boolean;
     unused?: UnusedToolsState;
@@ -328,12 +343,16 @@ export class ElementsTree implements vscode.Disposable {
     captureSelection?: { id: string; qualname: string };
   } {
     const discoveries = this.discoveries();
-    let source = this.sectionNodes(discoveries);
-    const unusedState = this.unusedState();
-    if (unusedState) source = annotateUnused(source, this.unusedLookup(), unusedState.filtering);
-    const presenceState = this.presenceState(discoveries);
-    if (presenceState?.filtering) source = this.onlyOpen(source);
-    const filteredEmpty = (unusedState?.filtering || presenceState?.filtering) && source.length === 0;
+    const { source, beforeSearch, unusedState, presenceState } = this.visibleTree(discoveries);
+    const query = this.session.search[this.session.section];
+    const filteredEmpty = (unusedState?.filtering || presenceState?.filtering) && beforeSearch.length === 0;
+    const searchEmpty = !!query && beforeSearch.length > 0 && source.length === 0;
+    const suffix = presenceState?.filtering && unusedState?.filtering ? " Turn off Open or Unused to see more."
+      : presenceState?.filtering ? " Turn off Open to see more."
+      : unusedState?.filtering ? " Turn off Unused to see more." : "";
+    const searchNotice = searchEmpty
+      ? (this.session.section === "pages" ? `No pages or elements match “${query}”.` : `No flows match “${query}”.`) + suffix
+      : undefined;
     const withResults = (nodes: ElementNode[]): ElementNode[] => nodes.map((node) => ({
       ...node, tooltip: this.resultOf(node)?.message ?? node.tooltip, children: withResults(node.children),
     }));
@@ -356,26 +375,27 @@ export class ElementsTree implements vscode.Disposable {
       },
       (node) => this.presenceOf(node),
     );
-    this.session.prune(nodes);
     const selectedId = this.session.focus[this.session.section];
     const selected = selectedId ? findNode(source, selectedId) : undefined;
     const hasProject = this.projects.all.length > 0;
     const message = {
       type: "render" as const,
       section: this.session.section,
+      search: query,
       canClear: !presenceState?.running && (presenceState?.checked || this.checks.hasResults),
       captureSelection: selected?.qualname && ["element", "elements", "window"].includes(selected.kind)
         ? { id: selected.id, qualname: selected.qualname }
         : undefined,
       html: renderBody({
         nodes,
-        expanded: this.session.expanded[this.session.section],
+        expanded: this.session.effectiveExpanded(source),
+        query,
         focusId: this.session.focus[this.session.section],
         welcome: filteredEmpty
           ? undefined
           : emptyMessage(this.session.section, hasProject, nodes.length),
         notice: !filteredEmpty
-          ? undefined
+          ? searchNotice
           : presenceState?.filtering && unusedState?.filtering
             ? "No open pages have matching unused definitions. Turn off Open or Unused to see more."
             : presenceState?.filtering

@@ -182,6 +182,10 @@ A **Page Tree | Flows** control switches the list, and the selected tab is remem
   application, shows a spinner while it runs and a pass or fail icon afterwards, and reports an
   exception as a failed run. Flows that need other arguments have no Run button.
 
+The search box below the buttons searches names in each tab separately. Matching rows keep their
+contents, and rows above a match open while searching. Press Escape to clear the search. Search
+works together with the Open and Unused filters.
+
 ### Which pages are open
 
 **Check open pages**, at the top of both tabs, looks once in the running app for every page and

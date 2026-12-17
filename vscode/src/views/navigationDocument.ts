@@ -3,6 +3,7 @@
   SECTION_LABEL,
   SECTIONS,
   iconColorClass,
+  searchMatcher,
   type NavNode,
   type NavigationSection,
 } from "./navigationModel";
@@ -43,13 +44,15 @@ export function renderBody(input: {
   focusId?: string;
   welcome?: string;
   notice?: string;
+  query?: string;
 }): string {
   if (!input.nodes.length && input.notice)
     return `<div class="empty"><p>${escapeText(input.notice)}</p></div>`;
   if (!input.nodes.length)
     return input.welcome ? `<div class="empty"><p>${escapeText(input.welcome)}</p></div>` : "";
+  const matcher = searchMatcher(input.query ?? "");
   return input.nodes
-    .map((node) => renderItem(node, input.expanded, input.focusId, false))
+    .map((node) => renderItem(node, input.expanded, input.focusId, false, matcher))
     .join("");
 }
 
@@ -76,7 +79,10 @@ function renderItem(
   expanded: ReadonlySet<string>,
   focusId: string | undefined,
   insidePage: boolean,
+  matcher: RegExp | undefined,
 ): string {
+  const match = matcher?.exec(node.label);
+  const label = match ? escapeText(node.label.slice(0, match.index)) + '<span class="match">' + escapeText(match[0]) + '</span>' + escapeText(node.label.slice(match.index + match[0].length)) : escapeText(node.label);
   const open = expanded.has(node.id) && node.children.length > 0;
   const selected = node.id === focusId;
   const accessible = [node.label, node.badge, node.description].filter(Boolean).join(", ");
@@ -99,7 +105,7 @@ function renderItem(
     .join("");
   const children = open
     ? `<div role="group" class="group">${node.children
-        .map((child) => renderItem(child, expanded, focusId, insidePage || node.context.webviewSection === "page"))
+        .map((child) => renderItem(child, expanded, focusId, insidePage || node.context.webviewSection === "page", matcher))
         .join("")}</div>`
     : "";
   const icon = node.icon === "folder" && open ? "folder-opened" : node.icon;
@@ -117,7 +123,7 @@ function renderItem(
     (node.badge
       ? `<span class="codicon codicon-check presence" title="${escapeAttribute(node.badge)}" aria-hidden="true"></span>`
       : "") +
-    `<span class="label">${escapeText(node.label)}</span>` +
+    `<span class="label">${label}</span>` +
     (node.description
       ? `<span class="desc" title="${escapeAttribute(node.description)}">${escapeText(node.description)}</span>`
       : "") +
@@ -146,6 +152,20 @@ ${CAPTURE_PREVIEW_STYLE}
   margin: 2px 10px 8px;
   --tool-edge: var(--vscode-contrastBorder, color-mix(in srgb, currentColor 18%, transparent));
 }
+#tree-search { flex: 0 0 auto; margin: 0 10px 8px; }
+.search-field { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 3px 0 7px; border: 1px solid var(--vscode-input-border, var(--vscode-contrastBorder, color-mix(in srgb, currentColor 18%, transparent))); border-radius: 4px; background: var(--vscode-input-background); color: var(--vscode-input-foreground); }
+.search-field:focus-within { border-color: var(--vscode-focusBorder); }
+.search-field > .codicon { color: var(--vscode-descriptionForeground); font-size: 14px; flex: 0 0 auto; }
+#tree-search-input { flex: 1 1 auto; min-width: 0; border: 0; outline: none; padding: 0; background: transparent; color: inherit; font: inherit; font-size: 12px; }
+#tree-search-input::placeholder { color: var(--vscode-input-placeholderForeground); }
+#tree-search-input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+#tree-search-clear { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; background: transparent; color: inherit; border-radius: 3px; cursor: pointer; }
+#tree-search-clear:hover { background: var(--vscode-toolbar-hoverBackground); }
+#tree-search-clear:focus-visible { outline: 1px solid var(--vscode-focusBorder); }
+#tree-search-clear .codicon { font-size: 14px; }
+#tree-search-clear[hidden] { display: none; }
+.label .match { color: var(--vscode-list-highlightForeground); font-weight: 600; }
+.item[aria-selected="true"] > .line .label .match { color: var(--vscode-list-focusHighlightForeground, inherit); }
 #tree-tools[hidden], #tree-tools [hidden] { display: none; }
 #tree-tools .tool-pairs { display: flex; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
 #tree-tools .tool-pair { display: flex; }
@@ -394,6 +414,25 @@ const actions = ["highlight", "check", "checkPage", "run"];
 const named = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Enter", " "]);
 const segments = document.getElementById("segments");
 const tree = document.getElementById("tree");
+const searchInput = document.getElementById("tree-search-input");
+const searchClear = document.getElementById("tree-search-clear");
+let paintedSection = segments.querySelector("[aria-selected='true']")?.getAttribute("data-section") || "pages";
+function postSearch() {
+  searchClear.hidden = !searchInput.value;
+  vscodeApi.postMessage({ type: "search", query: searchInput.value });
+}
+searchInput?.addEventListener("input", postSearch);
+searchInput?.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && searchInput.value) {
+    event.preventDefault(); searchInput.value = ""; postSearch();
+  } else if (event.key === "ArrowDown") {
+    event.preventDefault();
+    const row = tree.querySelector("[role='treeitem'][tabindex='0']");
+    if (row) row.focus({ preventScroll: true });
+    else { tree.focus({ preventScroll: true }); vscodeApi.postMessage({ type: "key", key: "Home" }); }
+  }
+});
+searchClear?.addEventListener("click", () => { searchInput.value = ""; postSearch(); searchInput.focus(); });
 function middleEllipsis(text, width, measure) {
   if (measure(text) <= width) return text;
   const chars = Array.from(text);
@@ -501,6 +540,15 @@ function paint(message) {
   }
   if (!message || message.type !== "render" || !sections.includes(message.section)) return;
   if (typeof message.html !== "string") return;
+  if (searchInput && searchClear) {
+    const placeholder = message.section === "pages" ? "Search pages and elements" : "Search flows";
+    searchInput.placeholder = placeholder;
+    searchInput.setAttribute("aria-label", placeholder);
+    const query = typeof message.search === "string" ? message.search : "";
+    if ((paintedSection !== message.section || document.activeElement !== searchInput) && searchInput.value !== query) searchInput.value = query;
+    searchClear.hidden = !searchInput.value;
+  }
+  paintedSection = message.section;
   const webviewFocused = document.hasFocus();
   const active = document.activeElement;
   const segmentFocused = webviewFocused && segments.contains(active);
@@ -597,6 +645,7 @@ vscodeApi.postMessage({ type: "ready" });
 export function navigationMarkup(options: {
   section: NavigationSection;
   treeHtml: string;
+  search?: string;
 }): string {
   const tabs = SECTIONS.map((section) => {
     const selected = section === options.section;
@@ -637,6 +686,12 @@ export function navigationMarkup(options: {
         <span class="codicon codicon-clear-all" aria-hidden="true"></span>
       </button>
     </div>\n` +
+    `<div id="tree-search" role="search"><div class="search-field">
+      <span class="codicon codicon-search" aria-hidden="true"></span>
+      <input id="tree-search-input" type="search" maxlength="200" spellcheck="false" autocomplete="off" placeholder="${options.section === "pages" ? "Search pages and elements" : "Search flows"}" aria-label="${options.section === "pages" ? "Search pages and elements" : "Search flows"}" value="${escapeAttribute(options.search ?? "")}" />
+      <button id="tree-search-clear" type="button" aria-label="Clear search" title="Clear search"${options.search ? "" : " hidden"}><span class="codicon codicon-close" aria-hidden="true"></span></button>
+    </div></div>
+` +
     `<div id="tree" role="tree" aria-label="${SECTION_LABEL[options.section]}" tabindex="0">${options.treeHtml}</div></div>` +
     CAPTURE_PREVIEW_MARKUP
   );

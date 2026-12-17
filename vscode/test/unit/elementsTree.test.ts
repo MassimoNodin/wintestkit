@@ -296,6 +296,9 @@ function bootClient() {
     posts,
     tabs: { pages: button('[data-section="pages"]'), flows: button('[data-section="flows"]') },
     tree: document.getElementById("tree")!,
+    search: document.querySelector<HTMLInputElement>("#tree-search-input")!,
+    searchClear: button("#tree-search-clear"),
+    window,
     outside: document.body.appendChild(document.createElement("button")),
     scan: button("#unused-scan"),
     unused: button("#unused-toggle"),
@@ -314,6 +317,57 @@ function bootClient() {
   };
 }
 describe("navigation view", () => {
+  it("filters on the host and keeps a separate query per tab", () => {
+    const { tree } = createTree(hostFor());
+    resolve(tree);
+    tree.handleMessage({ type: "search", query: " main " });
+    expect(mocks.posted.at(-1)).toMatchObject({ search: "main" });
+    expect((mocks.posted.at(-1) as { html: string }).html).toContain('<span class="match">Main</span>');
+    tree.handleMessage({ type: "select", section: "flows" });
+    expect(mocks.posted.at(-1)).toMatchObject({ section: "flows", search: "" });
+    tree.handleMessage({ type: "search", query: "nothing" });
+    expect((mocks.posted.at(-1) as { html: string }).html).toContain("No flows match “nothing”.");
+    tree.handleMessage({ type: "select", section: "pages" });
+    expect(mocks.posted.at(-1)).toMatchObject({ search: "main" });
+    expect(tree.initial().search).toBe("main");
+  });
+  it("keeps the welcome message ahead of search results", () => {
+    const { tree, projects } = createTree(hostFor());
+    projects.all.length = 0;
+    resolve(tree);
+    tree.handleMessage({ type: "search", query: "missing" });
+    expect((mocks.posted.at(-1) as { html: string }).html).toContain("Set up WinTestKit");
+  });
+  it("focuses a selected result and refreshes an unfocused search box", () => {
+    const client = bootClient();
+    client.search.focus();
+    client.window.dispatchEvent(new client.window.MessageEvent("message", { data: { type: "render", section: "pages", html: '<div role="treeitem" tabindex="0"></div>', search: "" } }));
+    client.key("ArrowDown");
+    expect(client.active()).toBe(client.tree.querySelector('[role="treeitem"]'));
+    client.window.dispatchEvent(new client.window.MessageEvent("message", { data: { type: "render", section: "pages", html: "", search: "updated" } }));
+    expect(client.search.value).toBe("updated");
+  });
+  it("posts, clears and restores search text in the client", () => {
+    const client = bootClient();
+    client.search.focus();
+    client.search.value = "abc";
+    client.search.dispatchEvent(new client.window.Event("input", { bubbles: true }));
+    expect(client.posts.at(-1)).toEqual({ type: "search", query: "abc" });
+    client.window.dispatchEvent(new client.window.MessageEvent("message", { data: { type: "render", section: "pages", html: "", search: "ab" } }));
+    expect(client.search.value).toBe("abc");
+    client.key("Escape");
+    expect(client.posts.at(-1)).toEqual({ type: "search", query: "" });
+    client.search.value = "again";
+    client.searchClear.click();
+    expect(client.posts.at(-1)).toEqual({ type: "search", query: "" });
+    expect(client.active()).toBe(client.search);
+    client.window.dispatchEvent(new client.window.MessageEvent("message", { data: { type: "render", section: "flows", html: "", search: "flow" } }));
+    expect(client.search.value).toBe("flow");
+    expect(client.search.placeholder).toBe("Search flows");
+    client.key("ArrowDown");
+    expect(client.active()).toBe(client.tree);
+    expect(client.posts.at(-1)).toEqual({ type: "key", key: "Home" });
+  });
   it("resolves capture requests and open links from discovered tree IDs only", async () => {
     const discovery = structuredClone(result);
     discovery.pages[0].elements.push({
@@ -469,6 +523,24 @@ describe("navigation view", () => {
       const restored = mocks.posted.at(-1) as { html: string };
       expect(restored.html).toContain(">lonely<");
     });
+    it("adds search hints for the active filters and keeps expanded rows", () => {
+      const unused = unusedStub({ scanned: true, ids: ["pages/main.py::Main.spare"] });
+      const presence = presenceStub(["Main"]);
+      const { tree } = createTree(hostFor(), { result: withElements, unused, presence });
+      resolve(tree);
+      tree.handleMessage({ type: "toggle", id: PAGE_ID });
+      tree.handleMessage({ type: "search", query: "missing" });
+      expect((mocks.posted.at(-1) as { html: string }).html).toContain("No pages or elements match “missing”.");
+      tree.handleMessage({ type: "unusedToggle" });
+      expect((mocks.posted.at(-1) as { html: string }).html).toContain("Turn off Unused to see more.");
+      tree.handleMessage({ type: "presenceFilter" });
+      expect((mocks.posted.at(-1) as { html: string }).html).toContain("Turn off Open or Unused to see more.");
+      tree.handleMessage({ type: "unusedToggle" });
+      expect((mocks.posted.at(-1) as { html: string }).html).toContain("Turn off Open to see more.");
+      tree.handleMessage({ type: "search", query: "" });
+      tree.handleMessage({ type: "presenceFilter" });
+      expect((mocks.posted.at(-1) as { html: string }).html).toContain(">lonely<");
+    });
     it("explains an empty filtered tree", () => {
       const stub = unusedStub({ scanned: true, ids: [] });
       const { tree } = createTree(hostFor(), { result: withElements, unused: stub });
@@ -604,6 +676,16 @@ describe("navigation view", () => {
       mocks.listener?.({ type: "presenceFilter" });
       mocks.listener?.({ type: "ready" });
       expect(last().presence).toEqual(expect.objectContaining({ checked: false, filtering: false }));
+    });
+    it("restores expanded rows hidden by the Open filter", () => {
+      const { tree } = createTree(hostFor(), { result: withStart, presence: presenceStub(["About"]) });
+      resolve(tree);
+      tree.handleMessage({ type: "toggle", id: "/project|folder|pages" });
+      tree.handleMessage({ type: "presenceFilter" });
+      expect(last().html).not.toContain('data-id="/project|folder|pages"');
+      tree.handleMessage({ type: "presenceFilter" });
+      expect(last().html).toContain('aria-label="Collapse pages"');
+      expect(last().html).toContain('aria-label="Main, main.py"');
     });
     it("counts open pages, not the number of flows that start on them", () => {
       const discovery = { ...withStart, flows: withStart.flows!.map((flow) => ({ ...flow, startPage: "pages/main.py::Main" })) };

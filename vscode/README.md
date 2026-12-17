@@ -52,9 +52,10 @@ timeouts do not stop them. Restart the target to unload the agent.
   captured output, parameterized cases and failure details including expected/actual diffs.
   Run and Debug profiles are in the Testing view; debugging uses the Python Debugger with
   normal breakpoints.
-- **Pages & Flows.** Shares the sidebar with **Test Target**, with minimum section heights
-  and independent scrolling. **Spy** lives in the separate **WinTestKit Spy** bottom panel. A **Page Tree | Flows** control
-  remembers the selected tab. Browse pages with their child pages and elements nested by `within`
+- **Pages & Flows.** Search page, element, and flow names in each tab. Shares the sidebar with
+  **Test Target**, with minimum section heights and independent scrolling. **Spy** lives in the
+  separate **WinTestKit Spy** bottom panel. A **Page Tree | Flows** control remembers the
+  selected tab. Browse pages with their child pages and elements nested by `within`
   containers, and reusable flow functions grouped by file; both are grouped by folder when they
   live in more than one. **Check open pages** ticks the pages open in the running app and the flows
   that start on one. **Recheck** looks again; the adjacent **Open** filter counts open pages and
