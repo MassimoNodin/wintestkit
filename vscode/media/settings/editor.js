@@ -395,24 +395,12 @@
     }
   }
   function choiceControl(field, view) {
-    if (field.preference) {
-      const select = document.createElement("select");
-      select.id = field.key;
-      for (const choice of field.choices) {
-        const option = element("option", "", field.choiceLabels?.[choice] ?? choice);
-        option.value = choice;
-        select.append(option);
-      }
-      select.value = view.value;
-      select.onchange = () => change(field, select.value, false);
-      return [select, select];
-    }
     const selected = String(view.value);
     const group = element("div", "segmented" + (view.explicit ? "" : " inherited"));
     group.id = field.key;
     group.setAttribute("role", "radiogroup");
     for (const choice of field.choices) {
-      const button = element("button", "", choice);
+      const button = element("button", "", field.choiceLabels?.[choice] ?? choice);
       button.id = field.key + "-" + choice;
       button.disabled = view.locked;
       button.setAttribute("role", "radio");

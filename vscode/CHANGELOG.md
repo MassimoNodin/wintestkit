@@ -9,6 +9,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 - **Pages & Flows, search:** a search box below **Check open pages** and **Find unused definitions** filters each tab by name. A matching page or folder keeps its contents, rows that contain a match open while you search, and the matching text is highlighted. Escape clears the search. Each tab keeps its own search, and it works together with **Open** and **Unused**.
 - **Pages & Flows, filters:** rows hidden by **Open** or **Unused** come back open or closed as you left them; before, they came back collapsed. With a filter on, the arrow keys move only over the rows shown; before, they also moved onto hidden rows.
+- **Configuration page:** **CodeLens** is chosen with buttons, like **Managed inspector attachment**; before, it was a drop-down list.
 
 ## [0.4.0rc2] - 2026-12-17
 
