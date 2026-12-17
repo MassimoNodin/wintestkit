@@ -83,7 +83,7 @@ def test_catalogue_covers_every_protocol_code() -> None:
     from wintestkit.inspector.models import ERROR_CODES
 
     assert not ERROR_CODES - set(CATALOGUE)
-    for code in ERROR_CODES - {"invalidParams", "internalError", "attachFailed"}:
+    for code in ERROR_CODES - {"invalidParams", "internalError"}:
         assert inspector_message(code)[0] != inspector_message("internalError")[0], code
 
 
@@ -163,3 +163,11 @@ def test_failure_keeps_a_known_application_name() -> None:
     error = InspectorUnavailableError("gone", code="processExited", app="Orders")
     data = server._inspector_failure(error.code, error)
     assert data["app"] == "Orders" and data["title"] == "Orders has closed."
+
+
+def test_attach_failed_message() -> None:
+    assert inspector_message("attachFailed", "App") == (
+        "WinTestKit couldn't connect to App.",
+        "Try again.",
+        ["retry", "saveDiagnostics", "details"],
+    )

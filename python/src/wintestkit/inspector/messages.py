@@ -167,7 +167,12 @@ _FALLBACK = (
     "Save diagnostics and report it.",
     ("saveDiagnostics", "details"),
 )
-for _code in ("invalidParams", "internalError", "attachFailed"):
+CATALOGUE["attachFailed"] = (
+    "WinTestKit couldn't connect to {app}.",
+    "Try again.",
+    ("retry", "saveDiagnostics", "details"),
+)
+for _code in ("invalidParams", "internalError"):
     CATALOGUE[_code] = _FALLBACK
 
 

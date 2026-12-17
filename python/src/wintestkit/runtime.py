@@ -285,10 +285,22 @@ _inspector_writes_allow: tuple[str, ...] | None = None
 _inspector_failures: dict[ProcessIdentity, Exception] = {}
 _inspector_attempted: set[ProcessIdentity] = set()
 _inspector_attached: set[ProcessIdentity] = set()
-# Implicit attaches that used their whole budget and timed out, per process run. A slow cold start
-# can outlast one budget, so a timeout is retried by later lookups until this many in a row.
+# Consecutive retryable failures and temporary cache expiry, per process run.
 _inspector_timeouts: dict[ProcessIdentity, int] = {}
-_ATTACH_TIMEOUTS_BEFORE_CACHING = 3
+_inspector_failure_expiry: dict[ProcessIdentity, float] = {}
+_ATTACH_FAILURES_BEFORE_PAUSE = 3
+_ATTACH_FAILURE_PAUSE_SECONDS = 30.0
+_RETRYABLE_ATTACH_CODES = frozenset(
+    {
+        "timeout",
+        "injectionStalled",
+        "attachFailed",
+        "agentNotStarted",
+        "injectionFailed",
+        "alreadyAttached",
+        "busy",
+    }
+)
 _inspector_identity_locks: dict[ProcessIdentity, threading.Lock] = {}
 _inspector_epoch = 0
 _inspector_lock = threading.RLock()
@@ -326,6 +338,7 @@ def inspector_sessions() -> SessionRegistry:
             _inspector_epoch += 1
             if policy_changed:
                 _inspector_failures.clear()
+                _inspector_failure_expiry.clear()
                 _inspector_attempted.clear()
                 _inspector_timeouts.clear()
         registry = _inspector_registry
@@ -392,6 +405,7 @@ def _attach_managed(
                 raise InspectorUnavailableError("Inspector runtime was reset", code="cancelled")
             if explicit:
                 _inspector_failures.pop(identity, None)
+                _inspector_failure_expiry.pop(identity, None)
                 _inspector_attempted.discard(identity)
                 _inspector_timeouts.pop(identity, None)
         client = registry.get(identity)
@@ -401,7 +415,13 @@ def _attach_managed(
                     raise InspectorUnavailableError("Inspector runtime was reset", code="cancelled")
                 return client
         with _inspector_lock:
+            expiry = _inspector_failure_expiry.get(identity)
+            if expiry is not None and time.monotonic() >= expiry:
+                _inspector_failure_expiry.pop(identity, None)
+                _inspector_failures.pop(identity, None)
+                _inspector_timeouts.pop(identity, None)
             if not explicit and identity in _inspector_failures:
+                log.debug("Replaying inspector attach failure for pid %d", identity.pid)
                 cached = _inspector_failures[identity]
                 fresh = (
                     cached.copy_with_message(str(cached.details.get("technical", "")))
@@ -437,28 +457,49 @@ def _attach_managed(
         except Exception as exc:
             with _inspector_lock:
                 if epoch == _inspector_epoch:
-                    timed_out = isinstance(exc, TimeoutError) or (
-                        isinstance(exc, InspectorError)
-                        and exc.code in ("timeout", "injectionStalled")
+                    code = exc.code if isinstance(exc, InspectorError) else type(exc).__name__
+                    retryable = (
+                        not isinstance(exc, InspectorError) or code in _RETRYABLE_ATTACH_CODES
                     )
-                    # A caller's short deadline that cut an attach (or a still-running injection)
-                    # off says nothing about the process, so the next lookup may try again. A
-                    # timeout of the whole budget may be a slow start: it is retried a few times
-                    # before it is taken as the process's failure.
-                    if timed_out and not caller_limited:
-                        timeouts = _inspector_timeouts.get(identity, 0) + 1
-                        _inspector_timeouts[identity] = timeouts
-                        timed_out = timeouts < _ATTACH_TIMEOUTS_BEFORE_CACHING
-                    if timed_out:
+                    cancelled = code == "cancelled"
+                    limited_timeout = caller_limited and (
+                        isinstance(exc, TimeoutError) or code in ("timeout", "injectionStalled")
+                    )
+                    outcome = "will not try again"
+                    if retryable or cancelled:
                         _inspector_attempted.discard(identity)
+                        outcome = "will try again on the next lookup"
+                        if not cancelled and not limited_timeout:
+                            count = _inspector_timeouts.get(identity, 0) + 1
+                            _inspector_timeouts[identity] = count
+                            if count >= _ATTACH_FAILURES_BEFORE_PAUSE:
+                                expiry = time.monotonic() + _ATTACH_FAILURE_PAUSE_SECONDS
+                                _inspector_failure_expiry[identity] = expiry
+                                _inspector_failures[identity] = exc
+                                outcome = f"will try again in {_ATTACH_FAILURE_PAUSE_SECONDS:.0f} s"
                     else:
                         _inspector_failures[identity] = exc
+                    technical = (
+                        str(exc.details.get("technical", ""))
+                        if isinstance(exc, InspectorError)
+                        else str(exc)
+                    )
+                    if exc.__cause__ is not None:
+                        technical += f"; cause: {type(exc.__cause__).__name__}: {exc.__cause__}"
+                    log.warning(
+                        "Inspector attach failed for pid %d (%s): %s; %s",
+                        identity.pid,
+                        code,
+                        technical,
+                        outcome,
+                    )
             raise
         with _inspector_lock:
             valid = epoch == _inspector_epoch and registry is _inspector_registry
             if valid:
                 _inspector_attached.add(identity)
                 _inspector_failures.pop(identity, None)
+                _inspector_failure_expiry.pop(identity, None)
                 _inspector_timeouts.pop(identity, None)
         if not valid:
             client.close()
@@ -559,6 +600,7 @@ def detach_inspector(identity: ProcessIdentity) -> None:
     with _inspector_lock:
         registry = _inspector_registry
         _inspector_failures.pop(identity, None)
+        _inspector_failure_expiry.pop(identity, None)
         _inspector_attempted.discard(identity)
         _inspector_timeouts.pop(identity, None)
         _inspector_identity_locks.pop(identity, None)
@@ -625,6 +667,7 @@ def close_inspector_sessions() -> None:
         _inspector_writes_allow = None
         _inspector_epoch += 1
         _inspector_failures.clear()
+        _inspector_failure_expiry.clear()
         _inspector_attempted.clear()
         _inspector_timeouts.clear()
         _inspector_identity_locks.clear()

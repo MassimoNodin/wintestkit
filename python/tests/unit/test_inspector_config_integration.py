@@ -133,6 +133,7 @@ def test_additive_redaction_total_is_bounded(tmp_path: Path) -> None:
 
 class FakeRegistry:
     instances: ClassVar[list["FakeRegistry"]] = []
+    code: ClassVar[str] = "attachFailed"
 
     def __init__(
         self,
@@ -159,7 +160,7 @@ class FakeRegistry:
     def attach(self, identity: ProcessIdentity, *, target_hwnd: int | None, deadline: float) -> Any:
         self.attempts += 1
         if self.fail:
-            raise InspectorUnavailableError("injection failed", code="attachFailed")
+            raise InspectorUnavailableError("injection failed", code=self.code)
         self.client = SimpleNamespace(session=SimpleNamespace(process=identity), close=lambda: None)
         return self.client
 
@@ -196,7 +197,7 @@ def test_manual_on_demand_failure_cache_explicit_retry_and_timeout(
             failures.append(error.value)
         assert len({id(error) for error in failures}) == 3
         assert len({str(error) for error in failures}) == 1
-        assert registry.attempts == 1
+        assert registry.attempts == 3
         registry.fail = False
         client = runtime.attach_managed(IDENTITY, deadline=time.monotonic() + 1)
         assert runtime.inspector_attached_processes() == (IDENTITY,)
@@ -207,12 +208,12 @@ def test_manual_on_demand_failure_cache_explicit_retry_and_timeout(
         registry.client = None
         with raises_technical(InspectorUnavailableError, "explicitly attach"):
             runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)
-        assert registry.attempts == 2
+        assert registry.attempts == 4
         runtime.close_inspector_sessions()
         assert registry.closed
 
 
-def test_concurrent_on_demand_failure_is_attempted_once(
+def test_concurrent_on_demand_failure_is_attempted_until_paused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     FakeRegistry.instances.clear()
@@ -238,7 +239,7 @@ def test_concurrent_on_demand_failure_is_attempted_once(
         thread.join(timeout=5)
         assert not thread.is_alive()
     assert failures == ["attachFailed"] * 4
-    assert FakeRegistry.instances[-1].attempts == 1
+    assert FakeRegistry.instances[-1].attempts == 3
 
 
 def test_timeout_change_does_not_clear_on_demand_failure(
@@ -246,6 +247,8 @@ def test_timeout_change_does_not_clear_on_demand_failure(
 ) -> None:
     FakeRegistry.instances.clear()
     monkeypatch.setattr(sessions, "SessionRegistry", FakeRegistry)
+    # A failure that is remembered for the process run, not retried.
+    monkeypatch.setattr(FakeRegistry, "code", "blockedByPolicy")
     monkeypatch.setattr(probe, "current_identity", _identity)
     cfg = load_config(tmp_path, {"inspector.enabled": True, "inspector.attach": "on-demand"})
     with (
@@ -447,3 +450,49 @@ def test_diagnostics_use_existing_sessions_without_attaching(
         with runtime.existing_sessions_only():
             client = runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)
         assert client is registry.client
+
+
+@pytest.mark.parametrize(
+    "code,expected",
+    [("attachFailed", 3), ("cancelled", 4), ("blockedByPolicy", 1), ("agentVersionMismatch", 1)],
+)
+def test_failure_retry_pause_and_logging(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    code: str,
+    expected: int,
+) -> None:
+    import logging
+
+    clock = [1000.0]
+    monkeypatch.setattr(runtime.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sessions, "SessionRegistry", FakeRegistry)
+    monkeypatch.setattr(probe, "current_identity", _identity)
+
+    def fail(self: FakeRegistry, *args: Any, **kwargs: Any) -> Any:
+        self.attempts += 1
+        raise InspectorUnavailableError("technical reason", code=code)
+
+    monkeypatch.setattr(FakeRegistry, "attach", fail)
+    cfg = load_config(tmp_path, {"inspector.enabled": True, "inspector.attach": "on-demand"})
+    with runtime.config_scope(cfg), caplog.at_level(logging.DEBUG, logger="wintestkit.runtime"):
+        for _ in range(4):
+            with pytest.raises(InspectorUnavailableError):
+                runtime.managed_client_for(42, deadline=clock[0] + 10, target_hwnd=None)
+        registry = FakeRegistry.instances[-1]
+        assert registry.attempts == expected
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == expected
+        assert code in warnings[0].message and "technical reason" in warnings[0].message
+        if expected < 4:
+            assert any(
+                r.levelno == logging.DEBUG and "Replaying" in r.message for r in caplog.records
+            )
+        clock[0] += 31
+        with pytest.raises(InspectorUnavailableError):
+            runtime.managed_client_for(42, deadline=clock[0] + 10, target_hwnd=None)
+        assert registry.attempts == expected + (code in ("attachFailed", "cancelled"))
+        with pytest.raises(InspectorUnavailableError):
+            runtime.attach_managed(IDENTITY, deadline=clock[0] + 10)
+        assert registry.attempts == expected + (code in ("attachFailed", "cancelled")) + 1

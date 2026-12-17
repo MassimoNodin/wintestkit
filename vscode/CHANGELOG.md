@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Connecting to the app:** a failed connection to the app is tried again on the next Check, Highlight or test lookup; after three failures in a row, WinTestKit waits 30 seconds before the next try. A slow inspector start, for example right after installing a new version, no longer counts against the connection timeout, and the WinTestKit output now says why a connection failed. The message reads "WinTestKit couldn't connect to <app>. Try again."; before, one failed connection could leave every Check, Highlight and test lookup failing with "Something went wrong inside WinTestKit" until the server restarted.
+
 - **Pages & Flows, search:** a search box below **Check open pages** and **Find unused definitions** filters each tab by name. A matching page or folder keeps its contents, rows that contain a match open while you search, and the matching text is highlighted. Escape clears the search. Each tab keeps its own search, and it works together with **Open** and **Unused**.
 - **Pages & Flows, filters:** rows hidden by **Open** or **Unused** come back open or closed as you left them; before, they came back collapsed. With a filter on, the arrow keys move only over the rows shown; before, they also moved onto hidden rows.
 - **Configuration page:** **CodeLens** is chosen with buttons, like **Managed inspector attachment**; before, it was a drop-down list.

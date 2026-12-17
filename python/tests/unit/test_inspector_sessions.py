@@ -141,7 +141,7 @@ def test_existing_session_revalidates_process_identity(monkeypatch: pytest.Monke
 
 @pytest.mark.parametrize("failure", ["bootstrap", "launcher"])
 def test_attach_cleanup_failure_closes_authenticated_client(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     transport = ScriptedTransport(lambda request: {"id": request["id"], "result": {"closed": True}})
     client = InspectorClient(transport, session())
@@ -186,17 +186,17 @@ def test_attach_cleanup_failure_closes_authenticated_client(
         return object()
 
     monkeypatch.setattr(sessions.launcher, "launch", launch)
+    monkeypatch.setattr(sessions.launcher, "log_size", lambda: None)
     monkeypatch.setattr(sessions.launcher, "close_launcher", lambda process: finish("launcher"))
     monkeypatch.setattr(sessions.WindowsPipe, "connect", lambda *args, **kwargs: transport)
     monkeypatch.setattr(InspectorClient, "authenticate", lambda *args, **kwargs: client)
     registry = sessions.SessionRegistry(payload_loader=lambda: payload)
     try:
-        with pytest.raises(InspectorUnavailableError) as error:
-            registry.attach(IDENTITY, target_hwnd=None, deadline=time.monotonic() + 1)
-        assert error.value.code == "attachFailed"
-        assert registry.status(IDENTITY).state == "faulted"
-        assert transport.closed and client.session.state == "detached"
+        assert registry.attach(IDENTITY, target_hwnd=None, deadline=time.monotonic() + 1) is client
+        assert registry.status(IDENTITY).state == "ready"
+        assert not transport.closed
         assert cleanup == ["launcher", "bootstrap"]
+        assert "cleanup failed" in caplog.text
     finally:
         client.close()
         registry.close_all()
@@ -382,6 +382,12 @@ def test_launcher_outcomes(
     settings = Bootstrap(
         "session", "pipe", directory / "settings.json", directory, tmp_path, "token"
     )
+    if exit_code is None:
+
+        def fail_cleanup() -> None:
+            raise OSError("cleanup failure")
+
+        monkeypatch.setattr(settings, "cleanup", fail_cleanup)
     error_file = Path(str(settings.path) + ".error")
     if reason:
         error_file.write_text(reason)
@@ -558,3 +564,83 @@ def test_expected_agent_hash_is_cached(tmp_path: Path) -> None:
     agent.write_bytes(b"second")
     assert sessions._agent_hash(agent) != first
     assert sessions._agent_hash(agent) == hashlib.sha256(b"second").hexdigest()
+
+
+def test_oserror_attach_preserves_technical_cause(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry = sessions.SessionRegistry()
+
+    def fail(*args: Any) -> Any:
+        raise OSError("specific failure")
+
+    monkeypatch.setattr(registry, "_attach_owned", fail)
+    with pytest.raises(InspectorUnavailableError) as error:
+        registry.attach(IDENTITY, target_hwnd=None, deadline=time.monotonic() + 1)
+    assert error.value.code == "attachFailed"
+    assert "OSError: specific failure" in error.value.details["technical"]
+
+
+@pytest.mark.parametrize(
+    "initial_size,duration,success", [(0, 12, True), (None, 12, False), (0, 72, False)]
+)
+def test_slow_injector_start_budget(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    initial_size: int | None,
+    duration: int,
+    success: bool,
+) -> None:
+    clock = [100.0]
+    monkeypatch.setattr(sessions.time, "monotonic", lambda: clock[0])
+    payload = SimpleNamespace(
+        verify=lambda *args: None,
+        inspector_version="1",
+        launcher_for=lambda architecture: tmp_path / "launcher.exe",
+        agent_for=lambda runtime: tmp_path / "agent.dll",
+    )
+    settings = SimpleNamespace(
+        path=tmp_path / "consumed.json",
+        session_id="session",
+        pipe_name="pipe",
+        token="token",
+        cleanup=lambda: None,
+    )
+    process = SimpleNamespace(poll=lambda: None)
+    transport = ScriptedTransport(lambda request: {"id": request["id"], "result": {"closed": True}})
+    client = InspectorClient(transport, session())
+    monkeypatch.setattr(probe, "identify", lambda pid: FACTS)
+    monkeypatch.setattr(probe, "current_identity", lambda pid: IDENTITY)
+    monkeypatch.setattr(probe, "agent_active", lambda pid: False)
+    monkeypatch.setattr(sessions, "_loaded_agent_mismatch", lambda *args: False)
+    monkeypatch.setattr(sessions, "_validate_facts", lambda *args: None)
+    monkeypatch.setattr("wintestkit.inspector.payload.cell_files", lambda *args: set())
+    monkeypatch.setattr(sessions, "_stage_payload", lambda payload, *args: payload)
+    monkeypatch.setattr(sessions, "_payload_path", lambda payload, path: path)
+    monkeypatch.setattr(sessions.bootstrap, "create_bootstrap", lambda *args, **kwargs: settings)
+    monkeypatch.setattr(sessions.launcher, "launch", lambda *args: process)
+    monkeypatch.setattr(sessions.launcher, "close_launcher", lambda process: None)
+    monkeypatch.setattr(sessions.launcher, "policy_failure", lambda *args: None)
+    monkeypatch.setattr(
+        sessions.launcher, "log_size", lambda: initial_size if clock[0] < 100 + duration else 1
+    )
+
+    def connect(*args: Any, **kwargs: Any) -> Any:
+        for _ in range(duration):
+            clock[0] += 1
+            kwargs["check"]()
+        return transport
+
+    monkeypatch.setattr(sessions.WindowsPipe, "connect", connect)
+    monkeypatch.setattr(InspectorClient, "authenticate", lambda *args, **kwargs: client)
+    registry = sessions.SessionRegistry(payload_loader=lambda: payload)
+    entry = sessions._Entry(session())
+    try:
+        if success:
+            assert registry._attach_owned(IDENTITY, None, 110, entry) is client
+            assert entry.deadline_shift == 12
+        else:
+            with pytest.raises(InspectorUnavailableError) as error:
+                registry._attach_owned(IDENTITY, None, 110, entry)
+            assert error.value.code == "injectionStalled"
+            assert entry.deadline_shift == (0 if initial_size is None else 60)
+    finally:
+        client.close()

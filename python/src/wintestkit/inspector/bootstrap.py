@@ -5,9 +5,11 @@ from __future__ import annotations
 import base64
 import ctypes
 import json
+import logging
 import os
 import secrets
 import stat
+import time
 import uuid
 from contextlib import suppress
 from ctypes import wintypes
@@ -19,6 +21,8 @@ from typing import Any
 from wintestkit.errors import InspectorUnavailableError
 from wintestkit.inspector.models import ProcessIdentity
 from wintestkit.inspector.probe import win_libraries as _libraries
+
+log = logging.getLogger("wintestkit.inspector.bootstrap")
 
 
 class _SecurityAttributes(ctypes.Structure):
@@ -219,13 +223,50 @@ class Bootstrap:
     def cleanup(self) -> None:
         try:
             _no_reparse(self.directory, self.root)
-            try:
-                self.path.unlink(missing_ok=True)
-                Path(str(self.path) + ".error").unlink(missing_ok=True)
-            finally:
-                self.directory.rmdir()
         except FileNotFoundError:
-            pass
+            return
+        except Exception as error:
+            log.warning("Cannot safely clean bootstrap %s: %s", self.directory, error)
+            return
+        for path in (self.path, Path(str(self.path) + ".error"), self.directory):
+            for attempt in range(10):
+                try:
+                    _no_reparse(self.directory, self.root)
+                except FileNotFoundError:
+                    return
+                except Exception as error:
+                    log.warning("Cannot safely clean bootstrap %s: %s", path, error)
+                    return
+                try:
+                    if path == self.directory:
+                        path.rmdir()
+                    else:
+                        path.unlink(missing_ok=True)
+                    break
+                except FileNotFoundError:
+                    break
+                except OSError as error:
+                    if attempt == 9:
+                        log.warning("Cannot clean bootstrap %s: %s", path, error)
+                    else:
+                        time.sleep(0.05 / 3)
+                except Exception as error:
+                    log.warning("Cannot clean bootstrap %s: %s", path, error)
+                    return
+
+
+def _sweep(root: Path, local: Path) -> None:
+    try:
+        for directory in root.iterdir():
+            try:
+                uuid.UUID(directory.name)
+                _no_reparse(directory, local)
+                if directory.stat().st_mtime < time.time() - 600:
+                    directory.rmdir()
+            except Exception:
+                pass
+    except Exception:
+        pass
 
 
 def create_bootstrap(
@@ -272,6 +313,7 @@ def create_bootstrap(
         _no_reparse(root, local)
         if not root.is_dir():
             raise _private_folder_error("Invalid bootstrap directory")
+    _sweep(root, local)
     session_id = str(uuid.uuid4())
     directory = root / session_id
     path = directory / (secrets.token_hex(16) + ".json")

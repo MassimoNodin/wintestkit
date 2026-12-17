@@ -67,7 +67,7 @@ def test_ok_and_closed(setup_agent):
         ("unsupportedTarget", "64-bit Python"),
         ("agentVersionMismatch", "start it again"),
         ("payloadMismatch", "Reinstall"),
-        ("attachFailed", "report it"),
+        ("attachFailed", "Try again"),
     ],
 )
 def test_errors_close(setup_agent, code, hint):

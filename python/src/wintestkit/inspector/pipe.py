@@ -86,7 +86,7 @@ class WindowsPipe:
         cls,
         pipe_name: str,
         identity: ProcessIdentity,
-        deadline: float,
+        deadline: float | Callable[[], float],
         *,
         check: Callable[[], None] | None = None,
     ) -> WindowsPipe:
@@ -98,9 +98,15 @@ class WindowsPipe:
             raise InspectorUnavailableError("Invalid inspector pipe name", code="invalidParams")
         kernel = _api()
         name = "\\\\.\\pipe\\" + pipe_name
-        while time.monotonic() < deadline:
+
+        def current_deadline() -> float:
+            return deadline() if callable(deadline) else deadline
+
+        while True:
             if check is not None:
                 check()
+            if time.monotonic() >= current_deadline():
+                break
             handle = kernel.CreateFileW(name, 0xC0000000, 0, None, 3, 0x40000000, None)
             if handle != ctypes.c_void_p(-1).value:
                 try:
@@ -130,7 +136,7 @@ class WindowsPipe:
                 raise InspectorUnavailableError(
                     "Target process identity changed", code="processReused"
                 )
-            remaining = deadline - time.monotonic()
+            remaining = current_deadline() - time.monotonic()
             if remaining <= 0:
                 break
             if error == 231:

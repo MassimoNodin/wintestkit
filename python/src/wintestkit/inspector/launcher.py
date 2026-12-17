@@ -14,6 +14,15 @@ _POLICY_ERRORS = {225, 577, 1260, 1655}
 _POLICY_EXITS = {0xC0000428, 0xC0000603, 0xC0000361, 1260, 577}
 
 
+def log_size() -> int | None:
+    """Return the launcher log size when it is available."""
+    try:
+        root = os.environ.get("APPDATA")
+        return (Path(root) / "Snoop" / "SnoopLog.txt").stat().st_size if root else None
+    except OSError:
+        return None
+
+
 def log_tail() -> str:
     """Read only the end of the launcher log; diagnostics must never mask failure."""
     try:

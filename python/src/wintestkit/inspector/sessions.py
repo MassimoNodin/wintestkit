@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import logging
 import os
 import threading
 import time
@@ -20,6 +21,8 @@ from wintestkit.inspector.event_waiter import EventWaiter
 from wintestkit.inspector.models import ProcessFacts, ProcessIdentity, Session
 from wintestkit.inspector.mutex import named_mutex
 from wintestkit.inspector.pipe import WindowsPipe
+
+log = logging.getLogger("wintestkit.inspector.sessions")
 
 if TYPE_CHECKING:
     from wintestkit.inspector.payload import Payload
@@ -320,15 +323,18 @@ class SessionRegistry:
                 entry.session = replace(entry.session, state=state, error=error.code)
             raise
         except (OSError, ValueError) as error:
-            failure = InspectorUnavailableError("Inspector attachment failed", code="attachFailed")
+            failure = InspectorUnavailableError(
+                f"Inspector attachment failed: {type(error).__name__}: {error}", code="attachFailed"
+            )
             with self._lock:
                 entry.error = failure
                 entry.session = replace(entry.session, state="faulted", error=failure.code)
             raise failure from error
-        except BaseException:
+        except BaseException as error:
             with self._lock:
                 entry.error = InspectorUnavailableError(
-                    "Inspector attachment failed", code="attachFailed"
+                    f"Inspector attachment failed: {type(error).__name__}: {error}",
+                    code="attachFailed",
                 )
                 entry.session = replace(entry.session, state="faulted", error=entry.error.code)
             raise
@@ -400,10 +406,29 @@ class SessionRegistry:
             deadline += _extend(entry, verify_started)
             inject_budget = max(1, round(deadline - time.monotonic()))
             _remaining(deadline, entry.cancel)
+            initial_log_size = launcher.log_size()
+            start_wait = time.monotonic()
+            last_wait = start_wait
+            started = initial_log_size is None
             process = launcher.launch(executable, agent, identity, settings.path)
+
+            def update_start() -> None:
+                nonlocal deadline, last_wait, started, inject_budget
+                if started or initial_log_size is None:
+                    return
+                now = time.monotonic()
+                deadline += _extend(entry, last_wait)
+                last_wait = now
+                size = launcher.log_size()
+                if process.poll() is not None or (size is not None and size > initial_log_size):
+                    started = True
+                    if now - start_wait > 2:
+                        log.info("Inspector injector started after %.1f s", now - start_wait)
+                inject_budget = max(1, round(deadline - inject_started))
 
             def check() -> None:
                 assert process is not None
+                update_start()
                 launcher.policy_failure(process, executable)
                 result = process.poll()
                 if result is not None and result != 0:
@@ -415,7 +440,10 @@ class SessionRegistry:
                     )
                 _remaining(deadline, entry.cancel)
 
-            pipe = WindowsPipe.connect(settings.pipe_name, identity, deadline, check=check)
+            pipe = WindowsPipe.connect(settings.pipe_name, identity, lambda: deadline, check=check)
+            update_start()
+            if not started and time.monotonic() - start_wait > 2:
+                log.info("Inspector injector started after %.1f s", time.monotonic() - start_wait)
 
             client = InspectorClient.authenticate(
                 pipe,
@@ -505,16 +533,15 @@ class SessionRegistry:
                 ) from error
             raise
         finally:
-            try:
+            if process is not None:
                 try:
-                    if process is not None:
-                        launcher.close_launcher(process)
-                finally:
-                    settings.cleanup()
-            except BaseException:
-                if client is not None:
-                    client.close()
-                raise
+                    launcher.close_launcher(process)
+                except Exception as error:
+                    log.warning("Cannot close inspector launcher: %s", error)
+            try:
+                settings.cleanup()
+            except Exception as error:
+                log.warning("Cannot clean inspector bootstrap: %s", error)
 
     def _client_closed(
         self, identity: ProcessIdentity, entry: _Entry, client: InspectorClient
