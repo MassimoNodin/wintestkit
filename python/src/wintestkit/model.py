@@ -285,6 +285,9 @@ class Window:
 
     def __set_name__(self, owner: type, name: str) -> None:
         __tracebackhide__ = True
+        # ``window = Main.window`` reuses the same object: it stays the first page's window.
+        if self.owner is not None and issubclass(self.owner, PageObject):
+            return
         self.owner = owner
         self.name = name
 

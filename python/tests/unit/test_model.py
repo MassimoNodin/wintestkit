@@ -171,6 +171,21 @@ def test_names_owner_and_qualname() -> None:
     assert Element("Name", "x").qualname == "<anonymous>"
 
 
+def test_window_used_by_several_pages_belongs_to_the_first_page() -> None:
+    class Windows:
+        MAIN = Window("Name", "Main")
+
+    class First(Page):
+        window = Windows.MAIN
+
+    class Second(Page):
+        window = First.window
+
+    assert Second.window is First.window
+    assert Second.window is not None and Second.window.owner is First
+    assert Second.window.qualname == f"{First.__qualname__}.window"
+
+
 def test_anonymous_not_found_names_locator(page: MainPage) -> None:
     target = BoundElement(page, Element("Name", "Missing"))
     message = str(target.named_error(not_found()))

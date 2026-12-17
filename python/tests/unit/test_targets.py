@@ -627,6 +627,80 @@ def test_page_presence_looks_for_the_window_then_the_anchor(
     assert result["file"] == file.as_posix()
 
 
+SHARED_WINDOW_SOURCE = (
+    "from wintestkit import Page, Window, Element, Elements\n"
+    "class Windows:\n"
+    "    POPUP = Window('Name', 'Popup')\n"
+    "class Main(Page):\n"
+    "    window = Window('Name', 'Demo')\n"
+    "    home = Element('Name', 'Home')\n"
+    "class Table(Page):\n"
+    "    window = Main.window\n"
+    "    def cell(self, row): ...\n"
+    "class Orders(Table):\n"
+    "    panel = Element('Name', 'Orders')\n"
+    "class Narrow(Table):\n"
+    "    pass\n"
+    "class Rows(Page):\n"
+    "    window = Main.window\n"
+    "    rows = Elements('Name', 'Row')\n"
+    "class Helper(Page):\n"
+    "    pass\n"
+    "class Shell(Page):\n"
+    "    window = Window('Name', 'Demo')\n"
+    "class Again(Shell):\n"
+    "    window = Shell.window\n"
+    "class Popup(Page):\n"
+    "    window = Windows.POPUP\n"
+)
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_page_presence_needs_more_than_a_shared_window(
+    project: tuple[ModuleLoader, Path], monkeypatch: pytest.MonkeyPatch, ambiguous: bool
+) -> None:
+    """A base class that borrows a page's window is not open just because that window is."""
+    loader, file = project
+    file.write_text(SHARED_WINDOW_SOURCE, encoding="utf-8")
+    window_open = True
+
+    def window(self: Any) -> FakeElement:
+        if not window_open:
+            raise ElementNotFoundError(Diagnostic("not_found", "missing", "Window", "", 0))
+        if ambiguous:
+            raise AmbiguousElementError(Diagnostic("ambiguous", "two", "Window", "", 2))
+        return FakeElement("Window", "Demo")
+
+    def element(self: Any) -> FakeElement:
+        raise ElementNotFoundError(Diagnostic("not_found", "missing", "Pane", "Demo", 0))
+
+    monkeypatch.setattr(model.BoundWindow, "resolve_once", window)
+    monkeypatch.setattr(model.BoundControl, "resolve_once", element)
+    app: Any = SimpleNamespace()
+
+    def check(*names: str) -> dict[str, targets.PresenceResult]:
+        found = targets.page_presence(app, loader, [(file, name) for name in names])
+        return {result.page: result for result in found}
+
+    shared = check("Table", "Narrow", "Rows", "Helper")
+    assert {name: result.status for name, result in shared.items()} == dict.fromkeys(
+        ("Table", "Narrow", "Rows", "Helper"), "error"
+    )
+    for name in ("Table", "Narrow", "Rows"):
+        assert "its window belongs to Main" in (shared[name].message or "")
+    assert "it declares no window" in (shared["Helper"].message or "")
+    # A window of its own still says that a page without elements is open.
+    own = check("Shell", "Again", "Popup")
+    assert {name: result.status for name, result in own.items()} == dict.fromkeys(
+        ("Shell", "Again", "Popup"), "present"
+    )
+    if not ambiguous:
+        assert check("Orders")["Orders"].status == "absent"
+    window_open = False
+    closed = check("Table", "Narrow", "Rows", "Helper", "Shell", "Popup")
+    assert {result.status for result in closed.values()} == {"absent"}
+
+
 def test_page_presence_reports_a_busy_app(
     project: tuple[ModuleLoader, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:

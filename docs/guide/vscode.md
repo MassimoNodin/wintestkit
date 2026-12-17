@@ -212,6 +212,12 @@ anchor, so it is ticked whenever the base page is. Collections (`Elements`) are 
 because an empty list is normal on an open page. A mounted component's row under its page has no
 tick of its own.
 
+A page without an anchor is ticked by its window alone, but only if the page or its base page
+declares that window. A class that reuses another page's window (`window = MainPage.window`), or
+declares none, gets no tick: finding that window says nothing about the class. Base classes that
+only hold shared methods are usually written like this. Hover the row to see the reason. If such a
+class is a page of its own, give it a `root` or an element to look for.
+
 Each page costs one quick lookup without waiting. A page whose window is closed is answered in a
 few milliseconds; a page inside a window that is open but does not show it takes a full search of
 that window, which in a large WPF window can take over a second. Pages are checked five at a time,

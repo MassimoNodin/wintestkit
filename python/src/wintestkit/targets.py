@@ -920,6 +920,28 @@ def presence_anchor(page: type[Page]) -> str | None:
     return None
 
 
+def _undecided_presence(page: type[Page]) -> str | None:
+    """Why finding the window of ``page`` would not say that it is open; ``None`` when it would.
+
+    Only matters for a page without an anchor. Its window speaks for it when the page or a base
+    page declares that window. A class that reuses another page's window (``window = Main.window``)
+    or declares none (the application's main window is searched then) shares it with other pages;
+    base classes that only hold helper methods are written like this.
+    """
+    window = page.window
+    if window is None:
+        return (
+            "Can't tell if this page is open: it declares no window, and no root or single "
+            "element to look for."
+        )
+    if window.owner is None or window.owner in page.__mro__:
+        return None
+    return (
+        "Can't tell if this page is open: it declares no root or single element to look for, and "
+        f"its window belongs to {window.owner.__qualname__}."
+    )
+
+
 def page_presence(
     app: App,
     loader: ModuleLoader,
@@ -947,23 +969,29 @@ def _page_presence(app: App, loader: ModuleLoader, file: Path, name: str) -> Pre
 
     started = time.perf_counter()
     anchor: str | None = None
+    undecided: str | None = None
 
     def result(status: str, message: str | None = None) -> PresenceResult:
         elapsed = (time.perf_counter() - started) * 1000
         return PresenceResult(file.as_posix(), name, status, elapsed, anchor, message)
+
+    def found() -> PresenceResult:
+        return result("present") if undecided is None else result("error", undecided)
 
     try:
         page_class = loader.pages_in(file).get(name)
         if page_class is None:
             return result("error", f"{file.name} has no page {name!r}.")
         anchor = presence_anchor(page_class)
+        if anchor is None:
+            undecided = _undecided_presence(page_class)
         page = page_class(app)
         page.bound_at("window").resolve_once()
         if anchor is not None:
             bound = page.bound_at(anchor)
             (bound.first() if isinstance(bound, BoundElements) else bound).resolve_once()
     except AmbiguousElementError:
-        return result("present")  # more than one match is still on screen
+        return found()  # more than one match is still on screen
     except LocatorError:
         if _not_responding(app):
             return result("not_responding", _NOT_RESPONDING)
@@ -973,7 +1001,7 @@ def _page_presence(app: App, loader: ModuleLoader, file: Path, name: str) -> Pre
         return result(status, str(exc))
     except WtkError as exc:  # also a page module that fails to import (TargetError)
         return result("error", str(exc))
-    return result("present")
+    return found()
 
 
 def run_flow(
