@@ -229,6 +229,10 @@
             "spyScope": {
               "type": "boolean",
               "description": "spy.start accepts includeOtherApps and a Ctrl+Click outside the selected app is reported as spy.outOfScope. Older backends omit it."
+            },
+            "parentBoxes": {
+              "type": "boolean",
+              "description": "inspect.showParents, inspect.emphasizeParent and inspect.hideParents are available. Older backends omit it."
             }
           },
           "required": ["managedInspector"],
@@ -747,6 +751,74 @@
       "type": "object",
       "properties": {"outlinedAncestor": {"type": "string"}, "outlinedTarget": {"type": "string"}},
       "additionalProperties": false
+    },
+    "InspectShowParentsParams": {
+      "type": "object",
+      "description": "Outlines an object and each of its parents, with labels, until inspect.hideParents or the next inspect.showParents.",
+      "properties": {
+        "nodeId": {
+          "type": "string"
+        }
+      },
+      "required": ["nodeId"],
+      "additionalProperties": false
+    },
+    "InspectShowParentsResult": {
+      "type": "object",
+      "properties": {
+        "boxes": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/ParentBox"},
+          "description": "The boxes shown, outermost first. Empty when nothing is on screen or a newer request replaced this one."
+        }
+      },
+      "required": ["boxes"],
+      "additionalProperties": false
+    },
+    "ParentBox": {
+      "type": "object",
+      "properties": {
+        "color": {"type": "string", "pattern": "^#[0-9A-F]{6}$"},
+        "label": {"type": "string", "description": "The label's full text, which may be shortened on screen."},
+        "nodeIds": {
+          "type": "array",
+          "items": {"type": "string"},
+          "minItems": 1,
+          "description": "The objects with these bounds, outermost first."
+        }
+      },
+      "required": ["color", "label", "nodeIds"],
+      "additionalProperties": false
+    },
+    "InspectParentBoxesNotification": {
+      "type": "object",
+      "description": "The boxes of inspect.showParents after they were read again, because the window moved or changed size. Empty when they could not be read and were taken away.",
+      "properties": {
+        "nodeId": {"type": "string"},
+        "boxes": {"type": "array", "items": {"$ref": "#/$defs/ParentBox"}}
+      },
+      "required": ["nodeId", "boxes"],
+      "additionalProperties": false
+    },
+    "InspectEmphasizeParentParams": {
+      "type": "object",
+      "description": "Draws the box of one outlined object heavier than the others, or of none without nodeId. inspect.hideParents ends it.",
+      "properties": {
+        "nodeId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "InspectEmphasizeParentResult": {
+      "type": "null"
+    },
+    "InspectHideParentsParams": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "InspectHideParentsResult": {
+      "type": "null"
     },
     "PreviewImage": {
       "type": "object",

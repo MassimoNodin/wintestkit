@@ -18,8 +18,10 @@ import type {
   ManagedProcessIdentity,
   InspectCoverageResult,
   InspectDefinitionsResult,
+  InspectParentBoxesNotification,
   InspectPropertiesResult,
   InspectRefreshResult,
+  InspectShowParentsResult,
   NodeInfo,
   SpyHoverNotification,
   SpyOutOfScopeNotification,
@@ -143,6 +145,13 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private showOtherApps = true;
   /** The server picks only from the tree's scope (spy.start includeOtherApps) and reports refused clicks. */
   private spyScope = false;
+  /** The server can outline an object's parents (inspect.showParents). */
+  private parentBoxes = false;
+  /** The object whose parent boxes were last requested and not hidden since. */
+  private boxedNodeId?: string;
+  /** The last request for parent boxes failed; tried again once a busy application answers. */
+  private boxesFailed = false;
+  private boxesRequest = 0;
   /** When a refused Ctrl+Click was last explained: a double-click does not stack two notifications. */
   private outOfScopeShownAt = 0;
   /** The tree kind the loaded tree was read in; a different setting reloads it. */
@@ -242,7 +251,9 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           this.managedPanel?.consentPreferenceChanged(preferences.get(key));
           this.syncContexts();
         }
-        if (["spy.bringWindowToFront", "spy.showTemplateParts", "spy.basicProperties", "spy.showRefreshCounts"].includes(key)) this.state();
+        if (["spy.bringWindowToFront", "spy.showTemplateParts", "spy.showParentBoxes", "spy.basicProperties", "spy.showRefreshCounts"].includes(key)) this.state();
+        if (key === "spy.showParentBoxes" && this.client && !this.parentBoxes && preferences.get(key))
+          void vscode.window.showWarningMessage("Show parent boxes needs a newer wintestkit package in the project's Python environment.");
         if (key === "spy.showTemplateParts" && this.loaded && this.treeKind() !== this.treeInUse) void this.safe(() => this.reloadTree());
         if (key === "spy.markDefinedObjects") {
           this.coverageRun++; this.coveragePending.clear(); clearTimeout(this.coverageTimer);
@@ -305,6 +316,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     const toggles: Array<{ key: PreferenceKey; label: string }> = [
       { key: "spy.bringWindowToFront", label: "Bring window to front when highlighting" },
       { key: "spy.showTemplateParts", label: "Show template parts" },
+      { key: "spy.showParentBoxes", label: "Show parent boxes" },
       { key: "spy.markDefinedObjects", label: "Mark objects defined in pages" },
       { key: "spy.showRefreshCounts", label: "Show refresh counts" },
       { key: "spy.readGettersWithoutAsking", label: "Read WPF getters without asking" },
@@ -313,7 +325,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       const item = (entry: typeof toggles[number]) => ({ label: `${this.preferences.get(entry.key) ? "$(check)" : "$(circle-large-outline)"} ${entry.label}`, description: this.preferences.scopeOf(entry.key) === "workspace" ? "This workspace" : undefined, key: entry.key });
       const tracing = !!this.preferences.get("spy.traceFile");
       const selection = await vscode.window.showQuickPick([
-        ...toggles.slice(0, 4).map(item), { label: "", kind: vscode.QuickPickItemKind.Separator }, item(toggles[4]),
+        ...toggles.slice(0, -1).map(item), { label: "", kind: vscode.QuickPickItemKind.Separator }, item(toggles[toggles.length - 1]),
         { label: "Reset Basic view", action: "reset" }, { label: "", kind: vscode.QuickPickItemKind.Separator },
         { label: tracing ? "Stop Spy Trace" : "Start Spy Trace…", detail: this.preferences.get("spy.traceFile") || this.preferences.get("spy.lastTraceFile"), action: tracing ? "stop" : "start" },
       ], { title: "Spy View Options" });
@@ -488,6 +500,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     await reveal;
   }
   private updateKeepalive(): void {
+    this.syncParentBoxes();
     clearInterval(this.keepaliveTimer);
     clearInterval(this.processTimer);
     this.keepaliveTimer = undefined;
@@ -545,6 +558,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       this.pickRevision++;
       this.coverageRun++;
       clearTimeout(this.coverageTimer);
+      this.syncParentBoxes();
     }
     this.postTour();
     if (opening)
@@ -583,10 +597,12 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       }, `tree:${message.type}:${nodeId}`);
       message = { ...message, blocked: { ...failure, actions: availableActions(failure, { appUnderTest: !!failure.pid && this.appPids.includes(failure.pid) }), actionLabels: Object.fromEntries(availableActions(failure, { appUnderTest: !!failure.pid && this.appPids.includes(failure.pid) }).map(action => [action, labelFor(action, failure.app)])), failureId } };
     }
-    if (this.tutorialActive() && !tutorial && message.type !== "tour") return;
+    if (this.tutorialActive() && !tutorial && message.type !== "tour" && message.type !== "parentBoxes") return;
     if (this.disposed) return;
     if (message.type === "roots" || message.type === "rootsDiff") this.rootNodes = message.nodes;
     if (message.type === "roots" || message.type === "selectionCleared" || message.type === "selectionPending") this.cancelDetailsRetry();
+    // The boxes belong to the object selected until now; loadSelectionDetails shows the next one's.
+    if ((message.type === "roots" && !message.keep) || message.type === "selectionCleared" || message.type === "selectionPending") this.hideParentBoxes();
     if (message.type === "wpfDetails" && message.nodeId === this.selectedNodeId) {
       this.treeRetryNeeded = this.isBusy(message.blocked?.code);
       if (this.treeRetryNeeded) this.scheduleDetailsRetry();
@@ -829,11 +845,13 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       showOtherApps: this.showOtherApps,
       bringToFront: this.bringToFront(),
       showTemplateParts: this.showTemplateParts(),
+      showParentBoxes: this.preferences.get("spy.showParentBoxes"),
       basicProperties: this.basicProperties(),
       basicDefaults: [...DEFAULT_BASIC_PROPERTIES],
       ...(treeWidth === undefined ? {} : { treeWidth }),
       showRefreshCounts: this.preferences.get("spy.showRefreshCounts"),
     });
+    this.syncParentBoxes();
     void vscode.commands.executeCommand(
       "setContext",
       "wintestkit.picking",
@@ -937,6 +955,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   }
   private unbind(invalidatePick = true): void {
     this.cancelDetailsRetry();
+    this.hideParentBoxes();
     this.failureActions.clear();
     this.failurePython = undefined;
     this.rootNodes = [];
@@ -1008,6 +1027,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     );
     this.client = client;
     this.spyScope = connection.initialized.capabilities?.spyScope === true;
+    this.parentBoxes = connection.initialized.capabilities?.parentBoxes === true;
     this.failurePython = connection.python;
     this.managedInspector = new ManagedInspector(client, connection.initialized, (process) => void this.safe(() => this.recoverStale(process)), (line) => this.log.error(line), connection.hostCapability, (process) => void this.safe(() => this.recoverStale(process, true)), async (nodeId, call) => (await this.pickedCall(client, nodeId, call)).value, (line) => this.log.info(line));
     this.managedPanel = new ManagedPanel(this.managedInspector, (message) => {
@@ -1058,6 +1078,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           await this.revealPicked(client, value as SpyPickedNotification, true);
         });
       }),
+      client.onNotification("inspect.parentBoxes", (value) => {
+        const { nodeId, boxes } = value as InspectParentBoxesNotification;
+        if (client === this.client && nodeId === this.boxedNodeId) this.post({ type: "parentBoxes", boxes });
+      }),
       client.onNotification("spy.outOfScope", (value) => {
         if (!this.currentPick(client, value)) return;
         void this.safe(() => this.explainOutOfScope(value as SpyOutOfScopeNotification));
@@ -1086,6 +1110,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       pause.ready = panel.pauseForTests().then(target => { active.process = target ?? active.process; });
     }
     const currentPause = pause;
+    this.syncParentBoxes(); // the boxes would end up in the tests' screenshots
     try { await currentPause.ready; } catch (error) { if (this.testPause === currentPause) this.testPause = undefined; throw error; }
     let resumed = false;
     return async () => {
@@ -1117,7 +1142,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         try { await recovery; } finally { if (this.testRecovery === recovery) this.testRecovery = undefined; }
         if (!currentPause.count && this.testPause === currentPause) this.testPause = undefined;
       } finally {
-        if (!currentPause.count) panel.resumeAfterTests();
+        if (!currentPause.count) { panel.resumeAfterTests(); this.syncParentBoxes(); }
       }
     };
   }
@@ -1141,6 +1166,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (this.refreshing === pending && nodeId && nodeId === this.selectedNodeId && selection === this.selection && this.client && this.loaded) this.managedPanel?.select(nodeId);
       if (nodeId && nodeId === this.selectedNodeId && selection === this.selection &&
           previewRevision === this.previewRevision && this.client) {
+        this.syncParentBoxes(true);
         void this.loadPreview(this.client, nodeId, selection);
       }
     } finally {
@@ -2125,6 +2151,12 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     if (message.type === "bringToFront") { await this.preferences.set("spy.bringWindowToFront", message.enabled); return; }
     if (message.type === "showTemplateParts") { await this.preferences.set("spy.showTemplateParts", message.enabled); return; }
+    if (message.type === "showParentBoxes") { await this.preferences.set("spy.showParentBoxes", message.enabled); return; }
+    if (message.type === "hoverParentBox") {
+      // Only a hint: without boxes on screen there is nothing to emphasize.
+      if (this.boxedNodeId !== undefined) await this.client?.request("inspect.emphasizeParent", message.nodeId ? { nodeId: message.nodeId } : {}).catch(() => {});
+      return;
+    }
     if (message.type === "showOtherApps") return this.setShowOtherApps(message.enabled);
     if (message.type === "refresh") return this.refresh();
     if (message.type === "pick") return this.startPick();
@@ -2278,6 +2310,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       const result = await this.pickedCall(client, node, (id) => client.request<InspectPropertiesResult>("inspect.properties", { nodeId: id, full: true }));
       if (generation !== this.retryGeneration) return;
       this.detailsBusy = false;
+      if (this.boxesFailed) this.syncParentBoxes(true);
       this.post({ type: "allProperties", nodeId: result.nodeId, properties: result.value });
       if (this.treeRetryNeeded) {
         const tree = await this.childrenPage(client, node, undefined, true, false);
@@ -2309,10 +2342,46 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   }
   // -- selected object details ---------------------------------------------------------------
   private loadSelectionDetails(client: JsonRpcClient, nodeId: string, selection: number): void {
+    this.syncParentBoxes(true);
     // The server answers these one after another and definitions is the slowest, so the properties come first.
     void this.loadAllProperties(client, nodeId, selection);
     void this.loadPreview(client, nodeId, selection);
     void this.loadDefinitions(client, nodeId, selection);
+  }
+  /**
+   * Outlines the selected object and its parents in the application while Show parent boxes is on and the
+   * Spy is in use, and takes the outlines away otherwise. With `again`, reads the bounds once more.
+   * The tree marks each outlined object with the colour of its box.
+   */
+  private syncParentBoxes(again = false): void {
+    const client = this.client, nodeId = this.selectedNodeId;
+    const wanted =
+      this.parentBoxes && this.preferences.get("spy.showParentBoxes") &&
+      !!(this.view?.visible || this.propertiesView?.visible) &&
+      // A pick has its own outline, and the labels would be in the way.
+      !this.disposed && !this.picking && !this.tutorialActive() && !this.testPause?.count;
+    if (!wanted || !client || !nodeId || nodeId.startsWith("process:")) { this.hideParentBoxes(); return; }
+    if (nodeId === this.boxedNodeId && !again) return;
+    this.boxedNodeId = nodeId;
+    this.boxesFailed = false;
+    const request = ++this.boxesRequest;
+    const current = () => client === this.client && nodeId === this.boxedNodeId && request === this.boxesRequest;
+    client.request<InspectShowParentsResult>("inspect.showParents", { nodeId }).then(({ boxes }) => {
+      if (current()) this.post({ type: "parentBoxes", boxes });
+    }).catch((error: unknown) => {
+      if (!current()) return;
+      // The server shows nothing after a failure. The rest of the Spy works without the boxes.
+      this.boxesFailed = true;
+      this.post({ type: "parentBoxes", boxes: [] });
+      this.log.warn("The parent boxes could not be shown: " + String(error));
+    });
+  }
+  private hideParentBoxes(): void {
+    if (this.boxedNodeId === undefined) return;
+    this.boxedNodeId = undefined;
+    this.boxesFailed = false;
+    this.post({ type: "parentBoxes", boxes: [] });
+    void this.client?.request("inspect.hideParents").catch(() => {});
   }
   /**
    * Every UI Automation property and supported pattern of the selected object. The selection was

@@ -593,6 +593,26 @@ def test_roots_skip_a_window_that_closes_while_listing_the_desktop(
     assert "Notepad" in [node["info"]["name"] for node in response["result"]]
 
 
+def test_roots_leave_out_the_servers_own_windows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, _button = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    other = RpcElement("Window", "Notepad")
+    other.process_id = 2
+    monkeypatch.setattr("wintestkit.uia.win32.desktop_windows", lambda: [11, 12])
+    monkeypatch.setattr(
+        "wintestkit.uia.win32.window_pid", lambda hwnd: os.getpid() if hwnd == 11 else 2
+    )
+    read: list[int] = []
+    monkeypatch.setattr(
+        "wintestkit.uia.element.from_handle", lambda hwnd: read.append(hwnd) or other
+    )
+    roots = request(server, output, "inspect.roots", {"includeOtherApps": True})["result"]
+    assert [node["info"]["name"] for node in roots] == ["Demo", "Notepad"]
+    assert read == [12]
+
+
 def test_roots_leave_out_transient_popup_windows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1014,6 +1034,161 @@ def test_app_only_picker_rereads_the_app(monkeypatch: pytest.MonkeyPatch) -> Non
     now[0] += 1
     assert scope(5) and scope.running
     assert scope(1) and scope.running
+
+
+class ShownBoxes:
+    """Stands in for the boxes on screen: what each request would draw."""
+
+    def __init__(self) -> None:
+        self.turn = 0
+        self.events: list[Any] = []
+
+    def take_turn(self) -> int:
+        self.turn += 1
+        return self.turn
+
+    def show(self, turn: int, members: Any, window: int, thickness: int, changed: Any) -> Any:
+        from wintestkit.engine.box_layout import Level, combine
+
+        names = [("*" if member.selected else "") + str(member.name) for member in members]
+        self.events.append((turn, names, window, thickness))
+        self.changed = changed
+        rects = [member.element.rect for member in members]
+        each = zip(members, rects, strict=True)
+        return tuple(combine([Level(m.name, rect, m.selected, m.node_id) for m, rect in each]))
+
+    def hide(self, turn: int | None = None) -> None:
+        self.events.append("hide" if turn is None else f"hide {turn}")
+
+    def emphasize(self, node_id: str | None) -> None:
+        self.events.append(f"emphasize {node_id}")
+
+
+def test_show_parents_outlines_the_chain_up_to_the_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.uia import win32
+
+    server, output, button = make_server(tmp_path, monkeypatch)
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.wintestkit]\nhighlight_thickness = 5\n[tool.wintestkit.app]\nprocess = 'Demo.exe'\n",
+        encoding="utf-8",
+    )
+    capabilities = request(server, output, "initialize", {"root": str(tmp_path)})["result"]
+    assert capabilities["capabilities"]["parentBoxes"] is True
+    window = button.parent()
+    assert window is not None
+    RpcElement("Pane", "Desktop", children=[window])  # above the last thing shown
+    pane = RpcElement("Pane", automation_id="Side", children=[button])
+    window.add(pane)
+    content = button.add(RpcElement("Text", "Acme.Shop.ViewModels.SaveCommand: Save", "label"))
+    monkeypatch.setattr(win32, "root_window", lambda hwnd: window.native_window_handle)
+    shown = ShownBoxes()
+    monkeypatch.setattr(server, "_parent_boxes", shown)
+    node = server._register(content)
+    window.rect = Rect(0, 0, 800, 600)
+    result = request(server, output, "inspect.showParents", {"nodeId": node["nodeId"]})["result"]
+    # The three others share their bounds. The ids are the ones the tree uses.
+    outer = {"color": "#1565C0", "label": 'Window "Demo"', "nodeIds": [window.runtime_id]}
+    inner = {
+        "color": "#C62828",
+        "label": 'Pane "Side" › Button "OK" › Text "label"',  # noqa: RUF001
+        "nodeIds": [pane.runtime_id, button.runtime_id, content.runtime_id],
+    }
+    assert result == {"boxes": [outer, inner]}
+    # An object whose name is only the .NET type of its content is called by its identifier.
+    names = ['Window "Demo"', 'Pane "Side"', 'Button "OK"', '*Text "label"']
+    assert shown.events == [(1, names, window.native_window_handle, 5)]
+    # The window was resized, and the bounds could not be read again.
+    shown.changed(())
+    assert json.loads(output.getvalue().splitlines()[-1]) == {
+        "jsonrpc": "2.0",
+        "method": "inspect.parentBoxes",
+        "params": {"nodeId": node["nodeId"], "boxes": []},
+    }
+    assert request(server, output, "inspect.hideParents")["result"] is None
+    assert shown.events[1:] == ["hide"]
+
+
+def test_show_parents_takes_the_old_boxes_away_when_it_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.errors import UIAError
+    from wintestkit.uia import win32
+
+    server, output, button = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    shown = ShownBoxes()
+    monkeypatch.setattr(server, "_parent_boxes", shown)
+    assert (
+        request(server, output, "inspect.showParents", {"nodeId": "unknown"})["error"]["code"]
+        == -32005
+    )
+    node = server._register(button)
+    monkeypatch.setattr(win32, "root_window", lambda hwnd: 0)
+    without_window = request(server, output, "inspect.showParents", {"nodeId": node["nodeId"]})
+    assert without_window["error"]["code"] == -32005
+
+    def gone(*args: Any, **kwargs: Any) -> Any:
+        raise UIAError("The UI element is no longer available", element_gone=True)
+
+    monkeypatch.setattr(button, "info", gone)
+    failed = request(server, output, "inspect.showParents", {"nodeId": node["nodeId"]})
+    assert failed["error"]["code"] == -32005
+    assert shown.events == ["hide 1", "hide 2", "hide 3"]
+
+
+def test_hide_parents_and_newer_requests_overtake_a_busy_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    shown = ShownBoxes()
+    monkeypatch.setattr(server, "_parent_boxes", shown)
+    entered, release = threading.Event(), threading.Event()
+
+    def show_parents(node_id: str, turn: int | None) -> Any:
+        if node_id == "first":
+            entered.set()
+            assert release.wait(5)
+        shown.events.append((node_id, turn, shown.turn))
+        return {"boxes": 0}
+
+    monkeypatch.setattr(server, "_show_parents", show_parents)
+
+    def line(request_id: int, method: str, node_id: str | None = None) -> bytes:
+        params = {"nodeId": node_id} if node_id else {}
+        message = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+        return json.dumps(message).encode() + b"\n"
+
+    class Input:
+        def __iter__(self) -> Any:
+            yield line(1, "inspect.showParents", "first")
+            assert entered.wait(5)
+            yield line(2, "inspect.showParents", "second")
+            yield line(3, "inspect.emphasizeParent", "window")
+            yield line(4, "inspect.emphasizeParent")
+            yield line(5, "inspect.hideParents")
+            assert shown.events == early  # they do not wait for the two others
+            release.set()
+
+    early = ["emphasize window", "emphasize None", "hide"]
+
+    assert server.serve(Input()) == 0
+    # Both turns were taken on arrival, so the first request already knows it was overtaken.
+    assert shown.events == [*early, ("first", 1, 2), ("second", 2, 2), "hide"]
+    assert {json.loads(each)["id"] for each in output.getvalue().splitlines()} == set(range(1, 6))
+
+
+def test_shutdown_takes_the_parent_boxes_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    shown = ShownBoxes()
+    monkeypatch.setattr(server, "_parent_boxes", shown)
+    assert request(server, output, "shutdown")["result"] is None
+    assert shown.events == ["hide"]
 
 
 def test_lru_and_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -192,7 +192,8 @@ summary:focus-visible {
     width: 29px;
     padding: 5px;
 }
-#bring-front[aria-pressed="true"] {
+#bring-front[aria-pressed="true"],
+#parent-boxes[aria-pressed="true"] {
     background: var(
         --vscode-toolbar-activeBackground,
         var(--vscode-toolbar-hoverBackground)
@@ -731,6 +732,15 @@ summary {
     margin-left: 6px;
     font-size: 13px;
     color: var(--vscode-testing-iconPassed, #73c991);
+}
+/* The ring keeps the dark box colours visible on dark themes and on the selected row. */
+.box-marker {
+    flex-shrink: 0;
+    width: 11px;
+    height: 11px;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 60%, transparent);
+    forced-color-adjust: none;
 }
 .app-marker {
     flex-shrink: 0;

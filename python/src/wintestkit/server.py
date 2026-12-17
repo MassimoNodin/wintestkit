@@ -11,20 +11,23 @@ import json
 import logging
 import math
 import ntpath
+import os
 import platform
 import queue
+import re
 import secrets
 import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
 from wintestkit import __version__
 from wintestkit.config import load_config, sync_object_previews_ignore
+from wintestkit.engine.parent_boxes import Member, ParentBoxes
 from wintestkit.errors import (
     AppError,
     AppNotRunningError,
@@ -39,6 +42,7 @@ if TYPE_CHECKING:
     from wintestkit.backends.element import TargetElement
     from wintestkit.config import WtkConfig
     from wintestkit.coverage import Coverage
+    from wintestkit.engine.box_layout import Box
     from wintestkit.engine.spy import SpySession
     from wintestkit.inspector.client import InspectorClient
     from wintestkit.inspector.models import ObjectRef, ProcessFacts, ProcessIdentity
@@ -101,6 +105,9 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "inspect.properties": ({"nodeId"}, {"full", "includeAncestors", "include"}),
     "inspect.helper": ({"nodeId", "name", "arguments"}, set()),
     "inspect.highlight": ({"nodeId"}, {"durationMs", "bringToFront"}),
+    "inspect.showParents": ({"nodeId"}, set()),
+    "inspect.hideParents": (set(), set()),
+    "inspect.emphasizeParent": (set(), {"nodeId"}),
     "inspect.preview": ({"nodeId"}, set()),
     "suggest.locator": ({"nodeId"}, set()),
     "inspect.definitions": ({"nodeId"}, set()),
@@ -119,6 +126,8 @@ MAX_INCLUDED_PROPERTIES = 64
 SPY_GETTER_LIMIT = 0.25
 SPY_READ_BUDGET = 2.0
 UIA_PROPERTIES_BUDGET = 2.0
+#: What an object without a text of its own reports as its name: the .NET type of its content.
+_TYPE_NAME = re.compile(r"(?:[A-Za-z_]\w*\.){2,}[A-Z]\w*(?::.*)?", re.DOTALL)
 _UIA_TOO_SLOW = "Not read: UI Automation was too slow"
 _UIA_RELATIONSHIPS = frozenset(
     {
@@ -557,6 +566,7 @@ class Server:
         # Reads the HWND facts of selected nodes; tests substitute a fake backend.
         self.window_reader: NativeWindowReader | None = None
         self.spy: SpySession | None = None
+        self._parent_boxes = ParentBoxes()
         self._write_lock = threading.Lock()
         self._node_lock = threading.Lock()
         self._spy_lock = threading.RLock()
@@ -841,7 +851,8 @@ class Server:
                 from wintestkit.uia.com import ensure_com_initialized
 
                 ensure_com_initialized()
-            result = self.dispatch(method, params, request.get("_spyEpoch"))
+            arrived = "_boxesTurn" if method == "inspect.showParents" else "_spyEpoch"
+            result = self.dispatch(method, params, request.get(arrived))
             if not notification and (not self._stopping.is_set() or method == "shutdown"):
                 for response_id in ids:
                     self._write({"jsonrpc": "2.0", "id": response_id, "result": result})
@@ -857,6 +868,7 @@ class Server:
                 "inspect.properties",
                 "inspect.children",
                 "inspect.highlight",
+                "inspect.showParents",
                 "inspect.preview",
                 "spy.repick",
             } and is_stale(exc):
@@ -954,6 +966,92 @@ class Server:
             if ancestor is not None
             else {}
         )
+
+    def _show_parents(self, node_id: str, turn: int | None) -> dict[str, Any]:
+        """Outline an object and its parents up to the window, until hidden or shown for another."""
+        if turn is None:
+            turn = self._parent_boxes.take_turn()
+        try:
+            members, window = self._parent_members(node_id)
+            thickness = self.cfg.highlight_thickness if self.cfg is not None else 3
+
+            def described(boxes: Iterable[Box]) -> list[dict[str, Any]]:
+                return [box.to_dict() for box in boxes]
+
+            def changed(boxes: tuple[Box, ...]) -> None:
+                # Another size can combine other objects, which moves the colours.
+                self.notify("inspect.parentBoxes", {"nodeId": node_id, "boxes": described(boxes)})
+
+            shown = self._parent_boxes.show(turn, members, window, thickness, changed)
+            return {"boxes": described(shown or ())}
+        except Exception:
+            # What is still on screen belongs to the object selected before.
+            self._parent_boxes.hide(turn)
+            raise
+
+    def _parent_members(self, node_id: str) -> tuple[list[Member], int]:
+        """The object and its parents as the Spy tree shows them, window first, and their HWND."""
+        from wintestkit.backends.element import WpfElement
+        from wintestkit.engine.box_layout import Name
+        from wintestkit.uia import win32
+
+        def member(element: TargetElement, node: dict[str, Any], member_id: str) -> Member:
+            info, identity = node["info"], node.get("identity", {})
+            text = info["name"]
+            if not text or _TYPE_NAME.fullmatch(text):
+                text = identity.get("xName") or info["automationId"] or ""
+            name = Name(info["controlType"] or "Element", text)
+            return Member(name, element, node_id=member_id)
+
+        # UI Automation objects hosted in a WPF window hang below the WPF object that hosts them.
+        members: list[Member] = []
+        seen: set[str] = set()
+        base_id = node_id
+        with self._node_lock:
+            node = self.nodes.get(base_id)
+            while node is not None and not isinstance(node, WpfElement) and base_id not in seen:
+                seen.add(base_id)
+                parent_id = self._wpf_parents.get(base_id)
+                parent = self.nodes.get(parent_id) if parent_id else None
+                if parent_id is None or parent is None:
+                    break
+                hosted = {"info": self.node_infos[base_id].to_dict()}
+                members.append(member(node, hosted, base_id))
+                base_id, node = parent_id, parent
+        if isinstance(node, WpfElement):
+            if not node.is_alive():
+                raise RpcError(-32005, "unknown node id")
+            hwnd = int(node.state().window_handle or 0)
+            ancestors = self._wpf_ancestors(node, base_id, hwnd)
+            with self._node_lock:
+                described = self._wpf_descriptions.get(base_id)
+                described = described or {"info": node.info().to_dict()}
+                members.append(member(node, described, base_id))
+                for ancestor in reversed(ancestors):
+                    element = self.nodes.get(ancestor["nodeId"])
+                    if element is not None:
+                        members.append(member(element, ancestor, ancestor["nodeId"]))
+            window = win32.root_window(hwnd) if hwnd else 0
+        else:
+            members = []
+            window = 0
+            current: UIAElement | None = self._node(node_id)
+            while current is not None and len(members) < 100:
+                info = current.info()
+                member_id = node_id
+                if members:  # the tree knows an object without a runtime id by its place
+                    member_id = info.runtime_id or self._positional_id(current) or ""
+                members.append(member(current, {"info": info.to_dict()}, member_id))
+                hwnd = current.native_window_handle
+                if hwnd and win32.root_window(hwnd) == hwnd:
+                    window = hwnd  # the tree lists every top-level window as a root
+                    break
+                current = current.parent()
+        if not window:
+            raise RpcError(-32005, "the element has no window")
+        members[0] = dataclasses.replace(members[0], selected=True)
+        members.reverse()
+        return members, window
 
     def _app(self, required: bool = True) -> App | None:
         from wintestkit.app import App
@@ -2968,7 +3066,10 @@ class Server:
                         continue
         return status
 
-    def dispatch(self, method: str, params: dict[str, Any], spy_epoch: int | None = None) -> Any:
+    def dispatch(self, method: str, params: dict[str, Any], arrived: int | None = None) -> Any:
+        """Answer one request. ``arrived`` is the picker's epoch, or the parent boxes' turn, at the
+        time the request was received.
+        """
         from wintestkit.targets import ModuleLoader, Target, check_page, resolve_target
 
         if method == "shutdown":
@@ -2981,6 +3082,7 @@ class Server:
                 self._managed_objects.clear()
                 self._managed_holds.clear()
             self.stop_spy()
+            self._parent_boxes.hide()
             self._stopping.set()
             return None
         if method == "initialize":
@@ -3019,7 +3121,12 @@ class Server:
                 "python": platform.python_version(),
                 "config": settings,
                 # spyScope: spy.start takes includeOtherApps and reports spy.outOfScope.
-                "capabilities": {"managedInspector": managed_available, "spyScope": True},
+                # parentBoxes: inspect.showParents, inspect.emphasizeParent, inspect.hideParents.
+                "capabilities": {
+                    "managedInspector": managed_available,
+                    "spyScope": True,
+                    "parentBoxes": True,
+                },
             }
         if self.cfg is None or self.loader is None:
             raise RpcError(-32600, "not initialized")
@@ -3033,6 +3140,14 @@ class Server:
         if method == "spy.stop":
             self.stop_spy()
             return None
+        if method == "inspect.hideParents":
+            self._parent_boxes.hide()
+            return None
+        if method == "inspect.emphasizeParent":
+            self._parent_boxes.emphasize(params.get("nodeId"))
+            return None
+        if method == "inspect.showParents":
+            return self._show_parents(params["nodeId"], arrived)
         if method == "discover":
             from wintestkit.discovery import discover
 
@@ -3296,6 +3411,8 @@ class Server:
 
                 desktop: list[UIAElement | None] = []
                 for hwnd in win32.desktop_windows():
+                    if win32.window_pid(hwnd) == os.getpid():
+                        continue  # this server's own outlines are not part of any application
                     try:
                         desktop.append(element.from_handle(hwnd))
                     except UIAError:
@@ -3471,9 +3588,7 @@ class Server:
                 self.stop_spy(expected_epoch=epoch)
 
             with self._spy_lock:
-                if self._stopping.is_set() or (
-                    spy_epoch is not None and spy_epoch != self._spy_epoch
-                ):
+                if self._stopping.is_set() or (arrived is not None and arrived != self._spy_epoch):
                     return None
                 if self.spy is None:
                     epoch = self._spy_epoch
@@ -3873,6 +3988,8 @@ class Server:
                 if message is not None and message.get("method") in (
                     "spy.stop",
                     "shutdown",
+                    "inspect.hideParents",
+                    "inspect.emphasizeParent",
                 ):
                     self.handle(request)
                     if self._stopping.is_set():
@@ -3911,9 +4028,12 @@ class Server:
                 elif message is not None and message.get("method") in _APPLICATION_READS:
                     reads.submit(self.handle, request)
                 else:
+                    method = message.get("method") if message is not None else None
                     if message is not None:
                         message["_spyEpoch"] = self._spy_epoch
-                    method = message.get("method") if message is not None else None
+                        if method == "inspect.showParents":
+                            # Taken on arrival: it overtakes the ones waiting or still reading.
+                            message["_boxesTurn"] = self._parent_boxes.take_turn()
                     request_id = message.get("id") if message is not None else None
                     valid_id = isinstance(request_id, str | int) and not isinstance(
                         request_id, bool
@@ -3966,6 +4086,7 @@ class Server:
             self._clear_managed_spy()
             self._stopping.set()
             self.stop_spy()
+            self._parent_boxes.hide()
             requests.put(finished)
             picker.shutdown(wait=True)
             reads.shutdown(wait=False, cancel_futures=True)

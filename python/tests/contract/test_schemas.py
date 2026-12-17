@@ -294,6 +294,16 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             "bringToFront": True,
         },
         "InspectHighlightResult": {},
+        "InspectShowParentsParams": {"nodeId": node["nodeId"]},
+        "InspectShowParentsResult": {
+            "boxes": [{"color": "#1565C0", "label": "Window › Pane", "nodeIds": ["1", "2"]}]  # noqa: RUF001
+        },
+        "ParentBox": {"color": "#C62828", "label": "Button", "nodeIds": ["3"]},
+        "InspectParentBoxesNotification": {"nodeId": node["nodeId"], "boxes": []},
+        "InspectEmphasizeParentParams": {"nodeId": node["nodeId"]},
+        "InspectEmphasizeParentResult": None,
+        "InspectHideParentsParams": {},
+        "InspectHideParentsResult": None,
         "PreviewImage": {"data": "UklGRg==", "width": 4, "height": 2},
         "InspectPreviewParams": {"nodeId": node["nodeId"]},
         "InspectPreviewResult": {
@@ -564,6 +574,10 @@ def test_invalid_contract_values(validate: Validate) -> None:
         ("rpc.schema.json", "DiscoverParams", {"overrides": {"file.py": 42}}),
         ("rpc.schema.json", "InspectRootsParams", {"includeOtherApps": "yes"}),
         ("rpc.schema.json", "InspectHighlightResult", None),
+        ("rpc.schema.json", "InspectShowParentsParams", {}),
+        ("rpc.schema.json", "InspectShowParentsResult", {"boxes": 1}),
+        ("rpc.schema.json", "ParentBox", {"color": "red", "label": "Button", "nodeIds": ["3"]}),
+        ("rpc.schema.json", "ParentBox", {"color": "#C62828", "label": "Button", "nodeIds": []}),
         ("rpc.schema.json", "InspectPropertiesParams", {"nodeId": "n", "include": "HelpText"}),
         ("rpc.schema.json", "InspectPropertiesParams", {"nodeId": "n", "include": [""]}),
         ("rpc.schema.json", "InspectPropertiesParams", {"nodeId": "n", "include": ["x"] * 65}),

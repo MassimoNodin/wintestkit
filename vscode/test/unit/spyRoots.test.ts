@@ -64,7 +64,7 @@ const render = (appState: unknown, info: Record<string, unknown>, root = true, e
     document: { createElement: () => new FakeNode() },
     setIcon: () => undefined,
     rootIcon: () => undefined,
-    applyMarker: (entry: { text: FakeNode; name: string; row: FakeNode; baseTitle: string }) => { entry.text.textContent = entry.name; entry.row.title = entry.baseTitle; },
+    applyMarker: (entry: { text: FakeNode; name: string; row: FakeNode; baseTitle: string }) => { entry.text.textContent = entry.name; entry.row.title = entry.baseTitle; }, applyBoxColor: () => undefined,
     filter: () => undefined,
     expand: () => undefined,
     choose: () => undefined,
@@ -183,7 +183,7 @@ describe("the route to a selected row", () => {
     const context = {
       nodes, WtkTreeLabels, hasDetails: false, templateParts: false, appState: undefined, selected: undefined, element: () => tree,
       document: { createElement: () => new FakeNode() },
-      setIcon: () => undefined, rootIcon: () => undefined, applyMarker: (entry: { text: FakeNode; name: string; row: FakeNode; baseTitle: string }) => { entry.text.textContent = entry.name; entry.row.title = entry.baseTitle; },
+      setIcon: () => undefined, rootIcon: () => undefined, applyMarker: (entry: { text: FakeNode; name: string; row: FakeNode; baseTitle: string }) => { entry.text.textContent = entry.name; entry.row.title = entry.baseTitle; }, applyBoxColor: () => undefined,
       filter: () => undefined, expand: () => undefined, choose: () => undefined, String, Number,
     };
     const render = (parent: FakeNode, values: unknown[]) =>

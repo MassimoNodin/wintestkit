@@ -1140,6 +1140,7 @@ def test_wpf_coverage_definitions_and_suggestion(
 def test_wpf_ancestors_use_walked_nodes(
     managed_server: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from wintestkit.uia import win32
     from wintestkit.uia.element import ElementInfo
 
     server, output, client = managed_server
@@ -1192,6 +1193,34 @@ def test_wpf_ancestors_use_walked_nodes(
         ]
         == []
     )
+
+    # Show parent boxes outlines the same chain, for WPF objects and what they host.
+    shown: list[Any] = []
+    kinds: list[Any] = []
+
+    def show(turn: int, members: Any, window: int, *args: Any) -> None:
+        kinds.append([(member.name.kind, member.selected) for member in members])
+        shown.append(([member.node_id for member in members], window))
+
+    monkeypatch.setattr(win32, "root_window", lambda hwnd: hwnd + 1)
+    monkeypatch.setattr(server._parent_boxes, "show", show)
+    shown_for = request(server, output, "inspect.showParents", {"nodeId": child["nodeId"]})
+    assert shown_for["result"] == {"boxes": []}
+    kind = child["info"]["controlType"]
+    assert kinds.pop() == [("Window", False), (kind, False), (kind, True)]
+    # The ids are the tree's own, so the Spy can mark the rows of the outlined objects.
+    ids = ["root", parent["nodeId"], child["nodeId"]]
+    assert shown.pop() == (ids, 8)
+    hosted = ElementInfo("", "Hosted", "Edit", "Edit", "Win32", 42, None, True, False, False, "1.9")
+    server.node_infos["hosted"] = hosted
+    server.nodes["hosted"] = SimpleNamespace(process_id=42)
+    server._wpf_parents["hosted"] = child["nodeId"]
+    request(server, output, "inspect.showParents", {"nodeId": "hosted"})
+    assert kinds.pop() == [("Window", False), (kind, False), (kind, False), ("Edit", True)]
+    assert shown.pop() == ([*ids, "hosted"], 8)
+    monkeypatch.setattr(WpfElement, "is_alive", lambda self: False)
+    gone = request(server, output, "inspect.showParents", {"nodeId": child["nodeId"]})
+    assert gone["error"]["code"] == -32005
     server._release_managed_objects()
 
 

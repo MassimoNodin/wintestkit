@@ -57,6 +57,13 @@ describe("Spy message contract", () => {
       enabled: true,
     });
     expect(parseSpyRequest({ type: "showTemplateParts", enabled: "yes" })).toBeUndefined();
+    expect(parseSpyRequest({ type: "showParentBoxes", enabled: true })).toEqual({
+      type: "showParentBoxes",
+      enabled: true,
+    });
+    expect(parseSpyRequest({ type: "showParentBoxes" })).toBeUndefined();
+    expect(parseSpyRequest({ type: "hoverParentBox", nodeId: "save" })).toEqual({ type: "hoverParentBox", nodeId: "save" });
+    expect(parseSpyRequest({ type: "hoverParentBox", nodeId: 7 })).toEqual({ type: "hoverParentBox" });
     expect(parseSpyRequest({ type: "showOtherApps", enabled: false })).toEqual({
       type: "showOtherApps",
       enabled: false,

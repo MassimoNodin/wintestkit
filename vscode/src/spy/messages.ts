@@ -5,6 +5,7 @@ import type {
   InspectPropertiesResult,
   NodeCoverage,
   NodeInfo,
+  ParentBox,
   Suggestion,
 } from "../protocol/generated";
 import type { TourView } from "../setup/tour";
@@ -46,13 +47,15 @@ export type SpyRequest =
       showOtherApps?: boolean;
     }
   | {
-      type: "showOtherApps" | "bringToFront" | "showTemplateParts";
+      type: "showOtherApps" | "bringToFront" | "showTemplateParts" | "showParentBoxes";
       enabled: boolean;
     }
   | {
       type: "expand" | "highlight";
       nodeId: string;
     }
+  /** The mouse is over the row of an outlined object, or left it (without `nodeId`). */
+  | { type: "hoverParentBox"; nodeId?: string }
   /** `path` is the route from a root window, so the selection can be found again after a reload. */
   | { type: "select"; nodeId: string; path?: PathSegment[] }
   | { type: "copy"; text: string }
@@ -106,6 +109,8 @@ export type SpyResponse =
       bringToFront: boolean;
       /** The full visual tree is shown, template parts included; labels read in it cannot be pasted into code. */
       showTemplateParts?: boolean;
+      /** The selected object and its parents are outlined in the application while this is on. */
+      showParentBoxes?: boolean;
       /** The rows of the Basic view, as group-qualified keys (a user setting), and the list Reset restores. */
       basicProperties?: string[];
       basicDefaults?: string[];
@@ -150,6 +155,8 @@ export type SpyResponse =
       properties: InspectPropertiesResult;
     }
   | { type: "propertiesLoading"; nodeId: string; loading: boolean }
+  /** The boxes on screen while Show parent boxes is on: the tree marks their objects. Empty when there are none. */
+  | { type: "parentBoxes"; boxes: ParentBox[] }
   | { type: "hover"; node: NodeInfo }
   | {
       type: "picked";
@@ -185,7 +192,9 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
     return typeof message.showOtherApps === "boolean"
       ? { type: "ready", showOtherApps: message.showOtherApps }
       : { type: "ready" };
-  if (message.type === "showOtherApps" || message.type === "bringToFront" || message.type === "showTemplateParts")
+  if (message.type === "hoverParentBox")
+    return typeof message.nodeId === "string" ? { type: "hoverParentBox", nodeId: message.nodeId } : { type: "hoverParentBox" };
+  if (message.type === "showOtherApps" || message.type === "bringToFront" || message.type === "showTemplateParts" || message.type === "showParentBoxes")
     return typeof message.enabled === "boolean"
       ? { type: message.type, enabled: message.enabled }
       : undefined;

@@ -18,6 +18,7 @@ export interface PreferenceValues {
   "spy.basicProperties": string[];
   "spy.readGettersWithoutAsking": boolean;
   "spy.showTemplateParts": boolean;
+  "spy.showParentBoxes": boolean;
   "spy.showRefreshCounts": boolean;
   "spy.bringWindowToFront": boolean;
   "spy.markDefinedObjects": boolean;
@@ -39,6 +40,7 @@ export const PREFERENCE_DEFAULTS: Readonly<PreferenceValues> = {
   "spy.basicProperties": [...DEFAULT_BASIC_PROPERTIES],
   "spy.readGettersWithoutAsking": false,
   "spy.showTemplateParts": false,
+  "spy.showParentBoxes": false,
   "spy.showRefreshCounts": false,
   "spy.bringWindowToFront": false,
   "spy.markDefinedObjects": true,
@@ -101,6 +103,7 @@ const labels: Partial<Record<PreferenceKey, string>> = {
   "reports.openOnFailure": "Open reports on failure",
   "spy.readGettersWithoutAsking": "Reading getters without asking",
   "spy.showTemplateParts": "Show template parts",
+  "spy.showParentBoxes": "Show parent boxes",
   "spy.showRefreshCounts": "Show refresh counts",
   "spy.bringWindowToFront": "Bring window to front",
   "spy.markDefinedObjects": "Mark defined objects",

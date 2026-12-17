@@ -286,6 +286,22 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   is built. Labels read there are dotted and marked "not pasteable": the siblings and ordinals differ from the
   object tree the library searches, so the copy actions are off and the chain is only informative. Turn it
   off to copy labels again. UI Automation and WinForms rows keep their own labels, which the library does not read.
+- **Show parent boxes** (the button after **Show template parts**, also in **Spy View Options**; off by
+  default) outlines the selected object and each of its parents in the application, up to the window, each in
+  its own colour with a label on the same colour. The selected object is always red, and the parents' colours
+  start again after eight boxes. Selecting another object moves the boxes to it; turning the button off removes them.
+  - Objects with the same bounds share one box, and its label lists them from the outermost to the innermost
+    (`Border › Grid "Root" › ContentPresenter`). Labels never overlap: when space is short the text becomes
+    `Border › … › ContentPresenter`, then `ContentPresenter +2`.
+  - In the Spy tree, a square after the name shows the colour of the object's box. Objects that share a box
+    have the same colour, and the square's tooltip gives the label in full. While the mouse is over a marked
+    row, its box has a thicker outline and a larger label in the application.
+  - The parents are the ones in the tree, so template parts get boxes only with **Show template parts** on.
+    Parents without an area on the screen are left out.
+  - The boxes sit on the application's own window: windows in front of it cover them too, and they move and
+    minimise with it. They hide while you pick, while tests run, and while the Spy and Properties views are hidden.
+  - After scrolling or a layout change inside the application, the boxes stay where they were. Choose
+    **Refresh objects** or select the object again to update them.
 - The toolbar starts with **Pick element**, **Refresh objects**, **Collapse all** and the pin button. **Pick
   element** (or `wtk spy` in a terminal): hold **Ctrl** and click a control in the application.
   The picker picks from what the tree shows: only the selected app's windows, or any app's
@@ -515,7 +531,7 @@ file settings when running tests. See [configuration](running-tests.md#configura
 
 Use **Flash elements during test runs** in User Settings (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
 
-The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, objects defined in pages, refresh counts, and reading WPF getters without asking. Turning on getter reads without asking first asks for consent; turn it off there or with **WinTestKit: Ask Before Spy Reads WPF Getters**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
+The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, parent boxes, objects defined in pages, refresh counts, and reading WPF getters without asking. Turning on getter reads without asking first asks for consent; turn it off there or with **WinTestKit: Ask Before Spy Reads WPF Getters**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
 
 Choose **Don't Ask Again** on the Python test discovery prompt to remember that choice; **WinTestKit: Ask Again About Python Test Discovery** restores the prompt.
 

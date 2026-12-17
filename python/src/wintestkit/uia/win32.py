@@ -112,6 +112,7 @@ WM_PAINT = 0x000F
 WM_DESTROY = 0x0002
 WM_CLOSE = 0x0010
 WM_QUIT = 0x0012
+WM_TIMER = 0x0113
 WM_APP = 0x8000
 
 WS_POPUP = 0x80000000
@@ -122,6 +123,7 @@ WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_LAYERED = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
 LWA_COLORKEY = 0x1
+ULW_COLORKEY = 0x1
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
@@ -138,6 +140,14 @@ WH_MOUSE_LL = 14
 PM_REMOVE = 0x0001
 
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+MONITOR_DEFAULTTONEAREST = 2
+MDT_EFFECTIVE_DPI = 0
+USER_DEFAULT_SCREEN_DPI = 96
+
+BKMODE_TRANSPARENT = 1
+FW_SEMIBOLD = 600
+DEFAULT_CHARSET = 1
+CLEARTYPE_QUALITY = 5
 
 VK_SHIFT = 0x10
 VK_CONTROL = 0x11
@@ -233,6 +243,15 @@ class PAINTSTRUCT(ctypes.Structure):
     ]
 
 
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", RECT),
+        ("rcWork", RECT),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
 class BITMAPINFOHEADER(ctypes.Structure):
     _fields_ = [
         ("biSize", wintypes.DWORD),
@@ -325,6 +344,7 @@ EnumChildWindows = _declare(user32, "EnumChildWindows", _B, HWND, WNDENUMPROC, L
 GetClassNameW = _declare(user32, "GetClassNameW", _I, HWND, wintypes.LPWSTR, _I)
 GetWindowTextW = _declare(user32, "GetWindowTextW", _I, HWND, wintypes.LPWSTR, _I)
 IsIconic = _declare(user32, "IsIconic", _B, HWND)
+IsZoomed = _declare(user32, "IsZoomed", _B, HWND)
 GetAsyncKeyState = _declare(user32, "GetAsyncKeyState", wintypes.SHORT, _I)
 MapVirtualKeyW = _declare(user32, "MapVirtualKeyW", _U, _U, _U)
 VkKeyScanW = _declare(user32, "VkKeyScanW", wintypes.SHORT, wintypes.WCHAR)
@@ -371,7 +391,24 @@ DefWindowProcW = _declare(user32, "DefWindowProcW", LRESULT, HWND, _U, WPARAM, L
 SetLayeredWindowAttributes = _declare(
     user32, "SetLayeredWindowAttributes", _B, HWND, _D, wintypes.BYTE, _D
 )
+UpdateLayeredWindow = _declare(
+    user32,
+    "UpdateLayeredWindow",
+    _B,
+    HWND,
+    wintypes.HDC,
+    ctypes.POINTER(POINT),
+    ctypes.POINTER(wintypes.SIZE),
+    wintypes.HDC,
+    ctypes.POINTER(POINT),
+    wintypes.COLORREF,
+    _P,
+    _D,
+)
 SetWindowPos = _declare(user32, "SetWindowPos", _B, HWND, HWND, _I, _I, _I, _I, _U)
+SetTimer = _declare(user32, "SetTimer", ctypes.c_size_t, HWND, ctypes.c_size_t, _U, _P)
+MonitorFromWindow = _declare(user32, "MonitorFromWindow", HANDLE, HWND, _D)
+GetMonitorInfoW = _declare(user32, "GetMonitorInfoW", _B, HANDLE, ctypes.POINTER(MONITORINFO))
 GetWindowLongW = _declare(user32, "GetWindowLongW", ctypes.c_long, HWND, _I)
 InvalidateRect = _declare(user32, "InvalidateRect", _B, HWND, ctypes.POINTER(RECT), _B)
 BeginPaint = _declare(user32, "BeginPaint", wintypes.HDC, HWND, ctypes.POINTER(PAINTSTRUCT))
@@ -423,6 +460,15 @@ GetDIBits = _declare(
     _U,
 )
 DeleteDC = _declare(gdi32, "DeleteDC", _B, wintypes.HDC)
+CreateFontW = _declare(
+    gdi32, "CreateFontW", wintypes.HFONT, _I, _I, _I, _I, _I, *([_D] * 8), wintypes.LPCWSTR
+)
+GetTextExtentPoint32W = _declare(
+    gdi32, "GetTextExtentPoint32W", _B, wintypes.HDC, _S, _I, ctypes.POINTER(wintypes.SIZE)
+)
+SetBkMode = _declare(gdi32, "SetBkMode", _I, wintypes.HDC, _I)
+SetTextColor = _declare(gdi32, "SetTextColor", wintypes.COLORREF, wintypes.HDC, wintypes.COLORREF)
+TextOutW = _declare(gdi32, "TextOutW", _B, wintypes.HDC, _I, _I, _S, _I)
 
 # kernel32
 GetCurrentThreadId = _declare(kernel32, "GetCurrentThreadId", _D)
@@ -896,6 +942,43 @@ def current_process_is_elevated() -> bool:
     return bool(process_is_elevated(os.getpid()))
 
 
+def window_rect(hwnd: int) -> Rect | None:
+    """The window's bounds in screen pixels; ``None`` when the window is gone."""
+    box = RECT()
+    if not GetWindowRect(hwnd, ctypes.byref(box)):
+        return None
+    return Rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
+
+
+def monitor_rect(hwnd: int) -> Rect:
+    """The bounds of the monitor that shows most of the window."""
+    info = MONITORINFO()
+    info.cbSize = ctypes.sizeof(MONITORINFO)
+    monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+    if not GetMonitorInfoW(monitor, ctypes.byref(info)):
+        return virtual_screen_rect()
+    box = info.rcMonitor
+    return Rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
+
+
+def monitor_scale(hwnd: int) -> float:
+    """The display scaling of the window's monitor, such as 1.5.
+
+    ``GetDpiForWindow`` reports 100% for an application that is not DPI aware on any monitor.
+    """
+    x, y = wintypes.UINT(0), wintypes.UINT(0)
+    try:
+        failed = ctypes.WinDLL("shcore").GetDpiForMonitor(
+            wintypes.HANDLE(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)),
+            MDT_EFFECTIVE_DPI,
+            ctypes.byref(x),
+            ctypes.byref(y),
+        )
+    except (AttributeError, OSError):
+        failed = True
+    return 1.0 if failed or not x.value else x.value / USER_DEFAULT_SCREEN_DPI
+
+
 def virtual_screen_rect() -> Rect:
     return Rect(
         GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -924,11 +1007,38 @@ def raise_window(hwnd: int) -> bool:
     if IsIconic(hwnd):
         ShowWindow(hwnd, SW_SHOWNOACTIVATE)
     flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
-    was_topmost = bool(GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST)
+    was_topmost = _is_topmost(hwnd)
     raised = bool(SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags))
     if raised and not was_topmost:
         SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
     return raised
+
+
+def place_above(hwnd: int, window: int) -> None:
+    """Put ``hwnd`` directly above another process's ``window`` in the z-order.
+
+    Windows in front of ``window`` stay in front of both. Neither window is activated.
+    """
+    above = int(GetWindow(window, GW_HWNDPREV) or 0)
+    if above == int(hwnd):
+        return
+    flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+    topmost = _is_topmost(window)
+    if _is_topmost(hwnd) != topmost:
+        SetWindowPos(hwnd, HWND_TOPMOST if topmost else HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+    if above and _is_topmost(above) == topmost:
+        SetWindowPos(hwnd, above, 0, 0, 0, 0, flags)
+    elif not topmost:
+        # The window is the first of the normal band. A plain HWND_TOP is ignored when the
+        # foreground window is another process's (see raise_window).
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+        SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, flags)
+    else:
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags)
+
+
+def _is_topmost(hwnd: int) -> bool:
+    return bool(GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST)
 
 
 def move_resize_window(

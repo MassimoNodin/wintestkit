@@ -67,6 +67,8 @@ def test_mounted_component_definitions_and_coverage_contract(
 
 def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: Any) -> None:
     from wintestkit.engine import spy
+    from wintestkit.engine.box_layout import Level, Name, combine
+    from wintestkit.uia import win32
 
     server, output, button = make_server(tmp_path, monkeypatch)
 
@@ -87,6 +89,9 @@ def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: 
             pass
 
     monkeypatch.setattr(spy, "SpySession", FakeSpy)
+    monkeypatch.setattr(win32, "root_window", lambda hwnd: hwnd)
+    level = Level(Name("Button", "OK"), button.rect, True, button.runtime_id)
+    monkeypatch.setattr(server._parent_boxes, "show", lambda *args: tuple(combine([level])))
     initialization = request(server, output, "initialize", {"root": str(tmp_path)})["result"]
     validate("rpc.schema.json", "InitializeResult", initialization)
     node = server._register(button)
@@ -142,6 +147,13 @@ def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: 
             "InspectPropertiesResult",
         ),
         ("inspect.highlight", {"nodeId": node["nodeId"]}, "InspectHighlightResult"),
+        ("inspect.showParents", {"nodeId": node["nodeId"]}, "InspectShowParentsResult"),
+        (
+            "inspect.emphasizeParent",
+            {"nodeId": node["nodeId"]},
+            "InspectEmphasizeParentResult",
+        ),
+        ("inspect.hideParents", {}, "InspectHideParentsResult"),
         ("inspect.preview", {"nodeId": node["nodeId"]}, "InspectPreviewResult"),
         ("suggest.locator", {"nodeId": node["nodeId"]}, "SuggestLocatorResult"),
         ("inspect.definitions", {"nodeId": node["nodeId"]}, "InspectDefinitionsResult"),

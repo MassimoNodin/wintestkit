@@ -390,6 +390,21 @@ export type InspectChildrenResult =
     };
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectEmphasizeParentResult".
+ */
+export type InspectEmphasizeParentResult = null;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectHideParentsParams".
+ */
+export type InspectHideParentsParams = Record<string, never>;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectHideParentsResult".
+ */
+export type InspectHideParentsResult = null;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "SpyHostCapability".
  */
 export type SpyHostCapability = string;
@@ -1125,6 +1140,10 @@ export interface ProtocolContracts {
   InspectCoverageResult?: InspectCoverageResult;
   InspectDefinitionsParams?: InspectDefinitionsParams;
   InspectDefinitionsResult?: InspectDefinitionsResult;
+  InspectEmphasizeParentParams?: InspectEmphasizeParentParams;
+  InspectEmphasizeParentResult?: InspectEmphasizeParentResult;
+  InspectHideParentsParams?: InspectHideParentsParams;
+  InspectHideParentsResult?: InspectHideParentsResult;
   InspectHighlightParams?: InspectHighlightParams;
   InspectHighlightResult?: InspectHighlightResult;
   InspectManagedAttachParams?: InspectManagedAttachParams;
@@ -1167,6 +1186,7 @@ export interface ProtocolContracts {
   InspectManagedStatusResult?: InspectManagedStatusResult;
   InspectManagedStylingParams?: InspectManagedStylingParams;
   InspectManagedStylingResult?: InspectManagedStylingResult;
+  InspectParentBoxesNotification?: InspectParentBoxesNotification;
   InspectPartialErrorData?: InspectPartialErrorData;
   InspectPreviewParams?: InspectPreviewParams;
   InspectPreviewResult?: InspectPreviewResult;
@@ -1176,6 +1196,8 @@ export interface ProtocolContracts {
   InspectRefreshResult?: InspectRefreshResult;
   InspectRootsParams?: InspectRootsParams;
   InspectRootsResult?: InspectRootsResult;
+  InspectShowParentsParams?: InspectShowParentsParams;
+  InspectShowParentsResult?: InspectShowParentsResult;
   InspectionProperty?: InspectionProperty;
   Interaction?: Interaction;
   Item?: Item;
@@ -1228,6 +1250,7 @@ export interface ProtocolContracts {
   PagePresence?: PagePresence;
   PagePresenceParams?: PagePresenceParams;
   PagePresenceResult?: PagePresenceResult;
+  ParentBox?: ParentBox;
   ParentParams?: ParentParams;
   ParentResult?: ParentResult;
   PartGeometry?: PartGeometry;
@@ -2641,6 +2664,10 @@ export interface InitializeResult {
      * spy.start accepts includeOtherApps and a Ctrl+Click outside the selected app is reported as spy.outOfScope. Older backends omit it.
      */
     spyScope?: boolean;
+    /**
+     * inspect.showParents, inspect.emphasizeParent and inspect.hideParents are available. Older backends omit it.
+     */
+    parentBoxes?: boolean;
   };
   config: {
     found: boolean;
@@ -2761,6 +2788,15 @@ export interface InspectDefinitionsResult {
   errors: DefinitionError[];
   pageCount: number;
   appRunning?: boolean;
+}
+/**
+ * Draws the box of one outlined object heavier than the others, or of none without nodeId. inspect.hideParents ends it.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectEmphasizeParentParams".
+ */
+export interface InspectEmphasizeParentParams {
+  nodeId?: string;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -3628,6 +3664,33 @@ export interface StylingMergedDictionary {
   count: number;
 }
 /**
+ * The boxes of inspect.showParents after they were read again, because the window moved or changed size. Empty when they could not be read and were taken away.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectParentBoxesNotification".
+ */
+export interface InspectParentBoxesNotification {
+  nodeId: string;
+  boxes: ParentBox[];
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "ParentBox".
+ */
+export interface ParentBox {
+  color: string;
+  /**
+   * The label's full text, which may be shortened on screen.
+   */
+  label: string;
+  /**
+   * The objects with these bounds, outermost first.
+   *
+   * @minItems 1
+   */
+  nodeIds: [string, ...string[]];
+}
+/**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectPartialErrorData".
  */
@@ -3798,6 +3861,25 @@ export interface InspectRefreshResult {
 export interface InspectRootsParams {
   includeOtherApps?: boolean;
   foregroundForProcessId?: number;
+}
+/**
+ * Outlines an object and each of its parents, with labels, until inspect.hideParents or the next inspect.showParents.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectShowParentsParams".
+ */
+export interface InspectShowParentsParams {
+  nodeId: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectShowParentsResult".
+ */
+export interface InspectShowParentsResult {
+  /**
+   * The boxes shown, outermost first. Empty when nothing is on screen or a newer request replaced this one.
+   */
+  boxes: ParentBox[];
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

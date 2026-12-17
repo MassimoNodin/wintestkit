@@ -1,21 +1,26 @@
 # pyright: basic
-"""Click-through highlight outline drawn around UI elements."""
+"""Click-through outlines drawn around UI elements."""
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
+import ctypes.wintypes
 import itertools
 import logging
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, replace
 from types import TracebackType
-from typing import Any
+from typing import Any, Self
 
+from wintestkit.engine.box_layout import Box, Label, Level, combine, place_labels
 from wintestkit.errors import EnvironmentNotReadyError
 from wintestkit.uia import win32
 from wintestkit.uia.element import Rect
+from wintestkit.uia.screenshot import clip
 
 log = logging.getLogger("wintestkit.overlay")
 
@@ -33,21 +38,40 @@ def parse_color(text: str) -> int:
 _WM_SHOW = win32.WM_APP + 1
 _WM_HIDE = win32.WM_APP + 2
 _WM_CLOSE = win32.WM_APP + 3
+_WM_UPDATE = win32.WM_APP + 4
+
+_REQUESTS = (_WM_SHOW, _WM_HIDE, _WM_CLOSE, _WM_UPDATE)
 
 _class_counter = itertools.count(1)
 _REQUEST_TIMEOUT = 2.0
 
 
-class Overlay:
-    """A topmost, click-through rectangle outline running on its own thread with a message loop.
+def _frame(rect: Rect, thickness: int) -> Iterator[Rect]:
+    """The four bars of an outline drawn inside ``rect``."""
+    t = max(1, min(thickness, (rect.width + 1) // 2, (rect.height + 1) // 2))
+    yield Rect(rect.left, rect.top, rect.width, t)
+    yield Rect(rect.left, rect.bottom - t, rect.width, t)
+    yield Rect(rect.left, rect.top, t, rect.height)
+    yield Rect(rect.right - t, rect.top, t, rect.height)
+
+
+class _OverlayWindow:
+    """A click-through window running on its own thread with a message loop.
 
     All public methods are thread-safe. The window never takes focus and never intercepts input.
     """
 
-    def __init__(self, color: int = RED, thickness: int = 3) -> None:
-        self._color = color
-        self._thickness = thickness
-        self._requests: queue.Queue[tuple[int, Rect | None, threading.Event]] = queue.Queue()
+    _styles = (
+        win32.WS_EX_LAYERED
+        | win32.WS_EX_TRANSPARENT
+        | win32.WS_EX_TOOLWINDOW
+        | win32.WS_EX_NOACTIVATE
+    )
+
+    _thread_name = "wtk-overlay"
+
+    def __init__(self) -> None:
+        self._requests: queue.Queue[tuple[int, Any, threading.Event]] = queue.Queue()
         self._ready = threading.Event()
         self._failure: str | None = None
         self._closed = False
@@ -55,8 +79,8 @@ class Overlay:
         self._hwnd = 0
         self._class_name = f"WtkOverlay{next(_class_counter)}"
         self._wndproc = win32.WNDPROC(self._window_proc)  # keep a reference alive
-        self._brushes: dict[str, Any] = {}
-        self._thread = threading.Thread(target=self._run, name="wtk-overlay", daemon=True)
+        self._brushes: dict[int, Any] = {}
+        self._thread = threading.Thread(target=self._run, name=self._thread_name, daemon=True)
         self._thread.start()
         if not self._ready.wait(5.0):
             raise EnvironmentNotReadyError("The highlight could not start. Try again.")
@@ -66,10 +90,6 @@ class Overlay:
             )
 
     # -- public API -----------------------------------------------------------------------------
-
-    def show(self, rect: Rect) -> None:
-        """Show (or move) the outline inside ``rect`` in screen coordinates."""
-        self._request(_WM_SHOW, rect)
 
     def hide(self) -> None:
         self._request(_WM_HIDE, None)
@@ -82,7 +102,7 @@ class Overlay:
         self._request(_WM_CLOSE, None, wait=False)
         self._thread.join(timeout=_REQUEST_TIMEOUT)
 
-    def __enter__(self) -> Overlay:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
@@ -100,13 +120,37 @@ class Overlay:
     def is_alive(self) -> bool:
         return self._thread.is_alive()
 
+    # -- what an overlay draws, on the overlay thread -------------------------------------------
+
+    def _created(self, hwnd: Any) -> None:
+        """Set up the new window."""
+
+    def _place(self, hwnd: Any, content: Any) -> None:
+        """Show the content of a request."""
+        raise NotImplementedError
+
+    def _paint(self, hwnd: Any, hdc: Any) -> None:
+        """Draw the window when Windows asks for it."""
+
+    def _update(self, hwnd: Any) -> None:
+        """Draw what has changed since the window was shown."""
+
+    def _tick(self, hwnd: Any) -> None:
+        """Answer the window's timer."""
+
+    def _fill(self, hdc: Any, rect: Rect, color: int) -> None:
+        if color not in self._brushes:
+            self._brushes[color] = win32.CreateSolidBrush(color)
+        box = win32.RECT(rect.left, rect.top, rect.right, rect.bottom)
+        win32.FillRect(hdc, ctypes.byref(box), self._brushes[color])
+
     # -- cross-thread requests ------------------------------------------------------------------
 
-    def _request(self, message: int, rect: Rect | None, wait: bool = True) -> None:
+    def _request(self, message: int, content: Any, wait: bool = True) -> None:
         if self._closed and message != _WM_CLOSE:
             return
         done = threading.Event()
-        self._requests.put((message, rect, done))
+        self._requests.put((message, content, done))
         if not win32.PostThreadMessageW(self._thread_id, message, 0, 0):
             return  # the thread is gone
         if wait:
@@ -116,37 +160,24 @@ class Overlay:
 
     def _window_proc(self, hwnd: Any, message: int, wparam: Any, lparam: Any) -> int:
         if message == win32.WM_PAINT:
-            self._paint(hwnd)
+            paint = win32.PAINTSTRUCT()
+            hdc = win32.BeginPaint(hwnd, ctypes.byref(paint))
+            try:
+                self._paint(hwnd, hdc)
+            finally:
+                win32.EndPaint(hwnd, ctypes.byref(paint))
+            return 0
+        if message == win32.WM_TIMER:
+            self._tick(hwnd)
             return 0
         if message == win32.WM_DESTROY:
             win32.PostQuitMessage(0)
             return 0
         return win32.DefWindowProcW(hwnd, message, wparam, lparam)
 
-    def _paint(self, hwnd: Any) -> None:
-        paint = win32.PAINTSTRUCT()
-        hdc = win32.BeginPaint(hwnd, ctypes.byref(paint))
-        try:
-            client = win32.RECT()
-            win32.GetClientRect(hwnd, ctypes.byref(client))
-            win32.FillRect(hdc, ctypes.byref(client), self._brushes["key"])
-            t, w, h = self._thickness, client.right, client.bottom
-            for left, top, right, bottom in (
-                (0, 0, w, t),
-                (0, h - t, w, h),
-                (0, 0, t, h),
-                (w - t, 0, w, h),
-            ):
-                bar = win32.RECT(left, top, right, bottom)
-                win32.FillRect(hdc, ctypes.byref(bar), self._brushes["outline"])
-        finally:
-            win32.EndPaint(hwnd, ctypes.byref(paint))
-
     def _run(self) -> None:
         self._thread_id = win32.GetCurrentThreadId()
         hinstance = win32.GetModuleHandleW(None)
-        self._brushes["key"] = win32.CreateSolidBrush(_MAGENTA)
-        self._brushes["outline"] = win32.CreateSolidBrush(self._color)
         registered = False
         try:
             wndclass = win32.WNDCLASSEXW()
@@ -158,15 +189,8 @@ class Overlay:
                 self._failure = f"RegisterClassExW failed ({ctypes.get_last_error()})"
                 return
             registered = True
-            styles = (
-                win32.WS_EX_LAYERED
-                | win32.WS_EX_TRANSPARENT
-                | win32.WS_EX_TOPMOST
-                | win32.WS_EX_TOOLWINDOW
-                | win32.WS_EX_NOACTIVATE
-            )
             hwnd = win32.CreateWindowExW(
-                styles,
+                self._styles,
                 self._class_name,
                 None,
                 win32.WS_POPUP,
@@ -183,7 +207,7 @@ class Overlay:
                 self._failure = f"CreateWindowExW failed ({ctypes.get_last_error()})"
                 return
             self._hwnd = int(hwnd)
-            win32.SetLayeredWindowAttributes(hwnd, _MAGENTA, 0, win32.LWA_COLORKEY)
+            self._created(hwnd)
             # Force creation of this thread's message queue before announcing readiness, so
             # PostThreadMessageW from other threads cannot fail.
             message = win32.MSG()
@@ -201,7 +225,7 @@ class Overlay:
     def _pump(self, hwnd: Any) -> None:
         message = win32.MSG()
         while win32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
-            if message.hWnd is None and message.message in (_WM_SHOW, _WM_HIDE, _WM_CLOSE):
+            if message.hWnd is None and message.message in _REQUESTS:
                 self._handle(hwnd, message.message)
                 continue
             win32.TranslateMessage(ctypes.byref(message))
@@ -209,28 +233,313 @@ class Overlay:
 
     def _handle(self, hwnd: Any, message: int) -> None:
         try:
-            kind, rect, done = self._requests.get_nowait()
+            kind, content, done = self._requests.get_nowait()
         except queue.Empty:
             return
         try:
             assert kind == message
-            if kind == _WM_SHOW and rect is not None:
-                win32.SetWindowPos(
-                    hwnd,
-                    win32.HWND_TOPMOST,
-                    rect.left,
-                    rect.top,
-                    rect.width,
-                    rect.height,
-                    win32.SWP_NOACTIVATE | win32.SWP_SHOWWINDOW,
-                )
-                win32.InvalidateRect(hwnd, None, True)
+            if kind == _WM_SHOW and content is not None:
+                self._place(hwnd, content)
             elif kind == _WM_HIDE:
                 win32.ShowWindow(hwnd, win32.SW_HIDE)
             elif kind == _WM_CLOSE:
                 win32.DestroyWindow(hwnd)
+            elif kind == _WM_UPDATE:
+                self._update(hwnd)
         finally:
             done.set()
+
+
+class Overlay(_OverlayWindow):
+    """A topmost rectangle outline."""
+
+    _styles = _OverlayWindow._styles | win32.WS_EX_TOPMOST
+
+    def __init__(self, color: int = RED, thickness: int = 3) -> None:
+        self._color = color
+        self._thickness = thickness
+        super().__init__()
+
+    def show(self, rect: Rect) -> None:
+        """Show (or move) the outline inside ``rect`` in screen coordinates."""
+        self._request(_WM_SHOW, rect)
+
+    def _created(self, hwnd: Any) -> None:
+        win32.SetLayeredWindowAttributes(hwnd, _MAGENTA, 0, win32.LWA_COLORKEY)
+
+    def _place(self, hwnd: Any, content: Rect) -> None:
+        win32.SetWindowPos(
+            hwnd,
+            win32.HWND_TOPMOST,
+            content.left,
+            content.top,
+            content.width,
+            content.height,
+            win32.SWP_NOACTIVATE | win32.SWP_SHOWWINDOW,
+        )
+        win32.InvalidateRect(hwnd, None, True)
+
+    def _paint(self, hwnd: Any, hdc: Any) -> None:
+        client = win32.RECT()
+        win32.GetClientRect(hwnd, ctypes.byref(client))
+        area = Rect(0, 0, client.right, client.bottom)
+        self._fill(hdc, area, _MAGENTA)
+        for bar in _frame(area, self._thickness):
+            self._fill(hdc, bar, self._color)
+
+
+# -- the boxes of an object and its parents --------------------------------------------------------
+
+_WHITE = 0x00FFFFFF
+_FONT_PIXELS = 12
+_LABEL_PADDING = (5, 2)
+#: How much heavier the outline and the text of the box under the mouse are.
+_EMPHASIS_LINE = 2
+_EMPHASIS_TEXT = 1.25
+#: How often the overlay looks where its window is.
+_FOLLOW_MS = 30
+#: A window that has kept its place this long has finished moving.
+_SETTLED = 0.25
+
+
+@dataclass(frozen=True, slots=True)
+class Picture:
+    """Boxes and labels in screen pixels, drawn for a window that was at ``anchor``."""
+
+    boxes: tuple[Box, ...]
+    labels: tuple[Label, ...]
+    #: Where each label goes while its box is emphasized, when its text is larger.
+    emphasized: tuple[Rect, ...]
+    thickness: int
+    scale: float
+    window: int
+    anchor: Rect
+
+    @property
+    def bounds(self) -> Rect:
+        rects = [item.rect for item in (*self.boxes, *self.labels)] + [*self.emphasized]
+        left, top = min(rect.left for rect in rects), min(rect.top for rect in rects)
+        right, bottom = max(rect.right for rect in rects), max(rect.bottom for rect in rects)
+        return Rect(left, top, right - left, bottom - top)
+
+
+@contextlib.contextmanager
+def _label_font(hdc: Any, scale: float) -> Iterator[None]:
+    font = win32.CreateFontW(
+        -round(_FONT_PIXELS * scale),
+        *(0, 0, 0),
+        win32.FW_SEMIBOLD,
+        *(0, 0, 0),
+        win32.DEFAULT_CHARSET,
+        *(0, 0),
+        win32.CLEARTYPE_QUALITY,
+        0,
+        "Segoe UI",
+    )
+    previous = win32.SelectObject(hdc, font)
+    try:
+        yield
+    finally:
+        win32.SelectObject(hdc, previous)
+        win32.DeleteObject(font)
+
+
+def _utf16_length(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def draw_boxes(levels: Sequence[Level], window: int, anchor: Rect, thickness: int) -> Picture:
+    """Lay out the boxes of ``levels``, which were read while the window was at ``anchor``."""
+    monitor = win32.monitor_rect(window)
+    scale = win32.monitor_scale(window)
+    if win32.IsZoomed(window):
+        # A maximized window reaches past its monitor, where an outline would not be seen.
+        clipped = ((level, clip(level.rect, monitor)) for level in levels)
+        levels = [replace(level, rect=rect) for level, rect in clipped if rect is not None]
+        area = monitor
+    else:
+        area = monitor if clip(anchor, monitor) == anchor else win32.virtual_screen_rect()
+    boxes = combine(levels)
+    horizontal, vertical = (round(padding * scale) for padding in _LABEL_PADDING)
+    hdc = win32.CreateCompatibleDC(None)
+
+    def measure(text: str) -> tuple[int, int]:
+        size = ctypes.wintypes.SIZE()
+        win32.GetTextExtentPoint32W(hdc, text, _utf16_length(text), ctypes.byref(size))
+        return size.cx + 2 * horizontal, size.cy + 2 * vertical
+
+    try:
+        with _label_font(hdc, scale):
+            labels = place_labels(boxes, area, measure, thickness=thickness, scale=scale)
+        with _label_font(hdc, scale * _EMPHASIS_TEXT):
+            emphasized = [_grown(label.rect, *measure(label.text), area) for label in labels]
+    finally:
+        win32.DeleteDC(hdc)
+    return Picture(tuple(boxes), tuple(labels), tuple(emphasized), thickness, scale, window, anchor)
+
+
+def _grown(rect: Rect, width: int, height: int, area: Rect) -> Rect:
+    """``rect`` at a larger size, around the same middle line and still on the screen."""
+    left = min(rect.left, area.right - width)
+    top = min(rect.top - (height - rect.height) // 2, area.bottom - height)
+    return Rect(max(left, area.left), max(top, area.top), width, height)
+
+
+class BoxesOverlay(_OverlayWindow):
+    """Boxes and labels that stay directly above one application window.
+
+    Unlike :class:`Overlay` it is not topmost: windows in front of the application cover it. It
+    moves with the window and hides while the window is hidden, minimized or being resized.
+    """
+
+    _thread_name = "wtk-parent-boxes"
+
+    def __init__(self) -> None:
+        self._picture: Picture | None = None
+        self._on_moved: Callable[[], None] = lambda: None
+        self._visible = False
+        self._position: Rect | None = None
+        self._position_since = 0.0
+        self._asked = False
+        self._emphasized: str | None = None
+        self._drawn: int | None = None
+        super().__init__()
+
+    def show(self, picture: Picture, on_moved: Callable[[], None]) -> None:
+        """Draw ``picture``; ``on_moved`` is called once its window has settled elsewhere.
+
+        ``on_moved`` runs on the overlay's thread, so it must return at once.
+        """
+        self._request(_WM_SHOW, (picture, on_moved))
+
+    def emphasize(self, node_id: str | None) -> None:
+        """Draw the box of this object heavier, or none; returns at once.
+
+        Requests that come faster than the boxes can be drawn are skipped, except the last one.
+        """
+        self._emphasized = node_id
+        self._request(_WM_UPDATE, None, wait=False)
+
+    def _place(self, hwnd: Any, content: tuple[Picture, Callable[[], None]]) -> None:
+        self._picture, self._on_moved = content
+        self._position, self._asked = None, False
+        if self._picture.boxes:
+            self._render(hwnd, self._picture)
+        self._tick(hwnd)
+        win32.SetTimer(hwnd, 1, _FOLLOW_MS, None)
+
+    def _update(self, hwnd: Any) -> None:
+        picture = self._picture
+        if picture is not None and picture.boxes and self._emphasized_box(picture) != self._drawn:
+            self._render(hwnd, picture, in_place=True)
+
+    def _emphasized_box(self, picture: Picture) -> int | None:
+        node_id = self._emphasized
+        if not node_id:
+            return None
+        return next((i for i, box in enumerate(picture.boxes) if node_id in box.node_ids), None)
+
+    def _render(self, hwnd: Any, picture: Picture, in_place: bool = False) -> None:
+        """Replace the window's whole content, size and position at once, so nothing flickers.
+
+        With ``in_place`` it stays where it is: its window may have moved since ``anchor``.
+        """
+        bounds = picture.bounds
+        emphasized = self._drawn = self._emphasized_box(picture)
+
+        def local(rect: Rect) -> Rect:
+            return replace(rect, left=rect.left - bounds.left, top=rect.top - bounds.top)
+
+        screen = win32.GetDC(None)
+        hdc = win32.CreateCompatibleDC(screen)
+        bitmap = win32.CreateCompatibleBitmap(screen, bounds.width, bounds.height)
+        previous = win32.SelectObject(hdc, bitmap)
+        try:
+            self._fill(hdc, Rect(0, 0, bounds.width, bounds.height), _MAGENTA)
+            boxes, labels = list(enumerate(picture.boxes)), list(enumerate(picture.labels))
+            # The emphasized box and label are drawn last, over the others.
+            for index, box in sorted(boxes, key=lambda each: each[0] == emphasized):
+                line = picture.thickness * (_EMPHASIS_LINE if index == emphasized else 1)
+                for bar in _frame(local(box.rect), line):
+                    self._fill(hdc, bar, parse_color(box.color))
+            win32.SetBkMode(hdc, win32.BKMODE_TRANSPARENT)
+            win32.SetTextColor(hdc, _WHITE)
+            with _label_font(hdc, picture.scale):
+                for _, label in labels:
+                    if label.box != emphasized:
+                        self._write(hdc, local(label.rect), label, picture.scale)
+            with _label_font(hdc, picture.scale * _EMPHASIS_TEXT):
+                for index, label in labels:
+                    if label.box == emphasized:
+                        self._write(hdc, local(picture.emphasized[index]), label, picture.scale)
+            win32.UpdateLayeredWindow(
+                hwnd,
+                screen,
+                None if in_place else ctypes.byref(win32.POINT(bounds.left, bounds.top)),
+                ctypes.byref(ctypes.wintypes.SIZE(bounds.width, bounds.height)),
+                hdc,
+                ctypes.byref(win32.POINT(0, 0)),
+                _MAGENTA,
+                None,
+                win32.ULW_COLORKEY,
+            )
+        finally:
+            win32.SelectObject(hdc, previous)
+            win32.DeleteObject(bitmap)
+            win32.DeleteDC(hdc)
+            win32.ReleaseDC(None, screen)
+
+    def _write(self, hdc: Any, rect: Rect, label: Label, scale: float) -> None:
+        horizontal, vertical = (round(padding * scale) for padding in _LABEL_PADDING)
+        self._fill(hdc, rect, parse_color(label.color))
+        win32.TextOutW(
+            hdc,
+            rect.left + horizontal,
+            rect.top + vertical,
+            label.text,
+            _utf16_length(label.text),
+        )
+
+    def _tick(self, hwnd: Any) -> None:
+        picture = self._picture
+        if picture is None:
+            return
+        window = picture.window
+        if win32.IsIconic(window) or not win32.IsWindowVisible(window) or win32.is_cloaked(window):
+            self._set_visible(hwnd, False)
+            return
+        position = win32.window_rect(window)
+        if position is None:
+            return
+        if position != self._position:
+            self._position, self._position_since = position, time.monotonic()
+        anchor = picture.anchor
+        # The boxes move with the window, but a new size lays its content out again.
+        same_size = (position.width, position.height) == (anchor.width, anchor.height)
+        if picture.boxes and same_size:
+            bounds = picture.bounds
+            win32.SetWindowPos(
+                hwnd,
+                None,
+                bounds.left + position.left - anchor.left,
+                bounds.top + position.top - anchor.top,
+                0,
+                0,
+                win32.SWP_NOSIZE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE,
+            )
+            win32.place_above(hwnd, window)
+            self._set_visible(hwnd, True)
+        else:
+            self._set_visible(hwnd, False)
+        settled = time.monotonic() - self._position_since >= _SETTLED
+        if position != anchor and settled and not self._asked:
+            self._asked = True
+            self._on_moved()
+
+    def _set_visible(self, hwnd: Any, visible: bool) -> None:
+        if visible != self._visible:
+            self._visible = visible
+            win32.ShowWindow(hwnd, win32.SW_SHOWNOACTIVATE if visible else win32.SW_HIDE)
 
 
 def flash(

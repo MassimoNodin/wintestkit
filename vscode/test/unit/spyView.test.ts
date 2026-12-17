@@ -500,6 +500,7 @@ describe("Spy view bridge", () => {
     managed = false,
     visible = true,
     spyScope = false,
+    parentBoxes = false,
   ) => {
     const project = {
       root: { fsPath: "C:/demo", toString: () => "demo" },
@@ -532,7 +533,7 @@ describe("Spy view bridge", () => {
         },
       } as unknown as Projects,
       {
-        get: connect || (() => Promise.resolve({ client, initialized: { config: { app: { process: "Demo.exe" } }, capabilities: { managedInspector: managed, ...(spyScope ? { spyScope } : {}) } } })),
+        get: connect || (() => Promise.resolve({ client, initialized: { config: { app: { process: "Demo.exe" } }, capabilities: { managedInspector: managed, ...(spyScope ? { spyScope } : {}), ...(parentBoxes ? { parentBoxes } : {}) } } })),
         state: () => serverState,
         onDidChange: (callback: (value: typeof project) => void) => {
           serverChanged = () => callback(project);
@@ -540,7 +541,7 @@ describe("Spy view bridge", () => {
         },
       } as unknown as ServerManager,
       { fsPath: path.resolve(".") } as vscode.Uri,
-      { error: vi.fn(), info: vi.fn() } as unknown as vscode.LogOutputChannel,
+      { error: vi.fn(), info: vi.fn(), warn: vi.fn() } as unknown as vscode.LogOutputChannel,
       setup,
       memory as never,
       {
@@ -554,7 +555,7 @@ describe("Spy view bridge", () => {
         },
         reset: async (key: string) => { await mocks.updateConfig(key, undefined); for (const listener of mocks.configListeners) listener({ affectsConfiguration: (name) => name === key }); },
         scopeOf: () => undefined,
-        onDidChange: (listener: (key: PreferenceKey) => void) => { const wrapped = (event: { affectsConfiguration(key: string): boolean }) => { for (const key of ["spy.bringWindowToFront", "spy.showTemplateParts", "spy.basicProperties", "spy.showRefreshCounts", "spy.markDefinedObjects", "spy.traceFile", "spy.readGettersWithoutAsking"] as PreferenceKey[]) if (event.affectsConfiguration(key)) listener(key); }; mocks.configListeners.push(wrapped); return { dispose() {} }; },
+        onDidChange: (listener: (key: PreferenceKey) => void) => { const wrapped = (event: { affectsConfiguration(key: string): boolean }) => { for (const key of ["spy.bringWindowToFront", "spy.showTemplateParts", "spy.showParentBoxes", "spy.basicProperties", "spy.showRefreshCounts", "spy.markDefinedObjects", "spy.traceFile", "spy.readGettersWithoutAsking"] as PreferenceKey[]) if (event.affectsConfiguration(key)) listener(key); }; mocks.configListeners.push(wrapped); return { dispose() {} }; },
       } as unknown as Preferences,
     );
     let receive: (value: unknown) => void = () => {};
@@ -2557,6 +2558,171 @@ describe("Spy view bridge", () => {
       fixture.provider.dispose();
     });
   });
+  describe("parent boxes", () => {
+    const boxCalls = () =>
+      mocks.request.mock.calls
+        .filter(([method]) => method === "inspect.showParents" || method === "inspect.hideParents")
+        .map(([method, params]) => method === "inspect.hideParents" ? "hide" : (params as { nodeId: string }).nodeId);
+    const createBoxes = (parentBoxes = true, setup?: SetupMonitor) =>
+      create(undefined, setup, undefined, false, true, false, parentBoxes);
+    const select = async (fixture: Awaited<ReturnType<typeof create>>, nodeId: string) => {
+      fixture.receive({ type: "select", nodeId });
+      await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "selected", nodeId })));
+    };
+    const toggle = async (fixture: Awaited<ReturnType<typeof create>>, enabled: boolean) => {
+      fixture.receive({ type: "showParentBoxes", enabled });
+      await vi.waitFor(() => expect(fixture.sent.filter((message) => message.type === "state").at(-1)).toMatchObject({ showParentBoxes: enabled }));
+    };
+    const box = { color: "#C62828", label: "Button", nodeIds: ["save"] };
+    const marked = (fixture: Awaited<ReturnType<typeof create>>) =>
+      fixture.sent.filter((message) => message.type === "parentBoxes").map((message) => message.boxes);
+    beforeEach(() => selectWith({ "inspect.showParents": { boxes: [box] } }));
+
+    it("shows them for the selected object as soon as it is turned on and hides them when turned off", async () => {
+      const fixture = await createBoxes();
+      await select(fixture, "save");
+      expect(boxCalls()).toEqual([]);
+      await toggle(fixture, true);
+      expect(mocks.updateConfig).toHaveBeenCalledWith("spy.showParentBoxes", true);
+      expect(boxCalls()).toEqual(["save"]);
+      await toggle(fixture, false);
+      expect(boxCalls()).toEqual(["save", "hide"]);
+      fixture.provider.dispose();
+    });
+    it("moves them to the next selected object and removes them with the selection", async () => {
+      mocks.extraPreferences.set("spy.showParentBoxes", true);
+      const fixture = await createBoxes();
+      await select(fixture, "save");
+      await select(fixture, "cancel");
+      expect(boxCalls()).toEqual(["save", "hide", "cancel"]);
+      fixture.receive({ type: "selectionRemoved" });
+      await vi.waitFor(() => expect(boxCalls()).toEqual(["save", "hide", "cancel", "hide"]));
+      // A process row is not an object on screen.
+      await select(fixture, "process:42");
+      expect(boxCalls()).toHaveLength(4);
+      fixture.provider.dispose();
+      expect(boxCalls()).toHaveLength(4);
+    });
+    it("hides them while the Spy is hidden, while picking, and when the Spy closes", async () => {
+      mocks.extraPreferences.set("spy.showParentBoxes", true);
+      const fixture = await createBoxes();
+      await select(fixture, "save");
+      fixture.view.visible = false;
+      fixture.visibility();
+      expect(boxCalls()).toEqual(["save", "hide"]);
+      fixture.view.visible = true;
+      fixture.visibility();
+      expect(boxCalls()).toEqual(["save", "hide", "save"]);
+      fixture.receive({ type: "pick" });
+      await vi.waitFor(() => expect(boxCalls()).toEqual(["save", "hide", "save", "hide"]));
+      fixture.receive({ type: "stopPick" });
+      await vi.waitFor(() => expect(boxCalls()).toEqual(["save", "hide", "save", "hide", "save"]));
+      fixture.provider.dispose();
+      expect(boxCalls().at(-1)).toBe("hide");
+    });
+    it("keeps them out of the way of a test run", async () => {
+      mocks.extraPreferences.set("spy.showParentBoxes", true);
+      const fixture = await createBoxes();
+      await select(fixture, "save");
+      const host = fixture.provider as unknown as { project: never; managedPanel: { pauseForTests(): Promise<undefined> } };
+      vi.spyOn(host.managedPanel, "pauseForTests").mockResolvedValue(undefined);
+      vi.spyOn(fixture.provider, "refresh").mockResolvedValue();
+      const resume = await fixture.provider.pauseForTests(host.project);
+      expect(boxCalls()).toEqual(["save", "hide"]);
+      // Nothing that happens during the run brings them back.
+      fixture.visibility();
+      expect(boxCalls()).toEqual(["save", "hide"]);
+      await resume();
+      expect(boxCalls()).toEqual(["save", "hide", "save"]);
+      fixture.provider.dispose();
+    });
+    it("tries again after a busy application answers, and only logs a failure", async () => {
+      mocks.extraPreferences.set("spy.showParentBoxes", true);
+      let busy = true;
+      selectWith({ "inspect.showParents": () => busy ? Promise.reject(new RpcError(-32000, "busy", { code: "busy" })) : Promise.resolve({ boxes: [box] }) });
+      const fixture = await createBoxes();
+      await select(fixture, "save");
+      const host = fixture.provider as unknown as { boxesFailed: boolean; retryGeneration: number; retryDetails(generation: number): Promise<void> };
+      await vi.waitFor(() => expect(host.boxesFailed).toBe(true));
+      expect(fixture.sent.some((message) => message.type === "error")).toBe(false);
+      expect(marked(fixture).at(-1)).toEqual([]);
+      busy = false;
+      await host.retryDetails(host.retryGeneration);
+      expect(boxCalls()).toEqual(["save", "save"]);
+      await host.retryDetails(host.retryGeneration);
+      expect(boxCalls()).toEqual(["save", "save"]);
+      fixture.provider.dispose();
+    });
+    it("tells the tree which colour each outlined object has, until the boxes go away", async () => {
+      mocks.extraPreferences.set("spy.showParentBoxes", true);
+      const fixture = await createBoxes();
+      await select(fixture, "save");
+      await vi.waitFor(() => expect(marked(fixture)).toEqual([[box]]));
+      // The window was resized: the server read the boxes again and combined them differently.
+      const other = { ...box, nodeIds: ["window", "save"] };
+      mocks.notifications.get("inspect.parentBoxes")?.({ nodeId: "save", boxes: [other] });
+      expect(marked(fixture)).toEqual([[box], [other]]);
+      mocks.notifications.get("inspect.parentBoxes")?.({ nodeId: "selected before", boxes: [] });
+      expect(marked(fixture)).toHaveLength(2);
+      await toggle(fixture, false);
+      expect(marked(fixture)).toEqual([[box], [other], []]);
+      mocks.notifications.get("inspect.parentBoxes")?.({ nodeId: "save", boxes: [other] });
+      expect(marked(fixture)).toHaveLength(3);
+      fixture.provider.dispose();
+    });
+    it("passes the hovered row on while there are boxes on screen", async () => {
+      mocks.extraPreferences.set("spy.showParentBoxes", true);
+      const fixture = await createBoxes();
+      const hovers = () => mocks.request.mock.calls.filter(([method]) => method === "inspect.emphasizeParent").map(([, params]) => params);
+      fixture.receive({ type: "hoverParentBox", nodeId: "save" });
+      await select(fixture, "save");
+      expect(hovers()).toEqual([]);
+      fixture.receive({ type: "hoverParentBox", nodeId: "save" });
+      fixture.receive({ type: "hoverParentBox" });
+      await vi.waitFor(() => expect(hovers()).toEqual([{ nodeId: "save" }, {}]));
+      await toggle(fixture, false);
+      fixture.receive({ type: "hoverParentBox", nodeId: "save" });
+      await Promise.resolve();
+      expect(hovers()).toHaveLength(2);
+      fixture.provider.dispose();
+    });
+    it("ignores the answer to a request that a newer one replaced", async () => {
+      mocks.extraPreferences.set("spy.showParentBoxes", true);
+      const answers: Array<(value: unknown) => void> = [];
+      selectWith({ "inspect.showParents": () => new Promise((resolve) => { answers.push(resolve); }) });
+      const fixture = await createBoxes();
+      await select(fixture, "save");
+      const host = fixture.provider as unknown as { syncParentBoxes(again: boolean): void };
+      host.syncParentBoxes(true);
+      expect(answers).toHaveLength(2);
+      answers[1]({ boxes: [box] });
+      answers[0]({ boxes: [] }); // the server's answer to an overtaken request
+      await vi.waitFor(() => expect(marked(fixture)).toEqual([[box]]));
+      await Promise.resolve();
+      expect(marked(fixture)).toEqual([[box]]);
+      fixture.provider.dispose();
+    });
+    it("asks for a newer package instead of calling a server that cannot show them", async () => {
+      const fixture = await createBoxes(false);
+      await select(fixture, "save");
+      await toggle(fixture, true);
+      expect(mocks.warning).toHaveBeenCalledWith("Show parent boxes needs a newer wintestkit package in the project's Python environment.");
+      await select(fixture, "cancel");
+      expect(boxCalls()).toEqual([]);
+      fixture.provider.dispose();
+    });
+    it("offers the toggle in the view options", async () => {
+      const fixture = await createBoxes();
+      mocks.quickPick.mockResolvedValueOnce(undefined);
+      await mocks.commands.get("wintestkit.spy.viewOptions")?.();
+      const labels = (mocks.quickPick.mock.calls[0][0] as { label: string }[]).map((item) => item.label.replace(/^\$\(.*?\) /, ""));
+      expect(labels.slice(0, 7)).toEqual([
+        "Bring window to front when highlighting", "Show template parts", "Show parent boxes", "Mark objects defined in pages",
+        "Show refresh counts", "", "Read WPF getters without asking",
+      ]);
+      fixture.provider.dispose();
+    });
+  });
   it("lists the definitions that resolve to the selected object after its locator", async () => {
     selectWith({
       "inspect.definitions": {
@@ -3123,7 +3289,7 @@ describe("Spy view bridge", () => {
     await Promise.resolve();
     expect(mocks.request).not.toHaveBeenCalledWith("spy.stop");
     fixture.provider.dispose();
-    expect(fixture.notificationDisposals).toHaveLength(4);
+    expect(fixture.notificationDisposals).toHaveLength(5);
   });
   it("reports stale node handles without reloading the tree on its own", async () => {
     mocks.request.mockImplementation((method: string) =>

@@ -530,6 +530,68 @@ it("marks labels read with template parts shown as not pasteable and tells the h
   expect(row.classList.contains("unpasteable")).toBe(false);
 });
 
+it("toggles the parent boxes next to the template parts and follows the host's state", () => {
+  const { doc, posts, send } = spyDom("spy-view");
+  const button = doc.querySelector<HTMLButtonElement>("#parent-boxes")!;
+  expect(button.previousElementSibling?.id).toBe("template-parts");
+  expect([button.title, button.getAttribute("aria-pressed")]).toEqual(["Show parent boxes: off", "false"]);
+  button.click();
+  expect(posts).toContainEqual({ type: "showParentBoxes", enabled: true });
+  expect([button.title, button.getAttribute("aria-label"), button.getAttribute("aria-pressed")]).toEqual(["Show parent boxes: on", "Show parent boxes: on", "true"]);
+  send({ type: "state", showParentBoxes: false });
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+});
+
+it("marks the rows of outlined objects with the colour of their box", () => {
+  const { doc, send } = spyDom("spy-view");
+  send({ type: "roots", nodes: [windowRow("w1", "MainView", "", "Main")] });
+  send({ type: "children", nodeId: "w1", nodes: [wpfNode("root", "MainView", "Main", 1)], expanded: true });
+  send({ type: "children", nodeId: "root", nodes: [wpfNode("save", "Button", "Save", 1), wpfNode("cancel", "Button", "Cancel", 2)], expanded: true });
+  const marks = () => Object.fromEntries([...doc.querySelectorAll<HTMLElement>(".box-marker")].map((mark) =>
+    [mark.closest<HTMLElement>(".node")!.dataset.nodeId, [mark.style.backgroundColor, mark.title]]));
+  const blue = { color: "#1565C0", label: 'Window "Main" › MainView', nodeIds: ["w1", "root"] };
+  const red = { color: "#C62828", label: 'Button "Save"', nodeIds: ["save"] };
+  // An object whose row is not loaded is marked once it is.
+  send({ type: "parentBoxes", boxes: [blue, { color: "#2E7D32", label: "Border", nodeIds: ["later"] }, red] });
+  const outer = ["rgb(21, 101, 192)", 'Box in the application: Window "Main" › MainView'];
+  const selected = ["rgb(198, 40, 40)", 'Box in the application: Button "Save"'];
+  expect(marks()).toEqual({ w1: outer, root: outer, save: selected });
+  expect(doc.querySelector('[data-node-id="save"] .label')?.textContent).toContain('"Save"');
+  send({ type: "children", nodeId: "cancel", nodes: [wpfNode("later", "Border", "", 1)], expanded: true });
+  expect(marks().later[0]).toBe("rgb(46, 125, 50)");
+  // Reading the boxes again can change which objects share one.
+  send({ type: "parentBoxes", boxes: [{ ...blue, nodeIds: ["w1"] }, { ...red, nodeIds: ["root"] }] });
+  expect(Object.keys(marks())).toEqual(["w1", "root"]);
+  expect(marks().root[0]).toBe("rgb(198, 40, 40)");
+  send({ type: "parentBoxes", boxes: [] });
+  expect(marks()).toEqual({});
+});
+
+it("asks for a heavier box while the mouse is over the row of an outlined object", () => {
+  const { doc, posts, send } = spyDom("spy-view");
+  send({ type: "roots", nodes: [windowRow("w1", "MainView", "", "Main")] });
+  send({ type: "children", nodeId: "w1", nodes: [wpfNode("root", "MainView", "Main", 1)], expanded: true });
+  send({ type: "children", nodeId: "root", nodes: [wpfNode("save", "Button", "Save", 1), wpfNode("cancel", "Button", "Cancel", 2)], expanded: true });
+  const hovers = () => posts.filter((message) => message.type === "hoverParentBox").map((message) => message.nodeId);
+  const over = (nodeId: string) =>
+    doc.querySelector(`[data-node-id="${nodeId}"] .label span`)!.dispatchEvent(new doc.defaultView!.MouseEvent("mouseover", { bubbles: true }));
+  over("save"); // no boxes on screen: nothing to ask for
+  expect(hovers()).toEqual([]);
+  const boxes = () => [{ color: "#1565C0", label: "Window", nodeIds: ["w1", "root"] }, { color: "#C62828", label: "Button", nodeIds: ["save"] }];
+  send({ type: "parentBoxes", boxes: boxes() });
+  expect(hovers()).toEqual(["save"]); // the mouse was already there, for example after a click on the row
+  over("root");
+  over("w1"); // shares its box with the row before
+  over("cancel"); // has none
+  expect(hovers()).toEqual(["save", "root", undefined]);
+  over("save");
+  doc.querySelector("#tree")!.dispatchEvent(new doc.defaultView!.MouseEvent("mouseleave"));
+  expect(hovers()).toEqual(["save", "root", undefined, "save", undefined]);
+  over("save");
+  send({ type: "parentBoxes", boxes: boxes() }); // new boxes start without emphasis
+  expect(hovers().slice(5)).toEqual(["save", "save"]);
+});
+
 it("copies the label chain and a from_label snippet of the selected object", () => {
   const { doc, posts, send } = spyDom("properties-view");
   const win = windowRow("w1", "MainView", "MainWindow", 'Say "hi"');

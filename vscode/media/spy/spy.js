@@ -325,6 +325,11 @@
   let bringToFront = false;
   // The full visual tree is shown (template parts and items panels included): its labels are not pasteable.
   let templateParts = false;
+  let parentBoxes = false;
+  // The box in the application of each outlined object, by node id.
+  let boxOf = new Map();
+  // The row under the mouse, and the box that is drawn heavier because of it.
+  let hoveredNode, emphasizedBox;
   // What the copy actions of the selected object put on the clipboard; empty when it cannot be pasted.
   let labelCopy = { chain: "", code: "" };
   // Every Spy session starts with all desktop windows; the button narrows it to the app.
@@ -406,6 +411,37 @@
     marker.title = markerText(info);
     marker.setAttribute("aria-label", marker.title);
     if (!existing) entry.label.append(marker);
+  };
+  /** Marks a row with the colour of its box in the application, while Show parent boxes is on. */
+  const applyBoxColor = (entry) => {
+    if (!entry) return;
+    const box = boxOf.get(entry.node.nodeId);
+    const existing = entry.label.querySelector(".box-marker");
+    if (!box) {
+      existing?.remove();
+      return;
+    }
+    const marker = existing || document.createElement("span");
+    marker.className = "box-marker";
+    marker.style.backgroundColor = box.color;
+    marker.setAttribute("role", "img");
+    marker.title = "Box in the application: " + box.label;
+    marker.setAttribute("aria-label", marker.title);
+    if (!existing) entry.text.after(marker);
+  };
+  const showBoxColors = (boxes) => {
+    boxOf = new Map(boxes.flatMap((box) => box.nodeIds.map((nodeId) => [nodeId, box])));
+    // A refresh can give a marked row another id, so the old marks are found in the tree itself.
+    for (const marker of element("tree").querySelectorAll(".box-marker"))
+      if (!boxOf.has(marker.closest(".node").dataset.nodeId)) marker.remove();
+    for (const nodeId of boxOf.keys()) applyBoxColor(nodes.get(nodeId));
+    emphasizeHovered();
+  };
+  const emphasizeHovered = () => {
+    const box = boxOf.get(hoveredNode);
+    if (box === emphasizedBox) return;
+    emphasizedBox = box;
+    post("hoverParentBox", box ? { nodeId: hoveredNode } : {});
   };
   // "Bound as ... in ..." and the paths a match lists, for a definition's tooltip (empty without them).
   const boundDetails = (definition) => {
@@ -613,9 +649,17 @@
     button.setAttribute("aria-label", text);
     element("template-parts-icon").className = "codicon codicon-" + (templateParts ? "layers" : "type-hierarchy");
   };
+  const renderParentBoxes = () => {
+    const button = element("parent-boxes");
+    const text = "Show parent boxes: " + (parentBoxes ? "on" : "off");
+    button.setAttribute("aria-pressed", String(parentBoxes));
+    button.title = text;
+    button.setAttribute("aria-label", text);
+  };
   const renderStatus = () => {
     renderBringToFront();
     renderTemplateParts();
+    renderParentBoxes();
     const otherApps = element("other-apps");
     otherApps.hidden = false;
     otherApps.disabled = false;
@@ -2254,6 +2298,7 @@
       });
       rootIcon(nodes.get(node.nodeId));
       applyMarker(nodes.get(node.nodeId));
+      applyBoxColor(nodes.get(node.nodeId));
     });
     const entries = Array.from(parent.children).map((item) => nodes.get(item.firstElementChild?.dataset.nodeId)).filter(Boolean);
     const labels = WtkTreeLabels.labelsFor(entries.map((entry) => entry.node));
@@ -2502,6 +2547,19 @@
     relabelAll();
     post("showTemplateParts", { enabled: templateParts });
   });
+  element("tree").addEventListener("mouseover", (event) => {
+    hoveredNode = event.target.closest(".node")?.dataset.nodeId;
+    emphasizeHovered();
+  });
+  element("tree").addEventListener("mouseleave", () => {
+    hoveredNode = undefined;
+    emphasizeHovered();
+  });
+  element("parent-boxes").addEventListener("click", () => {
+    parentBoxes = !parentBoxes;
+    renderParentBoxes();
+    post("showParentBoxes", { enabled: parentBoxes });
+  });
   element("other-apps").addEventListener("click", () => {
     showOtherApps = !showOtherApps;
     vscode.setState({ ...(vscode.getState() || {}), showOtherApps });
@@ -2732,6 +2790,8 @@
       rootIcons = message.icons;
       for (const entry of nodes.values()) rootIcon(entry);
       selectionIcon(selected);
+    } else if (message.type === "parentBoxes") {
+      showBoxColors(message.boxes);
     } else if (message.type === "state") {
       appState = message;
       updateCounts();
@@ -2745,6 +2805,8 @@
         templateParts = message.showTemplateParts;
         relabelAll();
       }
+      if (typeof message.showParentBoxes === "boolean")
+        parentBoxes = message.showParentBoxes;
       picking = message.picking;
       element("pick-label").textContent = picking
         ? "Stop picking"

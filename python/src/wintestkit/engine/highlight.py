@@ -7,6 +7,14 @@ from wintestkit.errors import ActionError
 from wintestkit.uia.element import Rect, UIAElement
 
 
+def bounds(element: TargetElement) -> Rect | None:
+    """The element's visible on-screen rectangle; ``None`` when it has none."""
+    rect = element.visible_rect if isinstance(element, WpfElement) else element.rect
+    if rect is None and isinstance(element, UIAElement):
+        rect = _window_rect(element)
+    return None if rect is None or rect.is_empty() else rect
+
+
 def outline(element: TargetElement) -> tuple[Rect, TargetElement | None]:
     """Return the bounds and, if needed, the ancestor that supplied them."""
     current: TargetElement | None = element
@@ -19,10 +27,8 @@ def outline(element: TargetElement) -> tuple[Rect, TargetElement | None]:
             break
         if identity:
             seen.add(identity)
-        rect = current.visible_rect if isinstance(current, WpfElement) else current.rect
-        if rect is None and isinstance(current, UIAElement):
-            rect = _window_rect(current)
-        if rect is not None and not rect.is_empty():
+        rect = bounds(current)
+        if rect is not None:
             return rect, None if current is element else current
         current = current.parent()
     raise ActionError(
@@ -39,10 +45,8 @@ def _window_rect(element: UIAElement) -> Rect | None:
 
     handle = element.native_window_handle
     if handle and win32.IsWindowVisible(handle):
-        bounds = win32.RECT()
-        if win32.GetWindowRect(handle, ctypes.byref(bounds)):
-            rect = Rect(
-                bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top
-            )
+        box = win32.RECT()
+        if win32.GetWindowRect(handle, ctypes.byref(box)):
+            rect = Rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
             return None if rect.is_empty() else rect
     return None
