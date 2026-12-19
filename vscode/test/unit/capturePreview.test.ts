@@ -64,28 +64,28 @@ describe("pinned capture preview", () => {
     expect(CAPTURE_PREVIEW_STYLE).not.toContain("position: fixed");
     expect(CAPTURE_PREVIEW_SCRIPT).not.toMatch(/mouseover|mouseenter|captureHover/);
   });
-  it("folds by default, toggles and restores the choice while keeping empty previews folded", () => {
+  it("folds by default and remembers the choice even without a picture", () => {
     const client = boot({ other: 42 });
     expect(client.get("capture-body").hidden).toBe(true);
+    expect(client.get("capture-summary").textContent).toBe("");
     client.get("capture-toggle").emit("click");
-    expect(client.get("capture-body").hidden).toBe(true);
+    expect(client.get("capture-body").hidden).toBe(false);
+    expect(client.get("capture-empty").textContent).toBe("");
     client.select("submit");
-    client.respond(saved);
-    expect(client.get("capture-summary").textContent).toBe("submit \u00b7 saved 18 min ago");
-    expect(client.get("capture-toggle").getAttribute("aria-expanded")).toBe("false");
-    client.get("capture-toggle").emit("click");
+    client.respond({ message: "Preview not saved: element contains a password field" });
+    expect(client.get("capture-summary").textContent).toBe("no saved picture");
+    expect(client.get("capture-message").textContent).toContain("Preview not saved:");
     expect(client.get("capture-body").hidden).toBe(false);
     expect(client.state()).toEqual({ other: 42, capturePreviewOpen: true });
     const restored = boot(client.state());
-    expect(restored.get("capture-body").hidden).toBe(true);
-    restored.select("submit");
-    restored.respond(saved);
     expect(restored.get("capture-body").hidden).toBe(false);
     restored.get("capture-toggle").emit("click");
     expect(restored.get("capture-body").hidden).toBe(true);
     expect(restored.state().capturePreviewOpen).toBe(false);
-    restored.select();
-    expect(restored.get("capture-summary").textContent).toBe("");
+    restored.select("submit");
+    restored.respond(saved);
+    expect(restored.get("capture-summary").textContent).toBe("submit \u00b7 saved 18 min ago");
+    expect(restored.get("capture-body").hidden).toBe(true);
   });
   it("distinguishes no selection, loading, and a selected element without a saved image", () => {
     const client = boot();

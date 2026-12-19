@@ -76,11 +76,11 @@ export const CAPTURE_PREVIEW_SCRIPT = `
     const source = mode === "element" ? capture?.image : capture?.contextImage;
     const available = validImage(source) && source !== failedSource;
     const hasPicture = !!selection && (validImage(capture?.image) || validImage(capture?.contextImage));
-    const visible = expanded && hasPicture;
+    const visible = expanded;
     body.hidden = !visible;
     toggle.setAttribute("aria-expanded", String(visible));
     toggleLabel.textContent = (visible ? "\u25be" : "\u25b8") + " Preview";
-    summary.textContent = hasPicture && typeof capture?.age === "string" ? selection.qualname.split(".").at(-1) + " \u00b7 saved " + capture.age : "";
+    summary.textContent = hasPicture && typeof capture?.age === "string" ? selection.qualname.split(".").at(-1) + " \u00b7 saved " + capture.age : selection && !hasPicture ? "no saved picture" : "";
     image.hidden = !available;
     empty.hidden = available;
     open.disabled = !available;
@@ -97,7 +97,6 @@ export const CAPTURE_PREVIEW_SCRIPT = `
     if (selection && !open.disabled) window.vscodeApi.postMessage({ type: "openCapture", id: selection.id, view: mode });
   }
   toggle.addEventListener("click", () => {
-    if (!selection || !(validImage(capture?.image) || validImage(capture?.contextImage))) return;
     expanded = !expanded;
     window.vscodeApi.setState({ ...window.vscodeApi.getState?.(), capturePreviewOpen: expanded });
     paint();
