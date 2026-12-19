@@ -28,8 +28,14 @@ export type ManagedRequest =
   | { type: "managedReadVisible"; memberKeys: string[]; scopes?: string[] }
   | { type: "managedCopy"; kind: "value" | "locator" | "export"; memberKey?: string; scope?: string };
 
+/** The groups of the selected object that fold from their headings. */
+export const DISCLOSURES = ["selection", "definitions", "locator"] as const;
+export type Disclosure = (typeof DISCLOSURES)[number];
+
 export type SpyRequest =
   | { type: "errorAction"; action: ErrorAction; failureId: string }
+  /** The user opened or folded a group of the selected object `nodeId`. */
+  | { type: "disclosure"; nodeId: string; name: Disclosure; open: boolean }
   | ManagedRequest
   | { type: "helperRead"; name: string; arguments: number[] }
   | { type: "showProperties" | "propertiesReady" | "upgradePackage" | "selectionRemoved" | "retryPreview" | "resetBasicProperties" }
@@ -71,6 +77,8 @@ export type SpyRequest =
   | { type: "openDefinition"; id: string; index?: number; target?: "override" | "windowOverride" };
 export type SpyResponse =
   | { type: "managedReadComplete" }
+  /** A group the user opened or folded in the other view, for the selected object `nodeId`. */
+  | { type: "disclosure"; nodeId: string; name: Disclosure; open: boolean }
   | { type: "helperReadResult"; nodeId: string; name: string; value?: string | boolean | null; error?: string }
   | { type: "compatibilityBlocked"; message: string; label: string }
   /** Whether the Properties view is visible and ready, so it shows the selected object instead of Spy. */
@@ -209,6 +217,11 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
     return {
       type: message.type as "pick" | "stopPick" | "refresh" | "chooseApp",
     };
+  if (message.type === "disclosure")
+    return typeof message.nodeId === "string" && message.nodeId.length > 0 && message.nodeId.length <= 512 &&
+      DISCLOSURES.includes(message.name as Disclosure) && typeof message.open === "boolean"
+      ? { type: "disclosure", nodeId: message.nodeId, name: message.name as Disclosure, open: message.open }
+      : undefined;
   if (message.type === "addToPage")
     return typeof message.nodeId === "string" && message.nodeId.length > 0 && message.nodeId.length <= 512 &&
       typeof message.code === "string" && message.code.length > 0 && message.code.length <= 100000

@@ -392,7 +392,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.viewSubscriptions = [
       view.webview.onDidReceiveMessage((value) => {
         const message = parseSpyRequest(value);
-        if (message) {
+        if (message?.type === "disclosure") this.relayDisclosure(message, "spy");
+        else if (message) {
           if (message.type !== "managedInvoke") this.trace.message("toHost", message);
           void this.safe(() => this.handle(message));
         }
@@ -452,7 +453,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           if (this.managedSnapshot) void view.webview.postMessage(this.managedSnapshot);
           // Only now can Spy give the selected object to it.
           this.postPropertiesVisibility();
-        } else if (message.type === "errorAction" || message.type.startsWith("managed") || PROPERTIES_REQUESTS.has(message.type)) void this.safe(() => this.handle(message));
+        } else if (message.type === "disclosure") this.relayDisclosure(message, "properties");
+        else if (message.type === "errorAction" || message.type.startsWith("managed") || PROPERTIES_REQUESTS.has(message.type)) void this.safe(() => this.handle(message));
       }),
       view.onDidChangeVisibility(() => {
         this.propertiesShowRequested = false;
@@ -620,6 +622,16 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (this.failureActions.size > 1024) this.failureActions.delete(this.failureActions.keys().next().value as string);
     return id;
   }
+  /** Spy and Properties show the same selected object, so a group opened or folded in one opens or folds in the other. */
+  private relayDisclosure(message: Extract<SpyRequest, { type: "disclosure" }>, from: "spy" | "properties"): void {
+    if (this.disposed || this.tutorialActive() || message.nodeId !== this.selectedNodeId) return;
+    this.trace.message("toHost", message);
+    // Properties replays its history when it opens, so it starts with the choices made in Spy.
+    this.propertiesHistory = this.propertiesHistory.filter((item) => item.type !== "disclosure" || item.name !== message.name);
+    this.propertiesHistory.push(message);
+    if (from === "spy") { if (this.propertiesReady) void this.propertiesView?.webview.postMessage(message); }
+    else if (this.view) void this.view.webview.postMessage(message);
+  }
   private post(message: SpyResponse, tutorial = false, deferManagedSelection = false): void {
     if ((message.type === "children" || message.type === "childrenDiff" || message.type === "wpfDetails") && message.blocked) {
       const nodeId = message.nodeId;
@@ -670,7 +682,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     const locatorTypes = ["suggestion", "suggestionLoading", "suggestionUnavailable"];
     if (message.type === "selectionPending" || message.type === "selected") {
-      if (message.type !== "selectionPending" || !message.keep) this.propertiesHistory = this.propertiesHistory.filter((item) => !["selected", "selectionPending", "pickedObjectGone", "allProperties", "propertiesLoading", "progress", "error", "definitions", ...locatorTypes].includes(item.type));
+      if (message.type !== "selectionPending" || !message.keep) this.propertiesHistory = this.propertiesHistory.filter((item) => !["selected", "selectionPending", "pickedObjectGone", "allProperties", "propertiesLoading", "progress", "error", "definitions", "disclosure", ...locatorTypes].includes(item.type));
       if (message.type === "selectionPending") {
         void this.revealProperties();
         if (!deferManagedSelection) this.managedPanel?.select(message.nodeId);

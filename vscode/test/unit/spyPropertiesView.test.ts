@@ -313,6 +313,45 @@ describe("Spy panel visibility", () => {
   });
 });
 
+describe("Fold choices shared by Spy and Properties", () => {
+  const expanded = (view: ReturnType<typeof open>, id: string) => view.doc.getElementById(id)?.getAttribute("aria-expanded");
+  it("reports each fold with the selected object, from either view", () => {
+    for (const surface of ["spy-view", "properties-view"] as const) {
+      const view = open(surface);
+      view.send(...hostSession());
+      view.doc.querySelector<HTMLButtonElement>("#definitions-toggle")!.click();
+      view.doc.querySelector<HTMLButtonElement>("#selection-toggle")!.click();
+      expect(view.posts.filter((post) => post.type === "disclosure"), surface).toEqual([
+        { type: "disclosure", nodeId: "presenter", name: "definitions", open: false },
+        { type: "disclosure", nodeId: "presenter", name: "selection", open: false },
+      ]);
+      expect(view.errors).toEqual([]);
+    }
+  });
+  it("applies a choice from the other view and keeps it as the object's content arrives", () => {
+    const view = open("properties-view");
+    view.send(...hostSession());
+    expect(expanded(view, "definitions-toggle")).toBe("true");
+    view.send({ type: "disclosure", nodeId: "presenter", name: "definitions", open: false });
+    view.send({ type: "disclosure", nodeId: "presenter", name: "selection", open: false });
+    expect(expanded(view, "definitions-toggle")).toBe("false");
+    expect(view.hiddenReason("#definitions-pane")).toContain("hidden");
+    expect(expanded(view, "selection-toggle")).toBe("false");
+    // New definitions for the same object leave the group as the user left it.
+    view.send(hostSession()[8]);
+    expect(expanded(view, "definitions-toggle")).toBe("false");
+    // A choice made on another object does not apply here.
+    view.send({ type: "disclosure", nodeId: "border", name: "definitions", open: true });
+    expect(expanded(view, "definitions-toggle")).toBe("false");
+    // Nothing is echoed back to the host.
+    expect(view.posts.filter((post) => post.type === "disclosure")).toEqual([]);
+    // Another object starts from its own content again.
+    view.send({ type: "selectionPending", nodeId: "border" }, { type: "selected", nodeId: "border", properties: { ...presenterProperties, ancestors: [windowNode] } }, { type: "definitions", nodeId: "border", state: "ready", definitions: [{ kind: "element", qualname: "Page.border", file: "page.py", line: 2, pages: [], pageCount: 1 }] });
+    expect(expanded(view, "definitions-toggle")).toBe("true");
+    expect(view.errors).toEqual([]);
+  });
+});
+
 describe("Properties sidebar acceptance", () => {
   it("shows aliases and computes ordinals only for loaded WPF siblings", () => {
     const view = open("properties-view");
