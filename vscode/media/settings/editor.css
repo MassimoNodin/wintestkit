@@ -728,20 +728,3 @@ input.invalid:focus {
 .controls.has-problem { flex-wrap: wrap; }
 .controls.has-problem > .configuration-guidance,
 .controls.has-problem > .configuration-raw { flex: 0 0 100%; text-align: left; }
-
-/* Source and guidance follow their control and wrap onto their own line. */
-.controls { flex-wrap: wrap; }
-.controls .warning,
-.controls .local-winner,
-.controls .value-note { flex-basis: 100%; margin: 2px 0 0; line-height: 1.5; }
-.local-winner, .value-note { color: var(--muted); }
-.local-winner strong { color: var(--vscode-foreground); margin-right: 6px; }
-.source-chip { border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; color: var(--muted); white-space: nowrap; }
-
-.path-control { position: relative; display: flex; flex: 1; min-width: 0; }
-.path-control input:not(:focus) { color: transparent; }
-.path-shortened { position: absolute; inset: 0; display: flex; align-items: center; padding: 6px 8px; overflow: hidden; white-space: nowrap; pointer-events: none; font: 12px var(--mono); color: var(--vscode-input-foreground); }
-.path-control input:focus + .path-shortened { display: none; }
-
-.path-control input.invalid, .path-control input.configuration-invalid { color: var(--vscode-input-foreground); }
-.path-control input.invalid + .path-shortened, .path-control input.configuration-invalid + .path-shortened { display: none; }

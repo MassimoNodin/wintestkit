@@ -171,14 +171,6 @@
   function display(value) {
     return typeof value === "object" ? JSON.stringify(value) : String(value);
   }
-  function compactValue(value) {
-    const text = display(value);
-    if (typeof value !== "string" || text.length <= 40 || !/[\\/]/.test(text)) return text;
-    const parts = text.split(/[\\/]/);
-    const prefix = parts[0] || "";
-    const separator = text.includes("\\") ? "\\" : "/";
-    return prefix + separator + "\u2026" + separator + parts.slice(-2).join(separator);
-  }
   // A setting counts as modified when its value differs from what it would be without this file:
   // in User Settings the default or the repository value, in Repository Settings the default (what
   // the file's setting is a change from, whatever a user overrides on their machine). A value equal
@@ -320,7 +312,6 @@
       input.placeholder =
         field.placeholder[state.scope === "local" ? "user" : "repository"];
     if (invalid.has(field.key) && !view.locked) markInvalid(input, field.key);
-    input.title = input.value;
     renderedValues.set(input, input.value);
     input.onchange = () => {
       const remove = !input.value.trim();
@@ -334,13 +325,6 @@
       }
       change(field, input.value, remove);
     };
-    if (field.key === "app.path" && input.value && compactValue(input.value) !== input.value) {
-      const wrap = element("div", "path-control");
-      const shortened = element("span", "path-shortened", compactValue(input.value));
-      shortened.title = input.value;
-      wrap.append(input, shortened);
-      return [wrap, input];
-    }
     return [input, input];
   }
   function numberControl(field, view) {
@@ -577,13 +561,6 @@
     const needed = state.fields?.find((item) => item.key === field.requires);
     return "Turn on “" + (needed?.label ?? field.requires) + "” first.";
   }
-  // What a repository-only setting stands at, in words: a boolean with its own two sentences says
-  // them, anything else shows the repository's value (an empty list as "none").
-  function standingText(field, value) {
-    if (field.standing && typeof value === "boolean") return value ? field.standing.on : field.standing.off;
-    const empty = value === "" || (Array.isArray(value) && value.length === 0);
-    return "Repository value: " + (empty ? "none" : compactValue(value));
-  }
   // A repository-wide decision seen from User Settings: its current value and a way to the place it
   // is changed.
   function repositoryDecisionRow(field) {
@@ -596,13 +573,13 @@
     const description = element("p", "description", field.description.user);
     description.id = field.key + "-description";
     info.append(description);
-    const shared = state.repository?.[field.key] ?? field.default ?? "";
+    const shared = state.repository?.[field.key] === true;
     const met = requirementMet(field);
     const standing = element(
       "p",
       "description",
       met
-        ? standingText(field, shared)
+        ? "Currently " + (shared ? "shared in the repository." : "not shared: kept on each machine and ignored by Git.")
         : requirementNote(field),
     );
     standing.id = field.key + (met ? "-current" : "-requires");
@@ -617,10 +594,7 @@
     open.onclick = () => post({ type: "scope", scope: "shared", focus: field.key });
     open.append(gitMark());
     const controls = element("div", "controls");
-    const source = element("span", "source-chip", "Repository only");
-    source.id = field.key + "-source";
-    controls.append(source, open);
-    row.id = field.key + "-row";
+    controls.append(open);
     row.append(info, controls);
     return row;
   }
@@ -662,7 +636,6 @@
       ids.push(description.id);
       info.append(description);
     }
-    const notes = [];
     if (
       field.key === "app.path" &&
       inShared &&
@@ -676,7 +649,7 @@
       );
       machine.id = field.key + "-machine-warning";
       ids.push(machine.id);
-      notes.push(machine);
+      info.append(machine);
     }
     if (field.preference && state.preferences[field.key].scope === "workspace") {
       const note = element("p", "description", "This workspace only");
@@ -692,17 +665,22 @@
     }
     const overriddenBy = inShared && explicit ? state.user?.[field.key] : undefined;
     if (overriddenBy !== undefined) {
-      const warning = element("p", "local-winner");
+      const warning = element("p", "warning");
       warning.id = field.key + "-warning";
-      warning.append(element("strong", "", "On this machine"));
-      const value = element("span", "", " Your user setting uses " + compactValue(overriddenBy) + " instead. ");
-      value.title = display(overriddenBy);
-      warning.append(value);
-      const open = element("button", "link", "Open");
+      warning.append(
+        element(
+          "span",
+          "",
+          "⚠ Overridden in your User Settings (" +
+            display(overriddenBy) +
+            "). ",
+        ),
+      );
+      const open = element("button", "link", "Open User Settings");
       open.id = field.key + "-open-user";
-      open.onclick = () => post({ type: "scope", scope: "local", focus: field.key });
+      open.onclick = () => post({ type: "scope", scope: "local" });
       warning.append(open);
-      notes.push(warning);
+      info.append(warning);
     }
     const [node, primary] = control(field, view);
     const problem = state.problem;
@@ -728,7 +706,7 @@
     if (ids.length) primary.setAttribute("aria-describedby", ids.join(" "));
     if (node === primary && primary.tagName !== "INPUT")
       primary.setAttribute("aria-labelledby", label.id);
-    const controls = element("div", "controls" + (unset || gated ? " locked" : ""));
+    const controls = element("div", "controls" + (locked ? " locked" : ""));
     controls.append(node);
     if (field.preference && state.preferences[field.key].scope) {
       const reset = element("button", "action-button", "Reset to default");
@@ -764,33 +742,10 @@
       controls.className += " has-problem";
       controls.append(...problemNotes);
     }
-    if (!inRepository) {
-      const source = element("span", "source-chip", inShared ? (explicit ? "Repository" : "Default") : (explicit || field.localOnly || field.preference ? "This machine" : "Default"));
-      source.id = field.key + "-source";
-      controls.append(source);
-    }
-    if (inRepository) {
-      const chip = element("span", "source-chip", usingRepository ? "From repository" : "This machine");
-      chip.id = field.key + "-source";
-      controls.append(chip);
-      if (!usingRepository) {
-        const repository = element("p", "value-note", "Repository says: " + compactValue(state.repository[field.key]));
-        repository.id = field.key + "-repository-value";
-        repository.title = display(state.repository[field.key]);
-        notes.push(repository);
-      }
-      const action = element("button", "action-button", usingRepository ? "Override on this machine" : "Use repository value");
-      action.id = field.key + (usingRepository ? "-override" : "-use-repository");
-      action.disabled = gated;
-      action.onclick = () => usingRepository
-        ? change(field, rawOf(field, state.repository[field.key]), false)
-        : change(field, "", true);
-      controls.append(action);
-    }
-    if (notes.length) controls.append(...notes);
-    if (unset && !gated) controls.append(coverButton(field, true));
+    if (locked && !gated) controls.append(coverButton(field, unset));
     row.append(info, controls);
     if (inShared && !unset) row.append(repositoryTab(field, "remove"));
+    else if (inRepository && !usingRepository) row.append(repositoryTab(field, "restore"));
     // A diagram only makes sense while the setting can be edited.
     const preview = locked ? undefined : previews[field.key];
     if (preview) {
