@@ -235,6 +235,64 @@ describe("editor lens model", () => {
     expect(failed.tooltip).toBe("boom");
     expect(failed.command).toBe("wintestkit.runFlow");
   });
+  it("explains a failed flow in its lens and adds the actions that apply", () => {
+    const result: DiscoveryResult = {
+      version: 1,
+      root: "C:/demo",
+      errors: [],
+      pages: [],
+      tests: [],
+      flows: [
+        {
+          id: "flows/tour.py::tour",
+          file: "C:/demo/flows/tour.py",
+          name: "tour",
+          range: range(3),
+          nameRange: range(3),
+          runnable: true,
+        },
+      ],
+    };
+    const lensesFor = (status: FlowStatus) =>
+      buildLenses(result, "C:/demo/flows/tour.py", new Map(), () => status);
+    const failed = lensesFor({
+      status: "failed",
+      durationMs: 1,
+      message: "ElementNotFoundError: secret",
+      failure: {
+        kind: "element_not_found",
+        summary: "print_button wasn't found.",
+        next: "Check its locator.",
+        line: 53,
+        page: { name: "PrintPage", file: "C:/demo/pages/print.py", line: 12 },
+      },
+    });
+    expect(failed.map((lens) => lens.title)).toEqual([
+      "$(error)\u00a0\u00a0Flow failed at line 53: print_button wasn't found",
+      "$(go-to-file)\u00a0\u00a0Open definition",
+      "$(debug-rerun)\u00a0\u00a0Run again",
+    ]);
+    expect(failed[0].tooltip).toBe("print_button wasn't found. Check its locator.");
+    expect(failed[1]).toMatchObject({
+      command: "vscode.open",
+      open: { file: "C:/demo/pages/print.py", line: 12 },
+    });
+    expect(failed[2]).toMatchObject({
+      command: "wintestkit.runFlow",
+      args: [{ file: "C:/demo/flows/tour.py", name: "tour" }],
+    });
+    const checked = lensesFor({
+      status: "failed",
+      durationMs: 1,
+      failure: { kind: "check_failed", summary: "The total is wrong.", line: 7 },
+    });
+    expect(checked.map((lens) => lens.title)).toEqual([
+      "$(error)\u00a0\u00a0Flow failed at line 7: The total is wrong",
+      "$(debug-rerun)\u00a0\u00a0Run again",
+    ]);
+    // Without an explanation from the server the old lens stays.
+    expect(lensesFor({ status: "failed", durationMs: 1, message: "boom" })).toHaveLength(1);
+  });
   it("formats detailed diagnostics without losing candidate mismatches", () => {
     const text = formatDiagnostic({
       kind: "not_found",

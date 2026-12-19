@@ -71,6 +71,13 @@ is focused, and app actions refresh the visible Spy.
   against the running application and shows **Running flow…**, **Flow passed** or **Flow failed**.
   If the application isn't running, you get an error instead of a launch prompt. Flows can take
   minutes; the request waits up to ten minutes.
+  When a flow stops, the notice says where and why, for example `tour stopped at line 53:
+  print_button wasn't found.`, with buttons that fit the problem: **Open definition** (the page
+  that declares the missing element or window), **Open line**, **Start the app** or **Details**.
+  The lens reads `Flow failed at line 53: print_button wasn't found` and is followed by **Open
+  definition** and **Run again**, and the line itself is marked `✕ stopped here: not found` until
+  you run the flow again, edit that file or close it. A flow parameter is checked as you type it, so
+  a flow never starts with a value of the wrong type.
 
 Highlight and Check show progress and their latest result directly in the CodeLens: **Highlighting…** /
 **Checking…**, then **Highlighted** / **Check: Found**, **Not found**, **multiple matches**, or **Failed**.

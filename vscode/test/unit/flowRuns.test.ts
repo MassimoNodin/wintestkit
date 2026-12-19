@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   log: vi.fn(),
   logError: vi.fn(),
   input: vi.fn(),
+  showDocument: vi.fn(),
+  readConfiguration: vi.fn(),
   flows: [] as unknown[],
 }));
 vi.mock("vscode", () => ({
@@ -40,7 +42,14 @@ vi.mock("vscode", () => ({
     executeCommand: mocks.executeCommand,
   },
   Uri: { file: (file: string) => ({ fsPath: file }) },
+  Position: class {
+    constructor(readonly line: number, readonly character: number) {}
+  },
+  Range: class {
+    constructor(readonly start: unknown, readonly end: unknown) {}
+  },
   window: {
+    showTextDocument: mocks.showDocument,
     showInformationMessage: mocks.info,
     showErrorMessage: mocks.error,
     setStatusBarMessage: mocks.status,
@@ -48,9 +57,10 @@ vi.mock("vscode", () => ({
   },
 }));
 vi.mock("../../src/settings/files", () => ({
-  readConfiguration: vi.fn(async () => ({ launch: "per-test" })),
+  readConfiguration: mocks.readConfiguration,
 }));
 vi.mock("../../src/testing/saveSources", () => ({ saveExecutionSources: vi.fn() }));
+import path from "node:path";
 import { FlowRuns, flowKey } from "../../src/editor/flowRuns";
 import { saveExecutionSources } from "../../src/testing/saveSources";
 
@@ -61,6 +71,7 @@ const run = () => mocks.commands.get("wintestkit.runFlow")!(target);
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(saveExecutionSources).mockResolvedValue(true);
+  mocks.readConfiguration.mockResolvedValue({ launch: "per-test" });
   mocks.commands.clear();
   mocks.flows = [];
   mocks.error.mockResolvedValue(undefined);
@@ -161,6 +172,116 @@ describe("flow runs", () => {
     expect(mocks.show).toHaveBeenCalled();
     expect(mocks.log).toHaveBeenCalledWith("Flow tour failed: AssertionError: boom");
     expect(flows.states.get(flowKey(target))?.status).toBe("failed");
+  });
+  describe("a failure the server explains", () => {
+    const failed = (failure: Record<string, unknown>) => ({
+      status: "failed",
+      durationMs: 3,
+      message: "ElementNotFoundError: raw text with value hunter2",
+      failure,
+    });
+    const page = { name: "PrintPage", file: "pages/print.py", line: 12 };
+    it("says where it stopped and why, with the buttons for a missing element", async () => {
+      mocks.request.mockResolvedValue(
+        failed({ kind: "element_not_found", summary: "print_button wasn't found.", next: "Check its locator.", line: 53, page }),
+      );
+      await run();
+      expect(mocks.error).toHaveBeenCalledWith(
+        "tour stopped at line 53: print_button wasn't found. Check its locator.",
+        "Open definition",
+        "Details",
+      );
+      expect(JSON.stringify(mocks.error.mock.calls)).not.toContain("hunter2");
+    });
+    it("opens the page definition from its project-relative path", async () => {
+      mocks.request.mockResolvedValue(failed({ kind: "ambiguous", summary: "ok matches 2 elements.", page }));
+      mocks.error.mockResolvedValue("Open definition");
+      await run();
+      expect(mocks.showDocument).toHaveBeenCalledWith(
+        { fsPath: path.resolve("/project", "pages/print.py") },
+        { selection: { start: { line: 11, character: 0 }, end: { line: 11, character: 0 } } },
+      );
+    });
+    it("keeps the flow's state with real paths for the lens and the line mark", async () => {
+      mocks.request.mockResolvedValue(
+        failed({ kind: "check_failed", summary: "The total is wrong.", file: "flows/tour.py", line: 7 }),
+      );
+      await run();
+      const state = flows.states.get(flowKey(target));
+      expect(state).toMatchObject({
+        status: "failed",
+        failure: { file: path.resolve("/project", "flows/tour.py"), line: 7 },
+      });
+    });
+    it("a failed check opens its line, and offers no diagnostics", async () => {
+      mocks.request.mockResolvedValue(
+        failed({ kind: "check_failed", summary: "The total is wrong.", file: "flows/tour.py", line: 7 }),
+      );
+      mocks.error.mockResolvedValue("Open line");
+      await run();
+      expect(mocks.error).toHaveBeenCalledWith("tour stopped at line 7: The total is wrong.", "Open line", "Details");
+      expect(mocks.showDocument).toHaveBeenCalledWith(
+        { fsPath: path.resolve("/project", "flows/tour.py") },
+        { selection: { start: { line: 6, character: 0 }, end: { line: 6, character: 0 } } },
+      );
+    });
+    it("offers to start an app that isn't running", async () => {
+      mocks.readConfiguration.mockResolvedValue({ "app.process": "calc.exe" });
+      mocks.request.mockResolvedValue(
+        failed({ kind: "app_not_running", summary: "calc isn't running.", next: "Start calc, then run the flow again." }),
+      );
+      mocks.error.mockResolvedValue("Start calc");
+      await run();
+      expect(mocks.error).toHaveBeenCalledWith(
+        "tour stopped: calc isn't running. Start calc, then run the flow again.",
+        "Start calc",
+        "Details",
+      );
+      expect(mocks.executeCommand).toHaveBeenCalledWith("wintestkit.launchAppStrict", { resourceUri: project.root });
+    });
+    it("does not offer to start an app in attach mode", async () => {
+      mocks.readConfiguration.mockResolvedValue({ launch: "attach", "app.process": "calc.exe" });
+      mocks.request.mockResolvedValue(failed({ kind: "app_not_running", summary: "calc isn't running." }));
+      await run();
+      expect(mocks.error).toHaveBeenCalledWith("tour stopped: calc isn't running.", "Details");
+    });
+    it("an unexplained stop opens its line, the log or diagnostics", async () => {
+      mocks.request.mockResolvedValue(
+        failed({ kind: "other", summary: "tour stopped at line 9.", file: "flows/tour.py", line: 9 }),
+      );
+      mocks.error.mockResolvedValue("Save diagnostics");
+      await run();
+      expect(mocks.error).toHaveBeenCalledWith("tour stopped at line 9.", "Open line", "Details", "Save diagnostics");
+      expect(mocks.executeCommand).toHaveBeenCalledWith("wintestkit.saveDiagnostics");
+    });
+    it("Details opens the log", async () => {
+      mocks.request.mockResolvedValue(failed({ kind: "window_not_found", summary: "The Print window wasn't found." }));
+      mocks.error.mockResolvedValue("Details");
+      await run();
+      expect(mocks.error).toHaveBeenCalledWith("tour stopped: The Print window wasn't found.", "Details");
+      expect(mocks.show).toHaveBeenCalled();
+    });
+  });
+  describe("flow arguments", () => {
+    it("checks a number in the input box and never starts with a bad one", async () => {
+      mocks.flows = [{ name: "tour", file: target.file, parameters: [{ name: "count", type: "int", required: true }] }];
+      mocks.input.mockResolvedValueOnce("abc");
+      await run();
+      const options = mocks.input.mock.calls[0][0] as { validateInput: (text: string) => string | undefined };
+      expect(options.validateInput("abc")).toBe("Enter a whole number, like 3.");
+      expect(options.validateInput("3")).toBeUndefined();
+      expect(mocks.error).not.toHaveBeenCalled();
+      expect(mocks.request).not.toHaveBeenCalled();
+    });
+    it("asks for a decimal number the same way", async () => {
+      mocks.flows = [{ name: "tour", file: target.file, parameters: [{ name: "ratio", type: "float", required: false }] }];
+      mocks.input.mockResolvedValueOnce(undefined);
+      await run();
+      const options = mocks.input.mock.calls[0][0] as { validateInput: (text: string) => string | undefined };
+      expect(options.validateInput("x")).toBe("Enter a number, like 1.5.");
+      expect(options.validateInput("")).toBeUndefined();
+      expect(options.validateInput("1.5")).toBeUndefined();
+    });
   });
   it("offers to launch a stopped app and retries the flow", async () => {
     mocks.request

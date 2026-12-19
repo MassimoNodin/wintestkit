@@ -17,6 +17,7 @@ import { CheckDecorations, CheckResultsStore } from "./editor/decorations";
 import { HighlightCommands } from "./editor/highlightCommands";
 import { PagePresenceStore } from "./editor/pagePresence";
 import { FlowRuns } from "./editor/flowRuns";
+import { FlowFailureMarks } from "./editor/flowMarks";
 import { CheckAfterFlow } from "./editor/checkAfterFlow";
 import { ProjectSweep } from "./editor/projectSweep";
 import { TestController } from "./testing/controller";
@@ -274,6 +275,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     lenses,
     checks,
     new CheckDecorations(checks),
+    new FlowFailureMarks(flows),
     new HighlightCommands(projects, discovery, servers, checks, log, preferences),
     elementPreviews,
     new RelocationActions(checks),

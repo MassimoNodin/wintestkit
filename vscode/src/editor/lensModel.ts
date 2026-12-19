@@ -7,6 +7,7 @@ import type {
   Matcher,
   WindowLocatorData,
 } from "../protocol/generated";
+import { failureLensText, failureTooltip } from "./flowFailure";
 
 export interface LensSpec {
   line: number;
@@ -14,6 +15,8 @@ export interface LensSpec {
   command: string;
   args: unknown[];
   tooltip: string;
+  /** Opens this 1-based line of a file; the provider turns it into the arguments of `vscode.open`. */
+  open?: { file: string; line: number };
 }
 export type ElementAction = "highlight" | "check";
 export type ActionStatus = ElementHighlightResult | { status: "running" };
@@ -23,8 +26,9 @@ export type FlowStatus = FlowRunResult | { status: "running" };
 function flowLabel(status?: FlowStatus): string {
   if (!status) return "$(play) Run flow";
   if (status.status === "running") return "$(loading~spin) Running flow…";
-  return status.status === "passed"
-    ? "$(pass-filled) Flow passed"
+  if (status.status === "passed") return "$(pass-filled) Flow passed";
+  return status.failure
+    ? "$(error) " + failureLensText(status.failure)
     : "$(error) Flow failed";
 }
 
@@ -250,13 +254,39 @@ export function buildLenses(
   for (const flow of discovery.flows ?? []) {
     if (!flow.runnable || normalize(flow.file) !== normalize(file)) continue;
     const status = flowStatus(flow.file, flow.name);
+    const failed = status?.status === "failed" ? status : undefined;
+    const failure = failed?.failure;
+    // A failure the server explained shows its plain summary, never the raw error text.
+    const tooltip = failure
+      ? failureTooltip(failure)
+      : failed?.message;
     add(
       flow.range.start.line,
       flowLabel(status),
       "wintestkit.runFlow",
       { file, name: flow.name },
-      (status && status.status !== "running" ? status.message : undefined) ??
-        "Run " + flow.name + " with the running application",
+      tooltip ?? "Run " + flow.name + " with the running application",
+    );
+    if (!failure) continue;
+    const locatorKind =
+      failure.kind === "element_not_found" ||
+      failure.kind === "ambiguous" ||
+      failure.kind === "window_not_found";
+    if (locatorKind && failure.page)
+      lenses.push({
+        line: flow.range.start.line,
+        title: "$(go-to-file)\u00a0\u00a0Open definition",
+        command: "vscode.open",
+        args: [],
+        tooltip: "Open " + failure.page.name,
+        open: { file: failure.page.file, line: failure.page.line },
+      });
+    add(
+      flow.range.start.line,
+      "$(debug-rerun) Run again",
+      "wintestkit.runFlow",
+      { file, name: flow.name },
+      "Run " + flow.name + " again",
     );
   }
   return lenses;
