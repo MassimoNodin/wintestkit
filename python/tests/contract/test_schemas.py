@@ -118,6 +118,15 @@ def definition_examples() -> dict[str, dict[str, Any]]:
         "LocatorData": discovery["pages"][0]["elements"][0]["locator"],
         "Mismatch": {"property": "name", "expected": "Sign in", "actual": "OK"},
         "Candidate": diagnostic["candidates"][0],
+        "PageLocation": {"name": "Dialog", "file": "C:/project/dialog.py", "line": 1},
+        "Move": {
+            "kind": "element",
+            "attribute": "ok",
+            "owner": "Home",
+            "file": "C:/project/home.py",
+            "line": 3,
+            "endLine": 5,
+        },
         "Relocation": RELOCATION,
         "Diagnostic": diagnostic,
         "ErrorInfo": {

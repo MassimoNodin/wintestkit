@@ -404,3 +404,105 @@ def test_instance_window_reflects_the_mount_override() -> None:
     assert first.plain.window is None
     standalone = NoWindow(app, window=Window("Name", "Own"))
     assert standalone.window.locator.title == "Own"  # type: ignore[attr-defined]
+
+
+class MultilinePage(Page):
+    window = Window("Name", "Customer")
+    moved = Element(
+        "AutomationId",
+        "Street",
+    )
+
+
+def test_destination_and_multiline_move(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wintestkit.engine.diagnose import PageLocation
+
+    destination = PageLocation("EditCustomer", str(Path(__file__).resolve()), 1)
+    monkeypatch.setattr(
+        model,
+        "_destination_pages",
+        lambda app, hits, deadline: {id(hit.window_element): destination for hit in hits},
+    )
+    error = fail(MultilinePage(build_app()).moved)
+    move = error.diagnostic.move
+    assert move is not None
+    assert (move.kind, move.attribute, move.owner) == ("element", "moved", "MultilinePage")
+    assert move.end_line == move.line + 3
+    assert "the EditCustomer page describes that window" in str(error)
+    assert "move `moved` to EditCustomer" in str(error)
+    assert Diagnostic.from_dict(error.diagnostic.to_dict()) == error.diagnostic
+
+
+def test_component_failures_share_mount_move(monkeypatch: pytest.MonkeyPatch) -> None:
+    from wintestkit.engine.diagnose import PageLocation
+
+    destination = PageLocation("EditCustomer", str(Path(__file__).resolve()), 1)
+    monkeypatch.setattr(
+        model,
+        "_destination_pages",
+        lambda app, hits, deadline: {id(hit.window_element): destination for hit in hits},
+    )
+    page = Home(build_app())
+    first = fail(page.address.street).diagnostic
+    second = fail(page.address.root).diagnostic
+    assert first.move == second.move
+    assert first.move is not None
+    assert (first.move.kind, first.move.attribute, first.move.owner) == ("mount", "address", "Home")
+    assert "move `address = AddressBox()` to EditCustomer" in first.hint
+    assert Diagnostic.from_dict(first.to_dict()) == first
+
+
+def test_page_matching_requires_exactly_one_match(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from types import SimpleNamespace
+
+    from wintestkit import discovery
+
+    class Destination(Page):
+        window = Window("Name", "Edit Customer")
+
+    class Duplicate(Page):
+        window = Window("Name", "Edit Customer")
+
+    entry = lambda name: SimpleNamespace(  # noqa: E731
+        name=name,
+        file=str(tmp_path / "pages.py"),
+        name_range=SimpleNamespace(start=SimpleNamespace(line=4)),
+    )
+    entries = [entry("Destination")]
+    monkeypatch.setattr(discovery, "discover", lambda root: SimpleNamespace(pages=entries))
+    monkeypatch.setattr(
+        targets.ModuleLoader,
+        "pages_in",
+        lambda self, file: {
+            "Destination": Destination,
+            "Duplicate": Duplicate,
+        },
+    )
+    app = build_app()
+    hit = relocate.find_elsewhere(app, Locator(automation_id="Street"))[0]
+    found = model._destination_pages(app, [hit], relocate.new_deadline())
+    assert found[id(hit.window_element)].name == "Destination"
+    entries.append(entry("Duplicate"))
+    assert model._destination_pages(app, [hit], relocate.new_deadline()) == {}
+    entries.clear()
+    assert model._destination_pages(app, [hit], relocate.new_deadline()) == {}
+
+
+def test_destination_discovers_page_in_another_file(tmp_path: Path) -> None:
+    from wintestkit import runtime
+
+    (tmp_path / "dialogs.py").write_text(
+        "from wintestkit import Page, Window\n"
+        "class EditCustomer(Page):\n"
+        '    window = Window("Name", "Edit Customer")\n',
+        encoding="utf-8",
+    )
+    app = build_app()
+    hit = relocate.find_elsewhere(app, Locator(automation_id="Street"))[0]
+    with runtime.config_scope(load_config(tmp_path)):
+        found = model._destination_pages(app, [hit], relocate.new_deadline())
+    assert found[id(hit.window_element)].name == "EditCustomer"
+    assert found[id(hit.window_element)].line == 2
+    assert found[id(hit.window_element)].file == str((tmp_path / "dialogs.py").resolve())

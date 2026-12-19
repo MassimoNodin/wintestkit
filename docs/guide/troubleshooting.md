@@ -72,9 +72,9 @@ it found it. Nothing found there is ever used for the action: the test still fai
 
 ```text
 No element matches Edit#Street in Window "Customer" (waited 5.0s)
-  → found in another window: Window "Edit Customer" › Group #AddressBox "Address" › Edit #Street "Street"
-  → the component root Home.address.root (AddressBox) was found in: Window "Edit Customer"
-  hint: the box moved — move `address = AddressBox()` (pages/home.py:12) to the page for that window, or set its window
+  → found in another window: Window "Edit Customer" › Group #AddressBox "Address" › Edit #Street "Street" (the EditCustomer page describes that window)
+  → the component root Home.address.root (AddressBox) was found in: Window "Edit Customer" (the EditCustomer page describes that window)
+  hint: move `address = AddressBox()` to EditCustomer (pages/customer.py)
   declared: pages/components/address.py:9
 ```
 
@@ -84,7 +84,9 @@ No element matches Edit#Street in Window "Customer" (waited 5.0s)
   the whole box moved. Move the mount line (`address = AddressBox()`, shown as `hint`) to the page
   of that window, or give the mount `window=Window(...)`. Tests and the component stay as they
   are.
-- `declared` points at the line that defines the element, `hint` at the mount.
+- `declared` points at the line that defines the element. When exactly one project page describes
+  the destination window, the diagnostic names that page and its file; otherwise it leaves the
+  destination page unspecified.
 - If the element is found in the window it is declared for, but under a different container, the
   output says so and the window is not repeated in the path. The container locator is wrong, not
   the window:

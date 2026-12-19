@@ -121,6 +121,55 @@ class Candidate:
 
 
 @dataclass(frozen=True)
+class PageLocation:
+    name: str
+    file: str
+    line: int
+
+    def to_dict(self) -> dict[str, Any]:
+        __tracebackhide__ = True
+        return {"name": self.name, "file": self.file, "line": self.line}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> PageLocation:
+        __tracebackhide__ = True
+        return cls(data["name"], data["file"], data["line"])
+
+
+@dataclass(frozen=True)
+class Move:
+    kind: Literal["element", "mount"]
+    attribute: str
+    owner: str
+    file: str
+    line: int
+    end_line: int
+
+    def to_dict(self) -> dict[str, Any]:
+        __tracebackhide__ = True
+        return {
+            "kind": self.kind,
+            "attribute": self.attribute,
+            "owner": self.owner,
+            "file": self.file,
+            "line": self.line,
+            "endLine": self.end_line,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Move:
+        __tracebackhide__ = True
+        return cls(
+            data["kind"],
+            data["attribute"],
+            data["owner"],
+            data["file"],
+            data["line"],
+            data["endLine"],
+        )
+
+
+@dataclass(frozen=True)
 class Relocation:
     """Where an element (or the root of its component) was found instead.
 
@@ -133,6 +182,7 @@ class Relocation:
     window: str
     path: str
     same_window: bool = False
+    page: PageLocation | None = None
 
     def to_dict(self) -> dict[str, Any]:
         __tracebackhide__ = True
@@ -144,12 +194,21 @@ class Relocation:
         }
         if self.same_window:
             data["sameWindow"] = True
+        if self.page is not None:
+            data["page"] = self.page.to_dict()
         return data
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Relocation:
         __tracebackhide__ = True
-        return cls(d["kind"], d["target"], d["window"], d["path"], bool(d.get("sameWindow", False)))
+        return cls(
+            d["kind"],
+            d["target"],
+            d["window"],
+            d["path"],
+            bool(d.get("sameWindow", False)),
+            PageLocation.from_dict(d["page"]) if d.get("page") else None,
+        )
 
 
 @dataclass(frozen=True)
@@ -166,6 +225,7 @@ class Diagnostic:
     relocations: tuple[Relocation, ...] = ()
     hint: str | None = None
     declared: str | None = None
+    move: Move | None = None
 
     def to_dict(self) -> dict[str, Any]:
         __tracebackhide__ = True
@@ -185,6 +245,8 @@ class Diagnostic:
             data["hint"] = self.hint
         if self.declared is not None:
             data["declared"] = self.declared
+        if self.move is not None:
+            data["move"] = self.move.to_dict()
         return data
 
     @classmethod
@@ -201,6 +263,7 @@ class Diagnostic:
             relocations=tuple(Relocation.from_dict(r) for r in d.get("relocations", ())),
             hint=d.get("hint"),
             declared=d.get("declared"),
+            move=Move.from_dict(d["move"]) if d.get("move") else None,
         )
 
     def relocation_lines(self) -> list[str]:
@@ -216,9 +279,15 @@ class Diagnostic:
                     f"  → found in the same window under a different container: {found.path}"
                 )
             elif found.kind == "element":
-                lines.append(f"  → found in another window: {found.path}")
+                suffix = (
+                    f" (the {found.page.name} page describes that window)" if found.page else ""
+                )
+                lines.append(f"  → found in another window: {found.path}{suffix}")
             else:
-                roots.setdefault(found.target, []).append(found.window)
+                suffix = (
+                    f" (the {found.page.name} page describes that window)" if found.page else ""
+                )
+                roots.setdefault(found.target, []).append(found.window + suffix)
         for target, windows in roots.items():
             where = ", ".join(dict.fromkeys(windows))
             lines.append(f"  → the component root {target} was found in: {where}")
