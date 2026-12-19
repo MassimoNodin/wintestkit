@@ -25,11 +25,15 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from wintestkit import runtime
 from wintestkit.config import WtkConfig
-from wintestkit.discovery import EXCLUDED_DIRS
+from wintestkit.discovery import EXCLUDED_DIRS, PageEntry, discover
 from wintestkit.errors import (
     AmbiguousElementError,
+    AppNotRunningError,
+    ElementNotFoundError,
+    ExpectationError,
     InspectorError,
     LocatorError,
+    WindowNotFoundError,
     WtkError,
 )
 
@@ -162,17 +166,39 @@ class CheckResult(ElementResult):
 
 
 @dataclass
+class FlowFailure:
+    kind: str
+    summary: str
+    next: str | None = None
+    element: str | None = None
+    page: dict[str, Any] | None = None
+    file: str | None = None
+    line: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"kind": self.kind, "summary": self.summary}
+        for key in ("next", "element", "page", "file", "line"):
+            value = getattr(self, key)
+            if value is not None:
+                data[key] = value
+        return data
+
+
+@dataclass
 class FlowResult:
     """Outcome of running one flow (mirrors the protocol ``FlowRunResult``)."""
 
     status: str
     duration_ms: float
     message: str | None = None
+    failure: FlowFailure | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"status": self.status, "durationMs": round(self.duration_ms, 1)}
         if self.message is not None:
             data["message"] = self.message
+        if self.failure is not None:
+            data["failure"] = self.failure.to_dict()
         return data
 
 
@@ -1004,6 +1030,175 @@ def _page_presence(app: App, loader: ModuleLoader, file: Path, name: str) -> Pre
     return found()
 
 
+class FlowArgumentError(TargetError):
+    """A flow argument the editor passed cannot be used; the message says so in plain words."""
+
+
+_MAX_SUMMARY = 120
+_ARGUMENT_WORDS = {
+    str: "text",
+    int: "a whole number",
+    float: "a number",
+    bool: "true or false",
+}
+
+
+def _short_name(reference: str) -> str:
+    return reference.split("[", 1)[0].rpartition(".")[2]
+
+
+def _defining_page(root: Path, subject: str) -> dict[str, Any] | None:
+    """The one page class that declares the element ``subject`` names, or ``None``.
+
+    ``subject`` is ``Page.element`` or ``Page.mount.element``; a mount leads to the component
+    that declares the element, and an element may come from a base page.
+    """
+    parts = subject.split(".")
+    if len(parts) < 2:
+        return None
+    pages = discover(root).pages
+
+    def unique(matches: list[PageEntry]) -> PageEntry | None:
+        return matches[0] if len(matches) == 1 else None
+
+    def lineage(entry: PageEntry) -> list[PageEntry]:
+        found = [entry]
+        index = 0
+        while index < len(found) and len(found) < 20:
+            for base in found[index].bases:
+                parent = unique([p for p in pages if p.name == _short_name(base)])
+                if parent is not None and parent not in found:
+                    found.append(parent)
+            index += 1
+        return found
+
+    entry = unique([page for page in pages if page.name == parts[0]])
+    for mount in parts[1:-1]:
+        if entry is None:
+            return None
+        children = {c.name: c for owner in lineage(entry) for c in owner.children}
+        child = children.get(mount)
+        entry = unique([p for p in pages if p.id == child.page_id]) if child else None
+    if entry is None:
+        return None
+    owners = [o for o in lineage(entry) if any(e.name == parts[-1] for e in o.elements)]
+    if not owners:
+        return None
+    owner = owners[0]
+    file = Path(owner.file).resolve().relative_to(root.resolve())
+    return {"name": owner.name, "file": file.as_posix(), "line": owner.name_range.start.line + 1}
+
+
+def _first_sentence_line(text: str) -> str:
+    """The first line of a message, without its ``Details:`` part."""
+    return text.split("Details:", 1)[0].strip().split("\n", 1)[0].strip()
+
+
+def _shorten(text: str, limit: int = _MAX_SUMMARY) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
+
+
+def _classify(exc: Exception, app: Any, flow_name: str, line: int | None) -> FlowFailure:
+    """The plain-language kind, summary and next step for a flow that stopped on ``exc``."""
+    subject = exc.subject if isinstance(exc, LocatorError) else None
+    diagnostic = exc.diagnostic if isinstance(exc, LocatorError) else None
+    attribute = subject.rsplit(".", 1)[-1] if subject else None
+    if isinstance(exc, ElementNotFoundError):
+        shown = (
+            attribute or (_shorten(diagnostic.locator, 60) if diagnostic else "") or "The element"
+        )
+        first = _first_sentence_line(diagnostic.message) if diagnostic else ""
+        if subject and first.startswith("Couldn't find"):
+            first = first.partition(". ")[2]  # the first sentence repeats the summary
+        return FlowFailure("element_not_found", f"{shown} wasn't found.", first or None, subject)
+    if isinstance(exc, AmbiguousElementError):
+        shown = (
+            attribute or (_shorten(diagnostic.locator, 60) if diagnostic else "") or "The element"
+        )
+        count = diagnostic.match_count if diagnostic else 0
+        summary = f"{shown} matches {count} elements." if count else f"{shown} matches several."
+        return FlowFailure("ambiguous", summary, "Narrow its locator.", subject)
+    if isinstance(exc, WindowNotFoundError):
+        page = subject.split(".", 1)[0] if subject else None
+        summary = (
+            f"The {page} window wasn't found."
+            if page
+            else (_first_sentence_line(diagnostic.message) if diagnostic else "")
+            or "The window wasn't found."
+        )
+        return FlowFailure("window_not_found", summary, None, subject)
+    if isinstance(exc, (ExpectationError, AssertionError)):
+        first = str(exc).strip().split("\n", 1)[0].strip()
+        return FlowFailure("check_failed", _shorten(first) if first else "A check failed.")
+    if isinstance(exc, AppNotRunningError):
+        from wintestkit.inspector.messages import friendly_app
+
+        process = friendly_app(getattr(app, "process_name", None))
+        return FlowFailure(
+            "app_not_running",
+            f"{process} isn't running.",
+            f"Start {process}, then run the flow again.",
+        )
+    if isinstance(exc, FlowArgumentError):
+        return FlowFailure(
+            "bad_argument", str(exc), "Change the flow's arguments and run it again."
+        )
+    return FlowFailure(
+        "other", f"{flow_name} stopped at line {line}." if line else f"{flow_name} stopped."
+    )
+
+
+def _redacted(failure: FlowFailure, arguments: dict[str, Any]) -> FlowFailure:
+    """``failure`` with every long text argument value removed from its strings."""
+    secrets = sorted(
+        {v for v in arguments.values() if isinstance(v, str) and len(v) >= 4}, key=len, reverse=True
+    )
+
+    def clean(text: str) -> str:
+        for secret in secrets:
+            text = text.replace(secret, "[hidden]")
+        return text
+
+    failure.summary = clean(failure.summary)
+    if failure.next is not None:
+        failure.next = clean(failure.next)
+    if failure.element is not None:
+        failure.element = clean(failure.element)
+    if failure.file is not None:
+        failure.file = clean(failure.file)
+    if failure.page is not None:
+        failure.page = {k: clean(v) if isinstance(v, str) else v for k, v in failure.page.items()}
+    return failure
+
+
+def _flow_failure(
+    exc: Exception,
+    app: Any,
+    loader: ModuleLoader,
+    flow_name: str,
+    frames: list[traceback.FrameSummary],
+    arguments: dict[str, Any],
+) -> FlowFailure:
+    """Why a flow stopped, as data: never raises, and never carries an argument value."""
+    line = frames[-1].lineno if frames else None
+    try:
+        failure = _classify(exc, app, flow_name, line)
+    except Exception:
+        failure = FlowFailure(
+            "other", f"{flow_name} stopped at line {line}." if line else f"{flow_name} stopped."
+        )
+    with suppress(Exception):
+        if failure.element is not None:
+            failure.page = _defining_page(loader.root, failure.element)
+    with suppress(Exception):
+        if frames:
+            file = Path(frames[-1].filename).resolve().relative_to(loader.root.resolve())
+            failure.file, failure.line = file.as_posix(), line
+    return _redacted(failure, arguments)
+
+
 def run_flow(
     app: App,
     loader: ModuleLoader,
@@ -1040,18 +1235,24 @@ def run_flow(
             "only flows whose only required parameter is 'app' can be run"
         )
     started = time.perf_counter()
+    values = arguments or {}
     try:
         with runtime.config_scope(loader.cfg):
-            values = arguments or {}
             signature = inspect.signature(flow)
             allowed = {parameter for parameter in signature.parameters if parameter != "app"}
             missing = set(required[1:]) - set(values)
             if missing:
-                raise TargetError(
-                    "flow arguments are missing required parameters: " + ", ".join(sorted(missing))
+                names = ", ".join(sorted(missing))
+                raise FlowArgumentError(
+                    f"{names} needs a value." if len(missing) == 1 else f"{names} need values."
                 )
-            if set(values) - allowed:
-                raise TargetError("flow arguments contain unknown parameter names")
+            if unknown := set(values) - allowed:
+                names = ", ".join(sorted(unknown))
+                raise FlowArgumentError(
+                    f"{names} isn't a parameter of {name}."
+                    if len(unknown) == 1
+                    else f"{names} aren't parameters of {name}."
+                )
             for key, value in values.items():
                 annotation = signature.parameters[key].annotation
                 expected = (
@@ -1059,8 +1260,10 @@ def run_flow(
                     if annotation in (str, int, float, bool)
                     else {"str": str, "int": int, "float": float, "bool": bool}.get(annotation)
                 )
-                if expected is None or type(value) is not expected:
-                    raise TargetError(f"flow argument {key!r} must be a supported typed scalar")
+                if expected is None:
+                    raise FlowArgumentError(f"{key} can't be set from the editor.")
+                if type(value) is not expected:
+                    raise FlowArgumentError(f"{key} must be {_ARGUMENT_WORDS[expected]}.")
             outcome = flow(app, **values)
             if inspect.isawaitable(outcome):
 
@@ -1076,6 +1279,9 @@ def run_flow(
         ]
         where = f" ({Path(frames[-1].filename).as_posix()}:{frames[-1].lineno})" if frames else ""
         return FlowResult(
-            "failed", (time.perf_counter() - started) * 1000, f"{type(exc).__name__}: {exc}{where}"
+            "failed",
+            (time.perf_counter() - started) * 1000,
+            f"{type(exc).__name__}: {exc}{where}",
+            _flow_failure(exc, app, loader, name, frames, values),
         )
     return FlowResult("passed", (time.perf_counter() - started) * 1000)

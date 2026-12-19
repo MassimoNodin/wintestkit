@@ -535,6 +535,20 @@
       "required": ["file", "name"],
       "additionalProperties": false
     },
+    "FlowFailure": {
+      "type": "object",
+      "properties": {
+        "kind": {"type": "string", "enum": ["element_not_found", "ambiguous", "window_not_found", "check_failed", "app_not_running", "bad_argument", "other"]},
+        "summary": {"type": "string"},
+        "next": {"type": "string"},
+        "element": {"type": "string"},
+        "page": {"$ref": "common.schema.json#/$defs/PageLocation"},
+        "file": {"type": "string"},
+        "line": {"type": "integer", "minimum": 1}
+      },
+      "required": ["kind", "summary"],
+      "additionalProperties": false
+    },
     "FlowRunResult": {
       "type": "object",
       "properties": {
@@ -545,6 +559,7 @@
         "message": {
           "type": "string"
         },
+        "failure": {"$ref": "rpc.schema.json#/$defs/FlowFailure"},
         "durationMs": {
           "type": "number",
           "minimum": 0
