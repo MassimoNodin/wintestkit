@@ -1,5 +1,36 @@
+import { parse as parseToml } from "smol-toml";
 import { describe, expect, it } from "vitest";
 import { flattenSettings, parseSettings, settingFields, updateSetting, validateSettings } from "../../src/settings/model";
+
+describe("pyproject.toml settings", () => {
+  // The TOML parser builds tables without a prototype; they are still mappings.
+  it("accepts app, inspector and their nested tables", () => {
+    const parsed = parseToml([
+      "[tool.wintestkit]",
+      "replay_fps = 10",
+      "[tool.wintestkit.app]",
+      "path = 'C:\\Windows\\System32\\calc.exe'",
+      'process = "CalculatorApp.exe"',
+      "[tool.wintestkit.app.env]",
+      'LANG = "en"',
+      "[tool.wintestkit.inspector.writes]",
+      'allow = ["My.Type.Name"]',
+    ].join("\n")) as { tool: { wintestkit: Record<string, unknown> } };
+    const config = parsed.tool.wintestkit;
+    expect(Object.getPrototypeOf(config.app)).toBeNull();
+    expect(() => validateSettings(config)).not.toThrow();
+    expect(flattenSettings(config)).toMatchObject({
+      "app.path": "C:\\Windows\\System32\\calc.exe",
+      "app.process": "CalculatorApp.exe",
+      "app.env": { LANG: "en" },
+      "inspector.writes.allow": ["My.Type.Name"],
+    });
+  });
+  it("still refuses an app that is not a table", () => {
+    const parsed = parseToml('[tool.wintestkit]\napp = "calc"') as { tool: { wintestkit: Record<string, unknown> } };
+    expect(() => validateSettings(parsed.tool.wintestkit)).toThrow("app must be a mapping.");
+  });
+});
 
 describe("inspector settings", () => {
   it("exposes all five keys in both scopes", () => {
