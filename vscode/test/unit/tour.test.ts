@@ -65,7 +65,7 @@ describe("the setup checklist", () => {
     const view = planTour(await context(nothing));
     expect(view).toMatchObject({ phase: "setup", step: "interpreter", kind: "todo", checklist: { title: "Set up WinTestKit", done: 0, total: 7 } });
     expect(rowsOf(view).map((row) => row.label)).toEqual([
-      "Python", "WinTestKit", "This machine can run UI tests", "Project", "Application", "When tests run", "First launch",
+      "Python", "WinTestKit", "This machine can run UI tests", "Project", "Application", "Testing tab runs", "First launch",
     ]);
     expect(rowsOf(view).map((row) => row.step)).toEqual([...SETUP_STEPS]);
   });
@@ -151,14 +151,14 @@ describe("the setup checklist", () => {
     const fresh = planTour(await context({}, { launchFile: "wintestkit.yaml" }));
     expect(fresh?.step).toBe("mode");
     expect(rowFor(fresh, "mode")).toMatchObject({
-      state: "open", text: "Start a fresh copy of demo for each test.", note: "Set in wintestkit.yaml.",
+      state: "open", text: "Testing tab runs: Start a fresh copy for each test",
     });
     expect(rowFor(fresh, "mode").buttons).toEqual([
       { id: "confirmMode", label: "Continue", primary: true },
       { id: "modeAttach", label: "Use the running app instead" },
     ]);
     const attach = rowFor(planTour(await context({}, { launchMode: "attach", launchFile: "wintestkit.local.yaml" })), "mode");
-    expect(attach).toMatchObject({ text: "Use the running app.", note: "Set in wintestkit.local.yaml." });
+    expect(attach).toMatchObject({ text: "Testing tab runs: Use the running app" });
     expect(attach.buttons).toEqual([
       { id: "confirmMode", label: "Continue", primary: true },
       { id: "modePerTest", label: "Start a fresh copy instead" },
@@ -167,15 +167,15 @@ describe("the setup checklist", () => {
 
   it("asks which launch mode only when none is set", async () => {
     const view = planTour(await context({}, { launchFile: undefined }));
-    expect(rowFor(view, "mode")).toMatchObject({ state: "open", text: "How should tests get demo?" });
+    expect(rowFor(view, "mode")).toMatchObject({ state: "open", text: "Testing tab runs: Start a fresh copy for each test" });
     expect(rowFor(view, "mode").note).toBeUndefined();
-    expect(ids(rowFor(view, "mode"))).toEqual(["modePerTest", "modeAttach"]);
+    expect(ids(rowFor(view, "mode"))).toEqual(["confirmMode", "modeAttach"]);
   });
 
   it("moves past the mode step once it is accepted", async () => {
     const view = planTour(await context({}, { modeConfirmed: true }));
-    expect(rowFor(view, "mode")).toMatchObject({ state: "done", value: "Fresh copy each test" });
-    expect(rowFor(planTour(await context({}, { modeConfirmed: true, launchMode: "attach" })), "mode").value).toBe("Running app");
+    expect(rowFor(view, "mode")).toMatchObject({ state: "done", value: "Start a fresh copy for each test" });
+    expect(rowFor(planTour(await context({}, { modeConfirmed: true, launchMode: "attach" })), "mode").value).toBe("Use the running app");
   });
 
   it("asks to launch only when the user presses the button; attach mode just waits for the app", async () => {

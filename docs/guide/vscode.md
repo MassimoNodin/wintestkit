@@ -49,10 +49,9 @@ that opens the settings.
   it when it matches what Repository Settings give. The Configuration page has the same list as
   **Companion processes** in the Application section, with a **Choose…** button that opens the same
   picker and saves to the file being edited.
-- **When tests run** (a setting for test runs, not a button; the label is the small line above its value). The value is **Use the running app**,
-  which never starts or closes the app, or **Start a fresh copy for each test**, which starts the app for
-  each test and closes it afterwards; a copy that is already running is used for the session and left running unless
-  `app.close_existing` is set. Click to switch.
+- **Testing tab runs** controls tests started from VS Code's Testing tab. Choose **Use the running app**
+  or **Start a fresh copy for each test**. The choice is saved in VS Code per project; until you choose,
+  the project's `launch` setting applies. Terminal and CI runs continue to use `launch` in project settings.
 - **Python interpreter** (first tile, with the package strip under it). Click to choose another interpreter.
   Development builds add a menu button (**Python actions**) with **Dev packages: …** and **Install remote package**
   (or **Install selected wheel**); the grid shows a repair button only when the package is broken.
@@ -454,7 +453,7 @@ locked. Every step is one row:
    Done, it shows the project name.
 5. **Application**: *Which app do your tests drive?* with **Browse for .exe** and **Pick a running app**.
    Done, it shows the app's name.
-6. **When tests run**: whether each test starts a fresh copy of the app or uses the running one.
+6. **Testing tab runs**: whether tests started from the Testing tab use a fresh copy or the running app.
 7. **First launch**: **Launch** (or, when tests use the running app, start it yourself) so WinTestKit can see it.
 
 A step that passed collapses to a tick and its short value. Only the first step that is not done
@@ -465,11 +464,8 @@ front of you, its row says exactly what the package strip says (the same title, 
 and the versions and paths are under **Details**. **Skip setup** below the rows closes the guide without
 doing the remaining steps.
 
-When the launch mode is already set in the project's settings, the **When tests run** row says so in plain
-words (*Start a fresh copy of the app for each test.* or *Use the running app.*), names the file that sets it
-(*Set in wintestkit.yaml.*), and offers **Continue** and the other mode (*Use the running app instead* or
-*Start a fresh copy instead*). You are never asked to pick the mode that is already set. When no file sets
-it, the row asks and offers both modes.
+The **Testing tab runs** row shows the current choice and offers **Continue** or the other mode.
+The choice affects Testing tab runs; terminal and CI runs use the project's `launch` setting.
 
 Setup never starts the application by itself: **Launch** only runs when you press it.
 
@@ -573,7 +569,7 @@ Logs are in the **WinTestKit** output channel (**WinTestKit: Show Output**).
 For a page class, **Check after flow…** lets you explicitly associate a navigation flow with that
 class. After the flow succeeds, WinTestKit checks the class against the current screen. This is
 opt-in because flows can change application state. **Sweep project using remembered reach flows**
-reuses those associations, asks for confirmation, and requires Launch for tests (`launch: per-test`). It checks each reached class, reports failures in Problems, and writes the latest summary to
+reuses those associations, asks for confirmation, and requires **Start a fresh copy for each test** under **Testing tab runs**. It checks each reached class, reports failures in Problems, and writes the latest summary to
 `wtk-report/project-sweep.md`. It saves the project's unsaved Python files first, as a test run does.
 **Cancel** stops the sweep at once; a flow that is already running still finishes in the app. A flow
 that fails is reported and the sweep goes on, but when the app is no longer running the sweep offers

@@ -18,6 +18,7 @@ import {
   type FailureAction,
 } from "./flowFailure";
 import { readConfiguration } from "../settings/files";
+import { effectiveRunMode } from "../testing/runMode";
 import { saveExecutionSources } from "../testing/saveSources";
 
 export interface FlowTarget {
@@ -162,7 +163,7 @@ export class FlowRuns implements vscode.Disposable {
   private async reportFailure(flow: string, failure: FlowFailure, project: Project): Promise<void> {
     const config = await readConfiguration(project.root);
     const app = friendlyApp(config);
-    const actions = failureActions(failure, config.launch !== "attach");
+    const actions = failureActions(failure, effectiveRunMode(project.root, config.launch) !== "attach");
     const label = (action: FailureAction) => (action === "start" ? `Start ${app}` : ACTION_LABELS[action]);
     const choice = await vscode.window.showErrorMessage(
       failureMessage(flow, failure),

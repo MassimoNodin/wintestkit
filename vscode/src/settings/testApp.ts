@@ -1,4 +1,5 @@
 import { friendlyApp } from "../appName";
+import { effectiveRunMode, onDidChangeRunMode, setRunMode } from "../testing/runMode";
 import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -22,7 +23,6 @@ import {
   buildTestAppModel,
   type InterpreterView,
   launchModeId,
-  MODE_TITLE,
   modeChoices,
   type TestAppModel,
   type TileId,
@@ -109,6 +109,7 @@ export class TestAppView implements vscode.Disposable {
       { dispose: () => this.interpreterWatch?.dispose() },
       ...(reports ? [reports.onDidChange(() => this.refresh())] : []),
       projects.onDidChange(() => this.refresh()),
+      onDidChangeRunMode(() => this.refresh()),
       status.onDidChangeApplication(() => this.refresh()),
       vscode.window.onDidChangeActiveTextEditor(() => this.refresh()),
     ];
@@ -204,7 +205,7 @@ export class TestAppView implements vscode.Disposable {
         ...guide,
         project,
         trusted,
-        config,
+        config: { ...config, launch: effectiveRunMode(project.root, config.launch) },
         state,
         icon: source ? this.icon(source) : undefined,
         companionIcons: this.companionIcons(config, state),
@@ -488,7 +489,7 @@ export class TestAppView implements vscode.Disposable {
           return await setup.confirmMode();
         case "modePerTest":
         case "modeAttach":
-          await this.save({ launch: action === "modeAttach" ? "attach" : "per-test" });
+          if (project) await setRunMode(project.root, action === "modeAttach" ? "attach" : "per-test");
           await setup.confirmMode();
           return await setup.check();
         case "launch":
@@ -534,17 +535,18 @@ export class TestAppView implements vscode.Disposable {
     const project = this.currentProject();
     if (!project) return;
     const config = await readConfiguration(project.root);
-    const current = launchModeId(config.launch);
+    const current = launchModeId(effectiveRunMode(project.root, config.launch));
     const choice = await vscode.window.showQuickPick(
       modeChoices.map((mode) => ({
         label: "$(" + mode.codicon + ")" + ICON_GAP + mode.title,
         description: mode.id === current ? "current" : undefined,
-        detail: mode.description,
+        // A quick pick shows one line: the terminal/CI note is already the placeholder.
+        detail: mode.description.split("\n")[0],
         id: mode.id,
       })),
-      { title: MODE_TITLE, placeHolder: MODE_TITLE },
+      { title: "When you run tests from the Testing tab", placeHolder: "Terminal and CI runs keep using launch from wintestkit.yaml." },
     );
-    if (choice && choice.id !== current) await this.save({ launch: choice.id });
+    if (choice) await setRunMode(project.root, choice.id as "attach" | "per-test");
     if (choice) await this.setup?.confirmMode();
   }
   /** Lets the user choose another interpreter; the monitor then checks it and the guide follows. */

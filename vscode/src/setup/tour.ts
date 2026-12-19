@@ -140,7 +140,7 @@ const LABELS: Record<SetupStep, string> = {
   machine: "This machine can run UI tests",
   project: "Project",
   app: "Application",
-  mode: "When tests run",
+  mode: "Testing tab runs",
   launch: "First launch",
 };
 
@@ -216,7 +216,7 @@ function doneValue(ctx: TourContext, step: SetupStep): string | undefined {
     case "app":
       return ctx.appName;
     case "mode":
-      return ctx.launchMode === "attach" ? "Running app" : "Fresh copy each test";
+      return ctx.launchMode === "attach" ? "Use the running app" : "Start a fresh copy for each test";
     case "launch":
       return h.launch.state === "ok" ? "Running" : "Not running now";
     default:
@@ -308,18 +308,9 @@ function openBody(ctx: TourContext, step: SetupStep): Body {
         ],
       };
     case "mode": {
-      if (!ctx.launchFile)
-        return {
-          text: `How should tests get ${name}?`,
-          buttons: [
-            { id: "modePerTest", label: "Start a fresh copy for each test", primary: true },
-            { id: "modeAttach", label: "Use the running app" },
-          ],
-        };
       const attach = ctx.launchMode === "attach";
       return {
-        text: attach ? "Use the running app." : `Start a fresh copy of ${name} for each test.`,
-        note: `Set in ${ctx.launchFile}.`,
+        text: `Testing tab runs: ${attach ? "Use the running app" : "Start a fresh copy for each test"}`,
         buttons: [
           { id: "confirmMode", label: "Continue", primary: true },
           attach

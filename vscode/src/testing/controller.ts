@@ -9,6 +9,7 @@ import type { TestEntry } from "../protocol/generated";
 import { EventMapper, type RunAction, type TestEnd } from "./eventMapper";
 import { EventServer } from "./eventServer";
 import { readConfiguration } from "../settings/files";
+import { pickedRunMode } from "./runMode";
 import {
   RUN_CONTEXT_PREFIX,
   runDirectory,
@@ -548,6 +549,7 @@ export class TestController implements vscode.Disposable {
           extraArgs,
         ),
         reportDir,
+        pickedRunMode(project.root),
       );
       const code = await withSpyPaused(
         () => this.spy?.pauseForTests(project) ?? Promise.resolve(async () => {}),
@@ -562,6 +564,7 @@ export class TestController implements vscode.Disposable {
             sessionEnded,
             {
               extraArgs,
+              mode: pickedRunMode(project.root),
             },
           )
           : await runProcess(

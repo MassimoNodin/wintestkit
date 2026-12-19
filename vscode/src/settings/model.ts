@@ -116,7 +116,7 @@ export const settingFields: SettingField[] = [
     label: "Application lifecycle",
     kind: "select",
     description: same(
-      "Start a fresh app for every test, or attach to a running one.",
+      "How tests get the app when run from a terminal or CI. Runs from the Testing tab use the choice in the WinTestKit side bar.",
     ),
     default: "per-test",
     choices: ["per-test", "attach"],
