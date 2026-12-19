@@ -96,6 +96,11 @@ describe("Spy message contract", () => {
     for (const request of [{}, { nodeId: "n1" }, { code: "Element()" }, { nodeId: "", code: "Element()" }, { nodeId: "n1", code: "" }, { nodeId: 1, code: "Element()" }])
       expect(parseSpyRequest({ type: "addToPage", ...request })).toBeUndefined();
   });
+  it("accepts a fold choice only for a named group of a selected object", () => {
+    expect(parseSpyRequest({ type: "disclosure", nodeId: "n1", name: "locator", open: false, x: 1 })).toEqual({ type: "disclosure", nodeId: "n1", name: "locator", open: false });
+    for (const request of [{ name: "locator", open: true }, { nodeId: "", name: "locator", open: true }, { nodeId: "n1", name: "preview", open: true }, { nodeId: "n1", name: "selection", open: "yes" }, { nodeId: "n1", open: true }])
+      expect(parseSpyRequest({ type: "disclosure", ...request })).toBeUndefined();
+  });
   it("accepts a Basic view request only for a group-qualified key and a boolean", () => {
     expect(parseSpyRequest({ type: "basicProperty", key: "Standard/Enabled", pinned: true, x: 1 })).toEqual({
       type: "basicProperty", key: "Standard/Enabled", pinned: true,

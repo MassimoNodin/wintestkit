@@ -930,6 +930,49 @@ describe("Spy view bridge", () => {
     expect(order.indexOf("roots")).toBeLessThan(order.indexOf("rootsDiff"));
     fixture.provider.dispose();
   });
+  it("keeps the fold choices the same in Spy and Properties, for the selected object only", async () => {
+    const root = { nodeId: "root", source: "uia", hasChildren: false, info: { name: "App", controlType: "Window", processId: 42 } };
+    const other = { nodeId: "other", source: "uia", hasChildren: false, info: { name: "Other", controlType: "Window", processId: 42 } };
+    mocks.request.mockImplementation(async (method: string, params?: { nodeId?: string }) => {
+      if (method === "inspect.refresh") return { nodes: [root, other], status: { running: true, pids: [42] } };
+      if (method === "inspect.roots") return [root, other];
+      if (method === "inspect.properties") return { source: "uia", info: params?.nodeId === "other" ? other.info : root.info, properties: {}, ancestors: [] };
+      return {};
+    });
+    const fixture = await create();
+    await fixture.provider.refresh();
+    fixture.receive({ type: "select", nodeId: "root" });
+    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "selected", nodeId: "root" })));
+    // Folded in Spy before Properties opened: Properties starts folded the same way.
+    fixture.receive({ type: "disclosure", nodeId: "root", name: "definitions", open: false });
+    fixture.receive({ type: "disclosure", nodeId: "root", name: "definitions", open: true });
+    fixture.receive({ type: "disclosure", nodeId: "root", name: "locator", open: false });
+    const properties = await openProperties();
+    const replayed = properties.sent.filter((message) => message.type === "disclosure");
+    expect(replayed).toEqual([
+      { type: "disclosure", nodeId: "root", name: "definitions", open: true },
+      { type: "disclosure", nodeId: "root", name: "locator", open: false },
+    ]);
+    const types = properties.sent.map((message) => message.type);
+    expect(types.indexOf("disclosure")).toBeGreaterThan(types.lastIndexOf("selected"));
+    // Spy relays to Properties, and Properties to Spy; neither gets its own choice back.
+    fixture.receive({ type: "disclosure", nodeId: "root", name: "selection", open: false });
+    expect(properties.sent.at(-1)).toEqual({ type: "disclosure", nodeId: "root", name: "selection", open: false });
+    const spyBefore = fixture.sent.length;
+    properties.receive({ type: "disclosure", nodeId: "root", name: "locator", open: true });
+    expect(fixture.sent.slice(spyBefore)).toEqual([{ type: "disclosure", nodeId: "root", name: "locator", open: true }]);
+    expect(properties.sent.at(-1)).toEqual({ type: "disclosure", nodeId: "root", name: "selection", open: false });
+    // A choice for an object no longer selected goes nowhere.
+    const propertiesBefore = properties.sent.length;
+    fixture.receive({ type: "disclosure", nodeId: "other", name: "locator", open: false });
+    expect(properties.sent.length).toBe(propertiesBefore);
+    // Another object starts with no choices.
+    fixture.receive({ type: "select", nodeId: "other" });
+    await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "selected", nodeId: "other" })));
+    const late = await openProperties();
+    expect(late.sent.filter((message) => message.type === "disclosure")).toEqual([]);
+    fixture.provider.dispose();
+  });
   it("requests the full properties first, then the preview, then the definitions after a selection", async () => {
     const root = { nodeId: "root", source: "uia", hasChildren: false, info: { name: "App", controlType: "Window", processId: 42 } };
     mocks.request.mockImplementation(async (method: string) => {

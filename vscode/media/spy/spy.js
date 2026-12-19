@@ -3,7 +3,7 @@
   const element = (id) => document.getElementById(id);
   const propertiesView = document.body.classList.contains("properties-view");
   // The side panel only mirrors the tree the host sends; it never drives it, so its messages stay on this list.
-  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "highlight", "openDefinition", "upgradePackage", "errorAction"]);
+  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "highlight", "openDefinition", "upgradePackage", "errorAction", "disclosure"]);
   const post = (type, values = {}) => {
     if (propertiesView && !type.startsWith("managed") && !propertiesMessages.has(type)) return;
     if (tutorialView && type !== "tour" && type !== "ready") return;
@@ -890,11 +890,16 @@
   };
   /** Opens or folds a group the way its content suggests, unless the user already chose for this object. */
   const settleDisclosure = (name, open) => setDisclosure(name, disclosureChoice[name] ?? open);
+  /** Records the user's choice; Spy and Properties show the same object, so the other view folds the same way. */
+  const chooseDisclosure = (name, open) => {
+    disclosureChoice[name] = open;
+    setDisclosure(name, open);
+    if (selected) post("disclosure", { nodeId: selected, name, open });
+  };
   for (const name of Object.keys(disclosures))
     element(disclosures[name].button).addEventListener("click", () => {
       if (name === "selection" && !hasDetails) return;
-      disclosureChoice[name] = !disclosures[name].open;
-      setDisclosure(name, disclosureChoice[name]);
+      chooseDisclosure(name, !disclosures[name].open);
     });
   /** The process an object belongs to, without .exe; empty when it is not known. */
   const processNameOf = (nodeId, ancestors) => {
@@ -2699,8 +2704,7 @@
   element("generate").addEventListener("click", () => {
     if (!selected || !locatorEligible()) return;
     // Asking for a locator shows it, even in a folded group.
-    disclosureChoice.locator = true;
-    setDisclosure("locator", true);
+    chooseDisclosure("locator", true);
     locatorState("generating");
     post("generateLocator", { nodeId: selected });
   });
@@ -2910,6 +2914,14 @@
         else if (propertiesView) { element("properties-view-status").dataset.tone = ""; element("properties-view-status").textContent = "This object is gone. Pick it again."; element("properties-view-status").hidden = false; }
         else { revealNote = "This object is gone. Pick it again."; hint(""); }
         renderStatus();
+      }
+      return;
+    }
+    if (message.type === "disclosure") {
+      // A choice made in the other view, for the object both show.
+      if (message.nodeId === selected && Object.hasOwn(disclosures, message.name)) {
+        disclosureChoice[message.name] = message.open;
+        setDisclosure(message.name, message.open);
       }
       return;
     }
