@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   hasProject: true,
   projectsLoaded: true,
   interpreterListeners: [] as (() => void)[],
+  saveListener: undefined as ((document: { uri: { fsPath: string } }) => void) | undefined,
 }));
 
 vi.mock("node:child_process", () => ({
@@ -26,7 +27,14 @@ vi.mock("../../src/python", () => ({
     return { dispose() {} };
   },
 }));
-vi.mock("../../src/settings/files", () => ({ readConfiguration: mocks.config }));
+vi.mock("../../src/settings/files", () => ({
+  readConfigurationState: async () => {
+    try { return { state: "valid", config: await mocks.config() }; }
+    catch { return { state: "invalid", problem: { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber", detail: "invalid setting" } }; }
+  },
+  configurationProblemMessage: () => "Replay capture rate in wintestkit.local.yaml isn't a number.",
+  openConfigurationProblem: vi.fn(),
+}));
 vi.mock("vscode", () => {
   class EventEmitter {
     private listeners = new Set<(value: unknown) => void>();
@@ -47,6 +55,7 @@ vi.mock("vscode", () => {
     workspace: {
       workspaceFolders: [{ uri: { fsPath: "C:/work", toString: () => "file:///C:/work" } }],
       onDidChangeConfiguration: noop,
+      onDidSaveTextDocument: (listener: typeof mocks.saveListener) => { mocks.saveListener = listener; return noop(); },
     },
   };
 });
@@ -75,6 +84,7 @@ const make = (options: { enabled?: boolean; memento?: Record<string, unknown> } 
   const status = {
     onDidChangeApplication: () => ({ dispose() {} }),
     applicationState: () => ({ running: mocks.running }),
+    refresh: vi.fn(async () => {}),
   };
   const enablement = { enabled: options.enabled ?? true, onDidChange: () => ({ dispose() {} }) };
   const installer = { busy: false, error: undefined, onDidChange: () => ({ dispose() {} }) };
@@ -107,6 +117,7 @@ describe("setup monitor", () => {
     mocks.hasProject = true;
     mocks.projectsLoaded = true;
     mocks.interpreterListeners.length = 0;
+    mocks.saveListener = undefined;
   });
   afterEach(() => vi.useRealTimers());
 
@@ -128,6 +139,34 @@ describe("setup monitor", () => {
     await monitor.check();
     expect(monitor.health?.project.state).toBe("ok");
     expect(monitor.tour?.step).not.toBe("project");
+    monitor.dispose();
+  });
+
+  it("does not announce a missing application when configuration cannot be read", async () => {
+    mocks.config.mockRejectedValue(new Error("invalid setting"));
+    const { monitor } = make({ memento: { "wintestkit.setup.passed": ["interpreter", "package", "project", "app"], "wintestkit.tour.completed": true } });
+    await settle();
+    expect(monitor.health?.app.detail).toBe("Configuration could not be read");
+    expect(mocks.warning).toHaveBeenCalledOnce();
+    monitor.dispose();
+  });
+
+  it("announces one problem until a save fixes it, then checks it again", async () => {
+    mocks.config.mockRejectedValue(new Error("invalid setting"));
+    const { monitor } = make();
+    await settle();
+    expect(mocks.warning).toHaveBeenCalledTimes(1);
+    await monitor.check();
+    expect(mocks.warning).toHaveBeenCalledTimes(1);
+    mocks.config.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe" });
+    mocks.saveListener?.({ uri: { fsPath: "C:/work/wintestkit.local.yaml" } });
+    await settle();
+    expect(monitor.configurationProblem).toBeUndefined();
+    expect(monitor.health?.app.state).toBe("ok");
+    mocks.config.mockRejectedValue(new Error("invalid setting"));
+    mocks.saveListener?.({ uri: { fsPath: "C:/work/wintestkit.yaml" } });
+    await settle();
+    expect(mocks.warning).toHaveBeenCalledTimes(2);
     monitor.dispose();
   });
 

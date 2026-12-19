@@ -393,7 +393,11 @@ export function settingsScope(filename: string): SettingsScope {
   return filename.endsWith("wintestkit.local.yaml") ? "local" : "shared";
 }
 
-export function parseSettings(source: string) {
+export class SettingValidationError extends Error {
+  constructor(readonly key: string, message: string) { super(message); }
+}
+
+export function parseSettings(source: string, validate = true) {
   const document = parseDocument(source, { version: "1.1", uniqueKeys: true });
   if (document.errors.length) throw new Error(document.errors[0].message);
   if (document.contents !== null && !isMap(document.contents))
@@ -403,7 +407,7 @@ export function parseSettings(source: string) {
   if (isScalar(replay) && typeof replay.value === "boolean" && /^(?:on|off)$/i.test(replay.source ?? ""))
     replay.value = (replay.source as string).toLowerCase();
   const value: unknown = document.toJS({ maxAliasCount: 50 }) ?? {};
-  validateSettings(value);
+  if (validate) validateSettings(value);
   return document;
 }
 
@@ -456,9 +460,9 @@ export function validateSettings(
     config.app !== undefined &&
     (!config.app || Object.getPrototypeOf(config.app) !== Object.prototype)
   )
-    throw new Error("app must be a mapping.");
+    throw new SettingValidationError("app", "app must be a mapping.");
   if (config.inspector !== undefined && (!config.inspector || Object.getPrototypeOf(config.inspector) !== Object.prototype))
-    throw new Error("inspector must be a mapping.");
+    throw new SettingValidationError("inspector", "inspector must be a mapping.");
   const flat = flattenSettings(config);
   for (const [key, entry] of Object.entries(flat)) {
     if (key === "app.env") {
@@ -468,18 +472,18 @@ export function validateSettings(
         Object.getPrototypeOf(entry) !== Object.prototype ||
         Object.values(entry).some((item) => typeof item !== "string")
       )
-        throw new Error("app.env must map names to strings.");
+        throw new SettingValidationError(key, "app.env must map names to strings.");
       continue;
     }
     const preserved = preservedSettings[key];
     if (preserved) {
-      if (!preserved.valid(entry)) throw new Error(preserved.message);
+      if (!preserved.valid(entry)) throw new SettingValidationError(key, preserved.message);
       continue;
     }
     const field = settingFields.find((field) => field.key === key && !field.preference);
-    if (!field) throw new Error("Unknown setting: " + key);
+    if (!field) throw new SettingValidationError(key, "Unknown setting: " + key);
     if (field.kind === "boolean" && typeof entry !== "boolean")
-      throw new Error(key + " must be true or false.");
+      throw new SettingValidationError(key, key + " must be true or false.");
     if (
       field.kind === "number" &&
       (typeof entry !== "number" ||
@@ -490,8 +494,8 @@ export function validateSettings(
         (field.maximum !== undefined && entry > field.maximum) ||
         (field.integer && !Number.isInteger(entry)))
     )
-      throw new Error(
-        key +
+      throw new SettingValidationError(
+        key, key +
           " must be a valid " +
           (field.integer ? "whole number" : "positive number") +
           ".",
@@ -500,21 +504,21 @@ export function validateSettings(
       (field.kind === "string" || field.kind === "select") &&
       (typeof entry !== "string" || !entry.length)
     )
-      throw new Error(key + " must be a non-empty string.");
+      throw new SettingValidationError(key, key + " must be a non-empty string.");
     if (field.kind === "select" && !field.choices?.includes(entry as string))
-      throw new Error("Invalid " + key);
+      throw new SettingValidationError(key, "Invalid " + key);
     if (
       field.kind === "color" &&
       (typeof entry !== "string" || !/^#[0-9a-fA-F]{6}$/.test(entry))
     )
-      throw new Error(key + " must be a #RRGGBB colour.");
+      throw new SettingValidationError(key, key + " must be a #RRGGBB colour.");
     if (
       field.kind === "list" &&
       (!Array.isArray(entry) || (key === "inspector.redact_names" && entry.length > 32) || entry.some((item) => typeof item !== "string" || (key === "inspector.redact_names" && (!item.length || item.length > 128))))
     )
-      throw new Error(key === "inspector.redact_names" ? "inspector.redact_names must be an array of at most 32 non-empty strings, each at most 128 characters." : key + " must be a JSON array of strings.");
+      throw new SettingValidationError(key, key === "inspector.redact_names" ? "inspector.redact_names must be an array of at most 32 non-empty strings, each at most 128 characters." : key + " must be a JSON array of strings.");
     if (key === "app.companions" && (entry as string[]).some((item) => !item.trim() || /[\\/:]/.test(item)))
-      throw new Error('app.companions lists program names such as "Helper.exe", not paths.');
+      throw new SettingValidationError(key, 'app.companions lists program names such as "Helper.exe", not paths.');
   }
 }
 
@@ -530,7 +534,7 @@ export function updateSetting(
     throw new Error("Edit this setting in local machine settings.");
   if (scope === "local" && field.repositoryOnly)
     throw new Error("Edit this setting in Repository Settings.");
-  const document: Document = parseSettings(source);
+  const document: Document = parseSettings(source, false);
   if (document.contents === null) document.contents = document.createNode({});
   const parent = key.split(".")[0];
   if (!remove && key.includes(".") && !document.has(parent))

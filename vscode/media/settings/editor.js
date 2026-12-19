@@ -332,7 +332,7 @@
     const config = sliders[field.key];
     const input = document.createElement("input");
     input.id = field.key;
-    input.type = "number";
+    input.type = state.problem?.key === field.key && state.problem?.file === (state.scope === "local" ? "wintestkit.local.yaml" : "wintestkit.yaml") ? "text" : "number";
     input.min = String(field.minimum ?? 0);
     if (field.maximum !== undefined) input.max = String(field.maximum);
     input.step = field.integer ? "1" : "any";
@@ -399,6 +399,7 @@
     const group = element("div", "segmented" + (view.explicit ? "" : " inherited"));
     group.id = field.key;
     group.setAttribute("role", "radiogroup");
+    group.tabIndex = -1;
     for (const choice of field.choices) {
       const button = element("button", "", field.choiceLabels?.[choice] ?? choice);
       button.id = field.key + "-" + choice;
@@ -682,6 +683,26 @@
       info.append(warning);
     }
     const [node, primary] = control(field, view);
+    const problem = state.problem;
+    const problemNotes = [];
+    if (problem && problem.kind !== "parseError" && problem.key === field.key && problem.file === (inShared ? "wintestkit.yaml" : "wintestkit.local.yaml")) {
+      row.className += " setting-invalid";
+      primary.className += (primary.className ? " " : "") + "configuration-invalid";
+      primary.setAttribute("aria-invalid", "true");
+      const rule = problem.rule || {};
+      let guidance = field.kind === "number" ? "Enter a number" : field.kind === "select" ? "Choose one of: " + (rule.choices || []).join(", ") + "." : field.kind === "boolean" ? "Choose on or off." : field.kind === "list" ? "Enter a list of text values." : "Enter text.";
+      if (field.kind === "number") {
+        if (rule.minimum !== undefined && rule.maximum !== undefined) guidance += " from " + rule.minimum + " to " + rule.maximum;
+        else if (rule.minimum !== undefined) guidance += " of at least " + rule.minimum;
+        else if (rule.maximum !== undefined) guidance += " up to " + rule.maximum;
+        guidance += rule.default !== undefined ? ", like " + rule.default + "." : ".";
+      }
+      const note = element("p", "configuration-guidance", guidance);
+      note.id = field.key + "-problem";
+      ids.push(note.id);
+      if (field.kind === "select" || field.kind === "boolean") problemNotes.push(element("p", "configuration-raw", "Current value: " + display(state.values[field.key])));
+      problemNotes.push(note);
+    }
     if (ids.length) primary.setAttribute("aria-describedby", ids.join(" "));
     if (node === primary && primary.tagName !== "INPUT")
       primary.setAttribute("aria-labelledby", label.id);
@@ -716,6 +737,10 @@
         post({ type: "chooseCompanions" });
       };
       controls.append(choose);
+    }
+    if (problemNotes.length) {
+      controls.className += " has-problem";
+      controls.append(...problemNotes);
     }
     if (locked && !gated) controls.append(coverButton(field, unset));
     row.append(info, controls);
@@ -758,7 +783,8 @@
       ? [active.selectionStart, active.selectionEnd, active.selectionDirection]
       : undefined;
     fields.className = "flaps";
-    fields.replaceChildren(...groups());
+    const unreadable = state.problem?.kind === "parseError" && state.problem.file === (state.scope === "local" ? "wintestkit.local.yaml" : "wintestkit.yaml");
+    fields.replaceChildren(...(unreadable ? [element("p", "unreadable", "Open YAML to fix this file before editing its settings.")] : groups()));
     const target = focused && fields.querySelector("[id='" + focused + "']");
     if (target && !target.disabled) {
       if (pending && renderedValues.has(target)) {
@@ -776,6 +802,8 @@
     const row = document.getElementById(key + "-row");
     if (!row) return;
     if (typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "center" });
+    const target = document.getElementById(key);
+    if (target && typeof target.focus === "function") target.focus();
     row.className += " revealed";
     if (typeof setTimeout === "function")
       setTimeout(() => {
@@ -785,6 +813,7 @@
   window.addEventListener("message", (event) => {
     const message = event.data;
     busy = false;
+    if (message.type === "focus") { reveal(message.key); return; }
     if (message.type === "error") {
       if (typeof message.key === "string") lastKey = message.key;
       showError(message.message, lastKey);
@@ -824,6 +853,26 @@
       if (!savingActive) startSaving();
     } else if (!state.dirty) endSaving();
     status.hidden = true;
+    let banner = document.getElementById("configuration-problem");
+    if (banner) banner.remove();
+    if (state.problem) {
+      banner = element("div", "configuration-problem");
+      banner.id = "configuration-problem";
+      banner.setAttribute("role", "alert");
+      const title = element("p", "configuration-problem-title", state.problem.message);
+      title.id = "configuration-problem-title";
+      banner.append(title);
+      if (state.problem.kind !== "parseError") banner.append(element("p", "", "Tests and the app won't start until it's fixed. The rest of your settings are fine."));
+      const button = element("button", "", state.problem.kind === "parseError" ? "Open YAML" : "Go to setting");
+      button.id = "configuration-problem-action";
+      button.onclick = () => {
+        if (state.problem.kind === "parseError") post({ type: "openProblem" });
+        else if (state.problem.file === (state.scope === "local" ? "wintestkit.local.yaml" : "wintestkit.yaml")) reveal(state.problem.key);
+        else post({ type: "scope", scope: state.problem.file === "wintestkit.local.yaml" ? "local" : "shared", focus: state.problem.key });
+      };
+      banner.append(button);
+      fields.before(banner);
+    }
     render(sameScope);
     if (typeof message.focus === "string") reveal(message.focus);
   });

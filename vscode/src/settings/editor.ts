@@ -4,7 +4,7 @@ import * as vscode from "vscode";
 import { PREFERENCE_DEFAULTS, validatePreference, type Preferences, type PreferenceValues } from "../preferences";
 import type { Projects } from "../projects";
 import { companionList, userCompanionsSetting } from "./companions";
-import { ensureLocalIgnores, readConfiguration, readOptional } from "./files";
+import { configurationProblemMessage, ensureLocalIgnores, openConfigurationProblem, readConfiguration, readConfigurationState, readOptional } from "./files";
 import {
   flattenSettings,
   parseSettings,
@@ -73,6 +73,13 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
     this.pendingFocus = focus && settingFields.some((field) => field.key === focus)
       ? { file: path.join(root.fsPath, local ? "wintestkit.local.yaml" : "wintestkit.yaml").toLowerCase(), key: focus }
       : undefined;
+    const existing = [...this.pages].find((page) => page.folder === root!.fsPath.toLowerCase() && page.scope === (local ? "local" : "shared"));
+    if (existing && focus) {
+      this.pendingFocus = undefined;
+      existing.panel.reveal();
+      await existing.panel.webview.postMessage({ type: "focus", key: focus });
+      return;
+    }
     await ensureLocalIgnores(root);
     const uri = vscode.Uri.joinPath(
       root,
@@ -151,7 +158,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
             : await readOptional(vscode.Uri.joinPath(root, file));
         if (text === undefined) return {};
         return flattenSettings(
-          parseSettings(text).toJS({ maxAliasCount: 50 }) ?? {},
+          parseSettings(text, false).toJS({ maxAliasCount: 50 }) ?? {},
         );
       } catch {
         return {};
@@ -161,15 +168,15 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       const request = ++sequence;
       const version = document.version;
       try {
-        const parsed = parseSettings(document.getText());
         const name = path.basename(document.uri.fsPath);
         const repository = await settingsOf("wintestkit.yaml");
         const user = await settingsOf("wintestkit.local.yaml");
-        const effective = await readConfiguration(root, {
-          [name]: document.getText(),
-        });
-        // What every setting would be without this file: the baseline a change is measured from.
-        const inherited = await readConfiguration(root, { [name]: "{}\n" });
+        const diagnosis = await readConfigurationState(root, { [name]: document.getText() });
+        const problem = diagnosis.state === "invalid" ? diagnosis.problem : undefined;
+        const overrides: Record<string, string> = { [name]: document.getText() };
+        if (problem) overrides[problem.file] = "{}\n";
+        const effective = await readConfiguration(root, overrides);
+        const inherited = await readConfiguration(root, { ...overrides, [name]: "{}\n" });
         if (disposed || request !== sequence || version !== document.version)
           return;
         await panel.webview.postMessage({
@@ -185,7 +192,8 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
             return [field.key, { value: this.preferences.get(key), default: PREFERENCE_DEFAULTS[key], scope: this.preferences.scopeOf(key) }];
           })) : {},
           sections: settingSections(scope),
-          values: flattenSettings(parsed.toJS({ maxAliasCount: 50 }) ?? {}),
+          values: scope === "local" ? user : repository,
+          problem: problem && { ...problem, message: configurationProblemMessage(problem) },
           effective,
           inherited,
           repository,
@@ -250,6 +258,10 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
               data.scope === "local",
               typeof data.focus === "string" ? data.focus : undefined,
             );
+          else if (data.type === "openProblem") {
+            const result = await readConfigurationState(root, { [path.basename(document.uri.fsPath)]: document.getText() });
+            if (result.state === "invalid") await openConfigurationProblem(root, result.problem);
+          }
           else if (data.type === "source")
             await vscode.commands.executeCommand(
               "vscode.openWith",

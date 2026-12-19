@@ -53,6 +53,7 @@ describe("doctor output", () => {
     expect(blockingStep(health)).toBe("machine");
   });
   it("needs a chosen application, and a file that exists when it is one", () => {
+    expect(appResult(undefined, []).detail).toBe("Configuration could not be read");
     expect(appResult({}, []).state).toBe("pending");
     expect(appResult({ "app.path": "  " }, []).state).toBe("pending");
     expect(appResult({ "app.process": "calc" }, []).state).toBe("ok");

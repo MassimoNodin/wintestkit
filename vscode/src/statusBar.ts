@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import type { AppStatusResult } from "./protocol/generated";
 import { ServerManager, type Project } from "./server/serverManager";
+import { configurationProblemMessage, readConfigurationState } from "./settings/files";
 import { runStatusMenu, statusMenuActions } from "./statusMenu";
 
 export type StartStage = "process" | "window";
@@ -99,6 +100,15 @@ export class StatusBar implements vscode.Disposable {
     this.updating = true;
     let running = false;
     try {
+      const configuration = await readConfigurationState(project.root);
+      if (configuration.state === "invalid") {
+        const message = configurationProblemMessage(configuration.problem);
+        this.applications.set(project.root.toString(), { running: false, error: message });
+        this.item.text = "$(beaker) WTK: invalid setting";
+        this.item.tooltip = message;
+        return;
+      }
+      this.item.tooltip = "WinTestKit application and server status";
       const connection = await this.servers.get(project);
       const status =
         await connection.client.request<AppStatusResult>("app.status");

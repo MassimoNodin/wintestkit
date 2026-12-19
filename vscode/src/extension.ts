@@ -171,9 +171,9 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     ),
     vscode.commands.registerCommand(
       "wintestkit.openSettings",
-      (target?: vscode.Uri | vscode.TreeItem) =>
+      (target?: vscode.Uri | vscode.TreeItem, local?: boolean, focus?: string) =>
         configuration
-          .open(target instanceof vscode.Uri ? target : target?.resourceUri)
+          .open(target instanceof vscode.Uri ? target : target?.resourceUri, local, focus)
           .catch((error) => plainFailure("Couldn't open WinTestKit settings. Try again.", error, log)),
     ),
   );

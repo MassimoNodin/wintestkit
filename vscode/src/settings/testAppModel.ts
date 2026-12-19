@@ -3,6 +3,7 @@ import { companionList } from "./companions";
 import type { TourView } from "../setup/tour";
 import { isStarterAppPath } from "../setup/health";
 import type { ApplicationState } from "../statusBar";
+import type { ConfigurationProblem } from "./files";
 
 export type Tone = "ok" | "busy" | "warn" | "error" | "idle";
 
@@ -27,7 +28,8 @@ export type TileId =
   | "updateExtension"
   | "initProject"
   | "recheck"
-  | "companions";
+  | "companions"
+  | "fixConfiguration";
 
 /** A program that belongs to the application under test (`app.companions`), under its tile. */
 export interface CompanionRow {
@@ -152,6 +154,7 @@ export function interpreterTile(
 
 export interface TestAppInput {
   initializing?: boolean;
+  configurationProblem?: ConfigurationProblem;
   /** The interpreter tests run with; none means none is selected. */
   interpreter?: InterpreterView;
   /** The Python logo, as an SVG data URI, for the interpreter tile. */
@@ -264,6 +267,13 @@ export function buildTestAppModel(input: TestAppInput): TestAppModel {
         },
       ],
     };
+  if (input.configurationProblem) {
+    const problem = input.configurationProblem;
+    return {
+      kind: "blocked", status: { label: "Invalid setting", tone: "warn" }, tiles: [],
+      message: { tone: "error", text: problem.kind === "parseError" ? `Fix ${problem.file} to continue.` : `Fix ${problem.label} to continue.`, action: { id: "fixConfiguration", label: problem.kind === "parseError" ? "Open YAML" : "Go to setting" } },
+    };
+  }
   if (input.blocker && !input.tour)
     return {
       kind: "blocked",
