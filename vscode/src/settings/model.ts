@@ -359,9 +359,7 @@ const preservedSettings: Record<string, { valid: (entry: unknown) => boolean; me
   },
   property_aliases: {
     valid: (entry) =>
-      !!entry &&
-      typeof entry === "object" &&
-      Object.getPrototypeOf(entry) === Object.prototype &&
+      isMapping(entry) &&
       Object.entries(entry).every(([alias, target]) => alias.length > 0 && typeof target === "string"),
     message: "property_aliases must map alias names to property names.",
   },
@@ -417,6 +415,13 @@ export function parseSettings(source: string, validate = true) {
   return document;
 }
 
+/** A key-value mapping: a plain object, or a null-prototype table as the TOML parser builds. */
+function isMapping(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 export function flattenSettings(
   value: Record<string, unknown>,
 ): Record<string, unknown> {
@@ -429,7 +434,7 @@ export function flattenSettings(
       !Array.isArray(entry)
     )
       for (const [name, setting] of Object.entries(entry)) {
-        if (key === "inspector" && name === "writes" && setting && Object.getPrototypeOf(setting) === Object.prototype) {
+        if (key === "inspector" && name === "writes" && isMapping(setting)) {
           for (const [writeKey, writeSetting] of Object.entries(setting))
             flat["inspector.writes." + writeKey] = writeSetting;
         } else flat[key + "." + name] = setting;
@@ -462,20 +467,15 @@ export function validateSettings(
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Configuration must be a mapping.");
   const config = value as Record<string, unknown>;
-  if (
-    config.app !== undefined &&
-    (!config.app || Object.getPrototypeOf(config.app) !== Object.prototype)
-  )
+  if (config.app !== undefined && !isMapping(config.app))
     throw new SettingValidationError("app", "app must be a mapping.");
-  if (config.inspector !== undefined && (!config.inspector || Object.getPrototypeOf(config.inspector) !== Object.prototype))
+  if (config.inspector !== undefined && !isMapping(config.inspector))
     throw new SettingValidationError("inspector", "inspector must be a mapping.");
   const flat = flattenSettings(config);
   for (const [key, entry] of Object.entries(flat)) {
     if (key === "app.env") {
       if (
-        !entry ||
-        typeof entry !== "object" ||
-        Object.getPrototypeOf(entry) !== Object.prototype ||
+        !isMapping(entry) ||
         Object.values(entry).some((item) => typeof item !== "string")
       )
         throw new SettingValidationError(key, "app.env must map names to strings.");
