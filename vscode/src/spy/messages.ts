@@ -38,7 +38,7 @@ export type SpyRequest =
   | { type: "disclosure"; nodeId: string; name: Disclosure; open: boolean }
   | ManagedRequest
   | { type: "helperRead"; name: string; arguments: number[] }
-  | { type: "showProperties" | "propertiesReady" | "upgradePackage" | "selectionRemoved" | "retryPreview" | "resetBasicProperties" }
+  | { type: "showProperties" | "propertiesReady" | "upgradePackage" | "selectionRemoved" | "retryPreview" | "resetBasicProperties" | "openInspectorSettings" }
   | { type: "expandedPaths"; paths: PathSegment[][] }
   | { type: "refreshChildren"; nodeId: string; revision: number }
   | { type: "refreshCounts"; added: number; removed: number; kept: number; redrawn: number }
@@ -77,6 +77,8 @@ export type SpyRequest =
   | { type: "openDefinition"; id: string; index?: number; target?: "override" | "windowOverride" };
 export type SpyResponse =
   | { type: "managedReadComplete" }
+  /** An Add to page is running; Add stays off in both views until it ends. */
+  | { type: "addingToPage"; busy: boolean }
   /** A group the user opened or folded in the other view, for the selected object `nodeId`. */
   | { type: "disclosure"; nodeId: string; name: Disclosure; open: boolean }
   | { type: "helperReadResult"; nodeId: string; name: string; value?: string | boolean | null; error?: string }
@@ -200,7 +202,7 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
     return SPY_TOUR_ACTIONS.includes(message.action as (typeof SPY_TOUR_ACTIONS)[number])
       ? { type: "tour", action: message.action as (typeof SPY_TOUR_ACTIONS)[number] }
       : undefined;
-  if (message.type === "showProperties" || message.type === "propertiesReady" || message.type === "upgradePackage" || message.type === "selectionRemoved" || message.type === "retryPreview" || message.type === "resetBasicProperties") return { type: message.type };
+  if (message.type === "showProperties" || message.type === "propertiesReady" || message.type === "upgradePackage" || message.type === "selectionRemoved" || message.type === "retryPreview" || message.type === "resetBasicProperties" || message.type === "openInspectorSettings") return { type: message.type };
   if (message.type === "ready")
     return typeof message.showOtherApps === "boolean"
       ? { type: "ready", showOtherApps: message.showOtherApps }

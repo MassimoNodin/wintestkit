@@ -3097,6 +3097,7 @@ class Server:
                 "launch": cfg.launch,
                 "timeout": cfg.timeout,
                 "reportDir": str(cfg.report_dir),
+                "inspectorEnabled": cfg.inspector.enabled,
             }
             if cfg.app is not None:
                 app_settings: dict[str, Any] = {

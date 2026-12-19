@@ -2730,6 +2730,10 @@ export interface InitializeResult {
     launch: string;
     timeout: number;
     reportDir: string;
+    /**
+     * inspector.enabled: whether the project allows managed inspection.
+     */
+    inspectorEnabled: boolean;
   };
 }
 /**

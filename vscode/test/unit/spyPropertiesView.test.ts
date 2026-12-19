@@ -313,6 +313,59 @@ describe("Spy panel visibility", () => {
   });
 });
 
+describe("Add to page runs once", () => {
+  const ready = (view: ReturnType<typeof open>) => {
+    view.send(...hostSession(), { type: "suggestion", nodeId: "presenter", suggestion: { helpers: [], code: "Pane('x:Name', 'contentSite')", unique: true } });
+    return view.doc.querySelector<HTMLButtonElement>("#add")!;
+  };
+  it("ignores a second click until the host says the add ended", () => {
+    const view = open("properties-view");
+    const add = ready(view);
+    expect(add.disabled).toBe(false);
+    add.click();
+    add.click();
+    expect(view.posts.filter((post) => post.type === "addToPage")).toHaveLength(1);
+    expect(add.disabled).toBe(true);
+    view.send({ type: "addingToPage", busy: true });
+    expect(add.disabled).toBe(true);
+    view.send({ type: "addingToPage", busy: false });
+    expect(add.disabled).toBe(false);
+    add.click();
+    expect(view.posts.filter((post) => post.type === "addToPage")).toHaveLength(2);
+    expect(view.errors).toEqual([]);
+  });
+  it("turns Add off while the other view's add runs", () => {
+    const view = open("spy-view");
+    const add = ready(view);
+    view.send({ type: "addingToPage", busy: true });
+    expect(add.disabled).toBe(true);
+    add.click();
+    expect(view.posts.filter((post) => post.type === "addToPage")).toHaveLength(0);
+    view.send({ type: "addingToPage", busy: false });
+    expect(add.disabled).toBe(false);
+    expect(view.errors).toEqual([]);
+  });
+});
+
+describe("Inspection off for the project", () => {
+  it("offers Open settings, not Attach, only when the project turns inspection off", () => {
+    const view = open("properties-view");
+    view.send(...hostSession().slice(0, 9), managed({ sequence: 2, state: "not enabled", rows: [], object: undefined }));
+    expect(view.text("#sidebar-attach-status")).toContain("Inspection is off for this project.");
+    expect(view.visibleButtons("Open settings")).toHaveLength(1);
+    expect(view.visibleButtons("Attach")).toHaveLength(0);
+    view.visibleButtons("Open settings")[0]!.click();
+    expect(view.posts).toContainEqual({ type: "openInspectorSettings" });
+    // Inspection on, nothing attached yet: say so, and offer Attach instead.
+    view.send(managed({ sequence: 3, state: "not attached", rows: [], object: undefined }));
+    expect(view.text("#sidebar-attach-status")).toContain("Not attached to the app yet.");
+    expect(view.text("#sidebar-attach-status")).not.toContain("Inspection is off");
+    expect(view.visibleButtons("Open settings")).toHaveLength(0);
+    expect(view.visibleButtons("Attach")).toHaveLength(1);
+    expect(view.errors).toEqual([]);
+  });
+});
+
 describe("Fold choices shared by Spy and Properties", () => {
   const expanded = (view: ReturnType<typeof open>, id: string) => view.doc.getElementById(id)?.getAttribute("aria-expanded");
   it("reports each fold with the selected object, from either view", () => {

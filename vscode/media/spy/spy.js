@@ -3,7 +3,7 @@
   const element = (id) => document.getElementById(id);
   const propertiesView = document.body.classList.contains("properties-view");
   // The side panel only mirrors the tree the host sends; it never drives it, so its messages stay on this list.
-  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "highlight", "openDefinition", "upgradePackage", "errorAction", "disclosure"]);
+  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "highlight", "openDefinition", "upgradePackage", "errorAction", "disclosure", "openInspectorSettings"]);
   const post = (type, values = {}) => {
     if (propertiesView && !type.startsWith("managed") && !propertiesMessages.has(type)) return;
     if (tutorialView && type !== "tour" && type !== "ready") return;
@@ -23,6 +23,7 @@
   let managedSequence = -1;
   const managedMessages = {
     "not enabled": "Inspection is off for this project.",
+    "not attached": "Not attached to the app yet.",
     "not installed": "Install the inspector in the selected Python environment:",
     "unsupported target": "Select a supported WPF or WinForms target and try again.",
     "blocked by policy": "Windows policy, the workspace or the target's permissions blocked the inspector.",
@@ -1906,7 +1907,15 @@
     status.hidden = !!managedSnapshot?.loading || !selectedWpf || (!sidebarFailure && !busyRead && !managedSnapshot?.pausedForTests && !(entry?.wpfMissing || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
     element("sidebar-attach-status").textContent = managedSnapshot?.pausedForTests ? "Paused while tests run." : busyRead ? BUSY_READ_NOTE : entry?.wpfBlocked ? attachHeader(entry.wpfBlocked) : managedSnapshot?.failure ? attachHeader(managedSnapshot.failure) : (managedMessages[managedSnapshot?.state] || "Details are not loaded. Select an element to try again.");
     if (sidebarFailure?.actions?.length) element("sidebar-attach-status").append(" ", failureButtons(sidebarFailure));
-    element("wpf-details-attach").hidden = !!managedSnapshot?.pausedForTests || busyRead || !!sidebarFailure;
+    // Attaching can't work while the project turns inspection off; the setting can.
+    const inspectionOff = !managedSnapshot?.pausedForTests && !busyRead && !sidebarFailure && managedSnapshot?.state === "not enabled";
+    if (inspectionOff) {
+      const open = managedButton("Open settings", () => post("openInspectorSettings"));
+      open.classList.remove("secondary");
+      const group = document.createElement("span"); group.className = "failure-actions"; group.append(open);
+      element("sidebar-attach-status").append(" ", group);
+    }
+    element("wpf-details-attach").hidden = !!managedSnapshot?.pausedForTests || busyRead || !!sidebarFailure || inspectionOff;
     sidebarActions.hidden = !selectedWpf || !!managedSnapshot?.pausedForTests || managedSnapshot?.state !== "ready";
     if (sidebarActions.hidden) sidebarActions.open = false;
     const query = sidebarSearch.value.trim().toLowerCase();
@@ -2595,8 +2604,13 @@
   // States: idle (offer the button), generating (spinner), ready (the locator), or idle again with
   // the reason it could not be made.
   let locatorBusy = false;
+  let locatorShown = "idle";
+  // An Add to page is running, from either view: a second click must not start another.
+  let addingToPage = false;
+  const renderAdd = () => { element("add").disabled = locatorShown !== "ready" || addingToPage; };
   const locatorState = (state, reason) => {
     locatorBusy = state === "generating";
+    locatorShown = state;
     const idle = state === "idle";
     // Once the locator is shown the button/progress row has nothing to hold, so it must not leave a gap.
     element("locator-slot").hidden = state === "ready";
@@ -2614,7 +2628,8 @@
       element("code").textContent = "";
       element("locator-result").title = "";
     }
-    for (const id of ["copy", "add"]) element(id).disabled = state !== "ready";
+    element("copy").disabled = state !== "ready";
+    renderAdd();
   };
   const renderSuggestion = (value) => {
     suggestion = value;
@@ -2713,7 +2728,10 @@
   );
   // The host adds only the locator it suggested for this object; a stale request is refused there.
   element("add").addEventListener("click", () => {
-    if (suggestion && selected) post("addToPage", { nodeId: selected, code: suggestion.code });
+    if (addingToPage || tutorialView || !suggestion || !selected) return;
+    addingToPage = true;
+    renderAdd();
+    post("addToPage", { nodeId: selected, code: suggestion.code });
   });
   element("highlight").addEventListener("click", () => {
     if (selected) post("highlight", { nodeId: selected });
@@ -2915,6 +2933,11 @@
         else { revealNote = "This object is gone. Pick it again."; hint(""); }
         renderStatus();
       }
+      return;
+    }
+    if (message.type === "addingToPage") {
+      addingToPage = message.busy;
+      renderAdd();
       return;
     }
     if (message.type === "disclosure") {

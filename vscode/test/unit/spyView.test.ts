@@ -2373,6 +2373,58 @@ describe("Spy view bridge", () => {
       fixture.provider.dispose();
     });
 
+    it("runs one Add at a time, whichever view asks, and tells both views when it ends", async () => {
+      const suggestion = { helpers: [], code: "Button('AutomationId', 'save')", unique: true };
+      mocks.request.mockImplementation(async (method: string) => {
+        if (method === "inspect.properties") return { info: { name: "Save", controlType: "Button" }, properties: {}, ancestors: [] };
+        if (method === "inspect.definitions") return { definitions: [], errors: [], pageCount: 1 };
+        if (method === "suggest.locator") return suggestion;
+      });
+      let finish: () => void = () => {};
+      mocks.command.mockImplementation((name: string) => name === "wintestkit.spy.addToPage" ? new Promise<void>((resolve) => { finish = resolve; }) : Promise.resolve());
+      const fixture = await select();
+      const props = await openProperties();
+      props.receive({ type: "generateLocator", nodeId: "control" });
+      await vi.waitFor(() => expect(props.sent).toContainEqual({ type: "suggestion", nodeId: "control", suggestion }));
+      const adds = () => mocks.command.mock.calls.filter(([name]) => name === "wintestkit.spy.addToPage");
+      const busy = (sent: Array<{ type: string }>) => sent.filter((message) => message.type === "addingToPage");
+      fixture.receive({ type: "addToPage", nodeId: "control", code: suggestion.code });
+      await vi.waitFor(() => expect(adds()).toHaveLength(1));
+      // A second click, in the same view or the other, while the first add is still asking for a page.
+      fixture.receive({ type: "addToPage", nodeId: "control", code: suggestion.code });
+      props.receive({ type: "addToPage", nodeId: "control", code: suggestion.code });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(adds()).toHaveLength(1);
+      expect(busy(fixture.sent)).toEqual([{ type: "addingToPage", busy: true }]);
+      expect(busy(props.sent)).toEqual([{ type: "addingToPage", busy: true }]);
+      finish();
+      await vi.waitFor(() => expect(busy(props.sent).at(-1)).toEqual({ type: "addingToPage", busy: false }));
+      expect(busy(fixture.sent).at(-1)).toEqual({ type: "addingToPage", busy: false });
+      // Once it ended, Add works again; a refused stale request still frees the button.
+      props.receive({ type: "addToPage", nodeId: "control", code: "Element()" });
+      await vi.waitFor(() => expect(busy(props.sent)).toHaveLength(3));
+      expect(busy(props.sent).at(-1)).toEqual({ type: "addingToPage", busy: false });
+      fixture.receive({ type: "addToPage", nodeId: "control", code: suggestion.code });
+      await vi.waitFor(() => expect(adds()).toHaveLength(2));
+      finish();
+      fixture.provider.dispose();
+    });
+
+    it("opens the project's settings at inspector.enabled, from the line or from the failure", async () => {
+      mocks.request.mockResolvedValue({});
+      const fixture = await create();
+      const props = await openProperties();
+      props.receive({ type: "openInspectorSettings" });
+      const opened = () => mocks.command.mock.calls.filter(([name, root, local, key]) => name === "wintestkit.openSettings" && (root as { fsPath?: string })?.fsPath === "C:/demo" && local === false && key === "inspector.enabled");
+      await vi.waitFor(() => expect(opened()).toHaveLength(1));
+      // The failure's own Open settings, when attaching was refused because inspection is off, goes to the same place.
+      const host = fixture.provider as unknown as { registerFailure(failure: unknown, local: () => Promise<void>, scope: string): string };
+      const failureId = host.registerFailure({ code: "inspectorDisabled", title: "WPF inspection is turned off for this project.", nextStep: "", hint: "", message: "", actions: ["openSettings"] }, async () => {}, "test");
+      fixture.receive({ type: "errorAction", action: "openSettings", failureId });
+      await vi.waitFor(() => expect(opened()).toHaveLength(2));
+      fixture.provider.dispose();
+    });
+
     it("reports a window as having no locator instead of leaving it loading", async () => {
       answer(() => Promise.reject(new RpcError(-32006, "Select a window descendant")));
       const fixture = await select("window");

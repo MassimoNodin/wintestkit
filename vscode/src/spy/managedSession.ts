@@ -6,7 +6,8 @@ import type { InspectManagedStylingParams, InspectManagedStylingResult } from ".
 import type { InspectManagedEventsParams, InspectManagedEventsResult, InspectManagedResourceParams, InspectManagedResourceResult } from "../protocol/generated";
 import type { InspectManagedSpyMethodsParams, InspectManagedSpyMethodsResult } from "../protocol/generated";
 
-export type ManagedState = "not enabled" | "not installed" | "unsupported target" | "blocked by policy" | "restart required" | "attach failed" | "mapping unavailable" | "detached (idle)" | "ready" | "busy (retrying)" | "not attached to this process";
+/** "not enabled": inspector.enabled is off for the project; "not attached": it is on, but nothing is attached yet. */
+export type ManagedState = "not enabled" | "not attached" | "not installed" | "unsupported target" | "blocked by policy" | "restart required" | "attach failed" | "mapping unavailable" | "detached (idle)" | "ready" | "busy (retrying)" | "not attached to this process";
 export const MANAGED_INSTALL_HINT = 'pip install "wintestkit[inspector]" or uv pip install "wintestkit[inspector]"';
 const confirmed = new Set<string>();
 const identityKey = (process: { pid: number; creationTimeUtc: string }) => `${process.pid}:${process.creationTimeUtc}`;
@@ -66,7 +67,8 @@ export function managedFailure(error: unknown): ManagedFailure {
 export function managedErrorState(error: unknown): ManagedState {
   const data = (error as { data?: { code?: string } })?.data;
   switch (data?.code) {
-    case "inspectorDisabled": case "notAttached": return "not enabled";
+    case "inspectorDisabled": return "not enabled";
+    case "notAttached": return "not attached";
     case "payloadMissing": return "not installed";
     case "unsupportedTarget": case "unsupportedProtocol": return "unsupported target";
     case "accessDenied": case "blockedByPolicy": case "workspaceNotTrusted": return "blocked by policy";
@@ -113,6 +115,7 @@ export class ManagedInspector {
   private spyQueue: Promise<unknown> = Promise.resolve();
   constructor(private readonly client: JsonRpcClient, initialized: InitializeResult, private readonly onStale?: (process?: { pid: number; creationTimeUtc: string }) => void, private readonly logFailure?: (line: string) => void, private readonly capability?: string, private readonly onReattached?: (process?: { pid: number; creationTimeUtc: string }) => void, private readonly pickedCall?: <T>(nodeId: string, call: (id: string) => Promise<T>) => Promise<T>, private readonly logInfo?: (line: string) => void) {
     this.visible = initialized.capabilities?.managedInspector === true;
+    this.state = initialized.config?.inspectorEnabled === false ? "not enabled" : "not attached";
   }
   private requestPicked<T>(nodeId: string, call: (id: string) => Promise<T>): Promise<T> {
     return this.pickedCall ? this.pickedCall(nodeId, call) : call(nodeId);

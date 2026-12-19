@@ -588,6 +588,18 @@ def test_initialize_capability_requires_successful_payload_verification(
     assert result["capabilities"]["managedInspector"] is valid
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_initialize_reports_whether_the_project_turns_inspection_off(
+    tmp_path: Path, enabled: bool
+) -> None:
+    (tmp_path / "wintestkit.yaml").write_text(
+        f"inspector:\n  enabled: {str(enabled).lower()}\n", encoding="utf-8"
+    )
+    output = io.BytesIO()
+    result = request(Server(output), output, "initialize", {"root": str(tmp_path)})["result"]
+    assert result["config"]["inspectorEnabled"] is enabled
+
+
 @pytest.mark.parametrize("tree", ["visual", "logical"])
 def test_spy_wpf_children_identity_and_failures(
     managed_server: Any, monkeypatch: pytest.MonkeyPatch, tree: str
