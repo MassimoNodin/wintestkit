@@ -541,35 +541,11 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   );
 
   const manifest = context.extension.packageJSON as ExtensionManifest;
+  // Only the commands handled here: the views and editors register their own, and a second registration stops activation.
   for (const contribution of manifest.contributes.commands) {
-    if (
-      [
-        "wintestkit.highlightElement",
-        "wintestkit.checkElement",
-        "wintestkit.checkPage",
-        "wintestkit.checkOpenPages",
-        "wintestkit.runFlow",
-        "wintestkit.checkAfterFlow",
-        "wintestkit.sweepProject",
-        "wintestkit.openSettings",
-        "wintestkit.elements.goTo",
-        "wintestkit.spy.startPick",
-        "wintestkit.spy.refresh",
-        "wintestkit.spy.revealRelocation",
-        "wintestkit.spy.resetBasicProperties",
-        "wintestkit.dev.resetRepository",
-      ].includes(contribution.command)
-    )
-      continue;
-    context.subscriptions.push(
-      vscode.commands.registerCommand(
-        contribution.command,
-        (target?: vscode.TreeItem, ...args: unknown[]) => {
-          if (implemented[contribution.command])
-            return implemented[contribution.command](target, ...args);
-        },
-      ),
-    );
+    const handler = implemented[contribution.command];
+    if (!handler) continue;
+    context.subscriptions.push(vscode.commands.registerCommand(contribution.command, handler));
   }
 
   void vscode.commands.executeCommand(

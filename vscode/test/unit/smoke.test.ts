@@ -233,6 +233,10 @@ vi.mock("../../src/spy/spyView", () => ({
       mocks.registerCommand("wintestkit.spy.refresh", () => {});
       mocks.registerCommand("wintestkit.spy.revealRelocation", () => {});
       mocks.registerCommand("wintestkit.spy.resetBasicProperties", () => {});
+      mocks.registerCommand("wintestkit.spy.startTrace", () => {});
+      mocks.registerCommand("wintestkit.spy.stopTrace", () => {});
+      mocks.registerCommand("wintestkit.spy.resetGetterConsent", () => {});
+      mocks.registerCommand("wintestkit.spy.viewOptions", () => {});
     }
     dispose() {}
   },
@@ -290,6 +294,9 @@ vi.mock("../../src/setup/monitor", () => ({
 }));
 vi.mock("../../src/pytestConflict", () => ({
   PytestConflict: class {
+    constructor() {
+      mocks.registerCommand("wintestkit.resetPytestPrompt", () => {});
+    }
     dispose() {}
   },
 }));
