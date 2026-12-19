@@ -7,11 +7,12 @@ import re
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, Literal
 
 from wintestkit.backends.element import TargetElement, WpfElement
+from wintestkit.engine import relocate
 from wintestkit.engine.locator import (
     Locator,
     WindowLocator,
@@ -78,6 +79,11 @@ class Mismatch:
         return cls(d["property"], d["expected"], d["actual"])
 
 
+@dataclass
+class _PathBudget:
+    deadline: float | None = None
+
+
 @dataclass(frozen=True)
 class Candidate:
     """An element that is close to (or matches) the locator."""
@@ -85,14 +91,26 @@ class Candidate:
     info: ElementInfo
     score: int
     mismatches: tuple[Mismatch, ...]
+    path: str | None = None
+    _element: TargetElement | None = field(default=None, compare=False, repr=False)
+    _budget: _PathBudget | None = field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         __tracebackhide__ = True
-        return {
+        if self._element is not None and self._budget is not None:
+            if self._budget.deadline is None:
+                self._budget.deadline = relocate.new_deadline()
+            path = relocate.candidate_path(self._element, self._budget.deadline)
+            object.__setattr__(self, "path", path)
+            object.__setattr__(self, "_element", None)
+        result: dict[str, Any] = {
             "info": self.info.to_dict(),
             "score": self.score,
             "mismatches": [m.to_dict() for m in self.mismatches],
         }
+        if self.path is not None:
+            result["path"] = self.path
+        return result
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> Candidate:
@@ -101,6 +119,7 @@ class Candidate:
             ElementInfo.from_dict(d["info"]),
             d["score"],
             tuple(Mismatch.from_dict(m) for m in d["mismatches"]),
+            d.get("path"),
         )
 
     def format(self, position: int) -> str:
@@ -365,8 +384,9 @@ def diagnose_window(
     process = wl.process or app.process_name
     described = wl.describe()
     if len(matches) > 1:
+        budget = _PathBudget()
         shown = tuple(
-            Candidate(info, 4, ())
+            Candidate(info, 4, (), _element=w, _budget=budget)
             for w in matches[:MAX_CANDIDATES]
             if (info := _safe_info(w)) is not None
         )
@@ -634,11 +654,16 @@ def diagnose_not_found(
     )
 
 
-def _match_candidates(matches: Sequence[TargetElement], link: Locator) -> tuple[Candidate, ...]:
+def _match_candidates(
+    matches: Sequence[TargetElement], link: Locator, *, paths: bool = False
+) -> tuple[Candidate, ...]:
     __tracebackhide__ = True
     full_score = _specified_property_count(link)
+    budget = _PathBudget()
     return tuple(
-        Candidate(info, full_score, ())
+        Candidate(
+            info, full_score, (), _element=m if paths else None, _budget=budget if paths else None
+        )
         for m in matches[:MAX_CANDIDATES]
         if (info := _safe_info(m)) is not None
     )
@@ -659,7 +684,7 @@ def diagnose_ambiguous(
         locator=full_locator.describe(),
         searched_in=searched_in,
         match_count=len(matches),
-        candidates=_match_candidates(matches, link),
+        candidates=_match_candidates(matches, link, paths=True),
     )
 
 

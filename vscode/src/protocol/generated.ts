@@ -1860,6 +1860,7 @@ export interface Candidate {
   info: ElementInfo;
   score: number;
   mismatches: Mismatch[];
+  path?: string;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
