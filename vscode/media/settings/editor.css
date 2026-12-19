@@ -202,7 +202,7 @@ h3 {
     border-bottom: 1px solid var(--line);
 }
 /* A setting modified in User Settings: an accent bar on the left edge, inset from the top and bottom. */
-.setting.modified::before {
+.setting.modified:not(.setting-invalid)::before {
     content: "";
     position: absolute;
     top: 12px;
@@ -213,7 +213,7 @@ h3 {
     background: var(--accent);
 }
 /* A setting another page sent you to: marked for a moment so it is easy to find. */
-.setting.revealed {
+.setting.revealed:not(.setting-invalid) {
     animation: reveal 2s ease-out;
 }
 @keyframes reveal {

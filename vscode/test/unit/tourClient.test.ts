@@ -685,6 +685,7 @@ describe("introduction clients", () => {
     });
     const card = page.element("card");
     const install = card.querySelector(".strip-action");
+    expect(card.querySelector(".tile-group")?.dataset.state).toBe("missing");
     expect(install?.textContent).toBe("Install");
     install?.listeners.click();
     expect(page.posts.at(-1)).toEqual({ type: "tile", id: "installPackage" });

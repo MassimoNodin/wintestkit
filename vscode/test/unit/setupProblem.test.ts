@@ -184,6 +184,13 @@ describe("one problem, every place that shows it", () => {
     expect(styles).toContain(".hint .hint-actions .primary");
     expect(styles).toContain("var(--vscode-button-secondaryBackground");
   });
+  it("colours the complete tile group for errors and warnings", () => {
+    const script = readFileSync("media/setup/setup.js", "utf8");
+    const styles = readFileSync("media/setup/setup.css", "utf8");
+    expect(script).toContain('["missing", "error", "outdated"].includes(spec.strip?.state)');
+    expect(styles).toContain('.tile-group[data-state="outdated"] { --problem-color: var(--warn); }');
+    expect(styles).toMatch(/\.tile-group\[data-state="error"\][\s\S]*?border: 1px solid var\(--problem-color\)/);
+  });
   it("lays a problem strip out on two lines and keeps the other strips on one", () => {
     const script = readFileSync("media/setup/setup.js", "utf8");
     const styles = readFileSync("media/setup/setup.css", "utf8");
