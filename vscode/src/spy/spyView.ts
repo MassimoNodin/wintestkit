@@ -1,5 +1,5 @@
 import { availableActions, labelFor, runAction, type ErrorAction } from "../errorActions";
-import { CompatibilityError, UPGRADE_LABEL } from "../compatibility";
+import { CompatibilityError } from "../compatibility";
 import { ManagedPanel } from "./managedPanel";
 import type { Preferences, PreferenceKey } from "../preferences";
 import * as os from "node:os";
@@ -929,8 +929,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       await action();
     } catch (error) {
       this.log.error(String(error));
-      if (error instanceof CompatibilityError && error.issue.kind === "older") {
-        this.post({ type: "compatibilityBlocked", message: error.message, label: UPGRADE_LABEL });
+      if (error instanceof CompatibilityError && error.issue.kind === "older" && error.problem) {
+        this.post({ type: "compatibilityBlocked", message: error.problem.message, label: error.problem.actions[0].label });
       } else if (error instanceof RpcError && error.code === -32005) {
         const failure = managedFailure(error);
         failure.title = "This element is gone (its window may have closed).";

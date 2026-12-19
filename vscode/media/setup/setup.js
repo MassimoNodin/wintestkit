@@ -82,6 +82,13 @@
     return node;
   };
 
+  /** A problem's button: the first is the repair, the rest are alternatives. */
+  const problemButton = (action, primary) => {
+    const button = el("button", primary ? "primary" : "secondary", action.label);
+    button.addEventListener("click", () => press(action.id));
+    return button;
+  };
+
   const messageHint = (message) => {
     const hint = el("div", "hint");
     hint.dataset.tone = message.tone;
@@ -96,6 +103,18 @@
       const link = el("button", "", message.action.label);
       link.addEventListener("click", () => press(message.action.id));
       hint.append(link);
+    }
+    if (message.actions?.length || message.details?.length) hint.classList.add("hint-problem");
+    if (message.actions?.length) {
+      const buttons = el("div", "hint-actions");
+      message.actions.forEach((action, index) => buttons.append(problemButton(action, index === 0)));
+      hint.append(buttons);
+    }
+    if (message.details?.length) {
+      const details = el("details", "hint-details");
+      details.append(el("summary", "", "Details"));
+      for (const line of message.details) details.append(el("div", "hint-detail", line));
+      hint.append(details);
     }
     if (message.dismiss) {
       const close = el("button", "hint-dismiss");
@@ -120,6 +139,8 @@
     const node = el("div", "strip");
     node.dataset.area = "package";
     node.dataset.state = spec.state;
+    // A problem needs its whole title and a button under it; the other strips stay on one line.
+    if (spec.action && !spec.source && (spec.state === "missing" || spec.state === "error")) node.classList.add("stacked");
     if (spec.tooltip) node.title = spec.tooltip;
     const icon = codicon(STRIP_ICONS[spec.state] ?? "info");
     icon.classList.add("strip-icon");
@@ -273,6 +294,17 @@
       if (icon) detail.append(icon);
       detail.append(el("span", "", step.detail));
       box.append(detail);
+    }
+    if (step.problem) {
+      const actions = el("div", "callout-actions");
+      step.problem.actions.forEach((action, index) => actions.append(problemButton(action, index === 0)));
+      box.append(actions);
+      if (step.problem.details.length) {
+        const details = el("details", "callout-details");
+        details.append(el("summary", "", "Details"));
+        for (const line of step.problem.details) details.append(el("div", "callout-detail-line", line));
+        box.append(details);
+      }
     }
     if (step.buttons.length) {
       const actions = el("div", "callout-actions");

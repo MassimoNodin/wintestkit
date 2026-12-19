@@ -1,8 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import { checkWintestkit, getInterpreter } from "../python";
-import { CompatibilityError, packageCompatibility, protocolCompatibility, UPGRADE_LABEL, type CompatibilityIssue } from "../compatibility";
+import { checkWintestkit, describeInterpreter, getInterpreter } from "../python";
+import { CompatibilityError, packageCompatibility, protocolCompatibility, type CompatibilityIssue } from "../compatibility";
+import { compatibilityProblem, type SetupProblem } from "../setup/problem";
+import { problemNotices } from "../setup/problemNotice";
 import type { InitializeResult } from "../protocol/generated";
 import { JsonRpcClient, LineSplitter, RpcError } from "./jsonrpc";
 
@@ -41,31 +43,29 @@ export class ServerManager implements vscode.Disposable {
   state(project: Project): ServerState {
     return this.entries.get(project.root.toString())?.state ?? "stopped";
   }
+  /** Why the server refused to start, in plain words, when the package cannot be used. */
+  problem(project: Project): SetupProblem | undefined {
+    const error = this.entries.get(project.root.toString())?.startupError;
+    return error instanceof CompatibilityError ? error.problem : undefined;
+  }
   diagnostics(project: Project): unknown {
     const entry = this.entries.get(project.root.toString());
     const error = (entry?.lastFailure ?? entry?.startupError) as (Error & { code?: number }) | undefined;
     return { state: this.state(project), lastFailure: error ? { code: error.code, message: error.message } : undefined };
   }
-  private incompatible(entry: Entry, issue: CompatibilityIssue, python: string): CompatibilityError {
+  /** The package cannot be used: say so once, in the same words as the sidebar, and refuse to start. */
+  private async incompatible(entry: Entry, issue: CompatibilityIssue, python: string): Promise<CompatibilityError> {
     const error = new CompatibilityError(issue, python);
     entry.startupError = error;
     this.log.error(error.message);
-    const actions = [
-      ...(issue.updateExtension ? ["Update Extension"] : []),
-      issue.kind === "older" ? UPGRADE_LABEL : "Install Compatible Package",
-      "Choose Interpreter",
-      "Show Output",
-      "Save diagnostics",
-    ];
-    void vscode.window.showErrorMessage(error.message, ...actions).then(async (choice) => {
-      if (choice === "Show Output") this.log.show();
-      if (choice === "Save diagnostics") await vscode.commands.executeCommand("wintestkit.saveDiagnostics");
-      if (choice === "Update Extension") await vscode.commands.executeCommand("wintestkit.updateExtension");
-      if (choice === "Install Compatible Package" || choice === UPGRADE_LABEL)
-        await vscode.commands.executeCommand("wintestkit.installCompatiblePackage", entry.project.root);
-      if (choice === "Choose Interpreter")
-        await vscode.commands.executeCommand("wintestkit.selectInterpreter", entry.project.root);
-    }).then(undefined, (failure) => this.log.error(String(failure)));
+    let name: string | undefined;
+    try {
+      name = (await describeInterpreter(entry.project.root))?.name;
+    } catch {
+      // Without a name the message says "the selected Python".
+    }
+    error.problem = compatibilityProblem(issue, { python: name, path: python });
+    problemNotices.show(entry.project.root, error.problem, "server", this.log);
     return error;
   }
   async release(project: Project): Promise<void> {
@@ -130,7 +130,7 @@ export class ServerManager implements vscode.Disposable {
       throw new Error("wintestkit is not installed");
     }
     const issue = packageCompatibility(packageInfo.version, packageInfo.inspectorVersion);
-    if (issue) throw this.incompatible(entry, issue, python);
+    if (issue) throw await this.incompatible(entry, issue, python);
     const level = vscode.workspace
       .getConfiguration("wintestkit", entry.project.root)
       .get<string>("server.logLevel", "info");
@@ -247,7 +247,7 @@ export class ServerManager implements vscode.Disposable {
       if (this.disposed || generation !== entry.generation)
         throw new Error("server start cancelled");
       const issue = protocolCompatibility(initialized?.wintestkitVersion, initialized?.protocolVersion);
-      if (issue) throw this.incompatible(entry, issue, python);
+      if (issue) throw await this.incompatible(entry, issue, python);
     } catch (error) {
       if (error instanceof CompatibilityError) startupRejected = true;
       if (
@@ -278,6 +278,7 @@ export class ServerManager implements vscode.Disposable {
     }
     entry.connection = { client, python, initialized, hostCapability };
     entry.state = "ready";
+    problemNotices.clear(entry.project.root, "server");
     this.changed.fire(entry.project);
     return entry.connection;
   }

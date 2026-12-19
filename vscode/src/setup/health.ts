@@ -18,6 +18,7 @@ export interface StepResult {
   detail: string;
   /** The installed wintestkit version, on the package step. */
   version?: string;
+  inspectorVersion?: string;
   issue?: ReturnType<typeof packageCompatibility>;
 }
 export type Health = Record<StepId, StepResult>;
@@ -158,7 +159,7 @@ export async function gatherHealth(probes: HealthProbes): Promise<Health> {
     ? pending("Select a Python interpreter first")
     : info?.installed
       ? issue
-        ? { state: "broken", detail: issue.message + " Selected interpreter: " + usable, version: info.version, issue }
+        ? { state: "broken", detail: issue.message + " Selected interpreter: " + usable, version: info.version, inspectorVersion: info.inspectorVersion, issue }
         : { ...ok(`wintestkit ${info.version ?? ""}`.trim()), version: info.version }
       : pending(`The wintestkit package is not installed in ${usable}`);
   const project = await probes.project();

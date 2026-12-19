@@ -8,7 +8,7 @@ import type { Enablement } from "../enablement";
 import type { Reports } from "../report";
 import { describeInterpreter, onDidChangeInterpreter } from "../python";
 import { chooseWorkspaceFolder, initializeProject } from "../init";
-import { packageCompatibility, UPGRADE_LABEL } from "../compatibility";
+import { setupProblem } from "../setup/problem";
 import type { SetupMonitor } from "../setup/monitor";
 import { TOUR_ACTIONS, type TourAction } from "../setup/tour";
 import type { AppProcessesResult } from "../protocol/generated";
@@ -181,6 +181,7 @@ export class TestAppView implements vscode.Disposable {
       tour,
       resumable: this.setup?.resumable,
       blocker: this.setup?.blocker,
+      setupProblem: this.setup?.problem ?? (project ? this.servers.problem(project) : undefined),
     };
     // While the guide is closed and setup is incomplete only the interpreter and a way back remain.
     if (guide.blocker && !tour) return buildTestAppModel({ ...guide, trusted: true });
@@ -276,24 +277,14 @@ export class TestAppView implements vscode.Disposable {
         tooltip: installer.error,
         action: { id: "installPackage", label: "Try again" },
       };
-    if (health.package.state === "pending")
-      return {
-        state: "missing",
-        text: "wintestkit not installed",
-        action: { id: "installPackage", label: "Install" },
-      };
-    const version = health.package.version;
-    const issue = health.package.issue ?? packageCompatibility(version);
-    return issue
-      ? {
-          state: "error",
-          text: "wintestkit " + (version ?? "version unknown"),
-          tooltip: issue.message,
-          action: issue.updateExtension
-            ? { id: "updateExtension", label: "Update extension" }
-            : { id: "installPackage", label: issue.kind === "older" ? UPGRADE_LABEL : "Install compatible package" },
-        }
-      : { state: "ok", text: "wintestkit " + (version ?? "installed") };
+    const problem = setupProblem(health, this.setup?.interpreterName);
+    if (problem) return {
+      state: problem.kind === "notInstalled" ? "missing" : "error",
+      text: problem.title,
+      tooltip: problem.message,
+      action: { id: problem.actions[0].command, label: problem.actions[0].label },
+    };
+    return { state: "ok", text: "wintestkit " + (health.package.version ?? "installed") };
   }
   private shownLastRun(project: Project) {
     const summary = this.reports?.lastRun(project);

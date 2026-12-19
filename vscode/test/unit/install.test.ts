@@ -74,8 +74,9 @@ describe("installing the package", () => {
     mocks.check.mockResolvedValue({ installed: true, version });
     const installer = new PackageInstaller(log);
     expect(await installer.install(folder, "python.exe")).toBe(false);
-    expect(installer.error).toContain("requires wintestkit");
-    expect(installer.error).toContain("python.exe");
+    expect(installer.error).toMatch(/WinTestKit|Python/);
+    expect(installer.error).not.toContain("python.exe");
+    expect(installer.error).not.toContain("requires wintestkit");
   });
   const log = { info: vi.fn() } as never;
   const folder = { fsPath: "C:/work" } as never;

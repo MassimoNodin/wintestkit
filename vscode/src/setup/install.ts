@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { checkWintestkit, installArguments, requirePip } from "../python";
+import { checkWintestkit, describeInterpreter, installArguments, requirePip } from "../python";
 import { CompatibilityError, packageCompatibility, PYTHON_REQUIREMENT } from "../compatibility";
 import { DevPackages } from "./devPackages";
+import { compatibilityProblem } from "./problem";
 
 declare const __WTK_DEV__: boolean;
 
@@ -128,11 +129,23 @@ export class PackageInstaller implements vscode.Disposable {
       await inspectorHelper(python, "cleanup").catch((error: unknown) => this.log.info(`Cleanup failed: ${String(error)}`));
       const installed = await checkWintestkit(python);
       const issue = packageCompatibility(installed.installed ? installed.version : undefined, installed.inspectorVersion);
-      if (issue) throw new CompatibilityError(issue, python);
+      if (issue) {
+        const error = new CompatibilityError(issue, python);
+        let name: string | undefined;
+        try {
+          name = (await describeInterpreter(folder))?.name;
+        } catch {
+          // Without a name the message says "the selected Python".
+        }
+        error.problem = compatibilityProblem(issue, { python: name, path: python });
+        throw error;
+      }
       return true;
     } catch (error) {
-      this.failure = error instanceof Error ? error.message : String(error);
-      this.log.info(this.failure);
+      this.log.info(error instanceof Error ? error.message : String(error));
+      this.failure = error instanceof CompatibilityError && error.problem
+        ? error.problem.message
+        : error instanceof Error ? error.message : String(error);
       return false;
     } finally {
       this.working = false;

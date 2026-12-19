@@ -16,6 +16,7 @@ vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
 vi.mock("../../src/python", () => ({
   checkWintestkit: mocks.installed,
   getInterpreter: mocks.interpreter,
+  describeInterpreter: async () => ({ name: "venv", path: "python.exe" }),
 }));
 vi.mock("vscode", () => ({
   EventEmitter: class {
@@ -37,6 +38,7 @@ vi.mock("vscode", () => ({
 }));
 import { ServerManager, type Project } from "../../src/server/serverManager";
 import { ALLOW_PRERELEASE, PYTHON_REQUIREMENT } from "../../src/compatibility";
+import { problemNotices } from "../../src/setup/problemNotice";
 
 class Child extends EventEmitter {
   stdin = new PassThrough();
@@ -80,6 +82,7 @@ const log = {
 let manager: ServerManager;
 beforeEach(() => {
   vi.clearAllMocks();
+  problemNotices.reset();
   mocks.trusted = true;
   mocks.interpreter.mockResolvedValue("python.exe");
   mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
@@ -160,16 +163,40 @@ describe("server manager", () => {
     expect(log.error).not.toHaveBeenCalledWith(expect.stringContaining("stopped unexpectedly"));
   });
   it.each([
-    ["Update Extension", "wintestkit.updateExtension"],
-    ["Upgrade wintestkit to 0.4.0rc2", "wintestkit.installCompatiblePackage"],
-    ["Choose Interpreter", "wintestkit.selectInterpreter"],
-  ])("routes the %s recovery action", async (choice, command) => {
-    mocks.installed.mockResolvedValue({ installed: true, version: "0.5.0" });
+    ["0.5.0", "Update extension", "wintestkit.updateExtension"],
+    ["0.1.0", "Upgrade WinTestKit", "wintestkit.installCompatiblePackage"],
+    ["0.5.0", "Choose Python", "wintestkit.selectInterpreter"],
+  ])("with %s, routes the %s recovery action", async (version, choice, command) => {
+    mocks.installed.mockResolvedValue({ installed: true, version });
     mocks.showError.mockResolvedValueOnce(choice);
-    await expect(manager.get(project)).rejects.toThrow("too new");
+    await expect(manager.get(project)).rejects.toThrow(version === "0.5.0" ? "too new" : "too old");
     await vi.waitFor(() => expect(commands.executeCommand).toHaveBeenCalledWith(
-      command, ...(choice === "Update Extension" ? [] : [project.root]),
+      command, ...(choice === "Update extension" ? [] : [project.root]),
     ));
+  });
+  it("words the pop-up like the sidebar and writes the details to the log on request", async () => {
+    mocks.installed.mockResolvedValue({ installed: true, version: "0.1.0" });
+    mocks.showError.mockResolvedValueOnce("Details");
+    await expect(manager.get(project)).rejects.toThrow("too old");
+    const [message, ...buttons] = mocks.showError.mock.calls[0] as unknown as string[];
+    expect(message).toContain("WinTestKit 0.1.0 in venv is too old for this extension");
+    expect(message).not.toContain("python.exe");
+    expect(message).not.toContain(PYTHON_REQUIREMENT);
+    expect(buttons).toEqual(["Upgrade WinTestKit", "Choose Python", "Details"]);
+    await vi.waitFor(() => expect(log.show).toHaveBeenCalled());
+    expect(JSON.stringify(vi.mocked(log.info).mock.calls)).toContain("Interpreter: python.exe");
+    expect(manager.problem(project)?.kind).toBe("tooOld");
+  });
+  it("pops up once for a problem, then again for a different one", async () => {
+    mocks.installed.mockResolvedValue({ installed: true, version: "0.1.0" });
+    await expect(manager.get(project)).rejects.toThrow("too old");
+    await manager.restart(project).catch(() => undefined);
+    await manager.get(project).catch(() => undefined);
+    expect(mocks.showError).toHaveBeenCalledOnce();
+    mocks.installed.mockResolvedValue({ installed: true, version: "0.5.0" });
+    await manager.restart(project).catch(() => undefined);
+    await manager.get(project).catch(() => undefined);
+    expect(mocks.showError).toHaveBeenCalledTimes(2);
   });
   it("recovers after repairing the package in the selected interpreter", async () => {
     mocks.installed.mockResolvedValue({ installed: true, version: "0.1.0" });

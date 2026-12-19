@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   installed: vi.fn(async (): Promise<{ installed: boolean; version?: string }> => ({ installed: true, version: "0.4.0" })),
   config: vi.fn(async (): Promise<Record<string, unknown>> => ({ "app.path": "C:/Apps/Demo.exe" })),
   warning: vi.fn(async (): Promise<string | undefined> => undefined),
+  error: vi.fn(async (): Promise<string | undefined> => undefined),
   running: false,
   hasProject: true,
   projectsLoaded: true,
@@ -51,7 +52,7 @@ vi.mock("vscode", () => {
   return {
     EventEmitter,
     commands: { executeCommand: mocks.execute },
-    window: { activeTextEditor: undefined, showWarningMessage: mocks.warning },
+    window: { activeTextEditor: undefined, showWarningMessage: mocks.warning, showErrorMessage: mocks.error },
     workspace: {
       workspaceFolders: [{ uri: { fsPath: "C:/work", toString: () => "file:///C:/work" } }],
       onDidChangeConfiguration: noop,
@@ -60,6 +61,7 @@ vi.mock("vscode", () => {
   };
 });
 import { SetupMonitor } from "../../src/setup/monitor";
+import { problemNotices } from "../../src/setup/problemNotice";
 import { EXTRA_STEPS, SETUP_STEPS } from "../../src/setup/tour";
 
 const root = { fsPath: "C:/work", toString: () => "file:///C:/work" };
@@ -108,6 +110,7 @@ describe("setup monitor", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    problemNotices.reset();
     mocks.interpreter.mockResolvedValue("C:/py/python.exe");
     mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
     mocks.config.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe" });
@@ -147,7 +150,8 @@ describe("setup monitor", () => {
     const { monitor } = make({ memento: { "wintestkit.setup.passed": ["interpreter", "package", "project", "app"], "wintestkit.tour.completed": true } });
     await settle();
     expect(monitor.health?.app.detail).toBe("Configuration could not be read");
-    expect(mocks.warning).toHaveBeenCalledOnce();
+    expect(mocks.error).toHaveBeenCalledOnce();
+    expect(mocks.warning).not.toHaveBeenCalled();
     monitor.dispose();
   });
 
@@ -155,9 +159,9 @@ describe("setup monitor", () => {
     mocks.config.mockRejectedValue(new Error("invalid setting"));
     const { monitor } = make();
     await settle();
-    expect(mocks.warning).toHaveBeenCalledTimes(1);
+    expect(mocks.error).toHaveBeenCalledTimes(1);
     await monitor.check();
-    expect(mocks.warning).toHaveBeenCalledTimes(1);
+    expect(mocks.error).toHaveBeenCalledTimes(1);
     mocks.config.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe" });
     mocks.saveListener?.({ uri: { fsPath: "C:/work/wintestkit.local.yaml" } });
     await settle();
@@ -166,7 +170,7 @@ describe("setup monitor", () => {
     mocks.config.mockRejectedValue(new Error("invalid setting"));
     mocks.saveListener?.({ uri: { fsPath: "C:/work/wintestkit.yaml" } });
     await settle();
-    expect(mocks.warning).toHaveBeenCalledTimes(2);
+    expect(mocks.error).toHaveBeenCalledTimes(2);
     monitor.dispose();
   });
 
@@ -583,12 +587,13 @@ describe("setup monitor", () => {
     const { monitor } = make({ memento: finished });
     await settle();
     monitor.close();
-    mocks.warning.mockResolvedValue("Open WinTestKit");
+    mocks.warning.mockResolvedValue("Install WinTestKit");
     await breakPackage();
-    expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining("The wintestkit package is not installed"), "Open WinTestKit", "Save diagnostics");
+    expect(mocks.warning).toHaveBeenCalledWith(".venv doesn't have WinTestKit yet. Install it, or choose another Python.", "Install WinTestKit", "Choose Python", "Details");
     await vi.advanceTimersByTimeAsync(10);
-    expect(monitor.tour?.step).toBe("package");
-    expect(mocks.execute).toHaveBeenCalledWith("workbench.view.extension.wintestkit");
+    expect(mocks.execute).toHaveBeenCalledWith("wintestkit.installCompatiblePackage", root);
+    await monitor.check();
+    expect(mocks.warning).toHaveBeenCalledOnce();
     monitor.dispose();
   });
 

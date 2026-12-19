@@ -10,7 +10,7 @@ import {
   onDidChangeInterpreter,
 } from "../python";
 import type { Project } from "../server/serverManager";
-import { configurationProblemMessage, openConfigurationProblem, readConfigurationState, type ConfigurationProblem } from "../settings/files";
+import { openConfigurationProblem, readConfigurationState, type ConfigurationProblem } from "../settings/files";
 import { launchModeId } from "../settings/testAppModel";
 import type { StatusBar } from "../statusBar";
 import {
@@ -25,6 +25,8 @@ import {
   type StepView,
 } from "./health";
 import type { PackageInstaller } from "./install";
+import { configurationSetupProblem, setupProblem, type SetupProblem as PythonProblem } from "./problem";
+import { problemNotices, runSetupAction } from "./problemNotice";
 import {
   EXTRA_STEPS,
   hasWork,
@@ -73,7 +75,6 @@ export class SetupMonitor implements vscode.Disposable {
   private views?: Record<StepId, StepView>;
   private config: Record<string, unknown> = {};
   private configUnavailable = false;
-  private lastProblem?: string;
   configurationProblem?: ConfigurationProblem;
   private pythonName?: string;
   private checking?: Promise<void>;
@@ -132,6 +133,10 @@ export class SetupMonitor implements vscode.Disposable {
     this.schedule(0);
   }
 
+  get interpreterName(): string | undefined { return this.pythonName; }
+  /** What is wrong with the selected Python or its WinTestKit package, worded once for every place that shows it. */
+  get problem(): PythonProblem | undefined { return this.current && setupProblem(this.current, this.pythonName); }
+
   get health(): Health | undefined {
     return this.current;
   }
@@ -139,9 +144,10 @@ export class SetupMonitor implements vscode.Disposable {
   get blocker(): { step: StepId; title: string; detail: string } | undefined {
     const health = this.current;
     const step = health && blockingStep(health);
-    return step && health
-      ? { step, title: STEPS[step].title, detail: health[step].detail }
-      : undefined;
+    if (!step || !health) return undefined;
+    // The Python steps say what is wrong in plain words; the other steps keep their own detail.
+    const plain = step === "interpreter" || step === "package" ? this.problem?.message : undefined;
+    return { step, title: STEPS[step].title, detail: plain ?? health[step].detail };
   }
 
   private context(): TourContext | undefined {
@@ -233,7 +239,7 @@ export class SetupMonitor implements vscode.Disposable {
       this.views = undefined;
       this.configurationProblem = undefined;
       this.configUnavailable = false;
-      this.lastProblem = undefined;
+      this.status.setSetupProblem?.(undefined);
       await this.publishBlocked();
       this.changed.fire();
       return;
@@ -253,22 +259,29 @@ export class SetupMonitor implements vscode.Disposable {
         .then(undefined, (error) => this.log.warn(`Cannot save setup checks: ${String(error)}`));
       this.views = this.tracker.views(health);
       this.pythonName = await this.describePython();
+      this.status.setSetupProblem?.(this.configurationProblem ? configurationSetupProblem(this.configurationProblem) : this.problem);
       await this.publishBlocked();
       this.changed.fire();
-      const problem = this.configurationProblem;
-      const signature = problem ? JSON.stringify(problem) : undefined;
-      if (problem && signature !== this.lastProblem && project) {
-        this.log.warn(`Invalid configuration ${problem.file}: ${problem.detail}`);
-        const action = problem.kind === "parseError" ? "Open YAML" : "Go to setting";
-        void vscode.window.showWarningMessage(configurationProblemMessage(problem), action).then((choice) => {
-          if (choice === action) return openConfigurationProblem(project.root, problem);
-        });
-      }
-      this.lastProblem = signature;
-      if (announce && !this.tour && !this.configUnavailable) void this.announce(announce);
+      if (project) this.notify(project);
+      // The Python steps are worded and announced by the setup problem, once per problem.
+      const python = announce?.step === "interpreter" || announce?.step === "package";
+      if (announce && !python && !this.tour && !this.configUnavailable) void this.announce(announce);
     } catch (error) {
       this.log.warn(`Setup check failed: ${String(error)}`);
     }
+  }
+
+  /** One pop-up for the problem in front of the user, until it is solved. */
+  private notify(project: Project): void {
+    const settings = this.configurationProblem;
+    const views = this.views;
+    const attention = !!views && (views.interpreter === "attention" || views.package === "attention");
+    const target = settings ? configurationSetupProblem(settings) : attention ? this.problem : undefined;
+    if (!target) return void problemNotices.clear(project.root, "setup");
+    if (!settings && this.tour) return;
+    const opened = problemNotices.show(project.root, target, "setup", this.log, (action, root) =>
+      action.command === "fixConfiguration" && settings ? openConfigurationProblem(root, settings) : runSetupAction(action, root));
+    if (opened) this.log.warn(`${target.title}: ${target.message}`);
   }
 
   private async describePython(): Promise<string | undefined> {

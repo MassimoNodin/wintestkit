@@ -148,7 +148,7 @@ updated Python package as well as the extension; after updating, run
 - The `wintestkit` release shipped with the extension, or a later one in the same minor version, in that interpreter. If installed, `wintestkit-inspector` must match the core package.
 - The application under test must run at the same elevation level as VS Code.
 
-An older or mismatched package blocks Spy and tests. Click **Upgrade wintestkit to <version>** to install the matching `wintestkit[inspector]` and restart the server. A newer backend offers **Update Extension**. Prereleases are accepted only on the prerelease channel.
+An older, newer or mismatched package blocks Spy and tests. The sidebar, the setup guide, the status bar and a one-time pop-up all describe the problem in the same short words and offer the same buttons: **Upgrade WinTestKit**, **Install WinTestKit**, **Update inspector**, **Update extension** or **Choose Python**. The versions and the interpreter path are under **Details**. Prereleases are accepted only on the prerelease channel.
 
 ## Quick start
 
