@@ -640,6 +640,7 @@
     element(target + "-empty-title").textContent = title;
     element(target + "-empty-description").textContent = description;
     element(target + "-empty").dataset.loading = String(loading);
+    element(target + "-empty").dataset.tone = icon === "warning" ? "error" : "";
   };
   const renderBringToFront = () => {
     const button = element("bring-front");
@@ -849,6 +850,7 @@
   let revealNote = "";
   const hint = (text) => {
     text = revealNote || text;
+    element("hint").dataset.tone = "";
     element("hint").textContent = text;
     element("hint").hidden = !text;
   };
@@ -2790,7 +2792,7 @@
       renderStatus();
       return;
     }
-    if (message.type === "selectionPending") { if (message.keep && selected && (message.previousNodeId || message.nodeId) === selected) { propertiesNodeId = message.nodeId; inputSelection = message.nodeId; focusSelected(message.nodeId); return; } heldManaged = undefined; testRecoveryPlace = undefined; if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").textContent = "Loading properties\u2026"; element("properties-view-status").hidden = false; clearProperties(); suggestion = undefined; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderStatus(); return; }
+    if (message.type === "selectionPending") { if (message.keep && selected && (message.previousNodeId || message.nodeId) === selected) { propertiesNodeId = message.nodeId; inputSelection = message.nodeId; focusSelected(message.nodeId); return; } heldManaged = undefined; testRecoveryPlace = undefined; if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").dataset.tone = ""; element("properties-view-status").textContent = "Loading properties\u2026"; element("properties-view-status").hidden = false; clearProperties(); suggestion = undefined; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderStatus(); return; }
     if (message.type === "progress") {
       if (!message.done && message.completed === 0 && message.target === "tree")
         element("enumeration-status").hidden = true;
@@ -3044,7 +3046,7 @@
       if (message.nodeId !== selected) return;
       // The list below is already usable; this only says the rest is still being read.
       const status = element("properties-view-status");
-      if (message.loading) { status.textContent = LOADING_ALL; status.hidden = false; }
+      if (message.loading) { status.dataset.tone = ""; status.textContent = LOADING_ALL; status.hidden = false; }
       else if (status.textContent === LOADING_ALL) { status.textContent = ""; status.hidden = true; }
       renderStatus();
     } else if (message.type === "allProperties") {
@@ -3170,11 +3172,12 @@
     } else if (message.type === "objectPreview") {
       if (propertiesView && !tutorialView && message.nodeId === selected && !detailsFailure) renderObjectPreview(message.preview, message.reason);
     } else if (message.type === "enumerationIncomplete") {
+      element("enumeration-status").dataset.tone = message.failure ? "error" : "";
       element("enumeration-status").textContent = message.failure ? attachHeader(message.failure) : message.message;
       if (message.failure) element("enumeration-status").append(" ", failureButtons(message.failure));
       element("enumeration-status").hidden = false;
       hint(message.failure ? message.failure.title + " " + message.failure.nextStep : message.message);
-      if (message.failure) element("hint").append(" ", failureButtons(message.failure));
+      if (message.failure) { element("hint").dataset.tone = "error"; element("hint").append(" ", failureButtons(message.failure)); }
       renderStatus();
     } else if (message.type === "hover") {
       hint(
@@ -3201,12 +3204,12 @@
       revealNote = "";
       if (failureTarget === "details") { detailsFailure = message.failure; hasDetails = false; selecting = false; dropTestRecovery(); } else treeFailure = message.failure;
       if (propertiesView && failureTarget === "details") renderObjectPreview(undefined, undefined);
-      if (propertiesView) { element("properties-view-status").textContent = message.failure ? message.failure.title + " " + message.failure.nextStep : message.message; element("properties-view-status").hidden = false; if (message.failure) element("properties-view-status").append(" ", failureButtons(message.failure)); }
+      if (propertiesView) { element("properties-view-status").dataset.tone = "error"; element("properties-view-status").textContent = message.failure ? message.failure.title + " " + message.failure.nextStep : message.message; element("properties-view-status").hidden = false; if (message.failure) element("properties-view-status").append(" ", failureButtons(message.failure)); }
       if (failureTarget === "details") detailsError = message.message || message.failure?.title || "Could not inspect this element.";
       else treeError = message.message || message.failure?.title || "Could not load the Spy tree.";
       failureTarget = undefined;
       hint(message.failure ? message.failure.title + " " + message.failure.nextStep : message.message);
-      if (message.failure) element("hint").append(" ", failureButtons(message.failure));
+      if (message.failure) { element("hint").dataset.tone = "error"; element("hint").append(" ", failureButtons(message.failure)); }
       renderStatus();
     }
   });

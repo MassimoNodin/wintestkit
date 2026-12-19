@@ -196,10 +196,12 @@ p {
     background: var(--vscode-inputValidation-infoBackground, var(--raised));
 }
 .hint[data-tone="error"] {
-    background: var(--vscode-inputValidation-errorBackground, var(--raised));
+    background: var(--vscode-inputValidation-errorBackground, color-mix(in srgb, var(--error) 14%, var(--surface)));
+    border-color: var(--vscode-inputValidation-errorBorder, var(--error));
 }
 .hint[data-tone="warn"] {
-    background: var(--vscode-inputValidation-warningBackground, var(--raised));
+    background: var(--vscode-inputValidation-warningBackground, color-mix(in srgb, var(--warn) 14%, var(--surface)));
+    border-color: var(--vscode-inputValidation-warningBorder, var(--warn));
 }
 .hint button {
     flex-shrink: 0;
@@ -368,6 +370,28 @@ p {
     display: flex;
     flex-direction: column;
     min-width: 0;
+}
+/* A problem belongs to the complete tile, including its menu and supporting rows. */
+.tile-group[data-state="error"],
+.tile-group[data-state="missing"],
+.tile-group[data-state="outdated"] {
+    --problem-color: var(--error);
+    border: 1px solid var(--problem-color);
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--problem-color) 14%, var(--surface));
+}
+.tile-group[data-state="outdated"] { --problem-color: var(--warn); }
+.tile-group[data-state="error"] .tile,
+.tile-group[data-state="missing"] .tile,
+.tile-group[data-state="outdated"] .tile,
+.tile-group[data-state="error"] .strip,
+.tile-group[data-state="missing"] .strip,
+.tile-group[data-state="outdated"] .strip {
+    border-color: transparent;
+    background: transparent;
+}
+.tile-group[data-state] .tile:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--problem-color) 22%, var(--surface));
 }
 .tile-row {
     position: relative;

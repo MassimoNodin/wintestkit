@@ -187,6 +187,8 @@
   };
   const tileGroup = (spec) => {
     const group = el("div", "tile-group");
+    if (spec.alert) group.dataset.state = "error";
+    else if (["missing", "error", "outdated"].includes(spec.strip?.state)) group.dataset.state = spec.strip.state;
     const row = el("div", "tile-row");
     row.append(tile(spec));
     group.append(row);

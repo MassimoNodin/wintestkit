@@ -14,6 +14,14 @@ const script = readFileSync(
   "utf8",
 );
 
+describe("invalid setting styles", () => {
+  it("excludes invalid rows from modified and reveal accents", () => {
+    const css = readFileSync("media/settings/editor.css", "utf8");
+    expect(css).toContain(".setting.modified:not(.setting-invalid)::before");
+    expect(css).toContain(".setting.revealed:not(.setting-invalid)");
+  });
+});
+
 interface Focus {
   current: DomNode | null;
 }

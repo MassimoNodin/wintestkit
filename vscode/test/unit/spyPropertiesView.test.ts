@@ -17,6 +17,13 @@ const css = readFileSync("media/spy/spy.css", "utf8");
 const labels = readFileSync("media/spy/treeLabels.js", "utf8");
 const script = readFileSync("media/spy/spy.js", "utf8");
 
+describe("Properties empty and status spacing", () => {
+  it("insets the shared empty state and status lines", () => {
+    expect(css).toMatch(/#sidebar-empty,[\s\S]*?#enumeration-status \{\s*padding: 14px 12px/);
+    expect(html).toContain('id="sidebar-empty" class="muted"');
+  });
+});
+
 function open(surface: Surface, state: Record<string, unknown> = {}, options: { narrow?: boolean } = {}) {
   const errors: string[] = [];
   const virtualConsole = new VirtualConsole();
