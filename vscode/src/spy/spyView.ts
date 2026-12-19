@@ -1,4 +1,5 @@
 import { availableActions, labelFor, runAction, type ErrorAction } from "../errorActions";
+import { settingFile } from "../settings/files";
 import { CompatibilityError } from "../compatibility";
 import { ManagedPanel } from "./managedPanel";
 import type { Preferences, PreferenceKey } from "../preferences";
@@ -77,7 +78,7 @@ export async function retryRevealBusy<T>(work: () => Promise<T>, live: () => boo
 
 
 /** The only requests the Properties side panel may send; it mirrors the tree and must never drive it. */
-const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "tour", "select", "highlight", "openDefinition", "upgradePackage"]);
+const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "tour", "select", "highlight", "openDefinition", "upgradePackage", "openInspectorSettings"]);
 /** How long Open Properties waits for the view to be visible and ready before saying it could not open it. */
 const PROPERTIES_OPEN_TIMEOUT_MS = 5000;
 const PROPERTIES_HISTORY_LIMIT = 2000;
@@ -108,6 +109,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   /** The user hid or closed the sidebar after seeing it, so Spy must leave it alone until they show it again. */
   private propertiesDismissed = false;
   private propertiesHistory: SpyResponse[] = [];
+  private addingToPage = false;
   /** Open Properties requests waiting for the view to be visible and ready. */
   private propertiesWaiters: (() => void)[] = [];
   private currentPreview?: Extract<SpyResponse, { type: "objectPreview" }>;
@@ -621,6 +623,20 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.failureActions.set(id, { failure, local, scope });
     if (this.failureActions.size > 1024) this.failureActions.delete(this.failureActions.keys().next().value as string);
     return id;
+  }
+  /** Tells both views whether an Add to page is running, so neither starts a second one. */
+  private postAddingToPage(busy: boolean): void {
+    if (this.disposed) return;
+    const message: SpyResponse = { type: "addingToPage", busy };
+    if (this.view) void this.view.webview.postMessage(message);
+    if (this.propertiesReady) void this.propertiesView?.webview.postMessage(message);
+  }
+  /** Opens the project's settings at inspector.enabled, in the file that sets it. */
+  private async openInspectorSettings(): Promise<void> {
+    const project = this.currentProject();
+    // Which file sets it only picks the tab; a file that can't be read must not stop the settings opening.
+    const local = project ? await settingFile(project.root, "inspector.enabled").then((file) => file === "wintestkit.local.yaml", () => false) : false;
+    await vscode.commands.executeCommand("wintestkit.openSettings", project?.root, local, "inspector.enabled");
   }
   /** Spy and Properties show the same selected object, so a group opened or folded in one opens or folds in the other. */
   private relayDisclosure(message: Extract<SpyRequest, { type: "disclosure" }>, from: "spy" | "properties"): void {
@@ -2083,6 +2099,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (message.type === "errorAction") {
       const entry = this.failureActions.get(message.failureId);
       if (!entry) return;
+      if (message.action === "openSettings" && entry.failure.code === "inspectorDisabled") { await this.openInspectorSettings(); return; }
       await runAction(message.action, { failure: entry.failure, appUnderTest: !!entry.failure.pid && this.appPids.includes(entry.failure.pid), python: this.failurePython, output: this.log, local: entry.local, isAppRunning: async () => { const result = await this.client?.request<AppStatusResult>("app.status", {}); return result?.running !== false; } });
       return;
     }
@@ -2248,12 +2265,18 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       return;
     }
     if (message.type === "addToPage") {
+      // One add at a time, whichever view asked: a second would hide the first one's pickers.
+      if (this.addingToPage) return;
       // Only the suggestion for the object selected now: a request from before another pick or a newer suggestion is stale.
       const suggestion = this.suggestion;
-      if (suggestion && message.nodeId === this.selectedNodeId && message.code === suggestion.code)
-        await vscode.commands.executeCommand("wintestkit.spy.addToPage", suggestion);
+      if (!suggestion || message.nodeId !== this.selectedNodeId || message.code !== suggestion.code) { this.postAddingToPage(false); return; }
+      this.addingToPage = true;
+      this.postAddingToPage(true);
+      try { await vscode.commands.executeCommand("wintestkit.spy.addToPage", suggestion); }
+      finally { this.addingToPage = false; this.postAddingToPage(false); }
       return;
     }
+    if (message.type === "openInspectorSettings") { await this.openInspectorSettings(); return; }
     const nodeId = "nodeId" in message ? message.nodeId : undefined;
     if (message.type === "select") {
       if (!restoringPick) this.pickedPoint = undefined;

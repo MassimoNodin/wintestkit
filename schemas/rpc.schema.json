@@ -271,9 +271,13 @@
             },
             "reportDir": {
               "type": "string"
+            },
+            "inspectorEnabled": {
+              "type": "boolean",
+              "description": "inspector.enabled: whether the project allows managed inspection."
             }
           },
-          "required": ["found", "launch", "timeout", "reportDir"],
+          "required": ["found", "launch", "timeout", "reportDir", "inspectorEnabled"],
           "additionalProperties": false
         }
       },

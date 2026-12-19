@@ -188,9 +188,14 @@ describe("managed Spy host", () => {
     expect(info).toHaveBeenCalledWith("Spy .NET expand of Parent.Child recovered: the object was read again.");
     expect(error).toHaveBeenCalledTimes(1);
   });
+  it("starts as off only when the project turns inspection off", () => {
+    expect(new ManagedInspector({} as JsonRpcClient, initialized(true)).state).toBe("not attached");
+    const off = { ...initialized(true), config: { found: true, launch: "never", timeout: 10, reportDir: "r", inspectorEnabled: false } } as InitializeResult;
+    expect(new ManagedInspector({} as JsonRpcClient, off).state).toBe("not enabled");
+  });
   it("hides absent capability and maps server codes", () => {
     expect(new ManagedInspector({} as JsonRpcClient, initialized(false)).visible).toBe(false);
-    for (const [code, state] of Object.entries({ notAttached: "not enabled", payloadMissing: "not installed", unsupportedTarget: "unsupported target", blockedByPolicy: "blocked by policy", agentVersionMismatch: "restart required", attachFailed: "attach failed", mappingFailed: "mapping unavailable", sessionStale: "detached (idle)", processExited: "detached (idle)" })) expect(managedErrorState({ data: { code } })).toBe(state);
+    for (const [code, state] of Object.entries({ inspectorDisabled: "not enabled", notAttached: "not attached", payloadMissing: "not installed", unsupportedTarget: "unsupported target", blockedByPolicy: "blocked by policy", agentVersionMismatch: "restart required", attachFailed: "attach failed", mappingFailed: "mapping unavailable", sessionStale: "detached (idle)", processExited: "detached (idle)" })) expect(managedErrorState({ data: { code } })).toBe(state);
   });
   it("requires trust and confirmation, remembers identity, and never attaches on selection", async () => {
     const { inspector, request } = setup(); await inspector.select("n"); expect(request).not.toHaveBeenCalled();

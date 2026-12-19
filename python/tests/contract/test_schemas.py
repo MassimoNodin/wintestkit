@@ -162,6 +162,7 @@ def definition_examples() -> dict[str, dict[str, Any]]:
                 "launch": "per-test",
                 "timeout": 10,
                 "reportDir": "C:/wtk/wtk-report",
+                "inspectorEnabled": True,
             },
         },
         "ShutdownParams": {},

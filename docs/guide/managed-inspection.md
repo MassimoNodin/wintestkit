@@ -134,7 +134,8 @@ The panel may show:
 
 | State | What to do |
 |---|---|
-| `not enabled` | Enable the inspector in configuration. |
+| `not enabled` | Inspection is off for the project: **Open settings** goes to `inspector.enabled`. |
+| `not attached` | Inspection is on but nothing is attached yet: select **Attach**. |
 | `not installed` | Install the inspector extra in the selected interpreter. |
 | `unsupported target` | Check the target and compatibility above. |
 | `blocked by policy` | Trust the workspace if appropriate, or ask your security administrator. |
