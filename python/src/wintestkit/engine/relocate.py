@@ -80,6 +80,7 @@ def new_deadline(budget: float = RELOCATE_BUDGET) -> float:
 
 
 def _same_element(left: TargetElement, right: TargetElement) -> bool:
+    __tracebackhide__ = True
     if left is right:
         return True
     if isinstance(right, UIAElement):
