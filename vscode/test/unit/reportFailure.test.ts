@@ -163,6 +163,25 @@ describe("report step names", () => {
     return page(test).texts(".steps .step .nm");
   };
 
+  it("names positive and negated matcher families and hides secret values", () => {
+    const cases = [
+      ["to_exist", "exists", "does not exist", undefined],
+      ["to_be_visible", "is visible", "is not visible", undefined],
+      ["to_be_enabled", "is enabled", "is not enabled", undefined],
+      ["to_have_value", 'has value "blue green blue"', 'does not have value "blue green blue"', "blue green blue"],
+      ["to_contain_text", 'contains text "blue"', 'does not contain text "blue"', "blue"],
+      ["to_match_text", 'matches text "blue"', 'does not match text "blue"', "blue"],
+      ["to_have_text", "has text", "does not have text", "***"],
+    ];
+    const steps = cases.flatMap(([method, , , value], index) => [
+      step(index * 2, { action: `expect.${method}`, target: "Page.element", args: { expected: value } }),
+      step(index * 2 + 1, { action: `expect.not_${method}`, target: "Page.element", args: { expected: value } }),
+    ]);
+    expect(named(steps)).toEqual(cases.flatMap(([, positive, negative]) => [
+      `check Page.element ${positive}`, `check Page.element ${negative}`,
+    ]));
+  });
+
   it("reads each step as the test wrote it, keeping hidden input hidden", () => {
     expect(named([
       step(1, { action: "app.start", target: "Demo" }),
