@@ -373,6 +373,9 @@
           "items": {
             "$ref": "common.schema.json#/$defs/Mismatch"
           }
+        },
+        "path": {
+          "type": "string"
         }
       },
       "required": ["info", "score", "mismatches"],

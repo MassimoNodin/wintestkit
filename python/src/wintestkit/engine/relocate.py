@@ -16,6 +16,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from wintestkit.backends.element import TargetElement, WpfElement
 from wintestkit.engine.locator import Locator
 from wintestkit.engine.query import query_all
 from wintestkit.errors import WtkError
@@ -78,8 +79,18 @@ def new_deadline(budget: float = RELOCATE_BUDGET) -> float:
     return own if shared is None else min(own, shared)
 
 
+def _same_element(left: TargetElement, right: TargetElement) -> bool:
+    if left is right:
+        return True
+    if isinstance(right, UIAElement):
+        return left.same_as(right)
+    if isinstance(left, WpfElement) and isinstance(right, WpfElement):
+        return left.same_as(right)
+    return False
+
+
 def _ancestor_labels(
-    element: UIAElement, window: UIAElement, deadline: float, window_label: str
+    element: TargetElement, window: TargetElement, deadline: float, window_label: str
 ) -> list[str]:
     """Short labels of the named ancestors between ``window`` and ``element`` (nearest last).
 
@@ -90,7 +101,7 @@ def _ancestor_labels(
     labels: list[str] = []
     node = element.parent()
     for _ in range(_ANCESTOR_STEPS):
-        if node is None or node.same_as(window) or _clock() >= deadline:
+        if node is None or _clock() >= deadline or _same_element(node, window):
             break
         if node.name or node.automation_id:
             label = node.info().short()
@@ -98,6 +109,43 @@ def _ancestor_labels(
                 labels.append(label)
         node = node.parent()
     return list(reversed(labels[:MAX_ANCESTORS]))
+
+
+def _path(
+    element: TargetElement, window: TargetElement, deadline: float, *, same: bool = False
+) -> str:
+    """Build the shared relocation path for an element under a window."""
+    __tracebackhide__ = True
+    label = window.info().short()
+    if _same_element(element, window):
+        return label
+    parts = [*_ancestor_labels(element, window, deadline, label), element.info().short()]
+    return _SEPARATOR.join(parts if same else [label, *parts])
+
+
+def candidate_path(element: TargetElement, deadline: float | None = None) -> str | None:
+    """Find a candidate's containing window and build its path, when readable."""
+    __tracebackhide__ = True
+    if deadline is None:
+        deadline = new_deadline()
+    try:
+        if _clock() >= deadline:
+            return None
+        window = element if element.control_type == "Window" else None
+        node = element
+        for _ in range(_ANCESTOR_STEPS):
+            if _clock() >= deadline:
+                return None
+            node = node.parent()
+            if node is None:
+                break
+            if node.control_type == "Window":
+                window = node
+        if window is None or _clock() >= deadline:
+            return None
+        return _path(element, window, deadline)
+    except Exception:
+        return None
 
 
 def find_elsewhere(
@@ -139,11 +187,7 @@ def find_elsewhere(
                 if _clock() >= deadline:
                     break
                 same = declared is not None and window.same_as(declared)
-                parts = [
-                    *_ancestor_labels(element, window, deadline, label),
-                    element.info().short(),
-                ]
-                path = _SEPARATOR.join(parts if same else [label, *parts])
+                path = _path(element, window, deadline, same=same)
                 hits.append(Hit(label, path, window, same))
         except WtkError:
             continue  # the window or element closed while searching
