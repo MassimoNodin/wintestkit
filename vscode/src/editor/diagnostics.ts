@@ -53,11 +53,11 @@ export function formatDiagnostic(diagnostic: Diagnostic): string {
           found.path,
       );
     } else if (found.kind === "element") {
-      lines.push("  → found in another window: " + found.path);
+      lines.push("  → found in another window: " + found.path + (found.page ? ` (the ${found.page.name} page describes that window)` : ""));
     } else {
       roots.set(found.target, [
         ...(roots.get(found.target) ?? []),
-        found.window,
+        found.window + (found.page ? ` (the ${found.page.name} page describes that window)` : ""),
       ]);
     }
   }

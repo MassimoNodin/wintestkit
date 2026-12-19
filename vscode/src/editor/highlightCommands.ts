@@ -371,6 +371,7 @@ export class HighlightCommands implements vscode.Disposable {
           }, pageCheckTimeoutMs(targets.length)),
       );
       const scoped = new Map<string, CheckResult>();
+      const scopedEntries = new Map<string, import("./decorations").CheckedElement>();
       for (const { resultName, located, nodeId, own } of targets) {
         const checked = result.results.find(
           (checked) => checked.qualname === resultName,
@@ -382,11 +383,14 @@ export class HighlightCommands implements vscode.Disposable {
         };
         // A mounted component's result belongs to this page's rows alone: filing it under the
         // element would also mark the same component under every other page that mounts it.
-        if (!own) scoped.set(nodeId, { ...checked, qualname: located.element.qualname });
+        if (!own) {
+          scoped.set(nodeId, { ...checked, qualname: located.element.qualname });
+          scopedEntries.set(nodeId, { ...located, result: checked });
+        }
         else if (this.checks.setFeedback(located, "check", checked, pendingStatus))
           this.checks.set({ ...located, result: checked });
       }
-      this.checks.setScopedResults(scoped);
+      this.checks.setScopedResults(scoped, scopedEntries);
       this.checks.setPageRunning(page.file, page.qualname, false);
       if (!filter) {
         const summary = summarizeChecks(result.results);
