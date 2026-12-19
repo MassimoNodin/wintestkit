@@ -2,8 +2,8 @@ import * as vscode from "vscode";
 import { configurationSetupProblem, type SetupProblem } from "./setup/problem";
 import type { AppStatusResult } from "./protocol/generated";
 import { ServerManager, type Project } from "./server/serverManager";
-import { readConfigurationState } from "./settings/files";
-import { runStatusMenu, statusMenuActions } from "./statusMenu";
+import { readConfiguration, readConfigurationState } from "./settings/files";
+import { runStatusMenu, statusMenuActions, statusMenuApp } from "./statusMenu";
 
 export type StartStage = "process" | "window";
 
@@ -75,8 +75,9 @@ export class StatusBar implements vscode.Disposable {
         await this.refresh();
         const project = this.project();
         const running = project ? this.applicationState(project)?.running : false;
+        const config = project ? await readConfiguration(project.root).catch(() => undefined) : undefined;
         await runStatusMenu(
-          statusMenuActions(!!running),
+          statusMenuActions(!!running, config && statusMenuApp(config)),
           (actions) => vscode.window.showQuickPick(
             actions.map((action) => ({ label: action.label, command: action.command })),
           ),

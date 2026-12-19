@@ -13,7 +13,8 @@ integration, an **Explorer** for the Page Tree and Flows, and a **Spy** in the b
 choosing the interpreter, installing the package and creating a project (see [Guided setup](#guided-setup)).
 
 The extension starts one Python server per project in the background. The status bar shows
-whether the application is running; click it for **Launch App**, **Close App**, **Restart Server**,
+whether the application is running; click it for the same app actions as the application tile's menu
+(named after the app, for example **Close calc…**), **Restart Server**,
 **Open Last Report**, **Check Environment** and **Show Output**.
 
 ## Test Target
@@ -30,9 +31,14 @@ The **Test Target** section at the top of the sidebar is a row of tiles for the 
 test. Its title bar shows the status (**Running**, **Stopped**, **Starting…**, **Failed**) and the gear
 that opens the settings.
 
-- **Application** (icon and name, process IDs while running). Click it to browse for an executable
-  to launch, attach to a running app (programs with a window first, then background processes),
+- **Application** (icon and the app's process name, such as `calc`; never its window title). Click it to browse for an executable
+  to launch, use a running app (programs with a window first, then background processes),
   choose its companion processes, or open the settings. The choice is saved to `wintestkit.local.yaml`.
+  While tests use the running app, the tile says **● Running** (in green) or **Not running**, and its menu button
+  (**App actions**, the ≡ at the tile's right edge) lists, in this order: **Refresh**, **Close calc…**
+  (only while it runs; it still warns that closing loses unsaved work), **Start another copy** (while it runs) or
+  **Start calc** (while it does not), both only when an executable
+  is configured, **Choose another app** and **Companion processes** (only when the project has them).
 - **Companion processes** (`app.companions`; see
   [companion processes](running-tests.md#companion-processes)) are listed under the application
   tile, one row each with the program's icon, its name and its process IDs, **Not running**, or
@@ -43,15 +49,19 @@ that opens the settings.
   it when it matches what Repository Settings give. The Configuration page has the same list as
   **Companion processes** in the Application section, with a **Choose…** button that opens the same
   picker and saves to the file being edited.
-- **Mode** (**Attach** or **Launch for tests**). **Attach** uses the app that is already running and never
-  closes it; **Launch for tests** starts the app for the tests and closes it
-  when they finish; a copy that is already running is used for the session and left running unless
+- **When tests run** (a setting for test runs, not a button; the label is the small line above its value). The value is **Use the running app**,
+  which never starts or closes the app, or **Start a fresh copy for each test**, which starts the app for
+  each test and closes it afterwards; a copy that is already running is used for the session and left running unless
   `app.close_existing` is set. Click to switch.
 - **Python interpreter** (first tile, with the package strip under it). Click to choose another interpreter.
-- **Launch**, or **Restart** and **Close** while it runs. With `app.close_existing`, **Launch** first
+  Development builds add a menu button (**Python actions**) with **Dev packages: …** and **Install remote package**
+  (or **Install selected wheel**); the grid shows a repair button only when the package is broken.
+- **Launch calc**, or **Restart** and **Close** while it runs, when each test starts a fresh copy. With `app.close_existing`, **Launch** first
   closes a copy that is already running, as a test run does. **Close** and **Restart** say so when the app
-  stays open, for example behind a save prompt, instead of reporting it closed. For a process-only attach
-  setup the section says it is waiting for the app: start it yourself, then **Check again**.
+  stays open, for example behind a save prompt, instead of reporting it closed. When tests use the running app there
+  are no Restart or Close tiles (they are in the app tile's menu). If the app is not running the section
+  says **Tests will wait for calc. Start it yourself, then refresh.** with **Refresh** as the main button and
+  **Start calc** beside it when an executable is configured.
 
 While the app starts, a panel shows each stage (process started, app responding, main window shown)
 and how long it has taken against the startup timeout. If the launch fails, the reason stays under

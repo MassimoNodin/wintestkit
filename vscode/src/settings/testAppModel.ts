@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { friendlyApp } from "../appName";
 import { companionList } from "./companions";
 import type { TourView } from "../setup/tour";
 import { configurationSetupProblem, type SetupProblem } from "../setup/problem";
@@ -30,7 +31,10 @@ export type TileId =
   | "initProject"
   | "recheck"
   | "companions"
-  | "fixConfiguration";
+  | "fixConfiguration"
+  | "appMenu"
+  | "pythonMenu"
+  | "packageSource";
 
 /** A program that belongs to the application under test (`app.companions`), under its tile. */
 export interface CompanionRow {
@@ -47,20 +51,35 @@ export interface CompanionRow {
 
 /** The strip under the interpreter tile: whether wintestkit is installed in it, and how to fix that. */
 export interface TileStrip {
-  source?: { value: "remote" | "local"; wheel?: string };
   state: "ok" | "missing" | "outdated" | "busy" | "error";
   text: string;
   tooltip?: string;
   action?: { id: TileId; label: string };
 }
 
+/** The menu button at a tile's corner: what it is called, which tile id opens it, and its entries in order. */
+export interface TileMenu {
+  /** The tile id the menu button sends; the host then shows `items` under `title`. */
+  open: TileId;
+  title: string;
+  /** The button's tooltip. */
+  tooltip: string;
+  items: { id: TileId; label: string; detail?: string }[];
+}
+
 export interface Tile {
   id: TileId;
   strip?: TileStrip;
+  /** A menu button beside the tile, for the actions that are not needed every day. */
+  menu?: TileMenu;
   /** Listed under the application tile: its companion processes. */
   companions?: CompanionRow[];
+  /** A muted small line above the title (the label of a setting whose value is the title). */
+  overline?: string;
   title: string;
   subtitle?: string;
+  /** Colours the subtitle: the passed green for a running app. */
+  subtitleTone?: "ok";
   /** The application's own icon (a PNG data URI), shown instead of the codicon when known. */
   icon?: string;
   codicon: string;
@@ -71,7 +90,7 @@ export interface Tile {
   alert?: boolean;
   /** Shown but not pressable (it keeps its tooltip, which says why). */
   locked?: boolean;
-  /** The codicon shown at the tile's trailing edge (default chevron-down): what pressing it opens. */
+  /** The codicon shown at the tile's trailing edge (default chevron-down): what pressing it opens. A tile with a `menu` shows the menu button there instead. */
   trailing?: string;
   disabled?: boolean;
   /** The action this tile started is running: it shows a spinner and a short status. */
@@ -121,6 +140,26 @@ export interface InterpreterView {
   overridden?: boolean;
   /** Whether wintestkit is installed in it. */
   strip?: TileStrip;
+  /** Development builds only: where the wintestkit package is installed from. */
+  devPackages?: { source: "remote" | "local"; wheel?: string };
+}
+
+/** The Python tile's menu: the development package controls, which have no place in the everyday grid. */
+function pythonMenu(devPackages: NonNullable<InterpreterView["devPackages"]>): TileMenu {
+  const local = devPackages.source === "local";
+  return {
+    open: "pythonMenu",
+    title: "Python actions",
+    tooltip: "Python actions",
+    items: [
+      {
+        id: "packageSource",
+        label: "Dev packages: " + (local ? "Local wheel" : "Remote (PyPI)"),
+        detail: local ? devPackages.wheel : undefined,
+      },
+      { id: "installPackage", label: local ? "Install selected wheel" : "Install remote package" },
+    ],
+  };
 }
 
 export function interpreterTile(
@@ -146,6 +185,7 @@ export function interpreterTile(
     codicon: "server-environment",
     tone: "project",
     strip: interpreter.strip,
+    ...(interpreter.devPackages ? { menu: pythonMenu(interpreter.devPackages) } : {}),
     chevron: true,
     trailing: "list-selection",
     tooltip:
@@ -184,23 +224,72 @@ export interface TestAppInput {
   lastRun?: { passed: number; failed: number; at: number; report?: string };
 }
 
+/** `title` is the mode's one-sentence value (the setup checklist words it the same way); `description` is its tooltip. */
 const MODES: Record<
   string,
   { title: string; codicon: string; description: string }
 > = {
   attach: {
-    title: "Attach",
+    title: "Use the running app",
     codicon: "link",
     description:
-      "Use the app that is already running. WinTestKit never starts or closes it.",
+      "Tests use the app that is already running. They never start or close it.",
   },
   "per-test": {
-    title: "Launch for tests",
+    title: "Start a fresh copy for each test",
     codicon: "rocket",
     description:
       "Start a fresh app for every test and close it afterwards. A copy that is already running is used, or closed first when Close running copy before launch is on.",
   },
 };
+
+/** The line above the mode's value on its tile. */
+export const MODE_TITLE = "When tests run";
+
+/** What the settings say about the application under test, worded once for every place that names it. */
+export interface AppTarget {
+  /** The process name or exe base name, never a window title; "the application" when none is set. */
+  name: string;
+  /** Whether an application is chosen at all. */
+  chosen: boolean;
+  /** An executable is configured, so WinTestKit can start the app. */
+  launchable: boolean;
+  /** The configured file or process, as the settings spell it. */
+  target?: string;
+  modeId: string;
+  companions: string[];
+}
+
+export function appTarget(config: Record<string, unknown>): AppTarget {
+  const file =
+    typeof config["app.path"] === "string" && config["app.path"].trim() && !isStarterAppPath(config["app.path"])
+      ? config["app.path"]
+      : undefined;
+  const processName =
+    typeof config["app.process"] === "string" && config["app.process"].trim()
+      ? config["app.process"]
+      : undefined;
+  const target = file || processName;
+  return {
+    name: target ? friendlyApp({ "app.process": processName, "app.path": file }) : "the application",
+    chosen: !!target,
+    launchable: !!file,
+    target,
+    modeId: launchModeId(config.launch),
+    companions: companionList(config["app.companions"]),
+  };
+}
+
+/** The entries of the app tile's menu (and, with other commands, the status bar's), in order. */
+export function appActionItems(name: string, running: boolean, launchable: boolean, companions: boolean) {
+  return [
+    { id: "refresh" as const, label: "Refresh" },
+    ...(running ? [{ id: "close" as const, label: `Close ${name}…` }] : []),
+    ...(launchable ? [{ id: "launch" as const, label: running ? "Start another copy" : `Start ${name}` }] : []),
+    { id: "app" as const, label: "Choose another app" },
+    ...(companions ? [{ id: "companions" as const, label: "Companion processes" }] : []),
+  ];
+}
 
 /** `per-session` was removed; projects that still name it get the same behaviour as `per-test`. */
 export function launchModeId(value: unknown): string {
@@ -383,17 +472,9 @@ function buildModel(input: TestAppInput): TestAppModel {
     };
 
   const config = input.config ?? {};
-  const file =
-    typeof config["app.path"] === "string" && config["app.path"].trim() && !isStarterAppPath(config["app.path"])
-      ? config["app.path"]
-      : undefined;
-  const processName =
-    typeof config["app.process"] === "string" && config["app.process"].trim()
-      ? config["app.process"]
-      : undefined;
-  const target = file || processName;
-  const launchable = !!file;
-  const modeId = launchModeId(config.launch);
+  const app = appTarget(config);
+  const { name, target, launchable, modeId, companions: companionNames } = app;
+  const attaching = modeId === "attach";
   const mode = MODES[modeId] ?? {
     title: modeId,
     codicon: "history",
@@ -402,8 +483,7 @@ function buildModel(input: TestAppInput): TestAppModel {
   const state = input.state;
   const pids = state?.running ? state.pids : undefined;
 
-  const appTitle = (path.win32.basename(target ?? "") || "Test Target").replace(/\.exe$/i, "");
-  const companionNames = companionList(config["app.companions"]);
+  const appTitle = target ? name : "Test Target";
   const appTile: Tile = target
     ? {
         id: "app",
@@ -434,18 +514,33 @@ function buildModel(input: TestAppInput): TestAppModel {
       };
   const modeTile: Tile = {
     id: "mode",
+    overline: MODE_TITLE,
     title: mode.title,
     codicon: mode.codicon,
     tone: "link",
     chevron: true,
     trailing: "list-selection",
-    tooltip: mode.description + "\nChoose how the app is started",
+    tooltip: mode.description + "\nChange when tests run",
   };
   const tiles: Tile[] = [interpreterTile(input.interpreter, input.pythonIcon), appTile, modeTile];
   const model: TestAppModel = {
     kind: "app",
-    status: { label: "Checking…", tone: "idle" },
+    status: { label: "Checking\u2026", tone: "idle" },
     tiles,
+  };
+  const launchTitle = target ? "Launch " + name : "Launch";
+  // In attach mode the app is the user's: it shows whether it runs, and Restart and Close live in its menu.
+  const attachState = (running: boolean): void => {
+    appTile.subtitle = running ? "\u25cf Running" : "Not running";
+    if (running) appTile.subtitleTone = "ok";
+    if (running && pids?.length) appTile.tooltip += "\n" + name + " is running (" + processIds(pids) + ")";
+    if (target)
+      appTile.menu = {
+        open: "appMenu",
+        title: "App actions",
+        tooltip: "App actions",
+        items: appActionItems(name, running, launchable, companionNames.length > 0),
+      };
   };
 
   const transition = state?.transition;
@@ -476,7 +571,8 @@ function buildModel(input: TestAppInput): TestAppModel {
       codicon: string,
       tone: "launch" | "stop",
     ): Tile => ({ id, title, codicon, tone, disabled: true });
-    if (action === "launch") tiles.push(busy("launch"));
+    if (attaching) tiles.push(busy(action));
+    else if (action === "launch") tiles.push(busy("launch"));
     else if (action === "restart")
       tiles.push(busy("restart"), idle("close", "Close", "debug-stop", "stop"));
     else {
@@ -488,13 +584,14 @@ function buildModel(input: TestAppInput): TestAppModel {
   }
 
   if (!state) {
-    tiles.push({
-      id: "launch",
-      title: "Launch",
-      codicon: "debug-start",
-      tone: "launch",
-      disabled: true,
-    });
+    if (!attaching)
+      tiles.push({
+        id: "launch",
+        title: launchTitle,
+        codicon: "debug-start",
+        tone: "launch",
+        disabled: true,
+      });
     return model;
   }
 
@@ -514,6 +611,10 @@ function buildModel(input: TestAppInput): TestAppModel {
 
   if (state.running) {
     model.status = { label: "Running", tone: "ok" };
+    if (attaching) {
+      attachState(true);
+      return model;
+    }
     if (launchable)
       tiles.push({
         id: "restart",
@@ -532,10 +633,11 @@ function buildModel(input: TestAppInput): TestAppModel {
 
   if (state.failure) {
     model.status = { label: "Failed", tone: "error" };
+    const subject = target ? name : "The app";
     const verb =
       state.failure.action === "close"
-        ? "Closing the app failed"
-        : "The app did not start";
+        ? "Closing " + (target ? name : "the app") + " failed"
+        : subject + " did not start";
     model.message = {
       tone: "error",
       text: verb + ": " + state.failure.message,
@@ -561,29 +663,38 @@ function buildModel(input: TestAppInput): TestAppModel {
     return model;
   }
 
-  if (launchable) {
+  // Attach mode never starts the app by itself: the buttons under the tiles are the user's to press.
+  const waiting: { id: TileId; label: string }[] = [
+    { id: "refresh", label: "Refresh" },
+    ...(launchable ? [{ id: "launch" as const, label: "Start " + name }] : []),
+  ];
+  if (attaching) {
+    model.status = { label: "Waiting for the app", tone: "warn" };
+    if (target) {
+      attachState(false);
+      model.message = {
+        tone: "warn",
+        text: "Tests will wait for " + name + ". Start it yourself, then refresh.",
+        actions: waiting,
+      };
+    }
+  } else if (launchable) {
     model.status = { label: "Stopped", tone: "idle" };
     tiles.push({
       id: "launch",
-      title: "Launch",
+      title: launchTitle,
       codicon: "debug-start",
       tone: "launch",
       disabled: !target,
     });
   } else {
-    const spawning = modeId !== "attach";
-    model.status = {
-      label: spawning ? "Needs an executable" : "Waiting for the app",
-      tone: "warn",
-    };
+    model.status = { label: "Needs an executable", tone: "warn" };
     if (target)
       model.message = {
         tone: "warn",
-        text: spawning
-          ? "Launch for tests starts the app, so it needs an executable. Choose one with the application tile, or switch the mode to Attach."
-          : "WinTestKit attaches to " +
-            (processName ?? "the app") +
-            " but never starts it. Start the app yourself, or choose an executable to launch.",
+        text:
+          "Tests start a fresh copy of " + name + ", so WinTestKit needs its executable. " +
+          "Choose one with the app tile, or change When tests run to use the running app.",
       };
     tiles.push({
       id: "refresh",
@@ -593,32 +704,30 @@ function buildModel(input: TestAppInput): TestAppModel {
       disabled: !target,
     });
   }
-  if (state.attachFailure && modeId === "attach") {
-    const name = processName ?? "the app";
+  if (state.attachFailure && attaching) {
     model.status = { label: "Tests need the app running", tone: "error" };
     Object.assign(modeTile, {
-      title: "Attach",
-      subtitle: "App wasn't running",
+      subtitle: name + " wasn't running",
       codicon: "warning",
       tone: "stop",
       alert: true,
       tooltip:
-        "The last test run failed: the launch mode is Attach, so WinTestKit did not start " +
+        "The last test run failed: tests use the running app and never start it, and " +
         name +
-        " and it wasn't running.\nClick to change the launch mode.",
+        " wasn't running.\nClick to change when tests run.",
     });
     model.message = {
       tone: "error",
       text:
         "The last test run failed because " +
         name +
-        " wasn't running. Attach mode never starts the app: start it yourself, or change the launch mode to Launch for tests.",
-      action: { id: "mode", label: "Change launch mode" },
+        " wasn't running. Tests never start it. Start it yourself, then refresh.",
+      actions: waiting,
       icon: "warning",
       dismiss: "dismiss",
     };
     model.badge =
-      "The last test run failed: " + name + " wasn't running in Attach mode.";
+      "The last test run failed: " + name + " wasn't running.";
   }
   return model;
 }

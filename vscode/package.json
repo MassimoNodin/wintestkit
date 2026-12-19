@@ -148,6 +148,11 @@
         "category": "WinTestKit"
       },
       {
+        "command": "wintestkit.chooseCompanions",
+        "title": "Choose Companion Processes",
+        "category": "WinTestKit"
+      },
+      {
         "command": "wintestkit.openSetup",
         "title": "Open Setup Guide",
         "category": "WinTestKit"
