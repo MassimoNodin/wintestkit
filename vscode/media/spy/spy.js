@@ -3,7 +3,7 @@
   const element = (id) => document.getElementById(id);
   const propertiesView = document.body.classList.contains("properties-view");
   // The side panel only mirrors the tree the host sends; it never drives it, so its messages stay on this list.
-  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "openDefinition", "upgradePackage", "errorAction"]);
+  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "highlight", "openDefinition", "upgradePackage", "errorAction"]);
   const post = (type, values = {}) => {
     if (propertiesView && !type.startsWith("managed") && !propertiesMessages.has(type)) return;
     if (tutorialView && type !== "tour" && type !== "ready") return;
@@ -484,7 +484,13 @@
   };
   const fileIconMarkup = (fileName) =>
     fileName.toLowerCase().endsWith(".py") ? pythonIcon() : undefined;
+  let firstDefinition;
   const renderDefinitions = (message) => {
+    firstDefinition = message.state === "ready" ? message.definitions?.[0] : undefined;
+    element("selection-open-definition").hidden = !firstDefinition;
+    element("properties-open-definition").hidden = !firstDefinition;
+    element("add-label").textContent = firstDefinition ? "Add to another page…" : "Add to page…";
+    element("add").classList.toggle("secondary", !!firstDefinition);
     const list = element("definitions-list");
     list.replaceChildren();
     if (message.state === "loading") {
@@ -598,6 +604,10 @@
       );
     definitionsStatus(parts.join(" "));
   };
+  for (const id of ["selection-open-definition", "properties-open-definition"])
+    element(id).addEventListener("click", () => {
+      if (firstDefinition) post("openDefinition", { id: firstDefinition.id, index: 0 });
+    });
   const progress = (message) => {
     if (message.done) {
       tasks.delete(message.taskId);
@@ -783,6 +793,7 @@
     }
     element("property-groups").hidden = !hasDetails;
     element("sidebar-inspector").hidden = !hasDetails;
+    element("properties-selection").hidden = !hasDetails;
     element("definitions-group").hidden = !hasDetails;
     element("properties-empty").hidden = hasDetails || !!detailsFailure;
     element("locator-panel").hidden = !hasDetails;
@@ -883,6 +894,18 @@
   // The preview shows either the object alone (the default) or its window with the object
   // outlined; the choice stays while the selection changes.
   let previewMode = "element";
+  const previewToggle = element("preview-toggle");
+  const setPreviewOpen = (open) => {
+    previewToggle.setAttribute("aria-expanded", String(open));
+    element("preview-chevron").textContent = open ? "▾" : "▸";
+    element("preview-content").hidden = !open;
+  };
+  setPreviewOpen(vscode.getState?.()?.previewOpen === true);
+  previewToggle.addEventListener("click", () => {
+    const open = previewToggle.getAttribute("aria-expanded") !== "true";
+    setPreviewOpen(open);
+    vscode.setState?.({ ...(vscode.getState?.() || {}), previewOpen: open });
+  });
   let previewImages;
   const webpUrl = (value) =>
     typeof value === "string" && /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
@@ -893,6 +916,7 @@
     element("preview-context").setAttribute("aria-pressed", String(context));
     element("object-preview").hidden = false;
     const source = previewImages && (context ? previewImages.windowDataUrl : previewImages.elementDataUrl);
+    element("preview-capture-state").textContent = source ? "Live" : "";
     image.hidden = !source;
     element("preview-open").disabled = !source;
     if (!source) {
@@ -2452,6 +2476,7 @@
   const renderHighlight = () => {
     const button = element("highlight");
     button.disabled = !hasDetails || !highlightable;
+    element("properties-highlight").disabled = button.disabled;
     button.title =
       hasDetails && !highlightable
         ? "Nothing to highlight: this object has no on-screen rectangle. It may be hidden, collapsed, not laid out yet or in a minimized window."
@@ -2577,7 +2602,7 @@
   element("add").addEventListener("click", () => {
     if (suggestion) post("addToPage");
   });
-  element("highlight").addEventListener("click", () => {
+  for (const id of ["highlight", "properties-highlight"]) element(id).addEventListener("click", () => {
     if (selected) post("highlight", { nodeId: selected });
   });
   element("tree").addEventListener("keydown", (event) => {
@@ -3050,6 +3075,7 @@
       // What was open belongs to the object it was opened on; picking another starts closed.
       if (message.nodeId !== propertiesNodeId) { expandedProperties.clear(); expandedManaged.clear(); requestedManaged.clear(); expandedBindings.clear(); expandedStyling.clear(); }
       if (inputSelection !== message.nodeId) { inputSelection = message.nodeId; inputDrafts.clear(); inputResults.clear(); invokeForm = undefined; }
+      if (message.nodeId !== propertiesNodeId) renderDefinitions({ state: "loading" });
       propertiesNodeId = message.nodeId;
       revealNote = message.revealNote || "";
       hint("");
@@ -3084,9 +3110,24 @@
       ]
         .filter(Boolean)
         .join(" · ");
+      element("properties-selection-name").textContent = element("selection-name").textContent;
+      element("properties-selection-type").textContent = element("selection-type").textContent;
+      const treeRoute = [];
+      for (let entry = nodes.get(message.nodeId); entry && treeRoute.length < 64; entry = nodes.get(entry.parentId)) treeRoute.unshift(entry.node);
+      let route = (message.properties.ancestors?.length ? message.properties.ancestors : treeRoute.slice(0, -1)).filter((node) => node.info.controlType !== "Process");
+      const windowIndex = route.findIndex((node) => node.info.controlType === "Window" || node.windowNode);
+      if (windowIndex > 0) route = route.slice(windowIndex);
+      const label = (node) => node.info.name || (node.source === "wpf" && node.info.className) || node.info.controlType || node.info.automationId;
+      const path = route.length > 3 ? [route[0], "…", ...route.slice(-2)] : route;
+      const pathText = path.map((node) => typeof node === "string" ? node : label(node)).join(" › ");
+      element("properties-selection-path").textContent = pathText;
+      element("selection-path").textContent = pathText ? pathText + " › " : "";
+      const own = document.createElement("span"); own.className = "selection-path-own"; own.textContent = element("selection-name").textContent;
+      element("selection-path").append(own);
       setIcon(element("selection-icon"), info.controlType);
       selectionIcon(message.nodeId);
       highlightable = !!info.rect;
+      renderHighlight();
       table("properties", { Name: nodes.get(message.nodeId)?.name || info.name,
         Type: isWpf ? (message.properties.properties.ClrFullClassName || "").split(".").pop().split("+").pop() : info.controlType,
         "Automation ID": info.automationId, Left: info.rect?.left, Top: info.rect?.top, Width: info.rect?.width, Height: info.rect?.height,

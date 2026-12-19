@@ -320,7 +320,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   [companion processes](running-tests.md#companion-processes). It then reads **Show Other
   Apps**; click it to append other desktop windows after those again. The application's own
   windows carry a check mark, its companions' windows a link mark.
-- Spy shows the selected object, its page definitions, suggested locator and preview. The separate **Properties** view in the right sidebar follows the selection and shows its properties and supported patterns. When it is hidden, use **Show properties** in Spy to reveal it. You can drag the view elsewhere; VS Code remembers its location. The **suggested locator** is
+- Spy shows the selected object, its page definitions and suggested locator. The separate **Properties** view in the right sidebar follows the selection and shows its name, location, preview, properties and supported patterns. Both views offer **Highlight** and, when the object is defined, **Open definition**; Spy lists all matching definitions. When it is hidden, use **Show properties** in Spy to reveal it. You can drag the view elsewhere; VS Code remembers its location. The **suggested locator** is
   made only when you press **Generate suggested locator**, because it searches the whole window
   for each candidate and can take 20 seconds or more in a large application. A spinner shows
   while it runs, during which Spy cannot do anything else. The result is marked unique, or not
@@ -365,7 +365,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   the selection is forgotten so the message is not repeated. Changing **Show Other Apps** is not
   a reload and clears the selection as before. The remembered selection is kept per workspace in
   VS Code's own storage, never in a project or its git repository.
-- The **Preview** section in Spy shows the selected object. By default it shows
+- The **Preview** section in Properties starts folded; click it to open or close it, and VS Code remembers your choice. When open it shows
   just the element; **In App context** switches to its whole window with the object outlined in red.
   Both fit the same fixed-size frame, however large or small the image, and the choice stays
   while you select other objects. It is a live capture taken when you select the object; the
@@ -385,7 +385,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
 - Refresh keeps direct-child loading lazy and coalesces overlapping requests. If a control
   disappears during enumeration, surviving objects remain visible with an incomplete-result
   warning; refresh again when the application has settled.
-- **Add to page…** inserts the locator into an existing page or a new page file, adds
+- **Add to page…** (or **Add to another page…** for an object already defined) inserts the locator into an existing page or a new page file, adds
   imports, reuses an existing element as `within=` when it matches the container, and reveals the
   new line. The change stays unsaved so you can review it.
 
