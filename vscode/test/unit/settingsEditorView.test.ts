@@ -642,7 +642,12 @@ describe("settings editor script", () => {
       button.click();
       expect(view.posts.at(-1)).toEqual({ type: "scope", scope: "shared", focus: key });
       view.emit({ ...state("local", 91, {}), repository: { [key]: true } });
-      expect(view.find((node) => node.textContent.startsWith("Currently shared"))).not.toBeNull();
+      expect(view.must(key + "-current").textContent).toBe("Currently shared in the repository.");
+      view.emit({ ...state("local", 92, {}), repository: { [key]: false } });
+      expect(view.must(key + "-current").textContent).toBe("Currently not shared: kept on each machine and ignored by Git.");
+      view.emit(state("local", 93, {}));
+      expect(view.must(key + "-current").textContent).toBe("Currently not shared: kept on each machine and ignored by Git.");
+      expect(view.must(key + "-source").textContent).toBe("Repository only");
     });
     it("sends the open button to the setting and scrolls to it on arrival", () => {
       const view = boot();
@@ -731,50 +736,27 @@ describe("settings editor script", () => {
     expect(view.must("highlight_color-blue").style.props["--swatch"]).toBe("#1E90FF");
   });
 
-  it("covers a setting that uses the repository value with an Override button", () => {
+  it("shows the source and actions for repository values and local overrides", () => {
     const view = boot();
     const tracked = (values: Record<string, unknown>) => ({
-      ...state("local", 10, values, { timeout: 30, launch: "attach", slow_mo_ms: 0 }),
+      ...state("local", 10, values, { timeout: 30, launch: "attach" }),
       repository: { timeout: 30, launch: "attach" },
     });
     view.emit(tracked({}));
-    // Only settings the repository sets get a cover, and none has a tab while using the repository.
-    expect(view.get("slow_mo_ms-override")).toBeNull();
-    expect(view.get("highlight_color-override")).toBeNull();
-    expect(view.get("timeout-repo")).toBeNull();
     expect(view.must("timeout").disabled).toBe(true);
     expect(view.must("timeout").value).toBe("30");
-    expect(view.must("timeout-slider").disabled).toBe(true);
-    expect(view.must("launch-attach").disabled).toBe(true);
-    const cover = view.must("timeout-override");
-    expect(cover.className).toBe("cover");
-    expect(cover.title).toContain("using the repository value");
-    expect(cover.getAttribute("aria-label")).toContain("Override Repository Setting");
-    expect(cover.children.map((node) => node.tagName)).toEqual(["SPAN", "SVG"]);
-    expect(cover.children[0].textContent).toBe("Override Repository Setting");
-    expect(view.find((node) => node.className === "controls locked")).not.toBeNull();
-    cover.click();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "timeout",
-      value: 30,
-      remove: false,
-      version: 10,
-    });
-    view.emit({ type: "error", message: "Error: pause" });
-    // Overriding: editable, no cover, and a grey tab goes back to the repository value.
+    expect(view.must("timeout-source").textContent).toBe("From repository");
+    const action = view.must("timeout-override");
+    expect(action.className).toBe("action-button");
+    expect(action.textContent).toBe("Override on this machine");
+    action.click();
+    expect(changes(view.posts).at(-1)).toMatchObject({ key: "timeout", value: 30, remove: false });
     view.emit(tracked({ timeout: 45 }));
-    expect(view.get("timeout-override")).toBeNull();
     expect(view.must("timeout").disabled).toBe(false);
-    expect(view.must("timeout").value).toBe("45");
-    const tab = view.must("timeout-repo");
-    expect(tab.className).toBe("repo-tab");
-    expect(tab.title).toContain("Overriding the repository value");
-    tab.click();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "timeout",
-      remove: true,
-      version: 10,
-    });
+    expect(view.must("timeout-source").textContent).toBe("This machine");
+    expect(view.must("timeout-repository-value").textContent).toBe("Repository says: 30");
+    view.must("timeout-use-repository").click();
+    expect(changes(view.posts).at(-1)).toMatchObject({ key: "timeout", remove: true });
   });
 
   it("pre-fills list values and warns in Repository Settings when a setting is overridden", () => {
@@ -794,14 +776,13 @@ describe("settings editor script", () => {
     });
     expect(view.must("timeout-repo").className).toBe("repo-tab remove");
     const warning = view.must("timeout-warning");
-    expect(warning.className).toBe("warning");
-    expect(
-      view.find((node) => node.textContent.includes("Overridden in your User Settings (5)")),
-    ).not.toBeNull();
+    expect(warning.className).toBe("local-winner");
+    expect(warning.children[0].textContent).toBe("On this machine");
+    expect(warning.children[1].textContent).toContain("Your user setting uses 5 instead.");
     expect(view.get("launch-warning")).toBeNull();
     expect(view.get("python_paths-warning")).toBeNull();
     view.must("timeout-open-user").click();
-    expect(view.posts.at(-1)).toEqual({ type: "scope", scope: "local" });
+    expect(view.posts.at(-1)).toEqual({ type: "scope", scope: "local", focus: "timeout" });
   });
 
   it("enables repository settings one at a time from a blank, covered state", () => {
@@ -1113,6 +1094,7 @@ describe("settings editor script", () => {
       view.emit(state("shared", 87, { "app.path": absolute }));
       const warning = view.must("app.path-machine-warning");
       expect(warning.className).toBe("warning");
+      expect(warning.parent?.className).toContain("controls");
       expect(warning.textContent).toBe(
         "⚠ Only use an absolute path if the .exe will be installed in the same place on all machines.",
       );
@@ -1268,6 +1250,52 @@ describe("invalid configuration", () => {
     view.emit(state("local", 2, { replay_fps: 15 }));
     expect(view.get("configuration-problem")).toBeNull();
     expect(view.must("replay_fps-row").className).not.toContain("setting-invalid");
+  });
+  it("shows source, actions, paths and warnings next to controls in the real DOM", () => {
+    const dom = new JSDOM(["local", "shared", "source", "project", "scope", "saving", "status", "fields"].map((id) => `<div id="${id}"></div>`).join(""), { runScripts: "outside-only" });
+    const posts: unknown[] = [];
+    Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posts.push(message), getState() {}, setState() {} }) });
+    dom.window.eval(script);
+    const emit = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
+    const doc = dom.window.document;
+    const path = "C:\\very-long-directory-name\\classic-notepad\\notepad.exe";
+    emit({ ...state("local", 1, {}), repository: { "app.path": path } });
+    const input = doc.getElementById("app.path") as HTMLInputElement;
+    expect(input.value).toBe(path);
+    expect(input.title).toBe(path);
+    expect(input.disabled).toBe(true);
+    expect(doc.querySelector(".path-shortened")?.textContent).toBe("C:\\\u2026\\classic-notepad\\notepad.exe");
+    expect(doc.querySelector(".path-shortened")?.getAttribute("title")).toBe(path);
+    expect(doc.getElementById("app.path-override")?.className).toBe("action-button");
+    expect(doc.getElementById("app.path-source")?.textContent).toBe("From repository");
+    expect(doc.getElementById("inspector.writes.allow-row")?.textContent).toContain("Repository only");
+    expect(doc.getElementById("inspector.writes.allow-override")).toBeNull();
+    emit({ ...state("local", 2, { "app.path": "local.exe" }), repository: { "app.path": path } });
+    expect(doc.getElementById("app.path-source")?.textContent).toBe("This machine");
+    (doc.getElementById("app.path-use-repository") as HTMLButtonElement).click();
+    expect(posts.at(-1)).toMatchObject({ type: "change", key: "app.path", remove: true });
+    emit({ ...state("shared", 3, { "app.path": path }), user: { "app.path": path } });
+    const warning = doc.getElementById("app.path-machine-warning")!;
+    expect(warning.closest(".controls")).not.toBeNull();
+    const winner = doc.getElementById("app.path-warning")!;
+    expect(winner.closest(".controls")).not.toBeNull();
+    expect(winner.querySelector("strong")?.textContent).toBe("On this machine");
+    expect(winner.querySelector("span")?.title).toBe(path);
+    expect(winner.textContent).toContain("\u2026\\classic-notepad\\notepad.exe");
+    (doc.getElementById("app.path-open-user") as HTMLButtonElement).click();
+    expect(posts.at(-1)).toEqual({ type: "scope", scope: "local", focus: "app.path" });
+    dom.window.close();
+  });
+  it("says what a repository-only list holds without calling it shared or not", () => {
+    const view = boot();
+    const key = "inspector.writes.allow";
+    view.emit(state("local", 1, {}));
+    expect(view.must(key + "-current").textContent).toBe("Repository value: none");
+    view.emit({ ...state("local", 2, {}), repository: { [key]: ["A.B.C"] } });
+    expect(view.must(key + "-current").textContent).toBe('Repository value: ["A.B.C"]');
+    expect(view.must(key + "-source").textContent).toBe("Repository only");
+    expect(view.must(key).textContent).toBe("Open Repository Settings");
+    expect(view.must(key + "-current").textContent).not.toContain("shared");
   });
   it("places number guidance after the inline control in the real DOM", () => {
     const dom = new JSDOM(["local", "shared", "source", "project", "scope", "saving", "status", "fields"].map((id) => `<div id="${id}"></div>`).join(""), { runScripts: "outside-only" });
