@@ -961,6 +961,14 @@ body.tour-dim::after {
     background: var(--raised);
     border-bottom: 1px solid var(--border);
 }
+#selection-open-definition { margin: 0 0 12px 12px; }
+#properties-selection { padding: 12px; }
+#properties-selection-name { font-size: 15px; font-weight: 600; }
+#properties-selection-path, #selection-path { margin: 4px 0 8px; overflow-wrap: anywhere; }
+.selection-path-own { color: var(--vscode-foreground); }
+.preview-toggle { display: flex; width: 100%; align-items: center; justify-content: space-between; text-align: left; background: var(--raised); color: var(--vscode-foreground); border: 0; }
+.preview-toggle:focus-visible, #properties-selection button:focus-visible, #selection-open-definition:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+body.spy-view #properties-selection { display: none !important; }
 .preview-heading h3 {
     flex: 1;
     margin: 0;

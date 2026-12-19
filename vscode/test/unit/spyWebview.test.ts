@@ -349,7 +349,7 @@ it("places the live preview first in the sidebar and gates it to that surface", 
     Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posts.push(message) }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
     dom.window.eval(readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8"));
     const doc = dom.window.document;
-    expect(doc.querySelector(".properties-scroll")?.firstElementChild?.id).toBe("object-preview");
+    expect(doc.querySelector(".properties-scroll")?.firstElementChild?.id).toBe("properties-selection");
     const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
     send({ type: "propertiesVisibility", visible: true });
     expect((doc.querySelector("#properties-pane") as HTMLElement).hidden).toBe(surface === "spy-view");

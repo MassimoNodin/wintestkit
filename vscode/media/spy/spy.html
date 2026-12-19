@@ -193,6 +193,7 @@
                                 <p id="selection-type" class="muted">
                                     Select a control to inspect its properties.
                                 </p>
+                                <p id="selection-path" class="muted"></p>
                             </div>
                         </div>
                         <div id="definitions-pane" class="selection-scroll">
@@ -227,6 +228,7 @@
                                     role="status"
                                 ></p>
                                 <ul id="definitions-list"></ul>
+                                <button id="selection-open-definition" hidden>Open definition</button>
                             </section>
                         </div>
                         <section
@@ -265,7 +267,7 @@
                                         class="codicon codicon-add"
                                         aria-hidden="true"
                                     ></span
-                                    >Add to page…
+                                    ><span id="add-label">Add to page…</span>
                                 </button>
                             </div>
                         </section>
@@ -277,9 +279,15 @@
                         <div class="pane-heading"><h2>Properties</h2></div>
                         <p id="properties-elsewhere" class="muted">Properties are shown in the right sidebar. <button id="show-properties" class="secondary">Show properties</button></p>
                         <div class="properties-scroll">
+                            <section id="properties-selection" hidden>
+                                <div><strong id="properties-selection-name"></strong> <span id="properties-selection-type" class="muted"></span></div>
+                                <p id="properties-selection-path" class="muted"></p>
+                                <div class="actions"><button id="properties-highlight" class="secondary">Highlight</button><button id="properties-open-definition" class="secondary" hidden>Open definition</button></div>
+                            </section>
                             <section id="object-preview" class="property-group" hidden aria-label="Object preview">
+                                <button id="preview-toggle" class="preview-toggle" aria-expanded="false" aria-controls="preview-content"><span><span id="preview-chevron">▸</span> Preview</span><span id="preview-capture-state" class="muted"></span></button>
+                                <div id="preview-content" hidden>
                                 <div class="preview-heading">
-                                    <h3>Preview</h3>
                                     <button id="preview-open" class="icon-button secondary" disabled aria-label="Open the image in VS Code's image viewer" title="Open in VS Code's image viewer to zoom and pan">
                                         <span class="codicon codicon-link-external" aria-hidden="true"></span>
                                     </button>
@@ -293,6 +301,7 @@
                                     <img id="object-preview-image" alt="Preview of the selected object" hidden />
                                 </div>
                                 <p id="object-preview-status" class="muted" role="status"></p>
+                                </div>
                             </section>
                             <p id="properties-view-status" class="muted" role="status" hidden></p>
                             <p id="properties-empty" class="muted">

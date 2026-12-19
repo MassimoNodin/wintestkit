@@ -77,7 +77,7 @@ export async function retryRevealBusy<T>(work: () => Promise<T>, live: () => boo
 
 
 /** The only requests the Properties side panel may send; it mirrors the tree and must never drive it. */
-const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "openPreview", "retryPreview", "showProperties", "tour", "select", "openDefinition", "upgradePackage"]);
+const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "openPreview", "retryPreview", "showProperties", "tour", "select", "highlight", "openDefinition", "upgradePackage"]);
 const PROPERTIES_HISTORY_LIMIT = 2000;
 // 2 s, 4 s, 8 s, then every 10 s: about two minutes in all.
 const DETAILS_RETRY_LIMIT = 13;

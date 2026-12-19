@@ -351,8 +351,9 @@ describe("Properties sidebar acceptance", () => {
 
   it("3.1 puts the live preview first in the sidebar and keeps it out of the Spy panel", () => {
     const sidebar = open("properties-view");
-    expect(sidebar.doc.querySelector(".properties-scroll")?.firstElementChild?.id).toBe("object-preview");
+    expect(sidebar.doc.querySelector(".properties-scroll")?.firstElementChild?.id).toBe("properties-selection");
     sidebar.send(...hostSession());
+    (sidebar.doc.querySelector("#preview-toggle") as HTMLButtonElement).click();
     for (const selector of ["#object-preview", "#preview-element", "#preview-context", "#preview-retry", "#object-preview-status"]) expect(sidebar.hiddenReason(selector), selector).toBeUndefined();
     expect(sidebar.text("#preview-element")).toBe("Element");
     expect(sidebar.text("#preview-context")).toBe("In App context");
@@ -361,6 +362,45 @@ describe("Properties sidebar acceptance", () => {
     panel.send(...hostSession());
     expect(panel.visible("#object-preview")).toBe(false);
     expect(sidebar.errors.concat(panel.errors)).toEqual([]);
+  });
+
+  it("shows the selected path, definitions and a persistent folded preview", () => {
+    const deep = [windowNode, { ...borderNode, nodeId: "skip", info: { controlType: "Pane", name: "Skipped" } }, { ...borderNode, nodeId: "parent1", info: { controlType: "Pane", name: "Credentials" } }, { ...borderNode, nodeId: "parent2", source: "wpf", info: { controlType: "Pane", className: "StackPanel", name: "" } }];
+    const selection = { type: "selected", nodeId: "presenter", properties: { ...presenterProperties, ancestors: deep } };
+    const definition = { id: "def", file: "page.py", line: 1, qualname: "Page.item", pages: [], pageCount: 1 };
+    for (const surface of ["properties-view", "spy-view"] as const) {
+      const view = open(surface);
+      view.send(selection);
+      expect(view.text("#properties-selection-name")).toBe(view.text("#selection-name"));
+      expect(view.text("#properties-selection-type")).toBe(view.text("#selection-type"));
+      expect(view.text("#properties-selection-path")).toBe("Fixture › … › Credentials › StackPanel");
+      expect(view.text("#selection-path")).toBe("Fixture › … › Credentials › StackPanel › " + view.text("#selection-name"));
+      view.send({ ...selection, properties: { ...selection.properties, ancestors: [...deep.slice(0, -1), { ...deep[3], source: "uia", info: { ...deep[3].info, controlType: "Pane" } }] } });
+      expect(view.text("#properties-selection-path")).toContain("Pane");
+      view.send(selection);
+      expect(view.text("#add-label")).toBe("Add to page…");
+      expect((view.doc.querySelector("#properties-open-definition") as HTMLElement).hidden).toBe(true);
+      view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [definition] });
+      expect(view.text("#add-label")).toBe("Add to another page…");
+      expect(view.doc.querySelector("#add")?.classList.contains("secondary")).toBe(true);
+      const button = view.doc.querySelector(surface === "spy-view" ? "#selection-open-definition" : "#properties-open-definition") as HTMLButtonElement;
+      expect(button.hidden).toBe(false); button.click();
+      expect(view.posts).toContainEqual({ type: "openDefinition", id: "def", index: 0 });
+      view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [] });
+      expect(button.hidden).toBe(true);
+      expect(view.text("#add-label")).toBe("Add to page…");
+      if (surface === "properties-view") {
+        (view.doc.querySelector("#properties-highlight") as HTMLButtonElement).click();
+        expect(view.posts).toContainEqual({ type: "highlight", nodeId: "presenter" });
+        const toggle = view.doc.querySelector("#preview-toggle") as HTMLButtonElement;
+        expect(toggle.getAttribute("aria-expanded")).toBe("false");
+        toggle.click();
+        expect(open(surface, view.state()).doc.querySelector("#preview-toggle")?.getAttribute("aria-expanded")).toBe("true");
+        toggle.click();
+        expect(open(surface, view.state()).doc.querySelector("#preview-toggle")?.getAttribute("aria-expanded")).toBe("false");
+      }
+      expect(view.errors).toEqual([]);
+    }
   });
 
   it("3.2 offers Properties, Fields and Methods tabs and one search box that filters the active tab", () => {
