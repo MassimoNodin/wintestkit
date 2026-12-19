@@ -153,6 +153,11 @@
         "category": "WinTestKit"
       },
       {
+        "command": "wintestkit.startSpyTour",
+        "title": "Start Spy Tour",
+        "category": "WinTestKit"
+      },
+      {
         "command": "wintestkit.enable",
         "title": "Enable for This Workspace",
         "category": "WinTestKit"

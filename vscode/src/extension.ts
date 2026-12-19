@@ -447,6 +447,10 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const implemented: Record<string, (target?: vscode.TreeItem, ...args: unknown[]) => unknown> = {
     "wintestkit.chooseApp": () => setup.chooseApp(),
     "wintestkit.openSetup": () => setupMonitor.show(),
+    "wintestkit.startSpyTour": async () => {
+      setupMonitor.startSpyTour();
+      await vscode.commands.executeCommand("wintestkit.spy.focus");
+    },
     "wintestkit.setup.recheck": () => setupMonitor.recheck(),
     "wintestkit.installCompatiblePackage": (target: unknown) => setup.installPackage(target instanceof vscode.Uri ? target : undefined, true),
     "wintestkit.selectInterpreter": (target: unknown) => setup.pickInterpreter(target instanceof vscode.Uri ? target : undefined),

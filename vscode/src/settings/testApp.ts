@@ -414,7 +414,7 @@ export class TestAppView implements vscode.Disposable {
         .showErrorMessage("Installing wintestkit failed: " + setup.installer.error, "Try again", "Show Output", "Save diagnostics")
         .then((choice) => choice === "Try again" ? this.installPackage(folder, upgrade) : choice === "Show Output" ? vscode.commands.executeCommand("wintestkit.showOutput") : choice === "Save diagnostics" ? vscode.commands.executeCommand("wintestkit.saveDiagnostics") : undefined);
   }
-  /** What the buttons in the tour's callout do. */
+  /** What the buttons of the setup checklist do. */
   private async runTour(action: TourAction): Promise<void> {
     const setup = this.setup;
     if (!setup) return;
@@ -453,31 +453,49 @@ export class TestAppView implements vscode.Disposable {
             this.refresh();
           }
         }
-        case "pickApp":
-          return await this.pickApp();
+        case "browseApp":
+        case "pickRunningApp":
+          await this.applyApp(action === "browseApp" ? "browse" : "running");
+          return await setup.check();
         case "confirmMode":
           return await setup.confirmMode();
-        case "changeMode":
-          await this.pickMode();
-          return await setup.confirmMode();
+        case "modePerTest":
+        case "modeAttach":
+          await this.save({ launch: action === "modeAttach" ? "attach" : "per-test" });
+          await setup.confirmMode();
+          return await setup.check();
         case "launch":
           return void (await vscode.commands.executeCommand(
             "wintestkit.launchApp",
             project ? { resourceUri: project.root } : undefined,
           ));
-        case "continueExtras":
-          return setup.continueExtras();
         case "finish":
           return await setup.finish();
-        case "openTesting":
+        case "inspectApp":
           await setup.finish();
-          return void (await vscode.commands.executeCommand("wintestkit.openTesting"));
+          return void (await vscode.commands.executeCommand("wintestkit.spy.focus"));
+        case "openTests":
+          await setup.finish();
+          return await this.openTests(project);
         case "openSpy":
           return void (await vscode.commands.executeCommand("wintestkit.spy.focus"));
       }
     } catch (error) {
       await plainFailure("Couldn't complete that setup step. Try again.", error, this.log);
     }
+  }
+  /** Opens the first test file, or shows the project folder when there is none yet. */
+  private async openTests(project: Project | undefined): Promise<void> {
+    if (!project) return;
+    const found = await vscode.workspace.findFiles(
+      new vscode.RelativePattern(project.root, "**/{test_*.py,*_test.py}"),
+      "**/{.venv,venv,node_modules,site-packages,.git}/**",
+      50,
+    );
+    const depth = (uri: vscode.Uri) => uri.path.split("/").length;
+    const [first] = found.sort((a, b) => depth(a) - depth(b) || a.path.localeCompare(b.path));
+    if (first) await vscode.window.showTextDocument(first);
+    else await vscode.commands.executeCommand("revealInExplorer", project.root);
   }
   private async save(changes: Record<string, unknown>): Promise<void> {
     const project = this.currentProject();

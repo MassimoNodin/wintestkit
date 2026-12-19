@@ -1,7 +1,7 @@
 import { setupProblem, type SetupProblem } from "./problem";
 import { blockingStep, type Health, type StepId, type StepView } from "./health";
 
-/** The guided setup, in order. `mode` is a choice, not a check; the rest follow the health checks. */
+/** The checklist, in order. `mode` is a choice, not a check; the rest follow the health checks. */
 export const SETUP_STEPS = [
   "interpreter",
   "package",
@@ -12,15 +12,15 @@ export const SETUP_STEPS = [
   "launch",
 ] as const;
 export type SetupStep = (typeof SETUP_STEPS)[number];
-export type SetupCursor = SetupStep | "complete";
 
-/** What is offered once setup is done. */
+/** What the optional Spy tour covers. */
 export const EXTRA_STEPS = [
   "spy", "spyPick", "spyBrowse", "spySelection", "spyDefinitions", "spyLocators", "spyProperties", "test",
 ] as const;
 export type ExtraStep = (typeof EXTRA_STEPS)[number];
 export type SpyTourTarget = "pick" | "tree-pane" | "selection-summary" | "details" | "properties-pane" | "locator-panel" | "definitions-group";
 
+/** `complete` is the checklist with every step done. */
 export type TourStep = SetupStep | "complete" | ExtraStep;
 
 export const TOUR_ACTIONS = [
@@ -34,19 +34,21 @@ export const TOUR_ACTIONS = [
   "recheck",
   "showDetails",
   "initProject",
-  "pickApp",
+  "browseApp",
+  "pickRunningApp",
   "confirmMode",
-  "changeMode",
+  "modePerTest",
+  "modeAttach",
   "launch",
-  "continueExtras",
   "finish",
-  "openTesting",
+  "inspectApp",
+  "openTests",
   "openSpy",
 ] as const;
 export type TourAction = (typeof TOUR_ACTIONS)[number];
 
 /** A part of the sidebar the tour can point at. */
-export type TourArea = "interpreter" | "package" | "app" | "mode" | "launch" | "spy" | "project" | "machine";
+export type TourArea = "spy";
 
 export interface TourButton {
   id: TourAction;
@@ -56,19 +58,47 @@ export interface TourButton {
   busy?: boolean;
 }
 
+/** One line of the checklist: a tick and its short value, or, for the first step not done, its explanation and buttons. */
+export interface ChecklistRow {
+  step: SetupStep;
+  label: string;
+  /** `open` is the first step not done; the steps after it wait. */
+  state: "done" | "open" | "waiting";
+  /** The open step worked before and stopped. */
+  attention?: boolean;
+  /** Done: what was found, in a few words. */
+  value?: string;
+  /** Open: one or two plain sentences. */
+  title?: string;
+  text?: string;
+  /** Open: muted line under the sentence, such as where a setting comes from. */
+  note?: string;
+  /** Open: the setup problem's buttons (the first is the repair) and its technical lines. */
+  problem?: { actions: { id: SetupProblem["actions"][number]["command"]; label: string }[]; details: string[] };
+  /** Open: technical lines in a Details fold, when there is no setup problem. */
+  details?: string[];
+  /** Open: what the user can press. */
+  buttons: TourButton[];
+}
+
+export interface Checklist {
+  title: string;
+  done: number;
+  total: number;
+  rows: ChecklistRow[];
+}
+
 export interface TourView {
   step: TourStep;
-  /** `setup` is the first run, `repair` is a step that stopped working, `extras` is what comes after. */
+  /** `setup` is the first run, `repair` is a step that stopped working, `extras` is the Spy tour. */
   phase: "setup" | "repair" | "extras";
   kind: "todo" | "attention" | "done";
-  /** "Step 2 of 7" */
+  /** "Step 2 of 8" in the Spy tour. */
   progress?: { index: number; total: number };
   title: string;
   text: string;
-  /** What the check found, such as the path of the interpreter or the name of the failed check. */
-  detail?: string;
-  /** The setup problem this card is about: its buttons and the technical lines for its Details fold. */
-  problem?: { actions: { id: SetupProblem["actions"][number]["command"]; label: string }[]; details: string[] };
+  /** The setup checklist; the Spy tour has none. */
+  checklist?: Checklist;
   /** The areas that stay lit; everything else is dulled. */
   lit: TourArea[];
   /** The whole Test Target panel is the subject, so nothing in it is lit. */
@@ -84,46 +114,57 @@ export interface TourContext {
   views: Record<StepId, StepView>;
   /** The user has confirmed or changed how the app is launched. */
   modeConfirmed: boolean;
-  /** The first setup was finished or closed; only steps that stop working bring the guide back. */
+  /** The first setup was finished or skipped; only steps that stop working bring the checklist back. */
   completed: boolean;
-  /** Where the extras are, once the user chose to continue to them. */
+  /** Where the Spy tour is, once the user started it. */
   extra?: ExtraStep;
-  cursor?: SetupCursor;
   closed: boolean;
   installing: boolean;
   /** `attach` never starts the application itself. */
   launchMode: string;
+  /** The file that sets the launch mode, when one does. */
+  launchFile?: string;
+  /** The application, as it is called everywhere (the process name or exe name). */
+  appName: string;
   pythonName?: string;
+  pythonVersion?: string;
+  /** The application ran at some point, so a closed application is not a step left to do. */
+  launchedBefore: boolean;
   /** Why the package could not be installed, from the last attempt. */
   installError?: string;
 }
 
-/** What the card carries of a problem: its buttons, and its details without what the card already shows. */
-function cardProblem(problem: SetupProblem | undefined, shown?: string): TourView["problem"] {
-  if (!problem) return undefined;
-  return {
-    actions: problem.actions.map((action) => ({ id: action.command, label: action.label })),
-    details: problem.details.filter((line) => line !== shown),
-  };
-}
+const LABELS: Record<SetupStep, string> = {
+  interpreter: "Python",
+  package: "WinTestKit",
+  machine: "This machine can run UI tests",
+  project: "Project",
+  app: "Application",
+  mode: "When tests run",
+  launch: "First launch",
+};
 
 const stateOf = (ctx: TourContext, step: SetupStep): StepView =>
   step === "mode" ? (ctx.modeConfirmed ? "ok" : "todo") : ctx.views[step];
 
+/** A step is done when its check passes; an application that ran once and was closed is still a first launch done. */
+const isDone = (ctx: TourContext, step: SetupStep): boolean =>
+  stateOf(ctx, step) === "ok" || (step === "launch" && ctx.launchedBefore && ctx.views.launch !== "attention");
+
 /**
- * The first step not done. In repair only a step that stopped working counts, or the step WinTestKit
- * cannot work without: a tutorial skipped before that step was ever done would otherwise leave the
+ * The first step not done. After setup only a step that stopped working counts, or the step WinTestKit
+ * cannot work without: a checklist skipped before that step was ever done would otherwise leave the
  * sidebar blocked with nothing for **Resume setup** to open.
  */
 export function firstOpenStep(ctx: TourContext): SetupStep | undefined {
-  if (!ctx.completed) return SETUP_STEPS.find((step) => stateOf(ctx, step) !== "ok");
+  if (!ctx.completed) return SETUP_STEPS.find((step) => !isDone(ctx, step));
   const blocker = blockingStep(ctx.health);
   return SETUP_STEPS.find(
     (step) => step !== "mode" && (stateOf(ctx, step) === "attention" || step === blocker),
   );
 }
 
-/** Whether there is something to show, even if the guide is closed right now. */
+/** Whether there is something to show, even if the checklist is closed right now. */
 export function hasWork(ctx: TourContext): boolean {
   return !!ctx.extra || !ctx.completed || !!firstOpenStep(ctx);
 }
@@ -133,150 +174,184 @@ export function planTour(ctx: TourContext): TourView | undefined {
   if (ctx.extra) return extraView(ctx.extra);
   const open = firstOpenStep(ctx);
   if (ctx.completed && !open) return undefined;
-  const total = SETUP_STEPS.length;
-  // With nothing left open the "all done" card comes after the last step.
-  const openIndex = open ? SETUP_STEPS.indexOf(open) : total;
-  const cursorIndex = ctx.cursor === "complete" ? total : SETUP_STEPS.indexOf(ctx.cursor ?? "interpreter");
-  const indexToShow = ctx.completed ? openIndex : Math.min(cursorIndex, openIndex);
-  if (indexToShow === total) return completeView();
-  const step = SETUP_STEPS[indexToShow];
-  const state = stateOf(ctx, step);
-  const view = stepView(ctx, step, state);
-  const index = SETUP_STEPS.indexOf(step);
+  const rows = SETUP_STEPS.map((step) => row(ctx, step, open));
+  const done = rows.filter((entry) => entry.state === "done").length;
+  const openRow = rows.find((entry) => entry.state === "open");
   return {
-    ...view,
+    step: open ?? "complete",
     phase: ctx.completed ? "repair" : "setup",
-    progress: ctx.completed ? undefined : { index: index + 1, total },
-    canBack: !ctx.completed && index > 0,
-    canNext: !ctx.completed && state === "ok" && !(step === "package" && ctx.installing),
+    kind: openRow?.attention ? "attention" : open ? "todo" : "done",
+    title: "Set up WinTestKit",
+    text: openRow?.text ?? rows[rows.length - 1].text ?? "",
+    checklist: { title: "Set up WinTestKit", done: open ? done : SETUP_STEPS.length, total: SETUP_STEPS.length, rows },
+    lit: [],
+    panel: false,
+    buttons: [],
+    canBack: false,
+    canNext: false,
   };
 }
 
-type StepContent = Omit<TourView, "phase" | "progress" | "canBack" | "canNext">;
+/** The application's name where a sentence starts with it. */
+const sentence = (name: string) => (name === "the application" ? "The application" : name);
 
-function stepView(ctx: TourContext, step: SetupStep, state: StepView): StepContent {
-  const kind: TourView["kind"] = state === "ok"
-    ? "done"
-    : step === "package" && ctx.installError && !ctx.installing ? "attention" : state;
+function row(ctx: TourContext, step: SetupStep, open: SetupStep | undefined): ChecklistRow {
+  const base = { step, label: LABELS[step] };
+  if (step === open) return { ...base, state: "open", ...openBody(ctx, step) };
+  // With nothing open, the last row is where the checklist ends.
+  if (!open && step === "launch") return { ...base, label: "You're set up", state: "done", value: `${SETUP_STEPS.length} of ${SETUP_STEPS.length}`, ...ready(ctx) };
+  if (isDone(ctx, step)) return { ...base, state: "done", value: doneValue(ctx, step), buttons: [] };
+  return { ...base, state: "waiting", buttons: [] };
+}
+
+function doneValue(ctx: TourContext, step: SetupStep): string | undefined {
   const h = ctx.health;
-  const make = (view: Omit<StepContent, "step" | "kind">): StepContent => ({ step, kind, ...view });
-  const needs = kind === "attention";
-  const problem = setupProblem(h, ctx.pythonName);
   switch (step) {
     case "interpreter":
-      return make({
-        title: needs ? "The Python interpreter needs attention" : kind === "done" ? "Python interpreter chosen" : "Choose a Python interpreter",
-        text: needs
-          ? problem?.message ?? "The interpreter WinTestKit was using is gone or no longer selected. Choose one again."
-          : kind === "done"
-            ? "Tests run with this interpreter. Click it any time to change it."
-            : "WinTestKit runs your tests with a Python interpreter. Click the interpreter tile to choose one.",
-        detail: h.interpreter.detail,
-        problem: needs ? cardProblem(problem, h.interpreter.detail) : undefined,
-        lit: ["interpreter"],
-        panel: false,
-        buttons: [],
-      });
+      return [ctx.pythonName, ctx.pythonVersion].filter(Boolean).join(" \u00b7 ") || undefined;
     case "package":
-      return make({
-        title: kind === "done" ? "WinTestKit is installed" : problem?.cardTitle ?? "Install WinTestKit",
-        text:
-          kind === "done"
-            ? "The package is installed in this interpreter."
-            : ctx.installing
-              ? "WinTestKit is being installed. Follow progress in the highlighted package strip above."
-              : ctx.installError
-                ? "Installation failed. Click Try again in the highlighted package strip above to retry."
-                : problem?.message ?? "Install WinTestKit in the selected Python.",
-        detail: ctx.installError,
-        problem: needs && !ctx.installError ? cardProblem(problem) : undefined,
-        lit: ["package"],
-        panel: false,
-        buttons: [],
-      });
-    case "machine":
-      return make({
-        title: needs ? "This machine can't run UI tests" : kind === "done" ? "This machine is capable of running this test stack and installs are clean" : "Checking this machine",
-        text: needs
-          ? "An environment check failed. Run WinTestKit: Check Environment (doctor) from the Command Palette to investigate and fix it."
-          : kind === "done"
-            ? "Every environment check passed."
-            : "WinTestKit needs an unlocked, interactive Windows desktop.",
-        detail: h.machine.detail,
-        lit: ["machine"],
-        panel: false,
-        buttons: [],
-      });
+      return h.package.version;
     case "project":
-      return make({
-        title: needs ? "The WinTestKit project needs attention" : kind === "done" ? "Project created" : "Create the test project",
-        text: needs
-          ? "The WinTestKit project is missing. Click Initialize project in Test Target to create its settings and starter files."
-          : kind === "done"
-            ? "This folder is a WinTestKit project."
-            : "Click Initialize project in Test Target. This adds pages, flows and a smoke test, and never overwrites a file.",
-        detail: h.project.detail,
-        lit: ["project"],
-        panel: false,
-        buttons: [],
-      });
+      return h.project.detail;
     case "app":
-      return make({
-        title: needs ? "The application needs attention" : kind === "done" ? "Application chosen" : "Choose the application",
-        text: needs
-          ? "The application chosen for this project is missing or no longer set. Choose it again."
-          : kind === "done"
-            ? "This is the application your tests drive. Click it any time to change it."
-            : "Pick the application to test. Click the application tile.",
-        detail: h.app.detail,
-        lit: ["app"],
-        panel: false,
-        buttons: [],
-      });
+      return ctx.appName;
     case "mode":
-      return make({
-        title: kind === "done" ? "Launch mode chosen" : "How should the app start?",
-        text:
-          ctx.launchMode === "attach"
-            ? "Attach uses an app you started yourself and never starts or closes it. Click the launch mode tile and select a mode, even if you keep the current one."
-            : "Launch for tests starts a fresh copy for every test and closes it afterwards. Click the launch mode tile and select a mode, even if you keep the current one.",
-        lit: ["mode"],
-        panel: false,
-        buttons: [],
-      });
+      return ctx.launchMode === "attach" ? "Running app" : "Fresh copy each test";
     case "launch":
-      return make({
-        title: needs ? "The application can't be inspected" : kind === "done" ? "The application is running" : "Start the application",
-        text: needs
-          ? "The application runs with higher privileges than VS Code, so Windows blocks UI Automation. Run VS Code as administrator, or start the application normally."
-          : kind === "done"
-            ? "WinTestKit can see the application."
-            : ctx.launchMode === "attach"
-              ? "Start your application. WinTestKit will notice it."
-              : "Click Launch in Test Target so WinTestKit can see the application.",
-        detail: h.launch.detail,
-        lit: ["launch"],
-        panel: false,
-        buttons: [],
-      });
+      return h.launch.state === "ok" ? "Running" : "Not running now";
+    default:
+      return undefined;
   }
 }
 
-function completeView(): TourView {
+type Body = Pick<ChecklistRow, "attention" | "title" | "text" | "note" | "problem" | "details" | "buttons">;
+
+/** What the checklist's problem card carries of a setup problem: its buttons and its technical lines. */
+function problemBody(problem: SetupProblem): Body {
   return {
-    step: "complete",
-    phase: "setup",
-    kind: "done",
-    title: "You're set up",
-    text: "WinTestKit is ready. Continue to a few extra features, or close this introduction.",
-    lit: [],
-    panel: true,
+    title: problem.cardTitle,
+    text: problem.message,
+    problem: {
+      actions: problem.actions.map((action) => ({ id: action.command, label: action.label })),
+      details: problem.details,
+    },
+    buttons: [],
+  };
+}
+
+function openBody(ctx: TourContext, step: SetupStep): Body {
+  const h = ctx.health;
+  const state = stateOf(ctx, step);
+  const attention = state === "attention";
+  const name = ctx.appName;
+  const problem = setupProblem(h, ctx.pythonName);
+  switch (step) {
+    case "interpreter":
+      return {
+        ...(problem
+          ? problemBody(problem)
+          : { text: "Which Python should run your tests?", buttons: [{ id: "pickInterpreter", label: "Choose Python", primary: true }] }),
+        attention,
+      };
+    case "package":
+      if (ctx.installing)
+        return { text: "WinTestKit is being installed. This takes a moment.", buttons: [{ id: "installPackage", label: "Installing\u2026", primary: true, disabled: true, busy: true }] };
+      if (ctx.installError)
+        return {
+          attention: true,
+          text: "WinTestKit couldn't be installed. Try again, or choose another Python.",
+          details: [ctx.installError],
+          buttons: [
+            { id: "installPackage", label: "Try again", primary: true },
+            { id: "pickInterpreter", label: "Choose Python" },
+          ],
+        };
+      return {
+        ...(problem
+          ? problemBody(problem)
+          : { text: "Install WinTestKit in the selected Python.", buttons: [{ id: "installPackage" as const, label: "Install WinTestKit", primary: true }] }),
+        attention,
+      };
+    case "machine":
+      return attention
+        ? {
+            attention: true,
+            text: "A check on this machine failed. See what it found, fix it, then check again.",
+            details: [h.machine.detail],
+            buttons: [
+              { id: "showDetails", label: "See what failed", primary: true },
+              { id: "recheck", label: "Check again" },
+            ],
+          }
+        : {
+            text: "WinTestKit is checking that this machine has an unlocked, interactive Windows desktop.",
+            details: [h.machine.detail],
+            buttons: [{ id: "recheck", label: "Check again", primary: true }],
+          };
+    case "project":
+      return {
+        attention,
+        text: attention
+          ? "This folder's WinTestKit files are gone. Create them again; nothing that exists is overwritten."
+          : "Create the test project: pages, flows and a smoke test. Nothing that exists is overwritten.",
+        details: attention ? [h.project.detail] : undefined,
+        buttons: [{ id: "initProject", label: "Initialize project", primary: true }],
+      };
+    case "app":
+      return {
+        attention,
+        text: attention ? "The app chosen for this project can't be found. Choose it again." : "Which app do your tests drive?",
+        details: attention ? [h.app.detail] : undefined,
+        buttons: [
+          { id: "browseApp", label: "Browse for .exe", primary: true },
+          { id: "pickRunningApp", label: "Pick a running app" },
+        ],
+      };
+    case "mode": {
+      if (!ctx.launchFile)
+        return {
+          text: `How should tests get ${name}?`,
+          buttons: [
+            { id: "modePerTest", label: "Start a fresh copy for each test", primary: true },
+            { id: "modeAttach", label: "Use the running app" },
+          ],
+        };
+      const attach = ctx.launchMode === "attach";
+      return {
+        text: attach ? "Use the running app." : `Start a fresh copy of ${name} for each test.`,
+        note: `Set in ${ctx.launchFile}.`,
+        buttons: [
+          { id: "confirmMode", label: "Continue", primary: true },
+          attach
+            ? { id: "modePerTest", label: "Start a fresh copy instead" }
+            : { id: "modeAttach", label: "Use the running app instead" },
+        ],
+      };
+    }
+    case "launch":
+      return attention
+        ? {
+            attention: true,
+            text: `${sentence(name)} runs with higher privileges than VS Code, so Windows blocks inspecting it. Run VS Code as administrator, or start ${name} normally.`,
+            details: [h.launch.detail],
+            buttons: [{ id: "recheck", label: "Check again", primary: true }],
+          }
+        : ctx.launchMode === "attach"
+          ? { text: `Start ${name} yourself. WinTestKit will notice it.`, buttons: [{ id: "recheck", label: "Check again", primary: true }] }
+          : { text: `Launch ${name} once to check that WinTestKit can see it.`, buttons: [{ id: "launch", label: `Launch ${name}`, primary: true }] };
+  }
+}
+
+/** The last row once every step is done. */
+function ready(ctx: TourContext): Pick<ChecklistRow, "text" | "buttons"> {
+  const running = ctx.health.launch.state === "ok";
+  return {
+    text: running ? `${sentence(ctx.appName)} is running. What next?` : `${sentence(ctx.appName)} isn't running yet.`,
     buttons: [
-      { id: "continueExtras", label: "Continue to extra features", primary: true },
-      { id: "close", label: "Close introduction" },
+      { id: "inspectApp", label: "Inspect the app", primary: true },
+      { id: "openTests", label: "Open tests" },
+      { id: "close", label: "Close" },
     ],
-    canBack: true,
-    canNext: false,
   };
 }
 

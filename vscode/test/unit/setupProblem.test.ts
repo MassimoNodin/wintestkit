@@ -123,43 +123,50 @@ describe("one problem, every place that shows it", () => {
     tracker.update(health);
     return planTour({
       health, views: tracker.views(health), modeConfirmed: true, completed: true, closed: false,
-      installing: false, launchMode: "per-test", pythonName: "venv",
+      installing: false, launchMode: "per-test", appName: "demo", pythonName: "venv", launchedBefore: true,
     });
   };
+  const rowOf = (tour: ReturnType<typeof planTour>, step: string) => tour?.checklist?.rows.find((row) => row.step === step);
 
   it.each(["0.1.1rc1", "99.0.0", undefined])("the guide card, the error box and the strip agree for %s", async (version) => {
     const health = await gatherHealth(probes(version));
     const problem = setupProblem(health, "venv")!;
     const tour = await tourFor(version);
-    expect(tour).toMatchObject({
-      step: "package", title: problem.cardTitle, text: problem.message,
+    expect(tour).toMatchObject({ step: "package" });
+    expect(rowOf(tour, "package")).toMatchObject({
+      state: "open", title: problem.cardTitle, text: problem.message,
       problem: { actions: problem.actions.map((action) => ({ id: action.command, label: action.label })), details: problem.details },
     });
     // The guide card carries everything, so the sidebar adds no second box that says it again.
     const model = buildTestAppModel({ trusted: true, tour, setupProblem: problem, project: { name: "project" } });
     expect(model.message).toBeUndefined();
   });
-  it("leaves the interpreter's path to the card's own line, and has no buttons for an install that failed", async () => {
+  it("says the interpreter's path in Details only, and offers a retry for an install that failed", async () => {
     const health = await gatherHealth(probes("0.4.0rc2", "0.4.0rc2", { interpreter: async () => undefined }));
     const tracker = new SetupTracker(["interpreter", "package"]);
     tracker.update(health);
     const tour = planTour({
       health, views: tracker.views(health), modeConfirmed: true, completed: true, closed: false,
-      installing: false, launchMode: "per-test", pythonName: "venv",
+      installing: false, launchMode: "per-test", appName: "demo", pythonName: "venv", launchedBefore: true,
     });
-    expect(tour).toMatchObject({ step: "interpreter", problem: { actions: [{ id: "interpreter", label: "Choose Python" }], details: [] } });
+    expect(tour).toMatchObject({ step: "interpreter" });
+    expect(rowOf(tour, "interpreter")).toMatchObject({ problem: { actions: [{ id: "interpreter", label: "Choose Python" }], details: [expect.any(String)] } });
+    expect(rowOf(tour, "interpreter")?.text).not.toContain("No Python interpreter is selected");
     const failed = planTour({
       health: await gatherHealth(probes("0.1.1rc1")), views: { interpreter: "ok", package: "attention" } as never, modeConfirmed: true,
-      completed: true, closed: false, installing: false, launchMode: "per-test", pythonName: "venv", installError: "no network",
+      completed: true, closed: false, installing: false, launchMode: "per-test", appName: "demo", pythonName: "venv", installError: "no network",
+      launchedBefore: true,
     });
-    expect(failed).toMatchObject({ step: "package", text: expect.stringContaining("Installation failed") });
-    expect(failed?.problem).toBeUndefined();
+    const retry = rowOf(failed, "package");
+    expect(failed).toMatchObject({ step: "package" });
+    expect(retry).toMatchObject({ text: expect.stringContaining("couldn't be installed"), details: ["no network"] });
+    expect(retry?.problem).toBeUndefined();
   });
   it("never says a package that is installed but too old is missing", async () => {
-    const tour = await tourFor("0.1.1rc1");
-    expect(tour?.text).toContain("has WinTestKit 0.1.1rc1");
-    expect(tour?.text).not.toMatch(/does not have|doesn't have/);
-    expect(tour?.text).not.toContain("Click Install");
+    const text = rowOf(await tourFor("0.1.1rc1"), "package")?.text;
+    expect(text).toContain("has WinTestKit 0.1.1rc1");
+    expect(text).not.toMatch(/does not have|doesn't have/);
+    expect(text).not.toContain("Click Install");
   });
   it("draws the buttons and the Details fold in the sidebar", () => {
     const script = readFileSync("media/setup/setup.js", "utf8");
@@ -172,8 +179,8 @@ describe("one problem, every place that shows it", () => {
     const styles = readFileSync("media/setup/setup.css", "utf8");
     expect(script).toContain('primary ? "primary" : "secondary"');
     expect(script).toContain("message.actions.forEach((action, index) => buttons.append(problemButton(action, index === 0)))");
-    expect(script).toContain("step.problem.actions.forEach((action, index) => actions.append(problemButton(action, index === 0)))");
-    expect(script).toContain('el("details", "callout-details")');
+    expect(script).toContain("row.problem?.actions.forEach((action, index) => actions.append(problemButton(action, index === 0)))");
+    expect(script).toContain('el("details", "check-details")');
     expect(styles).toContain(".hint .hint-actions .primary");
     expect(styles).toContain("var(--vscode-button-secondaryBackground");
   });

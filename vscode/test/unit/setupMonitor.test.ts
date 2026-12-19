@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   warning: vi.fn(async (): Promise<string | undefined> => undefined),
   error: vi.fn(async (): Promise<string | undefined> => undefined),
   running: false,
+  launchFile: "wintestkit.yaml" as string | undefined,
   hasProject: true,
   projectsLoaded: true,
   interpreterListeners: [] as (() => void)[],
@@ -33,6 +34,7 @@ vi.mock("../../src/settings/files", () => ({
     try { return { state: "valid", config: await mocks.config() }; }
     catch { return { state: "invalid", problem: { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber", detail: "invalid setting" } }; }
   },
+  settingFile: async () => mocks.launchFile,
   configurationProblemMessage: () => "Replay capture rate in wintestkit.local.yaml isn't a number.",
   openConfigurationProblem: vi.fn(),
 }));
@@ -62,7 +64,7 @@ vi.mock("vscode", () => {
 });
 import { SetupMonitor } from "../../src/setup/monitor";
 import { problemNotices } from "../../src/setup/problemNotice";
-import { EXTRA_STEPS, SETUP_STEPS } from "../../src/setup/tour";
+import { EXTRA_STEPS } from "../../src/setup/tour";
 
 const root = { fsPath: "C:/work", toString: () => "file:///C:/work" };
 const project = { root, name: "work" };
@@ -117,6 +119,7 @@ describe("setup monitor", () => {
     mocks.execute.mockResolvedValue(undefined);
     mocks.warning.mockResolvedValue(undefined);
     mocks.running = false;
+    mocks.launchFile = "wintestkit.yaml";
     mocks.hasProject = true;
     mocks.projectsLoaded = true;
     mocks.interpreterListeners.length = 0;
@@ -174,94 +177,109 @@ describe("setup monitor", () => {
     monitor.dispose();
   });
 
-  it("starts the first introduction even in an already configured workspace", async () => {
+  it("shows one checklist even in an already configured workspace, open at the launch mode", async () => {
     const { monitor, values } = make();
     await settle();
-    expect(monitor.tour).toMatchObject({ step: "interpreter", phase: "setup", kind: "done", canNext: true });
+    expect(monitor.tour).toMatchObject({ step: "mode", phase: "setup", kind: "todo", checklist: { done: 5, total: 7 } });
+    expect(monitor.tour?.checklist?.rows.map((row) => row.state)).toEqual(["done", "done", "done", "done", "done", "open", "waiting"]);
     expect(monitor.resumable).toBe(false);
     expect(values.get("wintestkit.tour.completed")).toBeUndefined();
     monitor.dispose();
   });
 
-  it("visits all seven steps without auto-advancing past healthy steps", async () => {
+  it("accepts the launch mode that is already set with one step, then ends on the set-up card", async () => {
     mocks.running = true;
     const { monitor, values } = make();
     await settle();
-    for (const [index, step] of SETUP_STEPS.entries()) {
-      expect(monitor.tour).toMatchObject({ step, progress: { index: index + 1, total: 7 } });
-      await monitor.check();
-      expect(monitor.tour?.step).toBe(step);
-      if (step === "mode") {
-        expect(monitor.tour?.canNext).toBe(false);
-        await monitor.confirmMode();
-        expect(monitor.tour?.step).toBe("mode");
-      }
-      expect(monitor.tour?.canNext).toBe(true);
-      monitor.next();
-    }
-    expect(monitor.tour?.step).toBe("complete");
-    expect(values.get("wintestkit.tour.cursor")).toBe("complete");
+    const mode = monitor.tour?.checklist?.rows.find((row) => row.step === "mode");
+    expect(mode).toMatchObject({ state: "open", note: "Set in wintestkit.yaml." });
+    expect(mode?.buttons.map((button) => button.id)).toEqual(["confirmMode", "modeAttach"]);
+    await monitor.check();
+    expect(monitor.tour?.step).toBe("mode");
+    await monitor.confirmMode();
+    expect(values.get("wintestkit.tour.modeConfirmed")).toBe(true);
+    expect(monitor.tour).toMatchObject({ step: "complete", kind: "done", checklist: { done: 7, total: 7 } });
+    expect(monitor.tour?.checklist?.rows.at(-1)).toMatchObject({ label: "You're set up", value: "7 of 7", text: "Demo is running. What next?" });
     await monitor.finish();
     expect(monitor.tour).toBeUndefined();
     expect(values.get("wintestkit.tour.completed")).toBe(true);
-    expect(values.get("wintestkit.tour.cursor")).toBeUndefined();
     monitor.dispose();
   });
 
-  it("waits for the user to advance after fixing the current first-run step", async () => {
+  it("names the file that sets the launch mode, and asks only when no file does", async () => {
+    mocks.launchFile = "wintestkit.local.yaml";
+    const local = make();
+    await settle();
+    expect(local.monitor.tour?.checklist?.rows.find((row) => row.step === "mode")?.note).toBe("Set in wintestkit.local.yaml.");
+    local.monitor.dispose();
+    mocks.launchFile = undefined;
+    const unset = make();
+    await settle();
+    const mode = unset.monitor.tour?.checklist?.rows.find((row) => row.step === "mode");
+    expect(mode?.note).toBeUndefined();
+    expect(mode?.buttons.map((button) => button.id)).toEqual(["modePerTest", "modeAttach"]);
+    unset.monitor.dispose();
+  });
+
+  it("never starts the application by itself, however setup goes", async () => {
+    const { monitor } = make();
+    await settle();
+    await monitor.confirmMode();
+    await monitor.check();
+    expect(monitor.tour?.checklist?.rows.at(-1)).toMatchObject({ state: "open" });
+    expect(mocks.execute.mock.calls.map(([name]) => name)).not.toContain("wintestkit.launchApp");
+    monitor.dispose();
+  });
+
+  it("follows the checks as the steps are fixed, and ignores the buttons that belong to another step", async () => {
     mocks.hasProject = false;
     mocks.interpreter.mockResolvedValue(undefined);
     const { monitor } = make();
     await settle();
-    expect(monitor.tour).toMatchObject({ step: "interpreter", phase: "setup", progress: { index: 1, total: 7 } });
-    expect(monitor.focus).toEqual({ dim: true, spyLit: false });
+    expect(monitor.tour).toMatchObject({ step: "interpreter", phase: "setup", checklist: { done: 0, total: 7 } });
+    expect(monitor.focus).toEqual({ dim: false, spyLit: false });
     monitor.next();
-    monitor.continueExtras();
+    monitor.back();
     await monitor.finish();
     expect(monitor.tour?.step).toBe("interpreter");
     mocks.interpreter.mockResolvedValue("C:/py/python.exe");
     mocks.installed.mockResolvedValue({ installed: false });
     mocks.interpreterListeners.forEach((listener) => listener());
     await vi.advanceTimersByTimeAsync(2000);
-    expect(monitor.tour).toMatchObject({ step: "interpreter", kind: "done", canNext: true });
-    monitor.next();
-    expect(monitor.tour).toMatchObject({ step: "package", lit: ["package"] });
-    monitor.dispose();
-  });
-
-  it("goes back and forward without undoing anything", async () => {
-    mocks.hasProject = false;
-    mocks.installed.mockResolvedValue({ installed: false });
-    const { monitor } = make();
-    await settle();
-    monitor.next();
-    expect(monitor.tour?.step).toBe("package");
-    monitor.back();
-    expect(monitor.tour).toMatchObject({ step: "interpreter", kind: "done", canNext: true, canBack: false });
-    monitor.next();
-    expect(monitor.tour).toMatchObject({ step: "package", canNext: false });
+    expect(monitor.tour).toMatchObject({ step: "package" });
+    expect(monitor.tour?.checklist?.rows[0]).toMatchObject({ state: "done", value: ".venv" });
     monitor.dispose();
   });
 
   it("asks about the launch mode once, and remembers the answer", async () => {
     mocks.config.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe", launch: "per-test" });
-    const { monitor, values } = make({ memento: { "wintestkit.tour.cursor": "mode" } });
+    const { monitor, values } = make();
     await settle();
-    expect(monitor.tour).toMatchObject({ step: "mode", lit: ["mode"] });
+    expect(monitor.tour).toMatchObject({ step: "mode" });
     await monitor.confirmMode();
     expect(values.get("wintestkit.tour.modeConfirmed")).toBe(true);
-    expect(monitor.tour).toMatchObject({ step: "mode", kind: "done", canNext: true });
-    monitor.next();
     expect(monitor.tour).toMatchObject({ step: "launch" });
     monitor.dispose();
   });
 
-  it("finishes with the extras or by closing the introduction", async () => {
+  it("says the application isn't running once it was started and closed again", async () => {
     mocks.running = true;
-    const { monitor, values } = make({ memento: { "wintestkit.tour.cursor": "complete", "wintestkit.tour.modeConfirmed": true } });
+    const { monitor } = make({ memento: { "wintestkit.tour.modeConfirmed": true } });
     await settle();
     expect(monitor.tour?.step).toBe("complete");
-    monitor.continueExtras();
+    mocks.running = false;
+    await monitor.check();
+    expect(monitor.tour?.checklist?.rows.at(-1)).toMatchObject({ label: "You're set up", text: "Demo isn't running yet." });
+    monitor.dispose();
+  });
+
+  it("starts the Spy tour only when asked, and finishes it or closes setup from there", async () => {
+    mocks.running = true;
+    const { monitor, values } = make({ memento: { "wintestkit.tour.modeConfirmed": true } });
+    await settle();
+    expect(monitor.tour?.step).toBe("complete");
+    expect(values.get("wintestkit.tour.cursor")).toBeUndefined();
+    monitor.startSpyTour();
     expect(monitor.tour).toMatchObject({ step: "spy", phase: "extras" });
     expect(values.get("wintestkit.tour.cursor")).toBe("spy");
     expect(monitor.focus).toEqual({ dim: false, spyLit: true });
@@ -277,10 +295,19 @@ describe("setup monitor", () => {
     }
     monitor.back();
     expect(monitor.tour?.step).toBe("complete");
-    expect(values.get("wintestkit.tour.cursor")).toBe("complete");
+    expect(values.get("wintestkit.tour.cursor")).toBeUndefined();
     await monitor.finish();
     expect(values.get("wintestkit.tour.completed")).toBe(true);
     expect(monitor.tour).toBeUndefined();
+    monitor.dispose();
+  });
+
+  it("does not start the Spy tour before WinTestKit is enabled", async () => {
+    const { monitor, values } = make({ enabled: false });
+    await settle();
+    monitor.startSpyTour();
+    expect(monitor.tour).toBeUndefined();
+    expect(values.get("wintestkit.tour.cursor")).toBeUndefined();
     monitor.dispose();
   });
 
@@ -302,12 +329,9 @@ describe("setup monitor", () => {
   it("pauses persisted extras at every step on reload until explicitly resumed", async () => {
     for (const step of EXTRA_STEPS) {
       mocks.running = true;
-      const { monitor, values } = make({ memento: {
-        "wintestkit.tour.cursor": "complete",
-        "wintestkit.tour.modeConfirmed": true,
-      } });
+      const { monitor, values } = make({ memento: { "wintestkit.tour.modeConfirmed": true } });
       await settle();
-      monitor.continueExtras();
+      monitor.startSpyTour();
       for (const previous of EXTRA_STEPS) {
         if (previous === step) break;
         monitor.next();
@@ -328,7 +352,7 @@ describe("setup monitor", () => {
       reloaded.resume();
       expect(reloaded.tour, step).toMatchObject({ step: "spy", phase: "extras" });
       reloaded.back();
-      expect(reloaded.tour?.step, step).toBe("launch");
+      expect(reloaded.tour?.step, step).toBe("complete");
       mocks.running = true;
       await reloaded.check();
       expect(reloaded.tour?.step, step).toBe("complete");
@@ -352,13 +376,10 @@ describe("setup monitor", () => {
 
   it("pauses extras when their progress cannot be saved and allows an explicit restart", async () => {
     mocks.running = true;
-    const { monitor, values, memento, log } = make({ memento: {
-      "wintestkit.tour.cursor": "complete",
-      "wintestkit.tour.modeConfirmed": true,
-    } });
+    const { monitor, values, memento, log } = make({ memento: { "wintestkit.tour.modeConfirmed": true } });
     await settle();
     memento.update.mockRejectedValueOnce(new Error("storage unavailable"));
-    monitor.continueExtras();
+    monitor.startSpyTour();
     await settle();
     expect(monitor.tour).toBeUndefined();
     expect(monitor.resumable).toBe(true);
@@ -376,6 +397,7 @@ describe("setup monitor", () => {
     monitor.resume();
     expect(monitor.tour?.step).toBe("spy");
     monitor.back();
+    monitor.back();
     expect(monitor.tour?.step).toBe("complete");
     monitor.dispose();
   });
@@ -387,13 +409,10 @@ describe("setup monitor", () => {
     { action: "skip", extras: true },
   ] as const)("$action publishes completion before rejected persistence (extras: $extras)", async ({ action, extras }) => {
     mocks.running = true;
-    const { monitor, memento } = make({ memento: {
-      "wintestkit.tour.cursor": "complete",
-      "wintestkit.tour.modeConfirmed": true,
-    } });
+    const { monitor, memento } = make({ memento: { "wintestkit.tour.modeConfirmed": true } });
     await settle();
     if (extras) {
-      monitor.continueExtras();
+      monitor.startSpyTour();
       monitor.next();
     }
     const changed = vi.fn();
@@ -449,7 +468,7 @@ describe("setup monitor", () => {
   it.each(["complete", "spyPick"])("closing %s catches failed completion writes without replay", async (cursor) => {
     mocks.running = true;
     const { monitor, memento, log } = make({ memento: {
-      "wintestkit.tour.cursor": cursor,
+      ...(cursor === "complete" ? {} : { "wintestkit.tour.cursor": cursor }),
       "wintestkit.tour.modeConfirmed": true,
     } });
     await settle();
@@ -470,7 +489,7 @@ describe("setup monitor", () => {
 
   it("counts closing the introduction on the last card as finishing setup", async () => {
     mocks.running = true;
-    const { monitor, values } = make({ memento: { "wintestkit.tour.cursor": "complete", "wintestkit.tour.modeConfirmed": true } });
+    const { monitor, values } = make({ memento: { "wintestkit.tour.modeConfirmed": true } });
     await settle();
     monitor.close();
     expect(values.get("wintestkit.tour.completed")).toBe(true);
@@ -511,22 +530,19 @@ describe("setup monitor", () => {
     monitor.dispose();
   });
 
-  it("remembers explicit progress when the guide is closed or the extension reloads", async () => {
+  it("keeps the checklist where the checks put it when it is closed or the extension reloads", async () => {
     mocks.hasProject = false;
     mocks.installed.mockResolvedValue({ installed: false });
     const { monitor, values } = make();
     await settle();
-    monitor.next();
     expect(monitor.tour?.step).toBe("package");
     monitor.close();
+    expect(monitor.tour).toBeUndefined();
     monitor.resume();
     expect(monitor.tour?.step).toBe("package");
-    expect(values.get("wintestkit.tour.cursor")).toBe("package");
     monitor.dispose();
     const reloaded = make({ memento: Object.fromEntries(values) }).monitor;
     await settle();
-    expect(reloaded.tour?.step).toBe("package");
-    reloaded.next();
     expect(reloaded.tour?.step).toBe("package");
     reloaded.dispose();
   });
@@ -534,7 +550,8 @@ describe("setup monitor", () => {
   it("ignores an invalid stored tutorial cursor", async () => {
     const { monitor } = make({ memento: { "wintestkit.tour.cursor": "invalid" } });
     await settle();
-    expect(monitor.tour?.step).toBe("interpreter");
+    expect(monitor.tour?.step).toBe("mode");
+    expect(monitor.tour?.phase).toBe("setup");
     monitor.dispose();
   });
 
@@ -554,10 +571,8 @@ describe("setup monitor", () => {
     await settle();
     expect(monitor.tour).toBeUndefined();
     await breakPackage();
-    expect(monitor.tour).toMatchObject({ step: "package", phase: "repair", kind: "attention", lit: ["package"] });
-    monitor.back();
-    monitor.next();
-    expect(monitor.tour?.step).toBe("package");
+    expect(monitor.tour).toMatchObject({ step: "package", phase: "repair", kind: "attention" });
+    expect(monitor.tour?.checklist?.rows.find((row) => row.step === "package")).toMatchObject({ state: "open", attention: true });
     // The sidebar is already showing it, so there is no pop-up as well.
     expect(mocks.warning).not.toHaveBeenCalled();
     mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
@@ -572,10 +587,10 @@ describe("setup monitor", () => {
     mocks.installed.mockResolvedValue({ installed: false });
     mocks.config.mockResolvedValue({});
     await monitor.check();
-    expect(monitor.tour).toMatchObject({ step: "package", phase: "repair", canBack: false, canNext: false });
+    expect(monitor.tour).toMatchObject({ step: "package", phase: "repair" });
     mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
     await monitor.check();
-    expect(monitor.tour).toMatchObject({ step: "app", phase: "repair", canBack: false, canNext: false });
+    expect(monitor.tour).toMatchObject({ step: "app", phase: "repair" });
     expect(monitor.tour?.progress).toBeUndefined();
     mocks.config.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe" });
     await monitor.check();

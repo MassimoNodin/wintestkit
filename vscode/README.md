@@ -179,6 +179,7 @@ these example locators before using the starter tests with a different applicati
 | Open in Report (Testing sidebar) | Open the newest retained report containing the clicked test, with that test selected |
 | WinTestKit: Export Last Report as HTML | Save the report as one self-contained HTML file |
 | WinTestKit: Open Setup Guide | Show the guided setup in the sidebar; it also comes back by itself at a step that stopped working |
+| WinTestKit: Start Spy Tour | Start the optional Spy walkthrough in the bottom panel; it never starts by itself |
 | WinTestKit: Enable / Disable for This Workspace | WinTestKit does nothing in a workspace until it is enabled there |
 | WinTestKit: Check Setup | Re-run the checks behind the guided setup |
 | WinTestKit: Open Report from a Previous Run… | Pick any earlier Testing-view run whose report is still stored |

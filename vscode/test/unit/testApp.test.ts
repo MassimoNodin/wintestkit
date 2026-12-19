@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   getServer: vi.fn(),
   statusItem: { hide: vi.fn(), show: vi.fn(), dispose: vi.fn(), text: "", tooltip: "" },
+  findFiles: vi.fn(async (): Promise<{ path: string }[]> => []),
+  showDocument: vi.fn(async () => undefined),
+  openDialog: vi.fn(async (): Promise<{ fsPath: string }[] | undefined> => undefined),
 }));
 vi.mock("vscode", () => ({
   EventEmitter: class {
@@ -32,13 +35,19 @@ vi.mock("vscode", () => ({
     }
   },
   StatusBarAlignment: { Left: 1 },
+  RelativePattern: class {
+    constructor(readonly base: unknown, readonly pattern: string) {}
+  },
   workspace: {
     get isTrusted() {
       return true;
     },
+    findFiles: mocks.findFiles,
   },
   window: {
     showQuickPick: vi.fn(),
+    showTextDocument: mocks.showDocument,
+    showOpenDialog: mocks.openDialog,
     showErrorMessage: mocks.error,
     get activeTextEditor() {
       return undefined;
@@ -91,16 +100,15 @@ describe("Test Target tiles", () => {
         trusted: true, interpreter: { name: "Python", path: "C:/python.exe", strip },
         tour: {
           step, phase: "setup", kind: "todo", title: "Setup", text: "Instructions",
-          lit: [], panel: false, buttons: [], canBack: true, canNext: false,
+          lit: [], panel: false, buttons: [], canBack: false, canNext: false,
         },
       });
       expect(model.kind).toBe("app");
-      expect(ids(model)).toEqual(["interpreter", "initProject"]);
+      expect(ids(model)).toEqual(["interpreter"]);
       expect(model.tiles[0].strip).toMatchObject({ state: "ok", text: "wintestkit 0.1.1" });
       expect(model.tiles[0].strip?.source).toEqual(step === "package" ? strip.source : undefined);
       expect(model.tiles[0].strip?.action).toEqual(step === "package" ? strip.action : undefined);
       expect(model.tiles[0].disabled).toBeUndefined();
-      expect(model.tiles[1].disabled).toBeUndefined();
     },
   );
   it.each(["interpreter", "package"] as const)(
@@ -114,7 +122,7 @@ describe("Test Target tiles", () => {
         interpreter: { name: "Python", version: "3.14.7", path: "C:/python.exe", strip },
         tour: {
           step, phase: "setup" as const, kind: "todo" as const, title: "Setup", text: "Instructions",
-          lit: [], panel: false, buttons: [], canBack: true, canNext: false,
+          lit: [], panel: false, buttons: [], canBack: false, canNext: false,
         },
       };
       const model = build(launchable, { running: false }, input);
@@ -126,22 +134,27 @@ describe("Test Target tiles", () => {
       expect(build(launchable, { running: false }, { ...input, tour: undefined }).tiles[0].strip).toEqual(strip);
     },
   );
-  it("keeps initialization available before the project exists and removes it afterward", () => {
+  it("offers Initialize project on the checklist before the project exists, and spins its button while it runs", () => {
+    const row = { step: "project" as const, label: "Project", state: "open" as const, text: "Create it.", buttons: [{ id: "initProject" as const, label: "Initialize project", primary: true }] };
     const tour = {
       step: "project" as const, phase: "setup" as const, kind: "todo" as const,
-      title: "Create project", text: "Use Test Target", lit: ["project" as const],
-      panel: false, buttons: [], canBack: true, canNext: false,
+      title: "Set up WinTestKit", text: "Create it.", lit: [], panel: false, buttons: [], canBack: false, canNext: false,
+      checklist: { title: "Set up WinTestKit", done: 3, total: 7, rows: [row] },
     };
     const ready = buildTestAppModel({ trusted: true, tour });
-    expect(ready.tiles.map((tile) => tile.id)).toEqual(["interpreter", "initProject"]);
-    expect(ready.tour?.buttons).toEqual([]);
+    expect(ready.tiles.map((tile) => tile.id)).toEqual(["interpreter"]);
+    expect(ready.tour).toBe(tour);
     const busy = buildTestAppModel({ trusted: true, tour, initializing: true });
-    expect(busy.tiles.at(-1)).toMatchObject({ id: "initProject", disabled: true, busy: true, codicon: "loading" });
-    const machine = buildTestAppModel({ trusted: true, tour: { ...tour, step: "machine", lit: ["machine"] } });
-    expect(machine.tiles.map((tile) => tile.id)).toEqual(["interpreter", "initProject"]);
+    expect(busy.tiles.map((tile) => tile.id)).toEqual(["interpreter"]);
+    expect(busy.tour?.checklist?.rows[0].buttons).toEqual([
+      { id: "initProject", label: "Initializing project\u2026", primary: true, disabled: true, busy: true },
+    ]);
+    // The view that is shown is a copy: the plan itself still offers the button.
+    expect(tour.checklist.rows[0].buttons[0]).not.toHaveProperty("busy");
     const initialized = buildTestAppModel({ trusted: true, project, tour });
     expect(ids(initialized)).toEqual(["interpreter", "app", "mode", "launch"]);
     expect(parseTestAppMessage({ type: "tile", id: "initProject" })).toEqual({ type: "tile", id: "initProject" });
+    expect(parseTestAppMessage({ type: "tour", action: "initProject" })).toEqual({ type: "tour", action: "initProject" });
   });
   it("asks to choose an application instead of showing the starter placeholder", () => {
     const model = build({ "app.path": "C:/path/to/YourApp.exe" });
@@ -329,18 +342,17 @@ describe("Test Target tiles", () => {
     expect(parseTestAppMessage({ type: "tile", id: "openReport" })).toEqual({ type: "tile", id: "openReport" });
     expect(parseTestAppMessage({ type: "tile", id: "dismissRun" })).toEqual({ type: "tile", id: "dismissRun" });
   });
-  it("shows the guided tour's callout with the tiles it points at", () => {
+  it("shows the setup checklist beside the tiles, without dimming any of them", () => {
     const tour = {
       step: "app" as const,
       phase: "setup" as const,
       kind: "todo" as const,
-      progress: { index: 5, total: 7 },
-      title: "Choose the application",
-      text: "Pick it.",
-      lit: ["app" as const],
+      title: "Set up WinTestKit",
+      text: "Which app do your tests drive?",
+      lit: [],
       panel: false,
-      buttons: [{ id: "pickApp" as const, label: "Choose application", primary: true }],
-      canBack: true,
+      buttons: [],
+      canBack: false,
       canNext: false,
     };
     const model = build(launchable, { running: false }, { tour });
@@ -349,8 +361,12 @@ describe("Test Target tiles", () => {
     expect(model.resume).toBeUndefined();
     const early = buildTestAppModel({ trusted: true, tour });
     expect(early.tour).toBe(tour);
-    expect(early.tiles.map((tile) => tile.id)).toEqual(["interpreter", "initProject"]);
-    expect(parseTestAppMessage({ type: "tour", action: "pickApp" })).toEqual({ type: "tour", action: "pickApp" });
+    expect(early.tiles.map((tile) => tile.id)).toEqual(["interpreter"]);
+    for (const action of ["browseApp", "pickRunningApp", "confirmMode", "modePerTest", "modeAttach", "inspectApp", "openTests", "skip", "close"])
+      expect(parseTestAppMessage({ type: "tour", action })).toEqual({ type: "tour", action });
+    // The buttons that belonged to the old one-step-per-screen tour are gone.
+    for (const action of ["pickApp", "changeMode", "continueExtras", "openTesting"])
+      expect(parseTestAppMessage({ type: "tour", action })).toBeUndefined();
     expect(parseTestAppMessage({ type: "tour", action: "rm -rf" })).toBeUndefined();
   });
   it("offers to resume the guided setup when it was closed with something left to do", () => {
@@ -781,26 +797,121 @@ it.each([true, false])("confirms launch mode only after a real picker choice (se
   read.mockRestore();
 });
 
-it("finishes the introduction before Testing replaces the sidebar", async () => {
-  const order: string[] = [];
-  const finish = vi.fn(async () => {
-    order.push("finish");
-  });
-  vi.mocked(vscode.commands.executeCommand).mockImplementationOnce(async (command) => {
-    order.push(command);
-    return undefined;
-  });
+/** A sidebar over a stub setup monitor, for the checklist's buttons. */
+function checklistView(setup: Record<string, unknown> = {}) {
+  const root = { fsPath: "C:/work", path: "/C:/work" };
+  const monitor = {
+    finish: vi.fn(async () => {}),
+    confirmMode: vi.fn(async () => {}),
+    check: vi.fn(async () => {}),
+    skip: vi.fn(async () => {}),
+    close: vi.fn(),
+    onDidChange: () => ({ dispose() {} }),
+    ...setup,
+  };
   const view = new TestAppView(
-    { all: [], onDidChange: () => ({ dispose() {} }) } as never,
+    { all: [{ root, name: "demo" }], onDidChange: () => ({ dispose() {} }) } as never,
     { onDidChangeApplication: () => ({ dispose() {} }) } as never,
-    {} as never,
-    {} as never,
-    undefined,
-    { finish, onDidChange: () => ({ dispose() {} }) } as never,
+    {} as never, {} as never, undefined, monitor as never,
   );
-  view.handleMessage({ type: "tour", action: "openTesting" });
-  await vi.waitFor(() => expect(order).toEqual(["finish", "wintestkit.openTesting"]));
-  view.dispose();
+  return { view, monitor, root };
+}
+
+describe("the setup checklist's buttons", () => {
+  beforeEach(() => {
+    vi.mocked(vscode.commands.executeCommand).mockClear();
+    mocks.findFiles.mockReset().mockResolvedValue([]);
+    mocks.showDocument.mockClear();
+  });
+
+  it("Continue accepts the launch mode that is set without changing any file", async () => {
+    const write = vi.spyOn(configurationFiles, "writeLocalSettings").mockResolvedValue();
+    const { view, monitor } = checklistView();
+    view.handleMessage({ type: "tour", action: "confirmMode" });
+    await vi.waitFor(() => expect(monitor.confirmMode).toHaveBeenCalledOnce());
+    expect(write).not.toHaveBeenCalled();
+    view.dispose();
+    write.mockRestore();
+  });
+
+  it.each([["modeAttach", "attach"], ["modePerTest", "per-test"]] as const)("%s switches the launch mode and accepts it", async (action, launch) => {
+    const write = vi.spyOn(configurationFiles, "writeLocalSettings").mockResolvedValue();
+    const { view, monitor, root } = checklistView();
+    view.handleMessage({ type: "tour", action });
+    await vi.waitFor(() => expect(monitor.check).toHaveBeenCalledOnce());
+    expect(write).toHaveBeenCalledWith(root, { launch });
+    expect(monitor.confirmMode).toHaveBeenCalledOnce();
+    view.dispose();
+    write.mockRestore();
+  });
+
+  it("Browse for .exe stores the app to launch and checks again", async () => {
+    const write = vi.spyOn(configurationFiles, "writeLocalSettings").mockResolvedValue();
+    mocks.openDialog.mockResolvedValueOnce([{ fsPath: "C:/Apps/Notepad.exe" }]);
+    const { view, monitor } = checklistView();
+    view.handleMessage({ type: "tour", action: "browseApp" });
+    await vi.waitFor(() => expect(monitor.check).toHaveBeenCalledOnce());
+    expect(write).toHaveBeenCalledWith(expect.anything(), { "app.path": "C:/Apps/Notepad.exe", "app.process": undefined, launch: "per-test" });
+    view.dispose();
+    write.mockRestore();
+  });
+
+  it("Inspect the app finishes setup, then opens the Spy", async () => {
+    const order: string[] = [];
+    const { view } = checklistView({ finish: vi.fn(async () => { order.push("finish"); }) });
+    vi.mocked(vscode.commands.executeCommand).mockImplementationOnce(async (command) => {
+      order.push(command);
+      return undefined;
+    });
+    view.handleMessage({ type: "tour", action: "inspectApp" });
+    await vi.waitFor(() => expect(order).toEqual(["finish", "wintestkit.spy.focus"]));
+    view.dispose();
+  });
+
+  it("Open tests finishes setup, then opens the first test file, nearest the project root first", async () => {
+    const order: string[] = [];
+    mocks.findFiles.mockResolvedValue([{ path: "/C:/work/tests/deep/test_b.py" }, { path: "/C:/work/tests/test_smoke.py" }]);
+    const { view, root } = checklistView({ finish: vi.fn(async () => { order.push("finish"); }) });
+    mocks.showDocument.mockImplementationOnce(async () => { order.push("open"); return undefined; });
+    view.handleMessage({ type: "tour", action: "openTests" });
+    await vi.waitFor(() => expect(mocks.showDocument).toHaveBeenCalledOnce());
+    expect(order).toEqual(["finish", "open"]);
+    expect(mocks.showDocument).toHaveBeenCalledWith({ path: "/C:/work/tests/test_smoke.py" });
+    const [pattern, exclude] = mocks.findFiles.mock.calls[0] as unknown as [{ base: unknown; pattern: string }, string];
+    expect(pattern.base).toBe(root);
+    expect(pattern.pattern).toContain("test_*.py");
+    expect(exclude).toContain(".venv");
+    view.dispose();
+  });
+
+  it("Open tests shows the project folder when it has no test file yet", async () => {
+    const { view, monitor, root } = checklistView();
+    view.handleMessage({ type: "tour", action: "openTests" });
+    await vi.waitFor(() => expect(vscode.commands.executeCommand).toHaveBeenCalledWith("revealInExplorer", root));
+    expect(monitor.finish).toHaveBeenCalledOnce();
+    expect(mocks.showDocument).not.toHaveBeenCalled();
+    view.dispose();
+  });
+
+  it("starts the application only when Launch is pressed, never because a step was reached", async () => {
+    const { view, monitor, root } = checklistView();
+    view.handleMessage({ type: "tour", action: "confirmMode" });
+    view.handleMessage({ type: "tour", action: "recheck" });
+    await vi.waitFor(() => expect(monitor.check).toHaveBeenCalled());
+    expect(vscode.commands.executeCommand).not.toHaveBeenCalledWith("wintestkit.launchApp", expect.anything());
+    view.handleMessage({ type: "tour", action: "launch" });
+    await vi.waitFor(() => expect(vscode.commands.executeCommand).toHaveBeenCalledWith("wintestkit.launchApp", { resourceUri: root }));
+    view.dispose();
+  });
+
+  it("Skip setup and Close go to the monitor", async () => {
+    const { view, monitor } = checklistView();
+    view.handleMessage({ type: "tour", action: "skip" });
+    view.handleMessage({ type: "tour", action: "close" });
+    await vi.waitFor(() => expect(monitor.skip).toHaveBeenCalledOnce());
+    expect(monitor.close).toHaveBeenCalledOnce();
+    view.dispose();
+  });
 });
 
 
