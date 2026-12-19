@@ -104,6 +104,13 @@ No element matches Edit#Street in Window "Customer" (waited 5.0s)
 - The search runs once, after the normal wait has expired, and is limited to about two seconds,
   five matches and twenty windows. It also shows up in `wtk check`, in the editor and in the HTML
   report (`relocations` in the JSON diagnostic).
+- In VS Code, a checked element that was found in another window shows `→ in EditCustomer` after
+  its line, and the Problems list says where it was found. When the whole box moved, that mark and
+  the problem sit on the mount line instead. The quick fix **Move address to EditCustomer** moves
+  the line into that page's class, adds any import it needs, and shows both files for you to
+  confirm first. It is offered only when exactly one page describes the window. Afterwards it
+  tells you how many places still use the old name, with **Show uses**; it never edits them.
+  **Show where it was found in the Spy** and **Check again** are offered too.
 
 ## Reading `wtk check` results
 

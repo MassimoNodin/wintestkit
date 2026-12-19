@@ -19,6 +19,7 @@ export class CheckResultsStore implements vscode.Disposable {
    * rows repeat under every page that mounts it, so these belong to the one page that was checked.
    */
   readonly scopedResults = new Map<string, CheckResult>();
+  readonly scopedEntries = new Map<string, CheckedElement>();
   private readonly feedbackLocations = new Map<string, LocatedElement>();
   private readonly runningPages = new Set<string>();
   private readonly changed = new vscode.EventEmitter<void>();
@@ -64,7 +65,8 @@ export class CheckResultsStore implements vscode.Disposable {
     this.results.delete(id);
     this.entries.delete(id);
   }
-  setScopedResults(results: ReadonlyMap<string, CheckResult>): void {
+  setScopedResults(results: ReadonlyMap<string, CheckResult>, entries?: ReadonlyMap<string, CheckedElement>): void {
+    if (entries) for (const [id, entry] of entries) this.scopedEntries.set(id, entry);
     for (const [id, result] of results) this.scopedResults.set(id, result);
     this.changed.fire();
   }
@@ -89,6 +91,7 @@ export class CheckResultsStore implements vscode.Disposable {
   clear(): void {
     this.results.clear();
     this.scopedResults.clear();
+    this.scopedEntries.clear();
     this.entries.clear();
     this.feedback.clear();
     this.feedbackLocations.clear();
@@ -134,6 +137,31 @@ export class CheckResultsStore implements vscode.Disposable {
   }
 }
 
+function relocationHover(entry: CheckedElement, document: vscode.TextDocument): vscode.MarkdownString | undefined {
+  const diagnostic = entry.result.diagnostic;
+  const found = diagnostic?.relocations?.find((item) => !item.sameWindow);
+  if (!diagnostic || !found) return undefined;
+  const move = diagnostic.move;
+  const name = entry.element.name;
+  const message = new vscode.MarkdownString();
+  message.appendMarkdown(`${name} isn't in ${diagnostic.searchedIn}. It was found in ${found.window}${found.page ? `, which the ${found.page.name} page describes` : ""}.\n\n`);
+  if (found.page && move) {
+    const source = normalizedPath(move.file) === normalizedPath(document.uri.fsPath) ? document : vscode.workspace.textDocuments?.find((item) => normalizedPath(item.uri.fsPath) === normalizedPath(move.file));
+    const hintedMount = move.kind === "mount" ? /^move (`[^`]+`) to /.exec(diagnostic.hint ?? "")?.[1] : undefined;
+    const subject = move.kind === "mount" && source && move.line <= source.lineCount
+      ? `\`${source.lineAt(move.line - 1).text.trim()}\`` : hintedMount ?? "it";
+    message.appendMarkdown(`Move ${subject} to ${found.page.name} in ${vscode.workspace.asRelativePath(found.page.file)}, then check again.\n\n`);
+  }
+  const link = (title: string, command: string, args: unknown[]) => `[${title}](command:${command}?${encodeURIComponent(JSON.stringify(args))})`;
+  const links: string[] = [];
+  if (found.page && move) links.push(link(`Move to ${found.page.name}`, "wintestkit.moveRelocation", [{ move, page: found.page }]));
+  links.push(link("Show in Spy", "wintestkit.spy.revealRelocation", [found.path]));
+  links.push(link("Check again", "wintestkit.checkElement", [{ file: entry.page.file, qualname: entry.element.qualname }]));
+  message.appendMarkdown(links.join(" \u00b7 ") + `\n\n*Details: Searched in ${diagnostic.searchedIn}; found at ${found.path}.*`);
+  message.isTrusted = { enabledCommands: ["wintestkit.moveRelocation", "wintestkit.spy.revealRelocation", "wintestkit.checkElement"] };
+  return message;
+}
+
 export class CheckDecorations implements vscode.Disposable {
   private readonly diagnostics = vscode.languages.createDiagnosticCollection(
     "wintestkit-elements",
@@ -159,47 +187,61 @@ export class CheckDecorations implements vscode.Disposable {
   private update(): void {
     this.diagnostics.clear();
     const diagnostics = new Map<string, vscode.Diagnostic[]>();
-    for (const entry of this.results.entries.values()) {
+    const groupedMounts = new Set<string>();
+    const allEntries = [...this.results.entries.values()].map((entry) => ({ entry, scoped: false }));
+    allEntries.push(...[...(this.results.scopedEntries?.values() ?? [])].map((entry) => ({ entry, scoped: true })));
+    for (const { entry, scoped } of allEntries) {
       if (entry.result.status === "found" || entry.result.status === "not_responding") continue;
+      const move = entry.result.diagnostic?.move;
+      const found = entry.result.diagnostic?.relocations?.find((item) => !item.sameWindow);
+      const mount = move?.kind === "mount" && found;
+      if (scoped && !mount) continue;
+      const key = mount ? `${normalizedPath(move.file)}:${move.line}:${move.endLine}` : "";
+      if (mount && groupedMounts.has(key)) continue;
+      if (mount) groupedMounts.add(key);
       const range = entry.element.nameRange;
+      const openDocument = mount ? vscode.workspace.textDocuments?.find((doc) => normalizedPath(doc.uri.fsPath) === normalizedPath(move.file)) ?? vscode.window.visibleTextEditors.find((editor) => normalizedPath(editor.document.uri.fsPath) === normalizedPath(move.file))?.document : undefined;
+      const column = mount && openDocument && move.line <= openDocument.lineCount ? openDocument.lineAt(move.line - 1).text.indexOf(move.attribute) : -1;
+      const problemRange = mount ? new vscode.Range(move.line - 1, Math.max(0, column), move.line - 1, column < 0 ? END_OF_LINE : column + move.attribute.length) : new vscode.Range(range.start.line, range.start.character, range.end.line, range.end.character);
+      const problemMessage = found?.page && move
+        ? mount ? `The ${move.attribute} box was found in ${found.page!.name}, not ${move.owner}. Move it there.` : `${move.attribute} was found in ${found.page!.name}, not ${move.owner}. Move it there.`
+        : entry.result.message ?? entry.result.diagnostic?.message ?? "Element resolution failed";
       const diagnostic = new vscode.Diagnostic(
-        new vscode.Range(
-          range.start.line,
-          range.start.character,
-          range.end.line,
-          range.end.character,
-        ),
-        entry.result.message ??
-          entry.result.diagnostic?.message ??
-          "Element resolution failed",
+        problemRange,
+        problemMessage,
         vscode.DiagnosticSeverity.Warning,
       );
       diagnostic.source = "WinTestKit";
-      const list = diagnostics.get(entry.page.file) ?? [];
+      const file = mount ? move.file : entry.page.file;
+      const list = diagnostics.get(file) ?? [];
       list.push(diagnostic);
-      diagnostics.set(entry.page.file, list);
+      diagnostics.set(file, list);
     }
     for (const [file, list] of diagnostics)
       this.diagnostics.set(vscode.Uri.file(file), list);
     for (const editor of vscode.window.visibleTextEditors) {
+      const mounted = new Set<string>();
       for (const [status, style] of Object.entries(this.styles)) {
         const options: vscode.DecorationOptions[] = [];
-        for (const entry of this.results.entries.values()) {
-          if (
-            normalizedPath(entry.page.file) !== normalizedPath(editor.document.uri.fsPath) ||
-            entry.result.status !== status
-          )
-            continue;
-          const line = entry.element.range.start.line;
-          const text =
-            status === "ambiguous"
-              ? "  \u26a0 " + entry.result.diagnostic?.matchCount + " matches"
-              : "  \u2717 not found";
-          const position = editor.document.lineAt(line).text.length > 100 ? entry.element.nameRange.end : { line, character: END_OF_LINE };
+        for (const { entry, scoped } of allEntries) {
+          if (entry.result.status !== status) continue;
+          const move = entry.result.diagnostic?.move;
+          const found = entry.result.diagnostic?.relocations?.find((item) => !item.sameWindow);
+          const mount = scoped && move?.kind === "mount" && found;
+          if (scoped && !mount) continue;
+          const file = mount ? move.file : entry.page.file;
+          if (normalizedPath(file) !== normalizedPath(editor.document.uri.fsPath)) continue;
+          const key = mount ? `${normalizedPath(move.file)}:${move.line}:${move.endLine}` : "";
+          if (mount && mounted.has(key)) continue;
+          if (mount) mounted.add(key);
+          const line = mount ? move.line - 1 : entry.element.range.start.line;
+          const text = found ? `  \u2192 in ${found.page?.name ?? "another window"}` : status === "ambiguous"
+            ? "  \u26a0 " + entry.result.diagnostic?.matchCount + " matches"
+            : "  \u2717 not found";
+          const position = !mount && editor.document.lineAt(line).text.length > 100 ? entry.element.nameRange.end : { line, character: END_OF_LINE };
           options.push({
             range: new vscode.Range(position.line, position.character, position.line, position.character),
-            hoverMessage:
-              entry.result.message ?? entry.result.diagnostic?.message,
+            hoverMessage: relocationHover(entry, editor.document) ?? entry.result.message ?? entry.result.diagnostic?.message,
             renderOptions: { after: { contentText: text } },
           });
         }

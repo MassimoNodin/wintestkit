@@ -3,12 +3,16 @@ import { describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   decorate: vi.fn(),
   line: "short",
+  file: "c:\\demo\\pages\\main.py",
+  problems: vi.fn(),
   styles: [] as unknown[],
   styleOptions: [] as object[],
 }));
 vi.mock("vscode", () => ({
-  languages: { createDiagnosticCollection: () => ({ clear: vi.fn(), set: vi.fn(), dispose: vi.fn() }) },
+  languages: { createDiagnosticCollection: () => ({ clear: vi.fn(), set: mocks.problems, dispose: vi.fn() }) },
   Uri: { file: (fsPath: string) => ({ fsPath }) },
+  workspace: { asRelativePath: (p: string) => p },
+  MarkdownString: class { value = ""; isTrusted: unknown; appendMarkdown(s: string) { this.value += s; } },
   ThemeColor: class {},
   Range: class {
     constructor(readonly startLine: number, readonly startCharacter: number, readonly endLine: number, readonly endCharacter: number) {}
@@ -19,7 +23,7 @@ vi.mock("vscode", () => ({
   },
   DiagnosticSeverity: { Warning: 1 },
   window: {
-    visibleTextEditors: [{ document: { uri: { fsPath: "c:\\demo\\pages\\main.py" }, lineAt: () => ({ text: mocks.line }) }, setDecorations: mocks.decorate }],
+    visibleTextEditors: [{ document: { uri: { get fsPath() { return mocks.file; } }, lineCount: 20, lineAt: () => ({ text: mocks.line }) }, setDecorations: mocks.decorate }],
     createTextEditorDecorationType: (options: object) => {
       mocks.styleOptions.push(options);
       const style = { dispose: vi.fn() };
@@ -112,5 +116,60 @@ describe("check decorations", () => {
       "  \u26a0 3 matches",
     ]);
     decorations.dispose();
+  });
+});
+
+
+describe("relocated elements", () => {
+  const move = { kind: "mount", attribute: "address", owner: "Home", file: "C:/demo/pages/main.py", line: 3, endLine: 3 };
+  const relocation = { kind: "component_root", path: "Dialog > box", window: "Dialog window", sameWindow: false, page: { name: "Edit", file: "pages/edit.py", line: 1 } };
+  const moved = (page = true) => entry("not_found", { diagnostic: { message: "missing", searchedIn: "Home window", move, relocations: [{ ...relocation, page: page ? relocation.page : undefined }] } });
+  it("shows destination, links and details, and groups the mount problem", () => {
+    mocks.decorate.mockClear(); mocks.problems.mockClear();
+    const item = moved(); Object.assign(item.element, { name: "street", qualname: "Address.street" });
+    const second = moved(); Object.assign(second.element, { name: "city", qualname: "Address.city" });
+    const decorations = create(item, second);
+    const options = mocks.decorate.mock.calls.flatMap(([, list]) => list);
+    expect(options[0].renderOptions.after.contentText).toBe("  \u2192 in Edit");
+    expect(options[0].hoverMessage.value).toContain("which the Edit page describes");
+    expect(options[0].hoverMessage.value).toContain("Move to Edit");
+    expect(options[0].hoverMessage.value).toContain(" \u00b7 ");
+    expect(options[0].hoverMessage.value).toContain("Details:");
+    expect(mocks.problems.mock.calls[0][1]).toHaveLength(1);
+    expect(mocks.problems.mock.calls[0][1][0].message).toBe("The address box was found in Edit, not Home. Move it there.");
+    decorations.dispose();
+  });
+  it("shows another window without a page", () => {
+    mocks.decorate.mockClear();
+    const item = moved(false); Object.assign(item.element, { name: "street" });
+    const decorations = create(item);
+    const option = mocks.decorate.mock.calls.flatMap(([, list]) => list)[0];
+    expect(option.renderOptions.after.contentText).toBe("  \u2192 in another window");
+    expect(option.hoverMessage.value).not.toContain("page describes");
+    decorations.dispose();
+  });
+  it("keeps scoped results on the mount, not the shared component", () => {
+    mocks.decorate.mockClear(); mocks.problems.mockClear();
+    mocks.line = "    address = AddressBox()";
+    const item = moved(); Object.assign(item.element, { name: "street", qualname: "Address.street" });
+    item.page.file = "C:/demo/components/address.py";
+    const second = moved(); Object.assign(second.element, { name: "city", qualname: "Address.city" });
+    second.page.file = item.page.file;
+    let refresh = () => {};
+    const decorations = new CheckDecorations({ entries: new Map(), scopedEntries: new Map([["a", item], ["b", second]]), onDidChange: (listener: () => void) => { refresh = listener; return { dispose() {} }; } } as never);
+    refresh();
+    const options = mocks.decorate.mock.calls.flatMap(([, list]) => list);
+    expect(options).toHaveLength(1);
+    expect(options[0].range.startLine).toBe(2);
+    expect(options[0].hoverMessage.value).toContain("Move to Edit");
+    expect(mocks.problems.mock.calls[0][0].fsPath).toBe(move.file);
+    expect(mocks.problems.mock.calls[0][1]).toHaveLength(1);
+    expect(mocks.problems.mock.calls[0][1][0].range).toMatchObject({ startLine: 2, startCharacter: 4, endCharacter: 11 });
+    mocks.decorate.mockClear(); mocks.problems.mockClear();
+    mocks.file = "C:/demo/components/address.py";
+    refresh();
+    expect(mocks.decorate.mock.calls.flatMap(([, list]) => list)).toHaveLength(0);
+    expect(mocks.problems.mock.calls.every(([uri]) => uri.fsPath !== mocks.file)).toBe(true);
+    decorations.dispose(); mocks.line = "short"; mocks.file = "c:\\demo\\pages\\main.py";
   });
 });

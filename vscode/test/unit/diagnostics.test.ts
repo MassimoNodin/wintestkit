@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -66,4 +66,11 @@ describe("diagnostics", () => {
     }
     expect(entries).toEqual({ 'a.txt': 'hello', 'logs/é.txt': 'world' });
   });
+});
+
+
+it("includes the destination page in formatted relocation details", async () => {
+  const { formatDiagnostic } = await import("../../src/editor/diagnostics");
+  const formatted = formatDiagnostic({ message: "missing", locator: "button", searchedIn: "Home", matchCount: 0, candidates: [], kind: "not_found", relocations: [{ kind: "element", target: "button", window: "Dialog", path: "Dialog > button", page: { name: "About", file: "about.py", line: 1 } }] });
+  expect(formatted).toContain("Dialog > button (the About page describes that window)");
 });
