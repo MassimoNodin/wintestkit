@@ -1,3 +1,4 @@
+import { setupProblem, type SetupProblem } from "./problem";
 import { blockingStep, type Health, type StepId, type StepView } from "./health";
 
 /** The guided setup, in order. `mode` is a choice, not a check; the rest follow the health checks. */
@@ -66,6 +67,8 @@ export interface TourView {
   text: string;
   /** What the check found, such as the path of the interpreter or the name of the failed check. */
   detail?: string;
+  /** The setup problem this card is about: its buttons and the technical lines for its Details fold. */
+  problem?: { actions: { id: SetupProblem["actions"][number]["command"]; label: string }[]; details: string[] };
   /** The areas that stay lit; everything else is dulled. */
   lit: TourArea[];
   /** The whole Test Target panel is the subject, so nothing in it is lit. */
@@ -93,6 +96,15 @@ export interface TourContext {
   pythonName?: string;
   /** Why the package could not be installed, from the last attempt. */
   installError?: string;
+}
+
+/** What the card carries of a problem: its buttons, and its details without what the card already shows. */
+function cardProblem(problem: SetupProblem | undefined, shown?: string): TourView["problem"] {
+  if (!problem) return undefined;
+  return {
+    actions: problem.actions.map((action) => ({ id: action.command, label: action.label })),
+    details: problem.details.filter((line) => line !== shown),
+  };
 }
 
 const stateOf = (ctx: TourContext, step: SetupStep): StepView =>
@@ -149,23 +161,25 @@ function stepView(ctx: TourContext, step: SetupStep, state: StepView): StepConte
   const h = ctx.health;
   const make = (view: Omit<StepContent, "step" | "kind">): StepContent => ({ step, kind, ...view });
   const needs = kind === "attention";
+  const problem = setupProblem(h, ctx.pythonName);
   switch (step) {
     case "interpreter":
       return make({
         title: needs ? "The Python interpreter needs attention" : kind === "done" ? "Python interpreter chosen" : "Choose a Python interpreter",
         text: needs
-          ? "The interpreter WinTestKit was using is gone or no longer selected. Choose one again."
+          ? problem?.message ?? "The interpreter WinTestKit was using is gone or no longer selected. Choose one again."
           : kind === "done"
             ? "Tests run with this interpreter. Click it any time to change it."
             : "WinTestKit runs your tests with a Python interpreter. Click the interpreter tile to choose one.",
         detail: h.interpreter.detail,
+        problem: needs ? cardProblem(problem, h.interpreter.detail) : undefined,
         lit: ["interpreter"],
         panel: false,
         buttons: [],
       });
     case "package":
       return make({
-        title: needs ? "WinTestKit needs attention" : kind === "done" ? "WinTestKit is installed" : "Install WinTestKit",
+        title: kind === "done" ? "WinTestKit is installed" : problem?.cardTitle ?? "Install WinTestKit",
         text:
           kind === "done"
             ? "The package is installed in this interpreter."
@@ -173,8 +187,9 @@ function stepView(ctx: TourContext, step: SetupStep, state: StepView): StepConte
               ? "WinTestKit is being installed. Follow progress in the highlighted package strip above."
               : ctx.installError
                 ? "Installation failed. Click Try again in the highlighted package strip above to retry."
-                : `${ctx.pythonName ?? "This interpreter"} does not have WinTestKit yet. Click Install in the highlighted package strip above.`,
+                : problem?.message ?? "Install WinTestKit in the selected Python.",
         detail: ctx.installError,
+        problem: needs && !ctx.installError ? cardProblem(problem) : undefined,
         lit: ["package"],
         panel: false,
         buttons: [],

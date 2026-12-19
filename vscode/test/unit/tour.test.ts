@@ -99,7 +99,7 @@ describe("the guided setup tour", () => {
     expect(tour?.text).toContain(".venv");
     expect(tour?.buttons).toEqual([]);
     expect(tour?.detail).toBeUndefined();
-    expect(tour?.text).toContain("Click Install in the highlighted package strip above");
+    expect(tour?.text).toBe(".venv doesn't have WinTestKit yet. Install it, or choose another Python.");
     const installing = planTour(await context({ ...missing, project: async () => undefined }, { cursor: "package", installing: true }));
     expect(installing?.buttons).toEqual([]);
     expect(installing?.text).toContain("being installed");

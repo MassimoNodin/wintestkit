@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import { companionList } from "./companions";
 import type { TourView } from "../setup/tour";
+import { configurationSetupProblem, type SetupProblem } from "../setup/problem";
 import { isStarterAppPath } from "../setup/health";
 import type { ApplicationState } from "../statusBar";
 import type { ConfigurationProblem } from "./files";
@@ -86,6 +87,8 @@ export interface TestAppModel {
     tone: Tone;
     text: string;
     action?: { id: TileId; label: string };
+    actions?: { id: TileId; label: string }[];
+    details?: string[];
     /** A codicon shown before the text, in the tone's colour. */
     icon?: string;
     /** The tile id the message's dismiss button sends. */
@@ -155,6 +158,7 @@ export function interpreterTile(
 export interface TestAppInput {
   initializing?: boolean;
   configurationProblem?: ConfigurationProblem;
+  setupProblem?: SetupProblem;
   /** The interpreter tests run with; none means none is selected. */
   interpreter?: InterpreterView;
   /** The Python logo, as an SVG data URI, for the interpreter tile. */
@@ -252,6 +256,12 @@ function startingStatus(stage?: "process" | "window"): string {
   return "Starting process";
 }
 
+/** The sidebar's message box for a setup problem: its message, its buttons, and its details in a fold. */
+function problemMessage(problem: SetupProblem): NonNullable<TestAppModel["message"]> {
+  const actions = problem.actions.map((action) => ({ id: action.command, label: action.label }));
+  return { tone: problem.tone === "warn" ? "warn" : "error", text: problem.message, actions, details: problem.details };
+}
+
 export function buildTestAppModel(input: TestAppInput): TestAppModel {
   if (input.enabled === false)
     return {
@@ -268,16 +278,16 @@ export function buildTestAppModel(input: TestAppInput): TestAppModel {
       ],
     };
   if (input.configurationProblem) {
-    const problem = input.configurationProblem;
     return {
       kind: "blocked", status: { label: "Invalid setting", tone: "warn" }, tiles: [],
-      message: { tone: "error", text: problem.kind === "parseError" ? `Fix ${problem.file} to continue.` : `Fix ${problem.label} to continue.`, action: { id: "fixConfiguration", label: problem.kind === "parseError" ? "Open YAML" : "Go to setting" } },
+      message: problemMessage(configurationSetupProblem(input.configurationProblem)),
     };
   }
   if (input.blocker && !input.tour)
     return {
       kind: "blocked",
       status: { label: "Setup needed", tone: "warn" },
+      message: input.setupProblem && problemMessage(input.setupProblem),
       tiles: [
         interpreterTile(input.interpreter, input.pythonIcon),
         {
@@ -486,11 +496,9 @@ function buildModel(input: TestAppInput): TestAppModel {
 
   if (state.error) {
     model.status = { label: "Status unavailable", tone: "error" };
-    model.message = {
-      tone: "error",
-      text: state.error,
-      action: { id: "output", label: "Show output" },
-    };
+    model.message = input.setupProblem
+      ? problemMessage(input.setupProblem)
+      : { tone: "error", text: state.error, action: { id: "output", label: "Show output" } };
     tiles.push({
       id: "refresh",
       title: "Retry",

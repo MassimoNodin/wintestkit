@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
+import { configurationSetupProblem, type SetupProblem } from "./setup/problem";
 import type { AppStatusResult } from "./protocol/generated";
 import { ServerManager, type Project } from "./server/serverManager";
-import { configurationProblemMessage, readConfigurationState } from "./settings/files";
+import { readConfigurationState } from "./settings/files";
 import { runStatusMenu, statusMenuActions } from "./statusMenu";
 
 export type StartStage = "process" | "window";
@@ -44,6 +45,13 @@ export class StatusBar implements vscode.Disposable {
   );
   private readonly subscriptions: vscode.Disposable[];
   private readonly timer: ReturnType<typeof setInterval>;
+  private setupProblem?: SetupProblem;
+  /** The setup problem the tooltip explains, as the sidebar and the pop-up word it. */
+  setSetupProblem(problem: SetupProblem | undefined): void {
+    const changed = this.setupProblem?.signature !== problem?.signature;
+    this.setupProblem = problem;
+    if (changed && !this.disposed) void this.refresh();
+  }
   private updating = false;
   private pendingRefresh = false;
   private disposed = false;
@@ -102,13 +110,13 @@ export class StatusBar implements vscode.Disposable {
     try {
       const configuration = await readConfigurationState(project.root);
       if (configuration.state === "invalid") {
-        const message = configurationProblemMessage(configuration.problem);
+        const message = configurationSetupProblem(configuration.problem).message;
         this.applications.set(project.root.toString(), { running: false, error: message });
         this.item.text = "$(beaker) WTK: invalid setting";
         this.item.tooltip = message;
         return;
       }
-      this.item.tooltip = "WinTestKit application and server status";
+      this.item.tooltip = this.setupProblem?.message ?? "WinTestKit application and server status";
       const connection = await this.servers.get(project);
       const status =
         await connection.client.request<AppStatusResult>("app.status");
@@ -126,13 +134,15 @@ export class StatusBar implements vscode.Disposable {
       });
       this.item.text = `$(beaker) WTK: ${running ? "$(circle-filled) app running" : "$(circle-outline) app stopped"}`;
     } catch (error) {
+      const problem = this.setupProblem ?? this.servers.problem(project);
       this.applications.set(project.root.toString(), {
         running: false,
-        error:
+        error: problem?.message ?? (
           this.servers.state(project) === "not-installed"
             ? "Python package not installed"
-            : String(error),
+            : String(error)),
       });
+      if (problem) this.item.tooltip = problem.message;
       this.item.text =
         this.servers.state(project) === "not-installed"
           ? "$(beaker) WTK: $(warning) not installed"

@@ -22,7 +22,7 @@ whether the application is running; click it for **Launch App**, **Close App**, 
 
 The extension requires the `wintestkit` release it shipped with, or a later one in the same minor version, and the same RPC protocol. If installed, `wintestkit-inspector` must match the core package. Prereleases are accepted on the prerelease channel; stable releases reject them.
 
-An older or mismatched package blocks Spy and test runs. Select **Upgrade wintestkit to <version>** to install the matching `wintestkit[inspector]` in the selected interpreter and restart the server. A newer backend offers **Update Extension**. After a manual repair, use **Restart Server**.
+An older, newer or mismatched package blocks Spy and test runs. The sidebar, the setup guide, the status bar and a one-time pop-up all describe the problem in the same short words and offer the same buttons: **Upgrade WinTestKit**, **Install WinTestKit**, **Update inspector**, **Update extension** or **Choose Python**. The versions and the interpreter path are under **Details**. After a manual repair, use **Restart Server**.
 
 ### Application controls
 

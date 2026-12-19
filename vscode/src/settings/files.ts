@@ -180,14 +180,7 @@ export async function readConfigurationState(root: vscode.Uri, overrides: Record
   return { state: "valid", config: await readConfiguration(root, sources) };
 }
 
-export function configurationProblemMessage(problem: ConfigurationProblem): string {
-  if (problem.kind === "parseError") return `${problem.file} can't be read: line ${problem.line}, column ${problem.column}.`;
-  const prefix = `${problem.label} in ${problem.file}`;
-  if (problem.kind === "notANumber") return `${prefix} isn't a number.`;
-  if (problem.kind === "notAllowed") return `${prefix} isn't one of the allowed values.`;
-  if (problem.kind === "outOfRange" && problem.rule?.minimum !== undefined && problem.rule.maximum !== undefined) return `${prefix} is outside ${problem.rule.minimum}–${problem.rule.maximum}.`;
-  return `${prefix} isn't valid.`;
-}
+export { configurationProblemMessage } from "../setup/problem";
 
 export async function openConfigurationProblem(root: vscode.Uri, problem: ConfigurationProblem): Promise<void> {
   const uri = vscode.Uri.joinPath(root, problem.file);

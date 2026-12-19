@@ -60,6 +60,9 @@ vi.mock("../../src/python", () => ({
 }));
 import { StatusBar } from "../../src/statusBar";
 import { parseTestAppMessage, TestAppView } from "../../src/settings/testApp";
+import { packageCompatibility } from "../../src/compatibility";
+import { gatherHealth } from "../../src/setup/health";
+import { compatibilityProblem } from "../../src/setup/problem";
 
 const project = { name: "demo" };
 const launchable = {
@@ -585,6 +588,22 @@ describe("Test Target messages and manifest", () => {
     view.dispose();
     expect(fake.badge).toBeUndefined();
   });
+  it("builds the package strip from the setup problem", async () => {
+    const health = await gatherHealth({
+      interpreter: async () => "C:/py/python.exe", interpreterExists: () => true,
+      packageInfo: async () => ({ installed: true, version: "0.1.1rc1" }),
+      doctor: async () => [], project: async () => undefined, appRunning: () => false,
+    });
+    const problem = compatibilityProblem(health.package.issue ?? packageCompatibility("0.1.1rc1")!, { python: "venv", path: "C:/py/python.exe" });
+    const setup = { health, installer: { busy: false }, interpreterName: "venv", problem, onDidChange: () => ({ dispose() {} }) };
+    const view = new TestAppView({ onDidChange: () => ({ dispose() {} }), all: [] } as never, { onDidChangeApplication: () => ({ dispose() {} }) } as never, {} as never, {} as never, undefined, setup as never);
+    const strip = (view as unknown as { packageStatus(): unknown }).packageStatus();
+    expect(strip).toEqual({
+      state: "error", text: problem.title, tooltip: problem.message,
+      action: { id: "installPackage", label: "Upgrade WinTestKit" },
+    });
+    view.dispose();
+  });
   it("accepts only known tiles", () => {
     expect(parseTestAppMessage({ type: "ready" })).toEqual({ type: "ready" });
     expect(parseTestAppMessage({ type: "tile", id: "launch" })).toEqual({
@@ -651,6 +670,7 @@ describe("Application status transitions", () => {
     const servers = {
       get: mocks.getServer,
       state: () => "ready",
+      problem: () => undefined,
       onDidChange: () => ({ dispose() {} }),
     } as unknown as ServerManager;
     const status = new StatusBar(servers, () => key);
@@ -666,6 +686,18 @@ describe("Application status transitions", () => {
     vi.mocked(configurationFiles.readConfigurationState).mockResolvedValue({ state: "missing" });
     await status.refresh();
     expect(mocks.statusItem.text).toContain("app stopped");
+  });
+  it("explains a setup problem in the tooltip in the sidebar's words", async () => {
+    mocks.getServer.mockRejectedValue(new Error("raw failure at C:/py/python.exe"));
+    const status = make();
+    await vi.advanceTimersByTimeAsync(0);
+    const problem = compatibilityProblem(packageCompatibility("0.1.1rc1")!, { python: "venv", path: "C:/py/python.exe" });
+    status.setSetupProblem(problem);
+    await vi.advanceTimersByTimeAsync(0);
+    await status.refresh();
+    expect(mocks.statusItem.tooltip).toBe(problem.message);
+    expect(status.applicationState(key)?.error).toBe(problem.message);
+    status.setSetupProblem(undefined);
   });
   it("tracks a launch from starting through its stages to done", async () => {
     const status = make();
@@ -794,6 +826,6 @@ it("shows only the invalid setting card and the correct action", () => {
   const model = buildTestAppModel({ trusted: true, configurationProblem: problem, resumable: true, blocker: { title: "bad", detail: "bad" } });
   expect(model.tiles).toEqual([]);
   expect(model.resume).toBeUndefined();
-  expect(model.message).toMatchObject({ text: "Fix Replay capture rate to continue.", action: { id: "fixConfiguration", label: "Go to setting" } });
-  expect(buildTestAppModel({ trusted: true, configurationProblem: { ...problem, kind: "parseError" } }).message?.action?.label).toBe("Open YAML");
+  expect(model.message).toMatchObject({ text: "Replay capture rate in wintestkit.local.yaml isn't a number.", actions: [{ id: "fixConfiguration", label: "Go to setting" }] });
+  expect(buildTestAppModel({ trusted: true, configurationProblem: { ...problem, kind: "parseError" } }).message?.actions?.[0].label).toBe("Open YAML");
 });

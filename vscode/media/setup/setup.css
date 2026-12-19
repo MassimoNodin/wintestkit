@@ -234,6 +234,64 @@ p {
 .hint[data-tone="warn"] .hint-icon {
     color: var(--warn);
 }
+.hint.hint-problem {
+    flex-wrap: wrap;
+}
+.hint-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex-basis: 100%;
+    order: 2;
+}
+.hint .hint-actions button {
+    padding: 4px 12px;
+    border: 1px solid transparent;
+    border-radius: 2px;
+    font: inherit;
+    font-size: 12px;
+}
+.hint .hint-actions button:hover {
+    text-decoration: none;
+}
+.hint .hint-actions .primary {
+    color: var(--vscode-button-foreground, #fff);
+    background: var(--vscode-button-background, #0078d4);
+}
+.hint .hint-actions .primary:hover {
+    background: var(--vscode-button-hoverBackground, #026ec1);
+}
+.hint .hint-actions .secondary {
+    color: var(--vscode-button-secondaryForeground, inherit);
+    background: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.25));
+}
+.hint .hint-actions .secondary:hover {
+    background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.35));
+}
+.hint-details {
+    flex-basis: 100%;
+    order: 3;
+    font-size: 11px;
+    color: var(--muted);
+}
+.hint-details summary {
+    cursor: pointer;
+    list-style: none;
+}
+.hint-details summary::-webkit-details-marker {
+    display: none;
+}
+.hint-details summary::before {
+    content: "\25b8 ";
+}
+.hint-details[open] summary::before {
+    content: "\25be ";
+}
+.hint-detail {
+    margin-top: 2px;
+    font-family: var(--vscode-editor-font-family, monospace);
+    overflow-wrap: anywhere;
+}
 .hint[data-tone="info"] {
     background: color-mix(in srgb, var(--info) 14%, var(--surface));
     border-color: color-mix(in srgb, var(--info) 55%, var(--border));
@@ -346,6 +404,22 @@ p {
 }
 .strip.has-source {
     flex-wrap: wrap;
+}
+/* A problem: the whole title on its own line, the button under it. */
+.strip.stacked {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    row-gap: 4px;
+}
+.strip.stacked .strip-text {
+    flex: 1 1 calc(100% - 24px);
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.strip.stacked .strip-action {
+    margin-left: 20px;
 }
 .package-source {
     display: flex;
@@ -607,6 +681,29 @@ p {
 }
 .callout-actions .secondary:hover:not(:disabled) {
     background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.35));
+}
+.callout-details {
+    margin-bottom: 8px;
+    color: var(--muted);
+    font-size: 11px;
+}
+.callout-details summary {
+    cursor: pointer;
+    list-style: none;
+}
+.callout-details summary::-webkit-details-marker {
+    display: none;
+}
+.callout-details summary::before {
+    content: "\25b8 ";
+}
+.callout-details[open] summary::before {
+    content: "\25be ";
+}
+.callout-detail-line {
+    margin-top: 2px;
+    font-family: var(--vscode-editor-font-family, monospace);
+    overflow-wrap: anywhere;
 }
 .callout-foot {
     display: flex;
