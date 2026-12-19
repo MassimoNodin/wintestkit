@@ -515,27 +515,20 @@ Settings. The working directory and the personal debugging aids (Flash elements 
 User Settings only. Changing a value overrides it in this file. In **User Settings**, a setting whose value differs from
 its default (or from the repository value) has a short accent bar on its left edge, inset from the top and bottom. A value that merely equals
 the default is not marked.
-Every row shows the value in effect, where it comes from, and one action. A chip beside the value
-names the source: **From repository**, **This machine**, **Default**, **Repository** or **Repository only**.
-In **User Settings**, a value that `wintestkit.yaml` sets is shown read-only as **From repository**.
-Click **Override on this machine** to edit it; the control starts from the repository value and the
-chip changes to **This machine**. An overridden value shows a muted line under it, such as
-`Repository says: Notepad`, and **Use repository value** drops your override. A setting the
-repository does not set has neither. A setting only the repository can decide, such as sharing
-captures or allowed managed writes, says **Repository only**, shows what the repository has, and
-has an **Open Repository Settings** button instead of a control.
-Warnings sit directly under the field they are about, for example the absolute path warning above.
-A long path is shortened in the middle (`C:\…\classic-notepad\notepad.exe`); hover it to see the
-full path. The box itself keeps the full value.
+In
+**User Settings**, a setting that `wintestkit.yaml` also sets is greyed out under a blurred
+**Override Repository Setting** button while the repository value is in use (hover it for details). Click the
+button to override the value on this machine: the control becomes editable and starts from the
+repository value, and a grey git tab appears on the edge of the card. Click that tab to drop your
+override and use the repository value again. Settings the repository does not set have neither.
 In **Repository Settings**, every setting starts off: blank, greyed out and covered by a blurred **Enable Setting for Repository** button, with no default
 shown. Click it to turn the setting on; that writes its default to `wintestkit.yaml` (or, for the
 executable and process name, waits for you to enter a value) and makes it editable. A red git tab
 then appears on the edge of the card; click it to remove the setting from the file. Leaving a value empty does the same: clearing a
 repository value (or an enabled setting you never filled in) switches the setting off again, so
 the file never holds an empty value. A setting that
-your User Settings override shows one line under it, **On this machine** and
-`Your user setting uses … instead.`, with an **Open** button that takes you to that setting in
-User Settings, because the repository value is not used on your machine. Small illustrations preview Input mode, the replay capture scope, the replay action color and the report folder; they
+your User Settings override shows a warning with a link to them, because it is not used on your
+machine. Small illustrations preview Input mode, the replay capture scope, the replay action color and the report folder; they
 appear only while the setting is editable, not under a blurred button. Evidence includes
 the screenshot policy, replay recording mode (`replay`), replay FPS (greater than 0 and no more than 30), capture
 scope (**window** or **desktop**), and the replay action color, the outline drawn around the element each action used in the report's replay (blue by default). Changes in both files are saved
