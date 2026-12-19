@@ -4,6 +4,7 @@ import * as vscode from "vscode";
 import type { ServerManager, Project } from "../../src/server/serverManager";
 import {
   buildTestAppModel,
+  type InterpreterView,
   interpreterTile,
   launchModeId,
   modeChoices,
@@ -88,12 +89,11 @@ const ids = (model: ReturnType<typeof build>) =>
   model.tiles.map((tile) => tile.id);
 
 describe("Test Target tiles", () => {
-  // Only the package step keeps the install action and source choice on the strip; every other step clears them the same way.
+  // Only the package step keeps the install action on the strip; every other step clears it the same way.
   it.each(["interpreter", "package"] as const)(
     "shows only interpreter and initialization before a project exists on the %s step", (step) => {
       const strip = {
         state: "ok" as const, text: "wintestkit 0.1.1",
-        source: { value: "local" as const, wheel: "C:/build/wintestkit.whl" },
         action: { id: "installPackage" as const, label: "Install selected wheel" },
       };
       const model = buildTestAppModel({
@@ -106,7 +106,6 @@ describe("Test Target tiles", () => {
       expect(model.kind).toBe("app");
       expect(ids(model)).toEqual(["interpreter"]);
       expect(model.tiles[0].strip).toMatchObject({ state: "ok", text: "wintestkit 0.1.1" });
-      expect(model.tiles[0].strip?.source).toEqual(step === "package" ? strip.source : undefined);
       expect(model.tiles[0].strip?.action).toEqual(step === "package" ? strip.action : undefined);
       expect(model.tiles[0].disabled).toBeUndefined();
     },
@@ -115,7 +114,6 @@ describe("Test Target tiles", () => {
     "keeps normal tiles and status while showing only the %s step's setup extras", (step) => {
       const strip = {
         state: "ok" as const, text: "wintestkit 0.1.1", tooltip: "Installed package",
-        source: { value: "local" as const, wheel: "C:/build/wintestkit.whl" },
         action: { id: "installPackage" as const, label: "Install selected wheel" },
       };
       const input = {
@@ -129,7 +127,6 @@ describe("Test Target tiles", () => {
       expect(ids(model)).toEqual(["interpreter", "app", "mode", "launch"]);
       expect(model.tiles[0]).toMatchObject({ title: "Python", subtitle: "Python 3.14.7" });
       expect(model.tiles[0].strip).toMatchObject({ state: "ok", text: "wintestkit 0.1.1", tooltip: "Installed package" });
-      expect(model.tiles[0].strip?.source).toEqual(step === "package" ? strip.source : undefined);
       expect(model.tiles[0].strip?.action).toEqual(step === "package" ? strip.action : undefined);
       expect(build(launchable, { running: false }, { ...input, tour: undefined }).tiles[0].strip).toEqual(strip);
     },
@@ -161,16 +158,11 @@ describe("Test Target tiles", () => {
     expect(model.tiles.find((tile) => tile.id === "app")?.title).not.toBe("YourApp");
     expect(model.tiles.find((tile) => tile.id === "launch")?.disabled).toBe(true);
   });
-  it("rejects local source messages in normal builds, including forged messages", () => {
-    vi.stubGlobal("__WTK_DEV__", false);
-    expect(parseTestAppMessage({ type: "packageSource", source: "local" })).toBeUndefined();
-    expect(parseTestAppMessage({ type: "packageSource", source: "remote" })).toBeUndefined();
-    vi.unstubAllGlobals();
-  });
-  it("accepts only valid source values in development builds", () => {
+  it("takes the menu and package source choices only as tile messages, never as a source message", () => {
+    for (const id of ["appMenu", "pythonMenu", "packageSource"])
+      expect(parseTestAppMessage({ type: "tile", id })).toEqual({ type: "tile", id });
     vi.stubGlobal("__WTK_DEV__", true);
-    expect(parseTestAppMessage({ type: "packageSource", source: "local" })).toEqual({ type: "packageSource", source: "local" });
-    expect(parseTestAppMessage({ type: "packageSource", source: "remote" })).toEqual({ type: "packageSource", source: "remote" });
+    expect(parseTestAppMessage({ type: "packageSource", source: "local" })).toBeUndefined();
     expect(parseTestAppMessage({ type: "packageSource", source: "file:///evil" })).toBeUndefined();
     vi.unstubAllGlobals();
   });
@@ -195,30 +187,32 @@ describe("Test Target tiles", () => {
     expect(app).toMatchObject({ title: "Demo", chevron: true });
     expect(app.tooltip).toContain("C:/Apps/Demo.exe");
     expect(mode).toMatchObject({
-      title: "Launch for tests",
+      overline: "When tests run",
+      title: "Start a fresh copy for each test",
       codicon: "rocket",
       chevron: true,
     });
     expect(interpreter).toMatchObject({ title: "Select interpreter", codicon: "server-environment", tone: "warn" });
-    expect(launch).toMatchObject({ title: "Launch", tone: "launch" });
+    expect(launch).toMatchObject({ title: "Launch Demo", tone: "launch" });
     expect(launch.disabled).toBeFalsy();
   });
   it("offers launch for tests first by default, and treats the removed per-session value the same", () => {
     expect(modeChoices.map((mode) => [mode.id, mode.title])).toEqual([
-      ["per-test", "Launch for tests"],
-      ["attach", "Attach"],
+      ["per-test", "Start a fresh copy for each test"],
+      ["attach", "Use the running app"],
     ]);
     expect(
       build({ "app.path": "C:/Apps/Demo.exe" }, { running: false }).tiles[2],
-    ).toMatchObject({ title: "Launch for tests", codicon: "rocket" });
+    ).toMatchObject({ overline: "When tests run", title: "Start a fresh copy for each test", codicon: "rocket" });
     expect(build(attach, { running: false }).tiles[2]).toMatchObject({
-      title: "Attach",
+      overline: "When tests run",
+      title: "Use the running app",
       codicon: "link",
     });
     expect(
       build({ ...launchable, launch: "per-session" }, { running: false }).tiles[2]
         .title,
-    ).toBe("Launch for tests");
+    ).toBe("Start a fresh copy for each test");
     expect(launchModeId(undefined)).toBe("per-test");
     expect(launchModeId("per-session")).toBe("per-test");
     expect(launchModeId("attach")).toBe("attach");
@@ -303,26 +297,27 @@ describe("Test Target tiles", () => {
     expect(stopped).toMatchObject({ chevron: true, trailing: "list-selection" });
     expect(stopped.tooltip).not.toContain("stays open");
   });
-  it("marks the Attach tile and explains it after a test run failed in attach mode", () => {
+  it("marks the mode tile and explains it after a test run failed in attach mode", () => {
     const failed = { running: false, attachFailure: { at: 1 } };
     const model = build(attach, failed);
     const mode = model.tiles[2];
     expect(mode).toMatchObject({
-      title: "Attach",
-      subtitle: "App wasn't running",
+      overline: "When tests run",
+      title: "Use the running app",
+      subtitle: "CalculatorApp wasn't running",
       codicon: "warning",
       tone: "stop",
       alert: true,
     });
-    expect(mode.tooltip).toContain("did not start CalculatorApp.exe");
+    expect(mode.tooltip).toContain("CalculatorApp wasn't running");
     expect(model.status).toEqual({ label: "Tests need the app running", tone: "error" });
     expect(model.message).toMatchObject({
       tone: "error",
-      action: { id: "mode", label: "Change launch mode" },
+      actions: [{ id: "refresh", label: "Refresh" }],
     });
-    expect(model.message?.text).toContain("CalculatorApp.exe wasn't running");
+    expect(model.message?.text).toContain("CalculatorApp wasn't running");
     expect(model.message).toMatchObject({ icon: "warning", dismiss: "dismiss" });
-    expect(model.badge).toContain("CalculatorApp.exe wasn't running");
+    expect(model.badge).toContain("CalculatorApp wasn't running");
     expect(build(attach, { running: false }).badge).toBeUndefined();
     expect(parseTestAppMessage({ type: "tile", id: "dismiss" })).toEqual({ type: "tile", id: "dismiss" });
     // It stops describing the app once it runs, or when the mode is no longer attach.
@@ -412,23 +407,131 @@ describe("Test Target tiles", () => {
     });
     expect(touring.kind).toBe("app");
   });
-  it("never offers to launch or restart an attach-only setup", () => {
-    const stopped = build(attach, { running: false });
-    expect(stopped.status.label).toBe("Waiting for the app");
-    expect(stopped.message?.text).toContain("CalculatorApp.exe");
-    expect(ids(stopped).slice(3)).toEqual(["refresh"]);
-    const running = build(attach, { running: true, pids: [5] });
-    expect(ids(running).slice(3)).toEqual(["close"]);
-    expect(running.tiles[1].subtitle).toBe("PID 5");
+  describe("when tests use the running app", () => {
+    const calc = { "app.process": "calc.exe", launch: "attach" };
+    const calcWithExe = { ...calc, "app.path": "C:/Apps/calc.exe" };
+    const running = { running: true, pids: [5], mainWindowTitle: "Calculator" };
+    const menuLabels = (model: ReturnType<typeof build>) => model.tiles[1].menu?.items.map((item) => item.label);
+
+    it("shows only Python, the app and the mode while the app runs, with no Restart or Close tile", () => {
+      const model = build(calcWithExe, running);
+      expect(ids(model)).toEqual(["interpreter", "app", "mode"]);
+      expect(model.tiles[1]).toMatchObject({ title: "calc", subtitle: "\u25cf Running", subtitleTone: "ok" });
+      expect(model.message).toBeUndefined();
+    });
+    it("lists the app's actions in its menu, in order, and offers Start another copy only with an executable", () => {
+      const model = build(calcWithExe, running);
+      expect(model.tiles[1].menu).toEqual({
+        open: "appMenu",
+        title: "App actions",
+        tooltip: "App actions",
+        items: [
+          { id: "refresh", label: "Refresh" },
+          { id: "close", label: "Close calc\u2026" },
+          { id: "launch", label: "Start another copy" },
+          { id: "app", label: "Choose another app" },
+        ],
+      });
+      expect(menuLabels(build(calc, running))).toEqual(["Refresh", "Close calc\u2026", "Choose another app"]);
+    });
+    it("lists the companion processes only when the project has them", () => {
+      const withCompanions = { ...calcWithExe, "app.companions": ["Helper.exe"] };
+      expect(menuLabels(build(withCompanions, running))).toEqual([
+        "Refresh", "Close calc\u2026", "Start another copy", "Choose another app", "Companion processes",
+      ]);
+      expect(build(withCompanions, running).tiles[1].menu?.items.at(-1)?.id).toBe("companions");
+      expect(menuLabels(build(calcWithExe, running))).not.toContain("Companion processes");
+    });
+    it("runs the commands the tiles ran: Close is the Close tile, which keeps its unsaved-work warning", () => {
+      const items = build(calcWithExe, running).tiles[1].menu?.items.map((item) => item.id);
+      expect(items).toEqual(["refresh", "close", "launch", "app"]);
+      for (const id of items ?? []) expect(parseTestAppMessage({ type: "tile", id })).toEqual({ type: "tile", id });
+      const source = readFileSync("src/extension.ts", "utf8");
+      expect(source).toContain("will close all its windows and lose unsaved work");
+      expect(source).toMatch(/"wintestkit\.closeApp": \(target\) => changeApp\(\["app\.close"\], target\)/);
+    });
+    it("keeps the menu while the app is not running, without Close, and says what the tests will do", () => {
+      const model = build(calcWithExe, { running: false });
+      expect(ids(model)).toEqual(["interpreter", "app", "mode"]);
+      expect(model.tiles[1]).toMatchObject({ title: "calc", subtitle: "Not running" });
+      expect(model.tiles[1].subtitleTone).toBeUndefined();
+      expect(model.tiles[1].menu).toMatchObject({ open: "appMenu", title: "App actions" });
+      expect(menuLabels(model)).toEqual(["Refresh", "Start calc", "Choose another app"]);
+      expect(menuLabels(build(calc, { running: false }))).toEqual(["Refresh", "Choose another app"]);
+      expect(menuLabels(build({ ...calcWithExe, "app.companions": ["Helper.exe"] }, { running: false }))).toEqual([
+        "Refresh", "Start calc", "Choose another app", "Companion processes",
+      ]);
+      expect(model.message).toMatchObject({
+        tone: "warn",
+        text: "Tests will wait for calc. Start it yourself, then refresh.",
+        actions: [{ id: "refresh", label: "Refresh" }, { id: "launch", label: "Start calc" }],
+      });
+      expect(model.status.label).toBe("Waiting for the app");
+    });
+    it("offers Start only when an executable is configured", () => {
+      expect(build(calc, { running: false }).message?.actions).toEqual([{ id: "refresh", label: "Refresh" }]);
+      expect(build(calcWithExe, { running: false }).message?.actions?.map((action) => action.label)).toEqual(["Refresh", "Start calc"]);
+    });
+    it("says nothing about an app that is not chosen yet", () => {
+      const model = build({ launch: "attach" }, { running: false });
+      expect(ids(model)).toEqual(["interpreter", "app", "mode"]);
+      expect(model.message).toBeUndefined();
+    });
+    it("words the mode tile as a setting for test runs, not as a button", () => {
+      const mode = build(calc, running).tiles[2];
+      expect(mode).toMatchObject({ id: "mode", overline: "When tests run", title: "Use the running app", chevron: true });
+      expect(mode.subtitle).toBeUndefined();
+      expect(mode.tooltip).toContain("Tests use the app that is already running. They never start or close it.");
+      const fresh = build(launchable, { running: false }).tiles[2];
+      expect(fresh).toMatchObject({ overline: "When tests run", title: "Start a fresh copy for each test" });
+      expect(fresh.tooltip).toContain("Start a fresh app for every test and close it afterwards.");
+    });
+    it("keeps Restart and Close out of the progress tiles too", () => {
+      const closing = build(calcWithExe, { running: true, transition: { action: "close", kind: "stopping", since: 1 } });
+      expect(ids(closing).slice(3)).toEqual(["close"]);
+      const starting = build(calcWithExe, { running: false, transition: { action: "launch", kind: "starting", since: 1 } });
+      expect(ids(starting).slice(3)).toEqual(["launch"]);
+    });
   });
-  it("explains that Launch for tests needs an executable instead of saying it attaches", () => {
+  it("keeps Launch and Close tiles in the mode that starts a fresh copy for each test", () => {
+    const stopped = build(launchable, { running: false });
+    expect(ids(stopped).slice(3)).toEqual(["launch"]);
+    expect(stopped.tiles[3].title).toBe("Launch Demo");
+    expect(stopped.tiles[1].menu).toBeUndefined();
+    const running = build(launchable, { running: true, pids: [5] });
+    expect(ids(running).slice(3)).toEqual(["restart", "close"]);
+    expect(running.tiles[1].menu).toBeUndefined();
+    expect(running.message).toBeUndefined();
+  });
+  it("names the app by its process or exe name everywhere, never by its window title", () => {
+    const config = { "app.process": "calc.exe", "app.path": "C:/Apps/Calculator Pro/calc.exe", launch: "attach" };
+    const lines = (model: ReturnType<typeof build>) => JSON.stringify([
+      model.tiles.map((tile) => [tile.title, tile.subtitle, tile.menu?.items.map((item) => item.label)]),
+      model.message?.text, model.message?.actions, model.badge,
+    ]);
+    const texts = [
+      lines(build(config, { running: true, pids: [5], mainWindowTitle: "Untitled - Calculator" })),
+      lines(build(config, { running: false, mainWindowTitle: "Untitled - Calculator" })),
+      lines(build(config, { running: false, attachFailure: { at: 1 } })),
+      lines(build({ ...config, launch: "per-test" }, { running: false, failure: { action: "launch", message: "no window", at: 1 } })),
+      lines(build({ ...config, launch: "per-test" }, { running: false })),
+    ];
+    for (const text of texts) {
+      expect(text).not.toContain("Calculator");
+      expect(text).not.toContain("calc.exe");
+      expect(text).toContain("calc");
+    }
+    expect(build({ "app.path": "C:/Apps/Demo.exe", launch: "attach" }, { running: true, pids: [1], mainWindowTitle: "Window title" }).tiles[1].title).toBe("Demo");
+  });
+  it("explains that starting a fresh copy needs an executable instead of saying it attaches", () => {
     const model = build(
       { "app.process": "CalculatorApp.exe", launch: "per-test" },
       { running: false },
     );
     expect(model.status.label).toBe("Needs an executable");
-    expect(model.message?.text).toContain("Launch for tests");
+    expect(model.message?.text).toContain("Tests start a fresh copy of CalculatorApp");
     expect(model.message?.text).not.toContain("attaches");
+    expect(ids(model).slice(3)).toEqual(["refresh"]);
   });
   describe("loading state shown in the clicked button", () => {
     const during = (
@@ -549,7 +652,8 @@ describe("Test Target tiles", () => {
       title: "Choose app",
       chevron: true,
     });
-    expect(model.tiles.at(-1)?.disabled).toBe(true);
+    expect(ids(model)).toEqual(["interpreter", "app", "mode"]);
+    expect(model.message).toBeUndefined();
   });
   it("reports a configuration error instead of a stale status", () => {
     const model = buildTestAppModel({
@@ -619,6 +723,89 @@ describe("Test Target messages and manifest", () => {
       action: { id: "installPackage", label: "Upgrade WinTestKit" },
     });
     view.dispose();
+  });
+  describe("development package controls", () => {
+    const strip = { state: "ok" as const, text: "wintestkit 0.1.1" };
+    const python = (devPackages?: { source: "remote" | "local"; wheel?: string }, extra: NonNullable<InterpreterView["strip"]> = strip) =>
+      build(launchable, { running: false }, { interpreter: { name: "Python", path: "C:/python.exe", strip: extra, devPackages } });
+    it("sit in the Python tile's menu, not in the grid, in every mode", () => {
+      for (const config of [launchable, attach]) {
+        const model = build(config, { running: false }, { interpreter: { name: "Python", path: "C:/python.exe", strip, devPackages: { source: "remote" } } });
+        expect(ids(model)).not.toContain("installPackage");
+        expect(ids(model)).not.toContain("packageSource");
+        expect(model.tiles[0].strip).toEqual(strip);
+        expect(model.tiles[0].menu).toEqual({
+          open: "pythonMenu",
+          title: "Python actions",
+          tooltip: "Python actions",
+          items: [
+            { id: "packageSource", label: "Dev packages: Remote (PyPI)" },
+            { id: "installPackage", label: "Install remote package" },
+          ],
+        });
+      }
+    });
+    it("name the selected wheel when the package comes from a local wheel", () => {
+      expect(python({ source: "local", wheel: "C:/build/wintestkit.whl" }).tiles[0].menu?.items).toEqual([
+        { id: "packageSource", label: "Dev packages: Local wheel", detail: "C:/build/wintestkit.whl" },
+        { id: "installPackage", label: "Install selected wheel" },
+      ]);
+    });
+    it("do not exist in a normal build", () => {
+      expect(python(undefined).tiles[0].menu).toBeUndefined();
+    });
+    it("leave a repair button in the grid only when the package is broken", () => {
+      const broken = { state: "missing" as const, text: "wintestkit not installed", action: { id: "installPackage" as const, label: "Install WinTestKit" } };
+      expect(python({ source: "remote" }, broken).tiles[0].strip).toEqual(broken);
+      expect(python({ source: "remote" }).tiles[0].strip?.action).toBeUndefined();
+    });
+  });
+  describe("the tile menus", () => {
+    const menuView = (model: ReturnType<typeof build>) => {
+      const monitor = { onDidChange: () => ({ dispose() {} }) };
+      const view = new TestAppView(
+        { all: [{ root: { fsPath: "C:/work" }, name: "demo" }], onDidChange: () => ({ dispose() {} }) } as never,
+        { onDidChangeApplication: () => ({ dispose() {} }) } as never,
+        {} as never, {} as never, undefined, monitor as never,
+      );
+      vi.spyOn(view, "model").mockResolvedValue(model);
+      return view;
+    };
+    const calc = { "app.process": "calc.exe", "app.path": "C:/Apps/calc.exe", launch: "attach" };
+    beforeEach(() => {
+      vi.mocked(vscode.commands.executeCommand).mockClear();
+      vi.mocked(vscode.window.showQuickPick).mockReset();
+    });
+    it("opens the app actions under their title and runs the one chosen, as the tile would", async () => {
+      const view = menuView(build(calc, { running: true, pids: [5] }));
+      vi.mocked(vscode.window.showQuickPick).mockResolvedValueOnce({ id: "close" } as never);
+      view.handleMessage({ type: "tile", id: "appMenu" });
+      await vi.waitFor(() => expect(vscode.commands.executeCommand).toHaveBeenCalledWith("wintestkit.closeApp", { resourceUri: { fsPath: "C:/work" } }));
+      const [items, options] = vi.mocked(vscode.window.showQuickPick).mock.calls[0] as unknown as [{ label: string }[], { title: string }];
+      expect(items.map((item) => item.label)).toEqual(["Refresh", "Close calc\u2026", "Start another copy", "Choose another app"]);
+      expect(options.title).toBe("App actions");
+      view.dispose();
+    });
+    it("starts another copy with the launch command", async () => {
+      const view = menuView(build(calc, { running: true, pids: [5] }));
+      vi.mocked(vscode.window.showQuickPick).mockResolvedValueOnce({ id: "launch" } as never);
+      view.handleMessage({ type: "tile", id: "appMenu" });
+      await vi.waitFor(() => expect(vscode.commands.executeCommand).toHaveBeenCalledWith("wintestkit.launchApp", expect.anything()));
+      view.dispose();
+    });
+    it("does nothing when the menu is dismissed or the tile has none", async () => {
+      const view = menuView(build(calc, { running: true, pids: [5] }));
+      view.handleMessage({ type: "tile", id: "appMenu" });
+      await vi.waitFor(() => expect(vscode.window.showQuickPick).toHaveBeenCalled());
+      await Promise.resolve();
+      expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
+      const none = menuView(build(launchable, { running: false }));
+      none.handleMessage({ type: "tile", id: "pythonMenu" });
+      await Promise.resolve();
+      expect(vscode.window.showQuickPick).toHaveBeenCalledTimes(1);
+      view.dispose();
+      none.dispose();
+    });
   });
   it("accepts only known tiles", () => {
     expect(parseTestAppMessage({ type: "ready" })).toEqual({ type: "ready" });

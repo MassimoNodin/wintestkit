@@ -446,6 +446,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   };
   const implemented: Record<string, (target?: vscode.TreeItem, ...args: unknown[]) => unknown> = {
     "wintestkit.chooseApp": () => setup.chooseApp(),
+    "wintestkit.chooseCompanions": () => setup.pickCompanions(),
     "wintestkit.openSetup": () => setupMonitor.show(),
     "wintestkit.startSpyTour": async () => {
       setupMonitor.startSpyTour();

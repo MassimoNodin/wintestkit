@@ -187,7 +187,7 @@ describe("one problem, every place that shows it", () => {
   it("lays a problem strip out on two lines and keeps the other strips on one", () => {
     const script = readFileSync("media/setup/setup.js", "utf8");
     const styles = readFileSync("media/setup/setup.css", "utf8");
-    expect(script).toContain('spec.action && !spec.source && (spec.state === "missing" || spec.state === "error")) node.classList.add("stacked")');
+    expect(script).toContain('spec.action && (spec.state === "missing" || spec.state === "error")) node.classList.add("stacked")');
     expect(styles).toMatch(/\.strip\.stacked \.strip-text \{[^}]*white-space: normal/);
     expect(styles).toMatch(/\.strip-text \{[^}]*white-space: nowrap/);
   });

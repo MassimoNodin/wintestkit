@@ -46,11 +46,13 @@ extension identity, so installing it replaces the regular extension rather than
 running both together. The packaging command builds in an isolated temporary
 directory and does not replace `dist/extension.js` with a development bundle.
 
-In a trusted workspace with a selected interpreter, the package strip shows a
-**Dev packages** dropdown: **Remote (PyPI)** or **Local wheel**. Selecting Local
-opens a file picker for a trusted `wintestkit-*.whl`; use **Choose wheel…** to
-select another build, then the existing Install button to install it. The wheel
-path is displayed before installation. Choices are saved per workspace in
+In a trusted workspace with a selected interpreter, the Python tile's menu button
+(**Python actions**) lists **Dev packages: Remote (PyPI)** or **Dev packages: Local wheel**.
+Choosing it offers **Remote (PyPI)** or a local wheel. Selecting a local wheel
+opens a file picker for a trusted `wintestkit-*.whl`; choose **Choose another wheel…**
+to select another build, then **Install remote package** (or **Install selected wheel**)
+from the same menu to install it. The wheel
+path is shown next to **Dev packages** in the menu. Choices are saved per workspace in
 extension state, not in repository-controlled settings. A missing wheel fails
 instead of silently installing a remote package.
 

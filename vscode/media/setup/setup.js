@@ -40,7 +40,7 @@
     }
     node.setAttribute(
       "aria-label",
-      spec.title + (spec.subtitle ? ", " + spec.subtitle : ""),
+      (spec.overline ? spec.overline + ", " : "") + spec.title + (spec.subtitle ? ", " + spec.subtitle : ""),
     );
 
     const icon = el("span", "tile-icon");
@@ -63,10 +63,16 @@
       );
     }
     const text = el("span", "tile-text");
+    if (spec.overline) text.append(el("span", "tile-overline", spec.overline));
     text.append(el("span", "tile-title", spec.title));
-    if (spec.subtitle) text.append(el("span", "tile-subtitle", spec.subtitle));
+    if (spec.subtitle) {
+      const subtitle = el("span", "tile-subtitle", spec.subtitle);
+      if (spec.subtitleTone) subtitle.dataset.tone = spec.subtitleTone;
+      text.append(subtitle);
+    }
     node.append(icon, text);
-    if (spec.chevron) node.append(codicon((spec.trailing ?? "chevron-down") + " tile-chevron"));
+    // A tile with a menu shows the menu button at its edge instead of the decorative icon.
+    if (spec.chevron && !spec.menu) node.append(codicon((spec.trailing ?? "chevron-down") + " tile-chevron"));
     node.addEventListener("click", () => {
       if (spec.locked || node.disabled) return;
       if (spec.id === "initProject") {
@@ -140,7 +146,7 @@
     node.dataset.area = "package";
     node.dataset.state = spec.state;
     // A problem needs its whole title and a button under it; the other strips stay on one line.
-    if (spec.action && !spec.source && (spec.state === "missing" || spec.state === "error")) node.classList.add("stacked");
+    if (spec.action && (spec.state === "missing" || spec.state === "error")) node.classList.add("stacked");
     if (spec.tooltip) node.title = spec.tooltip;
     const icon = codicon(STRIP_ICONS[spec.state] ?? "info");
     icon.classList.add("strip-icon");
@@ -149,36 +155,6 @@
       const button = el("button", "strip-action", spec.action.label);
       button.addEventListener("click", () => press(spec.action.id));
       node.append(button);
-    }
-    if (spec.source) {
-      node.classList.add("has-source");
-      const source = el("div", "package-source");
-      const label = el("label", "", "Dev packages");
-      const select = el("select", "package-source-select");
-      select.setAttribute("aria-label", "Development package source");
-      for (const [value, text] of [["remote", "Remote (PyPI)"], ["local", "Local wheel"]]) {
-        const option = el("option", "", text);
-        option.value = value;
-        select.append(option);
-      }
-      select.value = spec.source.value;
-      select.disabled = spec.state === "busy";
-      select.addEventListener("change", () => vscode.postMessage({ type: "packageSource", source: select.value }));
-      label.append(select);
-      source.append(label);
-      if (spec.source.value === "local") {
-        const choose = el("button", "strip-action", "Choose wheel…");
-        choose.disabled = spec.state === "busy";
-        choose.title = spec.source.wheel ?? "Choose a trusted local wheel";
-        choose.addEventListener("click", () => vscode.postMessage({ type: "packageSource", source: "local" }));
-        source.append(choose);
-        if (spec.source.wheel) {
-          const wheel = el("span", "package-source-path", spec.source.wheel);
-          wheel.title = spec.source.wheel;
-          source.append(wheel);
-        }
-      }
-      node.append(source);
     }
     return node;
   };
@@ -211,7 +187,21 @@
   };
   const tileGroup = (spec) => {
     const group = el("div", "tile-group");
-    group.append(tile(spec));
+    const row = el("div", "tile-row");
+    row.append(tile(spec));
+    group.append(row);
+    if (spec.menu) {
+      // The menu is a button of its own, in the trailing icon's place: the tile still does what pressing it did.
+      row.classList.add("has-menu");
+      const menu = el("button", "tile-menu");
+      menu.dataset.menu = spec.menu.open;
+      menu.title = spec.menu.tooltip;
+      menu.setAttribute("aria-label", spec.menu.tooltip);
+      menu.setAttribute("aria-haspopup", "menu");
+      menu.append(codicon("menu"));
+      menu.addEventListener("click", () => press(spec.menu.open));
+      row.append(menu);
+    }
     if (spec.strip) group.append(strip(spec.strip));
     if (spec.companions?.length) group.append(companions(spec.companions));
     return group;

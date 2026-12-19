@@ -153,11 +153,22 @@ p {
     gap: 2px;
     min-width: 0;
 }
+.tile-overline {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .tile-title {
     overflow: hidden;
     font-size: 14px;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+/* A value under a label, such as the launch mode, wraps rather than losing its end. */
+.tile-overline + .tile-title {
+    white-space: normal;
 }
 .tile-subtitle {
     overflow: hidden;
@@ -215,6 +226,9 @@ p {
 }
 .tile.alert .tile-subtitle {
     color: var(--error);
+}
+.tile-subtitle[data-tone="ok"] {
+    color: var(--vscode-testing-iconPassed, #89d185);
 }
 
 .hint {
@@ -350,14 +364,52 @@ p {
 
 /* The interpreter tile and the strip under it are one block. */
 .tile-group {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
 }
-.tile-group .tile {
+.tile-row {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+}
+.tile-row .tile {
     flex: 1;
 }
-.tile-group .tile:not(:last-child) {
+/* A tile with a menu: the button takes the trailing icon's place, at the right edge and vertically centred. */
+.tile-row.has-menu .tile {
+    padding-right: 40px;
+}
+.tile-menu {
+    position: absolute;
+    top: 50%;
+    right: 8px;
+    transform: translateY(-50%);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+}
+.tile-menu:hover {
+    background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground, #edf2f8));
+}
+.tile-menu:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+}
+.tile-group .tile-row {
+    flex: 1;
+}
+.tile-group .tile-row:not(:last-child) .tile {
     border-bottom-left-radius: 0;
     border-bottom-right-radius: 0;
 }
@@ -402,9 +454,6 @@ p {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.strip.has-source {
-    flex-wrap: wrap;
-}
 /* A problem: the whole title on its own line, the button under it. */
 .strip.stacked {
     flex-wrap: wrap;
@@ -420,29 +469,6 @@ p {
 }
 .strip.stacked .strip-action {
     margin-left: 20px;
-}
-.package-source {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    width: 100%;
-}
-.package-source label {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-.package-source-select {
-    min-width: 0;
-    color: var(--vscode-dropdown-foreground, inherit);
-    background: var(--vscode-dropdown-background, var(--surface));
-    border: 1px solid var(--vscode-dropdown-border, var(--border));
-    font: inherit;
-}
-.package-source-path {
-    width: 100%;
-    overflow-wrap: anywhere;
 }
 /* Under the application tile: its companion processes, one row each. */
 .companions {

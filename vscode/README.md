@@ -175,6 +175,7 @@ these example locators before using the starter tests with a different applicati
 | Command | Description |
 |---|---|
 | WinTestKit: Launch App / Close App | Start or close the configured application |
+| WinTestKit: Choose Companion Processes | Pick the other programs that belong to the application |
 | WinTestKit: Open Last Report | Open the report of the last run in a panel, drawn from its `results.json` |
 | Open in Report (Testing sidebar) | Open the newest retained report containing the clicked test, with that test selected |
 | WinTestKit: Export Last Report as HTML | Save the report as one self-contained HTML file |

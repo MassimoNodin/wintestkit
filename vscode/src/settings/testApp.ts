@@ -22,6 +22,7 @@ import {
   buildTestAppModel,
   type InterpreterView,
   launchModeId,
+  MODE_TITLE,
   modeChoices,
   type TestAppModel,
   type TileId,
@@ -33,8 +34,7 @@ declare const __WTK_DEV__: boolean;
 type WebviewMessage =
   | { type: "ready" }
   | { type: "tile"; id: TileId }
-  | { type: "tour"; action: TourAction }
-  | { type: "packageSource"; source: "remote" | "local" };
+  | { type: "tour"; action: TourAction };
 
 const TILES = new Set<string>([
   "app",
@@ -57,6 +57,9 @@ const TILES = new Set<string>([
   "initProject",
   "recheck",
   "companions",
+  "appMenu",
+  "pythonMenu",
+  "packageSource",
 ]);
 const TOUR = new Set<string>(TOUR_ACTIONS);
 
@@ -69,9 +72,6 @@ export function parseTestAppMessage(
   if (!value || typeof value !== "object") return;
   const message = value as Record<string, unknown>;
   if (message.type === "ready") return { type: "ready" };
-  if (typeof __WTK_DEV__ !== "undefined" && __WTK_DEV__ && message.type === "packageSource" &&
-    (message.source === "local" || message.source === "remote"))
-    return { type: "packageSource", source: message.source };
   if (message.type === "tile" && TILES.has(String(message.id)))
     return { type: "tile", id: message.id as TileId };
   if (message.type === "tour" && TOUR.has(String(message.action)))
@@ -142,7 +142,6 @@ export class TestAppView implements vscode.Disposable {
     if (message?.type === "ready") this.refresh();
     else if (message?.type === "tile") void this.run(message.id);
     else if (message?.type === "tour") void this.runTour(message.action);
-    else if (message?.type === "packageSource") void this.selectPackageSource(message.source);
   }
   refresh(): void {
     if (this.disposed || !this.view) return;
@@ -235,22 +234,44 @@ export class TestAppView implements vscode.Disposable {
     if (!folder) return undefined;
     try {
       const info = await describeInterpreter(folder);
-      return info && { ...info, strip: this.packageStrip() };
+      return info && { ...info, strip: this.packageStrip(), devPackages: this.devPackages(folder) };
     } catch {
       return undefined;
     }
   }
   /** Whether wintestkit is installed in the interpreter, and the button that fixes it. */
   private packageStrip(): TileStrip | undefined {
-    const strip = this.packageStatus();
+    return this.packageStatus();
+  }
+  /** Development builds only: where the package comes from, shown in the Python tile's menu. */
+  private devPackages(folder: vscode.Uri): InterpreterView["devPackages"] {
+    if (!(typeof __WTK_DEV__ !== "undefined" && __WTK_DEV__) || !this.setup?.installer.development) return undefined;
+    const selection = this.setup.installer.development.view(folder);
+    return { source: selection.source, wheel: selection.wheel };
+  }
+  /** Opens a tile's menu as a pick list titled like the menu; the choice runs what the tile of that name runs. */
+  private async pickMenu(tile: "app" | "interpreter"): Promise<void> {
+    const menu = (await this.model()).tiles.find((entry) => entry.id === tile)?.menu;
+    if (!menu?.items.length) return;
+    const choice = await vscode.window.showQuickPick(
+      menu.items.map((item) => ({ label: item.label, description: item.detail, id: item.id })),
+      { title: menu.title, placeHolder: menu.title },
+    );
+    if (choice) await this.run(choice.id);
+  }
+  /** Development builds only: choose where the package is installed from. */
+  private async pickPackageSource(): Promise<void> {
+    if (!(typeof __WTK_DEV__ !== "undefined" && __WTK_DEV__)) return;
     const folder = this.interpreterFolder();
-    if (typeof __WTK_DEV__ !== "undefined" && __WTK_DEV__ && strip && folder && this.setup?.installer.development) {
-      const selection = this.setup.installer.development.view(folder);
-      strip.source = { value: selection.source, wheel: selection.wheel };
-      if (strip.state === "ok")
-        strip.action = { id: "installPackage", label: selection.source === "local" ? "Install selected wheel" : "Install remote package" };
-    }
-    return strip;
+    const current = folder && this.setup?.installer.development?.view(folder).source;
+    const choice = await vscode.window.showQuickPick(
+      [
+        { label: "Remote (PyPI)", description: current === "remote" ? "current" : undefined, source: "remote" as const },
+        { label: current === "local" ? "Choose another wheel\u2026" : "Local wheel\u2026", description: current === "local" ? "current" : undefined, source: "local" as const },
+      ],
+      { title: "Dev packages", placeHolder: "Where should wintestkit be installed from?" },
+    );
+    if (choice) await this.selectPackageSource(choice.source);
   }
   private async selectPackageSource(source: "remote" | "local"): Promise<void> {
     if (!(typeof __WTK_DEV__ !== "undefined" && __WTK_DEV__)) return;
@@ -335,6 +356,12 @@ export class TestAppView implements vscode.Disposable {
           return await this.pickCompanions();
         case "mode":
           return await this.pickMode();
+        case "appMenu":
+          return await this.pickMenu("app");
+        case "pythonMenu":
+          return await this.pickMenu("interpreter");
+        case "packageSource":
+          return await this.pickPackageSource();
         case "initProject":
           return await this.runTour("initProject");
         case "recheck":
@@ -515,7 +542,7 @@ export class TestAppView implements vscode.Disposable {
         detail: mode.description,
         id: mode.id,
       })),
-      { placeHolder: "How should WinTestKit get the application?" },
+      { title: MODE_TITLE, placeHolder: MODE_TITLE },
     );
     if (choice && choice.id !== current) await this.save({ launch: choice.id });
     if (choice) await this.setup?.confirmMode();
@@ -592,7 +619,7 @@ export class TestAppView implements vscode.Disposable {
    * Lets the user tick the programs that belong to the app. The choice is kept in User Settings,
    * like the app itself; when it is what Repository Settings already give, the key is removed.
    */
-  private async pickCompanions(): Promise<void> {
+  async pickCompanions(): Promise<void> {
     const project = this.currentProject();
     if (!project) return;
     const config = await readConfiguration(project.root);

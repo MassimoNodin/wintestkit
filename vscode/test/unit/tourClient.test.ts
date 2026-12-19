@@ -556,7 +556,6 @@ describe("introduction clients", () => {
         name: "Python", version: "3.14.7", path: "C:/python.exe",
         strip: {
           state: "ok" as const, text: "wintestkit 0.1.1",
-          source: { value: "local" as const, wheel: "C:/build/wintestkit.whl" },
           action: { id: "installPackage" as const, label: "Install selected wheel" },
         },
       },
@@ -569,19 +568,14 @@ describe("introduction clients", () => {
     expect(card.querySelector(".tile-title")?.textContent).toBe("Python");
     expect(card.querySelector(".tile-subtitle")?.textContent).toBe("Python 3.14.7");
     expect(card.querySelector(".strip-text")?.textContent).toBe("wintestkit 0.1.1");
-    expect(card.querySelector(".package-source")).toBeUndefined();
     expect(card.querySelector(".strip-action")).toBeUndefined();
     expect(page.element("pages").hidden).toBe(false);
     page.send({ type: "model", model: buildTestAppModel({ ...input, tour: { ...input.tour, step: "package" as const } } as never) });
-    expect(card.querySelector(".package-source-select")?.value).toBe("local");
-    expect(card.querySelector(".package-source-path")?.textContent).toBe("C:/build/wintestkit.whl");
     expect(card.querySelector(".strip-action")?.textContent).toBe("Install selected wheel");
     showProject();
-    expect(card.querySelector(".package-source")).toBeUndefined();
     expect(card.querySelector(".strip-action")).toBeUndefined();
     page.send({ type: "model", model: buildTestAppModel({ ...input, project: { name: "demo" }, tour: { ...input.tour, step: "app" as const } } as never) });
     expect(card.querySelectorAll("[data-area]").map((node) => node.dataset.area)).toEqual(["interpreter", "package", "app", "mode", "launch"]);
-    expect(card.querySelector(".package-source")).toBeUndefined();
     expect(card.querySelector(".strip-action")).toBeUndefined();
   });
 
@@ -605,17 +599,77 @@ describe("introduction clients", () => {
     page.send({ type: "model", model: { ...model, tiles: [], tour: projectTour } });
     expect(find(page.element("setup-guide"), "check-actions")[0].children[0]).toMatchObject({ disabled: false });
   });
-  it("shows the source dropdown only when the host supplies development controls", () => {
+  it("has no package source dropdown in the grid: the development controls are in the Python tile's menu", () => {
     const page = client("setup");
     const strip = { state: "missing", text: "not installed" };
     page.send({ type: "model", model: { ...model, tiles: [{ ...model.tiles[0], strip }] } });
     expect(page.element("card").querySelector(".package-source-select")).toBeUndefined();
-    page.send({ type: "model", model: { ...model, tiles: [{ ...model.tiles[0], strip: { ...strip, source: { value: "remote" } } }] } });
-    const select = page.element("card").querySelector(".package-source-select")!;
-    expect(select.children.map((option) => option.textContent)).toEqual(["Remote (PyPI)", "Local wheel"]);
-    select.value = "local";
-    select.listeners.change();
-    expect(page.posts.at(-1)).toEqual({ type: "packageSource", source: "local" });
+    expect(page.element("card").querySelector(".tile-menu")).toBeUndefined();
+    const python = buildTestAppModel({
+      trusted: true,
+      interpreter: { name: "Python", path: "C:/python.exe", strip: { state: "ok", text: "wintestkit 0.1.1" }, devPackages: { source: "remote" } },
+      tour: checklistTour as never,
+    }).tiles[0];
+    page.send({ type: "model", model: { ...model, tiles: [python] } });
+    expect(page.element("card").querySelector(".package-source-select")).toBeUndefined();
+    expect(page.element("card").querySelector(".strip-action")).toBeUndefined();
+    const menu = page.element("card").querySelector(".tile-menu")!;
+    expect(menu.title).toBe("Python actions");
+    menu.listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "pythonMenu" });
+  });
+  it("gives the app tile a real menu button with a tooltip, beside the tile and not inside it", () => {
+    const page = client("setup");
+    const app = buildTestAppModel({
+      project: { name: "demo" }, trusted: true, config: { "app.process": "calc.exe", launch: "attach" },
+      state: { running: true, pids: [5] },
+    });
+    page.send({ type: "model", model: { ...app, tour: undefined } });
+    const card = page.element("card");
+    expect(card.querySelectorAll("[data-area]").map((node) => node.dataset.area)).toEqual(["interpreter", "app", "mode"]);
+    const [group] = find(card, "has-menu");
+    expect(group.children.map((node) => node.className.split(" ")[0])).toEqual(["tile", "tile-menu"]);
+    const menu = find(card, "tile-menu")[0];
+    expect(menu.title).toBe("App actions");
+    expect(find(menu, "codicon-menu")).toHaveLength(1);
+    expect(find(find(card, "tile")[0], "tile-menu")).toEqual([]);
+    // One menu icon per tile: the button takes the decorative icon's place.
+    expect(find(group, "tile-chevron")).toEqual([]);
+    expect(find(card, "tile-chevron")).toHaveLength(2);
+    // The running word is drawn in the passed colour; the mode shows its label above its value.
+    expect(find(card, "tile-subtitle").find((node) => node.textContent === "\u25cf Running")?.dataset.tone).toBe("ok");
+    const overline = find(card, "tile-overline")[0];
+    expect(overline.textContent).toBe("When tests run");
+    expect(overline.parentElement!.children.map((node) => [node.className, node.textContent])).toEqual([
+      ["tile-overline", "When tests run"],
+      ["tile-title", "Use the running app"],
+    ]);
+    menu.listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "appMenu" });
+    // Pressing the tile itself still chooses the app.
+    group.children[0].listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "app" });
+  });
+  it("shows the app that is not running with Refresh as the main button and Start as the other", () => {
+    const page = client("setup");
+    const waiting = buildTestAppModel({
+      project: { name: "demo" }, trusted: true,
+      config: { "app.process": "calc.exe", "app.path": "C:/Apps/calc.exe", launch: "attach" },
+      state: { running: false },
+    });
+    page.send({ type: "model", model: { ...waiting, tour: undefined } });
+    // The app actions stay in reach while the app is not running, without a Close entry.
+    expect(find(page.element("card"), "tile-menu")).toHaveLength(1);
+    expect(find(page.element("card"), "tile-subtitle").find((node) => node.textContent === "Not running")?.dataset.tone).toBeUndefined();
+    const notices = page.element("target-notices");
+    expect(find(notices, "hint-text")[0].textContent).toBe("Tests will wait for calc. Start it yourself, then refresh.");
+    const buttons = find(notices, "hint-actions")[0].children;
+    expect(buttons.map((button) => [button.className, button.textContent])).toEqual([
+      ["primary", "Refresh"],
+      ["secondary", "Start calc"],
+    ]);
+    buttons[1].listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "launch" });
   });
   it("keeps the package strip interactive and installs through its button", () => {
     const page = client("setup");
