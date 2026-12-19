@@ -3,7 +3,7 @@
   const element = (id) => document.getElementById(id);
   const propertiesView = document.body.classList.contains("properties-view");
   // The side panel only mirrors the tree the host sends; it never drives it, so its messages stay on this list.
-  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "highlight", "openDefinition", "upgradePackage", "errorAction"]);
+  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "highlight", "openDefinition", "upgradePackage", "errorAction"]);
   const post = (type, values = {}) => {
     if (propertiesView && !type.startsWith("managed") && !propertiesMessages.has(type)) return;
     if (tutorialView && type !== "tour" && type !== "ready") return;
@@ -22,7 +22,7 @@
   function dropTestRecovery() { clearTimeout(testRecoveryTimer); testRecoveryTimer = undefined; if (!testRecoveryPlace) return; testRecoveryPlace = undefined; heldManaged = undefined; renderSidebar(); }
   let managedSequence = -1;
   const managedMessages = {
-    "not enabled": "Enable the inspector in repository settings, then attach.",
+    "not enabled": "Inspection is off for this project.",
     "not installed": "Install the inspector in the selected Python environment:",
     "unsupported target": "Select a supported WPF or WinForms target and try again.",
     "blocked by policy": "Windows policy, the workspace or the target's permissions blocked the inspector.",
@@ -168,7 +168,8 @@
   const tutorialSubject = (view) => {
     if (!view.spyTarget) return undefined;
     const preferred = element(view.spyTarget);
-    return preferred.hidden
+    // A part this view does not show (the property tables belong to the Properties view) stands aside for the pane.
+    return preferred.hidden || preferred.getClientRects?.().length === 0
       ? element("details")
       : view.spyTarget === "definitions-group"
         ? element("definitions-pane")
@@ -250,8 +251,6 @@
   };
   /** Lights the subject, dulls the rest and positions the card; run again when the layout moves. */
   const refreshTutorial = () => {
-    const inspector = element("details");
-    inspector.classList.toggle("inspector-narrow", inspector.clientWidth <= 560);
     const subject = tutorialView ? tutorialSubject(tutorialView) : undefined;
     const extraTargets = tutorialView?.spyTarget === "pick"
       ? ["refresh", "collapse", "bring-front"]
@@ -455,8 +454,9 @@
     }
     return text;
   };
-  const definitionsStatus = (text) => {
+  const definitionsStatus = (text, title = "") => {
     element("definitions-status").textContent = text;
+    element("definitions-status").title = title;
   };
   // File-type icons, drawn inline because a webview cannot read the user's file icon theme.
   let iconSerial = 0;
@@ -485,23 +485,38 @@
   const fileIconMarkup = (fileName) =>
     fileName.toLowerCase().endsWith(".py") ? pythonIcon() : undefined;
   let firstDefinition;
+  // The app the selected object belongs to, as prose names it: the process name without .exe.
+  const objectApp = () => {
+    let entry = nodes.get(selected);
+    while (entry && !entry.root) entry = nodes.get(entry.parentId);
+    const exe = entry?.node.info.processName || entry?.node.info.name || selectedProperties?.ancestors?.[0]?.info?.processName || appState?.appName || "";
+    return String(exe).replace(/\.exe$/i, "") || "the app";
+  };
+  const configuredApp = () => appState?.appName || "the app";
   const renderDefinitions = (message) => {
     firstDefinition = message.state === "ready" ? message.definitions?.[0] : undefined;
-    element("selection-open-definition").hidden = !firstDefinition;
-    element("properties-open-definition").hidden = !firstDefinition;
-    element("add-label").textContent = firstDefinition ? "Add to another page…" : "Add to page…";
+    element("add-label").textContent = firstDefinition ? "Add to another page\u2026" : "Add to page\u2026";
     element("add").classList.toggle("secondary", !!firstDefinition);
     const list = element("definitions-list");
     list.replaceChildren();
+    const note = element("definitions-note");
+    note.title = "";
     if (message.state === "loading") {
-      definitionsStatus("Checking your pages…");
+      note.textContent = "Checking\u2026";
+      definitionsStatus("Checking your pages\u2026");
+      settleDisclosure("definitions", false);
       return;
     }
     if (message.state === "unavailable") {
-      definitionsStatus(
-        "Definitions could not be checked: " +
-          (message.reason || "unknown error"),
-      );
+      // The reason is technical: it stays in the tooltip.
+      note.textContent = "";
+      definitionsStatus("Couldn't check your pages.", message.reason || "");
+      settleDisclosure("definitions", true);
+      return;
+    }
+    if (message.state === "idle") {
+      note.textContent = "";
+      definitionsStatus("");
       return;
     }
     const errors = message.errors || [];
@@ -521,12 +536,9 @@
       const item = document.createElement("li");
       const button = document.createElement("button");
       button.className = "definition secondary";
-      button.title = group
-        .map(
-          ({ definition: d }) =>
-            "Open " + d.qualname + " (" + name + ":" + d.line + ")" + boundDetails(d),
-        )
-        .join("\n");
+      button.type = "button";
+      button.title = ["Open definition", ...group.map(({ definition: d }) => d.qualname + " (" + name + ":" + d.line + ")" + boundDetails(d))].join("\n");
+      button.setAttribute("aria-label", "Open definition: " + name + ", " + [...new Set(group.map(({ definition: d }) => d.qualname))].join(", "));
       const icon = document.createElement("span");
       icon.className = "file-icon";
       icon.setAttribute("aria-hidden", "true");
@@ -574,10 +586,10 @@
           if (!written || (written.file === d.file && written.line === d.line)) continue;
           const open = document.createElement("button");
           open.className = "definition-override secondary";
+          open.type = "button";
           const place = written.file.split(/[\\/]/).pop() + ":" + written.line;
-          open.textContent = written.keyword + "= written at " + place;
-          open.title =
-            "Open the " + written.keyword + "= that " + (d.pages[0] || d.qualname) + " is mounted with (" + place + ")";
+          open.textContent = "Open " + written.keyword + "= in " + place;
+          open.title = "Open the " + written.keyword + "= that " + (d.pages[0] || d.qualname) + " is mounted with (" + place + ")";
           open.addEventListener("click", () =>
             post("openDefinition", { id: d.id, index, target: key }),
           );
@@ -586,28 +598,17 @@
       list.append(item);
     }
     const parts = [];
-    if (!(message.definitions || []).length)
-      parts.push(
-        (message.appRunning ?? appState?.appRunning) === false
-          ? "Start the app from Test Target to see which page definitions point at this object."
-          : message.pageCount === 0 && !errors.length
-          ? "This project has no pages."
-          : "Not defined in any page.",
-      );
-    if (errors.length)
-      parts.push(
-        errors.length +
-          " page file" +
-          (errors.length === 1 ? "" : "s") +
-          " could not be loaded: " +
-          errors.map((error) => error.message).join("; "),
-      );
-    definitionsStatus(parts.join(" "));
+    const none = !(message.definitions || []).length;
+    const stopped = none && (message.appRunning ?? appState?.appRunning) === false;
+    const noPages = none && !stopped && message.pageCount === 0 && !errors.length;
+    if (none)
+      parts.push(stopped ? "Start " + configuredApp() + " to check your pages." : noPages ? "This project has no pages." : "Not defined in any page.");
+    if (errors.length) parts.push("Couldn't read " + errors.length + " page file" + (errors.length === 1 ? "" : "s") + ".");
+    definitionsStatus(parts.join(" "), errors.map((error) => error.message).join("\n"));
+    // Distinct files, not references; or what the group would say when opened.
+    note.textContent = files.size ? String(files.size) : stopped ? "" : noPages ? "No pages" : "Not defined";
+    settleDisclosure("definitions", (files.size > 0 && wideSheet()) || errors.length > 0 || stopped);
   };
-  for (const id of ["selection-open-definition", "properties-open-definition"])
-    element(id).addEventListener("click", () => {
-      if (firstDefinition) post("openDefinition", { id: firstDefinition.id, index: 0 });
-    });
   const progress = (message) => {
     if (message.done) {
       tasks.delete(message.taskId);
@@ -682,44 +683,23 @@
     otherApps.setAttribute("aria-label", otherAppsText);
     element("other-apps-label").textContent = otherAppsText;
     const active = [...tasks.values()];
-    for (const target of ["tree", "details"]) {
-      const scoped = active.filter(
-        (task) => (task.target || "tree") === target,
-      );
-      // The object tree reports progress in its own overlay; only the details pane has a bar.
-      const loading = target === "details" ? element("details-loading") : undefined;
-      if (loading) loading.hidden = !scoped.length;
-      element(target === "tree" ? "tree-region" : "details").setAttribute(
-        "aria-busy",
-        String(scoped.length > 0),
-      );
-      if (target === "tree") element("object-count").hidden = scoped.length > 0;
-      if (loading && scoped.length) {
-        const current = scoped.at(-1);
-        const completed = scoped.reduce((sum, task) => sum + task.completed, 0);
-        const total = scoped.reduce((sum, task) => sum + task.total, 0);
-        const label = current.phase || current.title;
-        element(target + "-phase").textContent = label;
-        loading.title = scoped
-          .map(
-            (task) =>
-              (task.phase || task.title) +
-              " · " +
-              task.completed +
-              "/" +
-              task.total +
-              " phases",
-          )
-          .join("\n");
-        const bar = element(target + "-progress");
-        bar.max = Math.max(1, total);
-        if (completed) bar.value = completed;
-        else bar.removeAttribute("value");
-        bar.setAttribute(
-          "aria-valuetext",
-          label + ": " + completed + " of " + total + " phases complete",
-        );
-      }
+    const detailScope = active.filter((task) => task.target === "details");
+    element("tree-region").setAttribute("aria-busy", String(active.some((task) => (task.target || "tree") === "tree")));
+    element("details").setAttribute("aria-busy", String(detailScope.length > 0));
+    element("object-count").hidden = active.some((task) => (task.target || "tree") === "tree");
+    // A fresh read shows one status with progress below what is already known; reads of more values leave the
+    // current values in place and say so above the tabs instead.
+    const reading = !hasDetails && !detailsError && (selecting || detailScope.length > 0);
+    element("details-loading").hidden = !reading;
+    if (reading) {
+      const completed = detailScope.reduce((sum, task) => sum + task.completed, 0);
+      const total = detailScope.reduce((sum, task) => sum + task.total, 0);
+      element("details-loading").title = detailScope.map((task) => (task.phase || task.title) + " \u00b7 " + task.completed + "/" + task.total + " phases").join("\n");
+      const bar = element("details-progress");
+      bar.max = Math.max(1, total);
+      if (completed) bar.value = completed;
+      else bar.removeAttribute("value");
+      bar.setAttribute("aria-valuetext", "Loading object details: " + completed + " of " + total + " phases complete");
     }
     for (const [id, entry] of nodes) {
       const busy = entry.loading || active.some((task) => task.nodeId === id);
@@ -728,7 +708,6 @@
     const treeTasks = active.filter(
       (task) => (task.target || "tree") === "tree",
     );
-    const detailTasks = active.filter((task) => task.target === "details");
     const query = element("search").value.trim();
     element("tree-empty").hidden = treeHasMatches || treeTasks.length > 0;
     // While the tree loads or reloads, blur it and say what is happening on top of it. Loading one row's
@@ -794,45 +773,26 @@
     }
     element("property-groups").hidden = !hasDetails;
     element("sidebar-inspector").hidden = !hasDetails;
-    element("properties-selection").hidden = !hasDetails;
-    element("definitions-group").hidden = !hasDetails;
-    element("properties-empty").hidden = hasDetails || !!detailsFailure;
-    element("locator-panel").hidden = !hasDetails;
-    element("selection-summary").hidden = !hasDetails && !selected;
-    element("details-empty").hidden = hasDetails || (propertiesView && !!detailsFailure);
-    if (!hasDetails) {
-      if (selecting || detailTasks.length)
-        emptyState(
-          "details",
-          "loading",
-          "Loading object details…",
-          detailTasks.at(-1)?.phase ||
-            "Reading properties and generating a locator.",
-          true,
-        );
-      else if (detailsError) {
-        emptyState(
-          "details",
-          "warning",
-          detailsFailure?.title || "Could not inspect this element.",
-          detailsFailure?.nextStep || "Try again or pick the element again.",
-        );
-        if (detailsFailure) element("details-empty-description").append(" ", failureButtons(detailsFailure));
-      } else if (appState && !appState.hasProject)
-        emptyState(
-          "details",
-          "inspect",
-          "Nothing to inspect yet",
-          "Open a WinTestKit project, then select or pick a control.",
-        );
-      else
-        emptyState(
-          "details",
-          "inspect",
-          "No object selected",
-          "Select a control in the object tree or use Pick element to inspect it.",
-        );
+    document.body.classList.toggle("has-inspector", hasDetails);
+    renderSelectionShape();
+    if (hasDetails || reading) {
+      element("details-empty").hidden = true;
+      return;
     }
+    element("details-empty").hidden = false;
+    if (detailsError) {
+      // A lost object needs a fresh pick, never a retry: only the host's own recovery actions apply.
+      const gone = detailsGone || (!!detailsFailure?.actions?.includes("pickAgain") && !detailsFailure.actions.includes("retry"));
+      if (gone) emptyState("details", "warning", "This object is gone. Pick it again.", "");
+      else emptyState("details", "warning", "Couldn't read this object.", "Make sure " + objectApp() + " is open, then try again.");
+      const actions = detailsFailure ? failureButtons(detailsFailure) : gone ? undefined : managedButton("Try again", retrySelection);
+      if (actions && !detailsFailure) { const group = document.createElement("span"); group.className = "failure-actions"; actions.classList.remove("secondary"); group.append(actions); element("details-empty-description").append(group); }
+      else if (actions) element("details-empty-description").append(actions);
+      const retry = !actions ? undefined : [...(actions.tagName === "BUTTON" ? [actions] : actions.querySelectorAll?.("button") || [])].find((button) => button.textContent === "Try again");
+      if (retry && !gone) { const icon = document.createElement("span"); icon.className = "codicon codicon-refresh"; icon.setAttribute("aria-hidden", "true"); retry.prepend(icon); }
+    } else if (appState && !appState.hasProject)
+      emptyState("details", "inspect", "Nothing to inspect yet", "Open a WinTestKit project, then pick an element.");
+    else emptyState("details", "inspect", "No object selected", rootsLoaded && appState && !appState.appRunning ? "" : "Select an object in Spy or use Pick element.");
   };
   const narrow = window.matchMedia("(max-width: 620px)");
   const setIcon = (icon, type, clrType) => {
@@ -893,27 +853,170 @@
   let selected;
   let suggestion;
   let selectedWpf = false; const isManaged = (source) => source === "wpf" || source === "winforms"; const nameKey = (source) => source === "winforms" ? "ControlName" : "x:Name"; const textKey = (source) => source === "winforms" ? "WinFormsControlText" : "WPFControlText";
+  // -- The selected object: one section, shown by one view at a time ----------------------------
+  // Spy shows it beside the tree until the Properties view is visible and ready; then Spy keeps only the tree.
+  let propertiesShown = false;
+  const ownerElsewhere = () => !propertiesView && document.body.classList.contains("properties-visible");
+  // What kind of row is selected: a process, a top-level window, or an element inside a window.
+  const selectionKind = () => {
+    if (!selected) return "none";
+    if (selected.startsWith("process:") || selectedProperties?.process) return "process";
+    const entry = nodes.get(selected);
+    if (entry) return nodes.get(entry.parentId)?.root ? "window" : "element";
+    const above = (selectedProperties?.ancestors || []).filter((node) => node?.info?.controlType !== "Process");
+    return selectedProperties?.info?.controlType === "Window" && !above.length ? "window" : "element";
+  };
+  // Only an element inside a window gets a locator: the button and Show all properties ask the same question.
+  const locatorEligible = () => selectionKind() === "element";
+  const wideSheet = () => { const width = element("selection-sheet").clientWidth; return !width || width >= 360; };
+  // The groups of the section fold from their headings. What the user chose holds for the object it was chosen on.
+  const disclosures = {
+    selection: { button: "selection-toggle", body: "selection-body", open: true },
+    definitions: { button: "definitions-toggle", body: "definitions-pane", open: true },
+    locator: { button: "locator-toggle", body: "locator-body", open: true },
+  };
+  let disclosureChoice = {};
+  const setDisclosure = (name, open) => {
+    const item = disclosures[name];
+    item.open = open;
+    const button = element(item.button);
+    button.setAttribute("aria-expanded", String(open));
+    const chevron = name === "selection" ? element("selection-chevron") : button.firstElementChild;
+    if (chevron) chevron.className = "codicon codicon-chevron-" + (open ? "down" : "right");
+    if (name === "selection") {
+      button.setAttribute("aria-label", (open ? "Collapse" : "Expand") + " selected object");
+      renderSelectionShape();
+    } else element(item.body).hidden = !open;
+  };
+  /** Opens or folds a group the way its content suggests, unless the user already chose for this object. */
+  const settleDisclosure = (name, open) => setDisclosure(name, disclosureChoice[name] ?? open);
+  for (const name of Object.keys(disclosures))
+    element(disclosures[name].button).addEventListener("click", () => {
+      if (name === "selection" && !hasDetails) return;
+      disclosureChoice[name] = !disclosures[name].open;
+      setDisclosure(name, disclosureChoice[name]);
+    });
+  /** The process an object belongs to, without .exe; empty when it is not known. */
+  const processNameOf = (nodeId, ancestors) => {
+    let entry = nodes.get(nodeId);
+    while (entry && !entry.root) entry = nodes.get(entry.parentId);
+    const exe = entry?.node.info.processName || entry?.node.info.name || ancestors?.find((node) => node?.info?.processName)?.info.processName || "";
+    return String(exe).replace(/\.exe$/i, "");
+  };
+  const ancestorLabel = (node) => node?.info?.name || node?.identity?.xName || (isManaged(node?.source) && node?.info?.className) || node?.info?.controlType || node?.info?.automationId || "";
+  /** The objects between the top-level window and the selection, from the host's list or the loaded tree. */
+  const routeOf = (nodeId, ancestors) => {
+    const treeRoute = [];
+    for (let entry = nodes.get(nodeId); entry && treeRoute.length < 64; entry = nodes.get(entry.parentId)) treeRoute.unshift(entry.node);
+    let route = (ancestors?.length ? ancestors : treeRoute.slice(0, -1)).filter((node) => node?.info?.controlType !== "Process");
+    const windowIndex = route.findIndex((node) => node.info.controlType === "Window" || node.windowNode);
+    if (windowIndex >= 0) route = route.slice(windowIndex + 1);
+    return route;
+  };
+  const crumbPart = (parts, className) => {
+    const span = document.createElement("span");
+    span.className = className;
+    parts.forEach((part, index) => {
+      if (index) {
+        const icon = document.createElement("span");
+        icon.className = "codicon codicon-chevron-right";
+        icon.setAttribute("aria-hidden", "true");
+        span.append(icon);
+      }
+      const text = document.createElement("span");
+      text.textContent = part;
+      if (index === parts.length - 1) text.className = "crumb-own";
+      span.append(text);
+    });
+    return span;
+  };
+  /** process › … › last two ancestors › object; at 300px the first and last two segments. The full route is the tooltip. */
+  const setPath = (segments) => {
+    const path = element("selection-path");
+    path.replaceChildren();
+    path.title = segments.length > 1 ? segments.join(" \u203a ") : "";
+    if (segments.length < 2) return;
+    const ancestors = segments.slice(1, -1);
+    const wide = ancestors.length > 2 ? [segments[0], "\u2026", ...ancestors.slice(-2), segments.at(-1)] : segments;
+    const narrow = segments.length > 3 ? [segments[0], "\u2026", ...segments.slice(-2)] : segments;
+    path.append(crumbPart(wide, "crumb-wide"), crumbPart(narrow, "crumb-narrow"));
+  };
+  /** Name, type and path of the selected object. A process or window row has no path. */
+  const renderIdentity = (nodeId, name, type, ancestors) => {
+    element("selection-name").textContent = name;
+    element("selection-type").textContent = type;
+    setPath(selectionKind() === "element" ? [processNameOf(nodeId, ancestors), ...routeOf(nodeId, ancestors).map(ancestorLabel), name].filter(Boolean) : []);
+  };
+  const windowCount = (entry) => {
+    const count = entry?.children ? [...entry.children.children].filter((item) => item.firstElementChild?.dataset?.nodeId).length : 0;
+    return count === 1 ? "1 window" : count + " windows";
+  };
+  /** What the tree already knows about a row, shown while its details are read. */
+  const renderProvisional = (nodeId) => {
+    const entry = nodes.get(nodeId);
+    selectionIcon(nodeId);
+    if (!entry) { renderIdentity(nodeId, "", "", undefined); return; }
+    const info = entry.node.info;
+    if (entry.root) {
+      element("selection-icon").className = "control-icon codicon codicon-gear";
+      renderIdentity(nodeId, processNameOf(nodeId) || info.name, "Process \u00b7 " + windowCount(entry), undefined);
+      return;
+    }
+    setIcon(element("selection-icon"), info.controlType, entry.node.identity?.type?.split(/[.+]/).pop());
+    renderIdentity(nodeId, info.name || info.automationId || entry.name || info.className || info.controlType, info.controlType, undefined);
+  };
+  /** Which parts of the section the current object has. */
+  const renderSelectionShape = () => {
+    const kind = selectionKind();
+    const known = kind !== "none";
+    element("details-heading").hidden = !known;
+    element("selection-summary").hidden = !known || !element("selection-name").textContent;
+    // Never fold a status or an error away: the section folds only once there is something to fold.
+    element("selection-chevron").hidden = !hasDetails;
+    element("selection-toggle").disabled = !hasDetails;
+    const folded = hasDetails && !disclosures.selection.open;
+    element("selection-body").hidden = folded;
+    element("selection-path").hidden = folded;
+    element("highlight").hidden = kind === "process";
+    element("definitions-group").hidden = !hasDetails || kind === "process";
+    element("locator-panel").hidden = !hasDetails || !locatorEligible();
+    element("preview-mode").hidden = kind !== "element";
+    element("preview-single").hidden = kind === "element";
+    // A preview belongs to the details: none while they load or after they fail.
+    if (!hasDetails) element("object-preview").hidden = true;
+  };
+  const retrySelection = () => {
+    if (!selected) return;
+    detailsError = "";
+    detailsFailure = undefined;
+    detailsGone = false;
+    post("select", { nodeId: selected, path: selectionPathFor(selected) });
+  };
+  let detailsGone = false;
   // The preview shows either the object alone (the default) or its window with the object
   // outlined; the choice stays while the selection changes.
   let previewMode = "element";
   const previewToggle = element("preview-toggle");
+  let previewOpen = vscode.getState?.()?.previewOpen === true;
   const setPreviewOpen = (open) => {
+    previewOpen = open;
     previewToggle.setAttribute("aria-expanded", String(open));
-    element("preview-chevron").textContent = open ? "▾" : "▸";
+    element("preview-chevron").className = "codicon codicon-chevron-" + (open ? "down" : "right");
     element("preview-content").hidden = !open;
   };
-  setPreviewOpen(vscode.getState?.()?.previewOpen === true);
+  setPreviewOpen(previewOpen);
   previewToggle.addEventListener("click", () => {
-    const open = previewToggle.getAttribute("aria-expanded") !== "true";
-    setPreviewOpen(open);
-    vscode.setState?.({ ...(vscode.getState?.() || {}), previewOpen: open });
+    setPreviewOpen(!previewOpen);
+    vscode.setState?.({ ...(vscode.getState?.() || {}), previewOpen });
   });
   let previewImages;
+  let previewReason = "";
   const webpUrl = (value) =>
     typeof value === "string" && /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
   const showPreview = (reason) => {
     const image = element("object-preview-image");
-    const context = previewMode === "context";
+    // A window and the window around it are the same picture: a window row has one mode.
+    const context = previewMode === "context" && selectionKind() === "element";
     element("preview-element").setAttribute("aria-pressed", String(!context));
     element("preview-context").setAttribute("aria-pressed", String(context));
     element("object-preview").hidden = false;
@@ -921,15 +1024,19 @@
     element("preview-capture-state").textContent = source ? "Live" : "";
     image.hidden = !source;
     element("preview-open").disabled = !source;
+    const status = element("object-preview-status");
     if (!source) {
       image.src = "";
-      element("object-preview-status").textContent = reason || "No preview is available.";
+      previewReason = reason || "";
+      // The host's reason is technical: the tooltip keeps it.
+      status.textContent = reason === "Capturing preview\u2026" ? reason : "No preview available.";
+      status.title = reason && reason !== "Capturing preview\u2026" ? reason : "";
       return;
     }
     if (image.src !== source) image.src = source;
     image.alt = context ? "The selected object outlined in red inside its window" : "The selected object";
-    element("object-preview-status").textContent =
-      "Live capture." + (context ? " The object is outlined in red." : "");
+    status.textContent = context ? "The object is outlined in red." : "";
+    status.title = "";
   };
   const renderObjectPreview = (preview, reason) => {
     previewImages = preview && webpUrl(preview.elementDataUrl) && webpUrl(preview.windowDataUrl)
@@ -963,7 +1070,7 @@
   for (const [id, mode] of [["preview-element", "element"], ["preview-context", "context"]])
     element(id).addEventListener("click", () => {
       previewMode = mode;
-      showPreview(element("object-preview-status").textContent);
+      showPreview(previewReason);
     });
   // -- All properties: one list, sorted by name, in which nested values fold open ------------
   let currentProperties;
@@ -1210,7 +1317,7 @@
   };
   const standardDescription = (name, value) => [["Name", name], ["Value", value === undefined || value === null ? "Unknown" : value === "" ? '""' : String(value)], ["Group", "Standard"], ["Meaning", STANDARD_MEANING[name]]];
   // -- Win32 window: what the system reports for the HWND behind a node ----------------------
-  const LOADING_ALL = "Reading all UI Automation properties\u2026";
+  const LOADING_ALL = "Reading more properties\u2026";
   const hexText = (value, width = 8) => "0x" + (Number(value) >>> 0).toString(16).toUpperCase().padStart(width, "0");
   const handleText = (value) => value ? hexText(value) + " (" + value + ")" : "None";
   const styleText = (styles, unknown) => { const parts = (styles || []).map((style) => style.name); if (unknown) parts.push(hexText(unknown)); return parts.length ? parts.join(" | ") : "(none)"; };
@@ -1726,7 +1833,10 @@
   function layoutStickyParents() {
     const table = element("sidebar-table"); if (!table) return;
     const scroller = stickyScroller(table), viewTop = scroller ? scroller.getBoundingClientRect().top : 0;
-    let headingHeight = 0, stack = [];
+    // Group headings stick below the tabs, which stick to the top of the page; open parents below both.
+    const tabs = propertiesView ? table.parentElement?.querySelector?.(".tabs-holder")?.offsetHeight || 0 : 0;
+    table.style.setProperty("--tabs-height", tabs + "px");
+    let headingHeight = tabs, stack = [];
     const place = (entry, end) => {
       // A row without a layout box (hidden view) gives no position: keep the stacked place until it is laid out.
       const rect = end.getBoundingClientRect(), height = entry.row.offsetHeight;
@@ -1736,7 +1846,7 @@
     const close = (depth, previous) => { while (stack.length && stack[stack.length - 1].depth >= depth) place(stack.pop(), previous); };
     let previous;
     for (const row of table.querySelectorAll("tbody > tr")) {
-      if (row.classList.contains("sidebar-group")) { if (previous) close(0, previous); headingHeight = row.offsetHeight; previous = row; continue; }
+      if (row.classList.contains("sidebar-group")) { if (previous) close(0, previous); headingHeight = tabs + row.offsetHeight; previous = row; continue; }
       const depth = Number(row.dataset.depth || 0);
       if (depth && previous) close(depth, previous);
       if (row.classList.contains("managed-open")) stack.push({ row, depth, top: headingHeight + stack.reduce((sum, open) => sum + open.row.offsetHeight, 0) });
@@ -1894,9 +2004,9 @@
       if (invokeForm && !invokeForm.read && !(methods?.items || []).some((method) => method.key === invokeForm.key)) invokeForm = undefined;
       const items = (methods?.items || []).map((method) => methodItem(method, methods));
       for (const [isStatic, heading] of [[false, "Instance methods"], [true, "Static methods"]]) group(heading, items.filter((_, index) => !!methods.items[index].isStatic === isStatic));
-      if (!managedSnapshot?.object) empty.textContent = "Methods could not be loaded for this selection. Try again.";
-      else if (methods?.status === "loading") empty.textContent = "Loading methods…";
-      else if (methods?.status === "error") empty.textContent = "Methods could not be loaded. Try again.";
+      if (!managedSnapshot?.object) empty.textContent = "Select an element to see its methods.";
+      else if (methods?.status === "loading") empty.textContent = "Loading methods\u2026";
+      else if (methods?.status === "error") empty.textContent = "Couldn't load methods.";
       else if (methods?.status !== "ready") empty.textContent = "Methods not loaded.";
       else empty.textContent = query ? "No matching methods." : "No methods found.";
       if ((methods?.status === "loading" && items.length) || methods?.status === "error" || (methods?.page && !methods.page.complete)) {
@@ -1910,7 +2020,7 @@
     }
     else if (sidebarTab === "fields") {
       const rows = [...managedRows(true), ...managedRows(true, { rows: managedSnapshot?.bindingObjects, scope: BINDING_SCOPE }), ...managedRows(true, { rows: managedSnapshot?.stylingObjects, scope: STYLING_SCOPE })];
-      for (const [isStatic, heading] of fieldGroups) group(heading, rows.filter((row) => !!row.isStatic === isStatic)); empty.textContent = query ? "No matching fields." : "No fields loaded.";
+      for (const [isStatic, heading] of fieldGroups) group(heading, rows.filter((row) => !!row.isStatic === isStatic)); empty.textContent = query ? "No matching fields." : managedSnapshot?.object ? "No fields loaded." : "Select an element to see its fields.";
     } else if (selectedProperties?.process) {
       const process = selectedProperties.process, entry = nodes.get(selected), exe = entry?.node.info.processName || entry?.node.info.name || process.ProcessName?.value || "";
       const name = WtkTreeLabels.legacyProcessLabel(exe);
@@ -2011,7 +2121,7 @@
         group(heading, rows);
         if (heading === ".NET" && sidebarShowAll && !query && managedSnapshot?.readRemaining && !sidebarCollapsed[".NET"]) { const row = document.createElement("tr"), cell = document.createElement("td"); cell.colSpan = 3; cell.append(managedButton("Read remaining", () => post("managedReadRemaining"))); row.append(cell); body.append(row); }
       }
-      empty.textContent = query ? "No matching properties." : !sidebarShowAll && basicProperties ? "Nothing in the Basic view applies to this object. Show all properties to pin rows, or reset the Basic view." : "No properties loaded.";
+      empty.textContent = query ? "No matching properties." : !sidebarShowAll && basicProperties ? "No pinned properties apply. Show all properties or reset the Basic view." : "No properties loaded.";
     }
     empty.hidden = count > 0;
     for (const [id, field, title] of [["sidebar-copy-chain", "chain", "Copy the label chain from the process down to this object"], ["sidebar-copy-code", "code", "Copy a Python snippet that resolves this object with from_label"]]) {
@@ -2091,7 +2201,7 @@
   });
   let standardLocatorRequested;
   const requestStandardLocator = () => {
-    if (!propertiesView || sidebarTab !== "properties" || !sidebarShowAll || !selected || !selectedProperties || suggestion || standardLocatorRequested === selected || tutorialView) return;
+    if (!propertiesView || sidebarTab !== "properties" || !sidebarShowAll || !selected || !selectedProperties || !locatorEligible() || suggestion || standardLocatorRequested === selected || tutorialView) return;
     standardLocatorRequested = selected;
     post("generateLocator", { nodeId: selected });
   };
@@ -2137,13 +2247,13 @@
     hasDetails = false;
     selecting = true;
     detailsError = "";
+    detailsFailure = undefined;
+    detailsGone = false;
+    disclosureChoice = {};
     const entry = nodes.get(nodeId);
-    const info = entry.node.info;
+    renderProvisional(nodeId);
     if (entry.root) {
       selecting = false;
-      element("selection-name").textContent = `Process: ${info.name}, PID ${info.processId}, ${entry.children.children.length} windows`;
-      element("selection-type").textContent = "Process";
-      selectionIcon(nodeId);
       post("select", { nodeId });
       locatorState("idle");
       element("generate").disabled = true;
@@ -2153,11 +2263,6 @@
       renderStatus();
       return;
     }
-    element("selection-name").textContent =
-      info.name || info.automationId || entry.name || info.className || info.controlType;
-    element("selection-type").textContent = info.controlType;
-    setIcon(element("selection-icon"), info.controlType);
-    selectionIcon(nodeId);
     renderDefinitions({ state: "loading" });
     locatorState("idle");
     highlightable = true;
@@ -2394,8 +2499,7 @@
     clearProperties();
     post("selectionRemoved");
     rememberExpanded();
-    element("selection-name").textContent = "No object selected";
-    element("selection-type").textContent = "Select a control to inspect its properties.";
+    renderIdentity(undefined, "", "", undefined);
     element("object-preview").hidden = true;
     renderStatus();
   };
@@ -2478,11 +2582,9 @@
   const renderHighlight = () => {
     const button = element("highlight");
     button.disabled = !hasDetails || !highlightable;
-    element("properties-highlight").disabled = button.disabled;
-    button.title =
-      hasDetails && !highlightable
-        ? "Nothing to highlight: this object has no on-screen rectangle. It may be hidden, collapsed, not laid out yet or in a minimized window."
-        : "";
+    button.title = !hasDetails
+      ? (selected && !detailsError ? "Waiting for object details." : "")
+      : !highlightable ? "This object isn't visible on screen." : "";
   };
   // The locator is generated only on request: it can take 20+ seconds in a large application.
   // States: idle (offer the button), generating (spinner), ready (the locator), or idle again with
@@ -2493,17 +2595,18 @@
     const idle = state === "idle";
     // Once the locator is shown the button/progress row has nothing to hold, so it must not leave a gap.
     element("locator-slot").hidden = state === "ready";
-    // "Select a window descendant" can never succeed by retrying, so it is only a note.
-    const permanent = idle && !!reason && /^Select a window descendant/i.test(reason);
-    element("generate").hidden = !idle || permanent;
+    element("generate").hidden = !idle;
     element("locator-busy").hidden = state !== "generating";
-    element("locator-result").hidden = !(state === "ready" || !!reason);
+    // The reason is technical: the tooltip keeps it, the group says what happened.
+    element("locator-failure").hidden = !(idle && reason);
+    element("locator-failure").title = idle && reason ? reason : "";
+    element("locator-result").hidden = state !== "ready";
     element("locator-actions").hidden = state !== "ready";
     element("generate").disabled = !idle;
     element("generate-label").textContent = reason ? "Try again" : "Generate suggested locator";
     if (state !== "ready") {
       element("badge").hidden = true;
-      element("code").textContent = reason || "";
+      element("code").textContent = "";
       element("locator-result").title = "";
     }
     for (const id of ["copy", "add"]) element(id).disabled = state !== "ready";
@@ -2594,17 +2697,21 @@
     post("showOtherApps", { enabled: showOtherApps });
   });
   element("generate").addEventListener("click", () => {
-    if (!selected) return;
+    if (!selected || !locatorEligible()) return;
+    // Asking for a locator shows it, even in a folded group.
+    disclosureChoice.locator = true;
+    setDisclosure("locator", true);
     locatorState("generating");
     post("generateLocator", { nodeId: selected });
   });
   element("copy").addEventListener("click", () =>
     post("copy", { text: element("code").textContent }),
   );
+  // The host adds only the locator it suggested for this object; a stale request is refused there.
   element("add").addEventListener("click", () => {
-    if (suggestion) post("addToPage");
+    if (suggestion && selected) post("addToPage", { nodeId: selected, code: suggestion.code });
   });
-  for (const id of ["highlight", "properties-highlight"]) element(id).addEventListener("click", () => {
+  element("highlight").addEventListener("click", () => {
     if (selected) post("highlight", { nodeId: selected });
   });
   element("tree").addEventListener("keydown", (event) => {
@@ -2651,6 +2758,8 @@
   // font): measured from the elements themselves, so the Objects pane gets everything else by default.
   let detailsMin = 260;
   const fitDetails = () => {
+    // Nothing to measure while the Properties view shows the selection: the pane is not laid out.
+    if (ownerElsewhere()) return;
     const edges = (node) => {
       const style = window.getComputedStyle(node);
       return ["paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth"].reduce((sum, name) => sum + (parseFloat(style[name]) || 0), 0);
@@ -2659,7 +2768,7 @@
     const gap = parseFloat(window.getComputedStyle(heading).columnGap) || 0;
     const headingNeed = edges(heading) + title.offsetWidth + (highlight.offsetWidth ? gap + highlight.offsetWidth : 0);
     const panel = element("locator-panel");
-    const locatorNeed = panel.offsetWidth ? edges(panel) + element("generate").offsetWidth : 0;
+    const locatorNeed = panel.offsetWidth ? edges(panel) + edges(element("locator-body")) + element("generate").offsetWidth : 0;
     detailsMin = Math.max(260, Math.ceil(Math.max(headingNeed, locatorNeed) + edges(pane)));
     workspace.style.setProperty("--details-min", detailsMin + "px");
   };
@@ -2669,6 +2778,8 @@
   let treeWidthDragging = false;
   /** Shows the chosen width, clamped to the window as it is now; the chosen width itself is kept as it was. */
   const applySplit = () => {
+    // The tree has the whole panel while the Properties view shows the selection; the chosen width waits.
+    if (ownerElsewhere()) return undefined;
     if (narrow.matches || treeWidth === undefined) {
       workspace.style.removeProperty("--tree-width");
       delete workspace.dataset.split;
@@ -2762,7 +2873,22 @@
       resetSplit();
     }
   });
-  element("show-properties").addEventListener("click", () => post("showProperties"));
+  element("show-properties").addEventListener("click", () => {
+    element("show-properties-error").hidden = true;
+    post("showProperties");
+  });
+  /** Gives the selection to the Properties view while it is visible (and not during the tutorial), or takes it back. */
+  const applyOwner = () => {
+    if (propertiesView) return;
+    const elsewhere = propertiesShown && !tutorialView;
+    if (elsewhere === document.body.classList.contains("properties-visible")) return;
+    // Focus inside the part about to be hidden returns to the selected row, or the filter.
+    if (elsewhere && document.activeElement && element("details").contains?.(document.activeElement))
+      (nodes.get(selected)?.row || element("search")).focus?.({ preventScroll: true });
+    document.body.classList.toggle("properties-visible", elsewhere);
+    if (elsewhere) element("show-properties-error").hidden = true;
+    else { fitDetails(); applySplit(); }
+  };
   element("upgrade-package").addEventListener("click", () => vscode.postMessage({ type: "upgradePackage" }));
   window.addEventListener("message", (event) => {
     const message = event.data;
@@ -2775,9 +2901,16 @@
       return;
     }
     if (message.type === "roots") element("upgrade-package").hidden = true;
-    if (message.type === "propertiesVisibility") { if (!propertiesView) element("properties-pane").hidden = message.visible; return; }
+    if (message.type === "propertiesVisibility") { propertiesShown = message.visible; applyOwner(); return; }
+    if (message.type === "propertiesOpenFailed") { if (!propertiesView && !ownerElsewhere()) element("show-properties-error").hidden = false; return; }
     if (message.type === "pickedObjectGone") {
-      if (message.nodeId === selected) { revealNote = "The picked object no longer exists. Pick it again."; hint(""); if (propertiesView) { element("properties-view-status").textContent = revealNote; element("properties-view-status").hidden = false; } }
+      if (message.nodeId === selected) {
+        detailsGone = true;
+        if (!hasDetails) { detailsError = "gone"; selecting = false; }
+        else if (propertiesView) { element("properties-view-status").dataset.tone = ""; element("properties-view-status").textContent = "This object is gone. Pick it again."; element("properties-view-status").hidden = false; }
+        else { revealNote = "This object is gone. Pick it again."; hint(""); }
+        renderStatus();
+      }
       return;
     }
     if (message.type === "selectionCleared") {
@@ -2786,13 +2919,12 @@
       hasDetails = false;
       selecting = false;
       clearProperties();
-      element("selection-name").textContent = "No object selected";
-      element("selection-type").textContent = "Select a control to inspect its properties.";
+      renderIdentity(undefined, "", "", undefined);
       element("object-preview").hidden = true;
       renderStatus();
       return;
     }
-    if (message.type === "selectionPending") { if (message.keep && selected && (message.previousNodeId || message.nodeId) === selected) { propertiesNodeId = message.nodeId; inputSelection = message.nodeId; focusSelected(message.nodeId); return; } heldManaged = undefined; testRecoveryPlace = undefined; if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").dataset.tone = ""; element("properties-view-status").textContent = "Loading properties\u2026"; element("properties-view-status").hidden = false; clearProperties(); suggestion = undefined; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderStatus(); return; }
+    if (message.type === "selectionPending") { if (message.keep && selected && (message.previousNodeId || message.nodeId) === selected) { propertiesNodeId = message.nodeId; inputSelection = message.nodeId; focusSelected(message.nodeId); return; } heldManaged = undefined; testRecoveryPlace = undefined; if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true; clearProperties(); suggestion = undefined; detailsError = ""; detailsFailure = undefined; detailsGone = false; if (message.nodeId !== selected) disclosureChoice = {}; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderProvisional(message.nodeId); locatorState("idle"); renderHighlight(); renderStatus(); return; }
     if (message.type === "progress") {
       if (!message.done && message.completed === 0 && message.target === "tree")
         element("enumeration-status").hidden = true;
@@ -2813,6 +2945,7 @@
       document.body.inert = dimmed;
       element("pick").classList.toggle("tour-lit", message.tutorial ? message.tutorial.spyTarget === "pick" : !!message.spyLit);
       renderTutorial(message.tutorial);
+      applyOwner();
     } else if (message.type === "rootIcons") {
       rootIcons = message.icons;
       for (const entry of nodes.values()) rootIcon(entry);
@@ -2919,9 +3052,7 @@
         "all-properties",
       ])
         table(id, {});
-      element("selection-name").textContent = "No object selected";
-      element("selection-type").textContent =
-        "Select a control to inspect its properties.";
+      renderIdentity(undefined, "", "", undefined);
       setIcon(element("selection-icon"), "");
       selectionIcon(undefined);
       locatorState("idle");
@@ -3087,6 +3218,7 @@
       hasDetails = true;
       selecting = false;
       detailsError = "";
+      detailsGone = false;
       selectedProperties = message.properties;
       const info = message.properties.info;
       const isWpf = isManaged(message.properties.source);
@@ -3104,30 +3236,15 @@
       element("wpf-uia-group").hidden = !isWpf || !message.properties.uiaMapped;
       element("wpf-uia-group").open = false;
       table("wpf-uia-properties", message.properties.uiaMapped ? { "Control type": info.controlType, "Class name": message.properties.uia?.properties?.ClassName, Patterns: info.patterns?.join(", ") || "Not loaded", ...message.properties.uia?.properties } : {});
-      element("selection-name").textContent =
-        info.name || info.automationId || nodes.get(message.nodeId)?.name || info.className || info.controlType;
-      element("selection-type").textContent = [
-        info.controlType,
-        info.frameworkId,
-      ]
-        .filter(Boolean)
-        .join(" · ");
-      element("properties-selection-name").textContent = element("selection-name").textContent;
-      element("properties-selection-type").textContent = element("selection-type").textContent;
-      const treeRoute = [];
-      for (let entry = nodes.get(message.nodeId); entry && treeRoute.length < 64; entry = nodes.get(entry.parentId)) treeRoute.unshift(entry.node);
-      let route = (message.properties.ancestors?.length ? message.properties.ancestors : treeRoute.slice(0, -1)).filter((node) => node.info.controlType !== "Process");
-      const windowIndex = route.findIndex((node) => node.info.controlType === "Window" || node.windowNode);
-      if (windowIndex > 0) route = route.slice(windowIndex);
-      const label = (node) => node.info.name || (node.source === "wpf" && node.info.className) || node.info.controlType || node.info.automationId;
-      const path = route.length > 3 ? [route[0], "…", ...route.slice(-2)] : route;
-      const pathText = path.map((node) => typeof node === "string" ? node : label(node)).join(" › ");
-      element("properties-selection-path").textContent = pathText;
-      element("selection-path").textContent = pathText ? pathText + " › " : "";
-      const own = document.createElement("span"); own.className = "selection-path-own"; own.textContent = element("selection-name").textContent;
-      element("selection-path").append(own);
-      setIcon(element("selection-icon"), info.controlType);
-      selectionIcon(message.nodeId);
+      if (selectionKind() === "process" && nodes.has(message.nodeId)) renderProvisional(message.nodeId);
+      else {
+        setIcon(element("selection-icon"), info.controlType, String(message.properties.properties?.ClrFullClassName || "").split(/[.+]/).pop());
+        selectionIcon(message.nodeId);
+        renderIdentity(message.nodeId,
+          info.name || info.automationId || nodes.get(message.nodeId)?.name || info.className || info.controlType,
+          [info.controlType, info.frameworkId].filter(Boolean).join(" \u00b7 "),
+          message.properties.ancestors);
+      }
       highlightable = !!info.rect;
       renderHighlight();
       table("properties", { Name: nodes.get(message.nodeId)?.name || info.name,
@@ -3204,12 +3321,15 @@
       revealNote = "";
       if (failureTarget === "details") { detailsFailure = message.failure; hasDetails = false; selecting = false; dropTestRecovery(); } else treeFailure = message.failure;
       if (propertiesView && failureTarget === "details") renderObjectPreview(undefined, undefined);
-      if (propertiesView) { element("properties-view-status").dataset.tone = "error"; element("properties-view-status").textContent = message.failure ? message.failure.title + " " + message.failure.nextStep : message.message; element("properties-view-status").hidden = false; if (message.failure) element("properties-view-status").append(" ", failureButtons(message.failure)); }
-      if (failureTarget === "details") detailsError = message.message || message.failure?.title || "Could not inspect this element.";
+      // A failed read is said once, by the view that shows the selected object; a tree failure stays in Spy.
+      const details = failureTarget === "details";
+      if (details) detailsError = message.message || message.failure?.title || "Couldn't read this object.";
       else treeError = message.message || message.failure?.title || "Could not load the Spy tree.";
       failureTarget = undefined;
-      hint(message.failure ? message.failure.title + " " + message.failure.nextStep : message.message);
-      if (message.failure) { element("hint").dataset.tone = "error"; element("hint").append(" ", failureButtons(message.failure)); }
+      if (!details && !propertiesView) {
+        hint(message.failure ? message.failure.title + " " + message.failure.nextStep : message.message);
+        if (message.failure) { element("hint").dataset.tone = "error"; element("hint").append(" ", failureButtons(message.failure)); }
+      } else hint("");
       renderStatus();
     }
   });

@@ -370,7 +370,7 @@ function extraView(extra: ExtraStep): TourView {
     },
     spyProperties: {
       title: "Inspect Properties",
-      text: "The Preview stays here in Spy. The Properties view follows your selection in the right sidebar; after the tour, use Show properties here if the view is hidden.",
+      text: "The Properties view follows your selection in the right sidebar, with its preview, properties, fields and methods. While it is open, Spy shows only the tree. After the tour, use Open Properties here if the view is closed.",
       spyTarget: "properties-pane",
     },
     spyDefinitions: {

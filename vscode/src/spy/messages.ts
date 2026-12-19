@@ -40,8 +40,10 @@ export type SpyRequest =
   | { type: "treeMore"; nodeId: string; pageToken: string }
   | { type: "tour"; action: (typeof SPY_TOUR_ACTIONS)[number] }
   | {
-      type: "pick" | "stopPick" | "refresh" | "addToPage" | "chooseApp";
+      type: "pick" | "stopPick" | "refresh" | "chooseApp";
     }
+  /** Adds the suggested locator to a page; `nodeId` and `code` name the selection and suggestion the user saw, so a stale request is refused. */
+  | { type: "addToPage"; nodeId: string; code: string }
   | {
       type: "ready";
       showOtherApps?: boolean;
@@ -71,7 +73,10 @@ export type SpyResponse =
   | { type: "managedReadComplete" }
   | { type: "helperReadResult"; nodeId: string; name: string; value?: string | boolean | null; error?: string }
   | { type: "compatibilityBlocked"; message: string; label: string }
+  /** Whether the Properties view is visible and ready, so it shows the selected object instead of Spy. */
   | { type: "propertiesVisibility"; visible: boolean }
+  /** Open Properties could not reveal the view; Spy keeps showing the selected object. */
+  | { type: "propertiesOpenFailed" }
   | { type: "pickedObjectGone"; nodeId: string }
   | { type: "selectionCleared" }
   | { type: "selectionPending"; nodeId: string; keep?: boolean; previousNodeId?: string }
@@ -199,11 +204,16 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
       ? { type: message.type, enabled: message.enabled }
       : undefined;
   if (
-    ["pick", "stopPick", "refresh", "addToPage", "chooseApp"].includes(String(message.type))
+    ["pick", "stopPick", "refresh", "chooseApp"].includes(String(message.type))
   )
     return {
-      type: message.type as "pick" | "stopPick" | "refresh" | "addToPage" | "chooseApp",
+      type: message.type as "pick" | "stopPick" | "refresh" | "chooseApp",
     };
+  if (message.type === "addToPage")
+    return typeof message.nodeId === "string" && message.nodeId.length > 0 && message.nodeId.length <= 512 &&
+      typeof message.code === "string" && message.code.length > 0 && message.code.length <= 100000
+      ? { type: "addToPage", nodeId: message.nodeId, code: message.code }
+      : undefined;
   if (message.type === "select" && typeof message.nodeId === "string" && message.nodeId.length <= 512) {
     const path = parseSelectionPath(message.path);
     return path
