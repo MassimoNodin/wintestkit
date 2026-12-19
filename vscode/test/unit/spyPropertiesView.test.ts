@@ -164,7 +164,10 @@ describe("Properties during test recovery", () => {
     expect(view.text("#sidebar-rows")).toBe(rows);
     expect(view.text("#properties-view-status")).not.toContain("Loading properties");
     view.send({ type: "selectionPending", nodeId: "border", keep: true });
-    expect(view.text("#properties-view-status")).toContain("Loading properties");
+    // Another object: one status, in the selected object's section, while its details load.
+    expect(view.hiddenReason("#details-loading")).toBeUndefined();
+    expect(view.text("#details-phase")).toContain("Loading object details");
+    expect(view.text("#properties-view-status")).toBe("");
     expect(view.errors).toEqual([]);
   });
 });
@@ -216,17 +219,18 @@ describe("Properties sidebar controls", () => {
 });
 
 describe("Properties sidebar visibility", () => {
-  it("shows its placeholder, and nothing else, before anything is selected", () => {
+  it("shows one padded prompt, and nothing else, before anything is selected", () => {
     const view = open("properties-view");
     expect(view.posts).toContainEqual(expect.objectContaining({ type: "propertiesReady" }));
     view.send({ type: "tour", dim: false, spyLit: false }, { type: "state", appRunning: true, hasProject: true }, { type: "roots", nodes: [windowNode] });
-    expect(view.hiddenReason("#properties-empty")).toBeUndefined();
-    expect(view.text("#properties-empty")).toContain("Select an object to inspect its properties.");
-    expect(view.visible("#sidebar-inspector")).toBe(false);
-    expect(view.visible("#sidebar-search")).toBe(false);
+    expect(view.hiddenReason("#details-empty")).toBeUndefined();
+    expect(view.text("#details-empty-title")).toBe("No object selected");
+    expect(view.text("#details-empty-description")).toBe("Select an object in Spy or use Pick element.");
+    for (const selector of ["#details-heading", "#selection-summary", "#definitions-group", "#locator-panel", "#object-preview", "#sidebar-inspector", "#sidebar-search", "#details-footer"])
+      expect(view.visible(selector), selector).toBe(false);
     // The harness proves a stylesheet rule can hide: the Spy panel's own widgets are not part of the sidebar.
     expect(view.hiddenReason("#tree-pane")).toContain("display:none");
-    expect(view.hiddenReason("#properties-pane")).toBeUndefined();
+    expect(view.doc.querySelector("#properties-empty")).toBeNull();
     expect(view.errors).toEqual([]);
   });
 
@@ -236,7 +240,7 @@ describe("Properties sidebar visibility", () => {
     for (const selector of ["#sidebar-tab-properties", "#sidebar-tab-fields", "#sidebar-tab-methods", "#sidebar-search", "#sidebar-mode", "#sidebar-rows tr[data-name]", "#object-preview"]) {
       expect(view.hiddenReason(selector), selector).toBeUndefined();
     }
-    expect(view.visible("#properties-empty")).toBe(false);
+    expect(view.visible("#details-empty")).toBe(false);
     expect(view.doc.querySelector("#sidebar-description")).toBeNull();
     expect(view.doc.body.textContent).not.toContain("Select a row to see its description");
     expect(view.names().length).toBeGreaterThan(0);
@@ -255,33 +259,56 @@ describe("Properties sidebar visibility", () => {
 });
 
 describe("Spy panel visibility", () => {
-  it("keeps the tree, selection summary and locator, and points to the sidebar for properties", () => {
+  it("shows the selected object beside the tree, without the tables, and ends it with Open Properties", () => {
     const view = open("spy-view");
     expect(view.posts).toContainEqual(expect.objectContaining({ type: "ready" }));
     expect(view.hiddenReason("#tree-pane")).toBeUndefined();
     expect(view.hiddenReason("#details-empty")).toBeUndefined();
-    expect(view.hiddenReason("#properties-elsewhere")).toBeUndefined();
-    expect(view.text("#properties-elsewhere")).toContain("Properties are shown in the right sidebar.");
+    expect(view.hiddenReason("#show-properties")).toBeUndefined();
     view.send(...hostSession());
-    for (const selector of ["#selection-summary", "#selection-name", "#definitions-group", "#locator-panel", "#generate", "#tree"]) {
+    for (const selector of ["#details-heading", "#selection-summary", "#selection-name", "#definitions-group", "#locator-panel", "#generate", "#tree", "#splitter", "#show-properties"]) {
       expect(view.hiddenReason(selector), selector).toBeUndefined();
     }
-    expect(view.text("#selection-name")).toBe('WPFObject("contentSite")');
-    // The sidebar owns the property list and the preview; the panel must not repeat either.
-    for (const selector of ["#sidebar-inspector", "#sidebar-search", "#sidebar-rows", "#object-preview", "#preview-element", "#preview-context", "#properties-empty", "#managed-panel", "#property-groups"]) {
+    expect(view.text("#show-properties")).toContain("Open Properties");
+    expect(view.doc.querySelector("#show-properties .codicon-symbol-property")).not.toBeNull();
+    // The footer is pinned below the scrolling section, the last thing in the pane.
+    expect(view.doc.querySelector("#details")?.lastElementChild?.id).toBe("details-footer");
+    // Properties owns the property list and the preview; the panel must not repeat either.
+    for (const selector of ["#sidebar-inspector", "#sidebar-search", "#sidebar-rows", "#object-preview", "#preview-element", "#preview-context", "#managed-panel", "#property-groups"]) {
       expect(view.visible(selector), selector).toBe(false);
     }
     expect(view.errors).toEqual([]);
   });
 
-  it("hides the properties pane while the sidebar is visible and restores it when it is not", () => {
+  it("keeps only the tree, full width, while Properties shows the selected object", () => {
     const view = open("spy-view");
-    view.send({ type: "propertiesVisibility", visible: true });
-    expect(view.hiddenReason("#properties-pane")).toContain("hidden");
-    expect(view.visible("#properties-elsewhere")).toBe(false);
+    view.send(...hostSession(), { type: "propertiesVisibility", visible: true });
+    expect(view.doc.body.classList.contains("properties-visible")).toBe(true);
+    for (const selector of ["#details", "#splitter", "#selection-summary", "#show-properties"])
+      expect(view.hiddenReason(selector), selector).toContain("display:none");
+    expect(view.hiddenReason("#tree-pane")).toBeUndefined();
+    expect(css).toMatch(/body\.spy-view\.properties-visible #workspace,\s*body\.spy-view\.properties-visible #workspace\[data-split="custom"\] \{\s*grid-template-columns: minmax\(0, 1fr\);/);
     view.send({ type: "propertiesVisibility", visible: false });
-    expect(view.hiddenReason("#properties-pane")).toBeUndefined();
-    expect(view.hiddenReason("#properties-elsewhere")).toBeUndefined();
+    for (const selector of ["#details", "#splitter", "#selection-summary", "#show-properties"])
+      expect(view.hiddenReason(selector), selector).toBeUndefined();
+    // Nothing was read again: the section came back from what Spy already had.
+    expect(view.posts.filter((post) => post.type === "select")).toEqual([]);
+    expect(view.errors).toEqual([]);
+  });
+
+  it("opens Properties from the footer and says so plainly when it can't", () => {
+    const view = open("spy-view");
+    view.send(...hostSession());
+    view.doc.querySelector<HTMLButtonElement>("#show-properties")!.click();
+    expect(view.posts.at(-1)).toEqual({ type: "showProperties" });
+    expect(view.visible("#show-properties-error")).toBe(false);
+    view.send({ type: "propertiesOpenFailed" });
+    expect(view.hiddenReason("#show-properties-error")).toBeUndefined();
+    expect(view.text("#show-properties-error")).toBe("Couldn't open Properties. Try again.");
+    view.doc.querySelector<HTMLButtonElement>("#show-properties")!.click();
+    expect(view.visible("#show-properties-error")).toBe(false);
+    view.send({ type: "propertiesOpenFailed" }, { type: "propertiesVisibility", visible: true }, { type: "propertiesVisibility", visible: false });
+    expect(view.visible("#show-properties-error")).toBe(false);
     expect(view.errors).toEqual([]);
   });
 });
@@ -356,49 +383,58 @@ describe("Properties sidebar acceptance", () => {
     expect(css).toContain('content: "\\25B8"');
   });
 
-  it("3.1 puts the live preview first in the sidebar and keeps it out of the Spy panel", () => {
+  it("3.1 keeps the live preview in the selected object's section, folded, and out of the Spy panel", () => {
     const sidebar = open("properties-view");
-    expect(sidebar.doc.querySelector(".properties-scroll")?.firstElementChild?.id).toBe("properties-selection");
     sidebar.send(...hostSession());
+    const order = ["#details-heading", "#selection-summary", "#definitions-group", "#locator-panel", "#object-preview", "#sidebar-inspector"].map((selector) => sidebar.doc.querySelector(selector)!);
+    for (let index = 1; index < order.length; index++)
+      expect(order[index - 1].compareDocumentPosition(order[index]) & sidebar.dom.window.Node.DOCUMENT_POSITION_FOLLOWING, order[index].id).toBeTruthy();
+    expect(sidebar.visible("#preview-content")).toBe(false);
     (sidebar.doc.querySelector("#preview-toggle") as HTMLButtonElement).click();
     for (const selector of ["#object-preview", "#preview-element", "#preview-context", "#preview-retry", "#object-preview-status"]) expect(sidebar.hiddenReason(selector), selector).toBeUndefined();
     expect(sidebar.text("#preview-element")).toBe("Element");
-    expect(sidebar.text("#preview-context")).toBe("In App context");
-    expect(sidebar.text("#object-preview-status")).toContain("No preview");
+    expect(sidebar.text("#preview-context")).toBe("In window");
+    expect(sidebar.text("#object-preview-status")).toBe("No preview available.");
     const panel = open("spy-view");
     panel.send(...hostSession());
     expect(panel.visible("#object-preview")).toBe(false);
     expect(sidebar.errors.concat(panel.errors)).toEqual([]);
   });
 
-  it("shows the selected path, definitions and a persistent folded preview", () => {
+  it("shows the selected path once, its definitions, and a persistent folded preview", () => {
     const deep = [windowNode, { ...borderNode, nodeId: "skip", info: { controlType: "Pane", name: "Skipped" } }, { ...borderNode, nodeId: "parent1", info: { controlType: "Pane", name: "Credentials" } }, { ...borderNode, nodeId: "parent2", source: "wpf", info: { controlType: "Pane", className: "StackPanel", name: "" } }];
     const selection = { type: "selected", nodeId: "presenter", properties: { ...presenterProperties, ancestors: deep } };
     const definition = { id: "def", file: "page.py", line: 1, qualname: "Page.item", pages: [], pageCount: 1 };
     for (const surface of ["properties-view", "spy-view"] as const) {
       const view = open(surface);
-      view.send(selection);
-      expect(view.text("#properties-selection-name")).toBe(view.text("#selection-name"));
-      expect(view.text("#properties-selection-type")).toBe(view.text("#selection-type"));
-      expect(view.text("#properties-selection-path")).toBe("Fixture › … › Credentials › StackPanel");
-      expect(view.text("#selection-path")).toBe("Fixture › … › Credentials › StackPanel › " + view.text("#selection-name"));
+      view.send(...hostSession().slice(0, 5), selection);
+      const crumbs = (kind: string) => [...view.doc.querySelectorAll(`#selection-path .crumb-${kind} > span:not(.codicon)`)].map((part) => part.textContent);
+      const name = view.text("#selection-name");
+      // The app name, then the last two parents: the full route is the tooltip.
+      expect(crumbs("wide")).toEqual(["Fixture", "\u2026", "Credentials", "StackPanel", name]);
+      expect(crumbs("narrow")).toEqual(["Fixture", "\u2026", "StackPanel", name]);
+      expect(view.doc.querySelector("#selection-path")?.getAttribute("title")).toBe(["Fixture", "Skipped", "Credentials", "StackPanel", name].join(" \u203a "));
+      expect(view.text("#selection-type")).toBe("Pane");
       view.send({ ...selection, properties: { ...selection.properties, ancestors: [...deep.slice(0, -1), { ...deep[3], source: "uia", info: { ...deep[3].info, controlType: "Pane" } }] } });
-      expect(view.text("#properties-selection-path")).toContain("Pane");
+      expect(crumbs("wide")).toContain("Pane");
       view.send(selection);
-      expect(view.text("#add-label")).toBe("Add to page…");
-      expect((view.doc.querySelector("#properties-open-definition") as HTMLElement).hidden).toBe(true);
+      expect(view.text("#add-label")).toBe("Add to page\u2026");
       view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [definition] });
-      expect(view.text("#add-label")).toBe("Add to another page…");
+      expect(view.text("#add-label")).toBe("Add to another page\u2026");
       expect(view.doc.querySelector("#add")?.classList.contains("secondary")).toBe(true);
-      const button = view.doc.querySelector(surface === "spy-view" ? "#selection-open-definition" : "#properties-open-definition") as HTMLButtonElement;
-      expect(button.hidden).toBe(false); button.click();
+      // One way to open a definition: its own row in Defined in pages.
+      const row = view.doc.querySelector<HTMLButtonElement>("#definitions-list button.definition")!;
+      expect(view.hiddenReason(row)).toBeUndefined();
+      expect(row.getAttribute("aria-label")).toContain("Open definition");
+      row.click();
       expect(view.posts).toContainEqual({ type: "openDefinition", id: "def", index: 0 });
+      expect(view.text("#definitions-note")).toBe("1");
       view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [] });
-      expect(button.hidden).toBe(true);
-      expect(view.text("#add-label")).toBe("Add to page…");
+      expect(view.text("#definitions-note")).toBe("Not defined");
+      expect(view.text("#add-label")).toBe("Add to page\u2026");
+      (view.doc.querySelector("#highlight") as HTMLButtonElement).click();
+      expect(view.posts).toContainEqual({ type: "highlight", nodeId: "presenter" });
       if (surface === "properties-view") {
-        (view.doc.querySelector("#properties-highlight") as HTMLButtonElement).click();
-        expect(view.posts).toContainEqual({ type: "highlight", nodeId: "presenter" });
         const toggle = view.doc.querySelector("#preview-toggle") as HTMLButtonElement;
         expect(toggle.getAttribute("aria-expanded")).toBe("false");
         toggle.click();
@@ -1358,7 +1394,7 @@ describe("Win32 window rows", () => {
     expect(view.visible("#properties-view-status")).toBe(false);
     view.send({ type: "propertiesLoading", nodeId: "edit", loading: true });
     expect(view.visible("#properties-view-status")).toBe(true);
-    expect(view.text("#properties-view-status")).toContain("Reading all UI Automation properties");
+    expect(view.text("#properties-view-status")).toContain("Reading more properties");
     view.send({ type: "allProperties", nodeId: "edit", properties: fullUia }, { type: "propertiesLoading", nodeId: "edit", loading: false });
     expect(view.visible("#properties-view-status")).toBe(false);
     // A result for another object changes nothing.
@@ -1931,7 +1967,7 @@ describe("Basic view pins", () => {
     view.send({ ...basicState, basicProperties: [] });
     expect(view.names()).toEqual([]);
     expect(view.visible("#sidebar-empty")).toBe(true);
-    expect(view.text("#sidebar-empty")).toContain("Nothing in the Basic view");
+    expect(view.text("#sidebar-empty")).toContain("No pinned properties apply.");
     expect(view.errors).toEqual([]);
   });
 
@@ -2461,15 +2497,38 @@ describe("review fixes for the Spy and Properties webviews", () => {
     expect(types(sidebar.posts).filter((type) => ["selectionRemoved", "expandedPaths", "refreshChildren", "expand", "treeMore", "treeAttach", "select"].includes(type))).toEqual([]);
   });
 
-  it("does not offer Try again for the permanent window reason, and still does for others", () => {
+  it("hides the locator for a window and offers Try again, with the reason in the tooltip, for an element", () => {
     const view = open("spy-view");
     view.send({ type: "selected", nodeId: "win", properties: { source: "wpf", info: windowNode.info, properties: {} } });
     view.send({ type: "suggestionUnavailable", nodeId: "win", reason: "Select a window descendant to generate an element locator" });
-    expect(view.doc.querySelector<HTMLElement>("#generate")!.hidden).toBe(true);
-    expect(view.text("#code")).toContain("Select a window descendant");
-    view.send({ type: "suggestionUnavailable", nodeId: "win", reason: "Timed out" });
-    expect(view.doc.querySelector<HTMLElement>("#generate")!.hidden).toBe(false);
-    expect(view.text("#generate-label")).toBe("Try again");
+    expect(view.visible("#locator-panel")).toBe(false);
+    expect(view.doc.body.textContent).not.toContain("Select a window descendant");
+    const element = open("spy-view");
+    element.send(...hostSession());
+    element.send({ type: "suggestionUnavailable", nodeId: "presenter", reason: "Timed out" });
+    expect(element.hiddenReason("#locator-failure")).toBeUndefined();
+    expect(element.text("#locator-failure")).toBe("Couldn't generate a locator.");
+    expect(element.doc.querySelector("#locator-failure")?.getAttribute("title")).toBe("Timed out");
+    expect(element.hiddenReason("#generate")).toBeUndefined();
+    expect(element.text("#generate-label")).toBe("Try again");
+  });
+
+  it("asks for no locator for a process or window, even with Show all properties on", () => {
+    for (const nodeId of ["win"]) {
+      const view = open("spy-view", { sidebarShowAll: true });
+      view.send(...hostSession().slice(0, 4), { type: "selectionPending", nodeId }, { type: "selected", nodeId, properties: { source: "wpf", info: windowNode.info, properties: {}, ancestors: [] } });
+      (view.doc.querySelector("#generate") as HTMLButtonElement).click();
+      expect(view.posts.filter((post) => post.type === "generateLocator")).toEqual([]);
+      expect(view.visible("#locator-panel")).toBe(false);
+      expect(view.visible("#highlight")).toBe(true);
+      expect(view.visible("#definitions-group")).toBe(true);
+    }
+    const sidebar = open("properties-view", { sidebarShowAll: true });
+    sidebar.send(...hostSession().slice(0, 4), { type: "selectionPending", nodeId: "win" }, { type: "selected", nodeId: "win", properties: { source: "wpf", info: windowNode.info, properties: {}, ancestors: [] } });
+    expect(sidebar.posts.filter((post) => post.type === "generateLocator")).toEqual([]);
+    const element = open("properties-view", { sidebarShowAll: true });
+    element.send(...hostSession());
+    expect(element.posts.filter((post) => post.type === "generateLocator").length).toBeGreaterThan(0);
   });
 
   it("says which application is not running when no roots are listed", () => {
@@ -2681,8 +2740,8 @@ describe("managed sidebar layout regressions", () => {
   });
   it("lets the page scroll the Properties view in a narrow panel, so no inner box captures the sticky rows", () => {
     const view = open("properties-view", { sidebarShowAll: true }); view.send(...hostSession());
-    view.doc.querySelector("#details")!.classList.add("inspector-narrow");
-    for (const selector of ["#details .inspector-columns", "#properties-pane"]) {
+    // Every box between the page and the table: the tabs and group headings stick to the page itself.
+    for (const selector of ["#workspace", "#details", "#details-scroll", "#properties-pane", "#sidebar-inspector"]) {
       const style = view.dom.window.getComputedStyle(view.doc.querySelector(selector)!);
       expect([selector, style.overflowY || style.overflow]).toEqual([selector, "visible"]);
       expect([selector, style.display]).toEqual([selector, "block"]);
@@ -2769,7 +2828,9 @@ describe("managed sidebar layout regressions", () => {
     expect(link.textContent).toContain('3 fields'); expect(link.closest('tr')!.querySelector('td')!.textContent).toBe(''); link.click();
     expect(scrolls[0]?.getAttribute('data-name')).toBe('Root');
     const parent = view.doc.querySelector<HTMLElement>('[data-name="Root"]')!;
-    expect(parent.style.getPropertyValue('--sticky-top')).toBe('31px'); expect(parent.style.scrollMarginTop).toBe('31px');
+    // Below the sticky tabs (22px here) and the group heading (31px).
+    expect(parent.style.getPropertyValue('--sticky-top')).toBe('53px'); expect(parent.style.scrollMarginTop).toBe('53px');
+    expect(view.doc.querySelector<HTMLElement>('#sidebar-table')!.style.getPropertyValue('--tabs-height')).toBe('22px');
     expect(parent.textContent).toContain('3 fields'); expect(view.headings()).not.toContain('Static fields');
     for (const name of ['_same (A)', '_same (B)', '_top (A)', '_top (B)', 'Static']) expect(view.names()).toContain(name);
     expect(view.doc.querySelector('[data-name="Static"] .sidebar-kind-slot')).toBeNull(); expect(tooltip(view, 'Static')).toContain('Kind: Static field');
@@ -2795,5 +2856,109 @@ describe("Process properties", () => {
     expect(view.headings()).toContain("Standard");
     expect(view.headings()).not.toContain("Process");
     expect(view.errors).toEqual([]);
+  });
+});
+
+describe("One home for the selected object", () => {
+  const failed = (view: ReturnType<typeof open>) => view.send(
+    { type: "progress", taskId: 7, target: "details", nodeId: "presenter", done: true, failed: true },
+    { type: "error", message: "inspect.properties timed out", failure: { title: "Couldn't read this object.", nextStep: "Make sure Fixture is open, then try again.", actions: ["retry", "details"], actionLabels: { retry: "Try again", details: "Details" }, failureId: "f1" } },
+  );
+
+  it("shows a failed read once, in the owning view, on the error surface with its recovery actions", () => {
+    for (const surface of ["properties-view", "spy-view"] as const) {
+      const view = open(surface);
+      view.send(...hostSession().slice(0, 5), { type: "selectionPending", nodeId: "presenter" });
+      expect(view.hiddenReason("#details-loading")).toBeUndefined();
+      expect(view.text("#details-phase")).toBe("Loading object details…");
+      failed(view);
+      expect(view.visible("#details-loading")).toBe(false);
+      const status = view.doc.querySelector<HTMLElement>("#details-empty")!;
+      expect(view.hiddenReason(status)).toBeUndefined();
+      expect(status.dataset.tone).toBe("error");
+      expect(view.text("#details-empty-title")).toBe("Couldn't read this object.");
+      expect(view.text("#details-empty-description")).toContain("Make sure Fixture is open, then try again.");
+      expect(view.doc.body.textContent).not.toContain("timed out");
+      // The known identity stays; Highlight waits for details.
+      expect(view.hiddenReason("#selection-summary")).toBeUndefined();
+      expect(view.doc.querySelector<HTMLButtonElement>("#highlight")!.disabled).toBe(true);
+      const buttons = [...status.querySelectorAll("button")];
+      expect(buttons.map((button) => button.textContent)).toEqual(["Try again", "Details"]);
+      expect(buttons[0].querySelector(".codicon-refresh")).not.toBeNull();
+      for (const selector of ["#definitions-group", "#locator-panel", "#object-preview", "#sidebar-inspector"])
+        expect(view.visible(selector), selector).toBe(false);
+      expect(view.text("#hint")).toBe("");
+      expect(view.text("#properties-view-status")).toBe("");
+      expect(view.errors).toEqual([]);
+    }
+  });
+
+  it("says plainly when there is no project, and keeps quiet about a stopped app Spy already explains", () => {
+    const view = open("properties-view");
+    view.send({ type: "state", appRunning: true, hasProject: false }, { type: "roots", nodes: [windowNode] });
+    expect(view.text("#details-empty-title")).toBe("Nothing to inspect yet");
+    expect(view.text("#details-empty-description")).toBe("Open a WinTestKit project, then pick an element.");
+    const stopped = open("properties-view");
+    stopped.send({ type: "state", appRunning: false, hasProject: true }, { type: "roots", nodes: [] });
+    expect(stopped.text("#details-empty-title")).toBe("No object selected");
+    expect(stopped.visible("#details-empty-description")).toBe(false);
+  });
+
+  it("uses the copy sheet for page matches", () => {
+    const view = open("spy-view");
+    view.send(...hostSession().slice(0, 5), { type: "selected", nodeId: "presenter", properties: presenterProperties });
+    view.send({ type: "definitions", nodeId: "presenter", state: "loading" });
+    expect(view.text("#definitions-status")).toBe("Checking your pages…");
+    view.send({ type: "definitions", nodeId: "presenter", state: "unavailable", reason: "RPC failed" });
+    expect(view.text("#definitions-status")).toBe("Couldn't check your pages.");
+    expect(view.doc.querySelector("#definitions-status")?.getAttribute("title")).toBe("RPC failed");
+    view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [], errors: [], pageCount: 0 });
+    expect(view.text("#definitions-status")).toBe("This project has no pages.");
+    expect(view.text("#definitions-note")).toBe("No pages");
+    view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [], errors: [{ message: "bad" }], pageCount: 3 });
+    expect(view.text("#definitions-status")).toBe("Not defined in any page. Couldn't read 1 page file.");
+    view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [], errors: [], pageCount: 3, appRunning: false });
+    expect(view.text("#definitions-status")).toBe("Start Fixture to check your pages.");
+    // A stale answer for another object changes nothing.
+    view.send({ type: "definitions", nodeId: "border", state: "loading" });
+    expect(view.text("#definitions-status")).toBe("Start Fixture to check your pages.");
+  });
+
+  it("hands the selected object over without reading it again, keeping the filter, expansion and focus in the tree", () => {
+    const view = open("spy-view");
+    view.send(...hostSession());
+    const search = view.doc.querySelector<HTMLInputElement>("#search")!;
+    view.type(search, "content");
+    const highlight = view.doc.querySelector<HTMLButtonElement>("#highlight")!;
+    highlight.focus();
+    const before = view.posts.length;
+    view.send({ type: "propertiesVisibility", visible: true });
+    expect(view.doc.activeElement?.closest("#details")).toBeNull();
+    expect(view.doc.activeElement === search || view.doc.activeElement?.closest('[data-node-id="presenter"]')).toBeTruthy();
+    expect(search.value).toBe("content");
+    expect(view.doc.querySelector('[data-node-id="border"]')?.getAttribute("aria-expanded")).toBe("true");
+    view.send({ type: "propertiesVisibility", visible: false });
+    expect(view.text("#selection-name")).not.toBe("");
+    expect(view.posts.slice(before).filter((post) => ["select", "generateLocator", "treeWidth"].includes(post.type as string))).toEqual([]);
+  });
+
+  it("writes no split while Properties owns the object, and measures again on return", () => {
+    const view = open("spy-view");
+    view.send(...hostSession(), { type: "propertiesVisibility", visible: true });
+    const workspace = view.doc.querySelector<HTMLElement>("#workspace")!;
+    workspace.style.removeProperty("--details-min");
+    view.dom.window.dispatchEvent(new view.dom.window.Event("resize"));
+    expect(workspace.style.getPropertyValue("--details-min")).toBe("");
+    view.send({ type: "propertiesVisibility", visible: false });
+    expect(workspace.style.getPropertyValue("--details-min")).toBe("260px");
+  });
+
+  it("lays the section out for 300px with a container query and keeps the tabs on top", () => {
+    const flat = css.replace(/\s+/g, " ");
+    expect(flat).toContain(".sheet { background: var(--surface); container-type: inline-size; }");
+    expect(flat).toMatch(/@container \(max-width: 359px\) \{ \.identity-line \{ display: block; \} #selection-type \{ display: block;/);
+    expect(flat).toMatch(/\.crumb > \.crumb-wide \{ display: none; \}/);
+    expect(flat).toMatch(/\.tabs-holder \{[^}]*position: sticky; top: 0;/);
+    expect(flat).toMatch(/\.sidebar-table \.sidebar-group th \{[^}]*top: var\(--tabs-height, 0px\)/);
   });
 });

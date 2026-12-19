@@ -60,6 +60,8 @@ describe("Spy tutorial webview", () => {
       document: { body: { classList: { toggle: vi.fn() }, inert: false } },
       element: () => ({ classList: { toggle: vi.fn() } }),
       renderTutorial: (view: unknown) => { context.tutorialView = view; },
+      // Spy keeps the selected object while the tutorial points at it, whoever owns it otherwise.
+      applyOwner: vi.fn(),
       window: { addEventListener: (_type: string, handler: typeof receive) => { receive = handler; } },
     };
     const start = script.indexOf('  window.addEventListener("message",');
@@ -73,6 +75,7 @@ describe("Spy tutorial webview", () => {
     expect(context.selecting).toBe(false);
     expect(context.treeError).toBe("");
     expect(renderStatus).toHaveBeenCalledOnce();
+    expect(context.applyOwner).toHaveBeenCalledOnce();
     receive({ data: { type: "progress", taskId: 1, done: false } });
     expect(progress).not.toHaveBeenCalled();
     receive({ data: { type: "tour" } });

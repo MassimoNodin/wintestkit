@@ -77,7 +77,9 @@ export async function retryRevealBusy<T>(work: () => Promise<T>, live: () => boo
 
 
 /** The only requests the Properties side panel may send; it mirrors the tree and must never drive it. */
-const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "openPreview", "retryPreview", "showProperties", "tour", "select", "highlight", "openDefinition", "upgradePackage"]);
+const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "tour", "select", "highlight", "openDefinition", "upgradePackage"]);
+/** How long Open Properties waits for the view to be visible and ready before saying it could not open it. */
+const PROPERTIES_OPEN_TIMEOUT_MS = 5000;
 const PROPERTIES_HISTORY_LIMIT = 2000;
 // 2 s, 4 s, 8 s, then every 10 s: about two minutes in all.
 const DETAILS_RETRY_LIMIT = 13;
@@ -106,6 +108,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   /** The user hid or closed the sidebar after seeing it, so Spy must leave it alone until they show it again. */
   private propertiesDismissed = false;
   private propertiesHistory: SpyResponse[] = [];
+  /** Open Properties requests waiting for the view to be visible and ready. */
+  private propertiesWaiters: (() => void)[] = [];
   private currentPreview?: Extract<SpyResponse, { type: "objectPreview" }>;
   private currentTour?: Extract<SpyResponse, { type: "tour" }>;
   private previewRevision = 0;
@@ -438,13 +442,16 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.propertiesSubscriptions = [
       view.webview.onDidReceiveMessage((value) => {
         const message = parseSpyRequest(value);
-        if (!message) return;
+        // A view that was closed meanwhile can still report ready; it no longer shows anything.
+        if (!message || this.propertiesView !== view || this.disposed) return;
         if (message.type === "propertiesReady") {
           this.propertiesReady = true;
           if (this.currentTour) void view.webview.postMessage(this.currentTour);
           for (const item of this.propertiesHistory) void view.webview.postMessage(item);
           if (this.currentPreview) void view.webview.postMessage(this.currentPreview);
           if (this.managedSnapshot) void view.webview.postMessage(this.managedSnapshot);
+          // Only now can Spy give the selected object to it.
+          this.postPropertiesVisibility();
         } else if (message.type === "errorAction" || message.type.startsWith("managed") || PROPERTIES_REQUESTS.has(message.type)) void this.safe(() => this.handle(message));
       }),
       view.onDidChangeVisibility(() => {
@@ -512,8 +519,38 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       this.keepaliveTimer = setInterval(() => void this.managedInspector?.keepalive(), 60_000);
     }
   }
+  /** Whether the Properties view is visible and has its content: only then does it show the selected object instead of Spy. */
+  private propertiesShown(): boolean {
+    return !!this.propertiesView?.visible && this.propertiesReady;
+  }
   private postPropertiesVisibility(): void {
-    this.post({ type: "propertiesVisibility", visible: !!this.propertiesView?.visible });
+    const visible = this.propertiesShown();
+    if (visible) for (const resolve of this.propertiesWaiters.splice(0)) resolve();
+    this.post({ type: "propertiesVisibility", visible });
+  }
+  /**
+   * Open Properties: reveals and focuses the view wherever it is docked, through its own focus command (never a
+   * layout toggle, and Spy is not focused again). Spy keeps the selected object until the view is visible and ready;
+   * when that does not happen, Spy says so and stays usable.
+   */
+  private async showProperties(): Promise<void> {
+    this.propertiesDismissed = false;
+    let opened = true;
+    try {
+      await vscode.commands.executeCommand("wintestkit.properties.focus");
+    } catch (error) {
+      opened = false;
+      this.log.error(`Could not show the Properties view: ${String(error)}`);
+    }
+    if (opened && !this.propertiesShown()) {
+      let timer: NodeJS.Timeout | undefined;
+      await new Promise<void>((resolve) => {
+        this.propertiesWaiters.push(resolve);
+        timer = setTimeout(resolve, PROPERTIES_OPEN_TIMEOUT_MS);
+      });
+      clearTimeout(timer);
+    }
+    if (!this.disposed && !this.propertiesShown()) this.post({ type: "propertiesOpenFailed" });
   }
   private currentProject(): Project | undefined {
     const uri = vscode.window.activeTextEditor?.document.uri;
@@ -2059,8 +2096,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     if (message.type === "expandedPaths") { this.expandedPaths = message.paths; return; }
     if (message.type === "showProperties") {
-      if (this.propertiesView) this.propertiesView.show?.(true);
-      else await vscode.commands.executeCommand("wintestkit.properties.focus");
+      // Waiting for the view to appear must not hold up the messages behind this one.
+      void this.showProperties();
       return;
     }
     if (message.type === "propertiesReady") return;
@@ -2199,11 +2236,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       return;
     }
     if (message.type === "addToPage") {
-      if (this.suggestion)
-        await vscode.commands.executeCommand(
-          "wintestkit.spy.addToPage",
-          this.suggestion,
-        );
+      // Only the suggestion for the object selected now: a request from before another pick or a newer suggestion is stale.
+      const suggestion = this.suggestion;
+      if (suggestion && message.nodeId === this.selectedNodeId && message.code === suggestion.code)
+        await vscode.commands.executeCommand("wintestkit.spy.addToPage", suggestion);
       return;
     }
     const nodeId = "nodeId" in message ? message.nodeId : undefined;
@@ -2688,6 +2724,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     clearInterval(this.processTimer);
     this.unbind();
     this.disposed = true;
+    for (const resolve of this.propertiesWaiters.splice(0)) resolve();
     [...this.subscriptions, ...this.viewSubscriptions, ...this.propertiesSubscriptions].forEach((subscription) =>
       subscription.dispose(),
     );

@@ -89,9 +89,12 @@ describe("Spy message contract", () => {
       expect(parseSpyRequest(invalid)).toBeUndefined();
   });
   it("does not accept caller-controlled suggestion code for insertion", () => {
+    // The node and code only name what the view showed; the host inserts its own suggestion.
     expect(
-      parseSpyRequest({ type: "addToPage", suggestion: { code: "unsafe" } }),
-    ).toEqual({ type: "addToPage" });
+      parseSpyRequest({ type: "addToPage", nodeId: "n1", code: "Element()", suggestion: { code: "unsafe" } }),
+    ).toEqual({ type: "addToPage", nodeId: "n1", code: "Element()" });
+    for (const request of [{}, { nodeId: "n1" }, { code: "Element()" }, { nodeId: "", code: "Element()" }, { nodeId: "n1", code: "" }, { nodeId: 1, code: "Element()" }])
+      expect(parseSpyRequest({ type: "addToPage", ...request })).toBeUndefined();
   });
   it("accepts a Basic view request only for a group-qualified key and a boolean", () => {
     expect(parseSpyRequest({ type: "basicProperty", key: "Standard/Enabled", pinned: true, x: 1 })).toEqual({

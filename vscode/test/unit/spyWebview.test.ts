@@ -44,7 +44,9 @@ it("rebuilds expanded branches and clears old selections when roots are replaced
   expect(posts.map((post) => (post as { type: string }).type)).toEqual(["propertiesReady"]);
   send({ type: "selected", nodeId: "old-child", properties: { source: "wpf", info: child("old-child").info, properties: {} } });
   send({ type: "objectPreview", nodeId: "old-child", reason: "Inspector session ended. Reconnecting" });
-  expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toContain("Reconnecting");
+  // The status says it plainly; the host's technical reason stays in the tooltip.
+  expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toBe("No preview available.");
+  expect(dom.window.document.querySelector("#object-preview-status")?.getAttribute("title")).toContain("Reconnecting");
   send({ type: "roots", nodes: [root("new")] });
   expect(dom.window.document.querySelector('[data-node-id="old-child"]')).toBeNull();
   send({ type: "children", nodeId: "new", nodes: [child("new-child")], expanded: true });
@@ -53,7 +55,7 @@ it("rebuilds expanded branches and clears old selections when roots are replaced
   send({ type: "objectPreview", nodeId: "new-child", reason: "Capture unavailable. Retry." });
   expect(dom.window.document.querySelector('[data-node-id="new-child"]')).not.toBeNull();
   expect(dom.window.document.querySelector("#selection-name")?.textContent).toBe("Save");
-  expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toContain("Retry");
+  expect(dom.window.document.querySelector("#object-preview-status")?.getAttribute("title")).toContain("Retry");
   dom.window.close();
 });
 
@@ -124,8 +126,13 @@ it("groups windows and keeps process rows when windows change", () => {
   posts.length = 0;
   (process.querySelector(".label") as HTMLButtonElement).click();
   expect(posts).toEqual([{ type: "select", nodeId: "process:42" }]);
-  expect(doc.querySelector("#selection-name")?.textContent).toBe("Process: Fixture, PID 42, 2 windows");
-  expect((doc.querySelector("#generate") as HTMLButtonElement).disabled).toBe(true);
+  expect(doc.querySelector("#selection-name")?.textContent).toBe("Fixture");
+  expect(doc.querySelector("#selection-type")?.textContent).toBe("Process \u00b7 2 windows");
+  // A process has no path, Highlight, definitions or locator.
+  expect((doc.querySelector("#selection-path") as HTMLElement).hidden || doc.querySelector("#selection-path")?.textContent === "").toBe(true);
+  expect((doc.querySelector("#highlight") as HTMLElement).hidden).toBe(true);
+  expect((doc.querySelector("#definitions-group") as HTMLElement).hidden).toBe(true);
+  expect((doc.querySelector("#locator-panel") as HTMLElement).hidden).toBe(true);
   (process.querySelector(".toggle") as HTMLButtonElement).click();
   const search = doc.querySelector("#search") as HTMLInputElement; search.value = "Second"; search.dispatchEvent(new dom.window.Event("input"));
   expect(process.getAttribute("aria-expanded")).toBe("true");
@@ -339,23 +346,29 @@ it("does not reconcile ambiguous WPF sibling identities", () => {
 });
 
 
-it("places the live preview first in the sidebar and gates it to that surface", () => {
+it("keeps the preview in Properties and gives Spy the tree alone while Properties shows the object", () => {
   const html = readFileSync("media/spy/spy.html", "utf8");
   const css = readFileSync("media/spy/spy.css", "utf8");
-  expect(css).toContain("body.spy-view #object-preview { display: none !important; }");
+  expect(css).toMatch(/body\.spy-view #properties-pane,\s*body\.spy-view #object-preview \{\s*display: none !important;/);
+  expect(css).toMatch(/body\.spy-view\.properties-visible #splitter,\s*body\.spy-view\.properties-visible #details \{\s*display: none !important;/);
   for (const surface of ["spy-view", "properties-view"]) {
     const dom = new JSDOM(html.replace("{{viewClass}}", surface), { runScripts: "outside-only" });
     const posts: unknown[] = [];
     Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posts.push(message) }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
     dom.window.eval(readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8"));
     const doc = dom.window.document;
-    expect(doc.querySelector(".properties-scroll")?.firstElementChild?.id).toBe("properties-selection");
+    // One section: heading, identity, definitions, locator and preview come before the tabs.
+    const sheet = doc.querySelector("#selection-sheet")!;
+    expect(sheet.compareDocumentPosition(doc.querySelector("#sidebar-inspector")!) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(sheet.contains(doc.querySelector("#object-preview"))).toBe(true);
     const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
     send({ type: "propertiesVisibility", visible: true });
-    expect((doc.querySelector("#properties-pane") as HTMLElement).hidden).toBe(surface === "spy-view");
+    expect(doc.body.classList.contains("properties-visible")).toBe(surface === "spy-view");
     send({ type: "propertiesVisibility", visible: false });
-    expect((doc.querySelector("#properties-pane") as HTMLElement).hidden).toBe(false);
-    send({ type: "selected", nodeId: "a", properties: { info: { controlType: "Button", name: "A" }, properties: {} } });
+    expect(doc.body.classList.contains("properties-visible")).toBe(false);
+    send({ type: "roots", nodes: [{ nodeId: "w", source: "uia", hasChildren: true, info: { controlType: "Window", name: "App", processId: 42 } }] });
+    send({ type: "children", nodeId: "w", nodes: [{ nodeId: "a", source: "uia", hasChildren: false, info: { controlType: "Button", name: "A" } }], expanded: true });
+    send({ type: "selected", nodeId: "a", properties: { info: { controlType: "Button", name: "A" }, properties: {}, ancestors: [] } });
     send({ type: "objectPreview", nodeId: "a", reason: "Unavailable" });
     expect((doc.querySelector("#object-preview") as HTMLElement).hidden).toBe(surface !== "properties-view");
     if (surface === "properties-view") {
@@ -641,20 +654,20 @@ it.each(["spy-view", "properties-view"])("shows gone element actions in %s", (su
   send({ type: "progress", taskId: 1, target: "details", nodeId: "gone", done: true, failed: true });
   send({ type: "objectPreview", nodeId: "gone", reason: "No preview: the element is gone." });
   send({ type: "error", message: "This element is gone (its window may have closed).", failure: { title: "This element is gone (its window may have closed).", nextStep: "Refresh the Spy tree or pick the element again.", actions: ["refresh", "pickAgain"], actionLabels: { refresh: "Refresh", pickAgain: "Pick again" }, failureId: "gone" } });
-  const target = dom.window.document.querySelector(surface === "spy-view" ? "#details-empty" : "#properties-view-status")!;
-  expect(target.textContent).toContain("This element is gone");
-  const footer = dom.window.document.querySelector("#hint")!;
-  expect(footer.textContent).toContain("Refresh the Spy tree or pick the element again.");
-  expect([...footer.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Refresh", "Pick again"]);
+  // Said once, in the section that shows the selected object, in plain words with the host's recovery actions.
+  const target = dom.window.document.querySelector("#details-empty")!;
+  expect((target as HTMLElement).hidden).toBe(false);
+  expect(target.textContent).toContain("This object is gone. Pick it again.");
+  expect(target.textContent).not.toContain("Try again");
+  expect(dom.window.document.querySelector("#hint")?.textContent).not.toContain("gone");
   const buttons = [...target.querySelectorAll("button")];
   expect(buttons.map(button => button.textContent)).toEqual(["Refresh", "Pick again"]);
   buttons.forEach(button => button.click());
   expect(posts).toContainEqual({ type: "errorAction", action: "refresh", failureId: "gone" });
   expect(posts).toContainEqual({ type: "errorAction", action: "pickAgain", failureId: "gone" });
+  expect(dom.window.document.querySelector("#properties-view-status")?.textContent).toBe("");
   if (surface === "properties-view") {
-    expect(dom.window.document.querySelector<HTMLElement>("#properties-empty")!.hidden).toBe(true);
-    expect(dom.window.document.querySelector<HTMLElement>("#details-empty")!.hidden).toBe(true);
-    expect(dom.window.document.querySelector("#object-preview-status")?.textContent).not.toContain("This element is gone");
+    expect((dom.window.document.querySelector("#object-preview") as HTMLElement).hidden).toBe(true);
   }
   send({ type: "roots", nodes: [] });
   expect(dom.window.document.querySelector("#hint")?.textContent).not.toContain("This element is gone");
@@ -732,9 +745,9 @@ it("shows the locator each listed definition is bound to and opens its declarati
   expect(posts.at(-1)).toEqual({ type: "openDefinition", id: rightRoot.id, index: 1 });
   const keywords = [...rows[0].querySelectorAll<HTMLButtonElement>("button.definition-override")];
   expect(keywords.map((button) => button.textContent)).toEqual([
-    "root= written at main.py:12",
-    "root= written at main.py:12",
-    "window= written at other.py:3",
+    "Open root= in main.py:12",
+    "Open root= in main.py:12",
+    "Open window= in other.py:3",
   ]);
   keywords[1].click();
   expect(posts.at(-1)).toEqual({ type: "openDefinition", id: suggestion.id, index: 0, target: "override" });

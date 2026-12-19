@@ -788,11 +788,13 @@ describe("Spy view bridge", () => {
       expect(properties.show).not.toHaveBeenCalled();
       expect(focusCalls()).toEqual([]);
       fixture.receive({ type: "showProperties" });
-      await vi.waitFor(() => expect(properties.show).toHaveBeenCalledWith(true));
+      // Open Properties runs the view's own focus command, which also opens a closed container.
+      await vi.waitFor(() => expect(focusCalls()).toEqual(["wintestkit.properties.focus"]));
       properties.view.visible = true; properties.changed();
       properties.view.visible = false; properties.changed();
       await select(fixture, "three");
-      expect(properties.show).toHaveBeenCalledTimes(1);
+      expect(focusCalls()).toEqual(["wintestkit.properties.focus"]);
+      expect(fixture.sent.some((message: { type: string }) => message.type === "propertiesOpenFailed")).toBe(false);
       fixture.provider.dispose();
     });
     it("gives up after three seconds when the focus command hangs and never tries again", async () => {
@@ -851,6 +853,8 @@ describe("Spy view bridge", () => {
     onDidDispose: (callback: () => void) => { dispose = callback; return { dispose() {} }; } };
     const registration = mocks.providerRegistrations.find(([id]) => id === "wintestkit.properties")!;
     await (registration[1] as vscode.WebviewViewProvider).resolveWebviewView(view as unknown as vscode.WebviewView, {} as never, {} as never);
+    // Visible but not ready yet: Spy keeps the selected object until Properties can show it.
+    expect(fixture.sent).not.toContainEqual({ type: "propertiesVisibility", visible: true });
     receive({ type: "propertiesReady" });
     expect(sent).toContainEqual(expect.objectContaining({ type: "selected", nodeId: "save" }));
     expect(mocks.request.mock.calls.filter(([method]) => method === "inspect.properties")).toHaveLength(before);
@@ -858,7 +862,12 @@ describe("Spy view bridge", () => {
     view.visible = false; visibility();
     expect(fixture.sent.at(-1)).toEqual({ type: "propertiesVisibility", visible: false });
     fixture.receive({ type: "showProperties" });
-    await vi.waitFor(() => expect(show).toHaveBeenCalledWith(true));
+    await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("wintestkit.properties.focus"));
+    view.visible = true; visibility();
+    expect(fixture.sent.at(-1)).toEqual({ type: "propertiesVisibility", visible: true });
+    await Promise.resolve();
+    expect(fixture.sent).not.toContainEqual({ type: "propertiesOpenFailed" });
+    expect(show).not.toHaveBeenCalled();
     fixture.receive({ type: "select", nodeId: "next" });
     await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: "selected", nodeId: "next" })));
     fixture.serverChanged("stopped");
@@ -1702,36 +1711,24 @@ describe("Spy view bridge", () => {
       fixture.provider.dispose();
     });
   });
-  it("separates properties from the selection summary, definitions and locator", () => {
+  it("puts the selected object in one shared section above the property tabs", () => {
     const html = readFileSync("media/spy/spy.html", "utf8");
-    const css = readFileSync("media/spy/spy.css", "utf8");
-    const selection = html.slice(
-      html.indexOf('id="selection-main"'),
-      html.indexOf('id="properties-pane"'),
-    );
-    const properties = html.slice(html.indexOf('id="properties-pane"'));
-    for (const id of [
-      "selection-summary",
-      "definitions-group",
-      "locator-panel",
-    ])
-      expect(selection).toContain(`id="${id}"`);
+    const selection = html.slice(html.indexOf('id="selection-sheet"'), html.indexOf('id="properties-pane"'));
+    const properties = html.slice(html.indexOf('id="properties-pane"'), html.indexOf('id="details-footer"'));
+    const order = ["details-heading", "selection-summary", "definitions-group", "locator-panel", "object-preview"].map((id) => selection.indexOf(`id="${id}"`));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(selection).not.toContain('id="property-groups"');
-    for (const id of [
-      "property-groups",
-      "properties",
-      "state-properties",
-      "geometry-properties",
-      "automation-properties",
-      "all-properties",
-    ])
+    for (const id of ["sidebar-inspector", "property-groups", "properties", "state-properties", "geometry-properties", "automation-properties", "all-properties"])
       expect(properties).toContain(`id="${id}"`);
     expect(properties).not.toContain('id="definitions-group"');
-    expect(css).toContain(
-      "grid-template-columns: minmax(0, 1fr) minmax(0, 1fr)",
-    );
-    expect(css).toContain("#details.inspector-narrow .inspector-columns");
-    expect(css).not.toContain("container-type:");
+    // The duplicates of the old two-place layout are gone.
+    for (const id of ["properties-selection", "properties-elsewhere", "properties-empty", "selection-open-definition", "properties-open-definition", "properties-highlight", "selection-main"])
+      expect(html).not.toContain(`id="${id}"`);
+    const footer = html.slice(html.indexOf('id="details-footer"'));
+    expect(footer).toContain('id="show-properties"');
+    expect(footer).toContain("codicon-symbol-property");
+    expect(footer).toContain("Open Properties");
   });
   it("keeps the scope control visible without any scope text", () => {
     const script = readFileSync("media/spy/spy.js", "utf8");
@@ -2304,6 +2301,32 @@ describe("Spy view bridge", () => {
       const next = await openProperties();
       expect(next.sent).not.toContainEqual(locator);
       expect(next.sent).not.toContainEqual(mapped);
+      fixture.provider.dispose();
+    });
+
+    it("adds the shown locator from Properties and ignores a stale Add", async () => {
+      const suggestion = { helpers: [], code: "Button('AutomationId', 'save')", unique: true };
+      mocks.request.mockImplementation(async (method: string) => {
+        if (method === "inspect.properties") return { info: { name: "Save", controlType: "Button" }, properties: {}, ancestors: [] };
+        if (method === "inspect.definitions") return { definitions: [], errors: [], pageCount: 1 };
+        if (method === "suggest.locator") return suggestion;
+      });
+      const fixture = await select();
+      const props = await openProperties();
+      props.receive({ type: "generateLocator", nodeId: "control" });
+      await vi.waitFor(() => expect(props.sent).toContainEqual({ type: "suggestion", nodeId: "control", suggestion }));
+      const adds = () => mocks.command.mock.calls.filter(([name]) => name === "wintestkit.spy.addToPage");
+      props.receive({ type: "addToPage", nodeId: "control", code: "Element()" });
+      props.receive({ type: "addToPage", nodeId: "other", code: suggestion.code });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(adds()).toHaveLength(0);
+      props.receive({ type: "addToPage", nodeId: "control", code: suggestion.code });
+      await vi.waitFor(() => expect(adds()).toEqual([["wintestkit.spy.addToPage", suggestion]]));
+      fixture.receive({ type: "select", nodeId: "other" });
+      await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "selected", nodeId: "other" })));
+      props.receive({ type: "addToPage", nodeId: "control", code: suggestion.code });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(adds()).toHaveLength(1);
       fixture.provider.dispose();
     });
 
@@ -4351,6 +4374,7 @@ describe("Spy view bridge", () => {
       const status = { textContent: "" };
       const context = {
         previewMode: mode,
+        selectionKind: () => "element",
         previewImages: undefined as unknown,
         preview: {
           elementDataUrl: "data:image/webp;base64," + webp,
@@ -4363,7 +4387,7 @@ describe("Spy view bridge", () => {
       runInNewContext(script.slice(start, stop) + "\nrenderObjectPreview(preview);", context);
       expect(image.src).toBe(mode === "context" ? context.preview.windowDataUrl : context.preview.elementDataUrl);
       expect(image.hidden).toBe(false);
-      expect(status.textContent).toBe("Live capture." + (mode === "context" ? " The object is outlined in red." : ""));
+      expect(status.textContent).toBe(mode === "context" ? "The object is outlined in red." : "");
       expect(context.previewImages).not.toHaveProperty("capturedAt");
     });
     const select = async (preview: () => Promise<unknown>) => {

@@ -337,11 +337,15 @@ describe("introduction clients", () => {
     expect(spy.element("definitions-pane").classList.contains("tutorial-spotlight")).toBe(false);
   });
 
-  it.each([560, 900])("stacks narrow inspector columns at width %s without a stacking context", (width) => {
+  it("spotlights the selected object instead of a Properties pane Spy does not show", () => {
     const spy = client("spy");
-    spy.element("details").clientWidth = width;
+    spy.element("details").clientWidth = 560;
+    (spy.element("properties-pane") as unknown as { getClientRects: () => unknown[] }).getClientRects = () => [];
     spy.send({ type: "tour", dim: false, spyLit: true, tutorial: { ...tour, phase: "extras", step: "spyProperties", spyTarget: "properties-pane" } });
-    expect(spy.element("details").classList.contains("inspector-narrow")).toBe(width <= 560);
+    expect(spy.element("details").classList.contains("tutorial-spotlight")).toBe(true);
+    expect(spy.element("properties-pane").classList.contains("tutorial-spotlight")).toBe(false);
+    // The section reflows with a container query; the tutorial no longer restacks it.
+    expect(spy.element("details").classList.contains("inspector-narrow")).toBe(false);
   });
 
   it("moves the feature spotlight and keeps tutorial navigation working", () => {
@@ -373,16 +377,16 @@ describe("introduction clients", () => {
     const spy = client("spy");
     expect(spy.element("property-groups").hidden).toBe(true);
     expect(spy.element("definitions-group").hidden).toBe(true);
-    expect(spy.element("properties-empty").hidden).toBe(false);
+    expect(spy.element("details-empty").hidden).toBe(false);
     spy.send({ type: "selected", nodeId: "pane", properties: { info: { name: "VS Code", controlType: "Pane" }, properties: {} } });
     expect(spy.element("property-groups").hidden).toBe(false);
     expect(spy.element("definitions-group").hidden).toBe(false);
-    expect(spy.element("properties-empty").hidden).toBe(true);
+    expect(spy.element("details-empty").hidden).toBe(true);
     expect(spy.element("properties").children.length).toBeGreaterThan(0);
     spy.send({ type: "roots", nodes: [] });
     expect(spy.element("property-groups").hidden).toBe(true);
     expect(spy.element("definitions-group").hidden).toBe(true);
-    expect(spy.element("properties-empty").hidden).toBe(false);
+    expect(spy.element("details-empty").hidden).toBe(false);
   });
 
   describe("Spy tutorial card", () => {
@@ -954,8 +958,11 @@ describe("introduction clients", () => {
       generate(page);
       page.send({ type: "suggestionUnavailable", nodeId: "control", reason: "pipe closed" });
       expect(page.element("locator-busy").hidden).toBe(true);
-      expect(page.element("locator-result").hidden).toBe(false);
-      expect(page.element("code").textContent).toBe("pipe closed");
+      // Plain words in the group; the technical reason only in the tooltip.
+      expect(page.element("locator-result").hidden).toBe(true);
+      expect(page.element("locator-failure").hidden).toBe(false);
+      expect(page.element("locator-failure").title).toBe("pipe closed");
+      expect(page.element("code").textContent).toBe("");
       expect(page.element("locator-slot").hidden).toBe(false);
       expect(page.element("generate").hidden).toBe(false);
       expect(page.element("generate").disabled).toBe(false);
@@ -1000,7 +1007,7 @@ describe("introduction clients", () => {
       page.send({ type: "objectPreview", nodeId: "control", preview: { elementDataUrl: element, windowDataUrl: context } });
       expect(page.element("object-preview-image").src).toBe(element);
       expect(page.element("object-preview-image").hidden).toBe(false);
-      expect(page.element("object-preview-status").textContent).toContain("Live capture");
+      expect(page.element("object-preview-status").textContent).toBe("");
       click(page, "preview-context");
       expect(page.element("object-preview-image").src).toBe(context);
       expect(page.element("object-preview-status").textContent).toContain("outlined in red");
@@ -1055,12 +1062,14 @@ describe("introduction clients", () => {
       select(page);
       page.send({ type: "objectPreview", nodeId: "control", reason: "The window cannot be captured." });
       expect(page.element("object-preview-image").hidden).toBe(true);
-      expect(page.element("object-preview-status").textContent).toBe("The window cannot be captured.");
+      expect(page.element("object-preview-status").textContent).toBe("No preview available.");
+      expect(page.element("object-preview-status").title).toBe("The window cannot be captured.");
       page.send({ type: "objectPreview", nodeId: "control", preview: {
         elementDataUrl: "https://example.test/a.png", windowDataUrl: context,
       }, reason: "Unsafe image." });
       expect(page.element("object-preview-image").hidden).toBe(true);
-      expect(page.element("object-preview-status").textContent).toBe("Unsafe image.");
+      expect(page.element("object-preview-status").textContent).toBe("No preview available.");
+      expect(page.element("object-preview-status").title).toBe("Unsafe image.");
     });
   });
 

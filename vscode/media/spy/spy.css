@@ -334,56 +334,6 @@ summary {
         transform: rotate(360deg);
     }
 }
-.pane-loading {
-    flex: 1;
-    min-width: 0;
-    text-align: right;
-}
-.pane-loading > span {
-    display: block;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    color: var(--muted);
-    font-size: 11px;
-}
-.pane-loading progress {
-    position: absolute;
-    left: 0;
-    bottom: 0;
-    width: 100%;
-    height: 3px;
-    border: 0;
-    margin: 0;
-    accent-color: var(--accent);
-    appearance: none;
-}
-.pane-loading progress::-webkit-progress-bar {
-    background: var(--border);
-}
-.pane-loading progress::-webkit-progress-value {
-    background: var(--accent);
-}
-.pane-loading progress::-moz-progress-bar {
-    background: var(--accent);
-}
-.pane-loading progress:indeterminate {
-    background: linear-gradient(90deg, transparent, var(--accent), transparent);
-    background-size: 40% 100%;
-    background-repeat: no-repeat;
-    animation: pane-loading 1.2s ease-in-out infinite alternate;
-}
-.pane-loading progress:indeterminate::-webkit-progress-bar {
-    background: transparent;
-}
-@keyframes pane-loading {
-    from {
-        background-position: 0 0;
-    }
-    to {
-        background-position: 100% 0;
-    }
-}
 .pane-heading > h1,
 .pane-heading > h2 {
     flex-shrink: 0;
@@ -488,9 +438,6 @@ ul {
     .empty-state[data-loading="true"] > .codicon {
         animation: none;
     }
-    .pane-loading progress:indeterminate {
-        animation: none;
-    }
     .node[aria-busy="true"]::after {
         animation: none;
         width: calc(100% - 22px);
@@ -539,63 +486,11 @@ ul {
 #splitter:focus-visible {
     background: var(--accent);
 }
-#details {
-    display: flex;
-    flex-direction: column;
-}
-.inspector-columns {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    flex: 1;
-    min-height: 0;
-}
-#selection-main,
-#properties-pane {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-}
-#properties-pane {
-    border-left: 1px solid var(--border);
-}
-#properties-empty,
 #sidebar-empty,
 #properties-view-status,
 #enumeration-status {
     padding: 14px 12px;
     margin: 0;
-}
-#selection-summary {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 14px 12px;
-    border-bottom: 1px solid var(--border);
-}
-#selection-summary > .codicon {
-    font-size: 23px;
-}
-#selection-summary > .app-icon {
-    width: 24px;
-    height: 24px;
-}
-#selection-summary > div {
-    min-width: 0;
-}
-#selection-name {
-    overflow-wrap: anywhere;
-    font-size: 14px;
-}
-#selection-type {
-    margin-top: 4px;
-    overflow-wrap: anywhere;
-}
-.selection-scroll,
-.properties-scroll {
-    flex: 1;
-    min-height: 70px;
-    overflow: auto;
 }
 .property-group h3,
 .property-group summary {
@@ -631,7 +526,7 @@ summary {
     justify-content: flex-start;
     gap: 10px;
     width: 100%;
-    padding: 9px 12px;
+    padding: 8px 12px 10px;
     text-align: left;
     color: inherit;
     border: 0;
@@ -653,8 +548,8 @@ summary {
     color: var(--muted);
 }
 .definition .file-icon svg {
-    width: 20px;
-    height: 20px;
+    width: 19px;
+    height: 19px;
 }
 .definition-text {
     display: flex;
@@ -669,15 +564,16 @@ summary {
     text-overflow: ellipsis;
 }
 .definition-folder {
-    margin-left: 6px;
+    margin-left: 5px;
+    font-size: 12px;
     font-weight: 400;
     color: var(--muted);
 }
 .definition-caption {
     overflow: hidden;
     font-family: var(--vscode-editor-font-family, monospace);
-    font-size: 11px;
-    color: var(--muted);
+    font-size: 12px;
+    color: color-mix(in srgb, var(--vscode-foreground, #cccccc) 85%, transparent);
     text-overflow: ellipsis;
 }
 .definition-locator {
@@ -690,7 +586,7 @@ summary {
 .definition-override {
     display: block;
     width: 100%;
-    padding: 4px 12px 7px 54px;
+    padding: 4px 12px 7px 41px;
     text-align: left;
     font-family: var(--vscode-editor-font-family, monospace);
     font-size: 11px;
@@ -705,13 +601,8 @@ summary {
 }
 .definition-open {
     flex-shrink: 0;
-    opacity: 0;
+    margin-left: auto;
     color: var(--muted);
-    transition: opacity 0.12s;
-}
-.definition:hover .definition-open,
-.definition:focus-visible .definition-open {
-    opacity: 1;
 }
 .defined-name {
     font-family: var(--vscode-editor-font-family, monospace);
@@ -773,16 +664,10 @@ th {
 td {
     user-select: text;
 }
-.locator-panel {
-    padding: 12px;
-    border-top: 1px solid var(--border);
-    background: var(--raised);
-}
 /* The button and the progress text share one cell, so swapping them never moves anything. */
 #locator-slot {
     display: grid;
     align-items: center;
-    margin-top: 8px;
 }
 #locator-slot > * {
     grid-area: 1 / 1;
@@ -794,14 +679,24 @@ td {
 #locator-slot > [hidden] {
     display: inline-flex !important;
     visibility: hidden;
+    max-height: 27px;
+    overflow: hidden;
 }
 #locator-busy {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 8px;
     margin: 0;
     font-size: 12px;
     color: var(--muted);
+}
+#locator-busy strong {
+    display: block;
+    font-weight: 600;
+    color: var(--vscode-foreground, inherit);
+}
+#locator-busy .locator-spinner {
+    margin-top: 2px;
 }
 #locator-result { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; }
 #locator-result[hidden],
@@ -813,25 +708,6 @@ td {
     color: var(--accent);
     transform-origin: center;
     animation: empty-state-spin 1s linear infinite;
-}
-.locator-heading {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    justify-content: space-between;
-}
-#badge {
-    font-size: 11px;
-    padding: 3px 7px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-}
-#badge[data-quality="unique"] {
-    color: var(--vscode-testing-iconPassed, #388a34);
-}
-#badge[data-quality="warning"] {
-    color: var(--vscode-list-warningForeground, #956300);
 }
 pre {
     margin: 10px 0;
@@ -849,23 +725,6 @@ pre {
     display: flex;
     flex-wrap: wrap;
     gap: 7px;
-}
-#details.inspector-narrow .inspector-columns {
-    display: flex;
-    flex-direction: column;
-    overflow: auto;
-}
-#details.inspector-narrow #selection-main,
-#details.inspector-narrow #properties-pane {
-    flex-shrink: 0;
-}
-#details.inspector-narrow #properties-pane {
-    border-left: 0;
-    border-top: 1px solid var(--border);
-}
-#details.inspector-narrow .selection-scroll,
-#details.inspector-narrow .properties-scroll {
-    overflow: visible;
 }
 @media (max-width: 620px) {
     #workspace,
@@ -957,32 +816,8 @@ body.tour-dim::after {
     outline-offset: -2px;
     box-shadow: none;
 }
-.preview-heading {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    background: var(--raised);
-    border-bottom: 1px solid var(--border);
-}
-#selection-open-definition { margin: 0 0 12px 12px; }
-#properties-selection { padding: 12px; }
-#properties-selection-name { font-size: 15px; font-weight: 600; }
-#properties-selection-path, #selection-path { margin: 4px 0 8px; overflow-wrap: anywhere; }
-.selection-path-own { color: var(--vscode-foreground); }
-.preview-toggle { display: flex; width: 100%; align-items: center; justify-content: space-between; text-align: left; background: var(--raised); color: var(--vscode-foreground); border: 0; }
-.preview-toggle:focus-visible, #properties-selection button:focus-visible, #selection-open-definition:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
-body.spy-view #properties-selection { display: none !important; }
-.preview-heading h3 {
-    flex: 1;
-    margin: 0;
-    border: 0;
-}
-#preview-open {
-    flex-shrink: 0;
-}
 #preview-mode {
     display: flex;
-    margin-right: 8px;
 }
 #preview-mode button {
     padding: 2px 9px;
@@ -1005,8 +840,8 @@ body.spy-view #properties-selection { display: none !important; }
     align-items: center;
     justify-content: center;
     width: calc(100% - 24px);
-    height: 220px;
-    margin: 10px 12px 0;
+    height: 120px;
+    margin: 0 12px 10px;
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: 3px;
@@ -1022,7 +857,8 @@ body.spy-view #properties-selection { display: none !important; }
 }
 #object-preview-image:not([hidden]) { cursor: pointer; }
 #object-preview-image[hidden] { display: none; }
-#object-preview-status { margin: 6px 12px 10px; }
+#object-preview-status { margin: -4px 12px 10px; font-size: 12px; }
+#object-preview-status:empty { display: none; }
 /* All properties and Pinned: name | value | pin. Nested values open in place, indented. */
 col.property-name-column { width: 46%; }
 col.property-action-column { width: 34px; }
@@ -1114,28 +950,15 @@ col.property-action-column { width: 34px; }
 .managed-children { margin-left: 16px; border-left: 1px solid var(--border); }
 #managed-groups p { padding: 8px 12px; overflow-wrap: anywhere; }
 
-/* The same renderer serves two views; each exposes only its own controls. */
-body.spy-view #properties-view-status, body.spy-view #property-groups, body.spy-view #properties-empty, body.spy-view #managed-panel { display: none !important; }
-body.properties-view .toolbar, body.properties-view #tree-pane, body.properties-view #splitter, body.properties-view #selection-main, body.properties-view #details > .pane-heading, body.properties-view #properties-pane > .pane-heading, body.properties-view #properties-elsewhere, body.properties-view #extra-tutorial, body.properties-view #tutorial-scrim { display: none !important; }
-/* #details in the selectors outranks the narrow-layout rules (#details.inspector-narrow ...): an overflow: auto box
-   around the table would capture its sticky rows, while the page itself is what scrolls. */
-body.properties-view #workspace, body.properties-view #details, body.properties-view #details .inspector-columns, body.properties-view #details #properties-pane { display: block; height: auto; min-height: 0; padding: 0; border: 0; overflow: visible; }
-body.properties-view .properties-scroll { overflow: visible; }
-#properties-elsewhere { padding: 0 12px; }
-
-body.properties-view { display: block; height: auto; min-height: 100vh; overflow-y: auto; }
 
 .technology-badge { margin-left: 6px; padding: 0 3px; border: 1px solid var(--vscode-contrastBorder, var(--vscode-descriptionForeground)); color: var(--vscode-descriptionForeground); font-size: 0.8em; line-height: 1.2; }
 .node.selected .technology-badge { color: inherit; border-color: currentColor; }
 
-/* The live selection preview belongs only to the Properties sidebar. */
-body.spy-view #object-preview { display: none !important; }
-body.spy-view .inspector-columns:has(> #properties-pane[hidden]) { grid-template-columns: minmax(0, 1fr); }
 
 /* The sidebar uses a single searchable list; legacy containers remain for existing actions. */
 body.properties-view #property-groups > section:not(#managed-panel), body.properties-view #uia-all-group, body.properties-view #wpf-uia-group, body.properties-view #managed-groups, body.properties-view #wpf-managed-groups { display: none !important; }
 /* Properties | Fields | Methods: one split button; the open tab is filled. */
-.sidebar-tabs { display: flex; margin: 8px 12px; }
+.sidebar-tabs { display: flex; margin: 0; }
 .sidebar-tabs button { flex: 1; padding: 4px 8px; border: 1px solid var(--border); border-radius: 0; color: inherit; background: transparent; }
 .sidebar-tabs button + button { margin-left: -1px; }
 .sidebar-tabs button:first-child { border-radius: 4px 0 0 4px; }
@@ -1203,8 +1026,6 @@ body.properties-view #property-groups > section:not(#managed-panel), body.proper
 .sidebar-table tbody td { overflow-wrap: anywhere; vertical-align: top; }
 .sidebar-table tbody td.read-failure { white-space: normal; overflow-wrap: normal; word-break: normal; }
 .sidebar-table .property-actions { width: 34px; white-space: nowrap; }
-body.properties-view #refresh-counts { display: none !important; }
-body.spy-view #sidebar-inspector { display: none !important; }
 .sidebar-table .row-action-button { width: 22px; height: 22px; padding: 0; }
 /* Property rows: 28px rows on the side bar background, a 16px pin slot at the left edge, then the
    indent, a 16px chevron slot and the name. Icons are inline SVGs (ROW_ICONS in spy.js). */
@@ -1229,6 +1050,8 @@ body.spy-view #sidebar-inspector { display: none !important; }
 .sidebar-own-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .sidebar-path-prefix { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: color-mix(in srgb, var(--muted) 70%, var(--vscode-sideBar-background, transparent)); }
 .sidebar-path-prefix + .sidebar-own-name { flex-shrink: 0; max-width: 100%; }
+/* A value that opens another object stays inside its cell at narrow widths. */
+.sidebar-table tbody td > button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .sidebar-link { width: 100%; color: var(--vscode-textLink-foreground); background: none; border: 0; padding: 0; font: inherit; text-align: left; white-space: normal; cursor: pointer; }
 .sidebar-table tr.sidebar-row .property-count { margin-left: 4px; color: var(--muted); }
 /* Tree connectors: each level's line sits 29px in, 24px per level; the stub reaches the child's chevron. */
@@ -1294,7 +1117,7 @@ body.vscode-high-contrast-light .copy-toast { border-color: var(--vscode-contras
 .sidebar-table .sidebar-row.managed-open > * { border-top: 1px solid color-mix(in srgb, var(--vscode-foreground, #cccccc) 18%, var(--vscode-sideBar-background, #181818)); position: sticky; top: var(--sticky-top, 24px); z-index: calc(10 - var(--depth, 0)); background: var(--vscode-sideBar-background, var(--raised)); }
 .managed-context { margin-left: 6px; color: var(--muted); font-size: 10px; }
 
-.sidebar-table .sidebar-group th { position: sticky; top: 0; z-index: 12; }
+.sidebar-table .sidebar-group th { position: sticky; top: var(--tabs-height, 0px); z-index: 12; }
 
 .failure-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 
@@ -1306,4 +1129,466 @@ body.vscode-high-contrast-light .copy-toast { border-color: var(--vscode-contras
     color: var(--vscode-foreground, inherit);
     background: var(--vscode-inputValidation-errorBackground, color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 14%, var(--surface)));
     border: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground, #f14c4c));
+}
+
+/* -- One home for the selected object ----------------------------------------------------------
+   The Properties view, while it is visible, shows the selected object above its tabs and Spy keeps
+   only the tree. Otherwise Spy shows the same section beside the tree, without the preview and the
+   property tables, and ends it with Open Properties. */
+#details {
+    display: flex;
+    flex-direction: column;
+}
+#details-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+}
+#details-footer {
+    flex-shrink: 0;
+    padding: 10px 12px 11px;
+    border-top: 1px solid var(--border);
+    background: var(--raised);
+}
+#show-properties {
+    width: 100%;
+    min-height: 27px;
+    padding-block: 4px;
+    color: var(--vscode-button-secondaryForeground, inherit);
+    background: var(--vscode-button-secondaryBackground, transparent);
+    border-color: color-mix(in srgb, var(--vscode-foreground, #888888) 22%, transparent);
+}
+#show-properties:hover {
+    background: var(--vscode-button-secondaryHoverBackground, var(--vscode-toolbar-hoverBackground));
+}
+#show-properties-error {
+    margin: 0 0 8px;
+    font-size: 12px;
+    color: var(--vscode-errorForeground, #f14c4c);
+}
+.sheet {
+    background: var(--surface);
+    container-type: inline-size;
+}
+.sheet-title {
+    position: sticky;
+    top: 0;
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 40px;
+    padding: 6px 12px;
+    background: var(--raised);
+    border-bottom: 1px solid var(--border);
+}
+.sheet-title h2 {
+    flex: 1;
+    min-width: 0;
+}
+.sheet button.secondary {
+    border-color: color-mix(in srgb, var(--vscode-foreground, #888888) 22%, transparent);
+}
+.sheet button.secondary:hover {
+    background: var(--vscode-button-secondaryHoverBackground, var(--vscode-toolbar-hoverBackground));
+}
+.sheet-title > button,
+.locator .actions button,
+#locator-slot > #generate,
+.status-row .failure-actions button {
+    min-height: 27px;
+    padding-block: 4px;
+}
+.disclosure {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    width: 100%;
+    min-height: 27px;
+    padding: 0;
+    color: inherit;
+    background: none;
+    border: 0;
+    border-radius: 2px;
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+}
+.disclosure:hover {
+    background: none;
+}
+.disclosure:disabled {
+    opacity: 1;
+    cursor: default;
+}
+.disclosure > .codicon {
+    flex-shrink: 0;
+    font-size: 14px;
+}
+.note {
+    flex-shrink: 1;
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--muted);
+}
+.note[data-quality="unique"] {
+    color: var(--vscode-testing-iconPassed, #388a34);
+}
+.note[data-quality="warning"] {
+    color: var(--vscode-list-warningForeground, #956300);
+}
+.identity {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+    padding: 10px 12px 11px;
+}
+.identity > .codicon {
+    margin-top: 2px;
+    font-size: 20px;
+}
+.identity > .app-icon {
+    width: 20px;
+    height: 20px;
+    margin-top: 2px;
+}
+.identity-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 9px;
+    row-gap: 2px;
+    min-width: 0;
+}
+#selection-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--vscode-foreground, inherit);
+}
+#selection-type {
+    font-size: 12px;
+    color: var(--muted);
+}
+.crumb {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--muted);
+}
+.crumb:empty {
+    display: none;
+}
+.crumb > span {
+    display: contents;
+}
+.crumb .codicon {
+    font-size: 12px;
+}
+.crumb .crumb-own {
+    color: var(--vscode-foreground, inherit);
+}
+.crumb > .crumb-narrow {
+    display: none;
+}
+.group {
+    border-top: 1px solid var(--border);
+}
+.group > h3 {
+    padding: 3px 12px;
+    font-size: 12px;
+    background: var(--raised);
+    color: var(--vscode-foreground, inherit);
+}
+#definitions-status {
+    margin: 0;
+    padding: 8px 12px;
+    font-size: 12px;
+}
+.locator {
+    padding: 9px 12px 11px;
+}
+.locator pre {
+    max-height: none;
+    margin: 0 0 9px;
+    padding: 7px 9px;
+    line-height: 1.45;
+}
+#locator-failure {
+    margin: 0 0 8px;
+    font-size: 12px;
+    color: var(--muted);
+}
+/* A status in the owning view: loading, failed read, empty. Text never touches an edge. */
+.feedback {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 13px 12px;
+    border-top: 1px solid var(--border);
+}
+.feedback > div {
+    flex: 1;
+    min-width: 0;
+}
+.feedback h3 {
+    font-size: 13px;
+    font-weight: 600;
+}
+.feedback-spinner {
+    flex-shrink: 0;
+    margin-top: 1px;
+    font-size: 16px;
+    color: var(--accent);
+    transform-origin: center;
+    animation: empty-state-spin 1s linear infinite;
+}
+#details-progress {
+    display: block;
+    width: 100%;
+    height: 2px;
+    margin: 12px 0 0;
+    border: 0;
+    appearance: none;
+    background: color-mix(in srgb, var(--vscode-foreground, #888888) 16%, transparent);
+    accent-color: var(--accent);
+}
+#details-progress::-webkit-progress-bar {
+    background: color-mix(in srgb, var(--vscode-foreground, #888888) 16%, transparent);
+}
+#details-progress::-webkit-progress-value {
+    background: var(--accent);
+}
+#details-progress::-moz-progress-bar {
+    background: var(--accent);
+}
+#details-progress:indeterminate {
+    background: linear-gradient(90deg, var(--accent), var(--accent)) no-repeat,
+        color-mix(in srgb, var(--vscode-foreground, #888888) 16%, transparent);
+    background-size: 32% 100%, 100% 100%;
+    animation: details-progress 1.2s ease-in-out infinite alternate;
+}
+#details-progress:indeterminate::-webkit-progress-bar {
+    background: transparent;
+}
+@keyframes details-progress {
+    from {
+        background-position: 0 0, 0 0;
+    }
+    to {
+        background-position: 100% 0, 0 0;
+    }
+}
+.empty-state.status-row {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 10px;
+    height: auto;
+    min-height: 0;
+    padding: 18px 12px;
+    text-align: left;
+    line-height: 1.45;
+}
+.status-row > .codicon {
+    flex-shrink: 0;
+    font-size: 20px;
+    opacity: 1;
+    color: var(--muted);
+}
+.status-row > div {
+    flex: 1;
+    min-width: 0;
+}
+.status-row h2 {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.3;
+}
+.status-row p {
+    max-width: none;
+    margin-top: 5px;
+    font-size: 13px;
+    color: var(--muted);
+}
+.status-row .failure-actions {
+    display: flex;
+    gap: 7px;
+    margin-top: 12px;
+}
+.status-row[data-tone="error"] {
+    padding-inline: 11px;
+}
+.status-row[data-tone="error"] > .codicon {
+    margin-top: 1px;
+    font-size: 16px;
+    color: var(--vscode-list-warningForeground, var(--vscode-editorWarning-foreground, #cca700));
+}
+.status-row p:empty {
+    display: none;
+}
+/* With nothing selected the status stands on the view itself, not on a section. */
+#selection-sheet:has(> #details-heading[hidden]) {
+    background: transparent;
+}
+.status-row[data-tone="error"] p {
+    color: var(--vscode-foreground, inherit);
+}
+.identity:not([hidden]) + #selection-body > .status-row {
+    padding-block: 13px;
+    border-top: 1px solid var(--border);
+}
+#details-empty[data-loading="true"] > .codicon {
+    width: 20px;
+    height: 20px;
+    line-height: 20px;
+}
+.preview-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 39px;
+    padding: 6px 12px;
+    font-size: 12px;
+    color: var(--muted);
+}
+#preview-single {
+    font-size: 12px;
+}
+.preview-icons {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
+}
+.preview-icons .icon-button {
+    width: 23px;
+    min-height: 23px;
+    padding: 4px;
+    border: 0;
+}
+#object-preview-frame {
+    border-radius: 4px;
+}
+
+/* Spy: the tree, and the selected object only while the Properties view is not showing it. */
+body.spy-view #properties-pane,
+body.spy-view #object-preview {
+    display: none !important;
+}
+body.spy-view.properties-visible #splitter,
+body.spy-view.properties-visible #details {
+    display: none !important;
+}
+body.spy-view.properties-visible #workspace,
+body.spy-view.properties-visible #workspace[data-split="custom"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+}
+
+/* Properties: the page scrolls; the tabs stick to its top once the selected object scrolls away. An overflow
+   box around the table would capture its sticky rows, so none of these containers scroll. */
+body.properties-view {
+    display: block;
+    height: auto;
+    min-height: 100vh;
+    overflow-y: auto;
+}
+body.properties-view .toolbar,
+body.properties-view #refresh-counts,
+body.properties-view #tree-pane,
+body.properties-view #splitter,
+body.properties-view #details-footer,
+body.properties-view #extra-tutorial,
+body.properties-view #tutorial-scrim {
+    display: none !important;
+}
+body.properties-view #workspace,
+body.properties-view #details,
+body.properties-view #details-scroll,
+body.properties-view #properties-pane {
+    display: block;
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible;
+    background: transparent;
+}
+body.properties-view.has-inspector #selection-sheet {
+    max-height: 50vh;
+    overflow: auto;
+}
+.tabs-holder {
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    padding: 10px 12px 8px;
+    background: var(--raised);
+}
+.sidebar-search-row {
+    margin-top: 0;
+}
+#properties-view-status {
+    border-top: 1px solid var(--border);
+}
+.sidebar-mode-row {
+    flex-wrap: wrap;
+    font-size: 12px;
+}
+.sidebar-mode-row button {
+    font-size: 12px;
+}
+.sidebar-table thead th {
+    padding: 5px 6px 6px;
+    font-size: 12px;
+    color: var(--muted);
+}
+.sidebar-table thead th:first-child {
+    padding-left: 12px;
+}
+@container (max-width: 359px) {
+    .identity-line {
+        display: block;
+    }
+    #selection-type {
+        display: block;
+        margin-top: 2px;
+    }
+    .crumb {
+        gap: 2px;
+    }
+    .crumb > .crumb-wide {
+        display: none;
+    }
+    .crumb > .crumb-narrow {
+        display: contents;
+    }
+    .locator .actions button {
+        gap: 4px;
+        padding-inline: 7px;
+        font-size: 12px;
+    }
+    .sheet-title {
+        gap: 4px;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .feedback-spinner,
+    #details-progress:indeterminate {
+        animation: none;
+    }
 }

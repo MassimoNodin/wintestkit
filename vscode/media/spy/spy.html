@@ -150,33 +150,21 @@
             <section
                 id="details"
                 class="pane"
-                aria-label="Selected object inspector"
+                aria-label="Selected object"
             >
-                <div id="details-heading" class="pane-heading">
-                    <h2 id="details-title">Selected object</h2>
-                    <div
-                        id="details-loading"
-                        class="pane-loading"
-                        role="status"
-                        hidden
-                    >
-                        <span id="details-phase"></span>
-                        <progress
-                            id="details-progress"
-                            aria-label="Object inspection progress"
-                        ></progress>
-                    </div>
-                    <button id="highlight" class="secondary" disabled>
-                        <span
-                            class="codicon codicon-go-to-file"
-                            aria-hidden="true"
-                        ></span
-                        >Highlight
-                    </button>
-                </div>
-                <div class="inspector-columns">
-                    <div id="selection-main">
-                        <div id="selection-summary" hidden>
+                <div id="details-scroll">
+                    <section id="selection-sheet" class="sheet" aria-labelledby="details-title">
+                        <div id="details-heading" class="sheet-title">
+                            <h2 id="details-title"><button id="selection-toggle" class="disclosure" type="button" aria-expanded="true" aria-controls="selection-body"><span id="selection-chevron" class="codicon codicon-chevron-down" aria-hidden="true"></span><span id="selection-heading">Selected object</span></button></h2>
+                            <button id="highlight" class="secondary" type="button" disabled>
+                                <span
+                                    class="codicon codicon-go-to-file"
+                                    aria-hidden="true"
+                                ></span
+                                >Highlight
+                            </button>
+                        </div>
+                        <div id="selection-summary" class="identity" hidden>
                             <img
                                 id="selection-app-icon"
                                 class="app-icon"
@@ -188,194 +176,183 @@
                                 class="control-icon codicon codicon-inspect"
                                 aria-hidden="true"
                             ></span>
-                            <div>
-                                <h2 id="selection-name">No object selected</h2>
-                                <p id="selection-type" class="muted">
-                                    Select a control to inspect its properties.
-                                </p>
-                                <p id="selection-path" class="muted"></p>
+                            <div class="identity-text">
+                                <p class="identity-line"><strong id="selection-name"></strong><span id="selection-type"></span></p>
+                                <p id="selection-path" class="crumb"></p>
                             </div>
                         </div>
-                        <div id="definitions-pane" class="selection-scroll">
-                            <div
-                                id="details-empty"
-                                class="empty-state"
-                                role="status"
-                            >
+                        <div id="selection-body">
+                            <div id="details-loading" class="feedback" role="status" hidden>
+                                <span class="codicon codicon-loading feedback-spinner" aria-hidden="true"></span>
+                                <div>
+                                    <h3 id="details-phase">Loading object details…</h3>
+                                    <progress id="details-progress" aria-label="Object inspection progress"></progress>
+                                </div>
+                            </div>
+                            <div id="details-empty" class="empty-state status-row" role="status">
                                 <span
                                     id="details-empty-icon"
                                     class="codicon codicon-inspect"
                                     aria-hidden="true"
                                 ></span>
-                                <h2 id="details-empty-title">
-                                    No object selected
-                                </h2>
-                                <p id="details-empty-description">
-                                    Select a control in the object tree or use
-                                    Pick element to inspect it.
-                                </p>
+                                <div>
+                                    <h2 id="details-empty-title">No object selected</h2>
+                                    <p id="details-empty-description">Select an object in Spy or use Pick element.</p>
+                                </div>
                             </div>
                             <section
                                 id="definitions-group"
-                                class="property-group"
+                                class="group"
                                 aria-label="Defined in pages"
                                 hidden
                             >
-                                <h3>Defined in pages</h3>
-                                <p
-                                    id="definitions-status"
-                                    class="muted"
-                                    role="status"
-                                ></p>
-                                <ul id="definitions-list"></ul>
-                                <button id="selection-open-definition" hidden>Open definition</button>
+                                <h3><button id="definitions-toggle" class="disclosure" type="button" aria-expanded="true" aria-controls="definitions-pane"><span class="codicon codicon-chevron-down" aria-hidden="true"></span><span>Defined in pages</span><span id="definitions-note" class="note"></span></button></h3>
+                                <div id="definitions-pane">
+                                    <p id="definitions-status" class="muted" role="status"></p>
+                                    <ul id="definitions-list"></ul>
+                                </div>
+                            </section>
+                            <section
+                                id="locator-panel"
+                                class="group locator-panel"
+                                aria-label="Suggested locator"
+                                hidden
+                            >
+                                <h3><button id="locator-toggle" class="disclosure" type="button" aria-expanded="true" aria-controls="locator-body"><span class="codicon codicon-chevron-down" aria-hidden="true"></span><span>Suggested locator</span><span id="badge" class="note" hidden></span></button></h3>
+                                <div id="locator-body" class="locator">
+                                    <div id="locator-slot">
+                                        <button
+                                            id="generate"
+                                            type="button"
+                                            title="Searches the whole window for each candidate locator. Large windows can take 20 seconds or more."
+                                        >
+                                            <span class="codicon codicon-wand" aria-hidden="true"></span
+                                            ><span id="generate-label">Generate suggested locator</span>
+                                        </button>
+                                        <div id="locator-busy" role="status" aria-live="polite" hidden>
+                                            <span class="codicon codicon-loading locator-spinner" aria-hidden="true"></span>
+                                            <div><strong>Generating locator…</strong><span>Large windows can take 20 seconds or more.</span></div>
+                                        </div>
+                                    </div>
+                                    <p id="locator-failure" role="status" hidden>Couldn't generate a locator.</p>
+                                    <pre id="locator-result" hidden><code id="code"></code></pre>
+                                    <div id="locator-actions" class="actions" hidden>
+                                        <button id="copy" class="secondary" type="button" disabled>
+                                            <span
+                                                class="codicon codicon-copy"
+                                                aria-hidden="true"
+                                            ></span
+                                            ><span id="copy-label">Copy locator</span></button
+                                        ><button id="add" type="button" disabled>
+                                            <span
+                                                class="codicon codicon-add"
+                                                aria-hidden="true"
+                                            ></span
+                                            ><span id="add-label">Add to page…</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            </section>
+                            <section id="object-preview" class="group" hidden aria-label="Object preview">
+                                <h3><button id="preview-toggle" class="disclosure" type="button" aria-expanded="false" aria-controls="preview-content"><span id="preview-chevron" class="codicon codicon-chevron-right" aria-hidden="true"></span><span>Preview</span><span id="preview-capture-state" class="note"></span></button></h3>
+                                <div id="preview-content" hidden>
+                                    <div class="preview-heading">
+                                        <div id="preview-mode" role="group" aria-label="Preview view">
+                                            <button id="preview-element" class="secondary" type="button" aria-pressed="true" title="Show just the object">Element</button>
+                                            <button id="preview-context" class="secondary" type="button" aria-pressed="false" title="Show the object outlined in its window">In window</button>
+                                        </div>
+                                        <span id="preview-single" class="muted" hidden>Window</span>
+                                        <div class="preview-icons">
+                                            <button id="preview-open" class="icon-button secondary" type="button" disabled aria-label="Open preview" title="Open preview">
+                                                <span class="codicon codicon-link-external" aria-hidden="true"></span>
+                                            </button>
+                                            <button id="preview-retry" class="icon-button secondary" type="button" aria-label="Refresh preview" title="Refresh preview"><span class="codicon codicon-refresh" aria-hidden="true"></span></button>
+                                        </div>
+                                    </div>
+                                    <div id="object-preview-frame">
+                                        <img id="object-preview-image" alt="Preview of the selected object" hidden />
+                                    </div>
+                                    <p id="object-preview-status" class="muted" role="status"></p>
+                                </div>
                             </section>
                         </div>
-                        <section
-                            id="locator-panel"
-                            class="locator-panel"
-                            aria-label="Suggested locator"
-                            hidden
-                        >
-                            <div class="locator-heading">
-                                <h2>Suggested locator</h2>
-                                <span id="badge" hidden></span>
-                            </div>
-                            <div id="locator-slot">
-                                <button
-                                    id="generate"
-                                    title="Searches the whole window for each candidate locator. In large applications this can take 20 seconds or more."
-                                >
-                                    <span class="codicon codicon-wand" aria-hidden="true"></span
-                                    ><span id="generate-label">Generate suggested locator</span>
-                                </button>
-                                <p id="locator-busy" role="status" aria-live="polite" hidden>
-                                    <span class="codicon codicon-loading locator-spinner" aria-hidden="true"></span>
-                                    Generating locator… this can take 20 seconds or more in large applications.
-                                </p>
-                            </div>
-                            <pre id="locator-result" hidden><code id="code"></code></pre>
-                            <div id="locator-actions" class="actions" hidden>
-                                <button id="copy" class="secondary" disabled>
-                                    <span
-                                        class="codicon codicon-copy"
-                                        aria-hidden="true"
-                                    ></span
-                                    ><span id="copy-label">Copy locator</span></button
-                                ><button id="add" disabled>
-                                    <span
-                                        class="codicon codicon-add"
-                                        aria-hidden="true"
-                                    ></span
-                                    ><span id="add-label">Add to page…</span>
-                                </button>
-                            </div>
-                        </section>
-                    </div>
+                    </section>
                     <section
                         id="properties-pane"
                         aria-label="Object properties"
                     >
-                        <div class="pane-heading"><h2>Properties</h2></div>
-                        <p id="properties-elsewhere" class="muted">Properties are shown in the right sidebar. <button id="show-properties" class="secondary">Show properties</button></p>
-                        <div class="properties-scroll">
-                            <section id="properties-selection" hidden>
-                                <div><strong id="properties-selection-name"></strong> <span id="properties-selection-type" class="muted"></span></div>
-                                <p id="properties-selection-path" class="muted"></p>
-                                <div class="actions"><button id="properties-highlight" class="secondary">Highlight</button><button id="properties-open-definition" class="secondary" hidden>Open definition</button></div>
-                            </section>
-                            <section id="object-preview" class="property-group" hidden aria-label="Object preview">
-                                <button id="preview-toggle" class="preview-toggle" aria-expanded="false" aria-controls="preview-content"><span><span id="preview-chevron">▸</span> Preview</span><span id="preview-capture-state" class="muted"></span></button>
-                                <div id="preview-content" hidden>
-                                <div class="preview-heading">
-                                    <button id="preview-open" class="icon-button secondary" disabled aria-label="Open the image in VS Code's image viewer" title="Open in VS Code's image viewer to zoom and pan">
-                                        <span class="codicon codicon-link-external" aria-hidden="true"></span>
-                                    </button>
-                                    <button id="preview-retry" class="icon-button secondary" aria-label="Refresh preview" title="Refresh preview"><span class="codicon codicon-refresh" aria-hidden="true"></span></button>
-                                    <div id="preview-mode" role="group" aria-label="Preview view">
-                                        <button id="preview-element" class="secondary" aria-pressed="true" title="Show just the object">Element</button>
-                                        <button id="preview-context" class="secondary" aria-pressed="false" title="Show the object outlined in its window">In App context</button>
-                                    </div>
-                                </div>
-                                <div id="object-preview-frame">
-                                    <img id="object-preview-image" alt="Preview of the selected object" hidden />
-                                </div>
-                                <p id="object-preview-status" class="muted" role="status"></p>
-                                </div>
-                            </section>
-                            <p id="properties-view-status" class="muted" role="status" hidden></p>
-                            <p id="properties-empty" class="muted">
-                                Select an object to inspect its properties.
-                            </p>
-                            <div id="sidebar-inspector" hidden>
-                                <p id="wpf-details-note" hidden><span id="sidebar-attach-status"></span> <button id="wpf-details-attach" class="secondary">Attach</button></p>
-                                <div class="sidebar-tabs" role="tablist" aria-label="Inspection categories"><button role="tab" id="sidebar-tab-properties" data-sidebar-tab="properties">Properties</button><button role="tab" id="sidebar-tab-fields" data-sidebar-tab="fields">Fields</button><button role="tab" id="sidebar-tab-methods" data-sidebar-tab="methods">Methods</button></div>
-                                <div class="sidebar-search-row"><label class="sidebar-search"><span class="codicon codicon-search" aria-hidden="true"></span><input id="sidebar-search" type="search" aria-label="Search" placeholder="Search" /></label><details id="sidebar-actions"><summary class="icon-button secondary" aria-label="Properties actions" aria-haspopup="menu" aria-expanded="false" title="Properties actions"><span class="codicon codicon-kebab-horizontal" aria-hidden="true"></span></summary><div class="sidebar-actions-menu" role="menu"><button id="sidebar-detach" role="menuitem">Detach</button><button id="sidebar-refresh" role="menuitem">Refresh metadata</button><button id="sidebar-export" role="menuitem">Export metadata</button><button id="sidebar-copy-chain" role="menuitem" disabled>Copy label chain</button><button id="sidebar-copy-code" role="menuitem" disabled>Copy as code</button></div></details></div>
-                                <div id="sidebar-mode-row" class="sidebar-mode-row"><label id="sidebar-mode-toggle" class="sidebar-toggle"><input id="sidebar-mode" type="checkbox" role="switch" /><span>Show all properties</span></label><button id="sidebar-reset-basic" class="secondary" type="button" title="Restore the default rows of the Basic view"><span class="codicon codicon-discard" aria-hidden="true"></span>Reset Basic view</button></div>
-                                <table id="sidebar-table" class="sidebar-table"><thead><tr><th>Name</th><th>Value</th><th></th></tr></thead><tbody id="sidebar-rows"></tbody></table>
-                                <p id="sidebar-empty" class="muted" hidden></p>
-
-                            </div>
-                            <div id="property-groups" hidden>
-                                <section class="property-group">
-                                    <h3>General</h3>
-                                    <table>
-                                        <tbody id="properties"></tbody>
-                                    </table>
-                                </section>
-                                <section id="uia-state-group" class="property-group">
-                                    <h3>State</h3>
-                                    <table>
-                                        <tbody id="state-properties"></tbody>
-                                    </table>
-                                </section>
-                                <section id="uia-geometry-group" class="property-group">
-                                    <h3>Geometry</h3>
-                                    <table>
-                                        <tbody id="geometry-properties"></tbody>
-                                    </table>
-                                </section>
-                                <section id="uia-automation-group" class="property-group">
-                                    <h3>UI Automation</h3>
-                                    <table>
-                                        <tbody
-                                            id="automation-properties"
-                                        ></tbody>
-                                    </table>
-                                </section>
-                                <section id="wpf-section" class="property-group" hidden><h3>WPF</h3><table><tbody id="wpf-properties"></tbody></table><div id="wpf-managed-groups"></div></section><details id="wpf-uia-group" class="property-group" hidden>
-                                    <summary>UI Automation</summary>
-                                    <table><tbody id="wpf-uia-properties"></tbody></table>
-                                </details>
-
-                                <div id="uia-all-group"><section
-                                    id="all-properties-section"
-                                    class="property-group"
-                                    aria-label="All properties"
-                                >
-                                    <h3>All properties</h3>
-                                    <table>
-                                        <colgroup>
-                                            <col class="property-name-column" />
-                                            <col />
-                                            <col class="property-action-column" />
-                                        </colgroup>
-                                        <tbody id="all-properties"></tbody>
-                                    </table>
-                                </section></div>
-                            </div>
-                            <section id="managed-panel" class="property-group" hidden aria-label="Managed inspection">
-                                <h3>.NET <span id="managed-state"></span></h3>
-                                <p id="managed-explanation" class="muted"></p>
-                                <div id="managed-failure-actions" class="actions managed-actions"></div>
-                                <div class="actions managed-actions"><button id="managed-attach">Attach</button><button id="managed-detach" class="secondary">Detach</button><button id="managed-refresh" class="secondary">Refresh metadata</button><button id="managed-install-copy" class="secondary" hidden>Copy install command</button></div>
-                                <input id="managed-search" type="search" hidden />
-                                <button id="managed-read-visible" class="secondary">Read visible</button><button id="managed-export" class="secondary">Export metadata</button>
-                                <div id="managed-groups"></div>
-                            </section>
+                        <p id="properties-view-status" class="muted" role="status" hidden></p>
+                        <div id="sidebar-inspector" hidden>
+                            <p id="wpf-details-note" hidden><span id="sidebar-attach-status"></span> <button id="wpf-details-attach" class="secondary">Attach</button></p>
+                            <div class="tabs-holder"><div class="sidebar-tabs" role="tablist" aria-label="Inspection categories"><button role="tab" id="sidebar-tab-properties" data-sidebar-tab="properties">Properties</button><button role="tab" id="sidebar-tab-fields" data-sidebar-tab="fields">Fields</button><button role="tab" id="sidebar-tab-methods" data-sidebar-tab="methods">Methods</button></div></div>
+                            <div class="sidebar-search-row"><label class="sidebar-search"><span class="codicon codicon-search" aria-hidden="true"></span><input id="sidebar-search" type="search" aria-label="Search" placeholder="Search" /></label><details id="sidebar-actions"><summary class="icon-button secondary" aria-label="Properties actions" aria-haspopup="menu" aria-expanded="false" title="Properties actions"><span class="codicon codicon-kebab-horizontal" aria-hidden="true"></span></summary><div class="sidebar-actions-menu" role="menu"><button id="sidebar-detach" role="menuitem">Detach</button><button id="sidebar-refresh" role="menuitem">Refresh metadata</button><button id="sidebar-export" role="menuitem">Export metadata</button><button id="sidebar-copy-chain" role="menuitem" disabled>Copy label chain</button><button id="sidebar-copy-code" role="menuitem" disabled>Copy as code</button></div></details></div>
+                            <div id="sidebar-mode-row" class="sidebar-mode-row"><label id="sidebar-mode-toggle" class="sidebar-toggle"><input id="sidebar-mode" type="checkbox" role="switch" /><span>Show all properties</span></label><button id="sidebar-reset-basic" class="secondary" type="button" title="Restore the default rows of the Basic view"><span class="codicon codicon-discard" aria-hidden="true"></span>Reset Basic view</button></div>
+                            <table id="sidebar-table" class="sidebar-table"><thead><tr><th>Name</th><th>Value</th><th></th></tr></thead><tbody id="sidebar-rows"></tbody></table>
+                            <p id="sidebar-empty" class="muted" hidden></p>
                         </div>
+                        <div id="property-groups" hidden>
+                            <section class="property-group">
+                                <h3>General</h3>
+                                <table>
+                                    <tbody id="properties"></tbody>
+                                </table>
+                            </section>
+                            <section id="uia-state-group" class="property-group">
+                                <h3>State</h3>
+                                <table>
+                                    <tbody id="state-properties"></tbody>
+                                </table>
+                            </section>
+                            <section id="uia-geometry-group" class="property-group">
+                                <h3>Geometry</h3>
+                                <table>
+                                    <tbody id="geometry-properties"></tbody>
+                                </table>
+                            </section>
+                            <section id="uia-automation-group" class="property-group">
+                                <h3>UI Automation</h3>
+                                <table>
+                                    <tbody
+                                        id="automation-properties"
+                                    ></tbody>
+                                </table>
+                            </section>
+                            <section id="wpf-section" class="property-group" hidden><h3>WPF</h3><table><tbody id="wpf-properties"></tbody></table><div id="wpf-managed-groups"></div></section><details id="wpf-uia-group" class="property-group" hidden>
+                                <summary>UI Automation</summary>
+                                <table><tbody id="wpf-uia-properties"></tbody></table>
+                            </details>
+
+                            <div id="uia-all-group"><section
+                                id="all-properties-section"
+                                class="property-group"
+                                aria-label="All properties"
+                            >
+                                <h3>All properties</h3>
+                                <table>
+                                    <colgroup>
+                                        <col class="property-name-column" />
+                                        <col />
+                                        <col class="property-action-column" />
+                                    </colgroup>
+                                    <tbody id="all-properties"></tbody>
+                                </table>
+                            </section></div>
+                        </div>
+                        <section id="managed-panel" class="property-group" hidden aria-label="Managed inspection">
+                            <h3>.NET <span id="managed-state"></span></h3>
+                            <p id="managed-explanation" class="muted"></p>
+                            <div id="managed-failure-actions" class="actions managed-actions"></div>
+                            <div class="actions managed-actions"><button id="managed-attach">Attach</button><button id="managed-detach" class="secondary">Detach</button><button id="managed-refresh" class="secondary">Refresh metadata</button><button id="managed-install-copy" class="secondary" hidden>Copy install command</button></div>
+                            <input id="managed-search" type="search" hidden />
+                            <button id="managed-read-visible" class="secondary">Read visible</button><button id="managed-export" class="secondary">Export metadata</button>
+                            <div id="managed-groups"></div>
+                        </section>
                     </section>
                 </div>
+                <footer id="details-footer">
+                    <p id="show-properties-error" role="status" hidden>Couldn't open Properties. Try again.</p>
+                    <button id="show-properties" class="secondary" type="button"><span class="codicon codicon-symbol-property" aria-hidden="true"></span>Open Properties</button>
+                </footer>
             </section>
         </main>
         <span id="copy-announcer" class="copy-announcer" role="status" aria-live="polite"></span>

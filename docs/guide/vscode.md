@@ -336,7 +336,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   [companion processes](running-tests.md#companion-processes). It then reads **Show Other
   Apps**; click it to append other desktop windows after those again. The application's own
   windows carry a check mark, its companions' windows a link mark.
-- Spy shows the selected object, its page definitions and suggested locator. The separate **Properties** view in the right sidebar follows the selection and shows its name, location, preview, properties and supported patterns. Both views offer **Highlight** and, when the object is defined, **Open definition**; Spy lists all matching definitions. When it is hidden, use **Show properties** in Spy to reveal it. You can drag the view elsewhere; VS Code remembers its location. The **suggested locator** is
+- The selected object has one home at a time. While the **Properties** view (in the right sidebar by default) is open, Spy shows only the tree, at full width, and Properties shows the object above its tabs: its name, type and path, **Highlight**, **Defined in pages** (one row per file; click a row to open the definition), the **Suggested locator** with **Copy locator** and **Add to page…**, and a folded **Preview**. When Properties is closed or hidden, Spy shows the same section beside the tree, without the preview and the property tables, and ends it with **Open Properties**; if the view cannot be opened, Spy says so. Switching between the two never reads the object again. A process row has no path, Highlight, definitions or locator; a window row has Highlight and its matching page windows, but no element locator. You can drag the view elsewhere; VS Code remembers its location. The **suggested locator** is
   made only when you press **Generate suggested locator**, because it searches the whole window
   for each candidate and can take 20 seconds or more in a large application. A spinner shows
   while it runs, during which Spy cannot do anything else. The result is marked unique, or not
@@ -350,7 +350,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   `ControllerFor › 0 › BoundingRectangle`). Nesting can go several levels deep: a list of
   elements, each element, and the arrays inside it. Opening is remembered only for the
   selected object. UI Automation values are external values, not arbitrary .NET members.
-- The **Objects** tree takes all the width the **Selected object** pane does not need. That
+- While Properties is closed, the **Objects** tree takes all the width the **Selected object** pane does not need. That
   pane keeps 260 px, or the width its header and the **Generate suggested locator** button
   measure when a larger font makes them wider. Drag the splitter between them (or focus it and
   use the left and right arrow keys) to give the selected object more room. The width you choose
@@ -382,7 +382,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   a reload and clears the selection as before. The remembered selection is kept per workspace in
   VS Code's own storage, never in a project or its git repository.
 - The **Preview** section in Properties starts folded; click it to open or close it, and VS Code remembers your choice. When open it shows
-  just the element; **In App context** switches to its whole window with the object outlined in red.
+  just the element; **In window** switches to its whole window with the object outlined in red.
   Both fit the same fixed-size frame, however large or small the image, and the choice stays
   while you select other objects. It is a live capture taken when you select the object; the
   window is rendered without being brought forward. Every row has a preview: WPF and WinForms
@@ -392,7 +392,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   toggle, to open the current view in VS Code’s built-in image viewer for zooming and panning;
   it is the only time an image is written to disk (see below). There is no image
   when the object has no on-screen rectangle, a process has no visible window, or the window is
-  minimized, hidden or cannot be rendered, and the section says which. Opening an image saves it to a private temporary folder, deletes it
+  minimized, hidden or cannot be rendered; the section then says **No preview available.** and its tooltip says why. Opening an image saves it to a private temporary folder, deletes it
   when its editor tab closes and removes the rest when VS Code shuts down; the viewer shows the
   capture at the size sent: the real size of the window or element, and only a capture over 7680 px
   on its longest edge is scaled down. Live previews need `wintestkit` 0.1.1 or newer in the project's
