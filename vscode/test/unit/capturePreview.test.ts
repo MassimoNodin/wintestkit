@@ -30,17 +30,18 @@ class ClientNode {
   }
 }
 
-function boot() {
+function boot(initialState: Record<string, unknown> = {}) {
+  let state = initialState;
   const nodes = new Map<string, ClientNode>();
   const get = (id: string) => {
     if (!nodes.has(id)) nodes.set(id, new ClientNode());
     return nodes.get(id)!;
   };
   const posts: { type: string; id: string; requestId?: number; view?: string }[] = [];
-  const window = Object.assign(new ClientNode(), { vscodeApi: { postMessage: (message: typeof posts[number]) => posts.push(message) } });
+  const window = Object.assign(new ClientNode(), { vscodeApi: { postMessage: (message: typeof posts[number]) => posts.push(message), getState: () => state, setState: (next: typeof state) => { state = next; } } });
   vm.runInNewContext(CAPTURE_PREVIEW_SCRIPT, { window, document: { getElementById: get } });
   return {
-    get, posts,
+    get, posts, state: () => state,
     select(id?: string, section = "pages") {
       window.emit("message", { type: "render", section, html: "", captureSelection: id ? { id, qualname: "Main." + id } : undefined });
     },
@@ -52,7 +53,7 @@ function boot() {
 
 const crop = "data:image/webp;base64,AAAA";
 const app = "data:image/webp;base64,BBBB";
-const saved = { image: crop, contextImage: app, message: "Captured 1 minute ago. Not a live image." };
+const saved = { image: crop, contextImage: app, age: "18 min ago", message: "Captured 1 minute ago. Not a live image." };
 
 describe("pinned capture preview", () => {
   it("places the preview after the tree without floating hover handlers", () => {
@@ -62,6 +63,29 @@ describe("pinned capture preview", () => {
     expect(CAPTURE_PREVIEW_MARKUP).toContain("Select an element");
     expect(CAPTURE_PREVIEW_STYLE).not.toContain("position: fixed");
     expect(CAPTURE_PREVIEW_SCRIPT).not.toMatch(/mouseover|mouseenter|captureHover/);
+  });
+  it("folds by default, toggles and restores the choice while keeping empty previews folded", () => {
+    const client = boot({ other: 42 });
+    expect(client.get("capture-body").hidden).toBe(true);
+    client.get("capture-toggle").emit("click");
+    expect(client.get("capture-body").hidden).toBe(true);
+    client.select("submit");
+    client.respond(saved);
+    expect(client.get("capture-summary").textContent).toBe("submit \u00b7 saved 18 min ago");
+    expect(client.get("capture-toggle").getAttribute("aria-expanded")).toBe("false");
+    client.get("capture-toggle").emit("click");
+    expect(client.get("capture-body").hidden).toBe(false);
+    expect(client.state()).toEqual({ other: 42, capturePreviewOpen: true });
+    const restored = boot(client.state());
+    expect(restored.get("capture-body").hidden).toBe(true);
+    restored.select("submit");
+    restored.respond(saved);
+    expect(restored.get("capture-body").hidden).toBe(false);
+    restored.get("capture-toggle").emit("click");
+    expect(restored.get("capture-body").hidden).toBe(true);
+    expect(restored.state().capturePreviewOpen).toBe(false);
+    restored.select();
+    expect(restored.get("capture-summary").textContent).toBe("");
   });
   it("distinguishes no selection, loading, and a selected element without a saved image", () => {
     const client = boot();

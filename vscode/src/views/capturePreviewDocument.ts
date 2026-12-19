@@ -1,7 +1,8 @@
 export const CAPTURE_PREVIEW_MARKUP = `
 <section id="capture-preview" aria-label="Saved element preview">
+  <button id="capture-toggle" type="button" aria-expanded="false" aria-controls="capture-body"><span id="capture-toggle-label">&#9656; Preview</span><span id="capture-summary"></span></button>
+  <div id="capture-body" hidden>
   <div class="capture-heading">
-    <h3>Preview</h3>
     <button id="capture-open" type="button" disabled aria-label="Open preview in VS Code's image viewer" title="Open in VS Code's image viewer to zoom and pan"><span class="codicon codicon-link-external" aria-hidden="true"></span></button>
     <div id="capture-mode" role="group" aria-label="Preview view">
       <button id="capture-element" type="button" aria-pressed="true" disabled>Element</button>
@@ -14,16 +15,21 @@ export const CAPTURE_PREVIEW_MARKUP = `
     <p id="capture-empty">Select an element to see the preview from the last time it was checked.</p>
   </div>
   <p id="capture-message" role="status" aria-live="polite"></p>
+  </div>
 </section>
 `;
 
 export const CAPTURE_PREVIEW_STYLE = `
 #capture-preview {
   display: flex; flex-direction: column; flex: 0 0 auto;
-  height: clamp(150px, 34vh, 280px); min-width: 0;
+  min-width: 0;
   border-top: 1px solid var(--vscode-panel-border, var(--border));
   background: var(--vscode-sideBar-background); padding: 10px 12px;
 }
+#capture-preview:has(#capture-body:not([hidden])) { height: clamp(150px, 34vh, 280px); }
+#capture-body { display: flex; flex: 1; min-height: 0; flex-direction: column; }
+#capture-preview #capture-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 0; background: transparent; color: var(--vscode-foreground); text-align: left; font-weight: 600; }
+#capture-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: normal; color: var(--vscode-descriptionForeground); }
 .capture-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; }
 .capture-heading h3 { font-size: inherit; font-weight: 600; margin: 0; flex: 1; }
 #capture-preview button { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 1px solid transparent; border-radius: 3px; padding: 3px 7px; cursor: pointer; }
@@ -48,6 +54,11 @@ export const CAPTURE_PREVIEW_SCRIPT = `
 (() => {
   const panel = document.getElementById("capture-preview");
   if (!panel) return;
+  const toggle = document.getElementById("capture-toggle");
+  const toggleLabel = document.getElementById("capture-toggle-label");
+  const summary = document.getElementById("capture-summary");
+  const body = document.getElementById("capture-body");
+  let expanded = window.vscodeApi.getState?.()?.capturePreviewOpen === true;
   const image = document.getElementById("capture-image");
   const empty = document.getElementById("capture-empty");
   const name = document.getElementById("capture-name");
@@ -64,6 +75,12 @@ export const CAPTURE_PREVIEW_SCRIPT = `
   function paint() {
     const source = mode === "element" ? capture?.image : capture?.contextImage;
     const available = validImage(source) && source !== failedSource;
+    const hasPicture = !!selection && (validImage(capture?.image) || validImage(capture?.contextImage));
+    const visible = expanded && hasPicture;
+    body.hidden = !visible;
+    toggle.setAttribute("aria-expanded", String(visible));
+    toggleLabel.textContent = (visible ? "\u25be" : "\u25b8") + " Preview";
+    summary.textContent = hasPicture && typeof capture?.age === "string" ? selection.qualname.split(".").at(-1) + " \u00b7 saved " + capture.age : "";
     image.hidden = !available;
     empty.hidden = available;
     open.disabled = !available;
@@ -79,6 +96,12 @@ export const CAPTURE_PREVIEW_SCRIPT = `
   function openImage() {
     if (selection && !open.disabled) window.vscodeApi.postMessage({ type: "openCapture", id: selection.id, view: mode });
   }
+  toggle.addEventListener("click", () => {
+    if (!selection || !(validImage(capture?.image) || validImage(capture?.contextImage))) return;
+    expanded = !expanded;
+    window.vscodeApi.setState({ ...window.vscodeApi.getState?.(), capturePreviewOpen: expanded });
+    paint();
+  });
   element.addEventListener("click", () => { mode = "element"; paint(); });
   context.addEventListener("click", () => { mode = "window"; paint(); });
   open.addEventListener("click", openImage);
