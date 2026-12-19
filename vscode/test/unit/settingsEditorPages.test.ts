@@ -21,6 +21,7 @@ vi.mock("vscode", () => {
 vi.mock("../../src/settings/files", () => ({
   ensureLocalIgnores: async () => undefined,
   readConfiguration: async () => ({}),
+  readConfigurationState: async () => ({ state: "missing" }),
   readOptional: async () => undefined,
 }));
 

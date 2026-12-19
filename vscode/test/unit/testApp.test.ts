@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   request: vi.fn(),
   getServer: vi.fn(),
-  statusItem: { hide: vi.fn(), show: vi.fn(), dispose: vi.fn(), text: "" },
+  statusItem: { hide: vi.fn(), show: vi.fn(), dispose: vi.fn(), text: "", tooltip: "" },
 }));
 vi.mock("vscode", () => ({
   EventEmitter: class {
@@ -629,6 +629,7 @@ describe("Test Target messages and manifest", () => {
 });
 
 describe("Application status transitions", () => {
+  let configState: ReturnType<typeof vi.spyOn>;
   const key = {
     root: { fsPath: "/p", toString: () => "file:///p" },
     name: "p",
@@ -637,11 +638,13 @@ describe("Application status transitions", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.clearAllMocks();
+    configState = vi.spyOn(configurationFiles, "readConfigurationState").mockResolvedValue({ state: "missing" });
     mocks.request.mockResolvedValue({ running: false, pids: [] });
     mocks.getServer.mockResolvedValue({ client: { request: mocks.request } });
   });
   afterEach(() => {
     created.splice(0).forEach((item) => item.dispose());
+    configState.mockRestore();
     vi.useRealTimers();
   });
   const make = () => {
@@ -654,6 +657,16 @@ describe("Application status transitions", () => {
     created.push(status);
     return status;
   };
+  it("shows the invalid setting and restores status after it is fixed", async () => {
+    vi.mocked(configurationFiles.readConfigurationState).mockResolvedValue({ state: "invalid", problem: { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber", detail: "bad" } });
+    const status = make();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.statusItem.text).toContain("WTK: invalid setting");
+    expect(mocks.statusItem.tooltip).toBe("Replay capture rate in wintestkit.local.yaml isn't a number.");
+    vi.mocked(configurationFiles.readConfigurationState).mockResolvedValue({ state: "missing" });
+    await status.refresh();
+    expect(mocks.statusItem.text).toContain("app stopped");
+  });
   it("tracks a launch from starting through its stages to done", async () => {
     const status = make();
     await vi.advanceTimersByTimeAsync(0);
@@ -774,4 +787,13 @@ it.each(["launch", "restart", "refresh"] as const)("shows a plain %s failure wit
   expect(log.error).toHaveBeenCalledWith("Error: private failure");
   view.dispose();
   read.mockRestore();
+});
+
+it("shows only the invalid setting card and the correct action", () => {
+  const problem = { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber" as const, detail: "bad" };
+  const model = buildTestAppModel({ trusted: true, configurationProblem: problem, resumable: true, blocker: { title: "bad", detail: "bad" } });
+  expect(model.tiles).toEqual([]);
+  expect(model.resume).toBeUndefined();
+  expect(model.message).toMatchObject({ text: "Fix Replay capture rate to continue.", action: { id: "fixConfiguration", label: "Go to setting" } });
+  expect(buildTestAppModel({ trusted: true, configurationProblem: { ...problem, kind: "parseError" } }).message?.action?.label).toBe("Open YAML");
 });

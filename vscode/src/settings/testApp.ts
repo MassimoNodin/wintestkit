@@ -15,7 +15,7 @@ import type { AppProcessesResult } from "../protocol/generated";
 import type { Project, ServerManager } from "../server/serverManager";
 import type { ApplicationState, StatusBar } from "../statusBar";
 import { executableIcon } from "./appIcon";
-import { readConfiguration, writeLocalSettings } from "./files";
+import { openConfigurationProblem, readConfiguration, writeLocalSettings } from "./files";
 import { companionList, userCompanionsSetting } from "./companions";
 import { chooseCompanions, pickRunningApplication } from "./runningApps";
 import {
@@ -169,6 +169,7 @@ export class TestAppView implements vscode.Disposable {
   async model(): Promise<TestAppModel> {
     if (this.enablement && !this.enablement.enabled) return buildTestAppModel({ enabled: false, trusted: true });
     const project = this.currentProject();
+    if (this.setup?.configurationProblem) return buildTestAppModel({ trusted: true, configurationProblem: this.setup.configurationProblem });
     const interpreter = await this.interpreter();
     const pythonIcon = await this.pythonIcon();
     const currentTour = this.setup?.tour;
@@ -372,6 +373,9 @@ export class TestAppView implements vscode.Disposable {
           return void (await vscode.commands.executeCommand("wintestkit.enable"));
         case "saveDiagnostics":
           return void (await vscode.commands.executeCommand("wintestkit.saveDiagnostics"));
+        case "fixConfiguration":
+          if (project && this.setup?.configurationProblem) await openConfigurationProblem(project.root, this.setup.configurationProblem);
+          return;
         case "resumeSetup":
           return this.setup?.resume();
         case "installPackage":

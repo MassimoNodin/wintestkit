@@ -10,7 +10,7 @@ import {
   onDidChangeInterpreter,
 } from "../python";
 import type { Project } from "../server/serverManager";
-import { readConfiguration } from "../settings/files";
+import { configurationProblemMessage, openConfigurationProblem, readConfigurationState, type ConfigurationProblem } from "../settings/files";
 import { launchModeId } from "../settings/testAppModel";
 import type { StatusBar } from "../statusBar";
 import {
@@ -72,6 +72,9 @@ export class SetupMonitor implements vscode.Disposable {
   private current?: Health;
   private views?: Record<StepId, StepView>;
   private config: Record<string, unknown> = {};
+  private configUnavailable = false;
+  private lastProblem?: string;
+  configurationProblem?: ConfigurationProblem;
   private pythonName?: string;
   private checking?: Promise<void>;
   private checkAgain = false;
@@ -106,6 +109,12 @@ export class SetupMonitor implements vscode.Disposable {
       enablement.onDidChange(() => this.schedule(0)),
       projects.onDidChange(() => this.schedule()),
       installer.onDidChange(() => this.changed.fire()),
+      vscode.workspace.onDidSaveTextDocument((document) => {
+        if (/wintestkit(?:\.local)?\.yaml$/i.test(document.uri.fsPath)) {
+          this.schedule(0);
+          void this.status.refresh();
+        }
+      }),
       status.onDidChangeApplication(() => {
         const running = !!this.project() && !!status.applicationState(this.project()!)?.running;
         if (running !== this.appRunning) this.schedule();
@@ -185,8 +194,15 @@ export class SetupMonitor implements vscode.Disposable {
       packageInfo: (python) => checkWintestkit(python),
       doctor: (python) => runDoctor(python, root),
       project: async () => {
-        if (!project) return undefined;
-        const config = await readConfiguration(project.root).catch(() => undefined);
+        if (!project) {
+          this.configUnavailable = false;
+          this.configurationProblem = undefined;
+          return undefined;
+        }
+        const result = await readConfigurationState(project.root);
+        this.configUnavailable = result.state === "invalid";
+        this.configurationProblem = result.state === "invalid" ? result.problem : undefined;
+        const config = result.state === "valid" ? result.config : undefined;
         this.config = config ?? {};
         return { name: project.name, config };
       },
@@ -215,6 +231,9 @@ export class SetupMonitor implements vscode.Disposable {
     if (!this.enablement.enabled) {
       this.current = undefined;
       this.views = undefined;
+      this.configurationProblem = undefined;
+      this.configUnavailable = false;
+      this.lastProblem = undefined;
       await this.publishBlocked();
       this.changed.fire();
       return;
@@ -236,7 +255,17 @@ export class SetupMonitor implements vscode.Disposable {
       this.pythonName = await this.describePython();
       await this.publishBlocked();
       this.changed.fire();
-      if (announce && !this.tour) void this.announce(announce);
+      const problem = this.configurationProblem;
+      const signature = problem ? JSON.stringify(problem) : undefined;
+      if (problem && signature !== this.lastProblem && project) {
+        this.log.warn(`Invalid configuration ${problem.file}: ${problem.detail}`);
+        const action = problem.kind === "parseError" ? "Open YAML" : "Go to setting";
+        void vscode.window.showWarningMessage(configurationProblemMessage(problem), action).then((choice) => {
+          if (choice === action) return openConfigurationProblem(project.root, problem);
+        });
+      }
+      this.lastProblem = signature;
+      if (announce && !this.tour && !this.configUnavailable) void this.announce(announce);
     } catch (error) {
       this.log.warn(`Setup check failed: ${String(error)}`);
     }

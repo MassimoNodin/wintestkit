@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
+import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { settingFields, settingSections } from "../../src/settings/model";
 
@@ -106,6 +107,17 @@ class DomNode {
       }
       return null;
     };
+  }
+
+  before(node: DomNode) {
+    if (!this.parent) return;
+    node.parent = this.parent;
+    this.parent.children.splice(this.parent.children.indexOf(this), 0, node);
+  }
+
+  remove() {
+    if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
+    this.parent = null;
   }
 
   get id() {
@@ -1231,5 +1243,63 @@ describe("settings editor script", () => {
       inherited: { ...effective(), timeout: 99 },
     });
     expect(modified("timeout")).toBeNull();
+  });
+});
+
+
+describe("invalid configuration", () => {
+  const problem = { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber", rule: { minimum: 0, maximum: 30, default: 15 }, message: "Replay capture rate in wintestkit.local.yaml isn't a number." };
+  it("shows all fields, the bad value, guidance, and focuses it until repaired", () => {
+    const view = boot();
+    view.emit({ ...state("local", 1, { replay_fps: "fast" }), problem });
+    expect(view.must("configuration-problem-title").textContent).toBe(problem.message);
+    expect(view.must("replay_fps").value).toBe("fast");
+    expect(view.must("replay_fps-row").className).toContain("setting-invalid");
+    expect(view.must("replay_fps-problem").textContent).toBe("Enter a number from 0 to 30, like 15.");
+    const guidance = view.must("replay_fps-problem");
+    expect(guidance.parent?.className).toContain("controls");
+    expect(guidance.parent?.children.indexOf(guidance)).toBeGreaterThan(0);
+    expect(view.must("replay_fps").getAttribute("aria-describedby")).toContain("replay_fps-problem");
+    expect(view.must("timeout")).toBeTruthy();
+    view.must("configuration-problem-action").click();
+    expect(view.document.activeElement?.id).toBe("replay_fps");
+    view.emit({ type: "focus", key: "timeout" });
+    expect(view.document.activeElement?.id).toBe("timeout");
+    view.emit(state("local", 2, { replay_fps: 15 }));
+    expect(view.get("configuration-problem")).toBeNull();
+    expect(view.must("replay_fps-row").className).not.toContain("setting-invalid");
+  });
+  it("places number guidance after the inline control in the real DOM", () => {
+    const dom = new JSDOM(["local", "shared", "source", "project", "scope", "saving", "status", "fields"].map((id) => `<div id="${id}"></div>`).join(""), { runScripts: "outside-only" });
+    Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage() {}, getState() {}, setState() {} }) });
+    dom.window.eval(script);
+    dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data: { ...state("local", 1, { replay_fps: "fast" }), problem } }));
+    const input = dom.window.document.getElementById("replay_fps")!;
+    const guidance = dom.window.document.getElementById("replay_fps-problem")!;
+    const wrapper = input.parentElement!;
+    expect(wrapper.contains(guidance)).toBe(false);
+    expect(wrapper.nextElementSibling).toBe(guidance);
+    expect(input.getAttribute("aria-describedby")).toContain(guidance.id);
+    dom.window.close();
+  });
+  it("shows choice and type guidance with the original value", () => {
+    const view = boot();
+    view.emit({ ...state("local", 1, { replay: "bad" }), problem: { ...problem, key: "replay", kind: "notAllowed", rule: { choices: ["all", "classes", "off"] } } });
+    expect(view.must("replay-problem").textContent).toBe("Choose one of: all, classes, off.");
+    expect(view.must("replay-problem").parent?.children.some((node) => node.className === "configuration-raw" && node.textContent.includes("bad"))).toBe(true);
+    view.emit({ ...state("local", 2, { "app.path": 123 }), problem: { ...problem, key: "app.path", kind: "wrongType" } });
+    expect(view.must("app.path").value).toBe("123");
+    expect(view.must("app.path-problem").textContent).toBe("Enter text.");
+  });
+  it("offers to open unreadable YAML and allows the other tab", () => {
+    const view = boot();
+    const parse = { ...problem, key: "", kind: "parseError", message: "wintestkit.local.yaml can't be read: line 4, column 12." };
+    view.emit({ ...state("local", 1, {}), problem: parse });
+    expect(view.get("timeout")).toBeNull();
+    expect(view.must("configuration-problem-title").textContent).toBe(parse.message);
+    view.must("configuration-problem-action").click();
+    expect(view.posts.at(-1)).toEqual({ type: "openProblem" });
+    view.emit({ ...state("shared", 2, {}), problem: parse });
+    expect(view.must("timeout")).toBeTruthy();
   });
 });

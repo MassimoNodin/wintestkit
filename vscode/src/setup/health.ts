@@ -110,6 +110,7 @@ export function appResult(
   config: Record<string, unknown> | undefined,
   checks: readonly DoctorCheck[] | undefined,
 ): StepResult {
+  if (!config) return pending("Configuration could not be read");
   const text = (key: string) => {
     const value = config?.[key];
     return typeof value === "string" && value.trim() ? value.trim() : undefined;

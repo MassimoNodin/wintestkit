@@ -717,3 +717,14 @@ input.invalid:focus {
     outline: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));
     outline-offset: -1px;
 }
+
+.configuration-problem { border: 1px solid var(--vscode-inputValidation-errorBorder); border-left: 4px solid var(--vscode-errorForeground); background: var(--vscode-inputValidation-errorBackground); padding: 12px; margin: 12px 0; }
+.configuration-problem p { margin: 0 0 8px; }
+.configuration-problem-title { font-weight: 600; }
+.setting.setting-invalid { background: var(--vscode-inputValidation-errorBackground); border-left: 4px solid var(--vscode-errorForeground); }
+.configuration-invalid { outline: 1px solid var(--vscode-inputValidation-errorBorder); }
+.configuration-guidance, .configuration-raw { color: var(--vscode-errorForeground); margin: 6px 0 0; }
+
+.controls.has-problem { flex-wrap: wrap; }
+.controls.has-problem > .configuration-guidance,
+.controls.has-problem > .configuration-raw { flex: 0 0 100%; text-align: left; }

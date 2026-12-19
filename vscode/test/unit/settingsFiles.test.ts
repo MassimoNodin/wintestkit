@@ -25,8 +25,11 @@ vi.mock("vscode", () => {
   };
 });
 import * as vscode from "vscode";
+import { updateSetting } from "../../src/settings/model";
 import {
   readConfiguration,
+  readConfigurationState,
+  configurationProblemMessage,
   writeLocalSettings,
 } from "../../src/settings/files";
 const root = { fsPath: "/project" } as vscode.Uri;
@@ -120,5 +123,35 @@ describe("writing local settings", () => {
       writeLocalSettings(root, { launch: "sometimes" }),
     ).rejects.toThrow();
     expect(files.has("/project/wintestkit.local.yaml")).toBe(false);
+  });
+});
+
+describe("configuration diagnosis", () => {
+  beforeEach(() => files.clear());
+  it("distinguishes missing, valid and invalid files and strips units from labels", async () => {
+    expect(await readConfigurationState(root)).toEqual({ state: "missing" });
+    files.set("/project/wintestkit.yaml", "replay_fps: 15\n");
+    expect(await readConfigurationState(root)).toMatchObject({ state: "valid", config: { replay_fps: 15 } });
+    files.set("/project/wintestkit.local.yaml", "replay_fps: fast\n");
+    const result = await readConfigurationState(root);
+    expect(result).toMatchObject({ state: "invalid", problem: { key: "replay_fps", label: "Replay capture rate", kind: "notANumber", file: "wintestkit.local.yaml", rule: { minimum: 0, maximum: 30, default: 15 } } });
+    if (result.state === "invalid") expect(configurationProblemMessage(result.problem)).toBe("Replay capture rate in wintestkit.local.yaml isn't a number.");
+  });
+  it("repairs an invalid value while preserving the rest of the YAML", async () => {
+    const source = "replay_fps: fast\ntimeout: 20\n";
+    const repaired = updateSetting(source, "local", "replay_fps", 15, false);
+    files.set("/project/wintestkit.local.yaml", repaired);
+    expect(await readConfigurationState(root)).toMatchObject({ state: "valid", config: { replay_fps: 15, timeout: 20 } });
+  });
+  it("reports parse locations and the other message kinds", async () => {
+    files.set("/project/wintestkit.local.yaml", "app: [\n");
+    const result = await readConfigurationState(root);
+    expect(result).toMatchObject({ state: "invalid", problem: { kind: "parseError", line: 2, column: 1 } });
+    if (result.state !== "invalid") throw new Error("expected invalid");
+    expect(configurationProblemMessage(result.problem)).toBe("wintestkit.local.yaml can't be read: line 2, column 1.");
+    const problem = { ...result.problem, label: "Replay capture rate", rule: { minimum: 0, maximum: 30 } };
+    expect(configurationProblemMessage({ ...problem, kind: "outOfRange" })).toBe("Replay capture rate in wintestkit.local.yaml is outside 0–30.");
+    expect(configurationProblemMessage({ ...problem, kind: "notAllowed" })).toBe("Replay capture rate in wintestkit.local.yaml isn't one of the allowed values.");
+    expect(configurationProblemMessage({ ...problem, kind: "wrongType" })).toContain("isn't valid");
   });
 });
