@@ -234,7 +234,21 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             ]
         },
         "FlowRunParams": {"file": "C:/wtk/flows/navigation.py", "name": "tour_calculator"},
-        "FlowRunResult": {"status": "failed", "durationMs": 12.5, "message": "AssertionError: x"},
+        "FlowFailure": {
+            "kind": "element_not_found",
+            "summary": "print_button wasn't found.",
+            "next": "No element has AutomationId PrintButton. Check its locator.",
+            "element": "NotepadWindow.print_button",
+            "page": {"name": "NotepadWindow", "file": "pages/notepad.py", "line": 4},
+            "file": "flows/print.py",
+            "line": 12,
+        },
+        "FlowRunResult": {
+            "status": "failed",
+            "durationMs": 12.5,
+            "message": "AssertionError: x",
+            "failure": {"kind": "check_failed", "summary": "x"},
+        },
         "InspectRootsParams": {},
         "InspectManagedKeepaliveParams": {"sessionId": "session-1"},
         "InspectManagedKeepaliveResult": {"alive": True},

@@ -55,7 +55,7 @@ def test_passes_validated_scalar_arguments_with_future_annotations(tmp_path: Pat
         "fake-app", ModuleLoader(load_config(tmp_path)), file, "tour", {"count": "3"}
     )
     assert rejected.status == "failed"
-    assert "must be a supported typed scalar" in (rejected.message or "")
+    assert "count must be a whole number." in (rejected.message or "")
 
 
 def test_awaits_async_flows(tmp_path: Path) -> None:
@@ -107,7 +107,7 @@ def test_reports_missing_typed_flow_arguments(tmp_path: Path) -> None:
     file = write_flows(tmp_path, "def open_page(app, page_type: str): pass")
     result = run_flow("app", ModuleLoader(load_config(tmp_path)), file, "open_page")
     assert result.status == "failed"
-    assert "missing required parameters: page_type" in (result.message or "")
+    assert "page_type needs a value." in (result.message or "")
 
 
 def test_flow_run_over_rpc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

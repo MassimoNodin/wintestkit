@@ -1122,6 +1122,7 @@ export interface ProtocolContracts {
   EventsUnsubscribeResult?: EventsUnsubscribeResult;
   Features?: Features;
   FlowEntry?: FlowEntry;
+  FlowFailure?: FlowFailure;
   FlowRunParams?: FlowRunParams;
   FlowRunResult?: FlowRunResult;
   FocusParams?: FocusParams;
@@ -2563,6 +2564,26 @@ export interface EventsUnsubscribeResult {
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "FlowFailure".
+ */
+export interface FlowFailure {
+  kind:
+    | "element_not_found"
+    | "ambiguous"
+    | "window_not_found"
+    | "check_failed"
+    | "app_not_running"
+    | "bad_argument"
+    | "other";
+  summary: string;
+  next?: string;
+  element?: string;
+  page?: PageLocation;
+  file?: string;
+  line?: number;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "FlowRunParams".
  */
 export interface FlowRunParams {
@@ -2576,6 +2597,7 @@ export interface FlowRunParams {
 export interface FlowRunResult {
   status: "passed" | "failed";
   message?: string;
+  failure?: FlowFailure;
   durationMs: number;
 }
 /**
