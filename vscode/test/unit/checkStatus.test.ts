@@ -1,22 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { summarizeChecks } from "../../src/editor/checkStatus";
 import type { CheckResult } from "../../src/protocol/generated";
-
-const result = (status: CheckResult["status"]): CheckResult => ({
-  status,
-  qualname: "Main.ok",
-  durationMs: 1,
-});
-
+const result = (status: CheckResult["status"]): CheckResult => ({ status, qualname: "Main.ok", durationMs: 1 });
 describe("summarizeChecks", () => {
-  it("describes not found elements as state-dependent", () => {
-    expect(
-      summarizeChecks([result("found"), result("found"), result("not_found")]),
-    ).toBe("Checked 3 elements: 2 found, 1 not found (possibly off-screen, broken, or moved).");
+  it("includes each outcome separately", () => {
+    expect(summarizeChecks([result("found"), result("not_found"), result("ambiguous"), result("not_responding"), result("error")], "module.Main"))
+      .toBe("Checked 5 elements in Main: 1 found, 1 not found, 1 matches several, 1 not responding, 1 couldn't be checked.");
   });
-  it("reports ambiguous and failed checks as errors", () => {
-    expect(
-      summarizeChecks([result("found"), result("ambiguous"), result("error")]),
-    ).toBe("Checked 3 elements: 1 found, 0 not found (possibly off-screen, broken, or moved), 2 errors.");
+  it("omits zero outcomes except found", () => {
+    expect(summarizeChecks([], "Main")).toBe("Checked 0 elements in Main: 0 found.");
+    expect(summarizeChecks([result("ambiguous")], "Main")).toBe("Checked 1 element in Main: 0 found, 1 matches several.");
+  });
+  it("counts several matches on their own and uses a singular noun", () => {
+    expect(summarizeChecks([result("found"), result("ambiguous"), result("ambiguous")], "Main")).toBe("Checked 3 elements in Main: 1 found, 2 matches several.");
+    expect(summarizeChecks([result("found")], "Main")).toBe("Checked 1 element in Main: 1 found.");
   });
 });

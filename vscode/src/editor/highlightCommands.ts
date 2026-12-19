@@ -15,6 +15,7 @@ import type {
 import { ServerManager, type Project } from "../server/serverManager";
 import { RpcError } from "../server/jsonrpc";
 import { summarizeChecks } from "./checkStatus";
+import { showCheckResults } from "./checkResults";
 import { CheckResultsStore } from "./decorations";
 import { formatDiagnostic, shortElement } from "./diagnostics";
 import type { ActionStatus } from "./lensModel";
@@ -393,7 +394,7 @@ export class HighlightCommands implements vscode.Disposable {
       this.checks.setScopedResults(scoped, scopedEntries);
       this.checks.setPageRunning(page.file, page.qualname, false);
       if (!filter) {
-        const summary = summarizeChecks(result.results);
+        const summary = summarizeChecks(result.results, page.qualname);
         vscode.window.setStatusBarMessage(
           summary,
           5000,
@@ -402,20 +403,11 @@ export class HighlightCommands implements vscode.Disposable {
         if (failures.length) {
           const choice = await vscode.window.showInformationMessage(
             summary,
-            "View failures",
+            "Show results",
           );
-          if (choice === "View failures") {
-            const selected = await vscode.window.showQuickPick(
-              failures.map((item) => ({
-                label: item.qualname,
-                description: item.status === "not_found" ? "Not found on the current screen" : item.status,
-                detail: item.diagnostic?.relocations?.map((relocation) => relocation.path ?? relocation.window).join("; ") ?? item.diagnostic?.hint ?? item.message,
-                item,
-              })),
-              { title: "Check failures", placeHolder: "Select an element to open its definition" },
-            );
-            if (selected) {
-              const failed = targets.find((item) => item.resultName === selected.item.qualname)?.located;
+          if (choice === "Show results") {
+            showCheckResults(result.results, page.qualname, async (item) => {
+              const failed = targets.find((target) => target.resultName === item.qualname)?.located;
               const definition = failed?.element;
               if (failed && definition) {
                 const document = await vscode.workspace.openTextDocument(failed.page.file);
@@ -424,7 +416,7 @@ export class HighlightCommands implements vscode.Disposable {
                 editor.selection = new vscode.Selection(position, position);
                 editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
               }
-            }
+            });
           }
         }
       }
