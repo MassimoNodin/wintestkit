@@ -156,14 +156,57 @@ const tour = {
   canBack: true,
   canNext: false,
 };
+const stepRow = (step: string, label: string, state: string, extra: Record<string, unknown> = {}) => ({ step, label, state, buttons: [], ...extra });
+const checklistTour = {
+  phase: "setup",
+  step: "app",
+  kind: "todo",
+  title: "Set up WinTestKit",
+  text: "Which app do your tests drive?",
+  lit: [],
+  panel: false,
+  buttons: [],
+  canBack: false,
+  canNext: false,
+  checklist: {
+    title: "Set up WinTestKit",
+    done: 4,
+    total: 7,
+    rows: [
+      stepRow("interpreter", "Python", "done", { value: ".venv \u00b7 3.13.5" }),
+      stepRow("package", "WinTestKit", "done", { value: "0.4.0" }),
+      stepRow("machine", "This machine can run UI tests", "done"),
+      stepRow("project", "Project", "done", { value: "demo" }),
+      stepRow("app", "Application", "open", {
+        text: "Which app do your tests drive?",
+        buttons: [{ id: "browseApp", label: "Browse for .exe", primary: true }, { id: "pickRunningApp", label: "Pick a running app" }],
+      }),
+      stepRow("mode", "When tests run", "waiting"),
+      stepRow("launch", "First launch", "waiting"),
+    ],
+  },
+};
 const model = {
   kind: "app",
   tiles: [
     { id: "interpreter", title: "Python", codicon: "code" },
     { id: "app", title: "Application", codicon: "window" },
   ],
-  tour,
+  tour: checklistTour,
 };
+/** Every node under `node` that has the class, in document order. */
+const find = (node: Node, name: string): Node[] =>
+  node.children.flatMap((child) => [...(child.classList.contains(name) ? [child] : []), ...find(child, name)]);
+/** The checklist with some rows replaced by step. */
+const withRows = (rows: Record<string, Record<string, unknown>>, extra: Record<string, unknown> = {}) => ({
+  ...checklistTour,
+  ...extra,
+  checklist: {
+    ...checklistTour.checklist,
+    ...(extra.checklist as object | undefined),
+    rows: checklistTour.checklist.rows.map((row) => (rows[row.step] ? { ...row, ...rows[row.step] } : row)),
+  },
+});
 
 describe("introduction clients", () => {
   it("blocks each pointer, key and edit event outside the Spy tutorial without disabling the controls", () => {
@@ -393,22 +436,116 @@ describe("introduction clients", () => {
     });
   });
 
-  it.each(["complete", "spy"])("labels the %s card as the optional extra feature tutorial", (step) => {
+  it("draws one card: the title, how many steps are done, and a row for each step", () => {
     const page = client("setup");
-    page.send({ type: "model", model: { ...model, tour: {
-      ...tour, step, phase: step === "complete" ? "setup" : "extras",
-      progress: step === "complete" ? undefined : { index: 1, total: 2 },
-    } } });
-    expect(page.element("setup-guide").querySelector(".callout-step")?.textContent)
-      .toBe("Optional Extra Feature Tutorial");
+    page.send({ type: "model", model });
+    const guide = page.element("setup-guide");
+    expect(find(guide, "checklist-title")[0].textContent).toBe("Set up WinTestKit");
+    expect(find(guide, "checklist-count")[0].textContent).toBe("4 of 7");
+    const rows = find(guide, "check-row");
+    expect(rows.map((row) => row.dataset.state)).toEqual(["done", "done", "done", "done", "open", "waiting", "waiting"]);
+    expect(rows.map((row) => find(row, "check-label")[0].textContent)).toEqual([
+      "Python", "WinTestKit", "This machine can run UI tests", "Project", "Application", "When tests run", "First launch",
+    ]);
+    expect(rows.map((row) => find(row, "check-mark")[0].classList.contains("codicon-check")))
+      .toEqual([true, true, true, true, false, false, false]);
+    expect(find(rows[5], "check-mark")[0].classList.contains("codicon-circle-large-outline")).toBe(true);
+    expect(find(rows[0], "check-value")[0].textContent).toBe(".venv \u00b7 3.13.5");
+    expect(find(rows[2], "check-value")).toEqual([]);
+    expect(find(guide, "checklist-note")[0].textContent).toBe("Nothing runs until you launch.");
   });
 
-  it("retains numbered progress for the required setup steps", () => {
+  it("gives only the first step not done its explanation and buttons", () => {
     const page = client("setup");
-    page.send({ type: "model", model: { ...model, tour: {
-      ...tour, step: "project", phase: "setup", progress: { index: 4, total: 7 },
-    } } });
-    expect(page.element("setup-guide").querySelector(".callout-step")?.textContent).toBe("Step 4 of 7");
+    page.send({ type: "model", model });
+    const rows = find(page.element("setup-guide"), "check-row");
+    expect(rows.map((row) => find(row, "check-body").length)).toEqual([0, 0, 0, 0, 1, 0, 0]);
+    expect(find(rows[4], "check-text")[0].textContent).toBe("Which app do your tests drive?");
+    const buttons = find(rows[4], "check-actions")[0].children;
+    expect(buttons.map((button) => [button.textContent, button.className])).toEqual([
+      ["Browse for .exe", "primary"], ["Pick a running app", "secondary"],
+    ]);
+    buttons[1].listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tour", action: "pickRunningApp" });
+    buttons[0].listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tour", action: "browseApp" });
+  });
+
+  it("shows a setup problem as its title, message, buttons and a Details fold, like the strip", () => {
+    const page = client("setup");
+    const problem = {
+      actions: [{ id: "installPackage", label: "Install WinTestKit" }, { id: "interpreter", label: "Choose Python" }],
+      details: ["Installed: wintestkit is not installed", "Interpreter: C:/py/python.exe"],
+    };
+    page.send({ type: "model", model: { ...model, tour: withRows({ package: { state: "open", title: "Install WinTestKit", text: ".venv doesn't have WinTestKit yet.", problem } }) } });
+    const row = find(page.element("setup-guide"), "check-row")[1];
+    expect(find(row, "check-title")[0].textContent).toBe("Install WinTestKit");
+    expect(find(row, "check-text")[0].textContent).toBe(".venv doesn't have WinTestKit yet.");
+    const buttons = find(row, "check-actions")[0].children;
+    expect(buttons.map((button) => [button.textContent, button.className])).toEqual([["Install WinTestKit", "primary"], ["Choose Python", "secondary"]]);
+    buttons[0].listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "installPackage" });
+    buttons[1].listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "interpreter" });
+    const details = find(row, "check-details")[0];
+    expect(details.children[0].textContent).toBe("Details");
+    expect(find(details, "check-detail-line").map((line) => line.textContent)).toEqual(problem.details);
+    expect(find(page.element("setup-guide"), "check-details")).toHaveLength(1);
+  });
+
+  it("puts where a setting comes from under the sentence, and a step that stopped working in red", () => {
+    const page = client("setup");
+    page.send({ type: "model", model: { ...model, tour: withRows({ app: { state: "done", text: undefined, buttons: [] }, mode: {
+      state: "open", text: "Start a fresh copy of notepad for each test.", note: "Set in wintestkit.yaml.",
+      buttons: [{ id: "confirmMode", label: "Continue", primary: true }, { id: "modeAttach", label: "Use the running app instead" }],
+    } }) } });
+    const mode = find(page.element("setup-guide"), "check-row")[5];
+    expect(find(mode, "check-note")[0].textContent).toBe("Set in wintestkit.yaml.");
+    expect(find(mode, "check-actions")[0].children.map((button) => button.textContent)).toEqual(["Continue", "Use the running app instead"]);
+    find(mode, "check-actions")[0].children[0].listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tour", action: "confirmMode" });
+    page.send({ type: "model", model: { ...model, tour: withRows({ app: { attention: true, text: "The app can't be found." } }, { kind: "attention" }) } });
+    const guide = page.element("setup-guide");
+    expect(find(guide, "check-row")[4].dataset.state).toBe("attention");
+    expect(find(find(guide, "check-row")[4], "check-mark")[0].classList.contains("codicon-warning")).toBe(true);
+    expect(find(guide, "checklist")[0]?.dataset.kind ?? guide.children[0].dataset.kind).toBe("attention");
+  });
+
+  it("ends on the last row: You're set up, 7 of 7, and the three next steps", () => {
+    const page = client("setup");
+    const done = checklistTour.checklist.rows.map((row) => ({ ...row, state: "done", text: undefined, buttons: [] }));
+    done[6] = {
+      ...done[6], label: "You're set up", value: "7 of 7", text: "notepad is running. What next?",
+      buttons: [
+        { id: "inspectApp", label: "Inspect the app", primary: true },
+        { id: "openTests", label: "Open tests" },
+        { id: "close", label: "Close" },
+      ],
+    } as never;
+    page.send({ type: "model", model: { ...model, tour: { ...checklistTour, step: "complete", kind: "done", checklist: { ...checklistTour.checklist, done: 7, rows: done } } } });
+    const guide = page.element("setup-guide");
+    expect(find(guide, "checklist-count")[0].textContent).toBe("7 of 7");
+    const last = find(guide, "check-row")[6];
+    expect(find(last, "check-label")[0].textContent).toBe("You're set up");
+    expect(find(last, "check-value")[0].textContent).toBe("7 of 7");
+    expect(find(last, "check-text")[0].textContent).toBe("notepad is running. What next?");
+    const buttons = find(last, "check-actions")[0].children;
+    expect(buttons.map((button) => button.textContent)).toEqual(["Inspect the app", "Open tests", "Close"]);
+    buttons.forEach((button) => button.listeners.click());
+    expect(page.posts.slice(-3)).toEqual([
+      { type: "tour", action: "inspectApp" }, { type: "tour", action: "openTests" }, { type: "tour", action: "close" },
+    ]);
+    expect(find(guide, "checklist-skip")).toEqual([]);
+  });
+
+  it("keeps Skip setup available while setup is open", () => {
+    const page = client("setup");
+    page.send({ type: "model", model });
+    const skip = find(page.element("setup-guide"), "checklist-skip")[0];
+    expect(skip.textContent).toBe("Skip setup");
+    skip.listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tour", action: "skip" });
+    expect(find(page.element("setup-guide"), "danger")).toEqual([]);
   });
 
   it("shows application controls only after project creation, without unrelated package extras", () => {
@@ -423,60 +560,50 @@ describe("introduction clients", () => {
           action: { id: "installPackage" as const, label: "Install selected wheel" },
         },
       },
-      tour: {
-        step: "project" as const, phase: "setup" as const, kind: "todo" as const,
-        title: "Create the test project", text: "Click Initialize project.", lit: ["project" as const],
-        panel: false, buttons: [], canBack: true, canNext: false,
-      },
+      tour: { ...checklistTour, step: "project" as const, phase: "setup" as const, kind: "todo" as const },
     };
-    const showProject = () => page.send({ type: "model", model: buildTestAppModel(input) });
+    const showProject = () => page.send({ type: "model", model: buildTestAppModel(input as never) });
     showProject();
     const card = page.element("card");
-    expect(card.querySelectorAll("[data-area]").map((node) => node.dataset.area))
-      .toEqual(["interpreter", "package", "initProject"]);
+    expect(card.querySelectorAll("[data-area]").map((node) => node.dataset.area)).toEqual(["interpreter", "package"]);
     expect(card.querySelector(".tile-title")?.textContent).toBe("Python");
     expect(card.querySelector(".tile-subtitle")?.textContent).toBe("Python 3.14.7");
     expect(card.querySelector(".strip-text")?.textContent).toBe("wintestkit 0.1.1");
     expect(card.querySelector(".package-source")).toBeUndefined();
     expect(card.querySelector(".strip-action")).toBeUndefined();
     expect(page.element("pages").hidden).toBe(false);
-    page.send({ type: "model", model: buildTestAppModel({
-      ...input, tour: { ...input.tour, step: "package", lit: ["package"] },
-    }) });
+    page.send({ type: "model", model: buildTestAppModel({ ...input, tour: { ...input.tour, step: "package" as const } } as never) });
     expect(card.querySelector(".package-source-select")?.value).toBe("local");
     expect(card.querySelector(".package-source-path")?.textContent).toBe("C:/build/wintestkit.whl");
     expect(card.querySelector(".strip-action")?.textContent).toBe("Install selected wheel");
     showProject();
     expect(card.querySelector(".package-source")).toBeUndefined();
     expect(card.querySelector(".strip-action")).toBeUndefined();
-    expect(card.querySelectorAll("[data-area]").map((node) => node.dataset.area))
-      .toEqual(["interpreter", "package", "initProject"]);
-    page.send({ type: "model", model: buildTestAppModel({
-      ...input, project: { name: "demo" },
-      tour: { ...input.tour, step: "app", lit: ["app"] },
-    }) });
-    expect(card.querySelectorAll("[data-area]").map((node) => node.dataset.area))
-      .toEqual(["interpreter", "package", "app", "mode", "launch"]);
+    page.send({ type: "model", model: buildTestAppModel({ ...input, project: { name: "demo" }, tour: { ...input.tour, step: "app" as const } } as never) });
+    expect(card.querySelectorAll("[data-area]").map((node) => node.dataset.area)).toEqual(["interpreter", "package", "app", "mode", "launch"]);
     expect(card.querySelector(".package-source")).toBeUndefined();
     expect(card.querySelector(".strip-action")).toBeUndefined();
   });
-  it("immediately spins and prevents repeated project initialization clicks", () => {
+
+  it("immediately spins the Initialize project button and prevents repeated clicks", () => {
     const page = client("setup");
-    const projectTour = { ...tour, step: "project", lit: ["project"] };
-    const tiles = [{ id: "initProject", title: "Initialize project", codicon: "new-folder" }];
-    page.send({ type: "model", model: { ...model, tiles, tour: projectTour } });
-    expect(page.element("setup-guide").querySelector(".callout-actions")).toBeUndefined();
-    const button = page.element("card").querySelector(".tile")!;
+    const init = { id: "initProject", label: "Initialize project", primary: true };
+    const projectTour = withRows({ project: { state: "open", text: "Create the test project.", buttons: [init] } }, { step: "project" });
+    page.send({ type: "model", model: { ...model, tiles: [], tour: projectTour } });
+    const button = find(page.element("setup-guide"), "check-actions")[0].children[0];
     button.listeners.click();
-    expect(button.querySelector(".tile-title")?.textContent).toBe("Initializing project…");
+    expect(button.textContent).toBe("Initializing project\u2026");
     expect(button).toMatchObject({ disabled: true });
     expect(button.querySelector(".codicon-loading")?.classList.contains("codicon-modifier-spin")).toBe(true);
     button.listeners.click();
-    expect(page.posts).toEqual([{ type: "ready" }, { type: "tile", id: "initProject" }]);
-    page.send({ type: "model", model: { ...model, tiles: [{ ...tiles[0], codicon: "loading", disabled: true, busy: true }], tour: projectTour } });
-    expect(page.element("card").querySelector(".codicon-loading")?.classList.contains("codicon-modifier-spin")).toBe(true);
-    page.send({ type: "model", model: { ...model, tiles, tour: projectTour } });
-    expect(page.element("card").querySelector(".tile")).toMatchObject({ disabled: false });
+    expect(page.posts).toEqual([{ type: "ready" }, { type: "tour", action: "initProject" }]);
+    const busy = withRows({ project: { state: "open", buttons: [{ ...init, label: "Initializing project\u2026", disabled: true, busy: true }] } }, { step: "project" });
+    page.send({ type: "model", model: { ...model, tiles: [], tour: busy } });
+    const spinning = find(page.element("setup-guide"), "check-actions")[0].children[0];
+    expect(spinning).toMatchObject({ disabled: true });
+    expect(spinning.querySelector(".codicon-loading")?.classList.contains("codicon-modifier-spin")).toBe(true);
+    page.send({ type: "model", model: { ...model, tiles: [], tour: projectTour } });
+    expect(find(page.element("setup-guide"), "check-actions")[0].children[0]).toMatchObject({ disabled: false });
   });
   it("shows the source dropdown only when the host supplies development controls", () => {
     const page = client("setup");
@@ -490,7 +617,7 @@ describe("introduction clients", () => {
     select.listeners.change();
     expect(page.posts.at(-1)).toEqual({ type: "packageSource", source: "local" });
   });
-  it("keeps only the package strip interactive and installs through its button", () => {
+  it("keeps the package strip interactive and installs through its button", () => {
     const page = client("setup");
     page.send({
       type: "model",
@@ -500,87 +627,22 @@ describe("introduction clients", () => {
           ...model.tiles[0],
           strip: { state: "missing", text: "wintestkit not installed", action: { id: "installPackage", label: "Install" } },
         }],
-        tour: { ...tour, lit: ["package"] },
       },
     });
     const card = page.element("card");
-    const areas = card.querySelectorAll("[data-area]");
-    expect(areas.map((node) => [node.dataset.area, node.inert, node.classList.contains("lit")]))
-      .toEqual([["interpreter", true, false], ["package", false, true]]);
-    expect(card.querySelector(".callout-actions")).toBeUndefined();
     const install = card.querySelector(".strip-action");
     expect(install?.textContent).toBe("Install");
     install?.listeners.click();
     expect(page.posts.at(-1)).toEqual({ type: "tile", id: "installPackage" });
   });
-  it("labels setup cancellation and reuses the Python SVG for the interpreter path", () => {
+  it("never dims a tile or makes it inert, and has no detail line or arrows of the old tour", () => {
     const page = client("setup");
-    const icon = "data:image/svg+xml;base64,PHN2Zy8+";
-    page.send({
-      type: "model",
-      model: {
-        ...model,
-        tiles: [{ ...model.tiles[0], icon }],
-        tour: { ...tour, step: "interpreter", detail: "C:/Python/python.exe" },
-      },
-    });
-    const guide = page.element("setup-guide");
-    expect(guide.querySelector(".callout-foot")?.querySelector(".secondary")?.textContent).toBe("Cancel WinTestKit Setup");
-    expect(guide.querySelector(".danger")).toBeUndefined();
-    guide.querySelector(".callout-foot")?.querySelector(".secondary")?.listeners.click();
-    expect(page.posts.at(-1)).toEqual({ type: "tour", action: "disable" });
-    const skip = guide.querySelector(".callout-foot")?.children[1];
-    expect(skip?.textContent).toBe("Skip tutorial");
-    skip?.listeners.click();
-    expect(page.posts.at(-1)).toEqual({ type: "tour", action: "skip" });
-    expect(guide.querySelector(".callout-detail-icon")?.src).toBe(icon);
-    expect(guide.querySelector(".callout-detail-icon")?.alt).toBe("");
-    expect(guide.querySelector(".callout-detail")?.children[1].textContent).toBe("C:/Python/python.exe");
-    page.send({
-      type: "model",
-      model: { ...model, tour: { ...tour, step: "machine", detail: "Check failed" } },
-    });
-    expect(guide.querySelector(".callout-detail-icon")).toBeUndefined();
-    expect(guide.querySelector(".callout-detail")?.children[0].classList.contains("codicon-device-desktop")).toBe(true);
-  });
-  it.each([
-    ["interpreter", "terminal"],
-    ["package", "package"],
-    ["machine", "device-desktop"],
-    ["project", "folder-library"],
-    ["app", "window"],
-    ["mode", "settings-gear"],
-    ["launch", "play"],
-    ["spy", "inspect"],
-    ["test", "beaker"],
-    ["complete", "check"],
-  ])("uses a meaningful detail icon for the %s guide step", (step, icon) => {
-    const page = client("setup");
-    page.send({ type: "model", model: { ...model, tour: { ...tour, step, detail: "Step details" } } });
-    const detail = page.element("setup-guide").querySelector(".callout-detail");
-    expect(detail?.children[0].classList.contains("codicon-" + icon)).toBe(true);
-    expect(detail?.children[1].textContent).toBe("Step details");
-    expect(page.element("setup-guide").querySelector(".codicon-debug-breakpoint-log-unverified")).toBeUndefined();
-  });
-  it("omits the detail icon for an unknown guide step instead of showing a diamond", () => {
-    const page = client("setup");
-    page.send({ type: "model", model: { ...model, tour: { ...tour, step: "unknown", detail: "Step details" } } });
-    const detail = page.element("setup-guide").querySelector(".callout-detail");
-    expect(detail?.children).toHaveLength(1);
-    expect(detail?.children[0].textContent).toBe("Step details");
-  });
-  it("marks installation failures red and puts a warning triangle beside the error", () => {
-    const page = client("setup");
-    page.send({
-      type: "model",
-      model: { ...model, tour: { ...tour, kind: "attention", detail: "ERROR: No matching distribution found for wintestkit" } },
-    });
-    const guide = page.element("setup-guide");
-    expect(guide.querySelector(".callout")?.dataset.kind).toBe("attention");
-    const detail = guide.querySelector(".callout-error");
-    expect(detail?.children[0].classList.contains("codicon-warning")).toBe(true);
-    expect(detail?.children[1].textContent).toBe("ERROR: No matching distribution found for wintestkit");
-    expect(detail?.children[0].classList.contains("codicon-debug-breakpoint-log-unverified")).toBe(false);
+    page.send({ type: "model", model });
+    const areas = page.element("card").querySelectorAll("[data-area]");
+    expect(areas.every((node) => !node.inert && !node.classList.contains("dimmed") && !node.classList.contains("lit"))).toBe(true);
+    expect(find(page.element("setup-guide"), "nav")).toEqual([]);
+    expect(find(page.element("setup-guide"), "callout")).toEqual([]);
+    expect(page.element("card").classList.contains("touring")).toBe(false);
   });
   it("keeps the guide below the controls and preserves Test Target scrolling on refresh", () => {
     const page = client("setup");
@@ -588,59 +650,31 @@ describe("introduction clients", () => {
     const target = page.element("test-target");
     const guide = page.element("setup-guide");
     page.send({ type: "model", model });
-    expect(card.querySelector(".callout")).toBeUndefined();
-    expect(guide.querySelector(".callout")).toBeDefined();
+    expect(find(card, "checklist")).toEqual([]);
+    expect(find(guide, "checklist")).toHaveLength(1);
     expect(guide.style.values.has("--guide-top")).toBe(false);
     target.scrollTop = 45;
-    guide.querySelector(".callout")!.scrollTop = 30;
+    guide.children[0].scrollTop = 30;
     page.send({ type: "model", model });
     expect(target.scrollTop).toBe(45);
-    expect(guide.querySelector(".callout")?.scrollTop).toBe(30);
-    page.send({ type: "model", model: { ...model, tour: { ...tour, step: "app" } } });
-    expect(guide.querySelector(".callout")?.scrollTop).toBe(0);
+    expect(guide.children[0].scrollTop).toBe(30);
+    page.send({ type: "model", model: { ...model, tour: { ...checklistTour, step: "mode" } } });
+    expect(guide.children[0].scrollTop).toBe(0);
     page.send({ type: "model", model: { ...model, tour: undefined } });
-    expect(guide.querySelector(".callout")).toBeUndefined();
+    expect(guide.children).toEqual([]);
     expect(target.scrollTop).toBe(45);
   });
-
-  it("makes dimmed tiles inert and restores them when the guide closes", () => {
-    const page = client("setup");
-    page.send({ type: "model", model });
-    expect(
-      page
-        .element("card")
-        .querySelectorAll("[data-area]")
-        .map((node) => node.inert),
-    ).toEqual([false, true]);
-    page.send({ type: "model", model: { ...model, tour: undefined } });
-    expect(
-      page
-        .element("card")
-        .querySelectorAll("[data-area]")
-        .every((node) => !node.inert),
-    ).toBe(true);
-  });
-
-  it("never repositions the instructions around the highlighted button during the first seven steps", () => {
-    const page = client("setup");
-    const target = page.element("test-target");
-    target.scrollTop = 24;
-    for (const step of ["interpreter", "package", "machine", "project", "app", "mode", "launch"]) {
-      page.send({ type: "model", model: { ...model, tour: { ...tour, step, lit: [step] } } });
-      expect(page.element("setup-guide").querySelector(".callout")).toBeDefined();
-      expect(page.element("setup-guide").style.values.has("--guide-top")).toBe(false);
-      expect(target.scrollTop).toBe(24);
-    }
-  });
-
-  it("shows the guide when no tiles exist", () => {
+  it("shows the checklist when no tiles exist", () => {
     const page = client("setup");
     page.send({ type: "model", model: { ...model, tiles: [] } });
-    expect(
-      page
-        .element("setup-guide")
-        .querySelector(".callout")
-    ).toBeDefined();
+    expect(find(page.element("setup-guide"), "checklist")).toHaveLength(1);
+  });
+  it("points the optional Spy tour to the bottom panel from a plain card", () => {
+    const page = client("setup");
+    page.send({ type: "model", model: { ...model, tour: { ...tour, step: "spy", phase: "extras" } } });
+    const guide = page.element("setup-guide");
+    expect(find(guide, "checklist")).toEqual([]);
+    expect(find(guide, "callout-step")[0].textContent).toBe("Optional Extra Feature Tutorial");
   });
 
   describe("all properties list", () => {

@@ -90,21 +90,27 @@ export async function readConfiguration(
     const source =
       overrides[name] ?? (await readOptional(vscode.Uri.joinPath(root, name)));
     if (source === undefined) continue;
-    if (name.endsWith(".yaml")) {
-      const document = parseSettings(
-        source);
-      Object.assign(
-        merged,
-        flattenSettings(document.toJS({ maxAliasCount: 50 }) ?? {}),
-      );
-    } else {
-      const parsed = parseToml(source) as {
-        tool?: { wintestkit?: Record<string, unknown> };
-      };
-      Object.assign(merged, flattenSettings(parsed.tool?.wintestkit ?? {}));
-    }
+    Object.assign(merged, fileSettings(name, source));
   }
   return merged;
+}
+
+/** The settings one configuration file sets, flattened to dotted keys. */
+function fileSettings(name: string, source: string): Record<string, unknown> {
+  if (name.endsWith(".yaml"))
+    return flattenSettings(parseSettings(source).toJS({ maxAliasCount: 50 }) ?? {});
+  const parsed = parseToml(source) as { tool?: { wintestkit?: Record<string, unknown> } };
+  return flattenSettings(parsed.tool?.wintestkit ?? {});
+}
+
+/** The configuration file that sets `key`, if any does. A later file overrides an earlier one. */
+export async function settingFile(root: vscode.Uri, key: string): Promise<string | undefined> {
+  let found: string | undefined;
+  for (const name of configurationNames) {
+    const source = await readOptional(vscode.Uri.joinPath(root, name));
+    if (source !== undefined && fileSettings(name, source)[key] != null) found = name;
+  }
+  return found;
 }
 
 /**

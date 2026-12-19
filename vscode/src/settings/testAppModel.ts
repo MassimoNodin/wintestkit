@@ -262,6 +262,17 @@ function problemMessage(problem: SetupProblem): NonNullable<TestAppModel["messag
   return { tone: problem.tone === "warn" ? "warn" : "error", text: problem.message, actions, details: problem.details };
 }
 
+/** The checklist while the project is being created: its button spins and cannot be pressed again. */
+function initializing(tour: TourView): TourView {
+  if (!tour.checklist) return tour;
+  const rows = tour.checklist.rows.map((row) => ({
+    ...row,
+    buttons: row.buttons.map((button) =>
+      button.id === "initProject" ? { ...button, label: "Initializing project\u2026", disabled: true, busy: true } : button),
+  }));
+  return { ...tour, checklist: { ...tour.checklist, rows } };
+}
+
 export function buildTestAppModel(input: TestAppInput): TestAppModel {
   if (input.enabled === false)
     return {
@@ -303,14 +314,7 @@ export function buildTestAppModel(input: TestAppInput): TestAppModel {
     };
   const model = buildModel(input);
   if (input.tour) {
-    model.tour = input.tour;
-    if (!input.project)
-      model.tiles.push({
-        id: "initProject", title: input.initializing ? "Initializing project…" : "Initialize project",
-        codicon: input.initializing ? "loading" : "new-folder", disabled: input.initializing,
-        busy: input.initializing, tone: input.initializing ? "busy" : "project",
-        tooltip: "Create pages, flows, settings and a smoke test without overwriting existing files",
-      });
+    model.tour = input.initializing ? initializing(input.tour) : input.tour;
     if (input.tour.step !== "package")
       model.tiles = model.tiles.map((tile) => tile.strip ? {
         ...tile, strip: { ...tile.strip, action: undefined, source: undefined },

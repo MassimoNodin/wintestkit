@@ -217,148 +217,107 @@
     return group;
   };
 
-  const KIND_ICONS = { todo: "info", attention: "warning", done: "pass-filled" };
-  const DETAIL_ICONS = {
-    interpreter: "terminal",
-    package: "package",
-    machine: "device-desktop",
-    project: "folder-library",
-    app: "window",
-    mode: "settings-gear",
-    launch: "play",
-    spy: "inspect",
-    test: "beaker",
-    complete: "check",
-  };
-  const navButton = (icon, label, action, disabled) => {
-    const button = el("button", "nav");
-    button.title = label;
-    button.setAttribute("aria-label", label);
-    button.disabled = !!disabled;
-    button.append(codicon(icon));
-    button.addEventListener("click", () => tour(action));
-    return button;
-  };
-  /** The callout of the guided tour: what to do next, with the buttons for it. */
-  const callout = (step) => {
-    if (step.phase === "extras") {
-      const handoff = el("section", "callout tutorial-handoff");
-      handoff.setAttribute("aria-label", "Tutorial continues in WinTestKit Spy");
-      const head = el("div", "callout-head");
-      head.append(el("span", "callout-step", "Optional Extra Feature Tutorial"));
-      handoff.append(head,
-        el("span", "tutorial-handoff-arrow", "↘"),
-        el("h2", "callout-title", "Continue in WinTestKit Spy below"),
-        el("p", "callout-text", "The tutorial has moved to the bottom panel, beside the controls it introduces. Follow the matching arrow there."));
-      const reveal = el("button", "secondary", "Show tutorial in bottom panel");
-      reveal.addEventListener("click", () => tour("openSpy"));
-      handoff.append(reveal);
-      return handoff;
-    }
-    const box = el("section", "callout");
-    box.dataset.kind = step.kind;
-    box.setAttribute("aria-label", step.title);
+  /** The Spy tour has moved to the bottom panel; the sidebar only points the way. */
+  const handoff = () => {
+    const box = el("section", "callout tutorial-handoff");
+    box.setAttribute("aria-label", "Tutorial continues in WinTestKit Spy");
     const head = el("div", "callout-head");
-    const label = step.step === "complete" || step.phase === "extras"
-      ? "Optional Extra Feature Tutorial"
-      : step.progress
-        ? "Step " + step.progress.index + " of " + step.progress.total
-        : step.phase === "repair"
-          ? "Needs attention"
-          : "";
-    head.append(
-      navButton("chevron-left", "Back", "back", !step.canBack),
-      el("span", "callout-step", label),
-    );
-    if (step.canNext) head.append(navButton("chevron-right", "Next", "next"));
-    head.append(el("span", "callout-spacer"), navButton("close", "Close", "close"));
-    const title = el("h2", "callout-title");
-    const icon = codicon(KIND_ICONS[step.kind] ?? "info");
-    icon.classList.add("callout-icon");
-    title.append(icon, el("span", "", step.title));
-    box.append(head, title, el("p", "callout-text", step.text));
-    if (step.detail) {
-      const detail = el("p", "callout-detail");
-      const pythonIcon = step.step === "interpreter"
-        ? model.tiles.find((spec) => spec.id === "interpreter")?.icon
-        : undefined;
-      const installError = step.step === "package" && step.kind === "attention";
-      if (installError) detail.classList.add("callout-error");
-      const iconName = installError ? "warning" : DETAIL_ICONS[step.step];
-      let icon = iconName ? codicon(iconName) : undefined;
-      if (pythonIcon && /^data:image\/(?:png|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/.test(pythonIcon)) {
-        icon = el("img", "callout-detail-icon");
-        icon.alt = "";
-        icon.src = pythonIcon;
-      }
-      if (icon) detail.append(icon);
-      detail.append(el("span", "", step.detail));
-      box.append(detail);
-    }
-    if (step.problem) {
-      const actions = el("div", "callout-actions");
-      step.problem.actions.forEach((action, index) => actions.append(problemButton(action, index === 0)));
-      box.append(actions);
-      if (step.problem.details.length) {
-        const details = el("details", "callout-details");
-        details.append(el("summary", "", "Details"));
-        for (const line of step.problem.details) details.append(el("div", "callout-detail-line", line));
-        box.append(details);
-      }
-    }
-    if (step.buttons.length) {
-      const actions = el("div", "callout-actions");
-      for (const spec of step.buttons) {
-        const button = el("button", spec.primary ? "primary" : "secondary", spec.label);
-        button.disabled = !!spec.disabled;
-        if (spec.busy) {
-          button.setAttribute("aria-busy", "true");
-          button.append(codicon("loading codicon-modifier-spin"));
-        }
-        button.addEventListener("click", () => {
-          if (button.disabled) return;
-          if (spec.id === "initProject") {
-            button.disabled = true;
-            button.textContent = "Initializing project…";
-            button.setAttribute("aria-busy", "true");
-            button.append(codicon("loading codicon-modifier-spin"));
-          }
-          tour(spec.id);
-        });
-        actions.append(button);
-      }
-      box.append(actions);
-    }
-    const foot = el("div", "callout-foot");
-    const disable = el("button", "secondary", "Cancel WinTestKit Setup");
-    disable.addEventListener("click", () => tour("disable"));
-    foot.append(disable);
-    const skip = el("button", "secondary", "Skip tutorial");
-    skip.addEventListener("click", () => tour("skip"));
-    foot.append(skip);
-    box.append(foot);
+    head.append(el("span", "callout-step", "Optional Extra Feature Tutorial"));
+    box.append(head,
+      el("span", "tutorial-handoff-arrow", "\u2198"),
+      el("h2", "callout-title", "Continue in WinTestKit Spy below"),
+      el("p", "callout-text", "The tutorial has moved to the bottom panel, beside the controls it introduces. Follow the matching arrow there."));
+    const reveal = el("button", "secondary", "Show tutorial in bottom panel");
+    reveal.addEventListener("click", () => tour("openSpy"));
+    box.append(reveal);
     return box;
   };
-  const spotlight = (step, grid) => {
-    root.classList.add("touring");
-    for (const part of grid.querySelectorAll("[data-area]")) {
-      const area = part.dataset.area;
-      const wanted = !step.panel && step.lit.includes(
-        area === "initProject" ? "project" : area === "recheck" || area === "doctor" ? "machine" : area,
-      );
-      part.classList.toggle("lit", wanted);
-      part.classList.toggle("dimmed", !wanted);
-      part.inert = !wanted;
+
+  const MARKS = { done: "check", open: "circle-large-filled", waiting: "circle-large-outline", attention: "warning" };
+  /** A button of the open step: what it says, and which action it sends. */
+  const stepButton = (spec) => {
+    const button = el("button", spec.primary ? "primary" : "secondary", spec.label);
+    button.disabled = !!spec.disabled;
+    if (spec.busy) {
+      button.setAttribute("aria-busy", "true");
+      button.append(codicon("loading codicon-modifier-spin"));
     }
+    button.addEventListener("click", () => {
+      if (button.disabled) return;
+      if (spec.id === "initProject") {
+        button.disabled = true;
+        button.textContent = "Initializing project\u2026";
+        button.setAttribute("aria-busy", "true");
+        button.append(codicon("loading codicon-modifier-spin"));
+      }
+      tour(spec.id);
+    });
+    return button;
+  };
+  /** One line of the checklist. Only the first step not done carries its explanation and buttons. */
+  const checkRow = (row) => {
+    const item = el("li", "check-row");
+    item.dataset.step = row.step;
+    const state = row.attention ? "attention" : row.state;
+    item.dataset.state = state;
+    if (row.state === "open") item.setAttribute("aria-current", "step");
+    const mark = codicon(MARKS[state] ?? MARKS.waiting);
+    mark.classList.add("check-mark");
+    const main = el("div", "check-main");
+    const line = el("div", "check-line");
+    line.append(el("span", "check-label", row.label));
+    if (row.value) line.append(el("span", "check-value", row.value));
+    main.append(line);
+    const lines = row.problem?.details ?? row.details ?? [];
+    if (row.text || row.buttons.length || row.problem || lines.length) {
+      const body = el("div", "check-body");
+      if (row.title) body.append(el("p", "check-title", row.title));
+      if (row.text) body.append(el("p", "check-text", row.text));
+      if (row.note) body.append(el("p", "check-note", row.note));
+      if (row.problem || row.buttons.length) {
+        const actions = el("div", "check-actions");
+        row.problem?.actions.forEach((action, index) => actions.append(problemButton(action, index === 0)));
+        for (const spec of row.buttons) actions.append(stepButton(spec));
+        body.append(actions);
+      }
+      if (lines.length) {
+        const details = el("details", "check-details");
+        details.append(el("summary", "", "Details"));
+        for (const text of lines) details.append(el("div", "check-detail-line", text));
+        body.append(details);
+      }
+      main.append(body);
+    }
+    item.append(mark, main);
+    return item;
+  };
+  /** The setup checklist: passed steps are a tick and their value, the first one not done explains itself. */
+  const checklist = (view) => {
+    const list = view.checklist;
+    const box = el("section", "checklist");
+    box.dataset.kind = view.kind;
+    box.setAttribute("aria-label", list.title);
+    const head = el("div", "checklist-head");
+    head.append(el("h2", "checklist-title", list.title), el("span", "checklist-count", list.done + " of " + list.total));
+    const rows = el("ol", "checklist-rows");
+    for (const row of list.rows) rows.append(checkRow(row));
+    box.append(head, rows);
+    if (view.step !== "complete") {
+      const skip = el("button", "checklist-skip", "Skip setup");
+      skip.addEventListener("click", () => tour("skip"));
+      const foot = el("div", "checklist-foot");
+      foot.append(skip, el("span", "checklist-note", "Nothing runs until you launch."));
+      box.append(foot);
+    }
+    return box;
   };
 
   const render = () => {
     const scrollTop = target.scrollTop;
-    const guideScroll = guide.querySelector(".callout")?.scrollTop ?? 0;
+    const guideScroll = guide.children[0]?.scrollTop ?? 0;
     root.replaceChildren();
     guide.replaceChildren();
     notices.replaceChildren();
-    root.classList.remove("touring");
     if (!model) return;
     const step = model.tour
       ? [model.tour.phase, model.tour.step, model.tour.kind].join(":")
@@ -375,9 +334,8 @@
       root.append(grid);
     }
     if (model.tour) {
-      const box = callout(model.tour);
+      const box = model.tour.phase === "extras" ? handoff() : checklist(model.tour);
       guide.append(box);
-      if (grid && model.tour.phase !== "extras") spotlight(model.tour, grid);
       if (step === shownStep) box.scrollTop = guideScroll;
     }
     for (const message of [model.message, model.resume])

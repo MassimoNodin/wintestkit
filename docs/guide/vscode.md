@@ -249,8 +249,8 @@ navigation remain available, but clicks and keyboard actions on Spy controls do 
 Normal interaction returns when you finish, close, or skip the tutorial.
 
 Reloading the extension during the optional walkthrough restores it paused rather than replaying
-blocking UI. Resume it explicitly from the setup guide. Spy never dims itself solely because
-another view owns a setup step without a local tutorial callout.
+blocking UI. Resume it explicitly with **WinTestKit: Open Setup Guide**. Spy never dims itself because
+of the setup checklist.
 
 Initialization keeps `pages/main.py` and `MainPage`, but their window targets the application you
 configured (the starter is marked `TODO` until an application is set), not VS Code. Existing page
@@ -432,58 +432,67 @@ WinTestKit does nothing in a workspace until you enable it there. Until then the
 single **Enable for this workspace** button: no projects are read, no server starts and no checks run.
 Pressing it starts the guided setup.
 
-The guide is built into the sidebar. Each required step lights the part of Test Target it is about,
-dulls everything else (including Pages & Flows and Spy), and shows instructions directly below the
-button group. Use the real controls above the instructions rather than duplicate tutorial buttons.
-Before a project exists, only the interpreter and **Initialize project** tiles appear. After
-initialization, the application, launch mode and launch controls appear. Background check updates
-preserve your scroll position:
+The guide is one checklist card in the sidebar, titled **Set up WinTestKit**, with how many of the seven
+steps are done (such as `4 of 7`) on the right. The tiles above it stay as they are: nothing is dimmed or
+locked. Every step is one row:
 
-Your first introduction always visits all seven steps in order, even when an interpreter, package
-or project is already configured. A healthy step explains what is already ready; use its **Next**
-arrow to continue. An unfinished step must be fixed using the real UI control before **Next** is
-available. Checks never advance the introduction on their own, and your place is remembered when
-you close the guide or reload VS Code. **Skip tutorial** remains an explicit opt-out.
+1. **Python**: the interpreter the tests run with. Done, it shows its environment and version
+   (such as `.venv · 3.13.5`).
+2. **WinTestKit**: the package in that Python. Done, it shows its version.
+3. **This machine can run UI tests**: the environment checks (the same checks as `wtk doctor`).
+4. **Project**: **Initialize project** adds pages, flows and a smoke test without overwriting anything.
+   Done, it shows the project name.
+5. **Application**: *Which app do your tests drive?* with **Browse for .exe** and **Pick a running app**.
+   Done, it shows the app's name.
+6. **When tests run**: whether each test starts a fresh copy of the app or uses the running one.
+7. **First launch**: **Launch** (or, when tests use the running app, start it yourself) so WinTestKit can see it.
 
-1. **Choose a Python interpreter**: the interpreter tile.
-2. **Install WinTestKit** into it: only the package strip is highlighted. Click **Install** on that
-   strip; the callout has no duplicate install button. Installation runs in the background with progress
-   on the strip, and the guide checks again when it finishes. If it fails, click **Try again** on the strip.
-3. **Check this machine**: explains the environment checks (the same checks as `wtk doctor`) and
-   confirms when the machine and installation are ready.
-4. **Create the test project**: use **Initialize project** if one does not exist; it adds pages, flows
-   and a smoke test without overwriting anything. Existing projects still get an introduction to this step.
-5. **Choose the application**: the application tile.
-6. **Launch mode**: click the mode tile and select how the application should start.
-7. **Start the application**: the launch tile.
+A step that passed collapses to a tick and its short value. Only the first step that is not done
+expands, with a sentence about it and its buttons; the steps after it show an empty circle until their
+turn. The card follows what the checks find: fixing a step moves it on, and a step that stops working
+opens again. If Python or WinTestKit is the step in
+front of you, its row says exactly what the package strip says (the same title, sentence and buttons),
+and the versions and paths are under **Details**. **Skip setup** below the rows closes the guide without
+doing the remaining steps.
 
-After that you can **Continue to extra features**. WinTestKit opens **WinTestKit Spy** in the bottom
-panel and moves the optional tutorial there as a short card that floats over the panel beside the
-part it explains. That part is lit, the rest of the panel is dulled, and an arrow points at it.
-Matching handoff arrows link the original sidebar callout with the tutorial; **Show tutorial in
-bottom panel** reveals it again if you switch panel tabs. The sidebar and Spy stay usable throughout
-the extras, so you can try the lit control as you read.
+When the launch mode is already set in the project's settings, the **When tests run** row says so in plain
+words (*Start a fresh copy of the app for each test.* or *Use the running app.*), names the file that sets it
+(*Set in wintestkit.yaml.*), and offers **Continue** and the other mode (*Use the running app instead* or
+*Start a fresh copy instead*). You are never asked to pick the mode that is already set. When no file sets
+it, the row asks and offers both modes.
+
+Setup never starts the application by itself: **Launch** only runs when you press it.
+
+When every step is done the last row becomes **You're set up** with `7 of 7`, says whether the app is
+running (*notepad is running. What next?* or *notepad isn't running yet.*), and offers **Inspect the app**
+(opens Spy), **Open tests** (opens the first test file, or the project folder when there is none yet) and
+**Close**. The Spy tutorial never starts by itself.
+
+The optional Spy tutorial starts with **WinTestKit: Start Spy Tour**. WinTestKit opens **WinTestKit Spy**
+in the bottom panel and moves the tutorial there as a short card that floats over the panel beside the
+part it explains. That part is lit, the rest of the panel is dulled, and an arrow points at it. A card in
+the sidebar points the way, and **Show tutorial in bottom panel** reveals it again if you switch panel tabs.
+The sidebar and Spy stay usable throughout, so you can try the lit control as you read.
 The tutorial introduces Spy, picking controls, browsing objects and toolbar tools, inspecting
 properties, copying locators and adding them to pages, finding existing definitions, organizing
 pages and flows, and running tests and reviewing reports. **Back** and **Next** navigate without
-changing the project; the first **Back** returns to the sidebar completion card. **Finish** closes
+changing the project; **Back** on the first card ends the tutorial. **Finish** closes
 the tutorial. **Skip tutorial** dismisses it without disabling WinTestKit. Return to the sidebar
-after running a test to see its result and report link in Test Target. Alternatively,
-**Close introduction**. **‹** goes back one step without undoing anything and **›** returns; **✕**
-closes the guide, and while something required is still missing the sidebar shows an interpreter tile and
+after running a test to see its result and report link in Test Target.
+
+If the guide is closed while something required is still missing, the sidebar shows an interpreter tile and
 a **Resume setup** button (also **WinTestKit: Open Setup Guide**).
 
-After the introduction is completed or explicitly skipped, the guide only visits steps that need
-repair, skipping healthy steps before and after them. It disappears once those problems are fixed.
+After setup is finished or skipped, the guide only visits steps that need repair. It disappears once those
+problems are fixed.
 WinTestKit keeps checking what it set up, and when a step that worked stops
 working (the interpreter is deleted, the package is uninstalled, the project's files are removed, the
-application's executable is gone, or the application runs elevated while VS Code does not) the guide
-comes back at that step with a red callout saying what is wrong, and a notification names it if the
+application's executable is gone, or the application runs elevated while VS Code does not) the checklist
+comes back with that step open and in red, saying what is wrong, and a notification names it if the
 sidebar is closed. A stopped application is not a problem. **WinTestKit: Check Setup** looks again on
 demand.
 
-**Disable for this workspace** (the red button in the callout, **WinTestKit: Disable for This Workspace**,
-or the Test Target menu) returns the sidebar to the Enable button. The choice is remembered per workspace.
+**Disable for this workspace** (**WinTestKit: Disable for This Workspace** or the Test Target menu) returns the sidebar to the Enable button. The choice is remembered per workspace.
 
 The **Action waiting** setting in **Test runs** selects `strict` (default) or `exists`;
 see [auto-waiting](actions-and-assertions.md#auto-waiting).

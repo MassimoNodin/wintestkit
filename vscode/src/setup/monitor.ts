@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as vscode from "vscode";
+import { friendlyApp } from "../appName";
 import type { Enablement } from "../enablement";
 import type { Projects } from "../projects";
 import {
@@ -10,7 +11,7 @@ import {
   onDidChangeInterpreter,
 } from "../python";
 import type { Project } from "../server/serverManager";
-import { openConfigurationProblem, readConfigurationState, type ConfigurationProblem } from "../settings/files";
+import { openConfigurationProblem, readConfigurationState, settingFile, type ConfigurationProblem } from "../settings/files";
 import { launchModeId } from "../settings/testAppModel";
 import type { StatusBar } from "../statusBar";
 import {
@@ -31,10 +32,7 @@ import {
   EXTRA_STEPS,
   hasWork,
   planTour,
-  SETUP_STEPS,
   type ExtraStep,
-  type SetupCursor,
-  type SetupStep,
   type TourContext,
   type TourView,
 } from "./tour";
@@ -77,6 +75,8 @@ export class SetupMonitor implements vscode.Disposable {
   private configUnavailable = false;
   configurationProblem?: ConfigurationProblem;
   private pythonName?: string;
+  private pythonVersion?: string;
+  private launchFile?: string;
   private checking?: Promise<void>;
   private checkAgain = false;
   private timer?: ReturnType<typeof setTimeout>;
@@ -85,7 +85,6 @@ export class SetupMonitor implements vscode.Disposable {
   private completed: boolean;
   private modeConfirmed: boolean;
   private closed = false;
-  private cursor?: SetupCursor;
   private extra?: ExtraStep;
   constructor(
     private readonly projects: Projects,
@@ -100,9 +99,8 @@ export class SetupMonitor implements vscode.Disposable {
     this.tracker = new SetupTracker(state.get<StepId[]>(PASSED_KEY, []));
     this.completed = state.get<boolean>(COMPLETED_KEY, false);
     this.modeConfirmed = state.get<boolean>(MODE_KEY, false);
-    const cursor = state.get<string>(CURSOR_KEY);
-    if (cursor === "complete" || SETUP_STEPS.includes(cursor as SetupStep)) this.cursor = cursor as SetupCursor;
-    else if (!this.completed && EXTRA_STEPS.includes(cursor as ExtraStep)) {
+    // The Spy tour comes back paused after a reload, never in the middle of a step.
+    if (EXTRA_STEPS.includes(state.get<string>(CURSOR_KEY) as ExtraStep)) {
       this.extra = EXTRA_STEPS[0];
       this.closed = true;
     }
@@ -158,12 +156,15 @@ export class SetupMonitor implements vscode.Disposable {
       modeConfirmed: this.modeConfirmed,
       completed: this.completed,
       extra: this.extra,
-      cursor: this.cursor,
       closed: this.closed,
       installing: this.installer.busy,
       installError: this.installer.error,
       launchMode: launchModeId(this.config.launch),
+      launchFile: this.launchFile,
+      appName: friendlyApp(this.config),
       pythonName: this.pythonName,
+      pythonVersion: this.pythonVersion,
+      launchedBefore: this.tracker.passedSteps().includes("launch"),
     };
   }
   /** What the guided tour shows now, if anything. */
@@ -203,6 +204,7 @@ export class SetupMonitor implements vscode.Disposable {
         if (!project) {
           this.configUnavailable = false;
           this.configurationProblem = undefined;
+          this.launchFile = undefined;
           return undefined;
         }
         const result = await readConfigurationState(project.root);
@@ -210,6 +212,7 @@ export class SetupMonitor implements vscode.Disposable {
         this.configurationProblem = result.state === "invalid" ? result.problem : undefined;
         const config = result.state === "valid" ? result.config : undefined;
         this.config = config ?? {};
+        this.launchFile = config ? await settingFile(project.root, "launch").catch(() => undefined) : undefined;
         return { name: project.name, config };
       },
       appRunning: () => !!project && !!this.status.applicationState(project)?.running,
@@ -258,14 +261,16 @@ export class SetupMonitor implements vscode.Disposable {
       if (passedChanged) void this.state.update(PASSED_KEY, this.tracker.passedSteps())
         .then(undefined, (error) => this.log.warn(`Cannot save setup checks: ${String(error)}`));
       this.views = this.tracker.views(health);
-      this.pythonName = await this.describePython();
+      const python = await this.describePython();
+      this.pythonName = python?.name;
+      this.pythonVersion = python?.version;
       this.status.setSetupProblem?.(this.configurationProblem ? configurationSetupProblem(this.configurationProblem) : this.problem);
       await this.publishBlocked();
       this.changed.fire();
       if (project) this.notify(project);
       // The Python steps are worded and announced by the setup problem, once per problem.
-      const python = announce?.step === "interpreter" || announce?.step === "package";
-      if (announce && !python && !this.tour && !this.configUnavailable) void this.announce(announce);
+      const pythonStep = announce?.step === "interpreter" || announce?.step === "package";
+      if (announce && !pythonStep && !this.tour && !this.configUnavailable) void this.announce(announce);
     } catch (error) {
       this.log.warn(`Setup check failed: ${String(error)}`);
     }
@@ -284,10 +289,10 @@ export class SetupMonitor implements vscode.Disposable {
     if (opened) this.log.warn(`${target.title}: ${target.message}`);
   }
 
-  private async describePython(): Promise<string | undefined> {
+  private async describePython(): Promise<{ name: string; version?: string } | undefined> {
     const folder = this.project()?.root ?? vscode.workspace.workspaceFolders?.[0]?.uri;
     try {
-      return folder ? (await describeInterpreter(folder))?.name : undefined;
+      return folder ? await describeInterpreter(folder) : undefined;
     } catch {
       return undefined;
     }
@@ -297,7 +302,6 @@ export class SetupMonitor implements vscode.Disposable {
     this.completed = true;
     this.modeConfirmed = true;
     this.extra = undefined;
-    this.cursor = undefined;
     this.touch();
     await Promise.all([
       this.state.update(COMPLETED_KEY, true),
@@ -356,7 +360,7 @@ export class SetupMonitor implements vscode.Disposable {
   }
 
   private saveCursor(): void {
-    const cursor = this.extra ?? this.cursor;
+    const cursor = this.extra;
     void this.state.update(CURSOR_KEY, cursor).then(undefined, (error) => {
       this.log.warn(`Cannot save tutorial progress: ${String(error)}`);
       if (this.extra && cursor === this.extra) {
@@ -366,48 +370,28 @@ export class SetupMonitor implements vscode.Disposable {
     });
   }
 
-  /** The step the tour is showing, among the setup steps. */
-  private shownSetupStep(): SetupStep | undefined {
-    const step = this.tour?.step;
-    return step && (SETUP_STEPS as readonly string[]).includes(step) ? (step as SetupStep) : undefined;
-  }
-
+  /** One step back in the Spy tour; from its first step the tour ends without finishing setup. */
   back(): void {
-    if (!this.tour?.canBack) return;
-    if (this.extra) {
-      this.extra = EXTRA_STEPS[EXTRA_STEPS.indexOf(this.extra) - 1];
-      this.cursor = "complete";
-    } else {
-      const shown = this.tour?.step;
-      const from = shown === "complete" ? SETUP_STEPS.length : SETUP_STEPS.indexOf(shown as SetupStep);
-      if (from > 0) this.cursor = SETUP_STEPS[from - 1];
-    }
+    if (!this.extra) return;
+    this.extra = EXTRA_STEPS[EXTRA_STEPS.indexOf(this.extra) - 1];
     this.saveCursor();
     this.touch();
   }
 
   next(): void {
-    if (this.extra) {
-      const index = EXTRA_STEPS.indexOf(this.extra);
-      this.extra = EXTRA_STEPS[index + 1] ?? this.extra;
-      this.saveCursor();
-    } else {
-      if (!this.tour?.canNext) return;
-      const shown = this.shownSetupStep();
-      if (shown) {
-        this.cursor = SETUP_STEPS[SETUP_STEPS.indexOf(shown) + 1] ?? "complete";
-        this.saveCursor();
-      }
-    }
+    if (!this.extra) return;
+    this.extra = EXTRA_STEPS[EXTRA_STEPS.indexOf(this.extra) + 1] ?? this.extra;
+    this.saveCursor();
     this.touch();
   }
 
+  /** Ends the Spy tour or the finished checklist; anything else just hides the checklist until it is resumed. */
   close(): void {
-    const step = this.tour?.step;
-    this.closed = true;
-    if (step === "complete" || this.extra) {
+    if (this.tour?.step === "complete" || this.extra) {
+      this.closed = false;
       void this.markCompleted().catch((error) => this.log.warn(`Cannot save tutorial completion: ${String(error)}`));
     } else {
+      this.closed = true;
       this.touch();
     }
   }
@@ -425,9 +409,11 @@ export class SetupMonitor implements vscode.Disposable {
     this.touch();
   }
 
-  continueExtras(): void {
-    if (this.tour?.step !== "complete") return;
-    this.extra = "spy";
+  /** Starts the optional Spy tour. It never starts by itself. */
+  startSpyTour(): void {
+    if (!this.enablement.enabled) return;
+    this.closed = false;
+    this.extra = EXTRA_STEPS[0];
     this.saveCursor();
     this.touch();
   }
@@ -442,10 +428,9 @@ export class SetupMonitor implements vscode.Disposable {
     await this.markCompleted();
   }
 
-  /** Whether another view should dull itself, and whether Spy's Pick button is the lit one. */
+  /** Whether another view should dull itself (only the Spy tour has a subject to light), and whether Spy's Pick button is the lit one. */
   get focus(): { dim: boolean; spyLit: boolean } {
-    const tour = this.tour;
-    return { dim: !!tour && tour.phase !== "extras", spyLit: !!tour?.lit.includes("spy") };
+    return { dim: false, spyLit: !!this.tour?.lit.includes("spy") };
   }
 
   dispose(): void {

@@ -7,7 +7,9 @@ import {
   SETUP_STEPS,
   EXTRA_STEPS,
   TOUR_ACTIONS,
+  type ChecklistRow,
   type TourContext,
+  type TourView,
 } from "../../src/setup/tour";
 import { SetupTracker } from "../../src/setup/tracker";
 
@@ -38,7 +40,11 @@ async function context(
     closed: false,
     installing: false,
     launchMode: "per-test",
+    launchFile: "wintestkit.yaml",
+    appName: "demo",
     pythonName: ".venv",
+    pythonVersion: "3.13.5",
+    launchedBefore: false,
     ...extra,
   };
 }
@@ -47,103 +53,187 @@ const nothing: Partial<HealthProbes> = {
   project: async () => undefined,
 };
 
-describe("the guided setup tour", () => {
-  it("starts at step one even when the whole test stack is already healthy", async () => {
-    const ready = await context({}, { modeConfirmed: true });
-    expect(firstOpenStep(ready)).toBeUndefined();
-    expect(planTour(ready)).toMatchObject({
-      step: "interpreter", kind: "done", progress: { index: 1, total: 7 }, canNext: true,
-    });
-    for (const [index, cursor] of SETUP_STEPS.entries())
-      expect(planTour({ ...ready, cursor })).toMatchObject({
-        step: cursor, kind: "done", progress: { index: index + 1, total: 7 }, canNext: true,
-      });
-    expect(planTour({ ...ready, cursor: "complete" })?.step).toBe("complete");
+/** The checklist of a view that has one. */
+const rowsOf = (view: TourView | undefined): ChecklistRow[] => view?.checklist?.rows ?? [];
+const rowFor = (view: TourView | undefined, step: ChecklistRow["step"]): ChecklistRow => rowsOf(view).find((row) => row.step === step)!;
+const states = (view: TourView | undefined) => rowsOf(view).map((row) => row.state);
+const ids = (row: ChecklistRow) => row.buttons.map((button) => button.id);
+const allPassed: StepId[] = ["interpreter", "package", "machine", "project", "app", "launch"];
+
+describe("the setup checklist", () => {
+  it("is one card with a row for each of the seven steps and a count of the ones done", async () => {
+    const view = planTour(await context(nothing));
+    expect(view).toMatchObject({ phase: "setup", step: "interpreter", kind: "todo", checklist: { title: "Set up WinTestKit", done: 0, total: 7 } });
+    expect(rowsOf(view).map((row) => row.label)).toEqual([
+      "Python", "WinTestKit", "This machine can run UI tests", "Project", "Application", "When tests run", "First launch",
+    ]);
+    expect(rowsOf(view).map((row) => row.step)).toEqual([...SETUP_STEPS]);
   });
 
-  it("does not let the initial cursor bypass incomplete prerequisites", async () => {
-    const missingPackage = await context({ packageInfo: async () => ({ installed: false }) }, { cursor: "complete", modeConfirmed: true });
-    expect(planTour(missingPackage)).toMatchObject({ step: "package", canNext: false });
-    const installing = await context({}, { cursor: "package", installing: true });
-    expect(planTour(installing)).toMatchObject({ step: "package", canNext: false });
+  it("collapses a passed step to a tick and its short value", async () => {
+    const view = planTour(await context({}, { modeConfirmed: false }));
+    expect(states(view)).toEqual(["done", "done", "done", "done", "done", "open", "done"]);
+    expect(view?.checklist?.done).toBe(6);
+    expect(rowsOf(view).filter((row) => row.state === "done").map((row) => [row.step, row.value])).toEqual([
+      ["interpreter", ".venv \u00b7 3.13.5"],
+      ["package", "0.4.0"],
+      ["machine", undefined],
+      ["project", "demo"],
+      ["app", "demo"],
+      ["launch", "Running"],
+    ]);
+    // A step that passed has no explanation and no buttons.
+    for (const row of rowsOf(view).filter((entry) => entry.state === "done")) {
+      expect(row.text).toBeUndefined();
+      expect(row.buttons).toEqual([]);
+    }
   });
 
-  it("describes a clean machine check without extra action buttons", async () => {
-    const tour = planTour(await context({}, { cursor: "machine" }));
-    expect(tour).toMatchObject({
-      step: "machine",
-      title: "This machine is capable of running this test stack and installs are clean",
-      buttons: [],
-    });
+  it("expands only the first step not done; later steps wait with an empty circle", async () => {
+    const view = planTour(await context(nothing));
+    expect(states(view)).toEqual(["open", "waiting", "waiting", "waiting", "waiting", "waiting", "waiting"]);
+    for (const row of rowsOf(view).filter((entry) => entry.state === "waiting")) {
+      expect(row.text).toBeUndefined();
+      expect(row.buttons).toEqual([]);
+    }
+    // A later step that is done still shows its tick while an earlier one is open.
+    const gone = planTour(await context({ packageInfo: async () => ({ installed: false }) }, { modeConfirmed: true }));
+    expect(gone?.step).toBe("package");
+    expect(states(gone)).toEqual(["done", "open", "waiting", "done", "done", "done", "done"]);
+    expect(firstOpenStep(await context({ packageInfo: async () => ({ installed: false }) }))).toBe("package");
   });
 
-  it("starts at the interpreter, lighting its tile", async () => {
-    const tour = planTour(await context(nothing));
-    expect(tour).toMatchObject({
-      step: "interpreter",
-      phase: "setup",
-      kind: "todo",
-      progress: { index: 1, total: 7 },
-      lit: ["interpreter"],
-      panel: false,
-      canBack: false,
-      canNext: false,
-    });
-    expect(tour?.buttons).toEqual([]);
+  it("takes the words of a Python or package problem: same title, message, buttons and details", async () => {
+    const python = rowFor(planTour(await context(nothing)), "interpreter");
+    expect(python).toMatchObject({ state: "open", title: "Choose Python", text: "WinTestKit needs a Python to run your tests. Choose one to continue." });
+    expect(python.problem?.actions.map((action) => action.label)).toEqual(["Choose Python"]);
+    expect(python.problem?.details.length).toBeGreaterThan(0);
+    const missing = rowFor(planTour(await context({ packageInfo: async () => ({ installed: false }), project: async () => undefined })), "package");
+    expect(missing).toMatchObject({ title: "Install WinTestKit", text: ".venv doesn't have WinTestKit yet. Install it, or choose another Python." });
+    expect(missing.problem?.actions.map((action) => [action.id, action.label])).toEqual([
+      ["installPackage", "Install WinTestKit"], ["interpreter", "Choose Python"],
+    ]);
+    expect(missing.buttons).toEqual([]);
   });
 
-  it("lights only the package strip and directs installation through its button", async () => {
-    const missing = { packageInfo: async () => ({ installed: false }) };
-    const tour = planTour(await context({ ...missing, project: async () => undefined }, { cursor: "package" }));
-    expect(tour).toMatchObject({ step: "package", lit: ["package"], canBack: true });
-    expect(tour?.text).toContain(".venv");
-    expect(tour?.buttons).toEqual([]);
-    expect(tour?.detail).toBeUndefined();
-    expect(tour?.text).toBe(".venv doesn't have WinTestKit yet. Install it, or choose another Python.");
-    const installing = planTour(await context({ ...missing, project: async () => undefined }, { cursor: "package", installing: true }));
-    expect(installing?.buttons).toEqual([]);
-    expect(installing?.text).toContain("being installed");
-    const failed = planTour(
-      await context({ ...missing, project: async () => undefined }, { cursor: "package", installError: "no network" }),
-    );
-    expect(failed?.detail).toBe("no network");
+  it("shows an install in progress, and one that failed with its reason in Details", async () => {
+    const missing = { packageInfo: async () => ({ installed: false }), project: async () => undefined };
+    const installing = rowFor(planTour(await context(missing, { installing: true })), "package");
+    expect(installing.text).toContain("being installed");
+    expect(installing.buttons).toEqual([expect.objectContaining({ id: "installPackage", disabled: true, busy: true })]);
+    const failed = planTour(await context(missing, { installError: "no network" }));
     expect(failed?.kind).toBe("attention");
-    expect(failed?.buttons).toEqual([]);
-    expect(failed?.text).toContain("Click Try again");
+    expect(rowFor(failed, "package")).toMatchObject({ attention: true, details: ["no network"] });
+    expect(ids(rowFor(failed, "package"))).toEqual(["installPackage", "pickInterpreter"]);
+    expect(rowFor(failed, "package").text).not.toContain("no network");
   });
 
-  it("points to the real machine and project controls without duplicate actions", async () => {
-    const machine = planTour(
-      await context({ doctor: async () => [{ id: "desktop_unlocked", title: "x", status: "fail", detail: "locked" }] }, { cursor: "machine" }),
-    );
-    expect(machine).toMatchObject({ step: "machine", panel: false, lit: ["machine"], kind: "attention" });
-    expect(machine?.detail).toContain("locked");
-    expect(machine?.buttons).toEqual([]);
-    const project = planTour(await context({ project: async () => undefined }, { cursor: "project" }));
-    expect(project).toMatchObject({ step: "project", panel: false, lit: ["project"] });
-    expect(project?.buttons).toEqual([]);
+  it("explains a machine check that failed, with the technical line in Details", async () => {
+    const view = planTour(await context({ doctor: async () => [{ id: "desktop_unlocked", title: "x", status: "fail", detail: "locked" }] }));
+    expect(view).toMatchObject({ step: "machine", kind: "attention" });
+    expect(rowFor(view, "machine")).toMatchObject({ state: "open", attention: true, details: ["locked"] });
+    expect(ids(rowFor(view, "machine"))).toEqual(["showDetails", "recheck"]);
+    expect(rowFor(view, "machine").text).not.toContain("locked");
   });
 
-  it("asks for the application, then the launch mode on its own, then to start it", async () => {
-    const noApp = { project: async () => ({ name: "d", config: {} }) };
-    expect(planTour(await context(noApp, { cursor: "app" }))).toMatchObject({ step: "app", lit: ["app"] });
-    const mode = planTour(await context({}, { cursor: "mode" }));
-    expect(mode).toMatchObject({ step: "mode", lit: ["mode"], progress: { index: 6, total: 7 } });
-    expect(mode?.buttons).toEqual([]);
-    const launch = planTour(await context({ appRunning: () => false }, { cursor: "launch", modeConfirmed: true }));
-    expect(launch).toMatchObject({ step: "launch", lit: ["launch"] });
-    expect(launch?.buttons).toEqual([]);
-    const attach = planTour(await context({ appRunning: () => false }, { cursor: "launch", modeConfirmed: true, launchMode: "attach" }));
-    expect(attach?.text).toContain("Start your application");
-    expect(attach?.buttons).toEqual([]);
+  it("offers Initialize project for a missing project, and Browse / Pick a running app for the application", async () => {
+    const project = rowFor(planTour(await context({ project: async () => undefined })), "project");
+    expect(project).toMatchObject({ state: "open" });
+    expect(ids(project)).toEqual(["initProject"]);
+    const noApp = planTour(await context({ project: async () => ({ name: "d", config: {} }) }));
+    const app = rowFor(noApp, "app");
+    expect(app).toMatchObject({ state: "open", text: "Which app do your tests drive?" });
+    expect(app.buttons.map((button) => button.label)).toEqual(["Browse for .exe", "Pick a running app"]);
+    expect(ids(app)).toEqual(["browseApp", "pickRunningApp"]);
   });
 
-  it("ends with a card that offers the extra features or closing the introduction", async () => {
-    const tour = planTour(await context({}, { cursor: "complete", modeConfirmed: true }));
-    expect(tour).toMatchObject({ step: "complete", panel: true, kind: "done" });
-    expect(tour?.buttons.map((button) => button.id)).toEqual(["continueExtras", "close"]);
+  it("accepts a launch mode that is already set: it says so in plain words and Continue takes it", async () => {
+    const fresh = planTour(await context({}, { launchFile: "wintestkit.yaml" }));
+    expect(fresh?.step).toBe("mode");
+    expect(rowFor(fresh, "mode")).toMatchObject({
+      state: "open", text: "Start a fresh copy of demo for each test.", note: "Set in wintestkit.yaml.",
+    });
+    expect(rowFor(fresh, "mode").buttons).toEqual([
+      { id: "confirmMode", label: "Continue", primary: true },
+      { id: "modeAttach", label: "Use the running app instead" },
+    ]);
+    const attach = rowFor(planTour(await context({}, { launchMode: "attach", launchFile: "wintestkit.local.yaml" })), "mode");
+    expect(attach).toMatchObject({ text: "Use the running app.", note: "Set in wintestkit.local.yaml." });
+    expect(attach.buttons).toEqual([
+      { id: "confirmMode", label: "Continue", primary: true },
+      { id: "modePerTest", label: "Start a fresh copy instead" },
+    ]);
   });
 
+  it("asks which launch mode only when none is set", async () => {
+    const view = planTour(await context({}, { launchFile: undefined }));
+    expect(rowFor(view, "mode")).toMatchObject({ state: "open", text: "How should tests get demo?" });
+    expect(rowFor(view, "mode").note).toBeUndefined();
+    expect(ids(rowFor(view, "mode"))).toEqual(["modePerTest", "modeAttach"]);
+  });
+
+  it("moves past the mode step once it is accepted", async () => {
+    const view = planTour(await context({}, { modeConfirmed: true }));
+    expect(rowFor(view, "mode")).toMatchObject({ state: "done", value: "Fresh copy each test" });
+    expect(rowFor(planTour(await context({}, { modeConfirmed: true, launchMode: "attach" })), "mode").value).toBe("Running app");
+  });
+
+  it("asks to launch only when the user presses the button; attach mode just waits for the app", async () => {
+    const stopped = { appRunning: () => false };
+    const launch = rowFor(planTour(await context(stopped, { modeConfirmed: true })), "launch");
+    expect(launch).toMatchObject({ state: "open", text: "Launch demo once to check that WinTestKit can see it." });
+    expect(launch.buttons).toEqual([{ id: "launch", label: "Launch demo", primary: true }]);
+    const attach = rowFor(planTour(await context(stopped, { modeConfirmed: true, launchMode: "attach" })), "launch");
+    expect(attach.text).toBe("Start demo yourself. WinTestKit will notice it.");
+    expect(ids(attach)).toEqual(["recheck"]);
+    const elevated = planTour(await context({ doctor: async () => [{ id: "elevation", title: "x", status: "fail", detail: "pid 5 is elevated" }] }, { modeConfirmed: true }));
+    expect(elevated?.kind).toBe("attention");
+    expect(rowFor(elevated, "launch")).toMatchObject({ attention: true, details: ["pid 5 is elevated"] });
+    expect(rowFor(elevated, "launch").text).toContain("administrator");
+    expect(rowFor(elevated, "launch").text).not.toContain("pid 5");
+  });
+
+  it("ends with the last row: You're set up, 7 of 7, and what to do next", async () => {
+    const running = planTour(await context({}, { modeConfirmed: true }));
+    expect(running).toMatchObject({ step: "complete", kind: "done", checklist: { done: 7, total: 7 } });
+    expect(states(running)).toEqual(Array(7).fill("done"));
+    expect(rowFor(running, "launch")).toMatchObject({ label: "You're set up", value: "7 of 7", text: "demo is running. What next?" });
+    expect(rowFor(running, "launch").buttons).toEqual([
+      { id: "inspectApp", label: "Inspect the app", primary: true },
+      { id: "openTests", label: "Open tests" },
+      { id: "close", label: "Close" },
+    ]);
+    // The application ran once and was closed since: nothing is left to do, and the card says so.
+    const closed = planTour(await context({ appRunning: () => false }, { modeConfirmed: true, launchedBefore: true }));
+    expect(closed?.step).toBe("complete");
+    expect(rowFor(closed, "launch")).toMatchObject({ label: "You're set up", text: "demo isn't running yet." });
+    expect(ids(rowFor(closed, "launch"))).toEqual(["inspectApp", "openTests", "close"]);
+  });
+
+  it("does not hand over to the Spy tour by itself, and never pairs a button with an automatic launch", async () => {
+    const view = planTour(await context({}, { modeConfirmed: true }));
+    expect(view?.phase).toBe("setup");
+    expect(view?.buttons).toEqual([]);
+    expect(TOUR_ACTIONS as readonly string[]).not.toContain("continueExtras");
+    // Without a click nothing launches: the plan is only data, and the only launch is a button the user presses.
+    const offered = rowsOf(planTour(await context({ appRunning: () => false }, { modeConfirmed: true }))).flatMap(ids);
+    expect(offered).toEqual(["launch"]);
+  });
+
+  it("has no steps of its own once it is closed, but there is still something to resume", async () => {
+    const closed = await context(nothing, { closed: true });
+    expect(planTour(closed)).toBeUndefined();
+    expect(hasWork(closed)).toBe(true);
+  });
+
+  it("starts at the checklist even when the whole test stack is healthy: the mode is accepted once", async () => {
+    const ready = await context({}, { modeConfirmed: false });
+    expect(firstOpenStep(ready)).toBe("mode");
+    expect(hasWork(ready)).toBe(true);
+  });
+});
+
+describe("the Spy tour", () => {
   it("introduces each main feature in the extra tutorial, ending with tests", async () => {
     const base = await context({}, { modeConfirmed: true });
     const spy = planTour({ ...base, extra: "spy" });
@@ -188,68 +278,42 @@ describe("the guided setup tour", () => {
     expect(planTour({ ...base, extra: "spyBrowse" })?.text).toContain("then select an object to inspect");
   });
 
-  it("lets the user go back to a finished step and forward again, never past the first open one", async () => {
-    const ready = await context({ appRunning: () => false }, { modeConfirmed: true });
-    const back = planTour({ ...ready, cursor: "app" });
-    expect(back).toMatchObject({ step: "app", kind: "done", canNext: true, canBack: true });
-    expect(back?.buttons).toEqual([]);
-    // A cursor at or after the first open step is ignored: the tour follows the checks.
-    expect(planTour({ ...ready, cursor: "launch" })).toMatchObject({ step: "launch", canNext: false });
-    // After everything is done, going back from the final card reaches the last step.
-    const complete = await context({}, { modeConfirmed: true, cursor: "launch" });
-    expect(planTour(complete)).toMatchObject({ step: "launch", kind: "done", canNext: true });
-  });
 
-  it("follows the checks when the step being looked at moves on", async () => {
-    const before = await context(nothing, { cursor: "interpreter" });
-    expect(planTour(before)?.step).toBe("interpreter");
-    const after = await context({}, { cursor: "interpreter", modeConfirmed: false });
-    expect(planTour(after)?.step).toBe("interpreter");
-    const fixed = await context({ appRunning: () => false }, { cursor: "interpreter", modeConfirmed: true });
-    expect(planTour(fixed)).toMatchObject({ step: "interpreter", kind: "done" });
+  it("only offers actions the sidebar accepts", async () => {
+    const offered = new Set<string>();
+    for (const probe of [nothing, { project: async () => undefined }, {}, { appRunning: () => false }])
+      for (const extra of [{}, { modeConfirmed: true }, { installing: true }, { launchFile: undefined }, { launchMode: "attach" }, { installError: "x" }])
+        for (const view of [planTour(await context(probe, extra))])
+          rowsOf(view).flatMap(ids).forEach((id) => offered.add(id));
+    for (const extra of ["spy", "test"] as const)
+      planTour({ ...(await context({}, { modeConfirmed: true })), extra })?.buttons.forEach((button) => offered.add(button.id));
+    for (const id of offered) expect(TOUR_ACTIONS as readonly string[]).toContain(id);
+    expect(SETUP_STEPS).toHaveLength(7);
   });
+});
 
-  it("is hidden when closed, but there is still something to resume", async () => {
-    const closed = await context(nothing, { closed: true });
-    expect(planTour(closed)).toBeUndefined();
-    expect(hasWork(closed)).toBe(true);
-  });
-
-  it("after setup is finished only brings itself back for a step that stopped working", async () => {
-    const done = await context({ appRunning: () => false }, { completed: true, modeConfirmed: true }, [
-      "interpreter", "package", "machine", "project", "app", "launch",
-    ]);
+describe("a step that stopped working after setup", () => {
+  it("only brings the checklist back for that step, with the others as ticks", async () => {
+    const done = await context({ appRunning: () => false }, { completed: true, modeConfirmed: true, launchedBefore: true }, allPassed);
     // A stopped application is normal once setup is done.
     expect(planTour(done)).toBeUndefined();
     expect(hasWork(done)).toBe(false);
     const broken = await context(
       { packageInfo: async () => ({ installed: false }) },
-      { completed: true, modeConfirmed: true },
-      ["interpreter", "package", "machine", "project", "app", "launch"],
+      { completed: true, modeConfirmed: true, launchedBefore: true },
+      allPassed,
     );
     const repair = planTour(broken);
-    expect(repair).toMatchObject({ step: "package", phase: "repair", kind: "attention", canBack: false });
-    expect(repair?.progress).toBeUndefined();
+    expect(repair).toMatchObject({ step: "package", phase: "repair", kind: "attention" });
+    expect(states(repair)).toEqual(["done", "open", "waiting", "done", "done", "done", "done"]);
+    expect(rowFor(repair, "package")).toMatchObject({ attention: true, title: "Install WinTestKit" });
     expect(firstOpenStep(broken)).toBe("package");
   });
 
-  it("explains an application that runs elevated", async () => {
-    const tour = planTour(
-      await context({ doctor: async () => [{ id: "elevation", title: "x", status: "fail", detail: "pid 5 is elevated" }] }, { cursor: "launch", modeConfirmed: true }),
-    );
-    expect(tour).toMatchObject({ step: "launch", kind: "attention" });
-    expect(tour?.text).toContain("administrator");
-  });
-
-  it("only offers actions the sidebar accepts", async () => {
-    const offered = new Set<string>();
-    for (const probe of [nothing, { project: async () => undefined }, {}, { appRunning: () => false }])
-      for (const extra of [{}, { modeConfirmed: true }, { installing: true }])
-        for (const view of [planTour(await context(probe, extra))])
-          view?.buttons.forEach((button) => offered.add(button.id));
-    for (const extra of ["spy", "test"] as const)
-      planTour({ ...(await context({}, { modeConfirmed: true })), extra })?.buttons.forEach((button) => offered.add(button.id));
-    for (const id of offered) expect(TOUR_ACTIONS as readonly string[]).toContain(id);
-    expect(SETUP_STEPS).toHaveLength(7);
+  it("reopens at the Python step when Python is removed", async () => {
+    const view = planTour(await context(nothing, { completed: true, modeConfirmed: true, launchedBefore: true }, allPassed));
+    expect(view).toMatchObject({ step: "interpreter", phase: "repair", kind: "attention" });
+    expect(rowFor(view, "interpreter")).toMatchObject({ state: "open", attention: true, text: "WinTestKit needs a Python to run your tests. Choose one to continue." });
+    expect(planTour({ ...(await context(nothing, { completed: true, modeConfirmed: true, launchedBefore: true }, allPassed)), closed: true })).toBeUndefined();
   });
 });
