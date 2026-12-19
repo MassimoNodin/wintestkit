@@ -239,7 +239,11 @@ class Expectation:
             return True if passed else None
 
         with runtime.step(
-            f"expect.{method}", qualname, locator_text, args, secret=secret
+            f"expect.{'not_' if self._negate else ''}{method}",
+            qualname,
+            locator_text,
+            args,
+            secret=secret,
         ) as record:
             try:
                 waits.wait_until(poll, budget, description=call, retry_on=())

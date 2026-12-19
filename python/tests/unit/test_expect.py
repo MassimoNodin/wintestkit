@@ -326,6 +326,34 @@ def test_passes_immediately(page: MainPage, world: World, steps: list[runtime.St
     assert steps[0].status == "passed"
 
 
+@pytest.mark.parametrize("negated", [False, True])
+@pytest.mark.parametrize("passed", [False, True])
+@pytest.mark.parametrize("secret", [False, True])
+def test_recorded_check_polarity_and_redaction(
+    page: MainPage,
+    world: World,
+    steps: list[runtime.StepRecord],
+    negated: bool,
+    passed: bool,
+    secret: bool,
+) -> None:
+    expected = "Ready" if passed != negated else "private value"
+    assertion = expect(page.status, timeout=0, secret=secret)
+    if negated:
+        assertion = assertion.not_
+    if passed:
+        assertion.to_have_text(expected)
+    else:
+        with pytest.raises(AssertionError):
+            assertion.to_have_text(expected)
+    record = steps[0]
+    assert record.action == f"expect.{'not_' if negated else ''}to_have_text"
+    assert record.status == ("passed" if passed else "failed")
+    assert record.args == {"expected": "***" if secret else expected}
+    if secret:
+        assert expected not in str(record)
+
+
 def test_passes_after_a_delay(
     page: MainPage,
     world: World,

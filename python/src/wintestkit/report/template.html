@@ -623,7 +623,7 @@ const shown=value=>value==null||value===REDACTED?'':typeof value==='string'?(/^\
 const VALUE_KEYS=['text','item','items','value','expected','date','path','row','keys','name','count'];
 function mainArg(step){const args=step.args&&typeof step.args==='object'?step.args:{};
   const key=VALUE_KEYS.find(key=>args[key]!=null&&typeof args[key]!=='boolean');return key?[key,args[key]]:null}
-const VERBS={have:['has','does not have'],be:['is','is not'],contain:['contains','does not contain'],match:['matches','does not match']};
+const VERBS={exist:['exists','does not exist'],have:['has','does not have'],be:['is','is not'],contain:['contains','does not contain'],match:['matches','does not match']};
 function matcherText(name){const negated=/^not_/.test(name),words=name.replace(/^not_/,'').replace(/^to_/,'').split('_');
   return [VERBS[words[0]]?.[negated?1:0]||(negated?'not ':'')+words[0],...words.slice(1)].join(' ')}
 /* A step as the test reads: `type "12" into OrdersPage.quantity`, `check Page.total has text "$1,254.00"`. */
