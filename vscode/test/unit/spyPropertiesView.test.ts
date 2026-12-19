@@ -351,17 +351,32 @@ describe("Inspection off for the project", () => {
   it("offers Open settings, not Attach, only when the project turns inspection off", () => {
     const view = open("properties-view");
     view.send(...hostSession().slice(0, 9), managed({ sequence: 2, state: "not enabled", rows: [], object: undefined }));
-    expect(view.text("#sidebar-attach-status")).toContain("Inspection is off for this project.");
+    // A notice of its own: icon, title, what is missing, and the one button.
+    const note = view.doc.querySelector<HTMLElement>("#wpf-details-note")!;
+    expect(note.dataset.notice).toBe("off");
+    expect(view.text("#sidebar-attach-status strong")).toBe("Inspection is off for this project");
+    expect(view.text("#sidebar-attach-status > span")).toContain(".NET properties, fields and methods");
+    expect(view.hiddenReason("#wpf-details-icon.codicon-circle-slash")).toBeUndefined();
+    expect(css).toMatch(/#wpf-details-note\[data-notice\] \{[^}]*border: 1px solid/);
     expect(view.visibleButtons("Open settings")).toHaveLength(1);
+    expect(view.visibleButtons("Open settings")[0]!.classList.contains("secondary")).toBe(false);
     expect(view.visibleButtons("Attach")).toHaveLength(0);
     view.visibleButtons("Open settings")[0]!.click();
     expect(view.posts).toContainEqual({ type: "openInspectorSettings" });
     // Inspection on, nothing attached yet: say so, and offer Attach instead.
     view.send(managed({ sequence: 3, state: "not attached", rows: [], object: undefined }));
-    expect(view.text("#sidebar-attach-status")).toContain("Not attached to the app yet.");
+    expect(note.dataset.notice).toBe("notAttached");
+    expect(view.text("#sidebar-attach-status strong")).toBe("Not attached to the app yet");
     expect(view.text("#sidebar-attach-status")).not.toContain("Inspection is off");
+    expect(view.hiddenReason("#wpf-details-icon.codicon-debug-disconnect")).toBeUndefined();
     expect(view.visibleButtons("Open settings")).toHaveLength(0);
     expect(view.visibleButtons("Attach")).toHaveLength(1);
+    expect(view.visibleButtons("Attach")[0]!.classList.contains("secondary")).toBe(false);
+    // A failure is a plain line again, with its own buttons and no notice icon.
+    view.send(managed({ sequence: 4, state: "attach failed", rows: [], object: undefined, failure: { code: "attachFailed", title: "Could not connect.", nextStep: "Try again.", actions: ["retry"], actionLabels: { retry: "Try again" }, failureId: "f" } }));
+    expect(note.dataset.notice).toBeUndefined();
+    expect(view.visible("#wpf-details-icon")).toBe(false);
+    expect(view.text("#wpf-details-note")).toContain("Could not connect. Try again.");
     expect(view.errors).toEqual([]);
   });
 });

@@ -34,6 +34,11 @@
     "ready": "Attached. Public getters can be read automatically after confirmation. Name-based redaction cannot identify every secret.",
     "not attached to this process": "This element belongs to another app. Attach to inspect it.",
   };
+  // What the Properties view says, as a notice of its own, while .NET values can't be read for a reason the user can fix.
+  const INSPECTOR_NOTICES = {
+    off: { icon: "circle-slash", title: "Inspection is off for this project", text: "Turn it on in the settings to read this object's .NET properties, fields and methods." },
+    notAttached: { icon: "debug-disconnect", title: "Not attached to the app yet", text: "Attach to read this object's .NET properties, fields and methods." },
+  };
   const BUSY_READ_NOTE = "Some values timed out; they load automatically when the inspector can read them.";
   const attachHeader = (failure) => [failure.title, failure.nextStep].filter(Boolean).join(" ") || failure.hint || "Could not connect.";
   const managedNode = (tag, text) => { const node = document.createElement(tag); node.textContent = text; return node; };
@@ -1882,6 +1887,7 @@
     if (testRecoveryPlace) {
       element("sidebar-attach-status").textContent = managedSnapshot?.pausedForTests ? "Paused while tests run." : "";
       element("wpf-details-note").hidden = !managedSnapshot?.pausedForTests;
+      delete element("wpf-details-note").dataset.notice;
       element("wpf-details-attach").hidden = true;
       sidebarActions.hidden = true;
       return;
@@ -1907,14 +1913,26 @@
     status.hidden = !!managedSnapshot?.loading || !selectedWpf || (!sidebarFailure && !busyRead && !managedSnapshot?.pausedForTests && !(entry?.wpfMissing || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
     element("sidebar-attach-status").textContent = managedSnapshot?.pausedForTests ? "Paused while tests run." : busyRead ? BUSY_READ_NOTE : entry?.wpfBlocked ? attachHeader(entry.wpfBlocked) : managedSnapshot?.failure ? attachHeader(managedSnapshot.failure) : (managedMessages[managedSnapshot?.state] || "Details are not loaded. Select an element to try again.");
     if (sidebarFailure?.actions?.length) element("sidebar-attach-status").append(" ", failureButtons(sidebarFailure));
-    // Attaching can't work while the project turns inspection off; the setting can.
-    const inspectionOff = !managedSnapshot?.pausedForTests && !busyRead && !sidebarFailure && managedSnapshot?.state === "not enabled";
-    if (inspectionOff) {
-      const open = managedButton("Open settings", () => post("openInspectorSettings"));
-      open.classList.remove("secondary");
-      const group = document.createElement("span"); group.className = "failure-actions"; group.append(open);
-      element("sidebar-attach-status").append(" ", group);
+    // Inspection off, or on with nothing attached: a notice with its one way forward. Attaching can't work while
+    // the project turns inspection off; the setting can.
+    const plainState = !managedSnapshot?.pausedForTests && !busyRead && !sidebarFailure;
+    const inspectionOff = plainState && managedSnapshot?.state === "not enabled";
+    const notice = inspectionOff ? "off" : plainState && managedSnapshot?.state === "not attached" ? "notAttached" : "";
+    if (notice) {
+      const { icon, title, text } = INSPECTOR_NOTICES[notice];
+      status.dataset.notice = notice;
+      element("wpf-details-icon").className = "codicon codicon-" + icon;
+      element("sidebar-attach-status").replaceChildren(managedNode("strong", title), managedNode("span", text));
+      if (inspectionOff) {
+        const open = managedButton("Open settings", () => post("openInspectorSettings"));
+        open.classList.remove("secondary");
+        element("sidebar-attach-status").append(open);
+      }
+    } else {
+      delete status.dataset.notice;
+      element("wpf-details-icon").className = "codicon";
     }
+    element("wpf-details-attach").classList.toggle("secondary", notice !== "notAttached");
     element("wpf-details-attach").hidden = !!managedSnapshot?.pausedForTests || busyRead || !!sidebarFailure || inspectionOff;
     sidebarActions.hidden = !selectedWpf || !!managedSnapshot?.pausedForTests || managedSnapshot?.state !== "ready";
     if (sidebarActions.hidden) sidebarActions.open = false;

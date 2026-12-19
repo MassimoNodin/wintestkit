@@ -502,6 +502,48 @@ ul {
     margin: 0;
     padding: 8px 12px;
 }
+#wpf-details-note:not([data-notice]) > #wpf-details-icon {
+    display: none;
+}
+/* Inspection off, or nothing attached yet: a notice of its own above the tabs, so it isn't read as a stray line.
+   Neutral, not red: nothing failed, and the button is the one way forward. */
+#wpf-details-note[data-notice] {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin: 10px 12px;
+    padding: 12px;
+    border: 1px solid color-mix(in srgb, var(--vscode-foreground, #cccccc) 22%, transparent);
+    border-radius: 4px;
+    background: var(--surface);
+    line-height: 1.45;
+}
+#wpf-details-note[data-notice][hidden] {
+    display: none;
+}
+#wpf-details-note[data-notice] > #wpf-details-icon {
+    flex-shrink: 0;
+    margin-top: 1px;
+    font-size: 18px;
+    color: var(--vscode-foreground, inherit);
+}
+#wpf-details-note[data-notice] .wpf-details-body,
+#wpf-details-note[data-notice] #sidebar-attach-status {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+}
+#wpf-details-note[data-notice] strong {
+    font-weight: 600;
+}
+#wpf-details-note[data-notice] #sidebar-attach-status > span {
+    margin-top: 2px;
+    color: var(--muted);
+}
+#wpf-details-note[data-notice] button {
+    margin-top: 10px;
+}
 summary {
     cursor: pointer;
 }
