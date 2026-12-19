@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Project } from "../server/serverManager";
+import { launchArguments, type RunMode } from "./runMode";
 
 /** The user's run settings, which a debug run honours like a normal one. */
 export interface DebugRunOptions {
   /** Additional run arguments from WinTestKit User Settings, after the debug defaults so they can override them. */
   extraArgs?: readonly string[];
+  mode?: RunMode;
 }
 
 export function debugConfiguration(
@@ -32,6 +34,7 @@ export function debugConfiguration(
       "--no-env-check",
       "--timeout",
       "3600",
+      ...launchArguments(options.mode, extraArgs),
       ...runArgs,
       "--",
       ...pytestArgs,

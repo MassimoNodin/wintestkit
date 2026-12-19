@@ -11,6 +11,7 @@ import {
 } from "../../src/settings/testAppModel";
 import type { ApplicationState } from "../../src/statusBar";
 import * as configurationFiles from "../../src/settings/files";
+import { initializeRunMode, pickedRunMode } from "../../src/testing/runMode";
 
 const mocks = vi.hoisted(() => ({
   error: vi.fn(),
@@ -187,7 +188,7 @@ describe("Test Target tiles", () => {
     expect(app).toMatchObject({ title: "Demo", chevron: true });
     expect(app.tooltip).toContain("C:/Apps/Demo.exe");
     expect(mode).toMatchObject({
-      overline: "When tests run",
+      overline: "Testing tab runs",
       title: "Start a fresh copy for each test",
       codicon: "rocket",
       chevron: true,
@@ -203,9 +204,9 @@ describe("Test Target tiles", () => {
     ]);
     expect(
       build({ "app.path": "C:/Apps/Demo.exe" }, { running: false }).tiles[2],
-    ).toMatchObject({ overline: "When tests run", title: "Start a fresh copy for each test", codicon: "rocket" });
+    ).toMatchObject({ overline: "Testing tab runs", title: "Start a fresh copy for each test", codicon: "rocket" });
     expect(build(attach, { running: false }).tiles[2]).toMatchObject({
-      overline: "When tests run",
+      overline: "Testing tab runs",
       title: "Use the running app",
       codicon: "link",
     });
@@ -302,7 +303,7 @@ describe("Test Target tiles", () => {
     const model = build(attach, failed);
     const mode = model.tiles[2];
     expect(mode).toMatchObject({
-      overline: "When tests run",
+      overline: "Testing tab runs",
       title: "Use the running app",
       subtitle: "CalculatorApp wasn't running",
       codicon: "warning",
@@ -479,12 +480,12 @@ describe("Test Target tiles", () => {
     });
     it("words the mode tile as a setting for test runs, not as a button", () => {
       const mode = build(calc, running).tiles[2];
-      expect(mode).toMatchObject({ id: "mode", overline: "When tests run", title: "Use the running app", chevron: true });
+      expect(mode).toMatchObject({ id: "mode", overline: "Testing tab runs", title: "Use the running app", chevron: true });
       expect(mode.subtitle).toBeUndefined();
-      expect(mode.tooltip).toContain("Tests use the app that is already running. They never start or close it.");
+      expect(mode.tooltip).toBe("When you run tests from the Testing tab, they use the app that is already running. They never start or close it.\nRuns from a terminal or CI use launch in wintestkit.yaml.");
       const fresh = build(launchable, { running: false }).tiles[2];
-      expect(fresh).toMatchObject({ overline: "When tests run", title: "Start a fresh copy for each test" });
-      expect(fresh.tooltip).toContain("Start a fresh app for every test and close it afterwards.");
+      expect(fresh).toMatchObject({ overline: "Testing tab runs", title: "Start a fresh copy for each test" });
+      expect(fresh.tooltip).toBe("When you run tests from the Testing tab, each test starts a fresh copy of the app and closes it afterwards.\nRuns from a terminal or CI use launch in wintestkit.yaml.");
     });
     it("keeps Restart and Close out of the progress tiles too", () => {
       const closing = build(calcWithExe, { running: true, transition: { action: "close", kind: "stopping", since: 1 } });
@@ -967,7 +968,10 @@ describe("Application status transitions", () => {
   });
 });
 it.each([true, false])("confirms launch mode only after a real picker choice (selected: %s)", async (selected) => {
+  const values = new Map<string, unknown>();
+  initializeRunMode({ get: (key: string) => values.get(key), update: async (key: string, value: unknown) => { values.set(key, value); } } as never);
   const read = vi.spyOn(configurationFiles, "readConfiguration").mockResolvedValue({ launch: "per-test" });
+  const write = vi.spyOn(configurationFiles, "writeLocalSettings").mockResolvedValue();
   vi.mocked(vscode.window.showQuickPick).mockResolvedValueOnce(selected ? { id: "per-test" } as never : undefined);
   const confirmMode = vi.fn(async () => {});
   const view = new TestAppView(
@@ -978,8 +982,11 @@ it.each([true, false])("confirms launch mode only after a real picker choice (se
   );
   view.handleMessage({ type: "tile", id: "mode" });
   await vi.waitFor(() => expect(read).toHaveBeenCalled());
-  await Promise.resolve();
-  expect(confirmMode).toHaveBeenCalledTimes(selected ? 1 : 0);
+  if (selected) await vi.waitFor(() => expect(confirmMode).toHaveBeenCalledOnce());
+  else expect(confirmMode).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+  expect(vi.mocked(vscode.window.showQuickPick)).toHaveBeenCalledWith(expect.anything(), { title: "When you run tests from the Testing tab", placeHolder: "Terminal and CI runs keep using launch from wintestkit.yaml." });
+  write.mockRestore();
   view.dispose();
   read.mockRestore();
 });
@@ -1023,10 +1030,13 @@ describe("the setup checklist's buttons", () => {
 
   it.each([["modeAttach", "attach"], ["modePerTest", "per-test"]] as const)("%s switches the launch mode and accepts it", async (action, launch) => {
     const write = vi.spyOn(configurationFiles, "writeLocalSettings").mockResolvedValue();
+    const values = new Map<string, unknown>();
+    initializeRunMode({ get: (key: string) => values.get(key), update: async (key: string, value: unknown) => { values.set(key, value); } } as never);
     const { view, monitor, root } = checklistView();
     view.handleMessage({ type: "tour", action });
     await vi.waitFor(() => expect(monitor.check).toHaveBeenCalledOnce());
-    expect(write).toHaveBeenCalledWith(root, { launch });
+    expect(write).not.toHaveBeenCalled();
+    expect(pickedRunMode(root as never)).toBe(launch);
     expect(monitor.confirmMode).toHaveBeenCalledOnce();
     view.dispose();
     write.mockRestore();

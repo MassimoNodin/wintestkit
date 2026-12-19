@@ -6,6 +6,7 @@ import { plainFailure, setFailureOutput } from "./plainFailure";
 import { createLog } from "./log";
 import { saveDiagnostics } from "./diagnostics/command";
 import { onDidChangeInterpreter, runTerminal } from "./python";
+import { initializeRunMode } from "./testing/runMode";
 import { ServerManager, type Project } from "./server/serverManager";
 import { StatusBar } from "./statusBar";
 import { Projects } from "./projects";
@@ -86,6 +87,7 @@ export interface ExtensionApi {
 }
 
 export function activate(context: vscode.ExtensionContext): ExtensionApi {
+  initializeRunMode(context.workspaceState);
   const log = createLog();
   const preferences = new Preferences(context.globalState, context.workspaceState);
   context.subscriptions.push(log, preferences);

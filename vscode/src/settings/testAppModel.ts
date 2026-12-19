@@ -233,18 +233,18 @@ const MODES: Record<
     title: "Use the running app",
     codicon: "link",
     description:
-      "Tests use the app that is already running. They never start or close it.",
+      "When you run tests from the Testing tab, they use the app that is already running. They never start or close it.\nRuns from a terminal or CI use launch in wintestkit.yaml.",
   },
   "per-test": {
     title: "Start a fresh copy for each test",
     codicon: "rocket",
     description:
-      "Start a fresh app for every test and close it afterwards. A copy that is already running is used, or closed first when Close running copy before launch is on.",
+      "When you run tests from the Testing tab, each test starts a fresh copy of the app and closes it afterwards.\nRuns from a terminal or CI use launch in wintestkit.yaml.",
   },
 };
 
 /** The line above the mode's value on its tile. */
-export const MODE_TITLE = "When tests run";
+export const MODE_TITLE = "Testing tab runs";
 
 /** What the settings say about the application under test, worded once for every place that names it. */
 export interface AppTarget {
@@ -520,7 +520,7 @@ function buildModel(input: TestAppInput): TestAppModel {
     tone: "link",
     chevron: true,
     trailing: "list-selection",
-    tooltip: mode.description + "\nChange when tests run",
+    tooltip: mode.description,
   };
   const tiles: Tile[] = [interpreterTile(input.interpreter, input.pythonIcon), appTile, modeTile];
   const model: TestAppModel = {
@@ -694,7 +694,7 @@ function buildModel(input: TestAppInput): TestAppModel {
         tone: "warn",
         text:
           "Tests start a fresh copy of " + name + ", so WinTestKit needs its executable. " +
-          "Choose one with the app tile, or change When tests run to use the running app.",
+          "Choose one with the app tile, or change Testing tab runs to use the running app.",
       };
     tiles.push({
       id: "refresh",

@@ -6,6 +6,7 @@ import {
 import { StringDecoder } from "node:string_decoder";
 import * as vscode from "vscode";
 import type { Project } from "../server/serverManager";
+import { launchArguments, type RunMode } from "./runMode";
 import { terminalText } from "./eventMapper";
 
 export function runArguments(
@@ -15,6 +16,7 @@ export function runArguments(
   recording = false,
   defaultReplay = false,
   reportDir?: string,
+  mode?: RunMode,
 ): string[] {
   const separator = extraArgs.indexOf("--");
   const options = separator < 0 ? extraArgs : extraArgs.slice(0, separator);
@@ -28,6 +30,7 @@ export function runArguments(
     "--no-html",
     ...(reportDir ? ["--report", reportDir] : []),
     ...(defaultReplay ? ["--replay", "on"] : []),
+    ...launchArguments(mode, extraArgs),
     ...options,
     ...(recording ? ["--replay", "retain-on-failure"] : []),
     "--",

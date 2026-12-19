@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { recoverStoppedApp } from "../../src/editor/appRecovery";
 import { readConfiguration } from "../../src/settings/files";
+import { initializeRunMode, setRunMode } from "../../src/testing/runMode";
 import type { Project, ServerManager } from "../../src/server/serverManager";
 
 const mocks = vi.hoisted(() => ({
@@ -26,6 +27,18 @@ beforeEach(() => {
 });
 
 describe("stopped app recovery", () => {
+  it("uses the picked Testing tab mode over the project setting", async () => {
+    const values = new Map<string, unknown>();
+    initializeRunMode({ get: (key: string) => values.get(key), update: async (key: string, value: unknown) => { values.set(key, value); } } as never);
+    await setRunMode(project.root, "attach");
+    vi.mocked(readConfiguration).mockResolvedValue({ launch: "per-test" });
+    mocks.info.mockResolvedValue("Refresh");
+    mocks.request.mockResolvedValue({ running: true });
+    await expect(recoverStoppedApp(project, servers)).resolves.toBe(true);
+    expect(mocks.execute).not.toHaveBeenCalled();
+    expect(mocks.request).toHaveBeenCalledWith("app.status");
+    initializeRunMode({ get: () => undefined, update: async () => {} } as never);
+  });
   it("uses the staged launch command in Launch for tests mode", async () => {
     vi.mocked(readConfiguration).mockResolvedValue({ launch: "per-test" });
     mocks.info.mockResolvedValue("Start the application");

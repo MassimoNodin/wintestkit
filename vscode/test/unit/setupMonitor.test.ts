@@ -63,6 +63,7 @@ vi.mock("vscode", () => {
   };
 });
 import { SetupMonitor } from "../../src/setup/monitor";
+import { initializeRunMode, setRunMode } from "../../src/testing/runMode";
 import { problemNotices } from "../../src/setup/problemNotice";
 import { EXTRA_STEPS } from "../../src/setup/tour";
 
@@ -192,7 +193,7 @@ describe("setup monitor", () => {
     const { monitor, values } = make();
     await settle();
     const mode = monitor.tour?.checklist?.rows.find((row) => row.step === "mode");
-    expect(mode).toMatchObject({ state: "open", note: "Set in wintestkit.yaml." });
+    expect(mode).toMatchObject({ state: "open", text: "Testing tab runs: Start a fresh copy for each test" });
     expect(mode?.buttons.map((button) => button.id)).toEqual(["confirmMode", "modeAttach"]);
     await monitor.check();
     expect(monitor.tour?.step).toBe("mode");
@@ -210,15 +211,26 @@ describe("setup monitor", () => {
     mocks.launchFile = "wintestkit.local.yaml";
     const local = make();
     await settle();
-    expect(local.monitor.tour?.checklist?.rows.find((row) => row.step === "mode")?.note).toBe("Set in wintestkit.local.yaml.");
+    expect(local.monitor.tour?.checklist?.rows.find((row) => row.step === "mode")?.note).toBeUndefined();
     local.monitor.dispose();
     mocks.launchFile = undefined;
     const unset = make();
     await settle();
     const mode = unset.monitor.tour?.checklist?.rows.find((row) => row.step === "mode");
     expect(mode?.note).toBeUndefined();
-    expect(mode?.buttons.map((button) => button.id)).toEqual(["modePerTest", "modeAttach"]);
+    expect(mode?.buttons.map((button) => button.id)).toEqual(["confirmMode", "modeAttach"]);
     unset.monitor.dispose();
+  });
+
+  it("refreshes the checklist using the picked mode over project configuration", async () => {
+    const values = new Map<string, unknown>();
+    initializeRunMode({ get: (key: string) => values.get(key), update: async (key: string, value: unknown) => { values.set(key, value); } } as never);
+    const { monitor } = make();
+    await settle();
+    await setRunMode(root as never, "attach");
+    expect(monitor.tour?.checklist?.rows.find((row) => row.step === "mode")?.text).toBe("Testing tab runs: Use the running app");
+    monitor.dispose();
+    initializeRunMode({ get: () => undefined, update: async () => {} } as never);
   });
 
   it("never starts the application by itself, however setup goes", async () => {

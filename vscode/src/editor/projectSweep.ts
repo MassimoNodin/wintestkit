@@ -3,6 +3,7 @@ import { normalizedPath, type Projects } from "../projects";
 import type { DiscoveryStore } from "../discovery/store";
 import type { ServerManager } from "../server/serverManager";
 import { readConfiguration } from "../settings/files";
+import { effectiveRunMode } from "../testing/runMode";
 import type { AppStatusResult, FlowEntry, PageCheckResult, PageEntry, FlowRunResult } from "../protocol/generated";
 import { pageCheckTimeoutMs } from "./checkTimeout";
 import { rememberedPageFlows, type Binding } from "./checkAfterFlow";
@@ -80,9 +81,9 @@ export class ProjectSweep implements vscode.Disposable {
     const project = (editor && this.projects.projectFor(editor)) ?? this.projects.all[0];
     if (!project) return;
     const config = await readConfiguration(project.root);
-    if (config.launch === "attach") {
+    if (effectiveRunMode(project.root, config.launch) === "attach") {
       await vscode.window.showWarningMessage(
-        "Project sweep requires Launch for tests mode. Choose Launch for tests in the Test Target settings, then try again.",
+        "Project sweep needs a fresh app for each test. Choose Start a fresh copy for each test under Testing tab runs, then try again.",
       );
       return;
     }

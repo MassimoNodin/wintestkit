@@ -181,7 +181,7 @@ const checklistTour = {
         text: "Which app do your tests drive?",
         buttons: [{ id: "browseApp", label: "Browse for .exe", primary: true }, { id: "pickRunningApp", label: "Pick a running app" }],
       }),
-      stepRow("mode", "When tests run", "waiting"),
+      stepRow("mode", "Testing tab runs", "waiting"),
       stepRow("launch", "First launch", "waiting"),
     ],
   },
@@ -445,7 +445,7 @@ describe("introduction clients", () => {
     const rows = find(guide, "check-row");
     expect(rows.map((row) => row.dataset.state)).toEqual(["done", "done", "done", "done", "open", "waiting", "waiting"]);
     expect(rows.map((row) => find(row, "check-label")[0].textContent)).toEqual([
-      "Python", "WinTestKit", "This machine can run UI tests", "Project", "Application", "When tests run", "First launch",
+      "Python", "WinTestKit", "This machine can run UI tests", "Project", "Application", "Testing tab runs", "First launch",
     ]);
     expect(rows.map((row) => find(row, "check-mark")[0].classList.contains("codicon-check")))
       .toEqual([true, true, true, true, false, false, false]);
@@ -639,9 +639,9 @@ describe("introduction clients", () => {
     // The running word is drawn in the passed colour; the mode shows its label above its value.
     expect(find(card, "tile-subtitle").find((node) => node.textContent === "\u25cf Running")?.dataset.tone).toBe("ok");
     const overline = find(card, "tile-overline")[0];
-    expect(overline.textContent).toBe("When tests run");
+    expect(overline.textContent).toBe("Testing tab runs");
     expect(overline.parentElement!.children.map((node) => [node.className, node.textContent])).toEqual([
-      ["tile-overline", "When tests run"],
+      ["tile-overline", "Testing tab runs"],
       ["tile-title", "Use the running app"],
     ]);
     menu.listeners.click();

@@ -2,6 +2,7 @@ import { friendlyApp } from "../appName";
 import * as vscode from "vscode";
 import type { Project, ServerManager } from "../server/serverManager";
 import { readConfiguration } from "../settings/files";
+import { effectiveRunMode } from "../testing/runMode";
 
 const STOPPED_WAITING = Symbol("stopped waiting");
 
@@ -42,7 +43,7 @@ export async function recoverStoppedApp(
 ): Promise<boolean> {
   if (token?.isCancellationRequested) return false;
   const config = await readConfiguration(project.root);
-  if (config.launch === "attach") {
+  if (effectiveRunMode(project.root, config.launch) === "attach") {
     const name = friendlyApp(config);
     const choice = await answerUnlessCancelled(
       vscode.window.showInformationMessage(

@@ -4,6 +4,7 @@ import type { AppStatusResult } from "./protocol/generated";
 import { ServerManager, type Project } from "./server/serverManager";
 import { readConfiguration, readConfigurationState } from "./settings/files";
 import { runStatusMenu, statusMenuActions, statusMenuApp } from "./statusMenu";
+import { effectiveRunMode } from "./testing/runMode";
 
 export type StartStage = "process" | "window";
 
@@ -77,7 +78,7 @@ export class StatusBar implements vscode.Disposable {
         const running = project ? this.applicationState(project)?.running : false;
         const config = project ? await readConfiguration(project.root).catch(() => undefined) : undefined;
         await runStatusMenu(
-          statusMenuActions(!!running, config && statusMenuApp(config)),
+          statusMenuActions(!!running, config && project && statusMenuApp({ ...config, launch: effectiveRunMode(project.root, config.launch) })),
           (actions) => vscode.window.showQuickPick(
             actions.map((action) => ({ label: action.label, command: action.command })),
           ),

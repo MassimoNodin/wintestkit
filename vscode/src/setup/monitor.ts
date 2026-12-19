@@ -11,8 +11,8 @@ import {
   onDidChangeInterpreter,
 } from "../python";
 import type { Project } from "../server/serverManager";
-import { openConfigurationProblem, readConfigurationState, settingFile, type ConfigurationProblem } from "../settings/files";
-import { launchModeId } from "../settings/testAppModel";
+import { openConfigurationProblem, readConfigurationState, type ConfigurationProblem } from "../settings/files";
+import { effectiveRunMode, onDidChangeRunMode } from "../testing/runMode";
 import type { StatusBar } from "../statusBar";
 import {
   blockingStep,
@@ -76,7 +76,6 @@ export class SetupMonitor implements vscode.Disposable {
   configurationProblem?: ConfigurationProblem;
   private pythonName?: string;
   private pythonVersion?: string;
-  private launchFile?: string;
   private checking?: Promise<void>;
   private checkAgain = false;
   private timer?: ReturnType<typeof setTimeout>;
@@ -107,6 +106,7 @@ export class SetupMonitor implements vscode.Disposable {
     this.subscriptions.push(
       enablement.onDidChange(() => this.schedule(0)),
       projects.onDidChange(() => this.schedule()),
+      onDidChangeRunMode(() => this.changed.fire()),
       installer.onDidChange(() => this.changed.fire()),
       vscode.workspace.onDidSaveTextDocument((document) => {
         if (/wintestkit(?:\.local)?\.yaml$/i.test(document.uri.fsPath)) {
@@ -159,8 +159,7 @@ export class SetupMonitor implements vscode.Disposable {
       closed: this.closed,
       installing: this.installer.busy,
       installError: this.installer.error,
-      launchMode: launchModeId(this.config.launch),
-      launchFile: this.launchFile,
+      launchMode: this.project() ? effectiveRunMode(this.project()!.root, this.config.launch) : "per-test",
       appName: friendlyApp(this.config),
       pythonName: this.pythonName,
       pythonVersion: this.pythonVersion,
@@ -204,7 +203,6 @@ export class SetupMonitor implements vscode.Disposable {
         if (!project) {
           this.configUnavailable = false;
           this.configurationProblem = undefined;
-          this.launchFile = undefined;
           return undefined;
         }
         const result = await readConfigurationState(project.root);
@@ -212,7 +210,6 @@ export class SetupMonitor implements vscode.Disposable {
         this.configurationProblem = result.state === "invalid" ? result.problem : undefined;
         const config = result.state === "valid" ? result.config : undefined;
         this.config = config ?? {};
-        this.launchFile = config ? await settingFile(project.root, "launch").catch(() => undefined) : undefined;
         return { name: project.name, config };
       },
       appRunning: () => !!project && !!this.status.applicationState(project)?.running,
