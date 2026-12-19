@@ -233,7 +233,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const flows = new FlowRuns(projects, discovery, servers, log, (file, name) => checkAfterFlow.afterFlow(file, name));
   const lenses = new CodeLenses(projects, discovery, checks, flows, preferences);
   const unused = new UnusedDefinitions(projects, discovery);
-  const elementPreviews = new ElementPreviews(discovery, log, () => enablement.enabled);
+  const elementPreviews = new ElementPreviews(discovery, log, () => enablement.enabled, checks);
   const presence = new PagePresenceStore(projects, discovery, servers, log);
   const elements = new ElementsTree(
     projects,

@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import type { DiscoveryStore, LocatedElement } from "../discovery/store";
 import { readObjectPreview, readObjectPreviewStatus } from "../spy/objectPreviews";
 import { PreviewViewer } from "../spy/previewViewer";
+import type { CheckResultsStore } from "./decorations";
 
 const openCommand = "wintestkit.openElementCapture";
 
@@ -12,14 +13,15 @@ export interface ElementCapture {
   contextImage?: string;
   width?: number;
   height?: number;
+  age?: string;
 }
 
 function captureAge(capturedAt: string): string {
   const elapsed = Math.max(0, Date.now() - Date.parse(capturedAt));
   if (!Number.isFinite(elapsed)) return "at an unknown time";
-  for (const [unit, duration] of [["day", 86400000], ["hour", 3600000], ["minute", 60000]] as const) {
+  for (const [unit, duration] of [["days", 86400000], ["h", 3600000], ["min", 60000]] as const) {
     const count = Math.floor(elapsed / duration);
-    if (count >= 1) return count + " " + unit + (count === 1 ? "" : "s") + " ago";
+    if (count >= 1) return count + " " + (unit === "days" && count === 1 ? "day" : unit) + " ago";
   }
   return "just now";
 }
@@ -39,6 +41,7 @@ export class ElementPreviews implements vscode.HoverProvider, vscode.Disposable 
     private readonly discovery: DiscoveryStore,
     private readonly log: vscode.LogOutputChannel,
     private readonly enabled: () => boolean,
+    private readonly checks: Pick<CheckResultsStore, "results">,
   ) {
     this.subscriptions = [
       vscode.languages.registerHoverProvider({ language: "python", scheme: "file" }, this),
@@ -91,19 +94,25 @@ export class ElementPreviews implements vscode.HoverProvider, vscode.Disposable 
         const scale = Math.min(1, 320 / preview.width, 200 / preview.height);
         contents.supportHtml = true;
         contents.isTrusted = { enabledCommands: [openCommand] };
-        contents.appendMarkdown('<img src="' + preview.cropDataUrl + '" width="' + Math.max(1, Math.round(preview.width * scale)) + '" height="' + Math.max(1, Math.round(preview.height * scale)) + '" alt="Saved element capture" />\n\n');
-        contents.appendText(captureNote(preview, located.element.kind));
-        contents.appendMarkdown("\n\n");
         const target = { file: located.page.file, qualname: located.element.qualname };
-        // A window is its own context: the app-context image would show the same picture.
-        const links: (readonly ["element" | "window", string])[] = [["element", "Open full image"]];
-        if (located.element.kind !== "window") links.push(["window", "Show app context"]);
-        contents.appendMarkdown(links.map(([view, label]) => {
+        const link = (view: "element" | "window", label: string) => {
           const argumentsJson = encodeURIComponent(JSON.stringify([{ ...target, view }]));
           return "[" + label + "](command:" + openCommand + "?" + argumentsJson + ")";
-        }).join(" \u00b7 "));
-        contents.appendMarkdown("\n\n");
-        contents.appendText("Run Check exists again to update this capture.");
+        };
+        const result = this.checks.results.get(located.element.id);
+        if (result && result.status !== "found") {
+          contents.appendText("Last found " + captureAge(preview.capturedAt) + " \u00b7 not the current screen");
+          contents.appendMarkdown("\n\n" + link("element", "Show saved picture"));
+        } else {
+          contents.appendMarkdown("**Saved** \u00b7 " + captureAge(preview.capturedAt) + "\n\n");
+          contents.appendMarkdown('<img src="' + preview.cropDataUrl + '" width="' + Math.max(1, Math.round(preview.width * scale)) + '" height="' + Math.max(1, Math.round(preview.height * scale)) + '" alt="Saved element capture" />\n\n');
+          const links = [link("element", "Open full image")];
+          if (located.element.kind !== "window") links.push(link("window", "Show app context"));
+          contents.appendMarkdown(links.join(" \u00b7 ") + "\n\n");
+          contents.appendText("Run Check exists again to update this capture.");
+          if (located.element.kind === "elements" && preview.matchCount)
+            contents.appendText(" First of " + preview.matchCount + " match" + (preview.matchCount === 1 ? "" : "es") + ".");
+        }
       }
     } catch (error) {
       this.log.error("Element capture unavailable: " + String(error));
@@ -126,6 +135,7 @@ export class ElementPreviews implements vscode.HoverProvider, vscode.Disposable 
         contextImage: located.element.kind === "window" ? undefined : preview.windowDataUrl,
         width: preview.width,
         height: preview.height,
+        age: captureAge(preview.capturedAt),
         message: captureNote(preview, located.element.kind),
       } : { qualname, message: await this.missingMessage(located) };
     } catch (error) {

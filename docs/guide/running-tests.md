@@ -423,9 +423,11 @@ Click a declared element's, collection's or window's **Check exists** CodeLens i
 two images after a successful lookup: a clean crop and its owning application window with the
 object outlined in red. Only that object is checked and captured. Test runs, flows,
 discovery, Spy inspection, **Highlight**, and whole-page checks do not update these images.
-Hover over the name in Python, or select it in the Page Tree, to view the saved crop and
-capture time, with links to open the full crop or app context. Viewing an image never takes
-another capture. When nothing was saved, the hover and the Page Tree panel say why
+Hover over the name in Python to see the saved crop and its age, with links to open the full
+crop or app context. After a failed check or highlight, the hover folds the picture and offers
+**Show saved picture** instead. In the Page Tree, select an element and open **Preview** to
+see its saved crop; the panel starts folded and remembers your choice. Viewing an image never
+takes another capture. When nothing was saved, the hover and the Page Tree panel say why
 (`Preview not saved: ...`).
 
 - **Windows:** the crop is the whole window and the context is the same window without an

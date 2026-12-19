@@ -66,6 +66,7 @@ const preview = {
   windowDataUrl: "data:image/webp;base64,BBBB",
   capturedAt: "2026-10-23T09:10:11+00:00",
 };
+const results = new Map<string, { status: "found" | "not_found" }>();
 let provider: ElementPreviews;
 let cancellation: vscode.CancellationToken;
 const content = (hover: vscode.Hover | undefined) => hover?.contents as unknown as {
@@ -77,6 +78,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.spyOn(Date, "now").mockReturnValue(Date.parse(preview.capturedAt) + 25 * 60000);
   mocks.commands.clear();
+  results.clear();
   mocks.trusted = true;
   mocks.enabled = true;
   mocks.register.mockReturnValue({ dispose() {} });
@@ -87,7 +89,7 @@ beforeEach(() => {
   cancellation = { isCancellationRequested: false } as vscode.CancellationToken;
   provider = new ElementPreviews({
     elementNameAt: mocks.nameAt, elementByName: mocks.byName,
-  } as unknown as DiscoveryStore, { error: mocks.error } as unknown as vscode.LogOutputChannel, () => mocks.enabled);
+  } as unknown as DiscoveryStore, { error: mocks.error } as unknown as vscode.LogOutputChannel, () => mocks.enabled, { results } as never);
 });
 afterEach(() => {
   provider.dispose();
@@ -98,8 +100,8 @@ describe("element capture hovers", () => {
   it("shares the saved crop, app context and age with the page-tree preview", async () => {
     expect(await provider.treeCapture(file, "Login.submit")).toEqual({
       qualname: "Login.submit", image: preview.cropDataUrl, width: 640, height: 200,
-      contextImage: preview.windowDataUrl,
-      message: "Captured by Check Element 25 minutes ago. Not a live image.",
+      contextImage: preview.windowDataUrl, age: "25 min ago",
+      message: "Captured by Check Element 25 min ago. Not a live image.",
     });
     expect(mocks.read).toHaveBeenCalledWith("C:/project", located.element.id);
     expect(mocks.definitions).not.toHaveBeenCalled();
@@ -142,8 +144,8 @@ describe("element capture hovers", () => {
     expect(result.value).toContain('width="320" height="100"');
     expect(result.value).toContain(preview.cropDataUrl);
     expect(result.value).not.toContain(preview.windowDataUrl);
-    expect(result.value).toContain("Captured by Check Element 25 minutes ago.");
-    expect(result.value).toContain("Not a live image");
+    expect(result.value).toContain("**Saved** \u00b7 25 min ago");
+    expect(result.value.indexOf("**Saved**")).toBeLessThan(result.value.indexOf("<img"));
     expect(result.value).toContain("Open full image");
     expect(result.value).toContain("Show app context");
     expect(result.isTrusted).toEqual({ enabledCommands: ["wintestkit.openElementCapture"] });
@@ -151,22 +153,34 @@ describe("element capture hovers", () => {
     expect(mocks.definitions).not.toHaveBeenCalled();
     expect(mocks.show).not.toHaveBeenCalled();
   });
+  it("folds a saved picture after the latest failure and shows it again after a pass", async () => {
+    results.set(located.element.id, { status: "not_found" });
+    const failed = content(await hover()).value;
+    expect(failed).toContain("Last found 25 min ago \u00b7 not the current screen");
+    expect(failed).toContain("Show saved picture");
+    expect(failed).not.toContain("<img");
+    const args = JSON.parse(decodeURIComponent(/command:wintestkit\.openElementCapture\?([^)]*)/.exec(failed)![1]));
+    await mocks.commands.get("wintestkit.openElementCapture")?.(args[0]);
+    expect(mocks.show).toHaveBeenCalledWith("element", preview.cropDataUrl);
+    results.set(located.element.id, { status: "found" });
+    expect(content(await hover()).value).toContain("<img");
+  });
   it("does not upscale small captures", async () => {
     mocks.read.mockResolvedValue({ ...preview, width: 20, height: 10 });
     expect(content(await hover()).value).toContain('width="20" height="10"');
   });
   it.each([
     [59999, "just now"],
-    [60000, "1 minute ago"],
-    [3599999, "59 minutes ago"],
-    [3600000, "1 hour ago"],
+    [60000, "1 min ago"],
+    [3599999, "59 min ago"],
+    [3600000, "1 h ago"],
     [25 * 3600000, "1 day ago"],
     [49 * 3600000, "2 days ago"],
     [-60000, "just now"],
   ])("shows capture age for %i milliseconds as %s", async (elapsed, label) => {
     vi.mocked(Date.now).mockReturnValue(Date.parse(preview.capturedAt) + elapsed);
     const result = content(await hover()).value;
-    expect(result).toContain("Captured by Check Element " + label + ".");
+    expect(result).toContain("**Saved** \u00b7 " + label);
     expect(result).not.toContain(preview.capturedAt);
   });
   it("bounds tall captures", async () => {
@@ -200,8 +214,8 @@ describe("element capture hovers", () => {
     expect(value).not.toContain("Show app context");
     expect(await provider.treeCapture(file, "Login.submit")).toEqual({
       qualname: "Login.submit", image: preview.cropDataUrl, width: 640, height: 200,
-      contextImage: undefined,
-      message: "Captured by Check Element 25 minutes ago. Not a live image.",
+      contextImage: undefined, age: "25 min ago",
+      message: "Captured by Check Element 25 min ago. Not a live image.",
     });
   });
   it("opens a window's saved image whichever view is asked for", async () => {
@@ -224,7 +238,7 @@ describe("element capture hovers", () => {
     locate("elements");
     mocks.read.mockResolvedValue({ ...preview, matchCount: 3 });
     expect(content(await hover()).value).toContain("First of 3 matches.");
-    expect((await provider.treeCapture(file, "Login.submit"))?.message).toBe("Captured by Check Element 25 minutes ago. First of 3 matches. Not a live image.");
+    expect((await provider.treeCapture(file, "Login.submit"))?.message).toBe("Captured by Check Element 25 min ago. First of 3 matches. Not a live image.");
     mocks.read.mockResolvedValue({ ...preview, matchCount: 1 });
     expect(content(await hover()).value).toContain("First of 1 match.");
   });
@@ -301,7 +315,7 @@ describe("element capture hovers", () => {
   it("rereads the capture so successful later checks are immediately visible", async () => {
     await hover();
     mocks.read.mockResolvedValue({ ...preview, capturedAt: new Date(Date.now() - 60000).toISOString() });
-    expect(content(await hover()).value).toContain("Captured by Check Element 1 minute ago.");
+    expect(content(await hover()).value).toContain("**Saved** \u00b7 1 min ago");
     expect(mocks.read).toHaveBeenCalledTimes(2);
   });
   it.each(["element", "window"])("opens the validated %s image from a hover link", async (view) => {
