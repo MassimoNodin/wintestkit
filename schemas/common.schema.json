@@ -378,6 +378,18 @@
       "required": ["info", "score", "mismatches"],
       "additionalProperties": false
     },
+    "PageLocation": {
+      "type": "object",
+      "properties": {"name": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer", "minimum": 1}},
+      "required": ["name", "file", "line"],
+      "additionalProperties": false
+    },
+    "Move": {
+      "type": "object",
+      "properties": {"kind": {"type": "string", "enum": ["element", "mount"]}, "attribute": {"type": "string"}, "owner": {"type": "string"}, "file": {"type": "string"}, "line": {"type": "integer", "minimum": 1}, "endLine": {"type": "integer", "minimum": 1}},
+      "required": ["kind", "attribute", "owner", "file", "line", "endLine"],
+      "additionalProperties": false
+    },
     "Relocation": {
       "type": "object",
       "properties": {
@@ -396,7 +408,8 @@
         },
         "sameWindow": {
           "type": "boolean"
-        }
+        },
+        "page": {"$ref": "common.schema.json#/$defs/PageLocation"}
       },
       "required": ["kind", "target", "window", "path"],
       "additionalProperties": false
@@ -450,7 +463,8 @@
         },
         "declared": {
           "type": "string"
-        }
+        },
+        "move": {"$ref": "common.schema.json#/$defs/Move"}
       },
       "required": [
         "kind",

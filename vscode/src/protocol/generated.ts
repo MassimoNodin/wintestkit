@@ -1239,6 +1239,7 @@ export interface ProtocolContracts {
   MethodParameter?: MethodParameter;
   Mismatch?: Mismatch;
   MountOverride?: MountOverride;
+  Move?: Move;
   NativeWindowInfo?: NativeWindowInfo;
   NativeWindowStyle?: NativeWindowStyle;
   NodeCoverage?: NodeCoverage;
@@ -1247,6 +1248,7 @@ export interface ProtocolContracts {
   PageCheckParams?: PageCheckParams;
   PageCheckResult?: PageCheckResult;
   PageEntry?: PageEntry;
+  PageLocation?: PageLocation;
   PagePresence?: PagePresence;
   PagePresenceParams?: PagePresenceParams;
   PagePresenceResult?: PagePresenceResult;
@@ -1992,6 +1994,7 @@ export interface Diagnostic {
     | [Relocation, Relocation, Relocation, Relocation, Relocation];
   hint?: string;
   declared?: string;
+  move?: Move;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2003,6 +2006,28 @@ export interface Relocation {
   window: string;
   path: string;
   sameWindow?: boolean;
+  page?: PageLocation;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "PageLocation".
+ */
+export interface PageLocation {
+  name: string;
+  file: string;
+  line: number;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "Move".
+ */
+export interface Move {
+  kind: "element" | "mount";
+  attribute: string;
+  owner: string;
+  file: string;
+  line: number;
+  endLine: number;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

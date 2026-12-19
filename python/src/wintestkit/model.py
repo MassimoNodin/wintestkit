@@ -10,12 +10,14 @@ the locator lazily and auto-waits before every action.
 
 from __future__ import annotations
 
+import ast
 import copy
 import dataclasses
 import inspect
 import logging
 import os
 import re
+import sys
 import time
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -42,7 +44,7 @@ from wintestkit import effects, runtime
 from wintestkit.app import App
 from wintestkit.backends.element import TargetElement, WpfElement
 from wintestkit.engine import actions, overlay, relocate, waits
-from wintestkit.engine.diagnose import Relocation
+from wintestkit.engine.diagnose import Move, PageLocation, Relocation
 from wintestkit.engine.locator import (
     ItemSelector,
     Locator,
@@ -625,6 +627,117 @@ def _declared_window(page: PageObject) -> UIAElement | None:
         return None
 
 
+def _move_source(page: PageObject, definition: _AnyElement, box_moved: bool) -> Move | None:
+    __tracebackhide__ = True
+    if box_moved:
+        if page._parent is None or page._attribute is None:
+            return None
+        source, attribute, owner, kind = (
+            page._source,
+            page._attribute,
+            type(page._parent).__name__,
+            "mount",
+        )
+    else:
+        if definition.name is None or definition.owner is None:
+            return None
+        source, attribute, owner, kind = (
+            definition.source,
+            definition.name,
+            definition.owner.__name__,
+            "element",
+        )
+    if source is None:
+        return None
+    file, line = source
+    try:
+        with open(file, encoding="utf-8") as stream:
+            tree = ast.parse(stream.read(), filename=file)
+        nodes = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Assign, ast.AnnAssign))
+            and node.lineno <= line <= (node.end_lineno or node.lineno)
+            and any(
+                isinstance(target, ast.Name) and target.id == attribute
+                for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+            )
+        ]
+        if len(nodes) != 1:
+            return None
+        node = nodes[0]
+        return Move(
+            kind,
+            attribute,
+            owner,
+            os.path.abspath(file),
+            node.lineno,
+            node.end_lineno or node.lineno,
+        )
+    except (OSError, SyntaxError, UnicodeError):
+        return None
+
+
+def _destination_pages(
+    app: App, hits: list[relocate.Hit], deadline: float
+) -> dict[int, PageLocation]:
+    """Resolve discovered page windows; only an unambiguous result is actionable."""
+    __tracebackhide__ = True
+    from pathlib import Path
+
+    from wintestkit.discovery import discover
+    from wintestkit.targets import ModuleLoader, TargetError
+
+    windows = list(
+        {id(hit.window_element): hit.window_element for hit in hits if not hit.same_window}.values()
+    )
+    if not windows or relocate._clock() >= deadline:
+        return {}
+    config = runtime.get_config()
+    try:
+        entries = discover(config.root).pages
+        if relocate._clock() >= deadline:
+            return {}
+        loader = ModuleLoader(config)
+        # A diagnostic must not purge modules that are already in use by the running test.
+        loader._stamps = {}
+        loader._last_scan = float("inf")
+        loaded = {
+            os.path.normcase(os.path.abspath(file)): module
+            for module in list(sys.modules.values())
+            if (file := getattr(module, "__file__", None)) and isinstance(file, str)
+        }
+        matches: dict[int, list[PageLocation]] = {id(window): [] for window in windows}
+        for entry in entries:
+            if relocate._clock() >= deadline:
+                return {}  # an incomplete search cannot establish uniqueness
+            try:
+                module = loaded.get(os.path.normcase(os.path.abspath(entry.file)))
+                klass = getattr(module, entry.name, None) if module else None
+                if klass is None:
+                    klass = loader.pages_in(Path(entry.file)).get(entry.name)
+                if not isinstance(klass, type) or not issubclass(klass, PageObject):
+                    return {}
+                if klass.window is None:
+                    continue
+                window = resolve_window(app, klass.window.locator)
+                location = PageLocation(
+                    entry.name, str(Path(entry.file).resolve()), entry.name_range.start.line + 1
+                )
+                for candidate in windows:
+                    if window.same_as(candidate):
+                        matches[id(candidate)].append(location)
+            except (TargetError, OSError):
+                return {}  # A page we could not load might also describe this window.
+            except WtkError:
+                continue
+        if relocate._clock() >= deadline:
+            return {}
+        return {key: values[0] for key, values in matches.items() if len(values) == 1}
+    except (WtkError, OSError):
+        return {}
+
+
 def _hint(page: PageObject, box_moved: bool) -> str:
     __tracebackhide__ = True
     if not box_moved:
@@ -690,6 +803,7 @@ def _explain_relocation(bound: BoundControl, exc: LocatorError) -> None:
     hits = relocate.find_elsewhere(
         app, definition._own, declared=declared_window, deadline=deadline
     )
+    roots: list[relocate.Hit] = []
     for hit in hits:
         shown = f"{target} ({type(page).__name__})" if kind == "component_root" else target
         found.append(Relocation(kind, shown, hit.window, hit.path, hit.same_window))
@@ -706,7 +820,30 @@ def _explain_relocation(bound: BoundControl, exc: LocatorError) -> None:
     if not found:
         return
     if other_window:
-        hint = _hint(page, box_moved)
+        pages = _destination_pages(app, [*hits, *roots], deadline)
+        all_hits = [*hits, *roots]
+        found = [
+            dataclasses.replace(item, page=pages.get(id(hit.window_element)))
+            if not hit.same_window
+            else item
+            for item, hit in zip(found, all_hits, strict=True)
+        ]
+        relevant = [
+            item.page
+            for item in found
+            if not item.same_window
+            and (item.kind == "component_root" if box_moved else item.kind == "element")
+        ]
+        destinations = set(relevant)
+        if len(destinations) == 1 and None not in destinations:
+            destination = relevant[0]
+            assert destination is not None
+            path = _display_location((destination.file, destination.line))
+            path = path.rsplit(":", 1)[0] if path else destination.file
+            what = f"{page._attribute} = {type(page).__name__}()" if box_moved else definition.name
+            hint = f"move `{what}` to {destination.name} ({path})"
+        else:
+            hint = _hint(page, box_moved)
     else:
         hint = _same_window_hint(page, definition, root, is_root)
     diagnostic = dataclasses.replace(
@@ -714,6 +851,7 @@ def _explain_relocation(bound: BoundControl, exc: LocatorError) -> None:
         relocations=tuple(found[: relocate.MAX_MATCHES]),
         hint=hint,
         declared=_display_location(definition.source),
+        move=_move_source(page, definition, box_moved) if other_window else None,
     )
     exc.diagnostic = diagnostic
     exc.message = "\n".join([exc.message, *diagnostic.relocation_lines()])
