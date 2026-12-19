@@ -29,6 +29,8 @@ export interface SettingField {
    * show where it stands with a button to Repository Settings instead of a control.
    */
   repositoryOnly?: boolean;
+  /** For a boolean repository-only setting: how User Settings say where it stands, on or off. */
+  standing?: { on: string; off: string };
   /** A boolean setting that stays disabled until this other one is on. */
   requires?: string;
   minimum?: number;
@@ -237,6 +239,10 @@ export const settingFields: SettingField[] = [
     },
     default: false,
     repositoryOnly: true,
+    standing: {
+      on: "Currently shared in the repository.",
+      off: "Currently not shared: kept on each machine and ignored by Git.",
+    },
     requires: "object_previews",
     group: "Evidence",
   },
