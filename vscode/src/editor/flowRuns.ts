@@ -3,11 +3,21 @@ import { plainFailure } from "../plainFailure";
 import type { Projects } from "../projects";
 import { normalizedPath } from "../projects";
 import type { DiscoveryStore } from "../discovery/store";
-import type { FlowRunResult } from "../protocol/generated";
+import type { FlowFailure, FlowRunResult } from "../protocol/generated";
 import type { FlowStatus } from "./lensModel";
 import { RpcError } from "../server/jsonrpc";
-import type { ServerManager } from "../server/serverManager";
+import type { Project, ServerManager } from "../server/serverManager";
+import { friendlyApp } from "../appName";
 import { recoverStoppedApp } from "./appRecovery";
+import {
+  ACTION_LABELS,
+  argumentProblem,
+  failureActions,
+  failureMessage,
+  resolveFailure,
+  type FailureAction,
+} from "./flowFailure";
+import { readConfiguration } from "../settings/files";
 import { saveExecutionSources } from "../testing/saveSources";
 
 export interface FlowTarget {
@@ -37,6 +47,12 @@ export function flowTarget(input?: FlowTarget | FlowMenuTarget): FlowTarget | un
   const target: FlowTarget = { file: input.file, name };
   if ("arguments" in input && input.arguments) target.arguments = input.arguments;
   return target;
+}
+
+/** Opens ``file`` with the cursor on a 1-based ``line``. */
+export async function openAt(file: string, line: number): Promise<void> {
+  const position = new vscode.Position(Math.max(0, line - 1), 0);
+  await vscode.window.showTextDocument(vscode.Uri.file(file), { selection: new vscode.Range(position, position) });
 }
 
 export class FlowRuns implements vscode.Disposable {
@@ -121,7 +137,10 @@ export class FlowRuns implements vscode.Disposable {
           FLOW_TIMEOUT_MS,
         );
       }
-      if (this.states.get(key) === pending) this.set(key, result);
+      // The server names files relative to the project; the lens and the line mark need real paths.
+      const failure = result.failure && resolveFailure(result.failure, project.root.fsPath);
+      if (this.states.get(key) === pending)
+        this.set(key, failure ? { ...result, failure } : result);
       if (result.status === "passed") {
         await this.afterPassed?.(target.file, target.name);
         vscode.window.setStatusBarMessage(
@@ -130,19 +149,43 @@ export class FlowRuns implements vscode.Disposable {
         );
       } else {
         this.log.info(`Flow ${target.name} failed: ${result.message ?? ""}`);
-        const choice = await vscode.window.showErrorMessage(
-          `Flow ${target.name} stopped: something went wrong. Check the details and try again.`,
-          "Details",
-          "Save diagnostics",
-        );
-        if (choice === "Details") this.log.show();
-        if (choice === "Save diagnostics") await vscode.commands.executeCommand("wintestkit.saveDiagnostics");
+        if (failure) await this.reportFailure(target.name, failure, project);
+        else await this.reportUnknownFailure(target.name);
       }
     } catch (error) {
       this.states.delete(key);
       this.changed.fire();
       await plainFailure(`Couldn't run flow ${target.name}. Try again.`, error, this.log);
     }
+  }
+  /** The notice for a failure the server explained: where it stopped, why, and what to do. */
+  private async reportFailure(flow: string, failure: FlowFailure, project: Project): Promise<void> {
+    const config = await readConfiguration(project.root);
+    const app = friendlyApp(config);
+    const actions = failureActions(failure, config.launch !== "attach");
+    const label = (action: FailureAction) => (action === "start" ? `Start ${app}` : ACTION_LABELS[action]);
+    const choice = await vscode.window.showErrorMessage(
+      failureMessage(flow, failure),
+      ...actions.map(label),
+    );
+    const action = actions.find((candidate) => label(candidate) === choice);
+    if (action === "details") this.log.show();
+    else if (action === "diagnostics") await vscode.commands.executeCommand("wintestkit.saveDiagnostics");
+    else if (action === "start")
+      await vscode.commands.executeCommand("wintestkit.launchAppStrict", { resourceUri: project.root });
+    else if (action === "definition" && failure.page)
+      await openAt(failure.page.file, failure.page.line);
+    else if (action === "line" && failure.file && failure.line) await openAt(failure.file, failure.line);
+  }
+  /** A server that does not say why the flow stopped gets the generic notice. */
+  private async reportUnknownFailure(flow: string): Promise<void> {
+    const choice = await vscode.window.showErrorMessage(
+      `Flow ${flow} stopped: something went wrong. Check the details and try again.`,
+      "Details",
+      "Save diagnostics",
+    );
+    if (choice === "Details") this.log.show();
+    if (choice === "Save diagnostics") await vscode.commands.executeCommand("wintestkit.saveDiagnostics");
   }
   private async promptArguments(parameters: NonNullable<import("../protocol/generated").FlowEntry["parameters"]>): Promise<Record<string, string | number | boolean> | undefined> {
     const values: Record<string, string | number | boolean> = {};
@@ -154,13 +197,19 @@ export class FlowRuns implements vscode.Disposable {
         values[parameter.name] = answer === "true";
         continue;
       }
-      const answer = await vscode.window.showInputBox({ title: `Flow parameter: ${parameter.name}`, prompt: `${parameter.type}${parameter.required ? " (required)" : " (optional)"}`, value: parameter.default === undefined ? "" : String(parameter.default), ignoreFocusOut: true });
+      const answer = await vscode.window.showInputBox({
+        title: `Flow parameter: ${parameter.name}`,
+        prompt: `${parameter.type}${parameter.required ? " (required)" : " (optional)"}`,
+        value: parameter.default === undefined ? "" : String(parameter.default),
+        ignoreFocusOut: true,
+        validateInput: (text) => argumentProblem(parameter.type, parameter.required, text),
+      });
       if (answer === undefined) return undefined;
       if (answer === "" && !parameter.required) continue;
       if (parameter.type === "str") values[parameter.name] = answer;
       else if (parameter.type === "int" && /^-?\d+$/.test(answer)) values[parameter.name] = Number(answer);
       else if (parameter.type === "float" && answer.trim() && Number.isFinite(Number(answer))) values[parameter.name] = Number(answer);
-      else { await vscode.window.showErrorMessage(`Enter a valid ${parameter.type} value for ${parameter.name}.`); return undefined; }
+      else return undefined; // the box already refused it; the run never starts with a bad value
     }
     return values;
   }

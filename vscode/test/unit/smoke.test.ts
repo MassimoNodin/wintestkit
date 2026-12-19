@@ -168,6 +168,11 @@ vi.mock("../../src/editor/flowRuns", () => ({
     dispose() {}
   },
 }));
+vi.mock("../../src/editor/flowMarks", () => ({
+  FlowFailureMarks: class {
+    dispose() {}
+  },
+}));
 vi.mock("../../src/editor/pagePresence", () => ({
   PagePresenceStore: class {
     constructor() {

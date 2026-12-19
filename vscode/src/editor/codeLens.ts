@@ -6,6 +6,12 @@ import { buildLenses } from "./lensModel";
 import type { CheckResultsStore } from "./decorations";
 import { flowKey, type FlowRuns } from "./flowRuns";
 
+/** The arguments of `vscode.open` for a file and a 1-based line. */
+function openArguments(target: { file: string; line: number }): unknown[] {
+  const position = new vscode.Position(Math.max(0, target.line - 1), 0);
+  return [vscode.Uri.file(target.file), { selection: new vscode.Range(position, position) }];
+}
+
 export class CodeLenses implements vscode.CodeLensProvider, vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChangeCodeLenses = this.changed.event;
@@ -51,7 +57,7 @@ export class CodeLenses implements vscode.CodeLensProvider, vscode.Disposable {
         new vscode.CodeLens(new vscode.Range(spec.line, 0, spec.line, 0), {
           title: spec.title,
           command: spec.command,
-          arguments: spec.args,
+          arguments: spec.open ? openArguments(spec.open) : spec.args,
           tooltip: spec.tooltip,
         }),
     );
