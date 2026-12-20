@@ -1,29 +1,101 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// Open text documents by path, which the page reads and edits like VS Code would.
+const store = vi.hoisted(() => ({ documents: new Map<string, ReturnType<typeof makeDocument>>() }));
+function makeDocument(fsPath: string, text = "{}\n") {
+  const doc = {
+    uri: { fsPath, toString: () => fsPath },
+    version: 1,
+    isDirty: false,
+    text,
+    saves: 0,
+    getText: () => doc.text,
+    positionAt: (offset: number) => offset,
+    save: async () => {
+      doc.saves++;
+      return true;
+    },
+  };
+  return doc;
+}
 
 vi.mock("vscode", () => {
   const uri = (fsPath: string) => ({ fsPath, toString: () => fsPath });
+  class WorkspaceEdit {
+    replacements: { uri: { fsPath: string }; text: string }[] = [];
+    replace(target: { fsPath: string }, _range: unknown, text: string) {
+      this.replacements.push({ uri: target, text });
+    }
+  }
   return {
     Uri: {
       file: uri,
       joinPath: (base: { fsPath: string }, ...parts: string[]) =>
         uri([base.fsPath, ...parts].join("/")),
     },
+    Range: class {},
+    RelativePattern: class {},
+    WorkspaceEdit,
     workspace: {
       isTrusted: true,
+      get textDocuments() {
+        return [...store.documents.values()];
+      },
       onDidChangeTextDocument: () => ({ dispose() {} }),
       onDidSaveTextDocument: () => ({ dispose() {} }),
+      createFileSystemWatcher: () => {
+        const event = () => ({ dispose() {} });
+        return { onDidChange: event, onDidCreate: event, onDidDelete: event, dispose() {} };
+      },
+      openTextDocument: async (target: { fsPath: string }) => {
+        const existing = store.documents.get(target.fsPath);
+        if (existing) return existing;
+        const created = makeDocument(target.fsPath);
+        store.documents.set(target.fsPath, created);
+        return created;
+      },
+      applyEdit: async (edit: WorkspaceEdit) => {
+        for (const { uri: target, text } of edit.replacements) {
+          const doc = store.documents.get(target.fsPath);
+          if (!doc) return false;
+          doc.text = text;
+          doc.version++;
+        }
+        return true;
+      },
+      fs: { writeFile: async () => undefined },
     },
     window: {},
     commands: {},
   };
 });
 
-vi.mock("../../src/settings/files", () => ({
-  ensureLocalIgnores: async () => undefined,
-  readConfiguration: async () => ({}),
-  readConfigurationState: async () => ({ state: "missing" }),
-  readOptional: async () => undefined,
-}));
+vi.mock("../../src/settings/files", async () => {
+  const model = await import("../../src/settings/model");
+  const layer = (text?: string) =>
+    text === undefined ? {} : model.flattenSettings(model.parseSettings(text, false).toJS() ?? {});
+  const defaults = Object.fromEntries(
+    model.settingFields.filter((field) => field.default !== undefined).map((field) => [field.key, field.default]),
+  );
+  return {
+    ensureLocalIgnores: async () => undefined,
+    configurationLayers: async (_root: unknown, sources: Record<string, string> = {}) => ({
+      "pyproject.toml": {},
+      "wintestkit.yaml": layer(sources["wintestkit.yaml"]),
+      "wintestkit.local.toml": {},
+      "wintestkit.local.yaml": layer(sources["wintestkit.local.yaml"]),
+    }),
+    readConfiguration: async (_root: unknown, sources: Record<string, string> = {}) => ({
+      ...defaults,
+      ...layer(sources["wintestkit.yaml"]),
+      ...layer(sources["wintestkit.local.yaml"]),
+    }),
+    readConfigurationState: async () => ({ state: "missing" }),
+    readOptional: async () => undefined,
+    configurationProblemMessage: () => "",
+    openConfigurationProblem: async () => undefined,
+  };
+});
 
 import { ConfigurationEditor } from "../../src/settings/editor";
 
@@ -33,6 +105,7 @@ function panel() {
   const received: { listener?: (message: unknown) => void } = {};
   const fake = {
     disposed: false,
+    revealed: 0,
     messages,
     received,
     webview: {
@@ -49,6 +122,9 @@ function panel() {
         return true;
       },
     },
+    reveal() {
+      fake.revealed++;
+    },
     onDidDispose: (listener: () => void) => {
       disposers.push(listener);
       return { dispose() {} };
@@ -62,16 +138,115 @@ function panel() {
   return fake;
 }
 
-function document(fsPath: string) {
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function memento() {
+  const values = new Map<string, unknown>();
   return {
-    uri: { fsPath, toString: () => fsPath },
-    version: 1,
-    isDirty: false,
-    getText: () => "{}\n",
+    values,
+    get: (key: string) => values.get(key),
+    update: async (key: string, value: unknown) => {
+      values.set(key, value);
+    },
   };
 }
 
+const quietPreferences = () => ({
+  get: () => undefined,
+  scopeOf: () => undefined,
+  onDidChange: () => ({ dispose() {} }),
+});
+
 describe("configuration pages", () => {
+  beforeEach(() => store.documents.clear());
+
+  // Opens the page for a project whose files hold `shared` and `local`, bound to the local file.
+  async function project(shared: string, local: string, state = memento()) {
+    store.documents.set("C:/work/app/wintestkit.yaml", makeDocument("C:/work/app/wintestkit.yaml", shared));
+    const bound = makeDocument("C:/work/app/wintestkit.local.yaml", local);
+    store.documents.set(bound.uri.fsPath, bound);
+    const provider = new ConfigurationEditor({} as never, { fsPath: "ext" } as never, undefined, quietPreferences() as never, state as never);
+    const page = panel();
+    await provider.resolveCustomTextEditor(bound as never, page as never);
+    const send = async (message: unknown) => {
+      page.received.listener?.(message);
+      await tick();
+      await tick();
+    };
+    await send({ type: "ready" });
+    const text = (name: string) => store.documents.get("C:/work/app/" + name)!.getText();
+    const lastState = () => page.messages.filter((message) => message.type === "state").at(-1) as Record<string, Record<string, unknown>>;
+    return { page, send, text, lastState, state };
+  }
+
+  it("sends both files' values to one page", async () => {
+    const { lastState } = await project("timeout: 15\napp:\n  process: Orders.exe\n", "timeout: 30\n");
+    expect(lastState().repository).toEqual({ timeout: 15, "app.process": "Orders.exe" });
+    expect(lastState().user).toEqual({ timeout: 30 });
+    expect(lastState().effective).toMatchObject({ timeout: 30, "app.process": "Orders.exe" });
+  });
+
+  it("writes a change to the file of the side the row edits", async () => {
+    const { send, text } = await project("timeout: 15\n", "{}\n");
+    await send({ type: "change", side: "git", key: "timeout", value: 20, remove: false });
+    expect(text("wintestkit.yaml")).toMatch(/timeout: 20/);
+    expect(text("wintestkit.local.yaml")).not.toMatch(/timeout/);
+    await send({ type: "change", side: "user", key: "timeout", value: 45, remove: false });
+    expect(text("wintestkit.local.yaml")).toMatch(/timeout: 45/);
+    expect(text("wintestkit.yaml")).toMatch(/timeout: 20/);
+  });
+
+  it("sets your value aside when you follow Git, and brings it back when you use yours", async () => {
+    const { send, text, lastState, state } = await project("timeout: 15\n", "timeout: 30\n");
+    await send({ type: "use", side: "git", key: "timeout" });
+    expect(text("wintestkit.local.yaml")).not.toMatch(/timeout/);
+    expect(text("wintestkit.yaml")).toMatch(/timeout: 15/);
+    expect(lastState().parked).toEqual({ timeout: 30 });
+    expect(state.values.get("wintestkit.settings.parked")).toEqual({ "c:/work/app": { timeout: 30 } });
+    await send({ type: "use", side: "user", key: "timeout" });
+    expect(text("wintestkit.local.yaml")).toMatch(/timeout: 30/);
+    expect(lastState().parked).toEqual({});
+  });
+
+  it("starts Git from the value in use when Git has none, and sets yours aside", async () => {
+    const { send, text, lastState } = await project("{}\n", "timeout: 30\n");
+    await send({ type: "use", side: "git", key: "timeout" });
+    expect(text("wintestkit.yaml")).toMatch(/timeout: 30/);
+    expect(text("wintestkit.local.yaml")).not.toMatch(/timeout/);
+    expect(lastState().parked).toEqual({ timeout: 30 });
+  });
+
+  it("starts your value from the one in use", async () => {
+    const { send, text } = await project("timeout: 15\n", "{}\n");
+    await send({ type: "use", side: "user", key: "timeout" });
+    expect(text("wintestkit.local.yaml")).toMatch(/timeout: 15/);
+  });
+
+  it("removes a Git value, and your value with it set aside", async () => {
+    const { send, text, lastState } = await project("timeout: 15\n", "replay_fps: 10\n");
+    await send({ type: "clear", side: "git", key: "timeout" });
+    expect(text("wintestkit.yaml")).not.toMatch(/timeout/);
+    await send({ type: "clear", side: "user", key: "replay_fps" });
+    expect(text("wintestkit.local.yaml")).not.toMatch(/replay_fps/);
+    expect(lastState().parked).toEqual({ replay_fps: 10 });
+  });
+
+  it("refuses a Git value for a setting that is yours only", async () => {
+    const { page, send, text } = await project("{}\n", "{}\n");
+    await send({ type: "use", side: "git", key: "app.cwd" });
+    expect(page.messages.at(-1)).toMatchObject({ type: "error", key: "app.cwd" });
+    expect(text("wintestkit.yaml")).toBe("{}\n");
+  });
+
+  it("refuses a change computed from a file that has changed since", async () => {
+    const { page, send, text, lastState } = await project("timeout: 15\n", "{}\n");
+    const versions = lastState().versions;
+    store.documents.get("C:/work/app/wintestkit.yaml")!.version++;
+    await send({ type: "change", side: "git", key: "timeout", value: 20, remove: false, versions });
+    expect(page.messages.at(-1)).toMatchObject({ type: "error", message: expect.stringContaining("Settings changed") });
+    expect(text("wintestkit.yaml")).toBe("timeout: 15\n");
+  });
+
   it("saves, resets and validates preferences without editing YAML", async () => {
     const preferences = {
       get: (key: string) => ({ "codeLens.mode": "all", "highlight.durationMs": 1500, "reports.keep": 20, "reports.openOnFailure": true, "run.extraArgs": [] })[key],
@@ -82,36 +257,37 @@ describe("configuration pages", () => {
     };
     const provider = new ConfigurationEditor({} as never, { fsPath: "ext" } as never, undefined, preferences as never);
     const page = panel();
-    const doc = document("C:/work/app/wintestkit.local.yaml");
+    const doc = makeDocument("C:/work/app/wintestkit.local.yaml");
     await provider.resolveCustomTextEditor(doc as never, page as never);
     const send = async (message: unknown) => {
       page.received.listener?.(message);
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await tick();
     };
     await send({ type: "ready" });
     expect(page.messages.at(-1)).toMatchObject({ preferences: { "codeLens.mode": { value: "all", default: "all" } } });
-    await send({ type: "change", key: "codeLens.mode", value: "classes", remove: false, version: -1 });
+    await send({ type: "change", side: "user", key: "codeLens.mode", value: "classes", remove: false });
     expect(preferences.set).toHaveBeenCalledWith("codeLens.mode", "classes");
     expect(page.messages.some((message) => message.type === "committed" && message.key === "codeLens.mode")).toBe(true);
-    await send({ type: "change", key: "codeLens.mode", remove: true, version: -1 });
+    await send({ type: "change", side: "user", key: "codeLens.mode", remove: true });
     expect(preferences.reset).toHaveBeenCalledWith("codeLens.mode");
-    await send({ type: "change", key: "highlight.durationMs", value: 100, remove: false });
+    await send({ type: "change", side: "user", key: "highlight.durationMs", value: 100, remove: false });
     expect(page.messages.at(-1)).toMatchObject({ type: "error", key: "highlight.durationMs", message: expect.stringContaining("200") });
-    await send({ type: "change", key: "run.extraArgs", value: ["--report", "x"], remove: false });
+    await send({ type: "change", side: "user", key: "run.extraArgs", value: ["--report", "x"], remove: false });
     expect(page.messages.at(-1)).toMatchObject({ type: "error", key: "run.extraArgs", message: expect.stringContaining("--report") });
     expect(preferences.set).toHaveBeenCalledTimes(1);
     expect(doc.getText()).toBe("{}\n");
   });
+
   const editor = () =>
-    new ConfigurationEditor({} as never, { fsPath: "ext" } as never, undefined, { get: () => undefined, scopeOf: () => undefined, onDidChange: () => ({ dispose() {} }) } as never);
+    new ConfigurationEditor({} as never, { fsPath: "ext" } as never, undefined, quietPreferences() as never);
   const open = (
     provider: ConfigurationEditor,
     file: string,
     target: ReturnType<typeof panel>,
   ) =>
-    provider.resolveCustomTextEditor(document(file) as never, target as never);
+    provider.resolveCustomTextEditor(makeDocument(file) as never, target as never);
 
-  it("closes the other page when User or Repository Settings opens", async () => {
+  it("keeps one page per project, whichever file opens it", async () => {
     const provider = editor();
     const user = panel();
     const repository = panel();
@@ -120,41 +296,46 @@ describe("configuration pages", () => {
     await open(provider, "C:/work/app/wintestkit.yaml", repository);
     expect(user.disposed).toBe(true);
     expect(repository.disposed).toBe(false);
-    const again = panel();
-    await open(provider, "C:/work/app/wintestkit.local.yaml", again);
-    expect(repository.disposed).toBe(true);
-    expect(again.disposed).toBe(false);
+  });
+
+  it("brings the open page forward and sends it to a setting instead of opening another", async () => {
+    const provider = editor();
+    const page = panel();
+    await open(provider, "C:/work/app/wintestkit.local.yaml", page);
+    await provider.open({ fsPath: "C:/work/app" } as never, false, "object_previews_share");
+    expect(page.revealed).toBe(1);
+    expect(page.messages.at(-1)).toEqual({ type: "focus", key: "object_previews_share" });
   });
 
   it("asks the page it opens to scroll to a setting, once", async () => {
     const provider = editor();
-    // What open() records when User Settings send you to a repository setting.
+    // What open() records when another view sends you to a setting.
     (provider as unknown as { pendingFocus: unknown }).pendingFocus = {
-      file: "c:/work/app/wintestkit.yaml",
+      folder: "c:/work/app",
       key: "object_previews_share",
     };
-    const repository = panel();
-    await open(provider, "C:/work/app/wintestkit.yaml", repository);
+    const page = panel();
+    await open(provider, "C:/work/app/wintestkit.yaml", page);
     const states = async () => {
-      repository.received.listener?.({ type: "ready" });
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      return repository.messages.filter((message) => message.type === "state");
+      page.received.listener?.({ type: "ready" });
+      await tick();
+      return page.messages.filter((message) => message.type === "state");
     };
     expect((await states())[0]).toMatchObject({ focus: "object_previews_share" });
     expect((await states())[1]?.focus).toBeUndefined();
   });
 
-  it("does not send another file's pending focus to a page", async () => {
+  it("does not send another project's pending focus to a page", async () => {
     const provider = editor();
     (provider as unknown as { pendingFocus: unknown }).pendingFocus = {
-      file: "c:/work/app/wintestkit.yaml",
+      folder: "c:/work/other",
       key: "object_previews_share",
     };
-    const user = panel();
-    await open(provider, "C:/work/app/wintestkit.local.yaml", user);
-    user.received.listener?.({ type: "ready" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(user.messages.find((message) => message.type === "state")?.focus).toBeUndefined();
+    const page = panel();
+    await open(provider, "C:/work/app/wintestkit.local.yaml", page);
+    page.received.listener?.({ type: "ready" });
+    await tick();
+    expect(page.messages.find((message) => message.type === "state")?.focus).toBeUndefined();
   });
 
   it("leaves the pages of another project alone", async () => {

@@ -531,9 +531,9 @@ export function updateSetting(
 ): string {
   const field = settingFields.find((field) => field.key === key && !field.preference);
   if (!field || (scope === "shared" && field.localOnly))
-    throw new Error("Edit this setting in local machine settings.");
+    throw new Error("This setting is yours only: it can't be kept in Git.");
   if (scope === "local" && field.repositoryOnly)
-    throw new Error("Edit this setting in Repository Settings.");
+    throw new Error("This setting is kept in Git only, for everyone.");
   const document: Document = parseSettings(source, false);
   if (document.contents === null) document.contents = document.createNode({});
   const parent = key.split(".")[0];

@@ -55,7 +55,7 @@ describe("inspector settings", () => {
     expect(field).toMatchObject({ kind: "list", default: [], repositoryOnly: true, group: "Debugging" });
     expect(field?.description.repository).toContain("exact runtime type");
     expect(field?.description.repository).toContain("empty list denies all writes");
-    expect(() => updateSetting("", "local", "inspector.writes.allow", [], false)).toThrow("Repository Settings");
+    expect(() => updateSetting("", "local", "inspector.writes.allow", [], false)).toThrow("kept in Git only");
   });
   it("round-trips nested write permissions without losing other inspector settings", () => {
     const entries = ["Example.View.Title", "Example.View.Update(System.String,System.Int64)"];

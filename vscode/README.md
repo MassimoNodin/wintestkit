@@ -40,7 +40,8 @@ timeouts do not stop them. Restart the target to unload the agent.
 - **Test Target and YAML configuration.** See the application's icon, name and live status
   (including start-up progress) above Pages & Flows and use its gear to open a custom settings editor. Every setting is shown
   at once, grouped as **Application** (including the executable, with **Browse…**), **Test runs**,
-  **Evidence** and **Debugging**; **User Settings** saves each change immediately. Shared defaults live in `wintestkit.yaml`; the executable may be a
+  **Evidence** and **Debugging**, with a Git slot and a personal slot beside each value to follow
+  Git, override it, or go back to the default. Shared defaults live in `wintestkit.yaml`; the executable may be a
   project-relative path there, while absolute paths and other machine-specific values stay in Git-ignored `wintestkit.local.yaml`. Changes in both files are saved immediately and reload the
   backend; open raw YAML for settings the form does not show.
 
@@ -195,9 +196,9 @@ these example locators before using the starter tests with a different applicati
 | `wintestkit.pythonPath` | `""` | Python interpreter to use. Empty uses the Python extension's selection. |
 | `wintestkit.server.logLevel` | `"info"` | Log level of the Python server (shown in **Show Output**). |
 
-**Personal preferences:** On the WinTestKit configuration page, **User Settings** saves your choices in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** is a JSON array (default `[]`) used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
+**Personal preferences:** On the WinTestKit Project settings page, these settings are yours only and saved in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** is a JSON array (default `[]`) used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
 
-Use **Flash elements during test runs** in User Settings (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
+Use **Flash elements during test runs** on the Project settings page (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
 
 The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, parent boxes, objects defined in pages, refresh counts, and reading WPF getters without asking. Turning on getter reads without asking first asks for consent; turn it off there or with **WinTestKit: Ask Before Spy Reads WPF Getters**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
 

@@ -5,6 +5,20 @@
     --accent: var(--vscode-focusBorder);
     --muted: var(--vscode-descriptionForeground);
     --mono: var(--vscode-editor-font-family, monospace);
+    /* Where a value comes from: Git (red, after the Git logo) or the user (blue). The default is plain. */
+    --git: color-mix(in srgb, #f05133 84%, var(--vscode-foreground));
+    --git-tint: color-mix(in srgb, #f05133 16%, transparent);
+    --me: color-mix(in srgb, #3b82f6 82%, var(--vscode-foreground));
+    --me-tint: color-mix(in srgb, #3b82f6 16%, transparent);
+    --git-flap: color-mix(in srgb, #f05133 48%, #000);
+    --me-flap: color-mix(in srgb, #3b82f6 52%, #000);
+    --git-strong: color-mix(in srgb, #f05133 78%, #000);
+    --me-strong: color-mix(in srgb, #3b82f6 80%, #000);
+    --wash-git: color-mix(in srgb, #f05133 6%, transparent);
+    --wash-user: color-mix(in srgb, #3b82f6 7%, transparent);
+    /* Motion: a soft spring for things that move, a calm ease for colour. */
+    --spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+    --ease: cubic-bezier(0.32, 0.72, 0, 1);
 }
 body {
     max-width: 880px;
@@ -24,25 +38,17 @@ h1 {
 }
 #project {
     margin: 0;
+    color: var(--muted);
+}
+#project strong {
+    color: var(--vscode-foreground);
+    font-weight: 600;
 }
 .eyebrow {
     margin: 0;
     color: var(--muted);
     letter-spacing: 2px;
     font-size: 11px;
-}
-nav {
-    position: sticky;
-    top: 0;
-    z-index: 5;
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    align-items: center;
-    margin: 0 -28px;
-    padding: 14px 28px;
-    background: var(--vscode-editor-background);
-    border-bottom: 1px solid var(--line);
 }
 button {
     border: 1px solid transparent;
@@ -55,13 +61,6 @@ button {
 }
 button:hover {
     background: var(--vscode-button-secondaryHoverBackground);
-}
-#save {
-    background: var(--vscode-button-background);
-    color: var(--vscode-button-foreground);
-}
-#save:hover {
-    background: var(--vscode-button-hoverBackground);
 }
 :focus-visible {
     outline: 1px solid var(--accent);
@@ -99,12 +98,6 @@ button:hover {
     to {
         transform: rotate(360deg);
     }
-}
-#scope {
-    margin: 0;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.5px;
 }
 .help {
     color: var(--muted);
@@ -196,21 +189,10 @@ h3 {
     position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(240px, 46%);
-    gap: 8px 24px;
+    gap: 8px 14px;
     align-items: center;
     padding: 14px 16px;
     border-bottom: 1px solid var(--line);
-}
-/* A setting modified in User Settings: an accent bar on the left edge, inset from the top and bottom. */
-.setting.modified:not(.setting-invalid)::before {
-    content: "";
-    position: absolute;
-    top: 12px;
-    bottom: 12px;
-    left: 0;
-    width: 3px;
-    border-radius: 0 3px 3px 0;
-    background: var(--accent);
 }
 /* A setting another page sent you to: marked for a moment so it is easy to find. */
 .setting.revealed:not(.setting-invalid) {
@@ -234,10 +216,393 @@ h3 {
     font-weight: 600;
     margin-bottom: 3px;
 }
+/* What a setting does: on hover over its name, and read out with its control. */
 .description {
-    margin: 0 0 3px;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+/* Where the value in use comes from. */
+.sub {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+.sub .dot {
+    opacity: 0.7;
+}
+.badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 500;
+    color: var(--vscode-foreground);
+}
+.badge .icon {
+    width: 13px;
+    height: 13px;
+}
+.badge.git {
+    color: var(--git);
+}
+.badge.user {
+    color: var(--me);
+}
+.sub .controls.locked > * {
+    opacity: 0.55;
+    pointer-events: none;
+}
+input:disabled,
+button:disabled {
+    cursor: not-allowed;
+}
+.warning {
+    margin: 0;
+}
+
+/* The two slots, Git then yours, hang off the card's left edge as flaps beside each setting.
+   Filled when in use, outlined when set but not in use, dashed when not set, a dash when the
+   setting can't be kept there. */
+#fields {
+    padding: 0 40px;
+}
+/* The group spans the row so each flap can sit on its own side; only the flaps take clicks. */
+.slots {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+}
+/* Each tab runs the height of its setting, previews included. */
+.slots > .slot {
+    position: absolute;
+    top: 10px;
+    bottom: 10px;
+    height: auto;
+    pointer-events: auto;
+}
+/* Start outside the card's own border so its outline stays whole. */
+.slots > .slot.user,
+.slots > .slot.na:last-child {
+    right: calc(100% + 1px);
+    border-right: none;
+    border-radius: 9px 0 0 9px;
+}
+.slots > .slot.git,
+.slots > .slot.na:first-child {
+    left: calc(100% + 1px);
+    border-left: none;
+    border-radius: 0 9px 9px 0;
+}
+/* The side in use sticks out further and stands taller. */
+.slots > .slot.on {
+    top: 4px;
+    bottom: 4px;
+    width: 38px;
+}
+.slots > .slot.on .icon {
+    width: 18px;
+    height: 18px;
+}
+.slot {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 30px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--card);
+    color: var(--muted);
+}
+.slot:hover {
+    background: var(--well);
+    color: var(--vscode-foreground);
+}
+.slot .icon {
+    width: 15px;
+    height: 15px;
+}
+.slot.git.on {
+    border-color: var(--git-flap);
+    background: var(--git-flap);
+    color: #fff;
+}
+.slot.user.on {
+    border-color: var(--me-flap);
+    background: var(--me-flap);
+    color: #fff;
+}
+.slot.git.on:hover {
+    --git-flap: color-mix(in srgb, #f05133 62%, #000);
+}
+.slot.user.on:hover {
+    --me-flap: color-mix(in srgb, #3b82f6 66%, #000);
+}
+.slot.git.stored {
+    color: color-mix(in srgb, var(--git) 75%, var(--muted));
+}
+.slot.user.stored {
+    color: color-mix(in srgb, var(--me) 75%, var(--muted));
+}
+.slot.unset,
+.slot.draft {
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.slot.unset .icon {
+    opacity: 0.5;
+}
+.slot.git.draft {
+    background: var(--git-tint);
+    color: var(--git);
+}
+.slot.user.draft {
+    background: var(--me-tint);
+    color: var(--me);
+}
+.slot.na {
+    border-color: color-mix(in srgb, var(--line) 60%, transparent);
+    background: transparent;
+    color: color-mix(in srgb, var(--muted) 60%, transparent);
+    font-size: 13px;
+    cursor: default;
+}
+.slot.na:hover {
+    background: transparent;
+    color: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+/* The value in use can be removed: its icon turns into a cross on hover, with a tooltip. */
+.slot .cross,
+.slot.clear:hover .mark,
+.slot.clear:focus-visible .mark {
+    display: none;
+}
+.slot.clear:hover .cross,
+.slot.clear:focus-visible .cross {
+    display: block;
+}
+.slot[data-tip]:hover::before,
+.slot[data-tip]:focus-visible::before {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    z-index: 10;
+    padding: 3px 8px;
+    border: 1px solid var(--vscode-editorHoverWidget-border, var(--line));
+    border-radius: 6px;
+    background: var(--vscode-editorHoverWidget-background, var(--vscode-editor-background));
+    color: var(--vscode-editorHoverWidget-foreground, var(--vscode-foreground));
+    font-size: 12px;
+    line-height: 16px;
+    white-space: nowrap;
+    pointer-events: none;
+}
+.slots > .slot.git[data-tip]:hover::before,
+.slots > .slot.git[data-tip]:focus-visible::before {
+    right: 0;
+    left: auto;
+}
+.slot.sample {
+    display: inline-grid;
+    width: 24px;
+    height: 20px;
+    border-radius: 6px 0 0 6px;
+}
+.slot.sample.git {
+    border-radius: 0 6px 6px 0;
+}
+.slot.sample .icon {
+    width: 12px;
+    height: 12px;
+}
+/* The row takes a faint wash of the colour of the value in use. */
+.setting.tone-git {
+    background: var(--wash-git);
+}
+.setting.tone-user {
+    background: var(--wash-user);
+}
+
+/* Switching between Git and the User Setting. The page is rebuilt on every update, so each part
+   animates from where it was to where it now is; --switch-delay resumes a switch caught mid-way. */
+.slot {
+    transition: background-color 0.2s var(--ease), color 0.2s var(--ease), transform 0.25s var(--spring);
+}
+.slot:active:not(.na) {
+    transform: scale(0.92);
+    transition-duration: 0.08s;
+}
+.setting.switching {
+    animation: wash 0.5s var(--ease) both;
+    animation-delay: var(--switch-delay, 0ms);
+}
+@keyframes wash {
+    from {
+        background-color: var(--wash-from);
+    }
+}
+.slots > .slot.arrive,
+.slots > .slot.leave {
+    animation: 0.65s var(--spring) both;
+    animation-delay: var(--switch-delay, 0ms);
+}
+.slots > .slot.arrive {
+    animation-name: arrive;
+}
+.slots > .slot.git.leave {
+    animation-name: leave-git;
+    animation-timing-function: var(--ease);
+}
+.slots > .slot.user.leave {
+    animation-name: leave-user;
+    animation-timing-function: var(--ease);
+}
+@keyframes arrive {
+    from {
+        top: 10px;
+        bottom: 10px;
+        width: 30px;
+        border-color: var(--line);
+        background-color: var(--card);
+        color: var(--muted);
+    }
+}
+@keyframes leave-git {
+    from {
+        top: 4px;
+        bottom: 4px;
+        width: 38px;
+        border-color: var(--git-flap);
+        background-color: var(--git-flap);
+        color: #fff;
+    }
+}
+@keyframes leave-user {
+    from {
+        top: 4px;
+        bottom: 4px;
+        width: 38px;
+        border-color: var(--me-flap);
+        background-color: var(--me-flap);
+        color: #fff;
+    }
+}
+.slot.arrive .icon {
+    animation: icon-pop 0.65s var(--spring) both;
+    animation-delay: var(--switch-delay, 0ms);
+}
+@keyframes icon-pop {
+    from {
+        transform: scale(0.82);
+    }
+}
+/* A change shown before its save is confirmed: held, so it can't be changed again half-way. */
+.setting.pending .slot,
+.setting.pending .controls {
+    cursor: progress;
+}
+.controls.held > *,
+.controls.held .segmented,
+.controls.held .colors {
+    pointer-events: none;
+}
+.setting.pending .slot:active {
+    transform: none;
+}
+.badge.switching {
+    animation: badge-in 0.45s var(--ease) both;
+    animation-delay: var(--switch-delay, 0ms);
+}
+@keyframes badge-in {
+    from {
+        opacity: 0;
+        transform: translateY(3px);
+    }
+}
+.card > .setting:first-child {
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
+}
+.card > .setting:last-child {
+    border-bottom-left-radius: 9px;
+    border-bottom-right-radius: 9px;
+}
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    margin: 0;
+    padding-right: 80px;
+    color: var(--muted);
+    font-size: 12px;
+}
+.legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+/* Which file the control edits: a red edge for Git, blue for the User Setting. */
+.controls.edits-git input[type="text"],
+.controls.edits-git input[type="number"] {
+    border-color: color-mix(in srgb, var(--git) 55%, var(--line));
+}
+.controls.edits-user input[type="text"],
+.controls.edits-user input[type="number"] {
+    border-color: color-mix(in srgb, var(--me) 55%, var(--line));
+}
+.controls.is-default input[type="text"],
+.controls.is-default input[type="number"] {
+    border-color: var(--vscode-input-border, var(--line));
+}
+
+/* Removing a Git value is confirmed first. */
+dialog#confirm {
+    width: min(380px, calc(100vw - 48px));
+    padding: 16px;
+    border: 1px solid var(--vscode-editorWidget-border, var(--line));
+    border-radius: 10px;
+    background: var(--vscode-editorWidget-background, var(--vscode-editor-background));
+    color: var(--vscode-foreground);
+    box-shadow: 0 8px 28px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.4));
+}
+dialog#confirm::backdrop {
+    background: rgba(0, 0, 0, 0.45);
+}
+dialog#confirm h2 {
+    margin: 0 0 6px;
+    font-size: 14px;
+}
+dialog#confirm p {
+    margin: 0 0 14px;
     color: var(--muted);
     line-height: 1.5;
+}
+dialog#confirm strong {
+    color: var(--vscode-foreground);
+    font-weight: 600;
+}
+.dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}
+button.danger {
+    background: var(--vscode-errorForeground);
+    color: #fff;
+}
+button.danger:hover {
+    background: color-mix(in srgb, var(--vscode-errorForeground) 85%, #000);
 }
 .controls {
     display: flex;
@@ -248,47 +613,6 @@ h3 {
 }
 .controls {
     position: relative;
-}
-.controls.locked > :not(.cover) {
-    opacity: 0.55;
-    pointer-events: none;
-}
-.cover,
-.action-button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--vscode-editor-background) 45%, transparent);
-    color: var(--vscode-foreground);
-    font-weight: 600;
-}
-.cover {
-    position: absolute;
-    inset: -4px -6px;
-    z-index: 2;
-    -webkit-backdrop-filter: blur(5px);
-    backdrop-filter: blur(5px);
-}
-.action-button {
-    display: inline-flex;
-    padding: 6px 14px;
-}
-.cover:hover,
-.action-button:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--vscode-editor-background) 25%, transparent);
-    border-color: var(--accent);
-}
-.action-button:disabled,
-.action-button:disabled:hover {
-    background: color-mix(in srgb, var(--vscode-editor-background) 45%, transparent);
-    opacity: 0.55;
-}
-input:disabled,
-button:disabled {
-    cursor: not-allowed;
 }
 .warning {
     margin: 6px 0 0;
@@ -304,40 +628,6 @@ button.link {
 button.link:hover {
     background: none;
     color: var(--vscode-textLink-activeForeground);
-}
-
-/* The repository tab: a flap that comes out of the card edge beside a tracked setting. */
-#fields.flaps {
-    padding-right: 36px;
-}
-.repo-tab {
-    position: absolute;
-    top: 8px;
-    bottom: 8px;
-    left: calc(100% + 1px); /* start outside the card's own border so its outline stays whole */
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 36px;
-    padding: 0;
-    border: 1px solid var(--line);
-    border-left: none;
-    border-radius: 0 10px 10px 0;
-    background: var(--card);
-    color: var(--muted);
-}
-.repo-tab:hover {
-    background: var(--well);
-    color: var(--vscode-foreground);
-}
-.repo-tab.remove {
-    --remove: color-mix(in srgb, var(--vscode-editorError-foreground, #f14c4c) 42%, #000);
-    border-color: var(--remove);
-    background: var(--remove);
-    color: #fff;
-}
-.repo-tab.remove:hover {
-    --remove: var(--vscode-editorError-foreground, #f14c4c);
 }
 
 /* Controls */
@@ -379,82 +669,158 @@ input[type="number"]::-webkit-outer-spin-button {
     -webkit-appearance: none;
     margin: 0;
 }
-.number.inherited input[type="number"] {
-    color: var(--muted);
-}
 .unit {
     width: 24px;
     color: var(--muted);
     font-size: 11px;
 }
+/* Option groups, sliders and switches take the colour of the side they edit: red for Git, blue
+   for the User Setting, and plain when the app default is in use. */
+.controls {
+    --side: var(--me-strong);
+    --side-text: #fff;
+}
+.controls.edits-git {
+    --side: var(--git-strong);
+}
+.controls.is-default {
+    --side: color-mix(in srgb, var(--vscode-foreground) 20%, transparent);
+    --side-text: var(--vscode-foreground);
+}
+.controls.is-default input[type="range"] {
+    --side: color-mix(in srgb, var(--vscode-foreground) 55%, transparent);
+}
 input[type="range"] {
     flex: 1;
     min-width: 0;
-    accent-color: var(--accent);
+    height: 22px;
+    margin: 0;
+    background: transparent;
+    -webkit-appearance: none;
+    appearance: none;
+    cursor: pointer;
 }
-.number.inherited input[type="range"] {
-    opacity: 0.6;
+input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--side) var(--fill, 0%), var(--line) var(--fill, 0%));
+}
+input[type="range"]::-webkit-slider-thumb {
+    width: 18px;
+    height: 18px;
+    margin-top: -7px;
+    border: none;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.25);
+    -webkit-appearance: none;
+    appearance: none;
+    transition: transform 0.25s var(--spring);
+}
+input[type="range"]:hover::-webkit-slider-thumb {
+    transform: scale(1.08);
+}
+input[type="range"]:active::-webkit-slider-thumb {
+    transform: scale(1.18);
+}
+input[type="range"]:focus-visible {
+    outline: none;
+}
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent), 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+input[type="range"]:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
 }
 .segmented {
     display: inline-flex;
     gap: 2px;
-    padding: 2px;
+    padding: 3px;
     border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--well);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--vscode-foreground) 5%, var(--vscode-editor-background));
 }
 .segmented button {
-    padding: 4px 11px;
-    border-radius: 6px;
+    position: relative;
+    isolation: isolate;
+    padding: 4px 12px;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    transition: color 0.2s var(--ease);
+}
+.segmented button:hover {
     background: transparent;
     color: var(--vscode-foreground);
 }
-.segmented button:hover {
+/* The highlight is drawn behind the label, so it can slide from the option chosen before. */
+.segmented button::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: transparent;
+    transition: background-color 0.2s var(--ease);
+}
+.segmented button:hover::before {
     background: var(--line);
 }
 .segmented button[aria-pressed="true"],
 .segmented button[aria-checked="true"] {
-    background: var(--vscode-button-background);
-    color: var(--vscode-button-foreground);
+    color: var(--side-text);
+    font-weight: 500;
 }
-.segmented.inherited button[aria-checked="true"] {
-    background: var(--line);
-    color: var(--vscode-foreground);
-    box-shadow: inset 0 0 0 1px var(--accent);
+.segmented button[aria-pressed="true"]::before,
+.segmented button[aria-checked="true"]::before {
+    background: var(--side);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    transform-origin: left center;
 }
-nav .segmented {
-    margin-right: 6px;
+.segmented button.slide::before {
+    animation: slide-choice 0.45s var(--spring) both;
+}
+@keyframes slide-choice {
+    from {
+        transform: translateX(var(--from-x, 0)) scaleX(var(--from-scale, 1));
+    }
 }
 .switch {
     position: relative;
     flex: none;
-    width: 36px;
-    height: 20px;
+    width: 38px;
+    height: 22px;
     padding: 0;
     border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--well);
+    border-radius: 11px;
+    background: color-mix(in srgb, var(--vscode-foreground) 10%, var(--vscode-editor-background));
+    transition: background-color 0.25s var(--ease), border-color 0.25s var(--ease);
+}
+.switch:hover {
+    background: color-mix(in srgb, var(--vscode-foreground) 14%, var(--vscode-editor-background));
 }
 .switch::after {
     content: "";
     position: absolute;
     top: 2px;
     left: 2px;
-    width: 14px;
-    height: 14px;
+    width: 16px;
+    height: 16px;
     border-radius: 50%;
-    background: var(--muted);
-    transition: transform 0.12s;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+    transition: transform 0.35s var(--spring);
 }
 .switch[aria-checked="true"] {
-    background: var(--vscode-button-background);
+    border-color: transparent;
+    background: var(--side);
+}
+.controls.is-default .switch[aria-checked="true"] {
+    background: color-mix(in srgb, var(--vscode-foreground) 45%, transparent);
 }
 .switch[aria-checked="true"]::after {
-    background: var(--vscode-button-foreground);
     transform: translateX(16px);
-}
-.switch.inherited[aria-checked="true"] {
-    opacity: 0.6;
 }
 
 /* Previews */
@@ -494,9 +860,6 @@ nav .segmented {
     display: flex;
     align-items: center;
     gap: 6px;
-}
-.colors.inherited {
-    opacity: 0.75;
 }
 .swatch {
     flex: none;
@@ -671,7 +1034,20 @@ input[type="color"] {
     }
 }
 @media (prefers-reduced-motion: reduce) {
-    .switch::after {
+    .switch::after,
+    .slot {
+        transition: none;
+    }
+    .setting.switching,
+    .slots > .slot.arrive,
+    .slots > .slot.leave,
+    .slot.arrive .icon,
+    .badge.switching,
+    .segmented button.slide::before {
+        animation: none;
+    }
+    .switch::after,
+    input[type="range"]::-webkit-slider-thumb {
         transition: none;
     }
     .spinner {
@@ -689,10 +1065,6 @@ input[type="color"] {
 @media (max-width: 620px) {
     body {
         padding: 0 16px 32px;
-    }
-    nav {
-        margin: 0 -16px;
-        padding: 12px 16px;
     }
     .setting {
         grid-template-columns: minmax(0, 1fr);

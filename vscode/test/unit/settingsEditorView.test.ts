@@ -1,1313 +1,394 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import vm from "node:vm";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { settingFields, settingSections } from "../../src/settings/model";
 
-const script = readFileSync(
-  join(
-    dirname(fileURLToPath(import.meta.url)),
-    "../../media/settings/editor.js",
-  ),
-  "utf8",
+const here = dirname(fileURLToPath(import.meta.url));
+const script = readFileSync(join(here, "../../media/settings/editor.js"), "utf8");
+// The page's own markup, as the extension writes it.
+const body = /<body>(.*?)<script nonce=/s.exec(readFileSync(join(here, "../../src/settings/editor.ts"), "utf8"))![1];
+
+const defaults = Object.fromEntries(
+  settingFields.filter((field) => field.default !== undefined).map((field) => [field.key, field.default]),
 );
 
-describe("invalid setting styles", () => {
-  it("excludes invalid rows from modified and reveal accents", () => {
-    const css = readFileSync("media/settings/editor.css", "utf8");
-    expect(css).toContain(".setting.modified:not(.setting-invalid)::before");
-    expect(css).toContain(".setting.revealed:not(.setting-invalid)");
-  });
-});
-
-interface Focus {
-  current: DomNode | null;
+interface Layers {
+  repository?: Record<string, unknown>;
+  pyproject?: Record<string, unknown>;
+  user?: Record<string, unknown>;
+  localToml?: Record<string, unknown>;
+  parked?: Record<string, unknown>;
+  preferences?: Record<string, { value?: unknown; scope?: string }>;
+  problem?: Record<string, unknown>;
+  dirty?: boolean;
+  focus?: string;
 }
 
-class DomNode {
-  tagName: string;
-  className = "";
-  textContent = "";
-  value = "";
-  type = "";
-  disabled = false;
-  checked = false;
-  placeholder = "";
-  title = "";
-  open = false;
-  htmlFor = "";
-  min = "";
-  step = "";
-  spellcheck = true;
-  hidden = false;
-  tabIndex = 0;
-  selectionStart: number | null = null;
-  selectionEnd: number | null = null;
-  selectionDirection: "forward" | "backward" | "none" = "none";
-  focusOptions?: { preventScroll?: boolean };
-  setSelectionRange(start: number, end: number, direction: "forward" | "backward" | "none") {
-    this.selectionStart = start;
-    this.selectionEnd = end;
-    this.selectionDirection = direction;
-  }
-  onkeydown: ((event: { key: string; preventDefault: () => void }) => void) | null = null;
-  scrolled = 0;
-  scrollIntoView() {
-    this.scrolled++;
-  }
-  max = "";
-  style = {
-    props: {} as Record<string, string>,
-    setProperty(name: string, value: string) {
-      this.props[name] = value;
-    },
-  };
-  parent: DomNode | null = null;
-  children: DomNode[] = [];
-  attrs: Record<string, string> = {};
-  onclick: (() => void) | null = null;
-  onchange: (() => void) | null = null;
-  oninput: (() => void) | null = null;
-  ontoggle: (() => void) | null = null;
-  private idValue = "";
-
-  constructor(
-    tag: string,
-    private readonly selection: Focus,
-  ) {
-    this.tagName = tag.toUpperCase();
-    this.append = (...kids: DomNode[]) => {
-      for (const kid of kids) {
-        kid.parent = this;
-        this.children.push(kid);
-      }
-    };
-    this.replaceChildren = (...kids: DomNode[]) => {
-      this.children = [];
-      this.append(...kids);
-    };
-    this.setAttribute = (name: string, value: string) => {
-      this.attrs[name] = String(value);
-    };
-    this.getAttribute = (name: string) => {
-      if (name === "id") return this.idValue;
-      return this.attrs[name] ?? null;
-    };
-    this.focus = (options) => {
-      this.focusOptions = options;
-      if (!this.disabled) this.selection.current = this;
-    };
-    this.click = () => {
-      this.onclick?.();
-    };
-    this.querySelector = (selector: string) => {
-      const match = /^\[id='([^']*)'\]$/.exec(selector);
-      if (!match) throw new Error("Unsupported selector " + selector);
-      const want = match[1];
-      const stack = [...this.children];
-      while (stack.length) {
-        const node = stack.shift();
-        if (!node) break;
-        if (node.idValue === want) return node;
-        stack.push(...node.children);
-      }
-      return null;
-    };
-  }
-
-  before(node: DomNode) {
-    if (!this.parent) return;
-    node.parent = this.parent;
-    this.parent.children.splice(this.parent.children.indexOf(this), 0, node);
-  }
-
-  remove() {
-    if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1);
-    this.parent = null;
-  }
-
-  get id() {
-    return this.idValue;
-  }
-
-  set id(value: string) {
-    this.idValue = String(value);
-  }
-
-  append: (...kids: DomNode[]) => void;
-  replaceChildren: (...kids: DomNode[]) => void;
-  setAttribute: (name: string, value: string) => void;
-  getAttribute: (name: string) => string | null;
-  focus: (options?: { preventScroll?: boolean }) => void;
-  click: () => void;
-  querySelector: (selector: string) => DomNode | null;
-}
-
-function findNode(
-  node: DomNode,
-  predicate: (node: DomNode) => boolean,
-): DomNode | null {
-  if (predicate(node)) return node;
-  for (const child of node.children) {
-    const found = findNode(child, predicate);
-    if (found) return found;
-  }
-  return null;
-}
-
-interface SavedState {
-  advancedOpen?: boolean;
-  marker?: string;
-}
-
-function boot(saved?: SavedState) {
-  const selection: Focus = { current: null };
-  const posts: unknown[] = [];
-  const listeners: ((event: { data: unknown }) => void)[] = [];
-  const root = new DomNode("div", selection);
-  const stored: { current: SavedState | undefined } = { current: saved };
-  for (const id of [
-    "local",
-    "shared",
-    "source",
-    "project",
-    "scope",
-    "saving",
-    "status",
-    "fields",
-  ]) {
-    const node = new DomNode(id === "fields" ? "main" : "button", selection);
-    node.id = id;
-    root.append(node);
-  }
-  const document = {
-    createElement: (tag: string) => new DomNode(tag, selection),
-    createElementNS: (_namespace: string, tag: string) => new DomNode(tag, selection),
-    getElementById: (id: string) => findNode(root, (node) => node.id === id),
-    get activeElement() {
-      return selection.current;
-    },
-  };
-  vm.runInNewContext(
-    script,
-    {
-      document,
-      window: {
-        addEventListener: (
-          type: string,
-          listener: (event: { data: unknown }) => void,
-        ) => {
-          if (type === "message") listeners.push(listener);
-        },
-      },
-      acquireVsCodeApi: () => ({
-        postMessage: (message: unknown) => {
-          posts.push(message);
-        },
-        getState: () => stored.current,
-        setState: (next: SavedState) => {
-          stored.current = next;
-          return next;
-        },
-      }),
-    },
-    { filename: "editor.js" },
-  );
-  return {
-    posts,
-    document,
-    emit(data: unknown) {
-      for (const listener of listeners) listener({ data });
-    },
-    get(id: string) {
-      return document.getElementById(id);
-    },
-    must(id: string) {
-      const node = document.getElementById(id);
-      if (!node) throw new Error("Missing #" + id);
-      return node;
-    },
-    find(predicate: (node: DomNode) => boolean) {
-      return findNode(root, predicate);
-    },
-    saved: () => stored.current,
-  };
-}
-
-function effective(extra: Record<string, unknown> = {}) {
-  const values: Record<string, unknown> = {};
-  for (const field of settingFields)
-    if (field.default !== undefined) values[field.key] = field.default;
-  return { ...values, ...extra };
-}
-
-function state(
-  scope: "local" | "shared",
-  version: number,
-  values: Record<string, unknown>,
-  extra: Record<string, unknown> = {},
-) {
+// A state message from the extension for these files.
+function state(layers: Layers = {}) {
+  const { repository = {}, pyproject = {}, user = {}, localToml = {}, parked = {}, preferences = {}, ...rest } = layers;
   return {
     type: "state",
-    scope,
-    name: "calculator-tests",
-    version,
-    dirty: true,
+    name: "orders-tests",
+    dirty: false,
+    saving: false,
     fields: settingFields,
-    sections: settingSections(scope),
-    preferences: Object.fromEntries(settingFields.filter((field) => field.preference).map((field) => [field.key, { value: field.default, default: field.default }])),
-    values,
-    effective: effective(extra),
-    inherited: effective(),
-    repository: {},
-    user: {},
+    sections: settingSections("local"),
+    versions: { "wintestkit.yaml": 1, "wintestkit.local.yaml": 1 },
+    preferences: Object.fromEntries(
+      settingFields
+        .filter((field) => field.preference)
+        .map((field) => [field.key, { value: field.default, default: field.default, scope: undefined, ...preferences[field.key] }]),
+    ),
+    repository,
+    pyproject,
+    user,
+    localToml,
+    parked,
+    effective: { ...defaults, ...pyproject, ...repository, ...localToml, ...user },
+    ...rest,
   };
 }
 
-function changes(posts: unknown[]) {
-  return posts.filter(
-    (message): message is { type: string; [key: string]: unknown } =>
-      !!message &&
-      typeof message === "object" &&
-      "type" in message &&
-      message.type === "change",
-  );
+function boot(layers: Layers = {}) {
+  const dom = new JSDOM("<!DOCTYPE html><body>" + body + "</body>", { runScripts: "outside-only", pretendToBeVisual: true });
+  const posts: Record<string, unknown>[] = [];
+  Object.assign(dom.window, {
+    acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posts.push(JSON.parse(JSON.stringify(message))) }),
+  });
+  dom.window.eval(script);
+  const doc = dom.window.document;
+  const emit = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
+  const must = <T extends HTMLElement = HTMLElement>(id: string) => {
+    const node = doc.getElementById(id);
+    if (!node) throw new Error("Missing #" + id);
+    return node as T;
+  };
+  const change = (id: string, value: string) => {
+    const input = must<HTMLInputElement>(id);
+    input.value = value;
+    input.dispatchEvent(new dom.window.Event("change"));
+  };
+  const status = (key: string) => must(key + "-status").querySelector(".badge")!;
+  const slot = (key: string, side: "git" | "user") => must(key + "-" + side);
+  emit(state(layers));
+  return { dom, doc, posts, emit, must, change, status, slot, last: () => posts.at(-1) };
 }
 
-describe("settings editor script", () => {
-  it("renders the CodeLens preference as labelled radio buttons", () => {
-    const view = boot();
-    view.emit(state("local", 1, {}));
-    const group = view.must("codeLens.mode");
-    expect(group.getAttribute("role")).toBe("radiogroup");
-    expect(group.className).toBe("segmented");
-    expect(group.children.map((button) => [button.getAttribute("role"), button.textContent, button.getAttribute("aria-checked")])).toEqual([
-      ["radio", "All", "true"],
-      ["radio", "Classes only", "false"],
-      ["radio", "Off", "false"],
-    ]);
-    view.must("codeLens.mode-all").click();
-    expect(changes(view.posts)).toHaveLength(0);
-    view.must("codeLens.mode-classes").click();
-    expect(changes(view.posts).at(-1)).toMatchObject({ key: "codeLens.mode", value: "classes" });
+describe("project settings page", () => {
+  it("names where each value comes from", () => {
+    const view = boot({
+      repository: { "app.process": "Orders.exe", timeout: 15, object_previews_share: true },
+      user: { timeout: 30, "app.args": ["--demo"], slow_mo_ms: 250 },
+      preferences: { "codeLens.mode": { value: "classes", scope: "workspace" } },
+    });
+    expect(view.status("app.process").textContent).toBe("Follows Git");
+    expect(view.status("app.process").className).toBe("badge git");
+    expect(view.status("timeout").textContent).toBe("User Setting (Overriding Git)");
+    expect(view.status("timeout").className).toBe("badge user");
+    expect(view.status("app.args").textContent).toBe("User Setting");
+    expect(view.status("slow_mo_ms").textContent).toBe("User Setting");
+    expect(view.status("backend").textContent).toBe("App default");
+    expect(view.status("object_previews_share").textContent).toBe("Set in Git");
+    expect(view.status("inspector.writes.allow").textContent).toBe("App default");
+    expect(view.status("codeLens.mode").textContent).toBe("User Setting · this workspace");
   });
-  it("clears an explicit executable and leaves an inherited path alone", () => {
-    const view = boot();
-    expect(view.posts[0]).toEqual({ type: "ready" });
-    view.emit(
-      state("local", 4, { "app.path": "C:\\Apps\\Demo.exe" }, {
-        "app.path": "C:\\Apps\\Demo.exe",
-      }),
+
+  it("does not animate the first render", () => {
+    const view = boot({ repository: { timeout: 15 }, user: { timeout: 30 } });
+    expect(view.must("timeout-row").classList.contains("switching")).toBe(false);
+    expect(view.slot("timeout", "user").classList.contains("arrive")).toBe(false);
+  });
+
+  it("shows two slots per setting: in use, set but not in use, not set, or not available", () => {
+    const view = boot({
+      repository: { timeout: 15, "app.process": "Orders.exe" },
+      user: { timeout: 30 },
+      parked: { "app.process": "Other.exe" },
+    });
+    expect(view.slot("timeout", "git").className).toBe("slot git stored");
+    expect(view.slot("timeout", "user").className).toBe("slot user on clear");
+    expect(view.slot("app.process", "git").className).toBe("slot git on clear");
+    // Your value set aside while you follow Git.
+    expect(view.slot("app.process", "user").className).toBe("slot user stored");
+    expect(view.slot("backend", "git").className).toBe("slot git unset");
+    expect(view.slot("app.cwd", "git").className).toBe("slot na");
+    expect(view.slot("app.cwd", "git").textContent).toBe("–");
+    expect(view.slot("inspector.writes.allow", "user").className).toBe("slot na");
+    expect(view.slot("reports.keep", "git").className).toBe("slot na");
+    expect(view.must("legend").textContent).toBe("User setGit setGit set but overriddenNot set–Not available");
+    // The slots come first in each row, and the row is washed in the colour of the value in use.
+    expect(view.must("timeout-row").firstElementChild!.className).toBe("slots");
+    expect(view.must("timeout-row").className).toBe("setting tone-user");
+    expect(view.must("app.process-row").className).toBe("setting tone-git");
+    expect(view.must("app.cwd-row").className).toBe("setting");
+    expect(view.must("backend-row").className).toBe("setting");
+  });
+
+  it("edits the side in use: Git when following it, yours when overriding or only the default applies", () => {
+    const view = boot({ repository: { "app.process": "Orders.exe", timeout: 15 }, user: { timeout: 30 } });
+    expect(view.must("app.process").parentElement!.className).toBe("controls edits-git");
+    view.change("app.process", "Billing.exe");
+    expect(view.last()).toMatchObject({ type: "change", side: "git", key: "app.process", value: "Billing.exe", remove: false });
+    view.emit(state({ repository: { "app.process": "Billing.exe", timeout: 15 }, user: { timeout: 30 } }));
+    view.change("timeout", "45");
+    expect(view.last()).toMatchObject({ type: "change", side: "user", key: "timeout", value: 45 });
+    view.emit(state({ repository: { "app.process": "Billing.exe", timeout: 15 }, user: { timeout: 45 } }));
+    view.must("backend-uia").click();
+    expect(view.last()).toMatchObject({ type: "change", side: "user", key: "backend", value: "uia" });
+    view.emit(state({ repository: { "app.process": "Billing.exe", timeout: 15 }, user: { timeout: 45, backend: "uia" } }));
+    view.change("inspector.writes.allow", '["A.B.C"]');
+    expect(view.last()).toMatchObject({ type: "change", side: "git", key: "inspector.writes.allow", value: ["A.B.C"] });
+  });
+
+  it("switches a row to Git or to your value from its slots", () => {
+    const view = boot({ repository: { timeout: 15 }, user: { timeout: 30 } });
+    view.slot("timeout", "git").click();
+    expect(view.last()).toEqual({ type: "use", side: "git", key: "timeout" });
+    // Shown at once, before the save is confirmed, and held until it is.
+    expect(view.status("timeout").textContent).toBe("Follows Git");
+    expect(view.must<HTMLInputElement>("timeout").value).toBe("15");
+    expect(view.must("timeout-row").classList.contains("pending")).toBe(true);
+    expect(view.slot("timeout", "user").title).toBe("Saving…");
+    view.slot("timeout", "user").click();
+    expect(view.last()).toEqual({ type: "use", side: "git", key: "timeout" });
+    view.emit({ type: "committed", key: "timeout" });
+    view.emit(state({ repository: { timeout: 15 }, parked: { timeout: 30 } }));
+    expect(view.must("timeout-row").classList.contains("pending")).toBe(false);
+    expect(view.status("timeout").textContent).toBe("Follows Git");
+    expect(view.slot("timeout", "user").title).toBe("User Setting: 30 · use it again");
+    // The switch animates: Git's tab grows in, the User Setting's folds back, the row tint fades.
+    expect(view.must("timeout-row").classList.contains("switching")).toBe(true);
+    expect(view.must("timeout-row").style.getPropertyValue("--wash-from")).toBe("var(--wash-user)");
+    expect(view.slot("timeout", "git").classList.contains("arrive")).toBe(true);
+    expect(view.slot("timeout", "user").classList.contains("leave")).toBe(true);
+    expect(view.must("backend-row").classList.contains("switching")).toBe(false);
+    view.slot("timeout", "user").click();
+    expect(view.last()).toEqual({ type: "use", side: "user", key: "timeout" });
+  });
+
+  it("keeps a switch held through unrelated updates and puts it back if the save fails", () => {
+    const view = boot({ repository: { timeout: 15 }, user: { timeout: 30 } });
+    view.slot("timeout", "git").click();
+    // Another update before the save is confirmed still shows the switch, held.
+    view.emit(state({ repository: { timeout: 15 }, user: { timeout: 30 } }));
+    expect(view.status("timeout").textContent).toBe("Follows Git");
+    expect(view.must("timeout-row").classList.contains("pending")).toBe(true);
+    view.emit({ type: "error", message: "Save or close wintestkit.yaml in the text editor first.", key: "timeout" });
+    expect(view.status("timeout").textContent).toBe("User Setting (Overriding Git)");
+    expect(view.must("timeout-row").classList.contains("pending")).toBe(false);
+    expect(view.must("status").textContent).toContain("Save or close");
+  });
+
+  it("removes your value at once, and says what is used instead", () => {
+    const view = boot({ repository: { timeout: 15 }, user: { timeout: 30, slow_mo_ms: 250 } });
+    expect(view.slot("timeout", "user").getAttribute("data-tip")).toBe("Remove the User Setting and use Git");
+    expect(view.slot("slow_mo_ms", "user").getAttribute("data-tip")).toBe("Remove the User Setting and use the app default");
+    view.slot("slow_mo_ms", "user").click();
+    expect(view.last()).toEqual({ type: "clear", side: "user", key: "slow_mo_ms" });
+  });
+
+  it("asks before removing a Git value", () => {
+    const view = boot({ repository: { "app.close_existing": true } });
+    const dialog = view.must("confirm");
+    expect(view.slot("app.close_existing", "git").getAttribute("data-tip")).toBe("Remove the Git value and use the app default");
+    view.slot("app.close_existing", "git").click();
+    expect(dialog.hasAttribute("open")).toBe(true);
+    expect(view.must("confirm-text").textContent).toBe(
+      "Close running copy before launch will be deleted from wintestkit.yaml for everyone. The app default (false) will be used.",
     );
-    const input = view.must("app.path");
-    expect(input.value).toBe("C:\\Apps\\Demo.exe");
-    expect(view.get("app.path-override")).toBeNull();
-    input.value = "   ";
-    input.onchange?.();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      type: "change",
-      version: 4,
-      key: "app.path",
-      remove: true,
-    });
-    view.emit(
-      state("local", 5, {}, { "app.path": "C:\\Inherited\\App.exe" }),
-    );
-    const inherited = view.must("app.path");
-    expect(inherited.value).toBe("");
-    expect(inherited.placeholder).toBe("C:\\Inherited\\App.exe");
-    const count = view.posts.length;
-    inherited.value = " ";
-    inherited.onchange?.();
-    expect(view.posts).toHaveLength(count);
-    inherited.value = "D:\\New.exe";
-    inherited.onchange?.();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      version: 5,
-      key: "app.path",
-      value: "D:\\New.exe",
-      remove: false,
-    });
-    view.must("app.path-browse").click();
-    expect(view.posts.at(-1)).toEqual({ type: "browse" });
+    expect(view.doc.activeElement?.id).toBe("confirm-cancel");
+    view.must("confirm-cancel").click();
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(view.last()).toEqual({ type: "ready" });
+    view.slot("app.close_existing", "git").click();
+    view.must("confirm-remove").click();
+    expect(dialog.hasAttribute("open")).toBe(false);
+    expect(view.last()).toEqual({ type: "clear", side: "git", key: "app.close_existing" });
   });
 
-  it("sends the viewed version and holds further edits until the host replies", () => {
+  it("keeps a pyproject.toml value, which this page can't remove", () => {
+    const view = boot({ pyproject: { python_paths: [".", "pages"] } });
+    const git = view.slot("python_paths", "git");
+    expect(view.status("python_paths").textContent).toBe("Follows Git");
+    expect(git.className).toBe("slot git on");
+    expect(git.getAttribute("data-tip")).toBeNull();
+    expect(git.title).toBe('Git: [".","pages"] · Set in pyproject.toml. Edits here go to wintestkit.yaml, which comes first.');
+    git.click();
+    expect(view.last()).toEqual({ type: "ready" });
+    view.change("python_paths", '["."]');
+    expect(view.last()).toMatchObject({ type: "change", side: "git", key: "python_paths", value: ["."] });
+  });
+
+  it("waits for a value when a slot has nothing to start from", () => {
     const view = boot();
-    view.emit(state("local", 8, { "app.path": "C:\\Apps\\Demo.exe", timeout: 15 }));
-    const input = view.must("app.path");
-    input.value = "C:\\A.exe";
-    input.onchange?.();
-    const count = view.posts.length;
-    view.must("timeout").value = "21";
-    view.must("timeout").onchange?.();
-    expect(view.posts).toHaveLength(count);
-    view.emit({ type: "error", message: "Error: nope" });
-    expect(view.must("status").className).toBe("error");
-    expect(view.must("status").textContent).toBe("Error: nope");
-    view.must("timeout").value = "21";
-    view.must("timeout").onchange?.();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      version: 8,
-      key: "timeout",
-      value: 21,
-      remove: false,
-    });
-    view.emit(state("local", 9, { timeout: 21 }, { timeout: 21 }));
-    expect(view.must("status").className).toBe("");
-    expect(view.must("status").hidden).toBe(true);
+    view.slot("app.path", "git").click();
+    expect(view.last()).toEqual({ type: "ready" });
+    expect(view.slot("app.path", "git").classList.contains("draft")).toBe(true);
+    expect(view.must("app.path").parentElement!.className).toBe("controls edits-git");
+    expect(view.doc.activeElement?.id).toBe("app.path");
+    expect(view.must<HTMLInputElement>("app.path").placeholder).toBe("bin/Debug/Orders.exe");
+    view.change("app.path", "bin/Release/Orders.exe");
+    expect(view.last()).toMatchObject({ type: "change", side: "git", key: "app.path", value: "bin/Release/Orders.exe" });
+    view.emit(state({ repository: { "app.path": "bin/Release/Orders.exe" } }));
+    expect(view.slot("app.path", "git").className).toMatch(/^slot git on clear/);
   });
 
-  it("preserves unfinished text and selection across repeated refreshes", () => {
-    const view = boot();
-    view.emit(state("local", 1, { "app.process": "Orders.exe" }));
-    const input = view.must("app.process");
-    input.focus();
-    input.value = "Orders.Debug.exe";
-    input.setSelectionRange(7, 12, "backward");
-    for (const version of [2, 3]) {
-      view.emit(state("local", version, { "app.process": "Orders.exe" }));
-      const refreshed = view.must("app.process");
-      expect(refreshed.value).toBe("Orders.Debug.exe");
-      expect(view.document.activeElement).toBe(refreshed);
-      expect(refreshed.focusOptions).toEqual({ preventScroll: true });
-      expect([refreshed.selectionStart, refreshed.selectionEnd, refreshed.selectionDirection])
-        .toEqual([7, 12, "backward"]);
-    }
-    expect(changes(view.posts)).toHaveLength(0);
-    view.must("app.process").onchange?.();
-    expect(changes(view.posts).at(-1)).toMatchObject({ version: 3, value: "Orders.Debug.exe" });
-  });
-
-  it("keeps typing performed while the preceding value is saving", () => {
-    const view = boot();
-    view.emit(state("local", 1, { "app.process": "Orders.exe" }));
-    const input = view.must("app.process");
-    input.focus();
-    input.value = "Debug.exe";
-    input.onchange?.();
-    input.value = "Debug.New.exe";
-    view.emit({ type: "committed", key: "app.process" });
-    view.emit(state("local", 2, { "app.process": "Debug.exe" }));
-    expect(view.must("app.process").value).toBe("Debug.New.exe");
-    view.must("app.process").onchange?.();
-    expect(changes(view.posts).at(-1)).toMatchObject({ version: 2, value: "Debug.New.exe" });
-  });
-
-  it("preserves numeric edits but accepts refreshed untouched values", () => {
-    const view = boot();
-    view.emit(state("local", 1, { timeout: 15 }));
-    view.must("timeout").focus();
-    view.must("timeout").value = "21";
-    view.emit(state("local", 2, { timeout: 15 }));
-    expect(view.must("timeout").value).toBe("21");
-    expect(view.must("timeout-slider").value).toBe("21");
-    view.must("timeout").onchange?.();
-    view.emit(state("local", 3, { timeout: 21 }));
-    view.emit(state("local", 4, { timeout: 30 }));
-    expect(view.must("timeout").value).toBe("30");
-  });
-
-  it("does not carry unfinished edits across scopes or into locked controls", () => {
-    const view = boot();
-    view.emit(state("local", 1, { "app.process": "Orders.exe" }));
-    view.must("app.process").focus();
-    view.must("app.process").value = "unfinished";
-    view.emit(state("shared", 2, { "app.process": "Shared.exe" }));
-    expect(view.must("app.process").value).toBe("Shared.exe");
-    view.must("app.process").value = "unfinished";
-    view.emit(state("shared", 3, {}));
-    expect(view.must("app.process").disabled).toBe(true);
-    expect(view.must("app.process").value).not.toBe("unfinished");
-  });
-
-  it.each([
-    ["ArrowRight", "input_mode-pattern", "input_mode-mouse", "input_mode", "mouse"],
-    ["ArrowDown", "input_mode-pattern", "input_mode-mouse", "input_mode", "mouse"],
-    ["ArrowLeft", "input_mode-pattern", "input_mode-mouse", "input_mode", "mouse"],
-    ["ArrowUp", "highlight_color-red", "highlight_color-white", "highlight_color", "#FFFFFF"],
-    ["End", "highlight_color-red", "highlight_color-white", "highlight_color", "#FFFFFF"],
-    ["Home", "highlight_color-white", "highlight_color-red", "highlight_color", "#FF0000"],
-  ])("supports %s navigation from %s", (key, source, target, field, value) => {
-    const view = boot();
-    view.emit(state("local", 1, { input_mode: "pattern", highlight_color: key === "Home" ? "#FFFFFF" : "#FF0000" }));
-    let prevented = false;
-    view.must(source).onkeydown?.({ key, preventDefault: () => { prevented = true; } });
-    expect(prevented).toBe(true);
-    expect(view.document.activeElement).toBe(view.must(target));
-    expect(view.must(target).tabIndex).toBe(0);
-    expect(changes(view.posts).at(-1)).toMatchObject({ key: field, value });
-    view.emit(state("local", 2, { [field]: value }));
-    expect(view.must(target).getAttribute("aria-checked")).toBe("true");
-    expect(view.must(target).tabIndex).toBe(0);
-  });
-
-  it("keeps one tab stop per radio group, including custom colors", () => {
-    const view = boot();
-    view.emit(state("local", 1, { input_mode: "mouse", highlight_color: "#123456" }));
-    expect(view.must("input_mode-mouse").tabIndex).toBe(0);
-    expect(view.must("input_mode-pattern").tabIndex).toBe(-1);
-    expect(view.must("highlight_color-red").tabIndex).toBe(0);
-    expect(view.must("highlight_color-orange").tabIndex).toBe(-1);
-    const count = view.posts.length;
-    view.must("input_mode-mouse").onkeydown?.({ key: "Tab", preventDefault: () => { throw new Error("Tab must remain native"); } });
-    expect(view.posts).toHaveLength(count);
-  });
-
-  it("does not activate radios while saving or locked", () => {
-    const view = boot();
-    view.emit(state("local", 1, { input_mode: "pattern" }));
-    view.must("input_mode-mouse").click();
-    const count = view.posts.length;
-    view.must("input_mode-mouse").onkeydown?.({ key: "ArrowLeft", preventDefault: () => {} });
-    expect(view.posts).toHaveLength(count);
-    view.emit(state("shared", 2, {}));
-    const lockedCount = view.posts.length;
-    view.must("input_mode-pattern").onkeydown?.({ key: "ArrowRight", preventDefault: () => {} });
-    expect(view.posts).toHaveLength(lockedCount);
-  });
-
-  it("restores focus for dotted fields, browse, and the shared executable link", () => {
-    const view = boot();
-    view.emit(
-      state("local", 2, {
-        "app.path": "C:\\Apps\\Demo.exe",
-        "app.startup_timeout": 12,
-        launch: "attach",
-      }),
-    );
-    view.must("app.startup_timeout").focus();
-    view.emit(
-      state("local", 3, {
-        "app.path": "C:\\Apps\\Demo.exe",
-        "app.startup_timeout": 12,
-        launch: "attach",
-      }),
-    );
-    expect(view.document.activeElement?.id).toBe("app.startup_timeout");
-    expect(view.must("app.startup_timeout").disabled).toBe(false);
-    view.must("launch-attach").focus();
-    view.emit(
-      state("local", 4, {
-        "app.path": "C:\\Apps\\Demo.exe",
-        "app.startup_timeout": 12,
-        launch: "attach",
-      }),
-    );
-    expect(view.document.activeElement?.id).toBe("launch-attach");
-    const browse = view.must("app.path-browse");
-    expect(browse.getAttribute("aria-label")).toBe(
-      "Browse for Application executable",
-    );
-    browse.focus();
-    view.emit(
-      state("local", 5, {
-        "app.path": "C:\\Apps\\Demo.exe",
-        "app.startup_timeout": 12,
-        launch: "attach",
-      }),
-    );
-    expect(view.document.activeElement?.id).toBe("app.path-browse");
-    view.emit(state("shared", 6, { "app.path": "bin/App.exe" }));
-    expect(view.must("app.path").value).toBe("bin/App.exe");
-    view.must("app.path-browse").focus();
-    view.emit(state("shared", 7, { "app.path": "bin/App.exe" }));
-    expect(view.document.activeElement?.id).toBe("app.path-browse");
-    view.document.activeElement?.click();
-    expect(view.posts.at(-1)).toEqual({ type: "browse" });
-  });
-
-  it("edits values in place", () => {
-    const view = boot();
-    view.emit(state("local", 3, { timeout: 15 }));
-    const count = view.posts.length;
-    const process = view.must("app.process");
-    process.value = " ";
-    process.onchange?.();
-    expect(view.posts).toHaveLength(count);
-    view.must("launch-attach").click();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "launch",
-      value: "attach",
-      remove: false,
-      version: 3,
-    });
-    view.emit({ type: "error", message: "Error: pause" });
-    view.must("slow_mo_ms").value = "250";
-    view.must("slow_mo_ms").onchange?.();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "slow_mo_ms",
-      value: 250,
-    });
-    expect(typeof changes(view.posts).at(-1)?.value).toBe("number");
-    view.emit({ type: "error", message: "Error: pause" });
-    view.must("highlight_actions").click();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "highlight_actions",
-      value: true,
-    });
-    view.emit({ type: "error", message: "Error: pause" });
-    view.must("python_paths").value = "{";
-    view.must("python_paths").onchange?.();
-    expect(view.must("status").textContent).toContain("SyntaxError");
-    view.must("python_paths").value = '["src"]';
-    view.must("python_paths").onchange?.();
-    expect(changes(view.posts).at(-1)?.value).toEqual(["src"]);
-    view.emit({ type: "error", message: "Error: pause" });
-    view.emit(state("shared", 4, {}));
-    expect(view.get("app.path")).not.toBeNull();
-    expect(view.get("app.args")).not.toBeNull();
-    expect(view.get("app.cwd")).toBeNull();
-    expect(view.get("highlight_actions")).toBeNull();
-    expect(view.get("slow_mo_ms")).toBeNull();
-    expect(view.must("timeout").disabled).toBe(true);
-    expect(view.must("timeout").value).toBe("");
-    expect(view.must("app.process").value).toBe("");
-    expect(
-      view.find(
-        (node) => node.tagName === "H3" && node.textContent === "Debugging",
-      ),
-    ).not.toBeNull();
-    expect(view.must("scope").textContent).toContain("REPOSITORY SETTINGS");
-    view.emit(state("local", 5, {}));
-    expect(view.must("scope").textContent).toContain("USER SETTINGS");
-    view.must("source").click();
-    expect(view.posts.at(-1)).toEqual({ type: "source" });
-    view.must("shared").click();
-    expect(view.posts.at(-1)).toEqual({ type: "scope", scope: "shared" });
-  });
-
-  it("commits slider values only when released", () => {
-    const view = boot();
-    view.emit(state("local", 6, {}));
-    const slider = view.must("slow_mo_ms-slider");
-    slider.value = "1000";
-    slider.oninput?.();
-    expect(view.must("slow_mo_ms").value).toBe("1000");
-    expect(changes(view.posts)).toHaveLength(0);
-    slider.onchange?.();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "slow_mo_ms",
-      value: 1000,
-      version: 6,
-    });
-  });
-
-  it("saves both files automatically and has no Save button or changes block", () => {
-    const view = boot();
-    for (const scope of ["shared", "local"] as const) {
-      view.emit({ ...state(scope, 2, { timeout: 15 }, { timeout: 15 }), dirty: false });
-      expect(view.get("save")).toBeNull();
-      expect(view.must("status").hidden).toBe(true);
-      expect(
-        view.find((node) => node.textContent === "Changes in this file"),
-      ).toBeNull();
-    }
-    view.emit({ type: "error", message: "Error: nope" });
-    expect(view.must("status").hidden).toBe(false);
-  });
-
-  it("shows every setting at once, with the executable inside Application", () => {
-    const view = boot();
-    view.emit(state("local", 1, {}));
-    expect(view.find((node) => node.tagName === "DETAILS")).toBeNull();
-    const application = view.find(
-      (node) => node.tagName === "SECTION" && node.attrs["aria-labelledby"] === "group-application",
-    );
-    expect(application?.querySelector("[id='app.path']")).not.toBeNull();
-    expect(application?.querySelector("[id='launch']")).not.toBeNull();
-    for (const field of settingFields)
-      expect(view.get(field.key)).not.toBeNull();
-    const captured = (scope: string) =>
-      view.find(
-        (node) =>
-          node.className === "option selected" && node.attrs["data-mode"] === scope,
-      );
-    expect(captured("window")).not.toBeNull();
-    view.emit(state("local", 3, { replay_scope: "desktop" }));
-    expect(captured("desktop")).not.toBeNull();
-    view.emit(state("shared", 2, {}));
-    const shared = view.find(
-      (node) => node.tagName === "SECTION" && node.attrs["aria-labelledby"] === "group-application",
-    );
-    expect(shared?.querySelector("[id='app.path']")).not.toBeNull();
-    expect(shared?.querySelector("[id='app.cwd']")).toBeNull();
-  });
-
-  describe("sharing captures in the repository", () => {
-    const key = "object_previews_share";
-    it("only offers a button to Repository Settings in User Settings", () => {
-      const view = boot();
-      view.emit(state("local", 90, {}));
-      const button = view.must(key);
-      expect(button.tagName).toBe("BUTTON");
-      expect(button.attrs.role).toBeUndefined();
-      expect(button.textContent).toBe("Open Repository Settings");
-      expect(button.disabled).toBe(false);
-      expect(view.get(key + "-enable")).toBeNull();
-      button.click();
-      expect(view.posts.at(-1)).toEqual({ type: "scope", scope: "shared", focus: key });
-      view.emit({ ...state("local", 91, {}), repository: { [key]: true } });
-      expect(view.find((node) => node.textContent.startsWith("Currently shared"))).not.toBeNull();
-    });
-    it("sends the open button to the setting and scrolls to it on arrival", () => {
-      const view = boot();
-      view.emit(state("local", 97, {}));
-      view.must(key).click();
-      expect(view.posts.at(-1)).toEqual({ type: "scope", scope: "shared", focus: key });
-      view.emit({ ...state("shared", 98, { object_previews: true }), focus: key });
-      const row = view.must(key + "-row") as unknown as { scrolled: number; className: string };
-      expect(row.scrolled).toBe(1);
-      expect(row.className).toContain("revealed");
-      // A later refresh, without a focus, leaves the scroll position alone.
-      view.emit(state("shared", 99, { object_previews: true }));
-      expect((view.must(key + "-row") as unknown as { scrolled: number }).scrolled).toBe(0);
-    });
-    it("stays disabled in User Settings while capturing is off", () => {
-      const view = boot();
-      view.emit(state("local", 92, { object_previews: false }, { object_previews: false }));
-      expect(view.must(key).disabled).toBe(true);
-      expect(view.must(key + "-requires").textContent).toContain("first");
-    });
-    it("stays disabled in Repository Settings until captures are enabled there", () => {
-      const view = boot();
-      view.emit(state("shared", 93, {}));
-      expect(view.must(key).disabled).toBe(true);
-      expect(view.get(key + "-enable")).toBeNull();
-      expect(view.must(key + "-requires").textContent).toBe(
-        "Turn on “Save Check Element captures” first.",
-      );
-      view.emit(state("shared", 94, { object_previews: false }));
-      expect(view.must(key).disabled).toBe(true);
-      view.emit(state("shared", 95, { object_previews: true }));
-      expect(view.get(key + "-requires")).toBeNull();
-      // Captures are on: sharing can now be enabled for the repository like any other setting.
-      expect(view.must(key + "-enable")).not.toBeNull();
-      view.emit(state("shared", 96, { object_previews: true, [key]: true }, { [key]: true }));
-      expect(view.must(key).disabled).toBe(false);
-      view.must(key).click();
-      expect(changes(view.posts).at(-1)).toMatchObject({ key, value: false, remove: false });
-    });
-  });
-
-  it("picks the highlight color from swatches or a custom value and previews it", () => {
-    const view = boot();
-    view.emit(state("local", 7, {}));
-    const outlined = () =>
-      view.find((node) => node.className === "mini-button highlighted")?.style.props;
-    expect(outlined()?.["--highlight"]).toBe("#FF0000");
-    expect(view.must("highlight_color-red").getAttribute("aria-checked")).toBe("true");
-    view.must("highlight_color-blue").click();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "highlight_color",
-      value: "#1E90FF",
-      remove: false,
-      version: 7,
-    });
-    view.emit({ type: "error", message: "Error: pause" });
-    view.must("highlight_color").value = "#00ff7f";
-    view.must("highlight_color").onchange?.();
-    expect(changes(view.posts).at(-1)).toMatchObject({ value: "#00FF7F" });
-    view.emit(
-      state("local", 8, { highlight_color: "#AA00FF" }, { highlight_color: "#AA00FF" }),
-    );
-    expect(outlined()?.["--highlight"]).toBe("#AA00FF");
-    expect(view.must("highlight_color-purple").getAttribute("aria-checked")).toBe("true");
-    expect(view.must("highlight_color-red").getAttribute("aria-checked")).toBe("false");
-    expect(view.must("highlight_color").value).toBe("#aa00ff");
-    view.emit(state("shared", 9, {}));
-    expect(view.get("highlight_color")).toBeNull();
-  });
-
-  it("picks the replay action color from its own swatches and previews it as the replay draws it", () => {
-    const view = boot();
-    view.emit(state("local", 7, {}));
-    const outlined = () =>
-      view.find((node) => node.className === "mini-button replay-outlined")?.style.props;
-    expect(outlined()?.["--act"]).toBe("#0064C2");
-    expect(view.must("replay_color-blue").getAttribute("aria-checked")).toBe("true");
-    // White and yellow would vanish on the outline's white edge.
-    expect([view.get("replay_color-white"), view.get("replay_color-yellow")]).toEqual([null, null]);
-    view.must("replay_color-pink").click();
-    expect(changes(view.posts).at(-1)).toMatchObject({ key: "replay_color", value: "#D6409F", remove: false, version: 7 });
-    view.emit(state("local", 8, { replay_color: "#D6409F" }, { replay_color: "#D6409F" }));
-    expect(outlined()?.["--act"]).toBe("#D6409F");
-    expect(view.must("replay_color-pink").getAttribute("aria-checked")).toBe("true");
-    // The highlight color keeps its own palette.
-    expect(view.must("highlight_color-blue").style.props["--swatch"]).toBe("#1E90FF");
-  });
-
-  it("covers a setting that uses the repository value with an Override button", () => {
-    const view = boot();
-    const tracked = (values: Record<string, unknown>) => ({
-      ...state("local", 10, values, { timeout: 30, launch: "attach", slow_mo_ms: 0 }),
-      repository: { timeout: 30, launch: "attach" },
-    });
-    view.emit(tracked({}));
-    // Only settings the repository sets get a cover, and none has a tab while using the repository.
-    expect(view.get("slow_mo_ms-override")).toBeNull();
-    expect(view.get("highlight_color-override")).toBeNull();
-    expect(view.get("timeout-repo")).toBeNull();
-    expect(view.must("timeout").disabled).toBe(true);
-    expect(view.must("timeout").value).toBe("30");
-    expect(view.must("timeout-slider").disabled).toBe(true);
-    expect(view.must("launch-attach").disabled).toBe(true);
-    const cover = view.must("timeout-override");
-    expect(cover.className).toBe("cover");
-    expect(cover.title).toContain("using the repository value");
-    expect(cover.getAttribute("aria-label")).toContain("Override Repository Setting");
-    expect(cover.children.map((node) => node.tagName)).toEqual(["SPAN", "SVG"]);
-    expect(cover.children[0].textContent).toBe("Override Repository Setting");
-    expect(view.find((node) => node.className === "controls locked")).not.toBeNull();
-    cover.click();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "timeout",
-      value: 30,
-      remove: false,
-      version: 10,
-    });
-    view.emit({ type: "error", message: "Error: pause" });
-    // Overriding: editable, no cover, and a grey tab goes back to the repository value.
-    view.emit(tracked({ timeout: 45 }));
-    expect(view.get("timeout-override")).toBeNull();
-    expect(view.must("timeout").disabled).toBe(false);
-    expect(view.must("timeout").value).toBe("45");
-    const tab = view.must("timeout-repo");
-    expect(tab.className).toBe("repo-tab");
-    expect(tab.title).toContain("Overriding the repository value");
-    tab.click();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "timeout",
-      remove: true,
-      version: 10,
-    });
-  });
-
-  it("pre-fills list values and warns in Repository Settings when a setting is overridden", () => {
-    const view = boot();
-    view.emit({
-      ...state("local", 11, {}),
-      repository: { python_paths: ["src", "lib"] },
-    });
-    view.must("python_paths-override").click();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "python_paths",
-      value: ["src", "lib"],
-    });
-    view.emit({
-      ...state("shared", 12, { timeout: 30, launch: "attach" }),
-      user: { timeout: 5 },
-    });
-    expect(view.must("timeout-repo").className).toBe("repo-tab remove");
-    const warning = view.must("timeout-warning");
-    expect(warning.className).toBe("warning");
-    expect(
-      view.find((node) => node.textContent.includes("Overridden in your User Settings (5)")),
-    ).not.toBeNull();
-    expect(view.get("launch-warning")).toBeNull();
-    expect(view.get("python_paths-warning")).toBeNull();
-    view.must("timeout-open-user").click();
-    expect(view.posts.at(-1)).toEqual({ type: "scope", scope: "local" });
-  });
-
-  it("enables repository settings one at a time from a blank, covered state", () => {
-    const view = boot();
-    view.emit({ ...state("shared", 20, { launch: "attach" }), user: { timeout: 5 } });
-    // Unset: blank, disabled, covered by an enable button, and no tab.
-    const timeout = view.must("timeout");
-    expect(timeout.value).toBe("");
-    expect(timeout.disabled).toBe(true);
-    expect(view.must("timeout-slider").disabled).toBe(true);
-    expect(view.get("timeout-repo")).toBeNull();
-    expect(view.get("timeout-warning")).toBeNull();
-    const cover = view.must("timeout-enable");
-    expect(cover.className).toBe("cover");
-    expect(cover.getAttribute("aria-label")).toContain("Enable Setting for Repository");
-    expect(
-      view.find((node) => node.parent === cover && node.textContent === "Enable Setting for Repository"),
-    ).not.toBeNull();
-    expect(view.must("input_mode-pattern").getAttribute("aria-checked")).toBe("false");
-    expect(view.must("input_mode-mouse").getAttribute("aria-checked")).toBe("false");
-    expect(view.must("input_mode-mouse").disabled).toBe(true);
-    // Set: no cover, editable, showing its value, with a red tab that removes it.
-    expect(view.get("launch-enable")).toBeNull();
-    expect(view.must("launch-attach").getAttribute("aria-checked")).toBe("true");
-    expect(view.must("launch-attach").disabled).toBe(false);
-    expect(view.must("launch-repo").className).toBe("repo-tab remove");
-    // Enabling a setting that has a default writes that default.
-    cover.click();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "timeout",
-      value: 10,
-      remove: false,
-      version: 20,
-    });
-    view.emit({ type: "error", message: "Error: pause" });
-    view.must("python_paths-enable").click();
-    expect(changes(view.posts).at(-1)).toMatchObject({ key: "python_paths", value: ["."] });
-    view.emit({ type: "error", message: "Error: pause" });
-    // The red tab removes a set setting from the file.
-    view.must("launch-repo").click();
-    expect(changes(view.posts).at(-1)).toMatchObject({ key: "launch", remove: true, version: 20 });
-  });
-
-  it("waits for a value when a repository setting has no default to write", () => {
-    const view = boot();
-    view.emit(state("shared", 30, {}));
-    const posts = view.posts.length;
-    expect(view.must("app.process").disabled).toBe(true);
-    view.must("app.process-enable").click();
-    expect(view.posts).toHaveLength(posts);
-    expect(view.must("app.process").disabled).toBe(false);
-    expect(view.must("app.process").value).toBe("");
-    expect(view.get("app.process-enable")).toBeNull();
-    expect(view.must("app.process-repo").className).toBe("repo-tab remove");
-    expect(view.document.activeElement?.id).toBe("app.process");
-    // Rows that were not enabled stay covered, and the draft survives a refresh.
-    view.emit(state("shared", 31, {}));
-    expect(view.must("app.process").disabled).toBe(false);
-    expect(view.must("timeout").disabled).toBe(true);
-    view.must("app.process").value = "Orders.exe";
-    view.must("app.process").onchange?.();
-    expect(changes(view.posts).at(-1)).toMatchObject({
-      key: "app.process",
-      value: "Orders.exe",
-      version: 31,
-    });
-    // Removing a draft again does not touch the file and brings the cover back.
-    view.emit(state("shared", 32, {}));
-    view.must("app.path-enable").click();
+  it("removes your text value when its box is emptied, but never a Git value", () => {
+    const view = boot({ repository: { "app.process": "Orders.exe" }, user: { report_dir: "out" } });
+    view.change("report_dir", "");
+    expect(view.last()).toEqual({ type: "change", side: "user", key: "report_dir", value: "", remove: true, versions: { "wintestkit.yaml": 1, "wintestkit.local.yaml": 1 } });
+    view.emit(state({ repository: { "app.process": "Orders.exe" } }));
     const before = view.posts.length;
-    view.must("app.path-repo").click();
-    expect(view.posts).toHaveLength(before);
-    expect(view.must("app.path").disabled).toBe(true);
-    expect(view.get("app.path-enable")).not.toBeNull();
-    // Drafts do not carry over to the other file.
-    view.must("app.path-enable").click();
-    view.emit(state("local", 33, {}));
-    view.emit(state("shared", 34, {}));
-    expect(view.must("app.path").disabled).toBe(true);
+    view.change("app.process", "  ");
+    expect(view.posts.length).toBe(before);
+    expect(view.must<HTMLInputElement>("app.process").value).toBe("Orders.exe");
+    expect(view.must("status").textContent).toContain("To remove it from Git, use the Git icon.");
   });
 
-  it("shows a setting's diagram only while the setting is editable", () => {
+  it("holds further edits until the extension replies", () => {
     const view = boot();
-    const diagram = () => view.find((node) => node.className === "compare");
-    // Repository Settings: unset rows are covered, so no diagram until a row is enabled.
-    view.emit(state("shared", 40, {}));
-    expect(diagram()).toBeNull();
-    view.must("input_mode-enable").click();
-    view.emit(state("shared", 41, { input_mode: "mouse" }));
-    expect(diagram()).not.toBeNull();
-    // User Settings: no diagram while the repository value is in use, one once it is overridden.
-    const tracked = (values: Record<string, unknown>) => ({
-      ...state("local", 42, values),
-      repository: { input_mode: "mouse", replay_scope: "desktop" },
-    });
-    view.emit(tracked({}));
-    expect(diagram()).toBeNull();
-    view.emit(tracked({ input_mode: "pattern" }));
-    expect(diagram()).not.toBeNull();
-    expect(view.find((node) => node.className === "tree")).toBeNull();
+    view.change("timeout", "20");
+    view.change("timeout", "25");
+    expect(view.posts.filter((post) => post.type === "change")).toHaveLength(1);
+    expect(view.must("saving").hidden).toBe(false);
+    // Any reply ends the page-wide wait, but this setting stays held until its save is confirmed.
+    view.emit(state({ user: { timeout: 20 } }));
+    view.change("timeout", "25");
+    expect(view.posts.filter((post) => post.type === "change")).toHaveLength(1);
+    view.emit({ type: "committed", key: "timeout" });
+    view.emit(state({ user: { timeout: 20 } }));
+    view.change("timeout", "25");
+    expect(view.posts.filter((post) => post.type === "change")).toHaveLength(2);
   });
 
-  it("draws the Git logo as a single filled path", () => {
-    const view = boot();
-    view.emit({ ...state("shared", 43, { timeout: 30 }) });
-    const tab = view.must("timeout-repo");
-    const svg = tab.children[0];
-    expect(svg.tagName).toBe("SVG");
-    expect(svg.attrs.fill).toBe("currentColor");
-    expect(svg.children).toHaveLength(1);
-    expect(svg.children[0].tagName).toBe("PATH");
-    expect(svg.children[0].attrs.d).toMatch(/^M23\.546 10\.93L13\.067\.452/);
+  it("shows a new value at once and holds the setting until its save is confirmed", () => {
+    const view = boot({ repository: { input_mode: "pattern" } });
+    view.must("input_mode-mouse").click();
+    expect(view.last()).toMatchObject({ type: "change", side: "git", key: "input_mode", value: "mouse" });
+    expect(view.must("input_mode-mouse").getAttribute("aria-checked")).toBe("true");
+    expect(view.must("input_mode-row").classList.contains("pending")).toBe(true);
+    expect(view.must("input_mode-row").querySelector(".controls.held")).not.toBeNull();
+    // A failed save puts the saved value back.
+    view.emit({ type: "error", message: "Settings changed. Review the refreshed page and try again.", key: "input_mode" });
+    expect(view.must("input_mode-pattern").getAttribute("aria-checked")).toBe("true");
+    expect(view.must("input_mode-row").classList.contains("pending")).toBe(false);
+    // Turning a switch on shows at once too, as your value over the default.
+    view.must("app.close_existing").click();
+    expect(view.must("app.close_existing").getAttribute("aria-checked")).toBe("true");
+    expect(view.status("app.close_existing").textContent).toBe("User Setting");
   });
 
-  it("switches a repository setting off when its value is left empty", () => {
-    const view = boot();
-    // Clearing a set text value removes it from the file.
-    view.emit(state("shared", 50, { "app.process": "Orders.exe", timeout: 30 }));
-    view.must("app.process").value = "  ";
-    view.must("app.process").onchange?.();
-    expect(changes(view.posts).at(-1)).toMatchObject({ key: "app.process", remove: true, version: 50 });
-    view.emit({ type: "error", message: "Error: pause" });
-    // Clearing a number is not an error in Repository Settings: it switches the setting off.
-    view.must("timeout").value = "";
-    view.must("timeout").onchange?.();
-    expect(changes(view.posts).at(-1)).toMatchObject({ key: "timeout", remove: true, version: 50 });
-    view.emit({ type: "error", message: "Error: pause" });
-    // A value typed and then cleared in a freshly enabled row drops back to the cover.
-    view.emit(state("shared", 51, {}));
-    view.must("app.process-enable").click();
-    expect(view.get("app.process-enable")).toBeNull();
-    view.must("app.process").value = "x";
-    view.must("app.process").value = "";
-    view.must("app.process").onchange?.();
-    expect(view.get("app.process-enable")).not.toBeNull();
-    expect(view.must("app.process").disabled).toBe(true);
-    // An enabled row left empty is switched off once focus has moved on.
-    view.must("app.process-enable").click();
-    expect(view.get("app.process-enable")).toBeNull();
-    view.must("app.args-enable").focus();
-    view.emit(state("shared", 52, {}));
-    expect(view.get("app.process-enable")).not.toBeNull();
-    // ...but stays enabled while it is still being edited.
-    view.must("app.process-enable").click();
-    view.emit(state("shared", 53, {}));
-    expect(view.get("app.process-enable")).toBeNull();
-    expect(view.must("app.process").disabled).toBe(false);
-    // Enabling a second row without a default drops the first empty one.
-    view.must("app.path-enable").focus();
-    view.must("app.path-enable").click();
-    expect(view.get("app.process-enable")).not.toBeNull();
-    expect(view.get("app.path-enable")).toBeNull();
-    // User Settings keep the old behaviour: clearing a number is an error, not a removal.
-    view.emit(state("local", 54, { timeout: 15 }));
-    view.must("timeout").value = "";
-    view.must("timeout").onchange?.();
-    expect(view.must("status").textContent).toContain("Enter a number");
+  it("keeps unfinished typing and the selection across a refresh", () => {
+    const view = boot({ repository: { "app.process": "Orders.exe" } });
+    const input = view.must<HTMLInputElement>("app.process");
+    input.focus();
+    input.value = "Orders.e";
+    input.setSelectionRange(2, 4);
+    view.emit(state({ repository: { "app.process": "Orders.exe" }, user: { timeout: 12 } }));
+    const again = view.must<HTMLInputElement>("app.process");
+    expect(again).not.toBe(input);
+    expect(view.doc.activeElement).toBe(again);
+    expect(again.value).toBe("Orders.e");
+    expect([again.selectionStart, again.selectionEnd]).toEqual([2, 4]);
   });
 
-  it("shows a Saving spinner from an edit until the file is saved, not an unsaved banner", () => {
+  it("moves through a choice with the arrow keys, one tab stop per group", () => {
     const view = boot();
-    view.emit({ ...state("local", 60, { timeout: 15 }), dirty: false });
-    expect(view.must("saving").hidden).toBe(true);
-    view.must("timeout").value = "20";
-    view.must("timeout").onchange?.();
-    expect(view.must("saving").hidden).toBe(false);
-    // The edit lands and the file is dirty for a moment: still just "Saving".
-    view.emit({ ...state("local", 61, { timeout: 20 }), dirty: true });
-    expect(view.must("saving").hidden).toBe(false);
-    expect(view.must("status").hidden).toBe(true);
-    // Saved.
-    view.emit({ ...state("local", 62, { timeout: 20 }), dirty: false });
-    expect(view.must("saving").hidden).toBe(true);
-    expect(view.must("status").hidden).toBe(true);
-    // A failed save ends the spinner and shows the error.
-    view.must("timeout").value = "25";
-    view.must("timeout").onchange?.();
-    expect(view.must("saving").hidden).toBe(false);
-    view.emit({ type: "error", message: "Error: Configuration was not saved." });
-    expect(view.must("saving").hidden).toBe(true);
-    expect(view.must("status").hidden).toBe(false);
-    expect(view.must("status").textContent).toContain("not saved");
-    // An undo or redo is saved by the extension: the spinner is up from the moment it happens,
-    // even before the file reports as dirty, and there is never an unsaved banner.
-    view.emit({ ...state("local", 63, { timeout: 15 }), dirty: false, saving: true });
-    expect(view.must("saving").hidden).toBe(false);
-    expect(view.must("status").hidden).toBe(true);
-    view.emit({ ...state("local", 64, { timeout: 15 }), dirty: true, saving: true });
-    expect(view.must("saving").hidden).toBe(false);
-    expect(view.must("status").hidden).toBe(true);
-    view.emit({ ...state("local", 65, { timeout: 15 }), dirty: false });
-    expect(view.must("saving").hidden).toBe(true);
-    expect(view.must("status").hidden).toBe(true);
+    const pattern = view.must("input_mode-pattern");
+    expect(pattern.tabIndex).toBe(-1);
+    expect(view.must("input_mode-mouse").tabIndex).toBe(0);
+    view.must("input_mode-mouse").dispatchEvent(new view.dom.window.KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    expect(view.last()).toMatchObject({ type: "change", side: "user", key: "input_mode", value: "pattern" });
   });
 
-  it("floats an error above the setting it is about, with a dismiss button", () => {
+  it("keeps sharing captures off until Git saves them", () => {
+    const view = boot({ repository: { object_previews: false } });
+    expect(view.must<HTMLButtonElement>("object_previews_share").disabled).toBe(true);
+    expect(view.must("object_previews_share-requires").textContent).toBe("Turn on “Save Check Element captures” first.");
+    // Your own value does not decide for the repository.
+    view.emit(state({ repository: { object_previews: false }, user: { object_previews: true } }));
+    expect(view.must<HTMLButtonElement>("object_previews_share").disabled).toBe(true);
+    view.emit(state());
+    expect(view.must<HTMLButtonElement>("object_previews_share").disabled).toBe(false);
+  });
+
+  it("warns about an absolute executable path in Git only", () => {
+    const view = boot({ repository: { "app.path": "C:\\Apps\\Orders.exe" } });
+    expect(view.must("app.path-machine-warning").textContent).toContain("absolute path in Git");
+    view.emit(state({ repository: { "app.path": "bin/Orders.exe" }, user: { "app.path": "C:\\Apps\\Orders.exe" } }));
+    expect(view.doc.getElementById("app.path-machine-warning")).toBeNull();
+  });
+
+  it("browses for the executable into the side the row edits", () => {
+    const view = boot({ user: { "app.path": "C:\\Apps\\Orders.exe" } });
+    view.must("app.path-browse").click();
+    expect(view.last()).toEqual({ type: "browse", side: "user" });
+  });
+
+  it("opens either YAML file from the header", () => {
     const view = boot();
-    view.emit(state("local", 80, { timeout: 15 }));
-    const target = view.must("app.path") as unknown as {
-      getBoundingClientRect: () => object;
-    };
-    target.getBoundingClientRect = () => ({ top: 300, bottom: 330, left: 500, right: 900 });
-    view.must("app.path").value = "C:\\Elsewhere\\App.exe";
-    view.must("app.path").onchange?.();
-    view.emit({ type: "error", message: "Error: Choose an executable inside the project folder." });
+    expect(view.must("project-name").textContent).toBe("orders-tests");
+    view.must("source-shared").click();
+    expect(view.last()).toEqual({ type: "source", file: "wintestkit.yaml" });
+    view.must("source-local").click();
+    expect(view.last()).toEqual({ type: "source", file: "wintestkit.local.yaml" });
+  });
+
+  it("describes each setting for the side it edits, on hover and to screen readers", () => {
+    const view = boot({ repository: { "app.path": "bin/Orders.exe" } });
+    const label = view.must("app.path-label");
+    expect(label.title).toBe("The .exe to start for tests. A path relative to the project folder is recommended.");
+    expect(view.must("app.path").getAttribute("aria-describedby")).toBe("app.path-description app.path-status");
+  });
+
+  it("floats an error above its setting until dismissed", () => {
+    const view = boot();
+    view.change("timeout", "abc");
     const status = view.must("status");
     expect(status.hidden).toBe(false);
-    expect(status.className).toBe("error anchored");
-    expect(status.style.props).toMatchObject({ top: "288px", left: "900px" });
-    const dismiss = view.must("dismiss");
-    expect(dismiss.getAttribute("aria-label")).toBe("Dismiss error");
-    dismiss.onclick?.();
+    expect(status.textContent).toContain("Enter a number.");
+    view.must("dismiss").click();
     expect(status.hidden).toBe(true);
+    view.emit({ type: "error", message: "This setting is kept in Git only, for everyone.", key: "timeout" });
+    expect(status.hidden).toBe(false);
   });
 
-  it("puts an error below a setting too close to the top of the page", () => {
-    const view = boot();
-    view.emit(state("local", 81, { timeout: 15 }));
-    const target = view.must("timeout") as unknown as {
-      getBoundingClientRect: () => object;
-    };
-    target.getBoundingClientRect = () => ({ top: 20, bottom: 50, left: 500, right: 900 });
-    view.must("timeout").value = "abc";
-    view.must("timeout").onchange?.();
-    expect(view.must("status").className).toBe("error anchored below");
-    expect(view.must("status").style.props.top).toBe("62px");
-  });
-
-  it("keeps a text box red, with what was typed, until a change to it is saved", () => {
-    const view = boot();
-    view.emit({ ...state("local", 90, {}), effective: {} });
-    view.must("app.path").value = "C:\\bad.exe";
-    view.must("app.path").onchange?.();
-    view.emit({ type: "error", message: "Error: nope", key: "app.path" });
-    expect(view.must("app.path").className).toBe("invalid");
-    expect(view.must("app.path").getAttribute("aria-invalid")).toBe("true");
-    // Other changes redraw the page: the box stays red and keeps the text that was not saved.
-    view.emit({ ...state("local", 91, { timeout: 20 }), effective: {} });
-    expect(view.must("app.path").className).toBe("invalid");
-    expect(view.must("app.path").value).toBe("C:\\bad.exe");
-    expect(view.must("timeout").className).not.toBe("invalid");
-    // A failed retry leaves it red.
-    view.must("app.path").value = "C:\\still-bad.exe";
-    view.must("app.path").onchange?.();
-    view.emit({ type: "error", message: "Error: nope", key: "app.path" });
-    expect(view.must("app.path").className).toBe("invalid");
-    // A change that is saved clears it.
-    view.must("app.path").value = "C:\\good.exe";
-    view.must("app.path").onchange?.();
-    view.emit({ type: "committed", key: "app.path" });
-    view.emit({ ...state("local", 92, { "app.path": "C:\\good.exe" }), effective: {} });
-    expect(view.must("app.path").className).toBe("");
-    expect(view.must("app.path").value).toBe("C:\\good.exe");
-  });
-
-  it("marks a number that fails the page's own check, and ends when the box is emptied or saved", () => {
-    const view = boot();
-    view.emit(state("local", 93, { timeout: 15 }));
-    view.must("timeout").value = "";
-    view.must("timeout").onchange?.();
-    expect(view.must("status").textContent).toContain("Enter a number");
-    expect(view.must("timeout").className).toBe("invalid");
-    // The Browse… failure case: an empty box that was never saved goes back to normal when emptied.
-    view.emit({ ...state("local", 94, {}), effective: {} });
-    view.emit({ type: "error", message: "Error: nope", key: "app.path" });
-    expect(view.must("app.path").className).toBe("invalid");
-    view.must("app.path").value = "";
-    view.must("app.path").onchange?.();
-    expect(view.must("app.path").className).toBe("");
-    view.emit({ ...state("local", 95, {}), effective: {} });
-    expect(view.must("app.path").className).toBe("");
-  });
-
-  it("forgets red boxes when switching between User and Repository Settings", () => {
-    const view = boot();
-    view.emit({ ...state("local", 96, {}), effective: {} });
-    view.emit({ type: "error", message: "Error: nope", key: "app.path" });
-    view.emit({ ...state("shared", 97, {}), effective: {} });
-    expect(view.must("app.path").className).not.toBe("invalid");
-  });
-
-  it("floats an error about no setting at the top right", () => {
-    const view = boot();
-    view.emit(state("local", 82, { timeout: 15 }));
-    view.emit({ type: "error", message: "Error: Open YAML to correct the file." });
-    expect(view.must("status").className).toBe("error");
-    expect(view.must("status").style.props).toMatchObject({ top: "", left: "" });
-  });
-
-  it("describes each setting for the file it is in", () => {
-    const view = boot();
-    view.emit(state("local", 83, {}));
-    expect(view.must("app.path-description").textContent).toContain("on this machine");
-    expect(view.must("timeout-description").textContent).toContain("slow");
-    expect(view.must("input_mode-description").textContent).toBe(
-      settingFields.find((field) => field.key === "input_mode")?.description.user,
-    );
-    view.emit(state("shared", 84, {}));
-    expect(view.must("app.path-description").textContent).toContain("relative to the project folder");
-    expect(view.must("timeout-description").textContent).toContain("before it fails");
-    expect(view.must("input_mode-description").textContent).toBe(
-      settingFields.find((field) => field.key === "input_mode")?.description.repository,
-    );
-  });
-
-  it("warns about an absolute executable in Repository Settings only", () => {
-    const view = boot();
-    for (const absolute of ["C:\\Apps\\App.exe", "C:/Apps/App.exe", "\\\\host\\share\\App.exe", "/App.exe"]) {
-      view.emit(state("shared", 87, { "app.path": absolute }));
-      const warning = view.must("app.path-machine-warning");
-      expect(warning.className).toBe("warning");
-      expect(warning.textContent).toBe(
-        "⚠ Only use an absolute path if the .exe will be installed in the same place on all machines.",
-      );
-      expect(view.must("app.path").getAttribute("aria-describedby")).toContain(
-        "app.path-machine-warning",
-      );
-    }
-    // A relative path, a setting that is not in the file, and User Settings get no warning.
-    view.emit(state("shared", 88, { "app.path": "bin/Debug/App.exe" }));
-    expect(view.get("app.path-machine-warning")).toBeNull();
-    view.emit(state("shared", 89, {}));
-    expect(view.get("app.path-machine-warning")).toBeNull();
-    view.emit(state("local", 90, { "app.path": "C:\\Apps\\App.exe" }));
-    expect(view.get("app.path-machine-warning")).toBeNull();
-  });
-
-  it("suggests an absolute path in User Settings and a relative one in Repository Settings", () => {
-    const view = boot();
-    view.emit({ ...state("local", 85, {}), effective: {} });
-    expect(view.must("app.path").placeholder).toBe("C:\\Program Files\\Contoso\\Orders.exe");
-    expect(view.must("app.process").placeholder).toBe("Orders.exe");
-    view.emit({ ...state("shared", 86, {}), effective: {} });
-    expect(view.must("app.path").placeholder).toBe("bin/Debug/Orders.exe");
-    expect(view.must("app.process").placeholder).toBe("Orders.exe");
-  });
-
-  it("has no key and state caption under a setting", () => {
-    const view = boot();
-    for (const scope of ["local", "shared"] as const) {
-      view.emit({ ...state(scope, 70, { timeout: 15 }), repository: { timeout: 30 } });
-      expect(view.get("timeout-meta")).toBeNull();
-      expect(view.find((node) => node.tagName === "SMALL")).toBeNull();
-      expect(view.find((node) => /^app\.path · /.test(node.textContent))).toBeNull();
-    }
-  });
-
-  it("marks only settings that differ from their baseline as modified in User Settings", () => {
-    const view = boot();
-    const modified = (key: string) =>
-      view.find(
-        (node) =>
-          node.className.startsWith("setting") &&
-          node.className.includes("modified") &&
-          !!node.querySelector("[id='" + key + "']"),
-      );
-    // timeout differs from its default; the others are saved but equal to their defaults.
-    view.emit(
-      state("local", 80, {
-        timeout: 15,
-        launch: "per-test",
-        input_mode: "mouse",
-        object_previews: true,
-        replay_scope: "window",
-        highlight_color: "#ff0000",
-      }),
-    );
-    expect(modified("timeout")).not.toBeNull();
-    // The row carries the marker (an accent bar drawn by its class); nothing is added after the title.
-    expect(view.must("timeout-label").textContent).toBe("Action / assertion timeout (seconds)");
-    expect(view.get("timeout-reset")).toBeNull();
-    expect(view.find((node) => node.className === "tag" || node.className === "heading")).toBeNull();
-    for (const key of ["launch", "input_mode", "object_previews", "replay_scope", "highlight_color"])
-      expect(modified(key)).toBeNull();
-    // A value equal to the repository value (the baseline there) is not a change either.
-    view.emit({
-      ...state("local", 81, { timeout: 30, launch: "per-test" }),
-      inherited: { ...effective(), timeout: 30, launch: "attach" },
-      repository: { timeout: 30, launch: "attach" },
-    });
-    expect(modified("timeout")).toBeNull();
-    expect(modified("launch")).not.toBeNull();
-    // A setting with no baseline at all is modified once it has a value.
-    view.emit(state("local", 82, { "app.process": "Orders.exe" }));
-    expect(modified("app.process")).not.toBeNull();
-    expect(view.find((node) => node.className.includes("overridden"))).toBeNull();
-  });
-
-  it("displays defaults and enables or resets each setting", () => {
-    for (const [key, value] of [["backend", "auto"], ["input_mode", "mouse"], ["inspector.enabled", true], ["inspector.attach", "on-launch"]] as const) {
-      const view = boot();
-      view.emit(state("local", 80, {}));
-      if (typeof value === "string") expect(view.must(`${key}-${value}`).getAttribute("aria-checked")).toBe("true");
-      view.emit(state("shared", 81, {}));
-      view.must(`${key}-enable`).click();
-      expect(changes(view.posts).at(-1)).toMatchObject({ key, value, remove: false });
-      view.emit(state("shared", 82, { [key]: value }));
-      view.must(`${key}-repo`).click();
-      expect(changes(view.posts).at(-1)).toMatchObject({ key, remove: true });
-    }
-  });
-
-  it("marks inspector settings modified against their defaults", () => {
-    const view = boot();
-    view.emit(state("shared", 82, { "inspector.enabled": false, "inspector.attach": "on-launch", "inspector.attach_timeout": 5, "inspector.request_timeout": 1, "inspector.redact_names": ["secret"] }));
-    for (const key of ["inspector.enabled", "inspector.attach_timeout", "inspector.request_timeout", "inspector.redact_names"]) {
-      expect(view.find((node) => node.className.includes("modified") && !!node.querySelector("[id='" + key + "']"))).not.toBeNull();
-    }
-    expect(view.find((node) => node.className.includes("modified") && !!node.querySelector("[id='inspector.attach']"))).toBeNull();
-  });
-
-  it("marks settings in Repository Settings that differ from their default, whatever User Settings override", () => {
-    const view = boot();
-    const modified = (key: string) =>
-      view.find(
-        (node) =>
-          node.className.startsWith("setting") &&
-          node.className.includes("modified") &&
-          !!node.querySelector("[id='" + key + "']"),
-      );
-    // timeout (default 10) and app.process (no default) are modified; the rest equal their default.
-    view.emit(
-      state("shared", 83, {
-        timeout: 15,
-        launch: "per-test",
-        input_mode: "mouse",
-        "app.process": "Orders.exe",
-      }),
-    );
-    expect(modified("timeout")).not.toBeNull();
-    expect(modified("app.process")).not.toBeNull();
-    expect(modified("launch")).toBeNull();
-    expect(modified("input_mode")).toBeNull();
-    // A setting that is not in the file is not modified, and a user override changes nothing here.
-    expect(modified("replay_scope")).toBeNull();
-    view.emit({
-      ...state("shared", 84, { timeout: 10 }),
-      user: { timeout: 99 },
-      inherited: { ...effective(), timeout: 99 },
-    });
-    expect(modified("timeout")).toBeNull();
-  });
-});
-
-
-describe("invalid configuration", () => {
-  const problem = { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber", rule: { minimum: 0, maximum: 30, default: 15 }, message: "Replay capture rate in wintestkit.local.yaml isn't a number." };
-  it("shows all fields, the bad value, guidance, and focuses it until repaired", () => {
-    const view = boot();
-    view.emit({ ...state("local", 1, { replay_fps: "fast" }), problem });
+  it("marks an invalid value and says which file it is in", () => {
+    const problem = { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "outOfRange", rule: { minimum: 0, maximum: 30, default: 15 }, message: "Replay capture rate is out of range." };
+    const view = boot({ user: { replay_fps: 99 }, problem });
+    expect(view.must("replay_fps-row").classList.contains("setting-invalid")).toBe(true);
+    expect(view.must("replay_fps-problem").textContent).toBe("Enter a number from 0 to 30, like 15. It's in wintestkit.local.yaml.");
     expect(view.must("configuration-problem-title").textContent).toBe(problem.message);
-    expect(view.must("replay_fps").value).toBe("fast");
-    expect(view.must("replay_fps-row").className).toContain("setting-invalid");
-    expect(view.must("replay_fps-problem").textContent).toBe("Enter a number from 0 to 30, like 15.");
-    const guidance = view.must("replay_fps-problem");
-    expect(guidance.parent?.className).toContain("controls");
-    expect(guidance.parent?.children.indexOf(guidance)).toBeGreaterThan(0);
-    expect(view.must("replay_fps").getAttribute("aria-describedby")).toContain("replay_fps-problem");
-    expect(view.must("timeout")).toBeTruthy();
     view.must("configuration-problem-action").click();
-    expect(view.document.activeElement?.id).toBe("replay_fps");
-    view.emit({ type: "focus", key: "timeout" });
-    expect(view.document.activeElement?.id).toBe("timeout");
-    view.emit(state("local", 2, { replay_fps: 15 }));
-    expect(view.get("configuration-problem")).toBeNull();
-    expect(view.must("replay_fps-row").className).not.toContain("setting-invalid");
+    expect(view.doc.activeElement?.id).toBe("replay_fps");
   });
-  it("places number guidance after the inline control in the real DOM", () => {
-    const dom = new JSDOM(["local", "shared", "source", "project", "scope", "saving", "status", "fields"].map((id) => `<div id="${id}"></div>`).join(""), { runScripts: "outside-only" });
-    Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage() {}, getState() {}, setState() {} }) });
-    dom.window.eval(script);
-    dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data: { ...state("local", 1, { replay_fps: "fast" }), problem } }));
-    const input = dom.window.document.getElementById("replay_fps")!;
-    const guidance = dom.window.document.getElementById("replay_fps-problem")!;
-    const wrapper = input.parentElement!;
-    expect(wrapper.contains(guidance)).toBe(false);
-    expect(wrapper.nextElementSibling).toBe(guidance);
-    expect(input.getAttribute("aria-describedby")).toContain(guidance.id);
-    dom.window.close();
-  });
-  it("shows choice and type guidance with the original value", () => {
-    const view = boot();
-    view.emit({ ...state("local", 1, { replay: "bad" }), problem: { ...problem, key: "replay", kind: "notAllowed", rule: { choices: ["all", "classes", "off"] } } });
-    expect(view.must("replay-problem").textContent).toBe("Choose one of: all, classes, off.");
-    expect(view.must("replay-problem").parent?.children.some((node) => node.className === "configuration-raw" && node.textContent.includes("bad"))).toBe(true);
-    view.emit({ ...state("local", 2, { "app.path": 123 }), problem: { ...problem, key: "app.path", kind: "wrongType" } });
-    expect(view.must("app.path").value).toBe("123");
-    expect(view.must("app.path-problem").textContent).toBe("Enter text.");
-  });
-  it("offers to open unreadable YAML and allows the other tab", () => {
-    const view = boot();
-    const parse = { ...problem, key: "", kind: "parseError", message: "wintestkit.local.yaml can't be read: line 4, column 12." };
-    view.emit({ ...state("local", 1, {}), problem: parse });
-    expect(view.get("timeout")).toBeNull();
-    expect(view.must("configuration-problem-title").textContent).toBe(parse.message);
+
+  it("offers to open a YAML file that can't be read", () => {
+    const parse = { key: "", label: "Settings", file: "wintestkit.yaml", kind: "parseError", message: "wintestkit.yaml can't be read: line 4, column 12." };
+    const view = boot({ problem: parse });
+    expect(view.doc.getElementById("timeout")).toBeNull();
+    expect(view.must("fields").textContent).toBe("Open YAML to fix wintestkit.yaml before editing settings.");
     view.must("configuration-problem-action").click();
-    expect(view.posts.at(-1)).toEqual({ type: "openProblem" });
-    view.emit({ ...state("shared", 2, {}), problem: parse });
-    expect(view.must("timeout")).toBeTruthy();
+    expect(view.last()).toEqual({ type: "openProblem" });
+  });
+
+  it("scrolls to a setting another view sends you to", () => {
+    const view = boot();
+    view.emit({ type: "focus", key: "object_previews_share" });
+    expect(view.must("object_previews_share-row").className).toContain("revealed");
+  });
+
+  it("styles the slots and keeps invalid rows out of the reveal accent", () => {
+    const css = readFileSync(join(here, "../../media/settings/editor.css"), "utf8");
+    expect(css).toContain(".setting.revealed:not(.setting-invalid)");
+    expect(css).toContain(".slot.clear:hover .cross");
+    expect(css).toContain(".controls.edits-git input");
+    expect(css).toContain(".setting.tone-user");
+    expect(css).toContain("@keyframes arrive");
+    expect(css).toMatch(/prefers-reduced-motion[\s\S]*\.slots > \.slot\.arrive/);
+    expect(css).not.toContain("8b5cf6");
   });
 });

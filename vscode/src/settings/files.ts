@@ -103,6 +103,32 @@ function fileSettings(name: string, source: string): Record<string, unknown> {
   return flattenSettings(parsed.tool?.wintestkit ?? {});
 }
 
+/**
+ * The settings each configuration file sets, by file name, without defaults. A file that is missing,
+ * unreadable or invalid sets nothing here: its problem is reported by readConfigurationState.
+ */
+export async function configurationLayers(
+  root: vscode.Uri,
+  overrides: Record<string, string> = {},
+): Promise<Record<string, Record<string, unknown>>> {
+  const layers: Record<string, Record<string, unknown>> = {};
+  for (const name of configurationNames) {
+    let settings: Record<string, unknown> = {};
+    try {
+      const source = overrides[name] ?? (await readOptional(vscode.Uri.joinPath(root, name)));
+      if (source !== undefined) {
+        settings = name.endsWith(".yaml")
+          ? flattenSettings(parseSettings(source, false).toJS({ maxAliasCount: 50 }) ?? {})
+          : flattenSettings((parseToml(source) as { tool?: { wintestkit?: Record<string, unknown> } }).tool?.wintestkit ?? {});
+      }
+    } catch {
+      settings = {};
+    }
+    layers[name] = settings;
+  }
+  return layers;
+}
+
 /** The configuration file that sets `key`, if any does. A later file overrides an earlier one. */
 export async function settingFile(root: vscode.Uri, key: string): Promise<string | undefined> {
   let found: string | undefined;

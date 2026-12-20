@@ -79,7 +79,7 @@ describe("YAML configuration editing", () => {
   it("keeps absolute executable paths and personal controls in User Settings", () => {
     expect(() =>
       updateSetting("{}", "shared", "slow_mo_ms", 100, false),
-    ).toThrow(/local/);
+    ).toThrow(/yours only/);
     const source = updateSetting(
       "{}",
       "local",
@@ -224,7 +224,7 @@ describe("YAML configuration editing", () => {
     });
     expect(updateSetting("{}", "shared", "object_previews_share", true, false)).toContain("true");
     expect(() => updateSetting("{}", "local", "object_previews_share", true, false)).toThrow(
-      /Repository Settings/,
+      /kept in Git only/,
     );
     // It is shown in both pages (User Settings as a pointer), never in a local-only list.
     for (const scope of ["shared", "local"] as const)
@@ -260,7 +260,7 @@ describe("YAML configuration editing", () => {
         /#RRGGBB/,
       );
     expect(() => updateSetting("{}", "shared", "highlight_color", "#1E90FF", false)).toThrow(
-      /local/,
+      /yours only/,
     );
     expect(settingFields.find((field) => field.key === "highlight_color")).toMatchObject({
       kind: "color",

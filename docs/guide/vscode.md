@@ -46,9 +46,9 @@ that opens the settings.
   application menu, to tick programs from the running ones, including background processes
   without a window; programs already chosen stay listed even when they are not running, and one
   that runs without a window shows its process IDs and **no window**. The choice is saved to `wintestkit.local.yaml`, and removed from
-  it when it matches what Repository Settings give. The Configuration page has the same list as
+  it when it matches what Git gives. The Project settings page has the same list as
   **Companion processes** in the Application section, with a **Choose…** button that opens the same
-  picker and saves to the file being edited.
+  picker and saves to the side the row edits.
 - **Testing tab runs** controls tests started from VS Code's Testing tab. Choose **Use the running app**
   or **Start a fresh copy for each test**. The choice is saved in VS Code per project; until you choose,
   the project's `launch` setting applies. Terminal and CI runs continue to use `launch` in project settings.
@@ -98,7 +98,7 @@ in the Page Tree or Flows toolbar. **Check all elements in this class** shows a 
 elements…**) in its CodeLens and on the page's row in the Page Tree while it runs.
 
 If the application isn't running, **Highlight** offers to launch it. Turn the CodeLens off with
-**Editor > CodeLens** in the configuration page's **User Settings**.
+**Editor > CodeLens** on the Project settings page.
 
 ## Element capture hovers
 
@@ -142,7 +142,7 @@ A run's report is deleted when VS Code clears that run. **Clear All Results** al
 reports and their screenshots/replay frames after an editor reload, closes the deleted report's panel,
 and removes its report actions and cached totals. Active runs and other workspaces' reports are preserved.
 Terminal-generated reports and exported copies outside those run folders are not deleted. The oldest reports are deleted beyond
-**Reporting > Reports to retain** in **User Settings** (default 20). (UI tree diffs, which keep their baselines in the report folder,
+**Reporting > Reports to retain** on the Project settings page (default 20). (UI tree diffs, which keep their baselines in the report folder,
 need a run from the terminal.)
 **Export HTML** in the panel's header (or **WinTestKit: Export Last Report as HTML**) saves the report
 as one self-contained HTML file, by default into the report folder where its screenshots and replay frames
@@ -150,7 +150,7 @@ are found; if you save it elsewhere, keep or copy the `artifacts` folder with it
 The Test Target section shows the last run's time and totals as a notice with a **View the Report**
 link. Close it with the **×**; it also goes when VS Code clears that run's results or the window is
 reloaded. Runs from the Testing view record a test replay by default (`--replay on`) unless the project,
-the `WTK_REPLAY` environment variable or **Advanced > Additional run arguments** in **User Settings** choose a replay mode; set
+the `WTK_REPLAY` environment variable or **Advanced > Additional run arguments** on the Project settings page choose a replay mode; set
 `replay: off` in the project settings to turn this off. **Run with recording** keeps only the
 replays of failed tests. All new report images use lossless WebP, including replay frames,
 failure screenshots and step screenshots; existing PNG reports remain readable.
@@ -503,38 +503,51 @@ demand.
 The **Action waiting** setting in **Test runs** selects `strict` (default) or `exists`;
 see [auto-waiting](actions-and-assertions.md#auto-waiting).
 
-The custom YAML editor offers **User Settings** (the ignored `wintestkit.local.yaml`) and **Repository
-Settings** (the committed `wintestkit.yaml`) tabs. Every setting is shown at once, grouped as
-**Application** (starting with **Application executable** and its **Browse…** button; clearing it
-removes the override), **Test runs**, **Evidence**, and **Debugging**. Repository Settings take
-the executable as a path relative to the project folder (**Browse…** stores it that way) and share
-the application arguments. An absolute executable path is accepted too, for example when
-**Browse…** picks a file outside the project, but the setting then shows a warning: it only works on
-machines that have the file in the same place, so teammates and CI need to override it in User
-Settings. The working directory and the personal debugging aids (Flash elements during test runs, Slow motion) are
-User Settings only. Changing a value overrides it in this file. In **User Settings**, a setting whose value differs from
-its default (or from the repository value) has a short accent bar on its left edge, inset from the top and bottom. A value that merely equals
-the default is not marked.
-In
-**User Settings**, a setting that `wintestkit.yaml` also sets is greyed out under a blurred
-**Override Repository Setting** button while the repository value is in use (hover it for details). Click the
-button to override the value on this machine: the control becomes editable and starts from the
-repository value, and a grey git tab appears on the edge of the card. Click that tab to drop your
-override and use the repository value again. Settings the repository does not set have neither.
-In **Repository Settings**, every setting starts off: blank, greyed out and covered by a blurred **Enable Setting for Repository** button, with no default
-shown. Click it to turn the setting on; that writes its default to `wintestkit.yaml` (or, for the
-executable and process name, waits for you to enter a value) and makes it editable. A red git tab
-then appears on the edge of the card; click it to remove the setting from the file. Leaving a value empty does the same: clearing a
-repository value (or an enabled setting you never filled in) switches the setting off again, so
-the file never holds an empty value. A setting that
-your User Settings override shows a warning with a link to them, because it is not used on your
-machine. Small illustrations preview Input mode, the replay capture scope, the replay action color and the report folder; they
-appear only while the setting is editable, not under a blurred button. Evidence includes
-the screenshot policy, replay recording mode (`replay`), replay FPS (greater than 0 and no more than 30), capture
-scope (**window** or **desktop**), and the replay action color, the outline drawn around the element each action used in the report's replay (blue by default). Changes in both files are saved
-immediately. **Open YAML** switches to raw text for settings not shown in the form. Comments and
-other settings are preserved. Saving reloads the backend and refreshes the Test Target section. Invalid
-settings show actionable errors.
+The custom YAML editor is the **Project settings** page. It shows both files at once: values in
+Git (the committed `wintestkit.yaml`, or `[tool.wintestkit]` in `pyproject.toml` below it) and
+your own values (the ignored `wintestkit.local.yaml`, or VS Code for editor preferences). Every
+setting is shown at once, grouped as **Application** (starting with **Application executable** and
+its **Browse…** button), **Test runs**, **Evidence**, **Reporting**, **Debugging**, **Editor** and
+**Advanced**. Hover a setting's name to read what it does. The file names in the header open them
+as raw YAML, for settings the page does not show.
+
+Each setting has two tabs on the edges of its card: yours (a person) on the left and Git (the Git
+logo) on the right. The larger, filled tab is the value in use; an outlined tab holds a value that
+is not in use; a dashed tab has no value; a dash means the setting can't be kept there. Under the
+name, the setting says where its value comes from: **Follows Git**, **User Setting**, **User
+Setting (Overriding Git)** when yours replaces a Git value, or **App default**. Repository-only
+settings say **Set in Git** instead. Git is shown in red, your values in blue, and the default in
+the normal text colour.
+
+The control edits the side in use, with a red edge when it edits Git and a blue one when it
+edits your value. A setting that only has its default is edited as your value (a repository-only
+setting, in Git).
+
+- Click the Git slot to follow Git. Your value is set aside, and comes back when you click your slot
+  again. When Git has no value yet, it starts from the value in use. You can then edit Git's value
+  in the row, which changes it for everyone.
+- Click your slot to use your own value on this machine, starting from the value you set aside or
+  from the value in use.
+- Hover the slot in use to see a cross and what removing it leaves in use. Your value is removed at
+  once and set aside; a Git value is removed from `wintestkit.yaml` after you confirm. A value from
+  `pyproject.toml` or `wintestkit.local.toml` is edited here by setting one in the YAML file above it,
+  and removed in that file.
+
+When a slot has nothing to start from, such as the executable, the row waits for you to enter a
+value. Emptying a text box removes your value; a Git value is only removed with the Git slot. Your
+set-aside values are kept by VS Code for this workspace, not in project files.
+
+Git takes the executable as a path relative to the project folder (**Browse…** stores it that way).
+An absolute path is accepted too, for example when **Browse…** picks a file outside the project, but
+the setting then shows a warning: it only works on machines that have the file in the same place, so
+teammates and CI need their own value. The working directory and the personal debugging aids (Flash
+elements during test runs, Highlight color and thickness, Slow motion) are yours only. Small
+illustrations preview Input mode, the replay capture scope, the replay action color and the highlight
+color. Evidence includes the screenshot policy, replay recording mode (`replay`), replay FPS (greater
+than 0 and no more than 30), capture scope (**window** or **desktop**), and the replay action color,
+the outline drawn around the element each action used in the report's replay (blue by default).
+Changes in both files are saved immediately. Comments and other settings are preserved. Saving
+reloads the backend and refreshes the Test Target section. Invalid settings show actionable errors.
 
 Executable paths, working directories, arguments and viewing preferences are edited in
 ignored `wintestkit.local.yaml`; shareable defaults go in `wintestkit.yaml`. Missing files
@@ -549,9 +562,9 @@ file settings when running tests. See [configuration](running-tests.md#configura
 | `wintestkit.pythonPath` | `""` | Python interpreter to use. Empty uses the Python extension's selection |
 | `wintestkit.server.logLevel` | `"info"` | Log level of the Python server |
 
-**Personal preferences:** On the WinTestKit configuration page, **User Settings** saves your choices in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** is a JSON array (default `[]`) used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
+**Personal preferences:** On the WinTestKit Project settings page, these settings are yours only and saved in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** is a JSON array (default `[]`) used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
 
-Use **Flash elements during test runs** in User Settings (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
+Use **Flash elements during test runs** on the Project settings page (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
 
 The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, parent boxes, objects defined in pages, refresh counts, and reading WPF getters without asking. Turning on getter reads without asking first asks for consent; turn it off there or with **WinTestKit: Ask Before Spy Reads WPF Getters**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
 
