@@ -484,9 +484,8 @@ it saves a capture, so images stay on each machine. Turning it on removes that e
 you wrote differently, such as `/object-previews/`, is left alone and must be removed by hand).
 Images Git already tracks stay tracked when sharing is turned off; run
 `git rm -r --cached object-previews` to stop tracking them. In VS Code, **Share Check Element
-captures in the repository** is in Repository Settings under Evidence and is disabled until
-**Save Check Element captures** is enabled there; User Settings only show its state and a button
-to Repository Settings.
+captures in the repository** is under Evidence on the Project settings page. It is kept in Git only,
+and is disabled until **Save Check Element captures** is on in Git (or left at its default).
 
 A failed check or skipped capture keeps the previous pair. Treat it as a saved reference,
 not proof of the current UI. Run **Check exists** again after changing a locator or screen.

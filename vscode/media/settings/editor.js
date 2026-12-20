@@ -3,16 +3,30 @@
   const fields = document.getElementById("fields");
   const status = document.getElementById("status");
   const saving = document.getElementById("saving");
+  const GIT_FILE = "wintestkit.yaml";
+  const USER_FILE = "wintestkit.local.yaml";
   // The "Saving" indicator stays up for at least this long, so a fast save does not flicker.
   const savingMinimum = 500;
   let savingActive = false;
   let savingSince = 0;
   let hideTimer;
   let state;
+  // The page shows a change (a new value, or a switch between Git and the User Setting) as soon as
+  // it is made: state is the extension's last state with those changes applied. Until the
+  // extension confirms the save, that setting is held so it can't be changed again half-way.
+  let confirmedState;
+  const optimistic = new Map();
   let busy = false;
   const renderedValues = new WeakMap();
-  const draft = new Set();
-  let draftScope;
+  // Settings whose slot was chosen while there is no value to start from: the row waits for one.
+  const drafts = new Map();
+  // Which side each setting used at the last render, and switches still animating. The page is
+  // rebuilt on every update, so a switch caught mid-way carries on from where it was.
+  const shownSides = new Map();
+  const switches = new Map();
+  const SWITCH_MS = 650;
+  // The choice each option group showed at the last render, so a new one can slide across.
+  const shownChoices = new Map();
   const highlightColors = [
     ["Red", "#FF0000"],
     ["Orange", "#FF8C00"],
@@ -80,8 +94,7 @@
     const scrollY = window.scrollY || 0;
     const height = status.offsetHeight || 0;
     const width = status.offsetWidth || 0;
-    // Above the control, unless that would run under the sticky header.
-    const above = box.top - height - 12 >= 64;
+    const above = box.top - height - 12 >= 12;
     status.className = "error anchored" + (above ? "" : " below");
     status.style.setProperty(
       "top",
@@ -105,11 +118,8 @@
     window.addEventListener("resize", () => {
       if (!status.hidden) placeError();
     });
-  document.getElementById("local").onclick = () =>
-    post({ type: "scope", scope: "local" });
-  document.getElementById("shared").onclick = () =>
-    post({ type: "scope", scope: "shared" });
-  document.getElementById("source").onclick = () => post({ type: "source" });
+  document.getElementById("source-shared").onclick = () => post({ type: "source", file: GIT_FILE });
+  document.getElementById("source-local").onclick = () => post({ type: "source", file: USER_FILE });
   function startSaving() {
     savingActive = true;
     if (hideTimer !== undefined && typeof clearTimeout === "function") clearTimeout(hideTimer);
@@ -130,8 +140,16 @@
       saving.hidden = true;
     }
   }
-  function change(field, raw, remove) {
-    if (busy) return;
+  function send(message) {
+    busy = true;
+    status.hidden = true;
+    startSaving();
+    post(message);
+  }
+  // Saves a value to the side the row edits: Git (wintestkit.yaml) or yours (wintestkit.local.yaml,
+  // or VS Code for a preference).
+  function change(field, raw, remove, side) {
+    if (busy || optimistic.has(field.key)) return;
     lastKey = field.key;
     lastValue = raw;
     try {
@@ -144,20 +162,13 @@
       }
       if (!remove && field.kind === "boolean") value = raw === "true";
       if (!remove && field.kind === "list") value = JSON.parse(raw);
-      busy = true;
       const input = document.getElementById(field.key);
       if (input && renderedValues.has(input)) renderedValues.set(input, raw);
-      lastKey = field.key;
-      lastValue = raw;
-      status.hidden = true;
-      startSaving();
-      post({
-        type: "change",
-        version: state.version,
-        key: field.key,
-        value,
-        remove,
-      });
+      // Shown at once; the setting is held until the save is confirmed.
+      optimistic.set(field.key, { type: "change", side, value, remove, committed: false });
+      send({ type: "change", side, key: field.key, value, remove, versions: state.versions });
+      state = predict(confirmedState);
+      render();
     } catch (error) {
       showError(String(error), field.key);
     }
@@ -171,28 +182,53 @@
   function display(value) {
     return typeof value === "object" ? JSON.stringify(value) : String(value);
   }
-  // A setting counts as modified when its value differs from what it would be without this file:
-  // in User Settings the default or the repository value, in Repository Settings the default (what
-  // the file's setting is a change from, whatever a user overrides on their machine). A value equal
-  // to that is not a change.
-  function isModified(field) {
-    if (field.preference) return display(state.preferences[field.key].value) !== display(state.preferences[field.key].default);
-    if (!isExplicit(field.key)) return false;
-    const base = state.scope === "local" ? state.inherited?.[field.key] : field.default;
-    if (base === undefined) return true;
-    const same = (value) =>
-      field.kind === "color" ? String(value).toUpperCase() : display(value);
-    return same(state.values[field.key]) !== same(base);
-  }
   // Drive, UNC and rooted paths only make sense where the file is in the same place.
   function isMachinePath(value) {
     return /^(?:[a-zA-Z]:|[\\/])/.test(String(value).trim());
   }
-  function isExplicit(key) {
-    return Object.hasOwn(state.values, key);
+  const has = (object, key) => !!object && Object.hasOwn(object, key);
+
+  // Where each setting's value comes from.
+  function canGit(field) {
+    return !field.localOnly && !field.preference;
   }
+  function canUser(field) {
+    return !field.repositoryOnly;
+  }
+  // The Git value: wintestkit.yaml, or pyproject.toml below it.
+  function gitValue(field) {
+    if (!canGit(field)) return undefined;
+    if (has(state.repository, field.key)) return { value: state.repository[field.key], file: GIT_FILE };
+    if (has(state.pyproject, field.key)) return { value: state.pyproject[field.key], file: "pyproject.toml" };
+    return undefined;
+  }
+  // Your value: a VS Code preference, wintestkit.local.yaml, or wintestkit.local.toml below it.
+  function userValue(field) {
+    if (!canUser(field)) return undefined;
+    if (field.preference) {
+      const preference = state.preferences[field.key];
+      return preference.scope ? { value: preference.value, file: "VS Code", scope: preference.scope } : undefined;
+    }
+    if (has(state.user, field.key)) return { value: state.user[field.key], file: USER_FILE };
+    if (has(state.localToml, field.key)) return { value: state.localToml[field.key], file: "wintestkit.local.toml" };
+    return undefined;
+  }
+  function origin(field) {
+    return userValue(field) ? "user" : gitValue(field) ? "git" : "app";
+  }
+  // The value in use: yours, else Git's, else the app default.
   function current(key) {
-    return isExplicit(key) ? state.values[key] : state.effective[key];
+    const field = state.fields.find((item) => item.key === key);
+    if (field?.preference) return state.preferences[key].value;
+    const value = state.effective[key];
+    return value === undefined ? field?.default : value;
+  }
+  // The side a row's control edits: the one in use, or yours when only the default applies.
+  function editSide(field) {
+    if (drafts.has(field.key)) return drafts.get(field.key);
+    const from = origin(field);
+    if (from !== "app") return from;
+    return canUser(field) ? "user" : "git";
   }
 
   // Previews: small illustrations that show what a setting does.
@@ -297,46 +333,43 @@
     highlight_color: highlightPreview,
   };
 
-  // Controls. Each takes the field and a view of its value: what to show, whether this file
-  // sets it, and whether it is locked to the repository value.
+  // Controls. Each takes the field and a view of its value: what to show, the side it edits, and
+  // whether it is waiting for a first value.
   function textControl(field, view) {
     const input = document.createElement("input");
     input.id = field.key;
     input.type = "text";
     input.spellcheck = false;
     input.disabled = view.locked;
-    input.value = view.explicit || view.locked ? display(view.value) : "";
-    if (!view.explicit && !view.locked && view.value !== "")
-      input.placeholder = display(view.value);
-    else if (!input.value && field.placeholder)
-      input.placeholder =
-        field.placeholder[state.scope === "local" ? "user" : "repository"];
+    input.value = view.blank ? "" : display(view.value ?? "");
+    if (!input.value && field.placeholder)
+      input.placeholder = field.placeholder[view.side === "git" ? "repository" : "user"];
     if (invalid.has(field.key) && !view.locked) markInvalid(input, field.key);
     renderedValues.set(input, input.value);
     input.onchange = () => {
-      const remove = !input.value.trim();
-      if (remove && state.scope === "shared") return toggleRepository(field, true);
-      if (remove && !view.explicit) {
-        // Nothing to save: an emptied box that was not saved is simply back to unset.
-        invalid.delete(field.key);
-        input.className = "";
-        input.setAttribute("aria-invalid", "false");
-        return;
+      if (input.value.trim()) return change(field, input.value, false, view.side);
+      // An emptied box: your value is removed; a Git value is only removed with the Git icon.
+      invalid.delete(field.key);
+      input.className = "";
+      input.setAttribute("aria-invalid", "false");
+      if (view.side === "user" && userValue(field)?.file === USER_FILE) return change(field, "", true, "user");
+      if (view.side === "git" && !view.blank) {
+        input.value = renderedValues.get(input) ?? "";
+        showError("Enter a value. To remove it from Git, use the Git icon.", field.key);
       }
-      change(field, input.value, remove);
     };
     return [input, input];
   }
   function numberControl(field, view) {
-    const wrap = element("div", "number" + (view.explicit ? "" : " inherited"));
+    const wrap = element("div", "number");
     const config = sliders[field.key];
     const input = document.createElement("input");
     input.id = field.key;
-    input.type = state.problem?.key === field.key && state.problem?.file === (state.scope === "local" ? "wintestkit.local.yaml" : "wintestkit.yaml") ? "text" : "number";
+    input.type = state.problem?.key === field.key ? "text" : "number";
     input.min = String(field.minimum ?? 0);
     if (field.maximum !== undefined) input.max = String(field.maximum);
     input.step = field.integer ? "1" : "any";
-    input.value = String(view.value);
+    input.value = view.blank ? "" : String(view.value ?? "");
     input.disabled = view.locked;
     if (invalid.has(field.key) && !view.locked) markInvalid(input, field.key);
     renderedValues.set(input, input.value);
@@ -351,21 +384,41 @@
       range.value = input.value;
       range.disabled = view.locked;
       range.setAttribute("aria-label", field.label + " slider");
+      fillSlider(range);
       range.oninput = () => {
         input.value = range.value;
+        fillSlider(range);
       };
-      range.onchange = () => change(field, range.value, false);
+      range.onchange = () => change(field, range.value, false, view.side);
       wrap.append(range);
     }
     input.onchange = () => {
-      if (!input.value.trim() && state.scope === "shared")
-        return toggleRepository(field, true);
-      if (range) range.value = input.value;
-      change(field, input.value, false);
+      if (range) {
+        range.value = input.value;
+        fillSlider(range);
+      }
+      change(field, input.value, false, view.side);
     };
     wrap.append(input);
     if (config) wrap.append(element("span", "unit", config.unit));
     return [wrap, input];
+  }
+  // How far along the slider is, for the coloured part of its track.
+  function fillSlider(range) {
+    const min = Number(range.min), max = Number(range.max), value = Number(range.value);
+    const share = max > min ? Math.min(1, Math.max(0, (value - min) / (max - min))) : 0;
+    range.style.setProperty("--fill", (share * 100).toFixed(2) + "%");
+  }
+  // Slides an option group's highlight from the option it showed before to the one it shows now.
+  function slideChoices() {
+    for (const group of fields.querySelectorAll(".segmented[data-slide-from]")) {
+      const from = document.getElementById(group.id + "-" + group.dataset.slideFrom);
+      const to = group.querySelector("[aria-checked='true']");
+      if (!from || !to || !to.offsetWidth) continue;
+      to.style.setProperty("--from-x", from.offsetLeft - to.offsetLeft + "px");
+      to.style.setProperty("--from-scale", String(from.offsetWidth / to.offsetWidth));
+      to.classList.add("slide");
+    }
   }
   function radioKeyboard(group) {
     const buttons = Array.from(group.children).filter(
@@ -395,9 +448,12 @@
     }
   }
   function choiceControl(field, view) {
-    const selected = String(view.value);
-    const group = element("div", "segmented" + (view.explicit ? "" : " inherited"));
+    const selected = view.blank ? undefined : String(view.value);
+    const group = element("div", "segmented");
     group.id = field.key;
+    const before = shownChoices.get(field.key);
+    shownChoices.set(field.key, selected);
+    if (before !== undefined && selected !== undefined && before !== selected) group.dataset.slideFrom = before;
     group.setAttribute("role", "radiogroup");
     group.tabIndex = -1;
     for (const choice of field.choices) {
@@ -407,8 +463,8 @@
       button.setAttribute("role", "radio");
       button.setAttribute("aria-checked", String(choice === selected));
       button.onclick = () => {
-        if (view.explicit && choice === selected) return;
-        change(field, choice, false);
+        if (choice === selected && !view.blank && view.saved) return;
+        change(field, choice, false, view.side);
       };
       group.append(button);
     }
@@ -417,17 +473,17 @@
   }
   function switchControl(field, view) {
     const on = view.value === true;
-    const toggle = element("button", "switch" + (view.explicit ? "" : " inherited"));
+    const toggle = element("button", "switch");
     toggle.id = field.key;
     toggle.disabled = view.locked;
     toggle.setAttribute("role", "switch");
     toggle.setAttribute("aria-checked", String(on));
-    toggle.onclick = () => change(field, String(!on), false);
+    toggle.onclick = () => change(field, String(!on), false, view.side);
     return [toggle, toggle];
   }
   function colorControl(field, view) {
-    const selected = String(view.value).toUpperCase();
-    const wrap = element("div", "colors" + (view.explicit ? "" : " inherited"));
+    const selected = String(view.value ?? "").toUpperCase();
+    const wrap = element("div", "colors");
     wrap.setAttribute("role", "radiogroup");
     wrap.setAttribute("aria-label", field.label);
     for (const [name, hex] of colorPalettes[field.key] ?? highlightColors) {
@@ -440,8 +496,8 @@
       swatch.setAttribute("aria-checked", String(hex === selected));
       swatch.style.setProperty("--swatch", hex);
       swatch.onclick = () => {
-        if (view.explicit && hex === selected) return;
-        change(field, hex, false);
+        if (hex === selected && view.saved) return;
+        change(field, hex, false, view.side);
       };
       wrap.append(swatch);
     }
@@ -453,7 +509,7 @@
     custom.disabled = view.locked;
     custom.setAttribute("aria-label", "Custom " + field.label.toLowerCase());
     custom.value = (selected || "#000000").toLowerCase();
-    custom.onchange = () => change(field, custom.value.toUpperCase(), false);
+    custom.onchange = () => change(field, custom.value.toUpperCase(), false, view.side);
     wrap.append(custom);
     return [wrap, custom];
   }
@@ -464,228 +520,308 @@
     if (field.kind === "boolean") return switchControl(field, view);
     return textControl(field, view);
   }
-  // The Git logo (Simple Icons, CC0), drawn in the current text colour.
+
+  // Icons, drawn in the current text colour.
+  // The Git logo (Simple Icons, CC0).
   const gitLogoPath =
     "M23.546 10.93L13.067.452c-.604-.603-1.582-.603-2.188 0L8.708 2.627l2.76 2.76c.645-.215 1.379-.07 1.889.441.516.515.658 1.258.438 1.9l2.658 2.66c.645-.223 1.387-.078 1.9.435.721.72.721 1.884 0 2.604-.719.719-1.881.719-2.6 0-.539-.541-.674-1.337-.404-1.996L12.86 8.955v6.525c.176.086.342.203.488.348.713.721.713 1.883 0 2.6-.719.721-1.889.721-2.609 0-.719-.719-.719-1.879 0-2.598.182-.18.387-.316.605-.406V8.835c-.217-.091-.424-.222-.6-.401-.545-.545-.676-1.342-.396-2.009L7.636 3.7.45 10.881c-.6.605-.6 1.584 0 2.189l10.48 10.477c.604.604 1.582.604 2.186 0l10.43-10.43c.605-.603.605-1.582 0-2.187";
-  function icon(d) {
+  const personPath = "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2";
+  const crossPath = "M6 6l12 12M6 18 18 6";
+  function icon(name, className) {
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("width", "18");
-    svg.setAttribute("height", "18");
-    svg.setAttribute("fill", "currentColor");
     svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("class", "icon" + (className ? " " + className : ""));
     const path = document.createElementNS(ns, "path");
-    path.setAttribute("d", d);
+    if (name === "git") {
+      svg.setAttribute("fill", "currentColor");
+      path.setAttribute("d", gitLogoPath);
+    } else {
+      svg.setAttribute("fill", "none");
+      svg.setAttribute("stroke", "currentColor");
+      svg.setAttribute("stroke-width", "1.8");
+      svg.setAttribute("stroke-linecap", "round");
+      svg.setAttribute("stroke-linejoin", "round");
+      path.setAttribute("d", name === "person" ? personPath : crossPath);
+    }
     svg.append(path);
     return svg;
   }
-  function gitMark() {
-    return icon(gitLogoPath);
+
+  // Removing a Git value changes it for everyone, so it is confirmed first.
+  const dialog = document.getElementById("confirm");
+  let confirmed;
+  function closeDialog() {
+    if (typeof dialog.close === "function" && dialog.open) dialog.close();
+    else dialog.removeAttribute("open");
   }
-  function rawOf(field, value) {
-    return field.kind === "list" ? JSON.stringify(value) : String(value);
+  function confirmRemoval(field) {
+    const below = has(state.pyproject, field.key);
+    const text = document.getElementById("confirm-text");
+    text.replaceChildren(
+      element("strong", "", field.label),
+      document.createTextNode(
+        " will be deleted from wintestkit.yaml for everyone. " +
+          (below
+            ? "The value in pyproject.toml will be used."
+            : field.default !== undefined
+              ? "The app default (" + display(field.default) + ") will be used."
+              : "The app default will be used."),
+      ),
+    );
+    confirmed = () => switchSide(field, "clear", "git");
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    document.getElementById("confirm-cancel").focus();
   }
-  // Turning a repository setting on writes its default (or waits for a value when it has none);
-  // turning it off removes it from the file.
-  // A setting that was switched on but never given a value (and is not being edited) is switched
-  // off again, so an empty value is never left enabled.
-  function dropEmptyDrafts() {
-    const focused = document.activeElement?.id;
-    for (const key of [...draft])
-      if (key !== focused && !document.getElementById(key)?.value) draft.delete(key);
+  document.getElementById("confirm-cancel").onclick = () => {
+    confirmed = undefined;
+    closeDialog();
+  };
+  document.getElementById("confirm-remove").onclick = () => {
+    const action = confirmed;
+    confirmed = undefined;
+    closeDialog();
+    action?.();
+  };
+  if (typeof dialog.addEventListener === "function")
+    dialog.addEventListener("close", () => {
+      confirmed = undefined;
+    });
+
+  // What the extension will do for a switch, applied to a copy of its state (mirrors editor.ts).
+  function predict(base) {
+    if (!base || !optimistic.size) return base;
+    const next = {
+      ...base,
+      repository: { ...base.repository },
+      user: { ...base.user },
+      parked: { ...base.parked },
+      preferences: { ...base.preferences },
+      effective: { ...base.effective },
+    };
+    for (const [key, move] of optimistic) {
+      const field = base.fields.find((item) => item.key === key);
+      if (!field) continue;
+      const preference = field.preference ? next.preferences[key] : undefined;
+      const mine = field.preference ? (preference?.scope ? preference.value : undefined) : next.user[key];
+      const putMineAside = () => {
+        if (mine === undefined) return;
+        next.parked[key] = mine;
+        if (field.preference) next.preferences[key] = { ...preference, value: preference.default, scope: undefined };
+        else delete next.user[key];
+      };
+      if (move.type === "change") {
+        if (field.preference) {
+          next.preferences[key] = move.remove
+            ? { ...preference, value: preference.default, scope: undefined }
+            : { ...preference, value: move.value, scope: preference.scope || "global" };
+        } else {
+          const target = move.side === "git" ? next.repository : next.user;
+          if (move.remove) delete target[key];
+          else target[key] = move.value;
+        }
+        if (move.side === "user") delete next.parked[key];
+      } else if (move.type === "use" && move.side === "git") {
+        if (!has(next.repository, key) && !has(next.pyproject, key))
+          next.repository[key] = has(next.effective, key) ? next.effective[key] : field.default;
+        putMineAside();
+      } else if (move.type === "use") {
+        const value = has(next.parked, key)
+          ? next.parked[key]
+          : field.preference ? preference.value : has(next.effective, key) ? next.effective[key] : field.default;
+        delete next.parked[key];
+        if (field.preference) next.preferences[key] = { ...preference, value, scope: preference.scope || "global" };
+        else next.user[key] = value;
+      } else if (move.side === "git") delete next.repository[key];
+      else putMineAside();
+      const layers = [next.user, next.localToml, next.repository, next.pyproject];
+      const layer = layers.find((values) => has(values, key));
+      if (layer) next.effective[key] = layer[key];
+      else delete next.effective[key];
+    }
+    return next;
   }
-  function toggleRepository(field, on) {
-    if (on) {
-      draft.delete(field.key);
-      invalid.delete(field.key);
-      if (isExplicit(field.key)) change(field, "", true);
-      else render();
-    } else if (field.default !== undefined) {
-      change(field, rawOf(field, field.default), false);
-    } else {
-      dropEmptyDrafts();
-      draft.add(field.key);
+  // Sends a switch and shows it at once.
+  function switchSide(field, type, side) {
+    if (optimistic.has(field.key)) return;
+    lastKey = field.key;
+    optimistic.set(field.key, { type, side, committed: false });
+    send({ type, side, key: field.key });
+    state = predict(confirmedState);
+    render();
+  }
+  // Picks a side for a setting: its value if it has one, else whatever is in use now.
+  function useSide(field, side) {
+    if (busy) return;
+    const startsFrom = side === "git"
+      ? gitValue(field)?.value ?? current(field.key)
+      : has(state.parked, field.key) ? state.parked[field.key] : current(field.key);
+    if (startsFrom === undefined) {
+      // Nothing to start from: the row waits for a value, which is then saved to this side.
+      drafts.set(field.key, side);
       render();
       document.getElementById(field.key)?.focus();
+      return;
     }
+    drafts.delete(field.key);
+    switchSide(field, "use", side);
   }
-  // The tab on the card edge undoes the choice: red removes a setting from the repository file,
-  // grey drops a user override and goes back to the repository value.
-  function repositoryTab(field, mode) {
-    const remove = mode === "remove";
-    const tab = element("button", "repo-tab" + (remove ? " remove" : ""));
-    tab.id = field.key + "-repo";
-    tab.setAttribute(
-      "aria-label",
-      remove
-        ? "Remove " + field.label + " from the repository"
-        : "Use repository setting for " + field.label,
-    );
-    tab.title = remove
-      ? "Set in the repository. Click to remove it from wintestkit.yaml."
-      : "Overriding the repository value. Click to use the repository value again.";
-    tab.append(gitMark());
-    tab.onclick = () =>
-      remove ? toggleRepository(field, true) : change(field, "", true);
-    return tab;
+  // The two slots, Git then yours: flaps on the card edge beside each setting.
+  function slot(field, side) {
+    const isGit = side === "git";
+    const who = isGit ? "Git" : "User Setting";
+    if (!(isGit ? canGit(field) : canUser(field))) {
+      const why = isGit
+        ? field.preference
+          ? "Not in Git: saved in VS Code for you"
+          : "Not in Git: this machine only"
+        : "No User Setting: decided for the whole repository";
+      const none = element("span", "slot na", "–");
+      none.id = field.key + "-" + side;
+      none.setAttribute("role", "img");
+      none.setAttribute("aria-label", field.label + ": " + why);
+      none.title = why;
+      return none;
+    }
+    const value = isGit ? gitValue(field) : userValue(field);
+    const parked = !isGit && !value && has(state.parked, field.key);
+    const inUse = origin(field) === side;
+    const drafting = drafts.get(field.key) === side;
+    const button = element("button", "slot " + side);
+    button.id = field.key + "-" + side;
+    button.setAttribute("aria-pressed", String(inUse || drafting));
+    button.append(icon(isGit ? "git" : "person", "mark"));
+    const shown = value ? ": " + display(value.value) : parked ? ": " + display(state.parked[field.key]) : "";
+    if (inUse) {
+      button.className += " on";
+      // The value in use is removed with its own icon: Git's after a confirmation, yours at once
+      // (kept aside, so it comes back when you use yours again).
+      const removable = isGit ? value.file === GIT_FILE : value.file === USER_FILE || value.file === "VS Code";
+      if (removable) {
+        button.className += " clear";
+        button.append(icon("cross", "cross"));
+        const tip = isGit
+          ? has(state.pyproject, field.key)
+            ? "Remove from wintestkit.yaml and use pyproject.toml"
+            : "Remove the Git value and use the app default"
+          : gitValue(field)
+            ? "Remove the User Setting and use Git"
+            : "Remove the User Setting and use the app default";
+        button.setAttribute("data-tip", tip);
+        button.setAttribute("aria-label", field.label + ", " + who + shown + ". " + tip);
+        button.onclick = () => (isGit ? confirmRemoval(field) : switchSide(field, "clear", side));
+      } else {
+        const where = "Set in " + value.file + ". Edits here go to " + (isGit ? GIT_FILE : USER_FILE) + ", which comes first.";
+        button.title = who + shown + " · " + where;
+        button.setAttribute("aria-label", field.label + ", " + who + shown + ". " + where);
+        button.onclick = () => document.getElementById(field.key)?.focus();
+      }
+      return button;
+    }
+    button.className += drafting ? " draft" : value || parked ? " stored" : " unset";
+    const action = isGit ? "use the Git value" : parked ? "use it again" : "set a User Setting";
+    button.title = who + shown + " · " + (drafting ? "enter a value" : action);
+    button.setAttribute("aria-label", field.label + ", " + who + shown + ", " + (drafting ? "waiting for a value" : action));
+    button.onclick = () => (drafting ? document.getElementById(field.key)?.focus() : useSide(field, side));
+    return button;
   }
-  // The blurred button laid over a greyed-out control: it is how a setting is enabled for the
-  // repository, or overridden on this machine.
-  function coverButton(field, enable) {
-    const cover = element("button", "cover");
-    cover.id = field.key + (enable ? "-enable" : "-override");
-    const text = enable ? "Enable Setting for Repository" : "Override Repository Setting";
-    cover.setAttribute("aria-label", text + ": " + field.label);
-    cover.title = enable
-      ? "Not set in the repository. Enable it to write it to wintestkit.yaml."
-      : "This setting is using the repository value. Override it to set your own on this machine, or change the value in Repository Settings.";
-    cover.append(element("span", "", text));
-    cover.append(gitMark());
-    cover.onclick = () =>
-      enable
-        ? toggleRepository(field, false)
-        : change(field, rawOf(field, state.repository[field.key]), false);
-    return cover;
-  }
-  // Whether the setting a gated one depends on is on. Repository Settings go by what that file says
-  // (a user's own override does not decide for the repository, and a setting the file does not
-  // set is shown off), User Settings by what is in effect on this machine.
+  // Whether the setting a gated one depends on is on. A repository decision goes by Git (or the
+  // default when Git does not set it), not by your own override.
   function requirementMet(field) {
     if (!field.requires) return true;
-    return state.scope === "shared"
-      ? state.values[field.requires] === true
-      : current(field.requires) === true;
+    const needed = state.fields.find((item) => item.key === field.requires);
+    const git = needed && gitValue(needed);
+    const value = field.repositoryOnly ? (git ? git.value : needed?.default) : current(field.requires);
+    return value === true;
   }
   function requirementNote(field) {
     const needed = state.fields?.find((item) => item.key === field.requires);
     return "Turn on “" + (needed?.label ?? field.requires) + "” first.";
   }
-  // A repository-wide decision seen from User Settings: its current value and a way to the place it
-  // is changed.
-  function repositoryDecisionRow(field) {
-    const row = element("div", "setting tracked");
-    const info = element("div", "info");
-    const label = element("label", "", field.label);
-    label.id = field.key + "-label";
-    label.htmlFor = field.key;
-    info.append(label);
-    const description = element("p", "description", field.description.user);
-    description.id = field.key + "-description";
-    info.append(description);
-    const shared = state.repository?.[field.key] === true;
-    const met = requirementMet(field);
-    const standing = element(
-      "p",
-      "description",
-      met
-        ? "Currently " + (shared ? "shared in the repository." : "not shared: kept on each machine and ignored by Git.")
-        : requirementNote(field),
-    );
-    standing.id = field.key + (met ? "-current" : "-requires");
-    info.append(standing);
-    const open = element("button", "action-button", "Open Repository Settings");
-    open.id = field.key;
-    open.disabled = !met;
-    open.setAttribute("aria-describedby", description.id);
-    open.title = met
-      ? "Open wintestkit.yaml settings, where this is decided for everyone."
-      : requirementNote(field);
-    open.onclick = () => post({ type: "scope", scope: "shared", focus: field.key });
-    open.append(gitMark());
-    const controls = element("div", "controls");
-    controls.append(open);
-    row.append(info, controls);
-    return row;
+  function statusLabel(field) {
+    const git = gitValue(field);
+    const mine = userValue(field);
+    if (field.repositoryOnly) return git ? ["git", "Set in Git"] : ["", "App default"];
+    if (!canGit(field))
+      return mine ? ["user", mine.scope === "workspace" ? "User Setting · this workspace" : "User Setting"] : ["", "App default"];
+    if (mine && git) return ["user", "User Setting (Overriding Git)"];
+    if (mine) return ["user", "User Setting"];
+    if (git) return ["git", "Follows Git"];
+    return ["", "App default"];
+  }
+  // Plays the switch between Git and the User Setting: the chosen tab grows out and fills, the
+  // other folds back, and the row's tint and status fade across.
+  function animateSwitch(key, now, row, slots, badge) {
+    const before = shownSides.get(key);
+    shownSides.set(key, now);
+    if (before !== undefined && before !== now) switches.set(key, { from: before, at: Date.now() });
+    const move = switches.get(key);
+    if (!move) return;
+    const elapsed = Date.now() - move.at;
+    if (elapsed >= SWITCH_MS || move.from === now) {
+      switches.delete(key);
+      return;
+    }
+    row.style.setProperty("--switch-delay", -elapsed + "ms");
+    row.style.setProperty("--wash-from", move.from ? "var(--wash-" + move.from + ")" : "transparent");
+    row.classList.add("switching");
+    badge.classList.add("switching");
+    const tab = (side) => slots.querySelector(".slot." + side);
+    if (now) tab(now)?.classList.add("arrive");
+    if (move.from) tab(move.from)?.classList.add("leave");
   }
   function settingRow(field) {
-    if (field.repositoryOnly && state.scope === "local") return repositoryDecisionRow(field);
-    const explicit = field.preference ? true : isExplicit(field.key);
-    const inShared = state.scope === "shared";
-    const inRepository =
-      !field.preference && state.scope === "local" && Object.hasOwn(state.repository ?? {}, field.key);
-    const usingRepository = inRepository && !explicit;
-    const drafting = inShared && !explicit && draft.has(field.key);
-    const unset = inShared && !explicit && !drafting;
+    const side = editSide(field);
+    const drafting = drafts.get(field.key) === side;
     const gated = !requirementMet(field);
-    const locked = usingRepository || unset || gated;
-    const blank = inShared && !explicit;
-    const effective = usingRepository
-      ? state.repository[field.key]
-      : (state.effective[field.key] ?? field.default ?? "");
     const view = {
-      explicit,
-      locked,
-      value: field.preference ? state.preferences[field.key].value : blank ? "" : explicit ? state.values[field.key] : effective,
+      side,
+      blank: drafting,
+      locked: gated,
+      saved: !drafting && origin(field) !== "app",
+      value: current(field.key),
     };
-    const row = element(
-      "div",
-      "setting" + (isModified(field) ? " modified" : "") + (inRepository ? " tracked" : ""),
-    );
+    const row = element("div", "setting");
     row.id = field.key + "-row";
     const info = element("div", "info");
     const label = element("label", "", field.label);
     label.id = field.key + "-label";
     label.htmlFor = field.key;
-    info.append(label);
     const ids = [];
-    const text = field.description?.[state.scope === "local" ? "user" : "repository"];
+    const text = field.description?.[side === "git" ? "repository" : "user"];
     if (text) {
+      label.title = text;
       const description = element("p", "description", text);
       description.id = field.key + "-description";
       ids.push(description.id);
-      info.append(description);
-    }
-    if (
-      field.key === "app.path" &&
-      inShared &&
-      explicit &&
-      isMachinePath(state.values[field.key])
-    ) {
-      const machine = element(
-        "p",
-        "warning",
-        "⚠ Only use an absolute path if the .exe will be installed in the same place on all machines.",
-      );
-      machine.id = field.key + "-machine-warning";
-      ids.push(machine.id);
-      info.append(machine);
-    }
-    if (field.preference && state.preferences[field.key].scope === "workspace") {
-      const note = element("p", "description", "This workspace only");
-      note.id = field.key + "-scope";
-      ids.push(note.id);
-      info.append(note);
-    }
-    if (gated) {
-      const note = element("p", "description", requirementNote(field));
-      note.id = field.key + "-requires";
-      ids.push(note.id);
-      info.append(note);
-    }
-    const overriddenBy = inShared && explicit ? state.user?.[field.key] : undefined;
-    if (overriddenBy !== undefined) {
-      const warning = element("p", "warning");
-      warning.id = field.key + "-warning";
-      warning.append(
-        element(
-          "span",
-          "",
-          "⚠ Overridden in your User Settings (" +
-            display(overriddenBy) +
-            "). ",
-        ),
-      );
-      const open = element("button", "link", "Open User Settings");
-      open.id = field.key + "-open-user";
-      open.onclick = () => post({ type: "scope", scope: "local" });
-      warning.append(open);
-      info.append(warning);
-    }
+      info.append(label, description);
+    } else info.append(label);
+    const [tone, words] = statusLabel(field);
+    const wash = drafting ? side : tone;
+    if (wash) row.className += " tone-" + wash;
+    const sub = element("p", "sub");
+    sub.id = field.key + "-status";
+    const badge = element("span", "badge" + (tone ? " " + tone : ""));
+    if (tone) badge.append(icon(tone === "git" ? "git" : "person"));
+    badge.append(document.createTextNode(words));
+    sub.append(badge);
+    ids.push(sub.id);
+    const note = (className, message, id) => {
+      sub.append(element("span", "dot", "·"));
+      const span = element("span", className, message);
+      span.id = field.key + "-" + id;
+      sub.append(span);
+    };
+    if (gated) note("", requirementNote(field), "requires");
+    if (field.key === "app.path" && gitValue(field)?.file === GIT_FILE && isMachinePath(gitValue(field).value))
+      note("warning", "⚠ An absolute path in Git only works where the .exe is in the same place on every machine.", "machine-warning");
+    info.append(sub);
     const [node, primary] = control(field, view);
     const problem = state.problem;
     const problemNotes = [];
-    if (problem && problem.kind !== "parseError" && problem.key === field.key && problem.file === (inShared ? "wintestkit.yaml" : "wintestkit.local.yaml")) {
+    if (problem && problem.kind !== "parseError" && problem.key === field.key) {
       row.className += " setting-invalid";
       primary.className += (primary.className ? " " : "") + "configuration-invalid";
       primary.setAttribute("aria-invalid", "true");
@@ -697,44 +833,62 @@
         else if (rule.maximum !== undefined) guidance += " up to " + rule.maximum;
         guidance += rule.default !== undefined ? ", like " + rule.default + "." : ".";
       }
-      const note = element("p", "configuration-guidance", guidance);
-      note.id = field.key + "-problem";
-      ids.push(note.id);
-      if (field.kind === "select" || field.kind === "boolean") problemNotes.push(element("p", "configuration-raw", "Current value: " + display(state.values[field.key])));
-      problemNotes.push(note);
+      const guide = element("p", "configuration-guidance", guidance + " It's in " + problem.file + ".");
+      guide.id = field.key + "-problem";
+      ids.push(guide.id);
+      const layer = problem.file === GIT_FILE ? state.repository : problem.file === USER_FILE ? state.user : undefined;
+      if ((field.kind === "select" || field.kind === "boolean") && has(layer, field.key))
+        problemNotes.push(element("p", "configuration-raw", "Current value: " + display(layer[field.key])));
+      problemNotes.push(guide);
     }
-    if (ids.length) primary.setAttribute("aria-describedby", ids.join(" "));
+    primary.setAttribute("aria-describedby", ids.join(" "));
     if (node === primary && primary.tagName !== "INPUT")
       primary.setAttribute("aria-labelledby", label.id);
-    const controls = element("div", "controls" + (locked ? " locked" : ""));
-    controls.append(node);
-    if (field.preference && state.preferences[field.key].scope) {
-      const reset = element("button", "action-button", "Reset to default");
-      reset.id = field.key + "-reset";
-      reset.onclick = () => change(field, "", true);
-      controls.append(reset);
+    const slots = element("div", "slots");
+    slots.setAttribute("role", "group");
+    slots.setAttribute("aria-label", field.label + " sources");
+    slots.append(slot(field, "git"), slot(field, "user"));
+    animateSwitch(field.key, wash, row, slots, badge);
+    const held = optimistic.has(field.key);
+    if (held) {
+      row.classList.add("pending");
+      row.setAttribute("aria-busy", "true");
+      for (const tab of slots.querySelectorAll("button.slot")) {
+        tab.onclick = null;
+        tab.removeAttribute("data-tip");
+        tab.setAttribute("aria-disabled", "true");
+        tab.title = "Saving…";
+      }
     }
+    const controls = element("div", "controls edits-" + side + (!drafting && origin(field) === "app" ? " is-default" : "") + (gated ? " locked" : ""));
+    // Held until the save is confirmed: change() ignores it, and boxes are read-only (not
+    // disabled, so focus stays where it is).
+    if (held) {
+      controls.classList.add("held");
+      for (const box of controls.querySelectorAll("input")) box.readOnly = true;
+    }
+    controls.append(node);
     if (field.key === "app.path") {
       const browse = element("button", "", "Browse…");
       browse.id = field.key + "-browse";
-      browse.disabled = locked;
+      browse.disabled = gated;
       browse.setAttribute("aria-label", "Browse for " + field.label);
       browse.onclick = () => {
         lastKey = field.key;
         lastValue = undefined;
-        post({ type: "browse" });
+        post({ type: "browse", side });
       };
       controls.append(browse);
     }
     if (field.key === "app.companions") {
       const choose = element("button", "", "Choose…");
       choose.id = field.key + "-choose";
-      choose.disabled = locked;
+      choose.disabled = gated;
       choose.setAttribute("aria-label", "Choose companion processes from the running programs");
       choose.onclick = () => {
         lastKey = field.key;
         lastValue = undefined;
-        post({ type: "chooseCompanions" });
+        post({ type: "chooseCompanions", side });
       };
       controls.append(choose);
     }
@@ -742,12 +896,9 @@
       controls.className += " has-problem";
       controls.append(...problemNotes);
     }
-    if (locked && !gated) controls.append(coverButton(field, unset));
-    row.append(info, controls);
-    if (inShared && !unset) row.append(repositoryTab(field, "remove"));
-    else if (inRepository && !usingRepository) row.append(repositoryTab(field, "restore"));
+    row.append(slots, info, controls);
     // A diagram only makes sense while the setting can be edited.
-    const preview = locked ? undefined : previews[field.key];
+    const preview = gated ? undefined : previews[field.key];
     if (preview) {
       const box = element("div", "preview");
       box.append(preview());
@@ -774,26 +925,51 @@
       return section;
     });
   }
-  function render(preserveEdit = true) {
+  function legend() {
+    const box = document.getElementById("legend");
+    const sample = (side, className) => {
+      const mark = element("span", "slot sample " + side + " " + className);
+      mark.setAttribute("aria-hidden", "true");
+      mark.append(icon(side === "git" ? "git" : "person", "mark"));
+      return mark;
+    };
+    const item = (text, ...marks) => {
+      const span = element("span", "legend-item");
+      span.append(...marks, document.createTextNode(text));
+      return span;
+    };
+    const none = element("span", "slot sample na", "–");
+    none.setAttribute("aria-hidden", "true");
+    box.replaceChildren(
+      item("User set", sample("user", "on")),
+      item("Git set", sample("git", "on")),
+      item("Git set but overridden", sample("git", "stored")),
+      item("Not set", sample("user", "unset")),
+      item("Not available", none),
+    );
+  }
+  function render() {
     const active = document.activeElement;
     const focused = active?.id;
-    const pending = preserveEdit && renderedValues.has(active)
-      && active.value !== renderedValues.get(active);
+    const pending = renderedValues.has(active) && active.value !== renderedValues.get(active);
     const selection = active?.type === "text"
       ? [active.selectionStart, active.selectionEnd, active.selectionDirection]
       : undefined;
-    fields.className = "flaps";
-    const unreadable = state.problem?.kind === "parseError" && state.problem.file === (state.scope === "local" ? "wintestkit.local.yaml" : "wintestkit.yaml");
-    fields.replaceChildren(...(unreadable ? [element("p", "unreadable", "Open YAML to fix this file before editing its settings.")] : groups()));
+    const broken = state.problem?.kind === "parseError" && (state.problem.file === GIT_FILE || state.problem.file === USER_FILE);
+    fields.replaceChildren(...(broken ? [element("p", "unreadable", "Open YAML to fix " + state.problem.file + " before editing settings.")] : groups()));
+    slideChoices();
     const target = focused && fields.querySelector("[id='" + focused + "']");
     if (target && !target.disabled) {
       if (pending && renderedValues.has(target)) {
         target.value = active.value;
         const slider = document.getElementById(focused + "-slider");
-        if (slider) slider.value = active.value;
+        if (slider) {
+          slider.value = active.value;
+          fillSlider(slider);
+        }
       }
       target.focus({ preventScroll: true });
-      if (preserveEdit && selection && typeof target.setSelectionRange === "function")
+      if (selection && typeof target.setSelectionRange === "function")
         target.setSelectionRange(...selection);
     }
   }
@@ -816,37 +992,35 @@
     if (message.type === "focus") { reveal(message.key); return; }
     if (message.type === "error") {
       if (typeof message.key === "string") lastKey = message.key;
+      // A change that failed goes back to what is saved.
+      if (optimistic.delete(lastKey) && confirmedState) {
+        state = predict(confirmedState);
+        render();
+      }
       showError(message.message, lastKey);
       endSaving();
       return;
     }
     if (message.type === "committed") {
       invalid.delete(message.key);
+      const move = optimistic.get(message.key);
+      if (move) move.committed = true;
       return;
     }
     if (message.type !== "state") return;
-    const sameScope = state?.scope === message.scope;
-    state = message;
-    if (draftScope !== state.scope) {
-      draft.clear();
-      invalid.clear();
+    // The first state after a save is confirmed shows that save; until then the switch stays held.
+    for (const [key, move] of [...optimistic]) if (move.committed) optimistic.delete(key);
+    confirmedState = message;
+    state = predict(message);
+    // A draft ends once its side has a value.
+    for (const [key, side] of [...drafts]) {
+      const field = state.fields.find((item) => item.key === key);
+      if (!field || (side === "git" ? gitValue(field) : userValue(field))) drafts.delete(key);
     }
-    draftScope = state.scope;
-    for (const key of [...draft]) if (isExplicit(key)) draft.delete(key);
-    dropEmptyDrafts();
     status.className = "";
     status.textContent = "";
-    document.getElementById("project").textContent = state.name;
-    document.getElementById("scope").textContent =
-      state.scope === "local"
-        ? "USER SETTINGS · wintestkit.local.yaml · ignored by Git"
-        : "REPOSITORY SETTINGS · wintestkit.yaml · commit this file";
-    document
-      .getElementById("local")
-      .setAttribute("aria-pressed", String(state.scope === "local"));
-    document
-      .getElementById("shared")
-      .setAttribute("aria-pressed", String(state.scope === "shared"));
+    document.getElementById("project-name").textContent = state.name;
+    legend();
     // Every change is saved by the extension, so there is no unsaved banner: the file being dirty
     // between an edit (or an undo or redo) and its save is just "Saving".
     if (state.saving) {
@@ -867,13 +1041,12 @@
       button.id = "configuration-problem-action";
       button.onclick = () => {
         if (state.problem.kind === "parseError") post({ type: "openProblem" });
-        else if (state.problem.file === (state.scope === "local" ? "wintestkit.local.yaml" : "wintestkit.yaml")) reveal(state.problem.key);
-        else post({ type: "scope", scope: state.problem.file === "wintestkit.local.yaml" ? "local" : "shared", focus: state.problem.key });
+        else reveal(state.problem.key);
       };
       banner.append(button);
       fields.before(banner);
     }
-    render(sameScope);
+    render();
     if (typeof message.focus === "string") reveal(message.focus);
   });
   post({ type: "ready" });

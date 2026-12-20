@@ -119,7 +119,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     const project = projects.projectFor(root) ?? projects.all.find((item) => item.root.toString() === root.toString());
     if (!project) throw new Error("Open a WinTestKit project to choose companion processes.");
     return chooseCompanions(servers, project, config);
-  }, preferences);
+  }, preferences, context.workspaceState);
   adoptRunHistory(
     context.globalState,
     context.workspaceState,
