@@ -698,7 +698,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     const locatorTypes = ["suggestion", "suggestionLoading", "suggestionUnavailable"];
     if (message.type === "selectionPending" || message.type === "selected") {
-      if (message.type !== "selectionPending" || !message.keep) this.propertiesHistory = this.propertiesHistory.filter((item) => !["selected", "selectionPending", "pickedObjectGone", "allProperties", "propertiesLoading", "progress", "error", "definitions", "disclosure", ...locatorTypes].includes(item.type));
+      if (message.type !== "selectionPending" || !message.keep) this.propertiesHistory = this.propertiesHistory.filter((item) => !["selected", "selectionPending", "pickedObjectGone", "allProperties", "propertiesLoading", "progress", "error", "definitions", ...locatorTypes].includes(item.type));
       if (message.type === "selectionPending") {
         void this.revealProperties();
         if (!deferManagedSelection) this.managedPanel?.select(message.nodeId);

@@ -449,6 +449,10 @@ ul {
     gap: 7px;
     flex: 1;
 }
+/* A process heads its windows. */
+#tree > li > .node .label {
+    font-weight: 600;
+}
 .control-icon {
     color: var(--vscode-symbolIcon-classForeground, #bd8b25);
 }

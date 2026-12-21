@@ -29,7 +29,7 @@ export type ManagedRequest =
   | { type: "managedCopy"; kind: "value" | "locator" | "export"; memberKey?: string; scope?: string };
 
 /** The groups of the selected object that fold from their headings. */
-export const DISCLOSURES = ["selection", "definitions", "locator"] as const;
+export const DISCLOSURES = ["definitions", "locator"] as const;
 export type Disclosure = (typeof DISCLOSURES)[number];
 
 export type SpyRequest =

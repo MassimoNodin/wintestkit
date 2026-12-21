@@ -388,11 +388,12 @@ describe("Fold choices shared by Spy and Properties", () => {
       const view = open(surface);
       view.send(...hostSession());
       view.doc.querySelector<HTMLButtonElement>("#definitions-toggle")!.click();
-      view.doc.querySelector<HTMLButtonElement>("#selection-toggle")!.click();
       expect(view.posts.filter((post) => post.type === "disclosure"), surface).toEqual([
         { type: "disclosure", nodeId: "presenter", name: "definitions", open: false },
-        { type: "disclosure", nodeId: "presenter", name: "selection", open: false },
       ]);
+      // The selected object itself never folds: its heading is not a button.
+      expect(view.doc.querySelector("#details-title button"), surface).toBeNull();
+      expect(view.doc.getElementById("selection-body")?.hidden, surface).toBe(false);
       expect(view.errors).toEqual([]);
     }
   });
@@ -401,20 +402,20 @@ describe("Fold choices shared by Spy and Properties", () => {
     view.send(...hostSession());
     expect(expanded(view, "definitions-toggle")).toBe("true");
     view.send({ type: "disclosure", nodeId: "presenter", name: "definitions", open: false });
-    view.send({ type: "disclosure", nodeId: "presenter", name: "selection", open: false });
     expect(expanded(view, "definitions-toggle")).toBe("false");
     expect(view.hiddenReason("#definitions-pane")).toContain("hidden");
-    expect(expanded(view, "selection-toggle")).toBe("false");
     // New definitions for the same object leave the group as the user left it.
     view.send(hostSession()[8]);
     expect(expanded(view, "definitions-toggle")).toBe("false");
-    // A choice made on another object does not apply here.
-    view.send({ type: "disclosure", nodeId: "border", name: "definitions", open: true });
-    expect(expanded(view, "definitions-toggle")).toBe("false");
     // Nothing is echoed back to the host.
     expect(view.posts.filter((post) => post.type === "disclosure")).toEqual([]);
-    // Another object starts from its own content again.
+    // Another object keeps the group folded, even when it has definitions to show.
     view.send({ type: "selectionPending", nodeId: "border" }, { type: "selected", nodeId: "border", properties: { ...presenterProperties, ancestors: [windowNode] } }, { type: "definitions", nodeId: "border", state: "ready", definitions: [{ kind: "element", qualname: "Page.border", file: "page.py", line: 2, pages: [], pageCount: 1 }] });
+    expect(expanded(view, "definitions-toggle")).toBe("false");
+    expect(view.hiddenReason("#definitions-pane")).toContain("hidden");
+    // Opened again, it stays open for the next object, even one the app is stopped for.
+    view.doc.querySelector<HTMLButtonElement>("#definitions-toggle")!.click();
+    view.send({ type: "selectionPending", nodeId: "presenter" }, { type: "selected", nodeId: "presenter", properties: { ...presenterProperties, ancestors: [windowNode] } }, { type: "definitions", nodeId: "presenter", state: "ready", definitions: [], errors: [], pageCount: 3, appRunning: false });
     expect(expanded(view, "definitions-toggle")).toBe("true");
     expect(view.errors).toEqual([]);
   });
@@ -3025,10 +3026,10 @@ describe("One home for the selected object", () => {
     view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [], errors: [{ message: "bad" }], pageCount: 3 });
     expect(view.text("#definitions-status")).toBe("Not defined in any page. Couldn't read 1 page file.");
     view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [], errors: [], pageCount: 3, appRunning: false });
-    expect(view.text("#definitions-status")).toBe("Start Fixture to check your pages.");
+    expect(view.text("#definitions-status")).toBe("Page definitions are only checked for Fixture and its companion processes. Start Fixture to check them.");
     // A stale answer for another object changes nothing.
     view.send({ type: "definitions", nodeId: "border", state: "loading" });
-    expect(view.text("#definitions-status")).toBe("Start Fixture to check your pages.");
+    expect(view.text("#definitions-status")).toBe("Page definitions are only checked for Fixture and its companion processes. Start Fixture to check them.");
   });
 
   it("hands the selected object over without reading it again, keeping the filter, expansion and focus in the tree", () => {

@@ -608,7 +608,7 @@
     const stopped = none && (message.appRunning ?? appState?.appRunning) === false;
     const noPages = none && !stopped && message.pageCount === 0 && !errors.length;
     if (none)
-      parts.push(stopped ? "Start " + configuredApp() + " to check your pages." : noPages ? "This project has no pages." : "Not defined in any page.");
+      parts.push(stopped ? "Page definitions are only checked for " + configuredApp() + " and its companion processes. Start " + configuredApp() + " to check them." : noPages ? "This project has no pages." : "Not defined in any page.");
     if (errors.length) parts.push("Couldn't read " + errors.length + " page file" + (errors.length === 1 ? "" : "s") + ".");
     definitionsStatus(parts.join(" "), errors.map((error) => error.message).join("\n"));
     // Distinct files, not references; or what the group would say when opened.
@@ -876,9 +876,8 @@
   // Only an element inside a window gets a locator: the button and Show all properties ask the same question.
   const locatorEligible = () => selectionKind() === "element";
   const wideSheet = () => { const width = element("selection-sheet").clientWidth; return !width || width >= 360; };
-  // The groups of the section fold from their headings. What the user chose holds for the object it was chosen on.
+  // The groups of the section fold from their headings. What the user chose holds for every object selected after.
   const disclosures = {
-    selection: { button: "selection-toggle", body: "selection-body", open: true },
     definitions: { button: "definitions-toggle", body: "definitions-pane", open: true },
     locator: { button: "locator-toggle", body: "locator-body", open: true },
   };
@@ -888,26 +887,20 @@
     item.open = open;
     const button = element(item.button);
     button.setAttribute("aria-expanded", String(open));
-    const chevron = name === "selection" ? element("selection-chevron") : button.firstElementChild;
+    const chevron = button.firstElementChild;
     if (chevron) chevron.className = "codicon codicon-chevron-" + (open ? "down" : "right");
-    if (name === "selection") {
-      button.setAttribute("aria-label", (open ? "Collapse" : "Expand") + " selected object");
-      renderSelectionShape();
-    } else element(item.body).hidden = !open;
+    element(item.body).hidden = !open;
   };
-  /** Opens or folds a group the way its content suggests, unless the user already chose for this object. */
+  /** Opens or folds a group the way its content suggests, unless the user already chose. */
   const settleDisclosure = (name, open) => setDisclosure(name, disclosureChoice[name] ?? open);
-  /** Records the user's choice; Spy and Properties show the same object, so the other view folds the same way. */
+  /** Records the user's choice; Spy and Properties fold the same way. */
   const chooseDisclosure = (name, open) => {
     disclosureChoice[name] = open;
     setDisclosure(name, open);
     if (selected) post("disclosure", { nodeId: selected, name, open });
   };
   for (const name of Object.keys(disclosures))
-    element(disclosures[name].button).addEventListener("click", () => {
-      if (name === "selection" && !hasDetails) return;
-      chooseDisclosure(name, !disclosures[name].open);
-    });
+    element(disclosures[name].button).addEventListener("click", () => chooseDisclosure(name, !disclosures[name].open));
   /** The process an object belongs to, without .exe; empty when it is not known. */
   const processNameOf = (nodeId, ancestors) => {
     let entry = nodes.get(nodeId);
@@ -983,12 +976,6 @@
     const known = kind !== "none";
     element("details-heading").hidden = !known;
     element("selection-summary").hidden = !known || !element("selection-name").textContent;
-    // Never fold a status or an error away: the section folds only once there is something to fold.
-    element("selection-chevron").hidden = !hasDetails;
-    element("selection-toggle").disabled = !hasDetails;
-    const folded = hasDetails && !disclosures.selection.open;
-    element("selection-body").hidden = folded;
-    element("selection-path").hidden = folded;
     element("highlight").hidden = kind === "process";
     element("definitions-group").hidden = !hasDetails || kind === "process";
     element("locator-panel").hidden = !hasDetails || !locatorEligible();
@@ -2283,7 +2270,6 @@
     detailsError = "";
     detailsFailure = undefined;
     detailsGone = false;
-    disclosureChoice = {};
     const entry = nodes.get(nodeId);
     renderProvisional(nodeId);
     if (entry.root) {
@@ -2990,8 +2976,8 @@
       return;
     }
     if (message.type === "disclosure") {
-      // A choice made in the other view, for the object both show.
-      if (message.nodeId === selected && Object.hasOwn(disclosures, message.name)) {
+      // A choice made in the other view; it holds for whatever is selected.
+      if (Object.hasOwn(disclosures, message.name)) {
         disclosureChoice[message.name] = message.open;
         setDisclosure(message.name, message.open);
       }
@@ -3008,7 +2994,7 @@
       renderStatus();
       return;
     }
-    if (message.type === "selectionPending") { if (message.keep && selected && (message.previousNodeId || message.nodeId) === selected) { propertiesNodeId = message.nodeId; inputSelection = message.nodeId; focusSelected(message.nodeId); return; } heldManaged = undefined; testRecoveryPlace = undefined; if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true; clearProperties(); suggestion = undefined; detailsError = ""; detailsFailure = undefined; detailsGone = false; if (message.nodeId !== selected) disclosureChoice = {}; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderProvisional(message.nodeId); locatorState("idle"); renderHighlight(); renderStatus(); return; }
+    if (message.type === "selectionPending") { if (message.keep && selected && (message.previousNodeId || message.nodeId) === selected) { propertiesNodeId = message.nodeId; inputSelection = message.nodeId; focusSelected(message.nodeId); return; } heldManaged = undefined; testRecoveryPlace = undefined; if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true; clearProperties(); suggestion = undefined; detailsError = ""; detailsFailure = undefined; detailsGone = false; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderProvisional(message.nodeId); locatorState("idle"); renderHighlight(); renderStatus(); return; }
     if (message.type === "progress") {
       if (!message.done && message.completed === 0 && message.target === "tree")
         element("enumeration-status").hidden = true;
