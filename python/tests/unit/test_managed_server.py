@@ -956,7 +956,7 @@ def test_spy_wpf_geometry_routes(
     monkeypatch.setattr(server, "_flash", lambda rect, params: flashed.append(rect))
     monkeypatch.setattr(win32, "root_window", lambda hwnd: hwnd + 1)
     monkeypatch.setattr(win32, "raise_window", lambda hwnd: raised.append(hwnd) or True)
-    monkeypatch.setattr(live_preview, "capture_live_preview", lambda element: {"reason": "test"})
+    monkeypatch.setattr(live_preview, "capture_live_preview", lambda element, **_: {"reason": "test"})
     assert (
         request(server, output, "inspect.highlight", {"nodeId": "wpf-node", "bringToFront": True})[
             "result"
