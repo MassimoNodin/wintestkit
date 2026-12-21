@@ -16,7 +16,7 @@ from wintestkit import object_previews, runtime
 from wintestkit.config import load_config
 from wintestkit.errors import InspectorUnavailableError
 from wintestkit.inspector.hints import inspector_error_hint
-from wintestkit.inspector.probe import identify
+from wintestkit.inspector.probe import MAX_SESSIONS_PER_PROCESS, agent_occupancy, identify
 from wintestkit.inspector.sessions import SessionRegistry
 from wintestkit.server import Server
 from wintestkit.targets import ModuleLoader
@@ -73,6 +73,7 @@ def target(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def rpc_attach(tmp_path: Path, identity: Any, enabled: bool) -> dict[str, Any]:
+    """The JSON-RPC response to ``inspect.managed.attach``: its ``result`` or ``error``."""
     output = io.BytesIO()
     server = Server(output)
     server.cfg = load_config(tmp_path, {"inspector.enabled": enabled})
@@ -85,7 +86,7 @@ def rpc_attach(tmp_path: Path, identity: Any, enabled: bool) -> dict[str, Any]:
             "params": {"process": identity.to_json()},
         }
     )
-    return json.loads(output.getvalue())["error"]
+    return json.loads(output.getvalue())
 
 
 def test_disabled(tmp_path: Path, target: Any) -> None:
@@ -109,17 +110,39 @@ def test_disabled(tmp_path: Path, target: Any) -> None:
     assert error["data"]["hint"] == inspector_error_hint("inspectorDisabled")
 
 
-def test_second_session(tmp_path: Path, target: Any) -> None:
+def test_second_session_shares_the_application(tmp_path: Path, target: Any) -> None:
     registry = SessionRegistry()
     try:
-        registry.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
-        error = rpc_attach(tmp_path, target, True)
-        assert error["data"]["code"] == "alreadyAttached"
-        assert error["data"]["hint"] == inspector_error_hint(
-            "alreadyAttached", app="WinTestKit.Fixture"
-        )
+        first = registry.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
+        response = rpc_attach(tmp_path, target, True)
+        assert "result" in response, response
+        assert response["result"]["state"] == "ready"
+        assert response["result"]["sessionId"] != first.session.session_id
+        assert first.roots(deadline=time.monotonic() + 2).items
     finally:
         registry.close_all()
+
+
+def test_session_limit(target: Any) -> None:
+    registries = [SessionRegistry() for _ in range(MAX_SESSIONS_PER_PROCESS + 1)]
+    try:
+        for registry in registries[:-1]:
+            registry.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
+        extra = registries[-1]
+        with pytest.raises(InspectorUnavailableError) as error:
+            extra.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
+        assert error.value.code == "alreadyAttached"
+        assert error.value.title.startswith("Too many WinTestKit windows and test runs")
+        # Ending one session makes room for another.
+        registries[0].close_all()
+        until = time.monotonic() + 3
+        while agent_occupancy(target.pid) == "full" and time.monotonic() < until:
+            time.sleep(0.05)
+        client = extra.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
+        assert client.roots(deadline=time.monotonic() + 2).items
+    finally:
+        for registry in registries:
+            registry.close_all()
 
 
 def test_new_registry_after_close(target: Any) -> None:
@@ -271,15 +294,13 @@ def test_fresh_check_attaches(target: Any) -> None:
     assert _check(server, output)["status"] == "found"
 
 
-def test_check_reports_other_owner(target: Any) -> None:
+def test_check_works_beside_another_session(target: Any) -> None:
     registry = SessionRegistry()
     try:
-        registry.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
+        other = registry.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
         server, output = _live_server(target)
-        result = _check(server, output)
-        assert result["status"] == "error", result
-        assert result["code"] == "alreadyAttached", result
-        assert result["hint"] == inspector_error_hint("alreadyAttached", app="WinTestKit.Fixture")
+        assert _check(server, output)["status"] == "found"
+        assert other.roots(deadline=time.monotonic() + 2).items
     finally:
         registry.close_all()
 

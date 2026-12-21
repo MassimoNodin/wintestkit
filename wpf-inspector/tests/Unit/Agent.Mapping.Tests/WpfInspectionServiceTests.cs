@@ -42,6 +42,25 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
         private static async Task Error(string code, Func<Task> action) =>
             Assert.Equal(code, (await Assert.ThrowsAsync<ProtocolException>(action)).Code);
 
+        private static DispatcherExecutor ExecutorOf(IInspectionService service) =>
+            (DispatcherExecutor)typeof(WpfInspectionService).GetField("executor", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(service)!;
+
+        [Fact]
+        public void SessionsFromTheFactoryShareOneExecutor()
+        {
+            // Concurrent sessions take turns on each UI thread only if they share the executor's
+            // per-dispatcher admission and unresponsive state.
+            var factory = new WpfInspectionServiceFactory();
+            using (var first = (WpfInspectionService)factory.Create("first", Array.Empty<string>()))
+            using (var second = (WpfInspectionService)factory.Create("second", Array.Empty<string>(), new WriteAllowlist()))
+            using (var own = new WpfInspectionService("own", new WinTestKit.Inspector.Agent.Inspection.Members.ObjectInspector()))
+            {
+                Assert.Same(DispatcherExecutor.Shared, ExecutorOf(first));
+                Assert.Same(DispatcherExecutor.Shared, ExecutorOf(second));
+                Assert.NotSame(DispatcherExecutor.Shared, ExecutorOf(own));
+            }
+        }
+
         [Fact]
         public async Task SpyMethodCatalogUsesBoundSnapshotsAndValidHandles()
         {

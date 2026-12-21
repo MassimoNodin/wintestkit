@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -12,6 +13,14 @@ namespace WinTestKit.Inspector.Agent.Inspection
     /// <summary>Serializes work per dispatcher without blocking a pipe or UI thread.</summary>
     public sealed class DispatcherExecutor
     {
+        /// <summary>
+        /// The executor every session in this process uses. Several WinTestKit processes can inspect
+        /// the application at once, and sharing one executor keeps the per-dispatcher guarantees
+        /// across them: a UI thread runs at most one WinTestKit item at a time, and work that overran
+        /// its deadline makes that dispatcher unavailable to every session until it finishes.
+        /// </summary>
+        public static DispatcherExecutor Shared { get; } = new DispatcherExecutor();
+
         internal const int TraversalItemLimitMs = 50;
         internal sealed class RequestContext
         {
@@ -29,15 +38,10 @@ namespace WinTestKit.Inspector.Agent.Inspection
             internal RequestContext? RunningRequest;
         }
         private readonly object gate = new object();
-        private readonly Dictionary<Dispatcher, State> states = new Dictionary<Dispatcher, State>();
-        private State GetState(Dispatcher dispatcher)
-        {
-            lock (gate)
-            {
-                if (!states.TryGetValue(dispatcher, out State? state)) states.Add(dispatcher, state = new State());
-                return state;
-            }
-        }
+        // Weakly keyed: the shared executor outlives sessions and must not keep a shut-down
+        // dispatcher (and its thread's objects) alive.
+        private readonly ConditionalWeakTable<Dispatcher, State> states = new ConditionalWeakTable<Dispatcher, State>();
+        private State GetState(Dispatcher dispatcher) => states.GetValue(dispatcher, _ => new State());
         public string GetDispatcherId(Dispatcher dispatcher) => GetState(dispatcher).Id;
 
         public Task<T> ExecuteAsync<T>(Dispatcher dispatcher, Func<T> action, CancellationToken ct) =>
