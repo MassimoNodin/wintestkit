@@ -30,12 +30,12 @@ describe("setup problems", () => {
     const problem = (await problemFor("0.1.1rc1"))!;
     expect(problem.kind).toBe("tooOld");
     expect(problem.title).toBe("WinTestKit 0.1.1rc1 is too old");
-    expect(problem.message).toBe("venv has WinTestKit 0.1.1rc1, which this extension can't use. Upgrade it to 0.4.0rc3, or choose another Python.");
+    expect(problem.message).toBe("venv has WinTestKit 0.1.1rc1, which this extension can't use. Upgrade it to 0.4.0rc4, or choose another Python.");
     expect(problem.cardTitle).toBe("WinTestKit needs an upgrade");
     expect(problem.notice).toBe("WinTestKit 0.1.1rc1 in venv is too old for this extension. Upgrade it, or choose another Python.");
     expect(problem.actions.map((action) => [action.label, action.command])).toEqual([["Upgrade WinTestKit", "installPackage"], ["Choose Python", "interpreter"]]);
     expect(problem.details).toEqual([
-      "Extension 0.4.3 needs wintestkit >=0.4.0rc3, <0.5.0",
+      "Extension 0.4.4 needs wintestkit >=0.4.0rc4, <0.5.0",
       "Installed: wintestkit 0.1.1rc1",
       "Inspector: not installed",
       `Interpreter: ${PATH}`,
@@ -51,7 +51,7 @@ describe("setup problems", () => {
     expect(newer).toMatchObject({ kind: "tooNew", title: "WinTestKit 99.0.0 is too new" });
     expect(newer.message).toBe("WinTestKit 99.0.0 in venv is newer than this extension supports. Update the extension, or choose another Python.");
     expect(newer.actions.map((action) => [action.label, action.command])).toEqual([["Update extension", "updateExtension"], ["Choose Python", "interpreter"]]);
-    const mismatch = (await problemFor("0.4.0rc3", "0.1.0"))!;
+    const mismatch = (await problemFor("0.4.0rc4", "0.1.0"))!;
     expect(mismatch).toMatchObject({ kind: "inspectorMismatch", message: "The inspector doesn't match WinTestKit in venv. Update the inspector, or choose another Python." });
     expect(mismatch.actions.map((action) => action.label)).toEqual(["Update inspector", "Choose Python"]);
     expect(mismatch.details).toContain("Inspector: 0.1.0");
@@ -63,10 +63,10 @@ describe("setup problems", () => {
     const titles = {
       notInstalled: (await problemFor())!,
       tooNew: (await problemFor("99.0.0"))!,
-      inspectorMismatch: (await problemFor("0.4.0rc3", "0.1.0"))!,
+      inspectorMismatch: (await problemFor("0.4.0rc4", "0.1.0"))!,
       unsupported: (await problemFor("not-a-version"))!,
-      protocolNewer: compatibilityProblem(protocolCompatibility("0.4.0rc3", 2)!, { python: "venv", path: PATH }),
-      protocolOther: compatibilityProblem(protocolCompatibility("0.4.0rc3", "x")!, { python: "venv", path: PATH }),
+      protocolNewer: compatibilityProblem(protocolCompatibility("0.4.0rc4", 2)!, { python: "venv", path: PATH }),
+      protocolOther: compatibilityProblem(protocolCompatibility("0.4.0rc4", "x")!, { python: "venv", path: PATH }),
     };
     expect(Object.fromEntries(Object.entries(titles).map(([name, problem]) => [name, problem.cardTitle]))).toEqual({
       notInstalled: "Install WinTestKit",
@@ -79,10 +79,10 @@ describe("setup problems", () => {
     for (const problem of Object.values(titles)) expect(problem.notice).toBeUndefined();
   });
   it("covers a package the server could not talk to", () => {
-    const newer = compatibilityProblem(protocolCompatibility("0.4.0rc3", 2)!, { python: "venv", path: PATH });
+    const newer = compatibilityProblem(protocolCompatibility("0.4.0rc4", 2)!, { python: "venv", path: PATH });
     expect(newer).toMatchObject({ kind: "protocol", title: "WinTestKit needs a newer extension" });
     expect(newer.actions.map((action) => action.label)).toEqual(["Update extension", "Choose Python"]);
-    const other = compatibilityProblem(protocolCompatibility("0.4.0rc3", "x")!, { python: "venv", path: PATH });
+    const other = compatibilityProblem(protocolCompatibility("0.4.0rc4", "x")!, { python: "venv", path: PATH });
     expect(other.actions.map((action) => action.label)).toEqual(["Reinstall WinTestKit", "Choose Python"]);
     expect(other.details).toEqual(expect.arrayContaining(["Extension protocol: 1", "Package protocol: unknown", `Interpreter: ${PATH}`]));
     plain(newer);
@@ -97,7 +97,7 @@ describe("setup problems", () => {
     const none = (await problemFor(undefined, undefined, { interpreter: async () => undefined }))!;
     expect(none).toMatchObject({ kind: "noPython", title: "Choose Python" });
     expect(none.actions.map((action) => action.label)).toEqual(["Choose Python"]);
-    const gone = (await problemFor("0.4.0rc3", undefined, { interpreterExists: () => false }))!;
+    const gone = (await problemFor("0.4.0rc4", undefined, { interpreterExists: () => false }))!;
     expect(gone.kind).toBe("noPython");
     expect(gone.message).not.toBe(none.message);
     expect(gone.details.join("\n")).toContain(PATH);
@@ -105,7 +105,7 @@ describe("setup problems", () => {
     plain(gone);
   });
   it("has no problem when the package is usable", async () => {
-    expect(await problemFor("0.4.0rc3", "0.4.0rc3")).toBeUndefined();
+    expect(await problemFor("0.4.0rc4", "0.4.0rc4")).toBeUndefined();
   });
   it("words an invalid setting with the same shape", () => {
     const problem = configurationSetupProblem({ key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber", detail: "bad value" });
@@ -152,7 +152,7 @@ describe("one problem, every place that shows it", () => {
     expect(box.tiles.map((tile) => tile.id)).not.toContain("refresh");
   });
   it("says the interpreter's path in Details only, and offers a retry for an install that failed", async () => {
-    const health = await gatherHealth(probes("0.4.0rc3", "0.4.0rc3", { interpreter: async () => undefined }));
+    const health = await gatherHealth(probes("0.4.0rc4", "0.4.0rc4", { interpreter: async () => undefined }));
     const tracker = new SetupTracker(["interpreter", "package"]);
     tracker.update(health);
     const tour = planTour({

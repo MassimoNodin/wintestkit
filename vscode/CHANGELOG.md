@@ -7,6 +7,10 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+## [0.4.0rc4] - 2026-12-21
+
+Fourth 0.4 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.4.0rc4"`; add the `web` extra for WebView2 content and the `mcp` extra (`"wintestkit[inspector,mcp]==0.4.0rc4"`) for the MCP server.
+
 - **Setup checklist:** **Set up WinTestKit** is for the first setup only. Closing it part way counts as **Skip setup**, and **WinTestKit: Open Setup Guide** shows it again; there is no **Resume setup** button any more. Before, a step that stopped working brought the checklist back by itself, and closing it left a **Resume setup** prompt.
 - **Setup problems after setup:** a problem shows as one box in Test Target, in the words its checklist step would use. The fix sits on the tile the problem is about: **Install WinTestKit**, **Upgrade WinTestKit**, **Update extension**, **Reinstall WinTestKit** or **Try again** under the Python tile, next to what is wrong, and the Python and application tiles themselves to choose again. A problem with this machine, the project or elevation has no tile, so its buttons (**See what failed**, **Initialize project**, **Check again**) stay in the box. While the package installs, the box says so, and a failed install says why. The **Retry** tile no longer appears for a problem it cannot fix. While the checklist is on screen, a problem shows at its step and under the Python tile, never in a box as well. Before, a missing package could be offered three times at once, in the strip, the checklist and the box.
 - **Test Target tiles:** tile names are bold, each icon sits on a soft square, and **Launch**, **Restart**, **Try again** and **Retry** are green with a green border, **Close** red with a red border. The strip under the Python tile has more room around its text.
