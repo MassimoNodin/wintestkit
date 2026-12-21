@@ -20,9 +20,27 @@ privileges or alters either process token.
 **Session states:** `detached -> probing -> attaching -> ready -> detaching -> detached`. Failures
 become `faulted`, target exit becomes `exited`, and only an explicit attach leaves those states.
 Python keeps one registry entry per process identity and concurrent callers share one attempt. A
-process-wide named mutex (`Local\WinTestKit.Inspector.Agent.<pid>`) prevents a second listener;
-a live incumbent gives `alreadyAttached`. A re-attach reuses the loaded agent assembly with a
-fresh session and empty registries, and only the same agent version may do so.
+new session reuses the loaded agent assembly with a fresh session and empty registries, and only
+the same agent version may do so.
+
+**Concurrent sessions.** Several controllers (WinTestKit processes) can each hold a session in the
+same target, up to 4. Each session has its own pipe, token, object registry, snapshots,
+subscriptions and write rate, and holds one slot of the named semaphore
+`Local\WinTestKit.Inspector.Sessions.<pid>`; an agent with no free slot exits without a pipe.
+While any session runs, the agent also keeps `Local\WinTestKit.Inspector.Agent.<pid>` open
+without acquiring it. Older agents held that name as a mutex for their only session, so older
+controllers keep reporting `alreadyAttached` instead of loading a second agent.
+
+Controllers take turns to attach (`Local\WinTestKit.Attach.<pid>.<hash of creation time>`). Holding
+that lock, Python checks the target before injecting: no names or a free slot lets it attach, while
+a full semaphore, or the old name without the semaphore (an older agent with a live session), gives
+`alreadyAttached` after a 1 s grace for a session that is still closing. The slot check takes a
+free slot and releases it at once; nothing races it because sessions only start under the lock.
+
+Sessions share each Dispatcher's scheduling: a UI thread runs one item from any session at a time,
+and work that overran its deadline makes that Dispatcher `dispatcherUnavailable` to every session
+until it finishes. Actions and writes from different sessions therefore never overlap on a UI
+thread, but nothing stops one controller acting between another's requests.
 
 **Launcher.** Python runs the Snoop launcher matching the target architecture, hidden, with an
 argument array (no shell), the launcher's own directory as working directory, and no inherited
@@ -92,7 +110,8 @@ a resource ceiling.
 | Weak object registry | 10,000 entries, dead entries pruned first |
 | Graph path | 8 segments, 1,024 UTF-8 bytes |
 | Page snapshots | 16 per session, 30 s token expiry |
-| Queued / active work | 16 queued (`busy` beyond); 1 per Dispatcher, 4 per session |
+| Sessions per process | 4; another one gives `alreadyAttached` |
+| Queued / active work | 16 queued (`busy` beyond); 1 per Dispatcher across all sessions, 4 per session |
 | Response size | 1 MiB; a partial page is returned before exceeding it |
 | Regex match | 50 ms each (`regexTimeout`), within the request deadline |
 | Item enumeration | 10,000 items per request |

@@ -116,11 +116,18 @@ def test_owned_net10_x64_attach_read_detach(monkeypatch: pytest.MonkeyPatch) -> 
         assert client.members(
             reference.object_id, reference.generation, deadline=time.monotonic() + 2
         ).items
+        # Another WinTestKit process (its own registry) inspects the application alongside.
         second_registry = SessionRegistry()
-        with pytest.raises(InspectorUnavailableError) as duplicate:
-            second_registry.attach(facts.identity, target_hwnd=None, deadline=time.monotonic() + 2)
-        assert duplicate.value.code == "alreadyAttached"
-        second_registry.close_all()
+        try:
+            second = second_registry.attach(
+                facts.identity, target_hwnd=None, deadline=time.monotonic() + 10
+            )
+            assert second.session.session_id != client.session.session_id
+            assert second.roots(deadline=time.monotonic() + 2).items
+            assert client.roots(deadline=time.monotonic() + 2).items
+        finally:
+            second_registry.close_all()
+        assert agent_active(target.pid)  # the first session is still running
         first_session_id = client.session.session_id
         registry.detach(client.session.session_id)
         assert registry.status(facts.identity).state == "detached"

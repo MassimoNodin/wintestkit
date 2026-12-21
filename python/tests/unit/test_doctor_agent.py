@@ -120,7 +120,7 @@ def test_existing_agent_is_ok_without_detaching(setup_agent):
 
 def test_already_attached_hint():
     hint = inspector_error_hint("alreadyAttached")
-    assert hint == "Close the other one, or close the application and start it again."
+    assert hint == ("Close the other one, or restart the application so both can inspect it.")
 
 
 def test_expired_page_hint_does_not_blame_the_payload():

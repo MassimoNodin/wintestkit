@@ -46,11 +46,12 @@ namespace WinTestKit.Inspector.Agent.Inspection
         }
 
         internal WpfInspectionService(string sessionId, IObjectInspector inspector,
-            PageSnapshotStore? snapshots = null, IPeerRuntimeIdAdapter? adapter = null, WriteAllowlist? allowlist = null, IReadOnlyList<string>? redactNames = null)
+            PageSnapshotStore? snapshots = null, IPeerRuntimeIdAdapter? adapter = null, WriteAllowlist? allowlist = null, IReadOnlyList<string>? redactNames = null,
+            DispatcherExecutor? sharedExecutor = null)
         {
             this.sessionId = sessionId;
             this.inspector = inspector ?? throw new ArgumentNullException(nameof(inspector));
-            executor = new DispatcherExecutor();
+            executor = sharedExecutor ?? new DispatcherExecutor();
             registry = new ObjectRegistry(sessionId, executor);
             this.snapshots = snapshots ?? new PageSnapshotStore();
             this.adapter = adapter ?? new PeerRuntimeIdAdapter();

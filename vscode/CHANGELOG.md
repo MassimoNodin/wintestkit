@@ -10,6 +10,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 - **Find in Spy:** once a check has found an element, its row in the **Page Tree** has **Find in Spy** next to **Highlight** and **Check**. It opens the Spy with that element selected in the tree. It needs this version of the `wintestkit` package in the project's Python environment.
 - **Spy tree icons:** the app under test has its tick again and a companion app its link icon, in place of the words. An object that your pages define has a small Python logo; its tooltip names the definition.
 - **Unused definitions:** **Find unused definitions** checks every definition. Before, it stopped after the first 300 in each project.
+- **Several windows on one app:** up to four WinTestKit windows, test runs and MCP servers can inspect the same application at once, each with its own connection. Before, the first one to connect kept the application to itself: the others said "Another WinTestKit window or test run is already inspecting" it until that one disconnected or went five minutes without a request. A fifth one now says too many are inspecting the application. Their work takes turns on the application's UI thread, so a property getter that hangs blocks all of them alike. An application that loaded the inspector of an earlier WinTestKit version still allows one at a time until it restarts.
 
 ## [0.4.0rc5] - 2026-12-22
 

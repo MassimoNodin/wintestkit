@@ -77,7 +77,7 @@ A visible irregular region may have no safe click point; unrooted handles may go
 Install in the Python environment used by WinTestKit: `pip install 'wintestkit[inspector]'`
 or `uv pip install 'wintestkit[inspector]'`. Run `wtk doctor` to check prerequisites.
 
-Before attaching, the inspector copies the launcher and agent that the target needs (its architecture and .NET runtime) outside the installed package and checks their hashes; files for other architectures and runtimes are not read. WinTestKit processes take turns: only one copies files at a time, and only one attaches to a given process at a time, so a second one waits and then reports that the inspector is already attached. The VS Code installer checks both the installed package and these copies for applications holding older inspector files and offers to close them before upgrading. If they do not close, you can choose whether to force close them.
+Before attaching, the inspector copies the launcher and agent that the target needs (its architecture and .NET runtime) outside the installed package and checks their hashes; files for other architectures and runtimes are not read. WinTestKit processes take turns: only one copies files at a time, and only one attaches to a given process at a time. Once attached, up to four of them (VS Code windows, test runs, the MCP server) can inspect the same application together, each with its own session; a fifth reports that too many are inspecting it. Their work takes turns on the application's UI thread, so a getter that hangs makes that thread unavailable to all of them. An application that loaded the inspector of an older WinTestKit version allows one session at a time until it restarts. The VS Code installer checks both the installed package and these copies for applications holding older inspector files and offers to close them before upgrading. If they do not close, you can choose whether to force close them.
 Configure shared defaults in `wintestkit.yaml` and machine-specific overrides in
 `wintestkit.local.yaml`:
 
@@ -534,7 +534,7 @@ For help investigating an error, [save and review local diagnostics](diagnostics
 | `bootstrapRejected` | Retry the attachment; restart the application if it continues to fail. |
 | `agentNotStarted` | Restart the application and retry; run `wtk doctor --agent` if needed. |
 | `agentVersionMismatch` | Restart the target after upgrading, then attach again. |
-| `alreadyAttached` | Another WinTestKit session owns the agent; close that session or restart the application. |
+| `alreadyAttached` | Four WinTestKit sessions are inspecting the application already, or it runs an older WinTestKit version's inspector, which takes one session at a time. Close another session, or restart the application. |
 | `inspectorDisabled` | Set `inspector.enabled: true` in `wintestkit.yaml`. |
 | `notAttached` | Explicitly attach to the target. |
 | `attachFailed` | Check target compatibility, permissions and `wtk doctor`. |

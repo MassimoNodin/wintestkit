@@ -72,11 +72,25 @@ def _remaining(deadline: float, cancelled: threading.Event) -> None:
         raise InspectorUnavailableError("Inspector readiness deadline expired", code="timeout")
 
 
-def _agent_active(pid: int) -> bool:
+def _occupied(pid: int) -> probe.AgentOccupancy | None:
+    """``exclusive`` or ``full`` when the loaded agent turns another session away, else ``None``."""
     try:
-        return probe.agent_active(pid)
+        occupancy = probe.agent_occupancy(pid)
     except InspectorError:
-        return False
+        return None
+    return occupancy if occupancy in ("exclusive", "full") else None
+
+
+def _occupied_error(occupancy: probe.AgentOccupancy) -> InspectorUnavailableError:
+    if occupancy == "full":
+        return InspectorUnavailableError(
+            f"The inspector already runs {probe.MAX_SESSIONS_PER_PROCESS} sessions in this process",
+            code="alreadyAttached",
+            message_code="sessionLimit",
+        )
+    return InspectorUnavailableError(
+        "An inspector is already attached to this process", code="alreadyAttached"
+    )
 
 
 def _agent_hash(agent: Path) -> str:
@@ -355,14 +369,14 @@ class SessionRegistry:
         _validate_facts(facts, identity)
         _validate_hwnd(target_hwnd, identity.pid)
         _remaining(deadline, entry.cancel)
-        # A disconnected controller can leave the agent disposing its pipe briefly.
-        # Give that cleanup time to finish without taking over a live session.
+        # The agent runs several sessions, so other WinTestKit processes inspecting this one are no
+        # obstacle. Only an older agent, which runs one session at a time, or a full one turns
+        # this session away. A disconnected controller can leave either disposing its session
+        # briefly, so give that cleanup time to finish without taking over a live session.
         cleanup_deadline = min(deadline, time.monotonic() + 1.0)
-        while probe.agent_active(identity.pid):
+        while (occupancy := probe.agent_occupancy(identity.pid)) in ("exclusive", "full"):
             if time.monotonic() >= cleanup_deadline:
-                raise InspectorUnavailableError(
-                    "An inspector is already attached to this process", code="alreadyAttached"
-                )
+                raise _occupied_error(occupancy)
             if entry.cancel.wait(max(0.0, min(0.05, cleanup_deadline - time.monotonic()))):
                 _remaining(deadline, entry.cancel)
         from wintestkit.inspector.payload import cell_files
@@ -478,13 +492,11 @@ class SessionRegistry:
                 isinstance(error, InspectorError)
                 and error.code == "timeout"
                 and pipe is None
-                and _agent_active(identity.pid)
+                and (occupancy := _occupied(identity.pid)) is not None
             ):
-                # The agent exits without a pipe when another session already holds its
-                # mutex, so a session that attached after our check looks like a timeout.
-                raise InspectorUnavailableError(
-                    "An inspector is already attached to this process", code="alreadyAttached"
-                ) from error
+                # The agent exits without a pipe when it has no room for this session, so one
+                # that started after our check looks like a timeout.
+                raise _occupied_error(occupancy) from error
             if (
                 isinstance(error, InspectorError)
                 and error.code == "timeout"
