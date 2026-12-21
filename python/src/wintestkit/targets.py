@@ -744,12 +744,15 @@ def check_page(
     timeout: float = 0.0,
     *,
     capture: bool = False,
+    progress: Callable[[int, int, str], None] | None = None,
 ) -> list[CheckResult]:
     """Resolve every element of one page (or every page of ``file``) once, in source order.
 
     A not-found element is always a failure ("broken/moved"); its message says where it went when
     the relocation search found it. All searches share one time budget. With ``capture`` every
-    uniquely found single element saves its preview, as a single-element check does.
+    uniquely found single element saves its preview, as a single-element check does. ``progress``
+    hears ``(done, total, qualname)`` before each element is searched, so a caller can show how far
+    the check has got.
     """
     from wintestkit.engine import relocate
     from wintestkit.engine.resolve import shared_missing_scopes
@@ -761,7 +764,7 @@ def check_page(
         shared_missing_scopes() if timeout == 0 else nullcontext(),
         shared_window_scans(),
     ):
-        return _check_page(app, loader, file, page_name, timeout, capture)
+        return _check_page(app, loader, file, page_name, timeout, capture, progress)
 
 
 def _check_page(
@@ -771,6 +774,7 @@ def _check_page(
     page_name: str | None,
     timeout: float,
     capture: bool = False,
+    progress: Callable[[int, int, str], None] | None = None,
 ) -> list[CheckResult]:
     """Resolve every element of one page (or every page of ``file``) once, in source order."""
     pages = loader.pages_in(file)
@@ -787,8 +791,12 @@ def _check_page(
         mounted = loader.mounted_components()
         pages = {name: klass for name, klass in pages.items() if klass not in mounted}
     results: list[CheckResult] = []
+    names = {name: loader.element_names(page_class) for name, page_class in pages.items()}
+    total = sum(len(attributes) for attributes in names.values())
     for name, page_class in pages.items():
-        for attribute in loader.element_names(page_class):
+        for attribute in names[name]:
+            if progress is not None:
+                progress(len(results), total, f"{name}.{attribute}")
             bound = _bound_for(app, page_class, attribute)
             outcome = resolve_bound(bound, timeout, capture=capture)
             locator = getattr(bound, "locator", None)

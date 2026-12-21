@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { protocolCompatibility } from "../../src/compatibility";
 import { gatherHealth, type HealthProbes } from "../../src/setup/health";
 import { compatibilityProblem, configurationSetupProblem, setupProblem, type SetupProblem } from "../../src/setup/problem";
-import { planTour } from "../../src/setup/tour";
+import { planTour, setupIssue, type TourContext } from "../../src/setup/tour";
 import { SetupTracker } from "../../src/setup/tracker";
 import { buildTestAppModel } from "../../src/settings/testAppModel";
 
@@ -117,15 +117,17 @@ describe("setup problems", () => {
 });
 
 describe("one problem, every place that shows it", () => {
-  const tourFor = async (version: string | undefined) => {
+  /** The first setup (`completed: false`) shows the checklist; after it, the same problem is the setup box. */
+  const contextFor = async (version: string | undefined, completed = false): Promise<TourContext> => {
     const health = await gatherHealth(probes(version));
     const tracker = new SetupTracker(["interpreter", "package"]);
     tracker.update(health);
-    return planTour({
-      health, views: tracker.views(health), modeConfirmed: true, completed: true, closed: false,
+    return {
+      health, views: tracker.views(health), modeConfirmed: true, completed, closed: false,
       installing: false, launchMode: "per-test", appName: "demo", pythonName: "venv", launchedBefore: true,
-    });
+    };
   };
+  const tourFor = async (version: string | undefined) => planTour(await contextFor(version));
   const rowOf = (tour: ReturnType<typeof planTour>, step: string) => tour?.checklist?.rows.find((row) => row.step === step);
 
   it.each(["0.1.1rc1", "99.0.0", undefined])("the guide card, the error box and the strip agree for %s", async (version) => {
@@ -133,20 +135,28 @@ describe("one problem, every place that shows it", () => {
     const problem = setupProblem(health, "venv")!;
     const tour = await tourFor(version);
     expect(tour).toMatchObject({ step: "package" });
+    const actions = problem.actions.map((action) => ({ id: action.command, label: action.label }));
     expect(rowOf(tour, "package")).toMatchObject({
       state: "open", title: problem.cardTitle, text: problem.message,
-      problem: { actions: problem.actions.map((action) => ({ id: action.command, label: action.label })), details: problem.details },
+      problem: { actions, details: problem.details },
     });
     // The guide card carries everything, so the sidebar adds no second box that says it again.
-    const model = buildTestAppModel({ trusted: true, tour, setupProblem: problem, project: { name: "project" } });
+    const model = buildTestAppModel({ trusted: true, tour, setupProblem: problem, project: { name: "project" }, state: { running: false, error: problem.message } });
     expect(model.message).toBeUndefined();
+    // After the first setup there is no checklist: the box explains it in the same words, and the fix is the Python tile's.
+    const after = await contextFor(version, true);
+    expect(planTour(after)).toBeUndefined();
+    const issue = setupIssue(after)!;
+    const box = buildTestAppModel({ trusted: true, issue, setupProblem: problem, project: { name: "project" }, state: { running: false, error: problem.message } });
+    expect(box.message).toMatchObject({ tone: problem.tone, text: problem.message, actions: [], details: problem.details });
+    expect(box.tiles.map((tile) => tile.id)).not.toContain("refresh");
   });
   it("says the interpreter's path in Details only, and offers a retry for an install that failed", async () => {
     const health = await gatherHealth(probes("0.4.0rc3", "0.4.0rc3", { interpreter: async () => undefined }));
     const tracker = new SetupTracker(["interpreter", "package"]);
     tracker.update(health);
     const tour = planTour({
-      health, views: tracker.views(health), modeConfirmed: true, completed: true, closed: false,
+      health, views: tracker.views(health), modeConfirmed: true, completed: false, closed: false,
       installing: false, launchMode: "per-test", appName: "demo", pythonName: "venv", launchedBefore: true,
     });
     expect(tour).toMatchObject({ step: "interpreter" });
@@ -154,7 +164,7 @@ describe("one problem, every place that shows it", () => {
     expect(rowOf(tour, "interpreter")?.text).not.toContain("No Python interpreter is selected");
     const failed = planTour({
       health: await gatherHealth(probes("0.1.1rc1")), views: { interpreter: "ok", package: "attention" } as never, modeConfirmed: true,
-      completed: true, closed: false, installing: false, launchMode: "per-test", appName: "demo", pythonName: "venv", installError: "no network",
+      completed: false, closed: false, installing: false, launchMode: "per-test", appName: "demo", pythonName: "venv", installError: "no network",
       launchedBefore: true,
     });
     const retry = rowOf(failed, "package");
@@ -180,7 +190,7 @@ describe("one problem, every place that shows it", () => {
     expect(script).toContain('primary ? "primary" : "secondary"');
     expect(script).toContain("message.actions.forEach((action, index) => buttons.append(problemButton(action, index === 0)))");
     expect(script).toContain("row.problem?.actions.forEach((action, index) => actions.append(problemButton(action, index === 0)))");
-    expect(script).toContain('el("details", "check-details")');
+    expect(script).toContain('fold("check-details", "row:" + row.step)');
     expect(styles).toContain(".hint .hint-actions .primary");
     expect(styles).toContain("var(--vscode-button-secondaryBackground");
   });
@@ -191,19 +201,21 @@ describe("one problem, every place that shows it", () => {
     expect(styles).toContain('.tile-group[data-state="outdated"] { --problem-color: var(--warn); }');
     expect(styles).toMatch(/\.tile-group\[data-state="error"\][\s\S]*?border: 1px solid var\(--problem-color\)/);
   });
-  it("lays a problem strip out on two lines and keeps the other strips on one", () => {
+  it("lets a problem strip wrap, with its button under the title, and keeps the other strips on one line", () => {
     const script = readFileSync("media/setup/setup.js", "utf8");
     const styles = readFileSync("media/setup/setup.css", "utf8");
-    expect(script).toContain('spec.action && (spec.state === "missing" || spec.state === "error")) node.classList.add("stacked")');
+    expect(script).toContain('if (spec.state === "missing" || spec.state === "error") node.classList.add("stacked")');
+    expect(script).toContain('el("button", "strip-action", spec.action.label)');
+    expect(styles).toMatch(/\.strip\.stacked \.strip-action \{[^}]*margin-left: 20px/);
     expect(styles).toMatch(/\.strip\.stacked \.strip-text \{[^}]*white-space: normal/);
     expect(styles).toMatch(/\.strip-text \{[^}]*white-space: nowrap/);
   });
-  it("gives the closed guide's blocked view the same message, buttons and details", async () => {
+  it("gives the closed guide's blocked view the same message and details, and leaves the buttons to the Python tile", async () => {
     const problem = (await problemFor("0.1.1rc1"))!;
     const model = buildTestAppModel({ trusted: true, blocker: { title: "The wintestkit package", detail: problem.message }, setupProblem: problem });
     expect(model.kind).toBe("blocked");
     expect(model.message).toMatchObject({ tone: "error", text: problem.message, details: problem.details });
-    expect(model.message?.actions?.map((action) => action.label)).toEqual(["Upgrade WinTestKit", "Choose Python"]);
+    expect(model.message?.actions).toBeUndefined();
   });
   it("replaces a raw server error with the problem when there is one", async () => {
     const problem = (await problemFor("0.1.1rc1"))!;
@@ -218,5 +230,7 @@ describe("one problem, every place that shows it", () => {
     const configuration = { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber" as const, detail: "bad" };
     const model = buildTestAppModel({ trusted: true, configurationProblem: configuration });
     expect(model.message).toMatchObject({ text: configurationSetupProblem(configuration).message, details: configurationSetupProblem(configuration).details });
+    // No tile fixes a setting, so its button stays in the box.
+    expect(model.message?.actions).toEqual([{ id: "fixConfiguration", label: "Go to setting" }]);
   });
 });

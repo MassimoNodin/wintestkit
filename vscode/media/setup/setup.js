@@ -7,7 +7,10 @@
   const guide = document.getElementById("setup-guide");
   const notices = document.getElementById("target-notices");
   let model;
+  let shownModel;
   let shownStep;
+  /** The Details folds the user opened, by key, so that drawing the view again keeps them open. */
+  const openFolds = new Set();
 
   const el = (tag, className, text) => {
     const node = document.createElement(tag);
@@ -88,11 +91,31 @@
     return node;
   };
 
-  /** A problem's button: the first is the repair, the rest are alternatives. */
+  /** A problem's button: the first is the repair, the rest are alternatives. A checklist step's button (`tour`) runs as the checklist's does. */
   const problemButton = (action, primary) => {
     const button = el("button", primary ? "primary" : "secondary", action.label);
-    button.addEventListener("click", () => press(action.id));
+    button.disabled = !!action.disabled;
+    if (action.busy) {
+      button.setAttribute("aria-busy", "true");
+      button.append(codicon("loading codicon-modifier-spin"));
+    }
+    button.addEventListener("click", () => {
+      if (button.disabled) return;
+      if (action.tour) tour(action.id);
+      else press(action.id);
+    });
     return button;
+  };
+  /** A Details fold that stays open when the sidebar is drawn again: `key` names it across redraws. */
+  const fold = (className, key) => {
+    const details = el("details", className);
+    details.dataset.fold = key;
+    details.open = openFolds.has(key);
+    details.addEventListener("toggle", () => {
+      if (details.open) openFolds.add(key);
+      else openFolds.delete(key);
+    });
+    return details;
   };
 
   const messageHint = (message) => {
@@ -117,7 +140,7 @@
       hint.append(buttons);
     }
     if (message.details?.length) {
-      const details = el("details", "hint-details");
+      const details = fold("hint-details", "hint:" + message.text);
       details.append(el("summary", "", "Details"));
       for (const line of message.details) details.append(el("div", "hint-detail", line));
       hint.append(details);
@@ -146,7 +169,7 @@
     node.dataset.area = "package";
     node.dataset.state = spec.state;
     // A problem needs its whole title and a button under it; the other strips stay on one line.
-    if (spec.action && (spec.state === "missing" || spec.state === "error")) node.classList.add("stacked");
+    if (spec.state === "missing" || spec.state === "error") node.classList.add("stacked");
     if (spec.tooltip) node.title = spec.tooltip;
     const icon = codicon(STRIP_ICONS[spec.state] ?? "info");
     icon.classList.add("strip-icon");
@@ -273,7 +296,7 @@
         body.append(actions);
       }
       if (lines.length) {
-        const details = el("details", "check-details");
+        const details = fold("check-details", "row:" + row.step);
         details.append(el("summary", "", "Details"));
         for (const text of lines) details.append(el("div", "check-detail-line", text));
         body.append(details);
@@ -330,8 +353,7 @@
       guide.append(box);
       if (step === shownStep) box.scrollTop = guideScroll;
     }
-    for (const message of [model.message, model.resume])
-      if (message) notices.append(messageHint(message));
+    if (model.message) notices.append(messageHint(model.message));
     if (model.lastRun) notices.append(lastRunNotice(model.lastRun));
     target.scrollTop = scrollTop;
     shownStep = step;
@@ -388,6 +410,10 @@
   window.addEventListener("message", (event) => {
     if (event.data?.type !== "model") return;
     model = event.data.model;
+    // Most refreshes change nothing; drawing the same view again would only reset what the user opened.
+    const text = JSON.stringify(model);
+    if (text === shownModel) return;
+    shownModel = text;
     render();
   });
   vscode.postMessage({ type: "ready" });

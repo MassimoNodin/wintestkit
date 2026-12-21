@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // Open text documents by path, which the page reads and edits like VS Code would.
-const store = vi.hoisted(() => ({ documents: new Map<string, ReturnType<typeof makeDocument>>() }));
+const store = vi.hoisted(() => ({
+  documents: new Map<string, ReturnType<typeof makeDocument>>(),
+  // What the files hold on disk, written by save().
+  disk: new Map<string, string>(),
+}));
 function makeDocument(fsPath: string, text = "{}\n") {
   const doc = {
     uri: { fsPath, toString: () => fsPath },
@@ -13,6 +17,8 @@ function makeDocument(fsPath: string, text = "{}\n") {
     positionAt: (offset: number) => offset,
     save: async () => {
       doc.saves++;
+      doc.isDirty = false;
+      store.disk.set(fsPath, doc.text);
       return true;
     },
   };
@@ -60,13 +66,14 @@ vi.mock("vscode", () => {
           if (!doc) return false;
           doc.text = text;
           doc.version++;
+          doc.isDirty = true;
         }
         return true;
       },
       fs: { writeFile: async () => undefined },
     },
-    window: {},
-    commands: {},
+    window: { showWarningMessage: vi.fn(async () => undefined), showErrorMessage: vi.fn(async () => undefined) },
+    commands: { executeCommand: vi.fn(async () => undefined) },
   };
 });
 
@@ -79,11 +86,11 @@ vi.mock("../../src/settings/files", async () => {
   );
   return {
     ensureLocalIgnores: async () => undefined,
-    configurationLayers: async (_root: unknown, sources: Record<string, string> = {}) => ({
+    configurationLayers: async (root: { fsPath: string }, sources: Record<string, string> = {}) => ({
       "pyproject.toml": {},
-      "wintestkit.yaml": layer(sources["wintestkit.yaml"]),
+      "wintestkit.yaml": layer(sources["wintestkit.yaml"] ?? store.disk.get(root.fsPath + "/wintestkit.yaml")),
       "wintestkit.local.toml": {},
-      "wintestkit.local.yaml": layer(sources["wintestkit.local.yaml"]),
+      "wintestkit.local.yaml": layer(sources["wintestkit.local.yaml"] ?? store.disk.get(root.fsPath + "/wintestkit.local.yaml")),
     }),
     readConfiguration: async (_root: unknown, sources: Record<string, string> = {}) => ({
       ...defaults,
@@ -91,7 +98,7 @@ vi.mock("../../src/settings/files", async () => {
       ...layer(sources["wintestkit.local.yaml"]),
     }),
     readConfigurationState: async () => ({ state: "missing" }),
-    readOptional: async () => undefined,
+    readOptional: async (target: { fsPath: string }) => store.disk.get(target.fsPath),
     configurationProblemMessage: () => "",
     openConfigurationProblem: async () => undefined,
   };
@@ -158,14 +165,19 @@ const quietPreferences = () => ({
 });
 
 describe("configuration pages", () => {
-  beforeEach(() => store.documents.clear());
+  beforeEach(() => {
+    store.documents.clear();
+    store.disk.clear();
+  });
 
   // Opens the page for a project whose files hold `shared` and `local`, bound to the local file.
-  async function project(shared: string, local: string, state = memento()) {
+  async function project(shared: string, local: string, state = memento(), saveSettings?: unknown) {
     store.documents.set("C:/work/app/wintestkit.yaml", makeDocument("C:/work/app/wintestkit.yaml", shared));
     const bound = makeDocument("C:/work/app/wintestkit.local.yaml", local);
     store.documents.set(bound.uri.fsPath, bound);
-    const provider = new ConfigurationEditor({} as never, { fsPath: "ext" } as never, undefined, quietPreferences() as never, state as never);
+    store.disk.set("C:/work/app/wintestkit.yaml", shared);
+    store.disk.set(bound.uri.fsPath, local);
+    const provider = new ConfigurationEditor({} as never, { fsPath: "ext" } as never, undefined, quietPreferences() as never, state as never, saveSettings as never);
     const page = panel();
     await provider.resolveCustomTextEditor(bound as never, page as never);
     const send = async (message: unknown) => {
@@ -176,7 +188,8 @@ describe("configuration pages", () => {
     await send({ type: "ready" });
     const text = (name: string) => store.documents.get("C:/work/app/" + name)!.getText();
     const lastState = () => page.messages.filter((message) => message.type === "state").at(-1) as Record<string, Record<string, unknown>>;
-    return { page, send, text, lastState, state };
+    const doc = (name: string) => store.documents.get("C:/work/app/" + name)!;
+    return { page, send, text, lastState, state, doc };
   }
 
   it("sends both files' values to one page", async () => {
@@ -266,9 +279,16 @@ describe("configuration pages", () => {
     await send({ type: "ready" });
     expect(page.messages.at(-1)).toMatchObject({ preferences: { "codeLens.mode": { value: "all", default: "all" } } });
     await send({ type: "change", side: "user", key: "codeLens.mode", value: "classes", remove: false });
-    expect(preferences.set).toHaveBeenCalledWith("codeLens.mode", "classes");
+    // Held on the page until Save.
+    expect(preferences.set).not.toHaveBeenCalled();
+    expect(page.messages.at(-1)).toMatchObject({ dirty: true, unsaved: { git: 0, user: 1 }, preferences: { "codeLens.mode": { value: "classes", scope: "personal" } } });
     expect(page.messages.some((message) => message.type === "committed" && message.key === "codeLens.mode")).toBe(true);
+    await send({ type: "save" });
+    expect(preferences.set).toHaveBeenCalledWith("codeLens.mode", "classes");
+    expect(page.messages.at(-1)).toMatchObject({ dirty: false });
+    preferences.scopeOf = (() => "personal") as never;
     await send({ type: "change", side: "user", key: "codeLens.mode", remove: true });
+    await send({ type: "save" });
     expect(preferences.reset).toHaveBeenCalledWith("codeLens.mode");
     await send({ type: "change", side: "user", key: "highlight.durationMs", value: 100, remove: false });
     expect(page.messages.at(-1)).toMatchObject({ type: "error", key: "highlight.durationMs", message: expect.stringContaining("200") });
@@ -356,5 +376,72 @@ describe("configuration pages", () => {
     const repository = panel();
     await open(provider, "C:/work/app/wintestkit.yaml", repository);
     expect(repository.disposed).toBe(false);
+  });
+
+  it("keeps changes in the files until Save, counted for Git and for you", async () => {
+    const { send, doc, lastState } = await project("timeout: 15\n", "{}\n");
+    await send({ type: "change", side: "git", key: "timeout", value: 20, remove: false });
+    await send({ type: "change", side: "user", key: "replay_fps", value: 10, remove: false });
+    expect(doc("wintestkit.yaml").saves).toBe(0);
+    expect(doc("wintestkit.local.yaml").saves).toBe(0);
+    expect(lastState()).toMatchObject({ dirty: true, unsaved: { git: 1, user: 1 } });
+    await send({ type: "save" });
+    expect(store.disk.get("C:/work/app/wintestkit.yaml")).toMatch(/timeout: 20/);
+    expect(store.disk.get("C:/work/app/wintestkit.local.yaml")).toMatch(/replay_fps: 10/);
+    expect(lastState()).toMatchObject({ dirty: false, saving: false, unsaved: { git: 0, user: 0 } });
+  });
+
+  it("puts the files and your set-aside values back on Discard", async () => {
+    const { send, text, lastState } = await project("timeout: 15\n", "timeout: 30\n");
+    await send({ type: "use", side: "git", key: "timeout" });
+    expect(lastState().parked).toEqual({ timeout: 30 });
+    await send({ type: "discard" });
+    expect(text("wintestkit.local.yaml")).toBe("timeout: 30\n");
+    expect(text("wintestkit.yaml")).toBe("timeout: 15\n");
+    expect(lastState()).toMatchObject({ dirty: false, parked: {} });
+  });
+
+  it("restarts the server after a save and tells the page each step", async () => {
+    const saveSettings = vi.fn(async (_root: unknown, save: () => Promise<void>, progress: (step: string) => void) => {
+      await save();
+      progress("stopping");
+      progress("starting");
+      return true;
+    });
+    const { page, send } = await project("timeout: 15\n", "{}\n", memento(), saveSettings);
+    await send({ type: "change", side: "git", key: "timeout", value: 20, remove: false });
+    await send({ type: "save" });
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+    expect(store.disk.get("C:/work/app/wintestkit.yaml")).toMatch(/timeout: 20/);
+    expect(page.messages.filter((message) => message.type === "restart").map((message) => message.step)).toEqual(["stopping", "starting", "done"]);
+  });
+
+  it("says so when the server doesn't start again, and not when there was nothing to restart", async () => {
+    const failing = vi.fn(async (_root: unknown, save: () => Promise<void>, progress: (step: string) => void) => {
+      await save();
+      progress("stopping");
+      throw new Error("python exited");
+    });
+    const first = await project("timeout: 15\n", "{}\n", memento(), failing);
+    await first.send({ type: "change", side: "git", key: "timeout", value: 20, remove: false });
+    await first.send({ type: "save" });
+    expect(first.page.messages.filter((message) => message.type === "restart").at(-1)).toMatchObject({ step: "failed", message: expect.stringContaining("python exited") });
+    const idle = vi.fn(async (_root: unknown, save: () => Promise<void>) => {
+      await save();
+      return false;
+    });
+    const second = await project("timeout: 15\n", "{}\n", memento(), idle);
+    await second.send({ type: "change", side: "git", key: "timeout", value: 20, remove: false });
+    await second.send({ type: "save" });
+    expect(second.page.messages.some((message) => message.type === "restart")).toBe(false);
+  });
+
+  it("has nothing unsaved after a setting is changed and changed back", async () => {
+    const { send, text, lastState } = await project("timeout: 15\n", "{}\n");
+    await send({ type: "change", side: "git", key: "timeout", value: 20, remove: false });
+    expect(lastState()).toMatchObject({ dirty: true, unsaved: { git: 1, user: 0 } });
+    await send({ type: "change", side: "git", key: "timeout", value: 15, remove: false });
+    expect(lastState()).toMatchObject({ dirty: false, unsaved: { git: 0, user: 0 } });
+    expect(text("wintestkit.yaml")).toBe("timeout: 15\n");
   });
 });

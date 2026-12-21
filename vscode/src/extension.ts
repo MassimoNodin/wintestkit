@@ -115,11 +115,31 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   };
   setFailureOutput(log);
   const status = new StatusBar(servers, currentProject);
+  // Projects whose settings page is saving: the file watcher leaves their restart to the save.
+  const savingSettings = new Set<string>();
   const configuration = new ConfigurationEditor(projects, context.extensionUri, async (root, config) => {
     const project = projects.projectFor(root) ?? projects.all.find((item) => item.root.toString() === root.toString());
     if (!project) throw new Error("Open a WinTestKit project to choose companion processes.");
     return chooseCompanions(servers, project, config);
-  }, preferences, context.workspaceState);
+  }, preferences, context.workspaceState, async (root, save, progress) => {
+    const project = projects.projectFor(root) ?? projects.all.find((item) => item.root.toString() === root.toString());
+    const key = (project?.root ?? root).toString();
+    savingSettings.add(key);
+    try {
+      await save();
+      if (!project) return false;
+      // Both files are looked at, so neither change is left for the watcher to restart for again.
+      let changed = false;
+      for (const name of ["wintestkit.yaml", "wintestkit.local.yaml"])
+        if (await configChanges.changed(vscode.Uri.joinPath(project.root, name).fsPath)) changed = true;
+      if (!changed) return false;
+      setup.refresh();
+      if (!vscode.workspace.isTrusted || !enablement.enabled) return false;
+      return (await servers.restartIfStarted(project, progress)) !== undefined;
+    } finally {
+      savingSettings.delete(key);
+    }
+  });
   adoptRunHistory(
     context.globalState,
     context.workspaceState,
@@ -203,6 +223,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
       key,
       setTimeout(() => {
         configTimers.delete(key);
+        // The settings page restarts the server itself once its save is done.
+        if (savingSettings.has(key)) return;
         void configChanges
           .changed(uri.fsPath)
           .then((changed) => {
@@ -462,7 +484,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     ),
     "wintestkit.enable": async () => {
       await enablement.set(true);
-      await setupMonitor.show();
+      await setupMonitor.reveal();
     },
     "wintestkit.disable": () => enablement.set(false),
     "wintestkit.openTesting": () =>

@@ -50,7 +50,6 @@ const TILES = new Set<string>([
   "openReport",
   "dismissRun",
   "enable",
-  "resumeSetup",
   "saveDiagnostics",
   "installPackage",
   "updateExtension",
@@ -179,11 +178,11 @@ export class TestAppView implements vscode.Disposable {
       interpreter,
       pythonIcon,
       tour,
-      resumable: this.setup?.resumable,
+      issue: this.setup?.issue,
       blocker: this.setup?.blocker,
       setupProblem: this.setup?.problem ?? (project ? this.servers.problem(project) : undefined),
     };
-    // While the guide is closed and setup is incomplete only the interpreter and a way back remain.
+    // While WinTestKit cannot work and the checklist is not shown, the view is the interpreter and the setup box.
     if (guide.blocker && !tour) return buildTestAppModel({ ...guide, trusted: true });
     const trusted = vscode.workspace.isTrusted;
     if (!project || !trusted) return buildTestAppModel({ ...guide, project, trusted });
@@ -292,19 +291,18 @@ export class TestAppView implements vscode.Disposable {
     const installer = this.setup?.installer;
     if (!health || health.interpreter.state !== "ok") return undefined;
     if (installer?.busy) return { state: "busy", text: "Installing wintestkit…" };
-    if (installer?.error)
-      return {
-        state: "error",
-        text: "Install failed",
-        tooltip: installer.error,
-        action: { id: "installPackage", label: "Try again" },
-      };
     const problem = setupProblem(health, this.setup?.interpreterName);
-    if (problem) return {
-      state: problem.kind === "notInstalled" ? "missing" : "error",
-      text: problem.title,
-      tooltip: problem.message,
-      action: { id: problem.actions[0].command, label: problem.actions[0].label },
+    // A failed install says so only while the package is still not usable: another Python may be fine.
+    if (problem && installer?.error)
+      return { state: "error", text: "Install failed", tooltip: installer.error, action: { id: "installPackage", label: "Try again" } };
+    // A version only the server can tell apart is still the package's problem, fixed here like the others.
+    const project = this.currentProject();
+    const shown = problem ?? (project ? this.servers.problem(project) : undefined);
+    if (shown) return {
+      state: shown.kind === "notInstalled" ? "missing" : "error",
+      text: shown.title,
+      tooltip: shown.message,
+      action: { id: shown.actions[0].command, label: shown.actions[0].label },
     };
     return { state: "ok", text: "wintestkit " + (health.package.version ?? "installed") };
   }
@@ -395,8 +393,6 @@ export class TestAppView implements vscode.Disposable {
         case "fixConfiguration":
           if (project && this.setup?.configurationProblem) await openConfigurationProblem(project.root, this.setup.configurationProblem);
           return;
-        case "resumeSetup":
-          return this.setup?.resume();
         case "installPackage":
           return await this.installPackage();
         case "updateExtension":

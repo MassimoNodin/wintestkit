@@ -183,7 +183,8 @@ describe("setup monitor", () => {
     await settle();
     expect(monitor.tour).toMatchObject({ step: "mode", phase: "setup", kind: "todo", checklist: { done: 5, total: 7 } });
     expect(monitor.tour?.checklist?.rows.map((row) => row.state)).toEqual(["done", "done", "done", "done", "done", "open", "waiting"]);
-    expect(monitor.resumable).toBe(false);
+    // The checklist is on screen, so there is no setup box as well.
+    expect(monitor.issue).toBeUndefined();
     expect(values.get("wintestkit.tour.completed")).toBeUndefined();
     monitor.dispose();
   });
@@ -323,7 +324,7 @@ describe("setup monitor", () => {
     monitor.dispose();
   });
 
-  it("skips the tutorial without disabling WinTestKit or leaving a resume prompt", async () => {
+  it("skips the tutorial without disabling WinTestKit or leaving anything to resume", async () => {
     const { monitor, values } = make({ memento: { "wintestkit.tour.seen": true } });
     await settle();
     expect(monitor.tour).toBeDefined();
@@ -331,14 +332,14 @@ describe("setup monitor", () => {
     expect(values.get("wintestkit.tour.completed")).toBe(true);
     expect(values.get("wintestkit.tour.modeConfirmed")).toBe(true);
     expect(monitor.tour).toBeUndefined();
-    expect(monitor.resumable).toBe(false);
+    expect(monitor.issue).toBeUndefined();
     expect(mocks.execute).not.toHaveBeenCalledWith("wintestkit.disable");
     await monitor.check();
     expect(monitor.tour).toBeUndefined();
     monitor.dispose();
   });
 
-  it("pauses persisted extras at every step on reload until explicitly resumed", async () => {
+  it("pauses persisted extras at every step on reload until the Spy tour is started again", async () => {
     for (const step of EXTRA_STEPS) {
       mocks.running = true;
       const { monitor, values } = make({ memento: { "wintestkit.tour.modeConfirmed": true } });
@@ -354,14 +355,12 @@ describe("setup monitor", () => {
       const reloaded = make({ memento: Object.fromEntries(values) }).monitor;
       await settle();
       expect(reloaded.tour, step).toBeUndefined();
-      expect(reloaded.resumable, step).toBe(true);
       expect(reloaded.focus, step).toEqual({ dim: false, spyLit: false });
       mocks.running = false;
       await reloaded.check();
       expect(reloaded.tour, step).toBeUndefined();
-      expect(reloaded.resumable, step).toBe(true);
       expect(reloaded.focus, step).toEqual({ dim: false, spyLit: false });
-      reloaded.resume();
+      reloaded.startSpyTour();
       expect(reloaded.tour, step).toMatchObject({ step: "spy", phase: "extras" });
       reloaded.back();
       expect(reloaded.tour?.step, step).toBe("complete");
@@ -372,7 +371,7 @@ describe("setup monitor", () => {
     }
   });
 
-  it("opening the sidebar explicitly restarts paused extras at the first card", async () => {
+  it("Open Setup Guide shows the checklist in place of paused extras", async () => {
     const { monitor, values } = make({ memento: {
       "wintestkit.tour.cursor": "spyLocators",
       "wintestkit.tour.modeConfirmed": true,
@@ -380,8 +379,8 @@ describe("setup monitor", () => {
     await settle();
     expect(monitor.tour).toBeUndefined();
     await monitor.show();
-    expect(monitor.tour).toMatchObject({ step: "spy", phase: "extras" });
-    expect(values.get("wintestkit.tour.cursor")).toBe("spy");
+    expect(monitor.tour).toMatchObject({ phase: "setup" });
+    expect(values.get("wintestkit.tour.cursor")).toBeUndefined();
     expect(mocks.execute).toHaveBeenCalledWith("workbench.view.extension.wintestkit");
     monitor.dispose();
   });
@@ -394,10 +393,9 @@ describe("setup monitor", () => {
     monitor.startSpyTour();
     await settle();
     expect(monitor.tour).toBeUndefined();
-    expect(monitor.resumable).toBe(true);
     expect(monitor.focus).toEqual({ dim: false, spyLit: false });
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("Cannot save tutorial progress"));
-    monitor.resume();
+    monitor.startSpyTour();
     expect(monitor.tour?.step).toBe("spy");
     expect(values.get("wintestkit.tour.cursor")).toBe("spy");
     monitor.next();
@@ -405,8 +403,7 @@ describe("setup monitor", () => {
     monitor.next();
     await settle();
     expect(monitor.tour).toBeUndefined();
-    expect(monitor.resumable).toBe(true);
-    monitor.resume();
+    monitor.startSpyTour();
     expect(monitor.tour?.step).toBe("spy");
     monitor.back();
     monitor.back();
@@ -433,7 +430,6 @@ describe("setup monitor", () => {
     memento.update.mockImplementation(async () => {
       expect(changed).toHaveBeenCalled();
       expect(monitor.tour).toBeUndefined();
-      expect(monitor.resumable).toBe(false);
       expect(monitor.focus).toEqual({ dim: false, spyLit: false });
       throw new Error("storage unavailable");
     });
@@ -447,7 +443,6 @@ describe("setup monitor", () => {
     expect(memento.update).toHaveBeenCalledWith("wintestkit.tour.cursor", undefined);
     await monitor.check();
     expect(monitor.tour).toBeUndefined();
-    expect(monitor.resumable).toBe(false);
     monitor.dispose();
   });
 
@@ -458,21 +453,20 @@ describe("setup monitor", () => {
       "wintestkit.tour.modeConfirmed": true,
     } });
     await settle();
-    monitor.resume();
+    monitor.startSpyTour();
     monitor.next();
     monitor.close();
     expect(monitor.tour).toBeUndefined();
-    expect(monitor.resumable).toBe(false);
     await settle();
+    // Open Setup Guide shows the checklist, never the extras again.
     await monitor.show();
-    expect(monitor.tour).toBeUndefined();
+    expect(monitor.tour?.phase).toBe("setup");
     monitor.dispose();
     expect(values.get("wintestkit.tour.completed")).toBe(true);
     expect(values.get("wintestkit.tour.cursor")).toBeUndefined();
     const reloaded = make({ memento: Object.fromEntries(values) }).monitor;
     await settle();
     expect(reloaded.tour).toBeUndefined();
-    expect(reloaded.resumable).toBe(false);
     expect(reloaded.focus).toEqual({ dim: false, spyLit: false });
     reloaded.dispose();
   });
@@ -484,16 +478,13 @@ describe("setup monitor", () => {
       "wintestkit.tour.modeConfirmed": true,
     } });
     await settle();
-    if (monitor.resumable) monitor.resume();
+    if (cursor !== "complete") monitor.startSpyTour();
     memento.update.mockRejectedValue(new Error("storage unavailable"));
     monitor.close();
     expect(monitor.tour).toBeUndefined();
-    expect(monitor.resumable).toBe(false);
     expect(monitor.focus).toEqual({ dim: false, spyLit: false });
     await settle();
     expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("Cannot save tutorial completion"));
-    await monitor.show();
-    expect(monitor.tour).toBeUndefined();
     await monitor.check();
     expect(monitor.tour).toBeUndefined();
     monitor.dispose();
@@ -506,24 +497,28 @@ describe("setup monitor", () => {
     monitor.close();
     expect(values.get("wintestkit.tour.completed")).toBe(true);
     expect(monitor.tour).toBeUndefined();
-    expect(monitor.resumable).toBe(false);
     monitor.dispose();
   });
 
-  it("can be closed part way and resumed, and the sidebar shrinks to a button meanwhile", async () => {
+  it("counts closing part way as skipping: the sidebar shows the setup box, and Open Setup Guide brings the checklist back", async () => {
     mocks.hasProject = false;
     mocks.interpreter.mockResolvedValue(undefined);
-    const { monitor } = make();
+    const { monitor, values } = make();
     await settle();
     expect(contexts("wintestkit.setupBlocked").at(-1)).toBe(false);
     monitor.close();
+    await settle();
+    expect(values.get("wintestkit.tour.completed")).toBe(true);
     expect(monitor.tour).toBeUndefined();
-    expect(monitor.resumable).toBe(true);
     expect(monitor.blocker).toMatchObject({ step: "interpreter" });
+    expect(monitor.issue).toMatchObject({ step: "interpreter", actions: [] });
     expect(contexts("wintestkit.setupBlocked").at(-1)).toBe(true);
-    monitor.resume();
-    expect(monitor.tour?.step).toBe("interpreter");
+    await monitor.show();
+    expect(monitor.tour).toMatchObject({ step: "interpreter", phase: "setup" });
+    expect(monitor.issue).toBeUndefined();
     expect(contexts("wintestkit.setupBlocked").at(-1)).toBe(false);
+    monitor.close();
+    expect(monitor.tour).toBeUndefined();
     monitor.dispose();
   });
 
@@ -536,25 +531,27 @@ describe("setup monitor", () => {
     expect(monitor.tour).toBeUndefined();
     expect(monitor.blocker).toMatchObject({ step: "interpreter" });
     expect(contexts("wintestkit.setupBlocked").at(-1)).toBe(true);
-    monitor.resume();
-    expect(monitor.tour).toMatchObject({ step: "interpreter", phase: "repair" });
+    await monitor.show();
+    expect(monitor.tour).toMatchObject({ step: "interpreter", phase: "setup" });
     expect(contexts("wintestkit.setupBlocked").at(-1)).toBe(false);
     monitor.dispose();
   });
 
-  it("keeps the checklist where the checks put it when it is closed or the extension reloads", async () => {
+  it("keeps the checklist closed after a reload once it was closed, and reopens it where the checks put it", async () => {
     mocks.hasProject = false;
     mocks.installed.mockResolvedValue({ installed: false });
     const { monitor, values } = make();
     await settle();
     expect(monitor.tour?.step).toBe("package");
     monitor.close();
+    await settle();
     expect(monitor.tour).toBeUndefined();
-    monitor.resume();
-    expect(monitor.tour?.step).toBe("package");
     monitor.dispose();
     const reloaded = make({ memento: Object.fromEntries(values) }).monitor;
     await settle();
+    expect(reloaded.tour).toBeUndefined();
+    expect(reloaded.issue?.step).toBe("package");
+    await reloaded.show();
     expect(reloaded.tour?.step).toBe("package");
     reloaded.dispose();
   });
@@ -578,35 +575,34 @@ describe("setup monitor", () => {
     await vi.advanceTimersByTimeAsync(2000);
   };
 
-  it("brings the tour back for a step that stopped working after setup was finished", async () => {
+  it("shows a step that stopped working after setup in the setup box, never the checklist", async () => {
     const { monitor } = make({ memento: finished });
     await settle();
     expect(monitor.tour).toBeUndefined();
+    expect(monitor.issue).toBeUndefined();
     await breakPackage();
-    expect(monitor.tour).toMatchObject({ step: "package", phase: "repair", kind: "attention" });
-    expect(monitor.tour?.checklist?.rows.find((row) => row.step === "package")).toMatchObject({ state: "open", attention: true });
-    // The sidebar is already showing it, so there is no pop-up as well.
-    expect(mocks.warning).not.toHaveBeenCalled();
+    expect(monitor.tour).toBeUndefined();
+    expect(monitor.issue).toMatchObject({ step: "package", tone: "warn", text: ".venv doesn't have WinTestKit yet. Install it, or choose another Python." });
     mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
     await monitor.check();
-    expect(monitor.tour).toBeUndefined();
+    expect(monitor.issue).toBeUndefined();
     monitor.dispose();
   });
 
-  it("skips healthy steps between repairs and hides the guide after the last fix", async () => {
+  it("moves the setup box to the next broken step and hides it after the last fix", async () => {
     const { monitor } = make({ memento: finished });
     await settle();
     mocks.installed.mockResolvedValue({ installed: false });
     mocks.config.mockResolvedValue({});
     await monitor.check();
-    expect(monitor.tour).toMatchObject({ step: "package", phase: "repair" });
+    expect(monitor.issue?.step).toBe("package");
     mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
     await monitor.check();
-    expect(monitor.tour).toMatchObject({ step: "app", phase: "repair" });
-    expect(monitor.tour?.progress).toBeUndefined();
+    expect(monitor.issue).toMatchObject({ step: "app", actions: [] });
+    expect(monitor.tour).toBeUndefined();
     mocks.config.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe" });
     await monitor.check();
-    expect(monitor.tour).toBeUndefined();
+    expect(monitor.issue).toBeUndefined();
     monitor.dispose();
   });
 

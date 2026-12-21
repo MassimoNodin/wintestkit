@@ -19,6 +19,8 @@ export interface ServerConnection {
   hostCapability?: string;
 }
 export type ServerState = "ready" | "error" | "not-installed" | "stopped";
+/** The two halves of a restart, in order. */
+export type RestartStep = "stopping" | "starting";
 interface Entry {
   project: Project;
   promise?: Promise<ServerConnection>;
@@ -306,9 +308,11 @@ export class ServerManager implements vscode.Disposable {
     )
       await this.restart(project);
   }
-  async restart(project: Project): Promise<ServerConnection> {
+  /** Stops a project's server and starts it again; `progress` hears when each half begins. */
+  async restart(project: Project, progress?: (step: RestartStep) => void): Promise<ServerConnection> {
     const entry = this.entries.get(project.root.toString());
     if (entry) {
+      progress?.("stopping");
       if (entry.promise && !entry.connection) {
         try { await entry.promise; } catch { /* Restart after a failed startup. */ }
       }
@@ -316,13 +320,14 @@ export class ServerManager implements vscode.Disposable {
       entry.crashes = [];
       entry.blocked = false;
     }
+    progress?.("starting");
     return this.get(project);
   }
   /** Restarts a server that was started, so it picks up new settings; one never started is left alone. */
-  async restartIfStarted(project: Project): Promise<ServerConnection | undefined> {
+  async restartIfStarted(project: Project, progress?: (step: RestartStep) => void): Promise<ServerConnection | undefined> {
     const entry = this.entries.get(project.root.toString());
     if (!entry || entry.state === "stopped") return undefined;
-    return this.restart(project);
+    return this.restart(project, progress);
   }
   async restartUsingInterpreter(python: string): Promise<void> {
     const projects = [...this.entries.values()]

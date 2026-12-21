@@ -1,7 +1,8 @@
 import * as path from "node:path";
 import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
-import { PREFERENCE_DEFAULTS, validatePreference, type Preferences, type PreferenceValues } from "../preferences";
+import { PREFERENCE_DEFAULTS, validatePreference, type PreferenceKey, type Preferences, type PreferenceValues } from "../preferences";
+import type { RestartStep } from "../server/serverManager";
 import type { Projects } from "../projects";
 import { companionList, userCompanionsSetting } from "./companions";
 import {
@@ -37,9 +38,20 @@ const newFileText: Record<string, string> = {
 const PARKED_KEY = "wintestkit.settings.parked";
 
 /**
+ * Runs the page's save, then restarts the project's server when its settings changed. `progress`
+ * hears each half of the restart; the result says whether there was one.
+ */
+export type SaveSettings = (
+  root: vscode.Uri,
+  save: () => Promise<void>,
+  progress: (step: RestartStep) => void,
+) => Promise<boolean>;
+
+/**
  * The Project Settings page: one page per project for both files. Each setting shows a Git slot
  * (wintestkit.yaml, or pyproject.toml below it) and a person slot (wintestkit.local.yaml, or a VS
- * Code preference). The page edits whichever file the setting uses.
+ * Code preference). The page edits whichever file the setting uses. Changes wait in the files
+ * (and, for preferences, on the page) until Save, which also restarts the server to use them.
  */
 export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
   // The page open for each project folder. Either file opens the same page, so only one is kept.
@@ -58,6 +70,8 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
     private readonly preferences: Preferences,
     /** Keeps your values while a setting follows Git, so they come back when you use yours again. */
     private readonly memento?: vscode.Memento,
+    /** Saves and restarts the server; without it a save only writes. */
+    private readonly saveSettings?: SaveSettings,
   ) {}
 
   // A setting to scroll to when the page for this folder appears.
@@ -72,6 +86,10 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
     const mine = this.parkedFor(folder);
     if (value === undefined) delete mine[key];
     else mine[key] = value;
+    await this.replaceParked(folder, mine);
+  }
+
+  private async replaceParked(folder: string, mine: Record<string, unknown>): Promise<void> {
     if (!this.memento) {
       this.parkedFallback.set(folder, mine);
       return;
@@ -168,7 +186,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       nonce +
       '\';"><link rel="stylesheet" href="' +
       style +
-      '"></head><body><header><p class="eyebrow">WINTESTKIT</p><h1>Project settings</h1><p id="project"><strong id="project-name"></strong><span class="files"> · Git: <button class="link" id="source-shared">wintestkit.yaml</button> · You: <button class="link" id="source-local">wintestkit.local.yaml</button> and VS Code</span></p></header><div class="scope-row"><p id="legend" class="legend"></p><span id="saving" role="status" hidden><span class="spinner" aria-hidden="true"></span>Saving</span></div><p id="status" role="status" aria-live="polite"></p><main id="fields"></main><dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text"><h2 id="confirm-title">Remove from Git?</h2><p id="confirm-text"></p><div class="dialog-actions"><button id="confirm-cancel">Cancel</button><button id="confirm-remove" class="danger">Remove</button></div></dialog><script nonce="' +
+      '"></head><body><header><p class="eyebrow">WINTESTKIT</p><h1>Project settings</h1><p id="project"><strong id="project-name"></strong><span class="files"> · Git: <button class="link" id="source-shared">wintestkit.yaml</button> · You: <button class="link" id="source-local">wintestkit.local.yaml</button> and VS Code</span></p></header><div class="scope-row"><p id="legend" class="legend"></p></div><p id="status" role="status" aria-live="polite"></p><main id="fields"></main><dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text"><h2 id="confirm-title">Remove from Git?</h2><p id="confirm-text"></p><div class="dialog-actions"><button id="confirm-cancel">Cancel</button><button id="confirm-remove" class="danger">Remove</button></div></dialog><div id="unsaved" role="region" aria-label="Unsaved changes" hidden><span id="unsaved-count"></span><span id="unsaved-where"></span><span class="unsaved-actions"><button id="unsaved-discard">Discard</button><button id="unsaved-save">Save <kbd>Ctrl+S</kbd></button></span></div><div id="restart" role="alertdialog" aria-modal="true" aria-labelledby="restart-title" aria-describedby="restart-text" hidden><div class="restart-card"><div class="restart-bar"></div><h2><span class="restart-spinner" aria-hidden="true"></span><span id="restart-title">Restarting WinTestKit</span></h2><p id="restart-text"></p><ol><li id="restart-saved"><span class="step" aria-hidden="true"></span>Saved your settings</li><li id="restart-stopping"><span class="step" aria-hidden="true"></span>Stopping the server</li><li id="restart-starting"><span class="step" aria-hidden="true"></span>Starting the server with the new settings</li></ol><p id="restart-slow" hidden>Taking longer than usual…</p><div class="restart-actions" hidden><button id="restart-log">Show log</button><button id="restart-close">Close</button></div></div></div><script nonce="' +
       nonce +
       '" src="' +
       script +
@@ -176,8 +194,37 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
     let disposed = false;
     let sequence = 0;
     let queue = Promise.resolve();
-    // Set from an undo or redo until its save has been made, which the page shows as "Saving".
-    let historyPending: ReturnType<typeof setTimeout> | undefined;
+    // While Save or Discard writes the files, their save events are its own.
+    let saving = false;
+    let discarding = false;
+    const post = (message: Record<string, unknown>) => {
+      if (!disposed) void panel.webview.postMessage(message);
+    };
+    // Your VS Code preferences changed on the page wait here until Save, like the files' changes.
+    const pendingPreferences = new Map<PreferenceKey, { value?: unknown; remove: boolean }>();
+    const preferences = {
+      get: (key: PreferenceKey): unknown => {
+        const pending = pendingPreferences.get(key);
+        if (!pending) return this.preferences.get(key);
+        return pending.remove ? PREFERENCE_DEFAULTS[key] : pending.value;
+      },
+      scopeOf: (key: PreferenceKey) => {
+        const pending = pendingPreferences.get(key);
+        if (!pending) return this.preferences.scopeOf(key);
+        return pending.remove ? undefined : (this.preferences.scopeOf(key) ?? "personal");
+      },
+      set: (key: PreferenceKey, value: unknown) => {
+        if (this.preferences.scopeOf(key) && JSON.stringify(this.preferences.get(key)) === JSON.stringify(value))
+          pendingPreferences.delete(key);
+        else pendingPreferences.set(key, { value, remove: false });
+      },
+      reset: (key: PreferenceKey) => {
+        if (this.preferences.scopeOf(key)) pendingPreferences.set(key, { remove: true });
+        else pendingPreferences.delete(key);
+      },
+    };
+    // Your set-aside values as they were at the last save, which Discard puts back.
+    let parkedBefore: Record<string, unknown> | undefined;
     const sameFile = (uri: vscode.Uri, name: string) =>
       path.normalize(uri.fsPath).toLowerCase() === path.normalize(path.join(root.fsPath, name)).toLowerCase();
     // A settings file open in VS Code, whose buffer is newer than the disk.
@@ -187,6 +234,22 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         : (vscode.workspace.textDocuments ?? []).find((item) => sameFile(item.uri, name));
     const textOf = async (name: string) =>
       openDocument(name)?.getText() ?? (await readOptional(vscode.Uri.joinPath(root, name)));
+    const unsaved = () =>
+      !!openDocument(SHARED_FILE)?.isDirty || !!openDocument(LOCAL_FILE)?.isDirty || pendingPreferences.size > 0;
+    // How many settings `name` changes in `layers` against the file on disk.
+    const differences = (
+      disk: Record<string, Record<string, unknown>>,
+      layers: Record<string, Record<string, unknown>>,
+      name: string,
+    ) => {
+      const before = disk[name] ?? {};
+      const after = layers[name] ?? {};
+      return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
+        (key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]),
+      ).length;
+    };
+    // Files the page started editing while they matched the disk: putting a value back undoes them.
+    const pageEdited = new Set<string>();
     const send = async () => {
       const request = ++sequence;
       const version = document.version;
@@ -202,13 +265,17 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         const overrides = { ...sources };
         if (problem) overrides[problem.file] = problem.file.endsWith(".toml") ? "" : "{}\n";
         const effective = await readConfiguration(root, overrides);
+        // How many settings each side changes against the files on disk.
+        const disk = await configurationLayers(root);
+        const changes = (name: string) => differences(disk, layers, name);
         if (disposed || request !== sequence || version !== document.version)
           return;
         await panel.webview.postMessage({
           type: "state",
           name: path.basename(root.fsPath),
-          dirty: document.isDirty,
-          saving: historyPending !== undefined,
+          dirty: unsaved(),
+          saving,
+          unsaved: { git: changes(SHARED_FILE), user: changes(LOCAL_FILE) + pendingPreferences.size },
           fields: settingFields,
           sections: settingSections("local"),
           versions: {
@@ -217,7 +284,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
           },
           preferences: Object.fromEntries(settingFields.filter((field) => field.preference).map((field) => {
             const key = field.preference!;
-            return [field.key, { value: this.preferences.get(key), default: PREFERENCE_DEFAULTS[key], scope: this.preferences.scopeOf(key) }];
+            return [field.key, { value: preferences.get(key), default: PREFERENCE_DEFAULTS[key], scope: preferences.scopeOf(key) }];
           })),
           repository: layers[SHARED_FILE] ?? {},
           pyproject: layers["pyproject.toml"] ?? {},
@@ -244,8 +311,6 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       if (name === bound) return document;
       const uri = vscode.Uri.joinPath(root, name);
       const open = openDocument(name);
-      if (open?.isDirty)
-        throw new Error("Save or close " + name + " in the text editor first.");
       if (!open && (await readOptional(uri)) === undefined)
         await vscode.workspace.fs.writeFile(uri, Buffer.from(newFileText[name]));
       return open ?? (await vscode.workspace.openTextDocument(uri));
@@ -256,10 +321,11 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       if (!(await target.save()))
         throw new Error("Configuration was not saved.");
     };
-    // Both files are saved as they change.
+    // A change is made in the file's buffer and waits there for Save.
     const commit = async (name: string, key: string, value: unknown, remove: boolean) => {
       if (name === LOCAL_FILE) await ensureLocalIgnores(root);
       const target = await documentFor(name);
+      if (!target.isDirty) pageEdited.add(name);
       const text = updateSetting(target.getText(), name === LOCAL_FILE ? "local" : "shared", key, value, remove);
       const edit = new vscode.WorkspaceEdit();
       edit.replace(
@@ -269,7 +335,90 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       );
       if (!(await vscode.workspace.applyEdit(edit)))
         throw new Error("Configuration changed. Try again.");
-      await save(target);
+    };
+    // Saves both files and your preferences, then restarts the server when its settings changed.
+    const saveAll = async () => {
+      saving = true;
+      await send();
+      try {
+        const write = async () => {
+          for (const name of [SHARED_FILE, LOCAL_FILE]) {
+            const target = openDocument(name);
+            if (target?.isDirty) await save(target);
+          }
+          for (const [key, change] of [...pendingPreferences]) {
+            if (change.remove) await this.preferences.reset(key);
+            else await this.preferences.set(key, change.value as PreferenceValues[typeof key]);
+            pendingPreferences.delete(key);
+          }
+          parkedBefore = undefined;
+        };
+        if (!this.saveSettings) {
+          await write();
+          return;
+        }
+        let restarting = false;
+        try {
+          const restarted = await this.saveSettings(root, write, (step) => {
+            restarting = true;
+            post({ type: "restart", step });
+          });
+          if (restarted) post({ type: "restart", step: "done" });
+        } catch (error) {
+          if (!restarting) throw error;
+          post({ type: "restart", step: "failed", message: String(error) });
+        }
+      } finally {
+        saving = false;
+        await send();
+      }
+    };
+    // Puts both files back as they are on disk and drops the preferences and set-aside values changed since.
+    const revert = async (name: string) => {
+      const target = openDocument(name);
+      if (!target?.isDirty) return;
+      const text = (await readOptional(vscode.Uri.joinPath(root, name))) ?? newFileText[name];
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(
+        target.uri,
+        new vscode.Range(target.positionAt(0), target.positionAt(target.getText().length)),
+        text,
+      );
+      await vscode.workspace.applyEdit(edit);
+      // Writing what the disk holds already marks the buffer clean without changing the file.
+      const was = discarding;
+      discarding = true;
+      try {
+        await target.save();
+      } finally {
+        discarding = was;
+      }
+      pageEdited.delete(name);
+    };
+    // A setting changed and then changed back leaves the file as it was: it is not an unsaved change.
+    const settle = async () => {
+      const { layers } = await current();
+      const disk = await configurationLayers(root);
+      let settled = false;
+      for (const name of [...pageEdited]) {
+        if (!openDocument(name)?.isDirty) pageEdited.delete(name);
+        else if (differences(disk, layers, name) === 0) {
+          await revert(name);
+          settled = true;
+        }
+      }
+      return settled;
+    };
+    const discard = async () => {
+      discarding = true;
+      try {
+        for (const name of [SHARED_FILE, LOCAL_FILE]) await revert(name);
+        pendingPreferences.clear();
+        if (parkedBefore) await this.replaceParked(page.folder, parkedBefore);
+        parkedBefore = undefined;
+      } finally {
+        discarding = false;
+      }
     };
     // The values the files hold now, as the page saw them.
     const current = async () => {
@@ -287,7 +436,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       if (field?.preference) {
         const error = validatePreference(field.preference, value);
         if (error) throw new Error(error);
-        await this.preferences.set(field.preference, value as PreferenceValues[typeof field.preference]);
+        preferences.set(field.preference, value);
       } else await commit(LOCAL_FILE, key, value, false);
       await this.setParked(page.folder, key, undefined);
     };
@@ -310,137 +459,27 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
           }
           if (!vscode.workspace.isTrusted)
             throw new Error("Trust the workspace before editing settings.");
-          const side: Side = data.side === "git" ? "git" : "user";
-          if (data.type === "openProblem") {
-            const result = await readConfigurationState(root, { [bound]: document.getText() });
-            if (result.state === "invalid") await openConfigurationProblem(root, result.problem);
-          } else if (data.type === "source") {
-            const name = data.file === LOCAL_FILE ? LOCAL_FILE : SHARED_FILE;
-            const uri = vscode.Uri.joinPath(root, name);
-            if (name === LOCAL_FILE) await ensureLocalIgnores(root);
-            if ((await readOptional(uri)) === undefined && !openDocument(name))
-              await vscode.workspace.fs.writeFile(uri, Buffer.from(newFileText[name]));
-            await vscode.commands.executeCommand("vscode.openWith", uri, "default");
-          } else if (data.type === "browse") {
-            const selection = await vscode.window.showOpenDialog({
-              title: "Select application executable",
-              filters: { Applications: ["exe"] },
-              canSelectMany: false,
-              defaultUri: root,
-            });
-            if (selection?.[0]) {
-              pendingKey = "app.path";
-              await commit(
-                fileOf(side),
-                "app.path",
-                side === "user"
-                  ? selection[0].fsPath
-                  : repositoryPath(root.fsPath, selection[0].fsPath),
-                false,
-              );
-              if (side === "user") await this.setParked(page.folder, "app.path", undefined);
-              await panel.webview.postMessage({ type: "committed", key: "app.path" });
-              await send();
-            }
-          } else if (data.type === "chooseCompanions" && this.chooseCompanions) {
-            const { layers, effective } = await current();
-            // Git starts from its own list, not from your override of it.
-            const own = layers[SHARED_FILE]?.["app.companions"] ?? layers["pyproject.toml"]?.["app.companions"];
-            const chosen = await this.chooseCompanions(root, {
-              ...effective,
-              "app.companions": side === "user" ? effective["app.companions"] : (own ?? []),
-            });
-            if (!chosen || disposed) return;
-            pendingKey = "app.companions";
-            if (side === "user") {
-              const sources: Record<string, string> = { [LOCAL_FILE]: "{}\n" };
-              const shared = await textOf(SHARED_FILE);
-              if (shared !== undefined) sources[SHARED_FILE] = shared;
-              const inherited = await readConfiguration(root, sources);
-              const value = userCompanionsSetting(chosen, companionList(inherited["app.companions"]));
-              await commit(LOCAL_FILE, "app.companions", value ?? [], value === undefined);
-              await this.setParked(page.folder, "app.companions", undefined);
-            } else await commit(SHARED_FILE, "app.companions", chosen.length ? chosen : [], !chosen.length);
-            await panel.webview.postMessage({ type: "committed", key: "app.companions" });
+          if (data.type === "save") {
+            await saveAll();
+            return;
+          }
+          if (data.type === "discard") {
+            await discard();
             await send();
-          } else if (
-            data.type === "change" &&
-            typeof data.key === "string" &&
-            typeof data.remove === "boolean"
-          ) {
-            pendingKey = data.key;
-            const field = settingFields.find((item) => item.key === data.key && item.preference);
-            if (field?.preference) {
-              const key = field.preference;
-              if (data.remove) await this.preferences.reset(key);
-              else {
-                const error = validatePreference(key, data.value);
-                if (error) {
-                  await panel.webview.postMessage({ type: "error", message: error, key: data.key });
-                  return;
-                }
-                await this.preferences.set(key, data.value as PreferenceValues[typeof key]);
-                await this.setParked(page.folder, data.key, undefined);
-              }
-              await panel.webview.postMessage({ type: "committed", key: data.key });
-              await send();
-              return;
-            }
-            if (stale(fileOf(side), data.versions)) {
-              await send();
-              throw new Error(
-                "Settings changed. Review the refreshed page and try again.",
-              );
-            }
-            await commit(fileOf(side), data.key, data.value, data.remove);
-            if (side === "user" && !data.remove) await this.setParked(page.folder, data.key, undefined);
-            await panel.webview.postMessage({ type: "committed", key: data.key });
-            await send();
-          } else if ((data.type === "use" || data.type === "clear") && typeof data.key === "string") {
-            pendingKey = data.key;
-            const field = settingFields.find((item) => item.key === data.key);
-            if (!field) return;
-            const key = field.key;
-            const { layers, effective } = await current();
-            const inFile = (name: string) => Object.hasOwn(layers[name] ?? {}, key);
-            const mine = field.preference
-              ? (this.preferences.scopeOf(field.preference) ? this.preferences.get(field.preference) : undefined)
-              : layers[LOCAL_FILE]?.[key];
-            // Sets your value aside, so it comes back when you use yours again.
-            const putMineAside = async () => {
-              if (mine === undefined) return;
-              await this.setParked(page.folder, key, mine);
-              if (field.preference) await this.preferences.reset(field.preference);
-              else await commit(LOCAL_FILE, key, undefined, true);
-            };
-            if (data.type === "use" && side === "git") {
-              if (field.localOnly || field.preference) throw new Error("This setting is yours only: it can't be kept in Git.");
-              // Git keeps what is in use now when it has no value of its own.
-              if (!inFile(SHARED_FILE) && !inFile("pyproject.toml")) {
-                const value = effective[key] ?? field.default;
-                if (value === undefined) throw new Error("Enter a value first.");
-                await commit(SHARED_FILE, key, value, false);
-              }
-              await putMineAside();
-            } else if (data.type === "use") {
-              if (field.repositoryOnly) throw new Error("This setting is decided for the whole repository, in Git.");
-              const parked = this.parkedFor(page.folder)[key];
-              const value = parked !== undefined
-                ? parked
-                : field.preference ? this.preferences.get(field.preference) : (effective[key] ?? field.default);
-              if (value === undefined) throw new Error("Enter a value first.");
-              await setMine(key, value);
-            } else if (side === "git") {
-              if (!inFile(SHARED_FILE))
-                throw new Error("This value is set in pyproject.toml. Remove it from [tool.wintestkit] there.");
-              await commit(SHARED_FILE, key, undefined, true);
-            } else {
-              if (mine === undefined && inFile("wintestkit.local.toml"))
-                throw new Error("This value is set in wintestkit.local.toml. Remove it there.");
-              await putMineAside();
-            }
-            await panel.webview.postMessage({ type: "committed", key });
-            await send();
+            return;
+          }
+          if (data.type === "showLog") {
+            await vscode.commands.executeCommand("wintestkit.showOutput");
+            return;
+          }
+          // The set-aside values a Discard would go back to: those of the last save.
+          const editing = ["browse", "chooseCompanions", "change", "use", "clear"].includes(String(data.type));
+          if (editing && (parkedBefore === undefined || !unsaved()))
+            parkedBefore = this.parkedFor(page.folder);
+          try {
+            await handle(data);
+          } finally {
+            if (editing && !disposed && (await settle())) await send();
           }
         })
         .catch((error) => {
@@ -451,57 +490,155 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
           });
         });
     });
-    // Undo and redo rewrite the buffer without going through commit, which would leave the file
-    // unsaved; save them as well so the page and the file never disagree. A buffer that no longer
-    // parses stays unsaved and the page reports the error.
-    // VS Code can still report the document as clean in the change event for the first edit after a
-    // save, and announces the dirty state in a following event, so the step stays pending until
-    // the document is dirty (or a moment has passed, when the undo returned it to the saved state).
-    // The page shows "Saving" for as long as a step is pending.
-    const saveHistoryStep = () => {
-      queue = queue.then(async () => {
-        if (disposed || historyPending === undefined || !document.isDirty) {
+    // A change from the page, made in the files' buffers or your pending preferences.
+    const handle = async (data: Record<string, unknown>) => {
+      const side: Side = data.side === "git" ? "git" : "user";
+      if (data.type === "openProblem") {
+        const result = await readConfigurationState(root, { [bound]: document.getText() });
+        if (result.state === "invalid") await openConfigurationProblem(root, result.problem);
+      } else if (data.type === "source") {
+        const name = data.file === LOCAL_FILE ? LOCAL_FILE : SHARED_FILE;
+        const uri = vscode.Uri.joinPath(root, name);
+        if (name === LOCAL_FILE) await ensureLocalIgnores(root);
+        if ((await readOptional(uri)) === undefined && !openDocument(name))
+          await vscode.workspace.fs.writeFile(uri, Buffer.from(newFileText[name]));
+        await vscode.commands.executeCommand("vscode.openWith", uri, "default");
+      } else if (data.type === "browse") {
+        const selection = await vscode.window.showOpenDialog({
+          title: "Select application executable",
+          filters: { Applications: ["exe"] },
+          canSelectMany: false,
+          defaultUri: root,
+        });
+        if (selection?.[0]) {
+          pendingKey = "app.path";
+          await commit(
+            fileOf(side),
+            "app.path",
+            side === "user"
+              ? selection[0].fsPath
+              : repositoryPath(root.fsPath, selection[0].fsPath),
+            false,
+          );
+          if (side === "user") await this.setParked(page.folder, "app.path", undefined);
+          await panel.webview.postMessage({ type: "committed", key: "app.path" });
+          await send();
+        }
+      } else if (data.type === "chooseCompanions" && this.chooseCompanions) {
+        const { layers, effective } = await current();
+        // Git starts from its own list, not from your override of it.
+        const own = layers[SHARED_FILE]?.["app.companions"] ?? layers["pyproject.toml"]?.["app.companions"];
+        const chosen = await this.chooseCompanions(root, {
+          ...effective,
+          "app.companions": side === "user" ? effective["app.companions"] : (own ?? []),
+        });
+        if (!chosen || disposed) return;
+        pendingKey = "app.companions";
+        if (side === "user") {
+          const sources: Record<string, string> = { [LOCAL_FILE]: "{}\n" };
+          const shared = await textOf(SHARED_FILE);
+          if (shared !== undefined) sources[SHARED_FILE] = shared;
+          const inherited = await readConfiguration(root, sources);
+          const value = userCompanionsSetting(chosen, companionList(inherited["app.companions"]));
+          await commit(LOCAL_FILE, "app.companions", value ?? [], value === undefined);
+          await this.setParked(page.folder, "app.companions", undefined);
+        } else await commit(SHARED_FILE, "app.companions", chosen.length ? chosen : [], !chosen.length);
+        await panel.webview.postMessage({ type: "committed", key: "app.companions" });
+        await send();
+      } else if (
+        data.type === "change" &&
+        typeof data.key === "string" &&
+        typeof data.remove === "boolean"
+      ) {
+        pendingKey = data.key;
+        const field = settingFields.find((item) => item.key === data.key && item.preference);
+        if (field?.preference) {
+          const key = field.preference;
+          if (data.remove) preferences.reset(key);
+          else {
+            const error = validatePreference(key, data.value);
+            if (error) {
+              await panel.webview.postMessage({ type: "error", message: error, key: data.key });
+              return;
+            }
+            preferences.set(key, data.value);
+            await this.setParked(page.folder, data.key, undefined);
+          }
+          await panel.webview.postMessage({ type: "committed", key: data.key });
           await send();
           return;
         }
-        clearTimeout(historyPending);
-        historyPending = undefined;
-        let failure: unknown;
-        try {
-          if (vscode.workspace.isTrusted) await save(document);
-        } catch (error) {
-          failure = error;
+        if (stale(fileOf(side), data.versions)) {
+          await send();
+          throw new Error(
+            "Settings changed. Review the refreshed page and try again.",
+          );
         }
+        await commit(fileOf(side), data.key, data.value, data.remove);
+        if (side === "user" && !data.remove) await this.setParked(page.folder, data.key, undefined);
+        await panel.webview.postMessage({ type: "committed", key: data.key });
         await send();
-        // After the refresh: the state message would otherwise replace the error.
-        if (failure !== undefined)
-          void panel.webview.postMessage({
-            type: "error",
-            message: String(failure),
-          });
-      });
+      } else if ((data.type === "use" || data.type === "clear") && typeof data.key === "string") {
+        pendingKey = data.key;
+        const field = settingFields.find((item) => item.key === data.key);
+        if (!field) return;
+        const key = field.key;
+        const { layers, effective } = await current();
+        const inFile = (name: string) => Object.hasOwn(layers[name] ?? {}, key);
+        const mine = field.preference
+          ? (preferences.scopeOf(field.preference) ? preferences.get(field.preference) : undefined)
+          : layers[LOCAL_FILE]?.[key];
+        // Sets your value aside, so it comes back when you use yours again.
+        const putMineAside = async () => {
+          if (mine === undefined) return;
+          await this.setParked(page.folder, key, mine);
+          if (field.preference) preferences.reset(field.preference);
+          else await commit(LOCAL_FILE, key, undefined, true);
+        };
+        if (data.type === "use" && side === "git") {
+          if (field.localOnly || field.preference) throw new Error("This setting is yours only: it can't be kept in Git.");
+          // Git keeps what is in use now when it has no value of its own.
+          if (!inFile(SHARED_FILE) && !inFile("pyproject.toml")) {
+            const value = effective[key] ?? field.default;
+            if (value === undefined) throw new Error("Enter a value first.");
+            await commit(SHARED_FILE, key, value, false);
+          }
+          await putMineAside();
+        } else if (data.type === "use") {
+          if (field.repositoryOnly) throw new Error("This setting is decided for the whole repository, in Git.");
+          const parked = this.parkedFor(page.folder)[key];
+          const value = parked !== undefined
+            ? parked
+            : field.preference ? preferences.get(field.preference) : (effective[key] ?? field.default);
+          if (value === undefined) throw new Error("Enter a value first.");
+          await setMine(key, value);
+        } else if (side === "git") {
+          if (!inFile(SHARED_FILE))
+            throw new Error("This value is set in pyproject.toml. Remove it from [tool.wintestkit] there.");
+          await commit(SHARED_FILE, key, undefined, true);
+        } else {
+          if (mine === undefined && inFile("wintestkit.local.toml"))
+            throw new Error("This value is set in wintestkit.local.toml. Remove it there.");
+          await putMineAside();
+        }
+        await panel.webview.postMessage({ type: "committed", key });
+        await send();
+      }
     };
     const ours = (uri: vscode.Uri) => sameFile(uri, SHARED_FILE) || sameFile(uri, LOCAL_FILE);
+    // Undo and redo change the buffer like any edit: the page shows it, and it waits for Save.
     const changed = vscode.workspace.onDidChangeTextDocument((event) => {
-      if (event.document.uri.toString() !== document.uri.toString()) {
-        if (ours(event.document.uri)) void send();
+      if (event.document.uri.toString() === document.uri.toString() || ours(event.document.uri)) void send();
+    });
+    // Saving either file another way (Ctrl+S, or VS Code's own Auto Save) saves the rest with it.
+    const saved = vscode.workspace.onDidSaveTextDocument((target) => {
+      if (saving || discarding || !ours(target.uri)) {
+        void send();
         return;
       }
-      if (
-        event.reason === vscode.TextDocumentChangeReason.Undo ||
-        event.reason === vscode.TextDocumentChangeReason.Redo
-      ) {
-        if (historyPending !== undefined) clearTimeout(historyPending);
-        historyPending = setTimeout(() => {
-          historyPending = undefined;
-          void send();
-        }, 500);
-      }
-      if (historyPending !== undefined) saveHistoryStep();
-      else void send();
-    });
-    const saved = vscode.workspace.onDidSaveTextDocument(() => {
-      void send();
+      queue = queue
+        .then(() => (vscode.workspace.isTrusted ? saveAll() : send()))
+        .catch((error) => post({ type: "error", message: String(error) }));
     });
     // The other files can change on disk: pyproject.toml, the TOML overrides, or a file edited elsewhere.
     const watcher = vscode.workspace.createFileSystemWatcher(
@@ -517,12 +654,26 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       preferenceChanged.dispose();
       disposed = true;
       sequence++;
-      if (historyPending !== undefined) clearTimeout(historyPending);
       receive.dispose();
       changed.dispose();
       saved.dispose();
       for (const item of watched) item.dispose();
       watcher.dispose();
+      // VS Code asks about this page's own file; the other file and your preferences are asked here.
+      queue = queue
+        .then(async () => {
+          const other = bound === SHARED_FILE ? LOCAL_FILE : SHARED_FILE;
+          if (!openDocument(other)?.isDirty && !pendingPreferences.size) return;
+          const choice = await vscode.window.showWarningMessage(
+            "Save your WinTestKit settings changes?",
+            { modal: true, detail: "Project settings was closed with changes that aren't saved yet." },
+            "Save",
+            "Don't Save",
+          );
+          if (choice === "Save") await saveAll();
+          else await discard();
+        })
+        .catch((error) => void vscode.window.showErrorMessage(String(error)));
     });
   }
 }

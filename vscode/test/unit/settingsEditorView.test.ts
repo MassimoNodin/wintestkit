@@ -23,6 +23,8 @@ interface Layers {
   preferences?: Record<string, { value?: unknown; scope?: string }>;
   problem?: Record<string, unknown>;
   dirty?: boolean;
+  saving?: boolean;
+  unsaved?: { git: number; user: number };
   focus?: string;
 }
 
@@ -90,9 +92,15 @@ describe("project settings page", () => {
     expect(view.status("timeout").className).toBe("badge user");
     expect(view.status("app.args").textContent).toBe("User Setting");
     expect(view.status("slow_mo_ms").textContent).toBe("User Setting");
-    expect(view.status("backend").textContent).toBe("App default");
-    expect(view.status("object_previews_share").textContent).toBe("Set in Git");
-    expect(view.status("inspector.writes.allow").textContent).toBe("App default");
+    // Where Git sets nothing the value is yours, at the default.
+    expect(view.status("backend").textContent).toBe("User Setting");
+    expect(view.status("backend").className).toBe("badge user");
+    expect(view.must("backend-row").className).toBe("setting tone-user");
+    expect(view.status("object_previews_share").textContent).toBe("Follows Git");
+    // A setting only Git decides, which Git leaves unset, is dulled.
+    expect(view.status("inspector.writes.allow").textContent).toBe("Not set in Git");
+    expect(view.must("inspector.writes.allow-row").classList.contains("unset")).toBe(true);
+    expect(view.must("backend-row").classList.contains("unset")).toBe(false);
     expect(view.status("codeLens.mode").textContent).toBe("User Setting · this workspace");
   });
 
@@ -109,22 +117,27 @@ describe("project settings page", () => {
       parked: { "app.process": "Other.exe" },
     });
     expect(view.slot("timeout", "git").className).toBe("slot git stored");
-    expect(view.slot("timeout", "user").className).toBe("slot user on clear");
+    expect(view.slot("timeout", "user").className).toBe("slot user on");
     expect(view.slot("app.process", "git").className).toBe("slot git on clear");
     // Your value set aside while you follow Git.
     expect(view.slot("app.process", "user").className).toBe("slot user stored");
     expect(view.slot("backend", "git").className).toBe("slot git unset");
+    // Your side is lit at the default; there is nothing to go back to.
+    expect(view.slot("backend", "user").className).toBe("slot user on");
+    expect(view.slot("backend", "user").getAttribute("data-tip")).toBeNull();
+    expect(view.slot("backend", "user").title).toContain("User Setting: the default");
     expect(view.slot("app.cwd", "git").className).toBe("slot na");
     expect(view.slot("app.cwd", "git").textContent).toBe("–");
     expect(view.slot("inspector.writes.allow", "user").className).toBe("slot na");
     expect(view.slot("reports.keep", "git").className).toBe("slot na");
-    expect(view.must("legend").textContent).toBe("User setGit setGit set but overriddenNot set–Not available");
+    expect(view.must("legend").textContent).toBe("User setGit setUser set but Git in useGit set but overridden–Not available");
     // The slots come first in each row, and the row is washed in the colour of the value in use.
     expect(view.must("timeout-row").firstElementChild!.className).toBe("slots");
     expect(view.must("timeout-row").className).toBe("setting tone-user");
     expect(view.must("app.process-row").className).toBe("setting tone-git");
-    expect(view.must("app.cwd-row").className).toBe("setting");
-    expect(view.must("backend-row").className).toBe("setting");
+    // A default is your User Setting, so its row is washed blue too.
+    expect(view.must("app.cwd-row").className).toBe("setting tone-user");
+    expect(view.must("backend-row").className).toBe("setting tone-user");
   });
 
   it("edits the side in use: Git when following it, yours when overriding or only the default applies", () => {
@@ -151,7 +164,7 @@ describe("project settings page", () => {
     expect(view.status("timeout").textContent).toBe("Follows Git");
     expect(view.must<HTMLInputElement>("timeout").value).toBe("15");
     expect(view.must("timeout-row").classList.contains("pending")).toBe(true);
-    expect(view.slot("timeout", "user").title).toBe("Saving…");
+    expect(view.slot("timeout", "user").title).toBe("Updating…");
     view.slot("timeout", "user").click();
     expect(view.last()).toEqual({ type: "use", side: "git", key: "timeout" });
     view.emit({ type: "committed", key: "timeout" });
@@ -184,20 +197,32 @@ describe("project settings page", () => {
 
   it("removes your value at once, and says what is used instead", () => {
     const view = boot({ repository: { timeout: 15 }, user: { timeout: 30, slow_mo_ms: 250 } });
-    expect(view.slot("timeout", "user").getAttribute("data-tip")).toBe("Remove the User Setting and use Git");
-    expect(view.slot("slow_mo_ms", "user").getAttribute("data-tip")).toBe("Remove the User Setting and use the app default");
+    // An arrow beside the name takes your value back to the default; the slot stays as it is.
+    expect(view.must("timeout-reset").title).toBe("Return to default");
+    expect(view.must("slow_mo_ms-reset").title).toBe("Return to default");
+    expect(view.must("slow_mo_ms-reset").getAttribute("aria-label")).toMatch(/^Return to default: /);
+    expect(view.slot("slow_mo_ms", "user").hasAttribute("data-tip")).toBe(false);
+    expect(view.slot("slow_mo_ms", "user").querySelector(".cross")).toBeNull();
+    // Nothing to take back where Git or the default is in use.
+    expect(view.doc.getElementById("backend-reset")).toBeNull();
     view.slot("slow_mo_ms", "user").click();
+    expect(view.last()).not.toEqual({ type: "clear", side: "user", key: "slow_mo_ms" });
+    view.must("slow_mo_ms-reset").click();
     expect(view.last()).toEqual({ type: "clear", side: "user", key: "slow_mo_ms" });
+    // Where Git sets a value, yours becomes the default and still comes first.
+    const other = boot({ repository: { timeout: 15 }, user: { timeout: 30 } });
+    other.must("timeout-reset").click();
+    expect(other.last()).toMatchObject({ type: "change", side: "user", key: "timeout", value: 10, remove: false });
   });
 
   it("asks before removing a Git value", () => {
     const view = boot({ repository: { "app.close_existing": true } });
     const dialog = view.must("confirm");
-    expect(view.slot("app.close_existing", "git").getAttribute("data-tip")).toBe("Remove the Git value and use the app default");
+    expect(view.slot("app.close_existing", "git").getAttribute("data-tip")).toBe("Remove the Git value and use the default");
     view.slot("app.close_existing", "git").click();
     expect(dialog.hasAttribute("open")).toBe(true);
     expect(view.must("confirm-text").textContent).toBe(
-      "Close running copy before launch will be deleted from wintestkit.yaml for everyone. The app default (false) will be used.",
+      "Close running copy before launch will be deleted from wintestkit.yaml for everyone. The default (false) will be used.",
     );
     expect(view.doc.activeElement?.id).toBe("confirm-cancel");
     view.must("confirm-cancel").click();
@@ -253,7 +278,6 @@ describe("project settings page", () => {
     view.change("timeout", "20");
     view.change("timeout", "25");
     expect(view.posts.filter((post) => post.type === "change")).toHaveLength(1);
-    expect(view.must("saving").hidden).toBe(false);
     // Any reply ends the page-wide wait, but this setting stays held until its save is confirmed.
     view.emit(state({ user: { timeout: 20 } }));
     view.change("timeout", "25");
@@ -390,5 +414,83 @@ describe("project settings page", () => {
     expect(css).toContain("@keyframes arrive");
     expect(css).toMatch(/prefers-reduced-motion[\s\S]*\.slots > \.slot\.arrive/);
     expect(css).not.toContain("8b5cf6");
+  });
+
+  it("shows unsaved changes in a bar along the bottom, counted for Git and for you", () => {
+    const view = boot();
+    expect(view.must("unsaved").hidden).toBe(true);
+    view.emit(state({ dirty: true, unsaved: { git: 1, user: 2 } }));
+    expect(view.must("unsaved").hidden).toBe(false);
+    expect(view.must("unsaved-count").textContent).toBe("3 unsaved changes");
+    const chips = [...view.must("unsaved-where").querySelectorAll(".unsaved-chip")];
+    expect(chips.map((chip) => chip.textContent)).toEqual(["1 Git", "2 User"]);
+    expect(chips.map((chip) => chip.querySelector("svg") !== null)).toEqual([true, true]);
+    view.emit(state({ dirty: true, unsaved: { git: 0, user: 1 } }));
+    expect(view.must("unsaved-count").textContent).toBe("1 unsaved change");
+    expect(view.must("unsaved-where").textContent).toBe("1 User");
+  });
+
+  it("saves with the button or Ctrl+S, and discards with Discard", () => {
+    const view = boot({ dirty: true, unsaved: { git: 1, user: 0 } });
+    view.must("unsaved-save").click();
+    expect(view.last()).toEqual({ type: "save" });
+    view.doc.dispatchEvent(new view.dom.window.KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    expect(view.posts.filter((post) => post.type === "save")).toHaveLength(2);
+    view.must("unsaved-discard").click();
+    expect(view.last()).toEqual({ type: "discard" });
+    // While saving, both buttons wait.
+    view.emit(state({ dirty: true, saving: true, unsaved: { git: 1, user: 0 } }));
+    expect(view.must<HTMLButtonElement>("unsaved-save").disabled).toBe(true);
+    expect(view.must("unsaved-save").textContent).toContain("Saving…");
+    view.must("unsaved-save").click();
+    expect(view.posts.filter((post) => post.type === "save")).toHaveLength(2);
+  });
+
+  it("does not save with Ctrl+S when nothing changed", () => {
+    const view = boot();
+    view.doc.dispatchEvent(new view.dom.window.KeyboardEvent("keydown", { key: "s", ctrlKey: true }));
+    expect(view.posts.some((post) => post.type === "save")).toBe(false);
+  });
+
+  it("holds the page while the server restarts and lets go once it is ready", async () => {
+    const view = boot({ dirty: true, unsaved: { git: 1, user: 0 } });
+    const restart = view.must("restart");
+    view.emit({ type: "restart", step: "stopping" });
+    expect(restart.hidden).toBe(false);
+    expect(view.must("fields").hasAttribute("inert")).toBe(true);
+    expect(view.must("restart-saved").className).toBe("ok");
+    expect(view.must("restart-stopping").className).toBe("run");
+    view.emit({ type: "restart", step: "starting" });
+    expect(view.must("restart-stopping").className).toBe("ok");
+    expect(view.must("restart-starting").className).toBe("run");
+    view.emit({ type: "restart", step: "done" });
+    expect(view.must("restart-starting").className).toBe("ok");
+    expect(view.must("restart-title").textContent).toBe("Ready");
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    expect(restart.hidden).toBe(true);
+    expect(view.must("fields").hasAttribute("inert")).toBe(false);
+  });
+
+  it("keeps the card up with the log when the server doesn't start", () => {
+    const view = boot();
+    view.emit({ type: "restart", step: "stopping" });
+    view.emit({ type: "restart", step: "starting" });
+    view.emit({ type: "restart", step: "failed", message: "Error: python exited." });
+    expect(view.must("restart-title").textContent).toBe("The server didn't start");
+    expect(view.must("restart-text").textContent).toContain("python exited");
+    expect(view.must("restart-starting").className).toBe("bad");
+    expect((view.must("restart").querySelector(".restart-actions") as HTMLElement).hidden).toBe(false);
+    view.must("restart-log").click();
+    expect(view.last()).toEqual({ type: "showLog" });
+  });
+
+  it("never shows your slot as empty: with no value of yours it offers the default", () => {
+    const view = boot({ repository: { "app.process": "Orders.exe", timeout: 30 } });
+    expect(view.slot("app.process", "user").className).toBe("slot user stored");
+    expect(view.slot("app.process", "user").title).toBe("User Setting · use it instead of Git");
+    expect(view.slot("timeout", "user").className).toBe("slot user stored");
+    expect(view.slot("timeout", "user").title).toMatch(/^User Setting: the default, .+ · use it instead of Git$/);
+    // Git can still be empty.
+    expect(view.slot("backend", "git").className).toBe("slot git unset");
   });
 });

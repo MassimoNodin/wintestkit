@@ -82,7 +82,10 @@ export type SpyResponse =
   /** A group the user opened or folded in the other view, for the selected object `nodeId`. */
   | { type: "disclosure"; nodeId: string; name: Disclosure; open: boolean }
   | { type: "helperReadResult"; nodeId: string; name: string; value?: string | boolean | null; error?: string }
-  | { type: "compatibilityBlocked"; message: string; label: string }
+  /** WinTestKit is too old for Spy: why, and the button that upgrades it (busy while an install runs). */
+  | { type: "compatibilityBlocked"; message: string; label: string; busy: boolean }
+  /** An install of WinTestKit started or ended, so the upgrade button shows "Installing…" only while one runs. */
+  | { type: "packageInstalling"; busy: boolean }
   /** Whether the Properties view is visible and ready, so it shows the selected object instead of Spy. */
   | { type: "propertiesVisibility"; visible: boolean }
   /** Open Properties could not reveal the view; Spy keeps showing the selected object. */

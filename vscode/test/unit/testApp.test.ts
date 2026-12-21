@@ -90,13 +90,9 @@ const ids = (model: ReturnType<typeof build>) =>
   model.tiles.map((tile) => tile.id);
 
 describe("Test Target tiles", () => {
-  // Only the package step keeps the install action on the strip; every other step clears it the same way.
   it.each(["interpreter", "package"] as const)(
     "shows only interpreter and initialization before a project exists on the %s step", (step) => {
-      const strip = {
-        state: "ok" as const, text: "wintestkit 0.1.1",
-        action: { id: "installPackage" as const, label: "Install selected wheel" },
-      };
+      const strip = { state: "ok" as const, text: "wintestkit 0.1.1" };
       const model = buildTestAppModel({
         trusted: true, interpreter: { name: "Python", path: "C:/python.exe", strip },
         tour: {
@@ -106,17 +102,13 @@ describe("Test Target tiles", () => {
       });
       expect(model.kind).toBe("app");
       expect(ids(model)).toEqual(["interpreter"]);
-      expect(model.tiles[0].strip).toMatchObject({ state: "ok", text: "wintestkit 0.1.1" });
-      expect(model.tiles[0].strip?.action).toEqual(step === "package" ? strip.action : undefined);
+      expect(model.tiles[0].strip).toEqual(strip);
       expect(model.tiles[0].disabled).toBeUndefined();
     },
   );
   it.each(["interpreter", "package"] as const)(
     "keeps normal tiles and status while showing only the %s step's setup extras", (step) => {
-      const strip = {
-        state: "ok" as const, text: "wintestkit 0.1.1", tooltip: "Installed package",
-        action: { id: "installPackage" as const, label: "Install selected wheel" },
-      };
+      const strip = { state: "ok" as const, text: "wintestkit 0.1.1", tooltip: "Installed package" };
       const input = {
         interpreter: { name: "Python", version: "3.14.7", path: "C:/python.exe", strip },
         tour: {
@@ -127,8 +119,7 @@ describe("Test Target tiles", () => {
       const model = build(launchable, { running: false }, input);
       expect(ids(model)).toEqual(["interpreter", "app", "mode", "launch"]);
       expect(model.tiles[0]).toMatchObject({ title: "Python", subtitle: "Python 3.14.7" });
-      expect(model.tiles[0].strip).toMatchObject({ state: "ok", text: "wintestkit 0.1.1", tooltip: "Installed package" });
-      expect(model.tiles[0].strip?.action).toEqual(step === "package" ? strip.action : undefined);
+      expect(model.tiles[0].strip).toEqual(strip);
       expect(build(launchable, { running: false }, { ...input, tour: undefined }).tiles[0].strip).toEqual(strip);
     },
   );
@@ -354,7 +345,7 @@ describe("Test Target tiles", () => {
     const model = build(launchable, { running: false }, { tour });
     expect(model.tour).toBe(tour);
     expect(ids(model)).toEqual(["interpreter", "app", "mode", "launch"]);
-    expect(model.resume).toBeUndefined();
+    expect(model.message).toBeUndefined();
     const early = buildTestAppModel({ trusted: true, tour });
     expect(early.tour).toBe(tour);
     expect(early.tiles.map((tile) => tile.id)).toEqual(["interpreter"]);
@@ -365,11 +356,20 @@ describe("Test Target tiles", () => {
       expect(parseTestAppMessage({ type: "tour", action })).toBeUndefined();
     expect(parseTestAppMessage({ type: "tour", action: "rm -rf" })).toBeUndefined();
   });
-  it("offers to resume the guided setup when it was closed with something left to do", () => {
-    const model = build(launchable, { running: false }, { resumable: true });
-    expect(model.resume).toMatchObject({ action: { id: "resumeSetup", label: "Resume setup" } });
-    expect(build(launchable, { running: false }).resume).toBeUndefined();
-    expect(parseTestAppMessage({ type: "tile", id: "resumeSetup" })).toEqual({ type: "tile", id: "resumeSetup" });
+  it("has no Resume setup: Open Setup Guide brings the checklist back", () => {
+    expect(JSON.stringify(build(launchable, { running: false }))).not.toContain("resume");
+    expect(parseTestAppMessage({ type: "tile", id: "resumeSetup" })).toBeUndefined();
+  });
+  it("shows a problem found after setup in the box, with its step's buttons, and never beside the checklist", () => {
+    const issue = {
+      step: "app" as const, tone: "error" as const, text: "The app chosen for this project can't be found. Choose it again.",
+      actions: [{ id: "browseApp" as const, label: "Browse for .exe", tour: true }, { id: "pickRunningApp" as const, label: "Pick a running app", tour: true }],
+      details: ["Demo.exe not found."],
+    };
+    const model = build(launchable, { running: false, failure: { action: "launch", message: "timed out", at: 1 } }, { issue });
+    expect(model.message).toEqual({ tone: "error", text: issue.text, actions: issue.actions, details: issue.details });
+    const tour = { step: "app" as const, phase: "setup" as const, kind: "attention" as const, title: "x", text: "y", checklist: { title: "x", done: 4, total: 7, rows: [] }, lit: [], panel: false, buttons: [], canBack: false, canNext: false };
+    expect(build(launchable, { running: false }, { issue, tour }).message).toBeUndefined();
   });
   it("is a single Enable button, and nothing else, until the workspace is enabled", () => {
     const model = buildTestAppModel({
@@ -386,17 +386,16 @@ describe("Test Target tiles", () => {
     expect(parseTestAppMessage({ type: "tile", id: "enable" })).toEqual({ type: "tile", id: "enable" });
     expect(build(launchable, { running: false }, { enabled: true }).kind).toBe("app");
   });
-  it("is the interpreter and a Resume button while setup is not done and the guide is closed", () => {
+  it("is the interpreter and the setup box while WinTestKit cannot work and the checklist is not shown", () => {
     const blocker = { title: "The wintestkit package", detail: "It is not installed in C:/py/python.exe" };
-    const model = buildTestAppModel({ blocker, trusted: true, project, config: launchable, lastRun: { passed: 1, failed: 0, at: 1 } });
+    const issue = {
+      step: "package" as const, tone: "warn" as const, text: "venv doesn't have WinTestKit yet. Install it, or choose another Python.",
+      actions: [{ id: "installPackage" as const, label: "Install WinTestKit" }, { id: "interpreter" as const, label: "Choose Python" }], details: [],
+    };
+    const model = buildTestAppModel({ blocker, issue, trusted: true, project, config: launchable, lastRun: { passed: 1, failed: 0, at: 1 } });
     expect(model.kind).toBe("blocked");
-    expect(model.tiles.map((tile) => tile.id)).toEqual(["interpreter", "resumeSetup", "saveDiagnostics"]);
-    expect(model.tiles[1]).toMatchObject({
-      title: "Resume setup",
-      subtitle: "The wintestkit package needs attention",
-      tooltip: blocker.detail,
-    });
-    expect(model.message).toBeUndefined();
+    expect(model.tiles.map((tile) => tile.id)).toEqual(["interpreter", "saveDiagnostics"]);
+    expect(model.message).toEqual({ tone: "warn", text: issue.text, actions: issue.actions, details: undefined });
     expect(model.lastRun).toBeUndefined();
     // With the tour showing there is no need for the button: the tour is the way forward.
     const touring = buildTestAppModel({
@@ -717,11 +716,29 @@ describe("Test Target messages and manifest", () => {
     });
     const problem = compatibilityProblem(health.package.issue ?? packageCompatibility("0.1.1rc1")!, { python: "venv", path: "C:/py/python.exe" });
     const setup = { health, installer: { busy: false }, interpreterName: "venv", problem, onDidChange: () => ({ dispose() {} }) };
-    const view = new TestAppView({ onDidChange: () => ({ dispose() {} }), all: [] } as never, { onDidChangeApplication: () => ({ dispose() {} }) } as never, {} as never, {} as never, undefined, setup as never);
+    const projects: { root: { fsPath: string } }[] = [];
+    const server = { problem: undefined as unknown };
+    const view = new TestAppView({ onDidChange: () => ({ dispose() {} }), all: projects } as never, { onDidChangeApplication: () => ({ dispose() {} }) } as never, { problem: () => server.problem } as never, {} as never, undefined, setup as never);
     const strip = (view as unknown as { packageStatus(): unknown }).packageStatus();
-    expect(strip).toEqual({
-      state: "error", text: problem.title, tooltip: problem.message,
-      action: { id: "installPackage", label: "Upgrade WinTestKit" },
+    // The strip says what is wrong and carries the fix, next to the Python it fixes.
+    expect(strip).toEqual({ state: "error", text: problem.title, tooltip: problem.message, action: { id: "installPackage", label: "Upgrade WinTestKit" } });
+    // A failed install shows only while the package is still not usable.
+    setup.installer = { busy: false, error: "pip failed" } as never;
+    expect((view as unknown as { packageStatus(): unknown }).packageStatus()).toEqual({
+      state: "error", text: "Install failed", tooltip: "pip failed", action: { id: "installPackage", label: "Try again" },
+    });
+    const fine = await gatherHealth({
+      interpreter: async () => "C:/py/other.exe", interpreterExists: () => true,
+      packageInfo: async () => ({ installed: true, version: "0.4.0rc3" }),
+      doctor: async () => [], project: async () => undefined, appRunning: () => false,
+    });
+    (setup as { health: unknown }).health = fine;
+    expect((view as unknown as { packageStatus(): unknown }).packageStatus()).toEqual({ state: "ok", text: "wintestkit 0.4.0rc3" });
+    // A version only the server tells apart is fixed from the strip too.
+    projects.push({ root: { fsPath: "C:/demo" } });
+    server.problem = compatibilityProblem({ kind: "protocol", version: "0.4.0rc3", reportedProtocol: 1 } as never, { python: "venv", path: "C:/py/other.exe" });
+    expect((view as unknown as { packageStatus(): unknown }).packageStatus()).toMatchObject({
+      state: "error", text: "WinTestKit doesn't match this extension", action: { id: "installPackage", label: "Reinstall WinTestKit" },
     });
     view.dispose();
   });
@@ -755,10 +772,9 @@ describe("Test Target messages and manifest", () => {
     it("do not exist in a normal build", () => {
       expect(python(undefined).tiles[0].menu).toBeUndefined();
     });
-    it("leave a repair button in the grid only when the package is broken", () => {
+    it("leave the package strip and its button as they are", () => {
       const broken = { state: "missing" as const, text: "wintestkit not installed", action: { id: "installPackage" as const, label: "Install WinTestKit" } };
       expect(python({ source: "remote" }, broken).tiles[0].strip).toEqual(broken);
-      expect(python({ source: "remote" }).tiles[0].strip?.action).toBeUndefined();
     });
   });
   describe("the tile menus", () => {
@@ -1131,9 +1147,8 @@ it.each(["launch", "restart", "refresh"] as const)("shows a plain %s failure wit
 
 it("shows only the invalid setting card and the correct action", () => {
   const problem = { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber" as const, detail: "bad" };
-  const model = buildTestAppModel({ trusted: true, configurationProblem: problem, resumable: true, blocker: { title: "bad", detail: "bad" } });
+  const model = buildTestAppModel({ trusted: true, configurationProblem: problem, blocker: { title: "bad", detail: "bad" } });
   expect(model.tiles).toEqual([]);
-  expect(model.resume).toBeUndefined();
   expect(model.message).toMatchObject({ text: "Replay capture rate in wintestkit.local.yaml isn't a number.", actions: [{ id: "fixConfiguration", label: "Go to setting" }] });
   expect(buildTestAppModel({ trusted: true, configurationProblem: { ...problem, kind: "parseError" } }).message?.actions?.[0].label).toBe("Open YAML");
 });

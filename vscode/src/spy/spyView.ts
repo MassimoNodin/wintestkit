@@ -224,7 +224,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     private readonly preferences: Preferences,
   ) {
     this.subscriptions = [
-      ...(setup ? [setup.onDidChange(() => this.syncTour())] : []),
+      ...(setup ? [setup.onDidChange(() => this.syncTour()), setup.installer.onDidChange(() => this.post({ type: "packageInstalling", busy: setup.installer.busy }))] : []),
       // Keep the tree when the panel tab is hidden: a recreated webview would reload everything.
       vscode.window.registerWebviewViewProvider("wintestkit.spy", this, {
         webviewOptions: { retainContextWhenHidden: true },
@@ -995,7 +995,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     } catch (error) {
       this.log.error(String(error));
       if (error instanceof CompatibilityError && error.issue.kind === "older" && error.problem) {
-        this.post({ type: "compatibilityBlocked", message: error.problem.message, label: error.problem.actions[0].label });
+        this.post({ type: "compatibilityBlocked", message: error.problem.message, label: error.problem.actions[0].label, busy: !!this.setup?.installer.busy });
       } else if (error instanceof RpcError && error.code === -32005) {
         const failure = managedFailure(error);
         failure.title = "This element is gone (its window may have closed).";

@@ -30,9 +30,10 @@ import { configurationSetupProblem, setupProblem, type SetupProblem as PythonPro
 import { problemNotices, runSetupAction } from "./problemNotice";
 import {
   EXTRA_STEPS,
-  hasWork,
   planTour,
+  setupIssue,
   type ExtraStep,
+  type SetupIssue,
   type TourContext,
   type TourView,
 } from "./tour";
@@ -84,6 +85,8 @@ export class SetupMonitor implements vscode.Disposable {
   private completed: boolean;
   private modeConfirmed: boolean;
   private closed = false;
+  /** The user opened the checklist again after the first setup; until it is closed it shows every step not done. */
+  private reopened = false;
   private extra?: ExtraStep;
   constructor(
     private readonly projects: Projects,
@@ -155,6 +158,7 @@ export class SetupMonitor implements vscode.Disposable {
       views: this.views,
       modeConfirmed: this.modeConfirmed,
       completed: this.completed,
+      reopened: this.reopened,
       extra: this.extra,
       closed: this.closed,
       installing: this.installer.busy,
@@ -171,10 +175,10 @@ export class SetupMonitor implements vscode.Disposable {
     const context = this.context();
     return context && this.enablement.enabled ? planTour(context) : undefined;
   }
-  /** The tour was closed but there is still something it would help with. */
-  get resumable(): boolean {
+  /** What the sidebar's setup box shows while the checklist is not on screen. */
+  get issue(): SetupIssue | undefined {
     const context = this.context();
-    return !!context && this.enablement.enabled && this.closed && hasWork(context);
+    return context && this.enablement.enabled && !this.tour?.checklist ? setupIssue(context) : undefined;
   }
 
   private project(): Project | undefined {
@@ -297,6 +301,7 @@ export class SetupMonitor implements vscode.Disposable {
 
   private async markCompleted(): Promise<void> {
     this.completed = true;
+    this.reopened = false;
     this.modeConfirmed = true;
     this.extra = undefined;
     this.touch();
@@ -334,14 +339,25 @@ export class SetupMonitor implements vscode.Disposable {
       "Open WinTestKit",
       "Save diagnostics",
     );
-    if (choice === "Open WinTestKit") await this.show();
+    if (choice === "Open WinTestKit") await this.reveal();
     if (choice === "Save diagnostics") await vscode.commands.executeCommand("wintestkit.saveDiagnostics");
   }
 
-  /** Brings the sidebar forward with the guide open. */
-  async show(): Promise<void> {
-    this.resume();
+  /** Brings the sidebar forward as it is: the checklist during the first setup, the setup box after it. */
+  async reveal(): Promise<void> {
     await vscode.commands.executeCommand("workbench.view.extension.wintestkit");
+  }
+
+  /** Open Setup Guide: brings the sidebar forward with the checklist open, even after the first setup. */
+  async show(): Promise<void> {
+    this.closed = false;
+    if (this.completed) this.reopened = true;
+    if (this.extra) {
+      this.extra = undefined;
+      this.saveCursor();
+    }
+    this.touch();
+    await this.reveal();
   }
 
   /** Re-runs the checks and says what was found. */
@@ -382,22 +398,10 @@ export class SetupMonitor implements vscode.Disposable {
     this.touch();
   }
 
-  /** Ends the Spy tour or the finished checklist; anything else just hides the checklist until it is resumed. */
+  /** Ends the Spy tour or the checklist. Closing an unfinished checklist is skipping it: Open Setup Guide brings it back. */
   close(): void {
-    if (this.tour?.step === "complete" || this.extra) {
-      this.closed = false;
-      void this.markCompleted().catch((error) => this.log.warn(`Cannot save tutorial completion: ${String(error)}`));
-    } else {
-      this.closed = true;
-      this.touch();
-    }
-  }
-
-  resume(): void {
-    if (this.closed && this.extra) this.extra = EXTRA_STEPS[0];
     this.closed = false;
-    if (this.extra) this.saveCursor();
-    this.touch();
+    void this.markCompleted().catch((error) => this.log.warn(`Cannot save tutorial completion: ${String(error)}`));
   }
 
   async confirmMode(): Promise<void> {
@@ -421,7 +425,7 @@ export class SetupMonitor implements vscode.Disposable {
   }
 
   async skip(): Promise<void> {
-    this.closed = true;
+    this.closed = false;
     await this.markCompleted();
   }
 

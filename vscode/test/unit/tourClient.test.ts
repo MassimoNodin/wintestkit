@@ -559,8 +559,8 @@ describe("introduction clients", () => {
       interpreter: {
         name: "Python", version: "3.14.7", path: "C:/python.exe",
         strip: {
-          state: "ok" as const, text: "wintestkit 0.1.1",
-          action: { id: "installPackage" as const, label: "Install selected wheel" },
+          state: "missing" as const, text: "WinTestKit isn't installed",
+          action: { id: "installPackage" as const, label: "Install WinTestKit" },
         },
       },
       tour: { ...checklistTour, step: "project" as const, phase: "setup" as const, kind: "todo" as const },
@@ -571,16 +571,15 @@ describe("introduction clients", () => {
     expect(card.querySelectorAll("[data-area]").map((node) => node.dataset.area)).toEqual(["interpreter", "package"]);
     expect(card.querySelector(".tile-title")?.textContent).toBe("Python");
     expect(card.querySelector(".tile-subtitle")?.textContent).toBe("Python 3.14.7");
-    expect(card.querySelector(".strip-text")?.textContent).toBe("wintestkit 0.1.1");
-    expect(card.querySelector(".strip-action")).toBeUndefined();
+    expect(card.querySelector(".strip-text")?.textContent).toBe("WinTestKit isn't installed");
+    // The fix stays on the Python tile at every step, as well as on the checklist's card.
+    expect(card.querySelector(".strip-action")?.textContent).toBe("Install WinTestKit");
     expect(page.element("pages").hidden).toBe(false);
     page.send({ type: "model", model: buildTestAppModel({ ...input, tour: { ...input.tour, step: "package" as const } } as never) });
-    expect(card.querySelector(".strip-action")?.textContent).toBe("Install selected wheel");
-    showProject();
-    expect(card.querySelector(".strip-action")).toBeUndefined();
+    expect(card.querySelector(".strip-action")?.textContent).toBe("Install WinTestKit");
     page.send({ type: "model", model: buildTestAppModel({ ...input, project: { name: "demo" }, tour: { ...input.tour, step: "app" as const } } as never) });
     expect(card.querySelectorAll("[data-area]").map((node) => node.dataset.area)).toEqual(["interpreter", "package", "app", "mode", "launch"]);
-    expect(card.querySelector(".strip-action")).toBeUndefined();
+    expect(card.querySelector(".strip-action")?.textContent).toBe("Install WinTestKit");
   });
 
   it("immediately spins the Initialize project button and prevents repeated clicks", () => {
@@ -690,9 +689,46 @@ describe("introduction clients", () => {
     const card = page.element("card");
     const install = card.querySelector(".strip-action");
     expect(card.querySelector(".tile-group")?.dataset.state).toBe("missing");
+    expect(card.querySelector(".strip")?.classList.contains("stacked")).toBe(true);
     expect(install?.textContent).toBe("Install");
     install?.listeners.click();
     expect(page.posts.at(-1)).toEqual({ type: "tile", id: "installPackage" });
+  });
+  it("runs a setup box's step buttons as the checklist does, and spins one that is busy", () => {
+    const page = client("setup");
+    const actions = [
+      { id: "installPackage", label: "Install WinTestKit" },
+      { id: "browseApp", label: "Browse for .exe", tour: true },
+      { id: "installPackage", label: "Installing\u2026", tour: true, disabled: true, busy: true },
+    ];
+    page.send({ type: "model", model: { ...model, tour: undefined, message: { tone: "error", text: "Problem", actions } } });
+    const buttons = find(page.element("target-notices"), "hint-actions")[0].children;
+    buttons[0].listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "installPackage" });
+    buttons[1].listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tour", action: "browseApp" });
+    expect(buttons[2]).toMatchObject({ disabled: true });
+    expect(buttons[2].querySelector(".codicon-loading")).toBeDefined();
+    const before = page.posts.length;
+    buttons[2].listeners.click();
+    expect(page.posts.length).toBe(before);
+  });
+  it("keeps a Details fold open when the sidebar is drawn again", () => {
+    const page = client("setup");
+    const box = (text: string) => ({ ...model, tour: undefined, message: { tone: "error", text, actions: [], details: ["line"] } });
+    page.send({ type: "model", model: box("Problem") });
+    const details = () => find(page.element("target-notices"), "hint-details")[0];
+    details().open = true;
+    details().listeners.toggle();
+    // The same model again draws nothing; a changed one draws the box again with the fold still open.
+    page.send({ type: "model", model: box("Problem") });
+    expect(details().open).toBe(true);
+    page.send({ type: "model", model: { ...box("Problem"), lastRun: { passed: 1, failed: 0, at: 1, report: false, open: "openReport", dismiss: "dismissRun" } } });
+    expect(details().open).toBe(true);
+    details().open = false;
+    details().listeners.toggle();
+    page.send({ type: "model", model: box("Problem") });
+    expect(details().open).toBe(false);
   });
   it("never dims a tile or makes it inert, and has no detail line or arrows of the old tour", () => {
     const page = client("setup");
@@ -1010,19 +1046,23 @@ describe("introduction clients", () => {
       expect(page.element("object-preview-status").textContent).toBe("");
       click(page, "preview-context");
       expect(page.element("object-preview-image").src).toBe(context);
-      expect(page.element("object-preview-status").textContent).toContain("outlined in red");
+      expect(page.element("object-preview-status").textContent).toContain("outlined in the highlight color");
       click(page, "preview-element");
       expect(page.element("object-preview-image").src).toBe(element);
     });
 
-    it("keeps captures at their natural size before fitting them to the frame", () => {
+    it("fills the frame, keeping a small capture's pixels sharp when it is shown larger", () => {
       const page = client("spy", { propertiesView: true });
       const image = page.element("object-preview-image");
       image.naturalWidth = 40;
       image.naturalHeight = 20;
       image.listeners.load();
-      expect(image.style.width).toBe("40px");
-      expect(image.style.height).toBe("20px");
+      expect(image.style.width).toBeUndefined();
+      expect(image.classList.contains("magnified")).toBe(true);
+      image.naturalWidth = 1920;
+      image.naturalHeight = 1080;
+      image.listeners.load();
+      expect(image.classList.contains("magnified")).toBe(false);
     });
 
     it("keeps the chosen view when another object is selected", () => {

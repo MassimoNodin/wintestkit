@@ -74,18 +74,6 @@ button:hover {
     min-height: 20px;
     margin-top: 22px;
 }
-#saving {
-    position: absolute;
-    top: 50%;
-    right: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    transform: translateY(-50%);
-    color: var(--muted);
-    font-size: 12px;
-    line-height: 1;
-}
 .spinner {
     width: 12px;
     height: 12px;
@@ -211,10 +199,41 @@ h3 {
 .card > .setting:last-child {
     border-bottom: none;
 }
-.info > label {
-    display: block;
-    font-weight: 600;
+.info > .title {
+    display: flex;
+    align-items: center;
+    gap: 4px;
     margin-bottom: 3px;
+}
+.title > label {
+    font-weight: 600;
+}
+/* Takes your own value back to Git or the default, as beside a changed setting in VS Code. */
+.title > .reset {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+.title > .reset .icon {
+    width: 14px;
+    height: 14px;
+}
+.title > .reset:hover,
+.title > .reset:focus-visible {
+    background: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, var(--vscode-foreground) 12%, transparent));
+    color: var(--vscode-foreground);
+}
+.title > .reset[aria-disabled="true"] {
+    opacity: 0.5;
+    cursor: default;
 }
 /* What a setting does: on hover over its name, and read out with its control. */
 .description {
@@ -390,6 +409,11 @@ button:disabled {
 .slot.clear:hover .cross,
 .slot.clear:focus-visible .cross {
     display: block;
+}
+/* A setting decided for the whole repository that Git leaves unset: dulled, as nothing chose it. */
+.setting.unset .info,
+.setting.unset .controls {
+    opacity: 0.55;
 }
 .slot[data-tip]:hover::before,
 .slot[data-tip]:focus-visible::before {
@@ -1050,8 +1074,20 @@ input[type="color"] {
     input[type="range"]::-webkit-slider-thumb {
         transition: none;
     }
-    .spinner {
+    .spinner,
+    .restart-spinner,
+    #restart li.run .step {
         animation-duration: 3s;
+    }
+    #unsaved,
+    #restart,
+    .restart-card {
+        transition-duration: 0.01s !important;
+    }
+    .restart-bar::before {
+        animation: none;
+        width: 100%;
+        left: 0;
     }
     .target,
     .cursor {
@@ -1100,3 +1136,260 @@ input.invalid:focus {
 .controls.has-problem { flex-wrap: wrap; }
 .controls.has-problem > .configuration-guidance,
 .controls.has-problem > .configuration-raw { flex: 0 0 100%; text-align: left; }
+
+/* Changes wait for Save: a bar along the bottom of the page slides up while there are any. */
+body.has-unsaved {
+    padding-bottom: 96px;
+}
+#unsaved {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 28px;
+    background: var(--card);
+    border-top: 1px solid color-mix(in srgb, var(--vscode-foreground) 30%, transparent);
+    box-shadow: 0 -8px 24px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+    transform: translateY(100%);
+    opacity: 0;
+    transition: transform 0.45s var(--ease), opacity 0.3s var(--ease);
+}
+#unsaved.on {
+    transform: none;
+    opacity: 1;
+}
+#unsaved-count {
+    font-weight: 600;
+}
+#unsaved-where {
+    flex: 1;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.unsaved-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px 3px 8px;
+    border-radius: 5px;
+    font-size: 12px;
+    font-weight: 600;
+}
+.unsaved-chip .icon {
+    width: 14px;
+    height: 14px;
+}
+.unsaved-chip.git {
+    color: var(--git);
+    background: var(--git-tint);
+}
+.unsaved-chip.user {
+    color: var(--me);
+    background: var(--me-tint);
+}
+.unsaved-actions {
+    display: flex;
+    gap: 10px;
+}
+#unsaved-discard {
+    color: #fff;
+    background: #d1242f;
+}
+#unsaved-discard:hover:not(:disabled) {
+    background: #e5323d;
+}
+#unsaved-save {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: #fff;
+    background: #0969da;
+}
+#unsaved-save:hover:not(:disabled) {
+    background: #1a7ef0;
+}
+#unsaved kbd {
+    font: 11px var(--mono);
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.16);
+}
+
+/* After a save the server restarts; the page waits behind this card until it is ready. */
+#restart {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--vscode-editor-background) 70%, transparent);
+    backdrop-filter: blur(3px) saturate(0.8);
+    cursor: progress;
+    opacity: 0;
+    transition: opacity 0.25s var(--ease);
+}
+#restart.on {
+    opacity: 1;
+}
+#restart.failed {
+    cursor: default;
+}
+.restart-card {
+    position: relative;
+    width: min(340px, calc(100vw - 48px));
+    padding: 22px 22px 18px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--card);
+    box-shadow: 0 16px 40px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+    cursor: default;
+    transform: translateY(12px) scale(0.97);
+    transition: transform 0.45s var(--spring);
+}
+#restart.on .restart-card {
+    transform: none;
+}
+.restart-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 2px;
+    overflow: hidden;
+}
+.restart-bar::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 35%;
+    background: var(--vscode-progressBar-background, var(--accent));
+    animation: restart-slide 1.1s infinite var(--ease);
+}
+#restart.done .restart-bar::before,
+#restart.failed .restart-bar::before {
+    animation: none;
+    left: 0;
+    width: 100%;
+}
+#restart.done .restart-bar::before {
+    background: var(--vscode-testing-iconPassed, #3fb950);
+}
+#restart.failed .restart-bar::before {
+    background: var(--vscode-errorForeground, #f14c4c);
+}
+@keyframes restart-slide {
+    from {
+        left: -35%;
+    }
+    to {
+        left: 100%;
+    }
+}
+#restart h2 {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin: 0 0 4px;
+    font-size: 15px;
+    font-weight: 600;
+}
+.restart-spinner {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    border: 2px solid var(--me);
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}
+#restart.done .restart-spinner {
+    animation: none;
+    border-color: var(--vscode-testing-iconPassed, #3fb950);
+    background: var(--vscode-testing-iconPassed, #3fb950);
+}
+#restart.failed .restart-spinner {
+    animation: none;
+    border-color: var(--vscode-errorForeground, #f14c4c);
+    background: var(--vscode-errorForeground, #f14c4c);
+}
+#restart-text {
+    margin: 0 0 14px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+#restart ol {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+#restart li {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    color: var(--muted);
+    font-size: 12px;
+}
+#restart li .step {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 16px;
+    height: 16px;
+    border: 1.5px solid var(--line);
+    border-radius: 50%;
+    font-size: 10px;
+    font-weight: 700;
+    transition: background 0.25s var(--ease), border-color 0.25s var(--ease);
+}
+#restart li.run,
+#restart li.ok,
+#restart li.bad {
+    color: var(--vscode-foreground);
+}
+#restart li.run .step {
+    border-color: var(--me);
+    border-right-color: transparent;
+    animation: spin 0.8s linear infinite;
+}
+#restart li.ok .step {
+    border-color: var(--vscode-testing-iconPassed, #3fb950);
+    background: var(--vscode-testing-iconPassed, #3fb950);
+    color: #06210d;
+}
+#restart li.ok .step::after {
+    content: "\2713";
+}
+#restart li.bad .step {
+    border-color: var(--vscode-errorForeground, #f14c4c);
+    background: var(--vscode-errorForeground, #f14c4c);
+    color: #fff;
+}
+#restart li.bad .step::after {
+    content: "!";
+}
+#restart-slow {
+    margin: 12px 0 0;
+    color: var(--muted);
+    font-size: 11px;
+}
+.restart-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 14px;
+}
+#restart-close {
+    background: var(--vscode-button-background);
+    color: var(--vscode-button-foreground);
+}

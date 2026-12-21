@@ -73,6 +73,20 @@ it("offers an upgrade while compatibility blocks Spy", () => {
   expect(button.textContent).toBe("Upgrade now");
   button.click();
   expect(posts).toContainEqual({ type: "upgradePackage" });
+  // While the install runs the button says so and can't be pressed again; a failed install gives it back.
+  send({ type: "packageInstalling", busy: true });
+  expect(button.textContent?.trim()).toBe("Installing\u2026");
+  expect(button.disabled).toBe(true);
+  expect(button.querySelector(".codicon-loading")).not.toBeNull();
+  const before = posts.length;
+  button.click();
+  expect(posts.length).toBe(before);
+  send({ type: "packageInstalling", busy: false });
+  expect(button.textContent).toBe("Upgrade now");
+  expect(button.disabled).toBe(false);
+  // Spy blocked again while an install already runs: the button starts out busy.
+  send({ type: "compatibilityBlocked", message: "Package is too old", label: "Upgrade now", busy: true });
+  expect(button.disabled).toBe(true);
   send({ type: "roots", nodes: [] });
   expect(button.hidden).toBe(true);
   dom.window.close();
@@ -760,5 +774,24 @@ it("shows the locator each listed definition is bound to and opens its declarati
   send({ type: "definitions", nodeId: "n", state: "ready", definitions: [{ kind: "element", qualname: "Page.save", file: "page.py", line: 1, pages: [], pageCount: 1 }] });
   expect(doc.querySelectorAll("#definitions-list .definition-locator")).toHaveLength(0);
   expect(doc.querySelectorAll("#definitions-list button")).toHaveLength(1);
+  dom.window.close();
+});
+
+it("offers Show Other Apps when only the selected app is shown and it isn't running", () => {
+  const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "spy-view"), { runScripts: "outside-only" });
+  const posts: unknown[] = [];
+  Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posts.push(message), getState: () => undefined, setState() {} }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
+  dom.window.eval((readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8")));
+  const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
+  send({ type: "state", hasProject: true, appRunning: false, appName: "Calculator", showOtherApps: false });
+  send({ type: "roots", nodes: [] });
+  const button = dom.window.document.querySelector("#empty-other-apps") as HTMLButtonElement;
+  expect(dom.window.document.querySelector("#tree-empty-title")?.textContent).toBe("Application not running");
+  expect(button.hidden).toBe(false);
+  expect(button.textContent?.trim()).toBe("Show Other Apps");
+  button.click();
+  expect(posts).toContainEqual({ type: "showOtherApps", enabled: true });
+  expect(dom.window.document.querySelector("#other-apps")?.getAttribute("aria-pressed")).toBe("true");
+  expect(button.hidden).toBe(true);
   dom.window.close();
 });

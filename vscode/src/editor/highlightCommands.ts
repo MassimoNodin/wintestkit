@@ -14,7 +14,7 @@ import type {
 } from "../protocol/generated";
 import { ServerManager, type Project } from "../server/serverManager";
 import { RpcError } from "../server/jsonrpc";
-import { summarizeChecks } from "./checkStatus";
+import { pageCheckProgress, summarizeChecks } from "./checkStatus";
 import { showCheckResults } from "./checkResults";
 import { CheckResultsStore } from "./decorations";
 import { formatDiagnostic, shortElement } from "./diagnostics";
@@ -360,16 +360,31 @@ export class HighlightCommands implements vscode.Disposable {
     this.checks.setPageRunning(page.file, page.qualname, true);
     this.log.info("Checking all elements in " + page.qualname + " (" + targets.length + ")");
     try {
+      const connection = await this.servers.get(project);
       const result = await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
           title: "Checking all elements in " + page.qualname,
         },
-        () =>
-          this.request<PageCheckResult>(project, "page.check", {
-            file: target.file,
-            page: target.page,
-          }, pageCheckTimeoutMs(targets.length)),
+        async (progress) => {
+          // The server says which element it is on: "3 of 12 · Submit", and the bar fills to match.
+          let shown = 0;
+          const listening = connection.client.onNotification("page.checkProgress", (value) => {
+            const update = pageCheckProgress(value, target.file, target.page);
+            if (!update) return;
+            const filled = (update.done / update.total) * 100;
+            progress.report({ message: update.message, increment: Math.max(0, filled - shown) });
+            shown = Math.max(shown, filled);
+          });
+          try {
+            return await this.request<PageCheckResult>(project, "page.check", {
+              file: target.file,
+              page: target.page,
+            }, pageCheckTimeoutMs(targets.length));
+          } finally {
+            listening.dispose();
+          }
+        },
       );
       const scoped = new Map<string, CheckResult>();
       const scopedEntries = new Map<string, import("./decorations").CheckedElement>();

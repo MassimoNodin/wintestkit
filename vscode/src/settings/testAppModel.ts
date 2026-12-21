@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import { friendlyApp } from "../appName";
 import { companionList } from "./companions";
-import type { TourView } from "../setup/tour";
+import type { IssueAction, SetupIssue, TourView } from "../setup/tour";
 import { configurationSetupProblem, type SetupProblem } from "../setup/problem";
 import { isStarterAppPath } from "../setup/health";
 import type { ApplicationState } from "../statusBar";
@@ -25,7 +25,6 @@ export type TileId =
   | "dismissRun"
   | "enable"
   | "saveDiagnostics"
-  | "resumeSetup"
   | "installPackage"
   | "updateExtension"
   | "initProject"
@@ -49,7 +48,7 @@ export interface CompanionRow {
   tooltip: string;
 }
 
-/** The strip under the interpreter tile: whether wintestkit is installed in it, and how to fix that. */
+/** The strip under the interpreter tile: whether wintestkit is installed in it, and the button that fixes it. */
 export interface TileStrip {
   state: "ok" | "missing" | "outdated" | "busy" | "error";
   text: string;
@@ -106,15 +105,14 @@ export interface TestAppModel {
     tone: Tone;
     text: string;
     action?: { id: TileId; label: string };
-    actions?: { id: TileId; label: string }[];
+    /** The box's buttons; a setup issue's step buttons run as the checklist's do. */
+    actions?: ({ id: TileId; label: string } | IssueAction)[];
     details?: string[];
     /** A codicon shown before the text, in the tone's colour. */
     icon?: string;
     /** The tile id the message's dismiss button sends. */
     dismiss?: TileId;
   };
-  /** The guided setup is closed but not finished: a notice offers to resume it. */
-  resume?: { tone: Tone; text: string; action: { id: TileId; label: string }; icon: string };
   /** The step of the guided tour to show: a callout, with the rest of the sidebar dulled. */
   tour?: TourView;
   /** The result of the last Testing-view run: an informational notice the user can close. */
@@ -203,12 +201,12 @@ export interface TestAppInput {
   interpreter?: InterpreterView;
   /** The Python logo, as an SVG data URI, for the interpreter tile. */
   pythonIcon?: string;
-  /** A step WinTestKit cannot work without is not done and the guide is closed: the view is one button. */
+  /** A step WinTestKit cannot work without is not done and the checklist is not shown: the view is the setup box. */
   blocker?: { title: string; detail: string };
   /** The step of the guided tour to show. */
   tour?: TourView;
-  /** The guide was closed with something left to do. */
-  resumable?: boolean;
+  /** What is wrong, for the setup box while the checklist is not shown. */
+  issue?: SetupIssue;
   /** False until the user enables WinTestKit for this workspace; then the view is one button. */
   enabled?: boolean;
   project?: { name: string };
@@ -345,10 +343,21 @@ function startingStatus(stage?: "process" | "window"): string {
   return "Starting process";
 }
 
-/** The sidebar's message box for a setup problem: its message, its buttons, and its details in a fold. */
+/**
+ * The sidebar's message box for a setup problem: its message and its details in a fold. A Python or package
+ * problem's buttons are on the Python tile (its package strip, and the tile itself to choose another Python);
+ * only a setting problem, which has no tile, keeps its button in the box.
+ */
 function problemMessage(problem: SetupProblem): NonNullable<TestAppModel["message"]> {
-  const actions = problem.actions.map((action) => ({ id: action.command, label: action.label }));
+  const actions = problem.kind === "invalidSetting"
+    ? problem.actions.map((action) => ({ id: action.command, label: action.label }))
+    : undefined;
   return { tone: problem.tone === "warn" ? "warn" : "error", text: problem.message, actions, details: problem.details };
+}
+
+/** The setup box for an issue found after the first setup: the checklist step's words, and its buttons when no tile has them. */
+function issueMessage(issue: SetupIssue): NonNullable<TestAppModel["message"]> {
+  return { tone: issue.tone, text: issue.text, actions: issue.actions, details: issue.details.length ? issue.details : undefined };
 }
 
 /** The checklist while the project is being created: its button spins and cannot be pressed again. */
@@ -383,39 +392,24 @@ export function buildTestAppModel(input: TestAppInput): TestAppModel {
       message: problemMessage(configurationSetupProblem(input.configurationProblem)),
     };
   }
+  // A problem shows in one place: the checklist's step while the checklist is on screen, the setup box otherwise.
+  const checklist = !!input.tour?.checklist;
+  const box = !checklist && input.issue ? issueMessage(input.issue) : undefined;
   if (input.blocker && !input.tour)
     return {
       kind: "blocked",
       status: { label: "Setup needed", tone: "warn" },
-      message: input.setupProblem && problemMessage(input.setupProblem),
+      message: box ?? (input.setupProblem && problemMessage(input.setupProblem)),
       tiles: [
         interpreterTile(input.interpreter, input.pythonIcon),
-        {
-          id: "resumeSetup",
-          title: "Resume setup",
-          subtitle: input.blocker.title + " needs attention",
-          codicon: "checklist",
-          tone: "warn",
-          tooltip: input.blocker.detail,
-        },
         { id: "saveDiagnostics", title: "Save diagnostics", codicon: "save", tone: "link", tooltip: "Review and save local diagnostics" },
       ],
     };
-  const model = buildModel(input);
-  if (input.tour) {
-    model.tour = input.initializing ? initializing(input.tour) : input.tour;
-    if (input.tour.step !== "package")
-      model.tiles = model.tiles.map((tile) => tile.strip ? {
-        ...tile, strip: { ...tile.strip, action: undefined, source: undefined },
-      } : tile);
-  }
-  else if (input.resumable)
-    model.resume = {
-      tone: "warn",
-      text: "Setup is not finished.",
-      action: { id: "resumeSetup", label: "Resume setup" },
-      icon: "checklist",
-    };
+  // The checklist shows Python and package problems at its own step; one it cannot see (the server's) keeps the box.
+  const covered = checklist && (input.tour!.step === "interpreter" || input.tour!.step === "package");
+  const model = buildModel(input, covered);
+  if (input.tour) model.tour = input.initializing ? initializing(input.tour) : input.tour;
+  if (box && model.kind === "app") model.message = box;
   if (model.kind === "app" && input.lastRun)
     model.lastRun = {
       passed: input.lastRun.passed,
@@ -428,7 +422,7 @@ export function buildTestAppModel(input: TestAppInput): TestAppModel {
   return model;
 }
 
-function buildModel(input: TestAppInput): TestAppModel {
+function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
   const bare = (
     kind: TestAppModel["kind"],
     status: TestAppModel["status"],
@@ -597,9 +591,12 @@ function buildModel(input: TestAppInput): TestAppModel {
 
   if (state.error) {
     model.status = { label: "Status unavailable", tone: "error" };
-    model.message = input.setupProblem
-      ? problemMessage(input.setupProblem)
-      : { tone: "error", text: state.error, action: { id: "output", label: "Show output" } };
+    // Retrying cannot fix a setup problem: the Python tile's button does.
+    if (input.setupProblem) {
+      if (!problemShown) model.message = problemMessage(input.setupProblem);
+      return model;
+    }
+    model.message = { tone: "error", text: state.error, action: { id: "output", label: "Show output" } };
     tiles.push({
       id: "refresh",
       title: "Retry",

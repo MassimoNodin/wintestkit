@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { gatherHealth, type HealthProbes, type StepId } from "../../src/setup/health";
 import {
   firstOpenStep,
-  hasWork,
   planTour,
+  setupIssue,
   SETUP_STEPS,
   EXTRA_STEPS,
   TOUR_ACTIONS,
@@ -220,16 +220,14 @@ describe("the setup checklist", () => {
     expect(offered).toEqual(["launch"]);
   });
 
-  it("has no steps of its own once it is closed, but there is still something to resume", async () => {
-    const closed = await context(nothing, { closed: true });
-    expect(planTour(closed)).toBeUndefined();
-    expect(hasWork(closed)).toBe(true);
+  it("has no steps of its own once it is closed", async () => {
+    expect(planTour(await context(nothing, { closed: true }))).toBeUndefined();
   });
 
   it("starts at the checklist even when the whole test stack is healthy: the mode is accepted once", async () => {
     const ready = await context({}, { modeConfirmed: false });
     expect(firstOpenStep(ready)).toBe("mode");
-    expect(hasWork(ready)).toBe(true);
+    expect(planTour(ready)?.step).toBe("mode");
   });
 });
 
@@ -293,27 +291,77 @@ describe("the Spy tour", () => {
 });
 
 describe("a step that stopped working after setup", () => {
-  it("only brings the checklist back for that step, with the others as ticks", async () => {
-    const done = await context({ appRunning: () => false }, { completed: true, modeConfirmed: true, launchedBefore: true }, allPassed);
+  const after = { completed: true, modeConfirmed: true, launchedBefore: true };
+
+  it("never brings the checklist back: the setup box shows the step instead", async () => {
+    const done = await context({ appRunning: () => false }, after, allPassed);
     // A stopped application is normal once setup is done.
     expect(planTour(done)).toBeUndefined();
-    expect(hasWork(done)).toBe(false);
-    const broken = await context(
-      { packageInfo: async () => ({ installed: false }) },
-      { completed: true, modeConfirmed: true, launchedBefore: true },
-      allPassed,
-    );
-    const repair = planTour(broken);
-    expect(repair).toMatchObject({ step: "package", phase: "repair", kind: "attention" });
-    expect(states(repair)).toEqual(["done", "open", "waiting", "done", "done", "done", "done"]);
-    expect(rowFor(repair, "package")).toMatchObject({ attention: true, title: "Install WinTestKit" });
+    expect(setupIssue(done)).toBeUndefined();
+    const broken = await context({ packageInfo: async () => ({ installed: false }) }, after, allPassed);
+    expect(planTour(broken)).toBeUndefined();
     expect(firstOpenStep(broken)).toBe("package");
+    expect(setupIssue(broken)).toEqual({
+      step: "package",
+      tone: "warn",
+      text: ".venv doesn't have WinTestKit yet. Install it, or choose another Python.",
+      // Install is on the Python tile's strip, and the tile itself chooses another Python.
+      actions: [],
+      details: expect.arrayContaining(["Interpreter: C:/py/python.exe"]),
+    });
   });
 
-  it("reopens at the Python step when Python is removed", async () => {
-    const view = planTour(await context(nothing, { completed: true, modeConfirmed: true, launchedBefore: true }, allPassed));
-    expect(view).toMatchObject({ step: "interpreter", phase: "repair", kind: "attention" });
-    expect(rowFor(view, "interpreter")).toMatchObject({ state: "open", attention: true, text: "WinTestKit needs a Python to run your tests. Choose one to continue." });
-    expect(planTour({ ...(await context(nothing, { completed: true, modeConfirmed: true, launchedBefore: true }, allPassed)), closed: true })).toBeUndefined();
+  it("shows a removed Python in the box with the checklist's words", async () => {
+    const gone = await context(nothing, after, allPassed);
+    expect(planTour(gone)).toBeUndefined();
+    expect(setupIssue(gone)).toMatchObject({
+      step: "interpreter",
+      text: "WinTestKit needs a Python to run your tests. Choose one to continue.",
+      actions: [],
+    });
+  });
+
+  it("words every other step like its checklist row, with the row's buttons unless a tile has them", async () => {
+    const machine = await context({ doctor: async () => [{ id: "desktop_unlocked", title: "Desktop", status: "fail", detail: "The desktop is locked." }] }, after, allPassed);
+    expect(setupIssue(machine)).toMatchObject({
+      step: "machine", tone: "error", details: ["The desktop is locked."],
+      actions: [{ id: "showDetails", label: "See what failed", tour: true }, { id: "recheck", label: "Check again", tour: true }],
+    });
+    const project = await context({ project: async () => undefined }, after, allPassed);
+    expect(setupIssue(project)).toMatchObject({ step: "project", tone: "error", actions: [{ id: "initProject", label: "Initialize project", tour: true }] });
+    const app = await context({ doctor: async () => [{ id: "app_path", title: "App", status: "fail", detail: "Demo.exe not found." }] }, after, allPassed);
+    // The app tile chooses the app again.
+    expect(setupIssue(app)).toMatchObject({ step: "app", actions: [] });
+    const elevated = await context({ doctor: async () => [{ id: "elevation", title: "Elevation", status: "fail", detail: "Elevated." }] }, after, allPassed);
+    expect(setupIssue(elevated)).toMatchObject({ step: "launch", actions: [{ id: "recheck", label: "Check again", tour: true }] });
+  });
+
+  it("never says the package is missing while it installs, and says when the install failed", async () => {
+    const missing = { packageInfo: async () => ({ installed: false }) };
+    expect(setupIssue(await context(missing, { ...after, installing: true }, allPassed))).toMatchObject({
+      text: "WinTestKit is being installed. This takes a moment.",
+      // The Python tile's strip spins instead.
+      actions: [],
+    });
+    expect(setupIssue(await context(missing, { ...after, installError: "pip failed" }, allPassed))).toMatchObject({
+      tone: "error", text: "WinTestKit couldn't be installed. Try again, or choose another Python.", details: ["pip failed"], actions: [],
+    });
+  });
+
+  it("leaves a step that was never done alone unless WinTestKit cannot work without it", async () => {
+    // Skipped before choosing an application: the Choose app tile is enough.
+    const skipped = await context({ project: async () => ({ name: "demo", config: {} }) }, { completed: true });
+    expect(setupIssue(skipped)).toBeUndefined();
+    // Skipped before creating the project: nothing works without one.
+    expect(setupIssue(await context({ project: async () => undefined }, { completed: true }))).toMatchObject({ step: "project", tone: "warn" });
+  });
+
+  it("comes back as the whole checklist when the user opens it again", async () => {
+    const broken = await context({ packageInfo: async () => ({ installed: false }) }, { ...after, reopened: true }, allPassed);
+    const view = planTour(broken);
+    expect(view).toMatchObject({ step: "package", phase: "setup", kind: "attention" });
+    expect(states(view)).toEqual(["done", "open", "waiting", "done", "done", "done", "done"]);
+    const healthy = planTour(await context({}, { ...after, reopened: true }, allPassed));
+    expect(healthy?.step).toBe("complete");
   });
 });

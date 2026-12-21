@@ -72,7 +72,9 @@ def _fit(image: Image.Image) -> tuple[Image.Image, float]:
     return resized, scale
 
 
-def capture_live_preview(element: TargetElement, *, whole_window: bool = False) -> dict[str, Any]:
+def capture_live_preview(
+    element: TargetElement, *, whole_window: bool = False, outline: str = "#FF0000"
+) -> dict[str, Any]:
     """The element's crop and its top-level window with the element outlined, as WebP images.
 
     A top-level window (or ``whole_window``) is shown whole as its own element image. Returns
@@ -80,7 +82,7 @@ def capture_live_preview(element: TargetElement, *, whole_window: bool = False) 
     brought forward, so it may be covered; a minimized window cannot be rendered.
     """
     try:
-        return _capture(element, whole_window=whole_window)
+        return _capture(element, whole_window=whole_window, outline=outline)
     except PreviewUnavailable as exc:
         return {"reason": str(exc)}
     except Exception as exc:
@@ -153,7 +155,9 @@ def _not_captured(hwnd: int) -> str:
     return "No preview: the window couldn't be captured. Bring it into view and try again."
 
 
-def _capture(element: TargetElement, *, whole_window: bool = False) -> dict[str, Any]:
+def _capture(
+    element: TargetElement, *, whole_window: bool = False, outline: str = "#FF0000"
+) -> dict[str, Any]:
     element = element.as_live()
     hwnd = _owner_window(element)
     whole = whole_window or _is_top_level(element, hwnd)
@@ -207,7 +211,7 @@ def _capture(element: TargetElement, *, whole_window: bool = False) -> dict[str,
                 max(round(left * scale), round((left + visible.width) * scale) - 1),
                 max(round(top * scale), round((top + visible.height) * scale) - 1),
             ),
-            outline="red",
+            outline=outline,
             width=width,
         )
         window_image = _encode(outlined)

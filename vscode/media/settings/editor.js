@@ -2,14 +2,8 @@
   const vscode = acquireVsCodeApi();
   const fields = document.getElementById("fields");
   const status = document.getElementById("status");
-  const saving = document.getElementById("saving");
   const GIT_FILE = "wintestkit.yaml";
   const USER_FILE = "wintestkit.local.yaml";
-  // The "Saving" indicator stays up for at least this long, so a fast save does not flicker.
-  const savingMinimum = 500;
-  let savingActive = false;
-  let savingSince = 0;
-  let hideTimer;
   let state;
   // The page shows a change (a new value, or a switch between Git and the User Setting) as soon as
   // it is made: state is the extension's last state with those changes applied. Until the
@@ -120,32 +114,148 @@
     });
   document.getElementById("source-shared").onclick = () => post({ type: "source", file: GIT_FILE });
   document.getElementById("source-local").onclick = () => post({ type: "source", file: USER_FILE });
-  function startSaving() {
-    savingActive = true;
-    if (hideTimer !== undefined && typeof clearTimeout === "function") clearTimeout(hideTimer);
-    hideTimer = undefined;
-    savingSince = Date.now();
-    saving.hidden = false;
-  }
-  function endSaving() {
-    savingActive = false;
-    const wait = savingMinimum - (Date.now() - savingSince);
-    if (wait > 0 && typeof setTimeout === "function") {
-      if (hideTimer !== undefined) clearTimeout(hideTimer);
-      hideTimer = setTimeout(() => {
-        hideTimer = undefined;
-        if (!savingActive) saving.hidden = true;
-      }, wait);
-    } else {
-      saving.hidden = true;
-    }
-  }
   function send(message) {
     busy = true;
     status.hidden = true;
-    startSaving();
     post(message);
   }
+
+  // Changes wait in the files until Save. The bar along the bottom says how many, for Git and for you.
+  const unsavedBar = document.getElementById("unsaved");
+  const saveButton = document.getElementById("unsaved-save");
+  const discardButton = document.getElementById("unsaved-discard");
+  let unsavedTimer;
+  function unsavedChip(side, count) {
+    const chip = element("span", "unsaved-chip " + side);
+    chip.append(icon(side === "git" ? "git" : "person"), document.createTextNode(count + (side === "git" ? " Git" : " User")));
+    return chip;
+  }
+  function renderUnsaved() {
+    const counts = state.unsaved || { git: 0, user: 0 };
+    const total = counts.git + counts.user;
+    const show = !!state.dirty || !!state.saving;
+    document.getElementById("unsaved-count").textContent = total
+      ? total + " unsaved change" + (total === 1 ? "" : "s")
+      : "Unsaved changes";
+    const where = document.getElementById("unsaved-where");
+    where.replaceChildren();
+    if (counts.git) where.append(unsavedChip("git", counts.git));
+    if (counts.user) where.append(unsavedChip("user", counts.user));
+    saveButton.disabled = !!state.saving;
+    discardButton.disabled = !!state.saving;
+    saveButton.firstChild.textContent = state.saving ? "Saving… " : "Save ";
+    document.body.classList.toggle("has-unsaved", show);
+    if (unsavedTimer !== undefined && typeof clearTimeout === "function") clearTimeout(unsavedTimer);
+    unsavedTimer = undefined;
+    if (show) {
+      unsavedBar.hidden = false;
+      // On the next frame, so the bar slides in from below instead of appearing in place.
+      const raise = () => unsavedBar.classList.add("on");
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(raise);
+      else raise();
+    } else if (!unsavedBar.hidden) {
+      unsavedBar.classList.remove("on");
+      if (typeof setTimeout === "function")
+        unsavedTimer = setTimeout(() => {
+          unsavedTimer = undefined;
+          unsavedBar.hidden = true;
+        }, 450);
+      else unsavedBar.hidden = true;
+    }
+  }
+  function saveAll() {
+    if (!state || (!state.dirty && !state.saving) || state.saving) return;
+    status.hidden = true;
+    post({ type: "save" });
+  }
+  saveButton.onclick = saveAll;
+  discardButton.onclick = () => {
+    status.hidden = true;
+    post({ type: "discard" });
+  };
+  document.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      saveAll();
+    }
+  });
+
+  // After a save the server restarts to use the new settings; the page waits behind this card.
+  const restart = document.getElementById("restart");
+  let restartTimers = [];
+  function restartStep(id, mark) {
+    document.getElementById("restart-" + id).className = mark;
+  }
+  function clearRestartTimers() {
+    if (typeof clearTimeout === "function") for (const timer of restartTimers) clearTimeout(timer);
+    restartTimers = [];
+  }
+  function lockPage(locked) {
+    for (const id of ["fields", "unsaved"]) {
+      const node = document.getElementById(id);
+      if (locked) node.setAttribute("inert", "");
+      else node.removeAttribute("inert");
+    }
+  }
+  function showRestart(message) {
+    const title = document.getElementById("restart-title");
+    const text = document.getElementById("restart-text");
+    const actions = restart.querySelector(".restart-actions");
+    if (message.step === "stopping" || message.step === "starting") {
+      if (restart.hidden || restart.classList.contains("failed") || restart.classList.contains("done")) {
+        clearRestartTimers();
+        restart.className = "";
+        restart.hidden = false;
+        title.textContent = "Restarting WinTestKit";
+        text.textContent = "Your settings are saved. The test server is restarting so it uses them. This page unlocks when it's ready.";
+        actions.hidden = true;
+        restartStep("saved", "ok");
+        restartStep("stopping", "");
+        restartStep("starting", "");
+        document.getElementById("restart-slow").hidden = true;
+        lockPage(true);
+        const raise = () => restart.classList.add("on");
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(raise);
+        else raise();
+        if (typeof setTimeout === "function")
+          restartTimers.push(setTimeout(() => { document.getElementById("restart-slow").hidden = false; }, 8000));
+      }
+      if (message.step === "stopping") restartStep("stopping", "run");
+      else {
+        restartStep("stopping", "ok");
+        restartStep("starting", "run");
+      }
+      return;
+    }
+    if (restart.hidden) return;
+    document.getElementById("restart-slow").hidden = true;
+    if (message.step === "done") {
+      restartStep("stopping", "ok");
+      restartStep("starting", "ok");
+      restart.classList.add("done");
+      title.textContent = "Ready";
+      const close = () => closeRestart();
+      if (typeof setTimeout === "function") restartTimers.push(setTimeout(close, 700));
+      else close();
+      return;
+    }
+    restartStep("starting", "bad");
+    restart.classList.add("failed");
+    title.textContent = "The server didn't start";
+    text.textContent = "Your settings are saved, but WinTestKit couldn't start with them. Check the log, or change the setting back. " + (message.message || "");
+    actions.hidden = false;
+    document.getElementById("restart-log").focus();
+  }
+  function closeRestart() {
+    clearRestartTimers();
+    restart.classList.remove("on");
+    lockPage(false);
+    const hide = () => { restart.hidden = true; restart.className = ""; };
+    if (typeof setTimeout === "function") restartTimers.push(setTimeout(hide, 250));
+    else hide();
+  }
+  document.getElementById("restart-log").onclick = () => post({ type: "showLog" });
+  document.getElementById("restart-close").onclick = closeRestart;
   // Saves a value to the side the row edits: Git (wintestkit.yaml) or yours (wintestkit.local.yaml,
   // or VS Code for a preference).
   function change(field, raw, remove, side) {
@@ -216,7 +326,7 @@
   function origin(field) {
     return userValue(field) ? "user" : gitValue(field) ? "git" : "app";
   }
-  // The value in use: yours, else Git's, else the app default.
+  // The value in use: yours, else Git's, else the default.
   function current(key) {
     const field = state.fields.find((item) => item.key === key);
     if (field?.preference) return state.preferences[key].value;
@@ -527,6 +637,8 @@
     "M23.546 10.93L13.067.452c-.604-.603-1.582-.603-2.188 0L8.708 2.627l2.76 2.76c.645-.215 1.379-.07 1.889.441.516.515.658 1.258.438 1.9l2.658 2.66c.645-.223 1.387-.078 1.9.435.721.72.721 1.884 0 2.604-.719.719-1.881.719-2.6 0-.539-.541-.674-1.337-.404-1.996L12.86 8.955v6.525c.176.086.342.203.488.348.713.721.713 1.883 0 2.6-.719.721-1.889.721-2.609 0-.719-.719-.719-1.879 0-2.598.182-.18.387-.316.605-.406V8.835c-.217-.091-.424-.222-.6-.401-.545-.545-.676-1.342-.396-2.009L7.636 3.7.45 10.881c-.6.605-.6 1.584 0 2.189l10.48 10.477c.604.604 1.582.604 2.186 0l10.43-10.43c.605-.603.605-1.582 0-2.187";
   const personPath = "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5v2";
   const crossPath = "M6 6l12 12M6 18 18 6";
+  // A curved arrow back, as beside a changed setting in VS Code.
+  const resetPath = "M4 9h10.5a5 5 0 0 1 0 10H9M8 5 4 9l4 4";
   function icon(name, className) {
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
@@ -543,7 +655,7 @@
       svg.setAttribute("stroke-width", "1.8");
       svg.setAttribute("stroke-linecap", "round");
       svg.setAttribute("stroke-linejoin", "round");
-      path.setAttribute("d", name === "person" ? personPath : crossPath);
+      path.setAttribute("d", name === "person" ? personPath : name === "reset" ? resetPath : crossPath);
     }
     svg.append(path);
     return svg;
@@ -566,8 +678,8 @@
           (below
             ? "The value in pyproject.toml will be used."
             : field.default !== undefined
-              ? "The app default (" + display(field.default) + ") will be used."
-              : "The app default will be used."),
+              ? "The default (" + display(field.default) + ") will be used."
+              : "The default will be used."),
       ),
     );
     confirmed = () => switchSide(field, "clear", "git");
@@ -668,6 +780,20 @@
     drafts.delete(field.key);
     switchSide(field, "use", side);
   }
+  // Your own value in use goes back to the default with the arrow beside its name. Where Git sets
+  // nothing that removes yours; where it does, yours becomes the default and still comes first
+  // (the Git slot is the way back to Git).
+  function canReturn(field) {
+    if (!canUser(field) || drafts.has(field.key) || origin(field) !== "user") return false;
+    const value = userValue(field);
+    if (!value || (value.file !== USER_FILE && value.file !== "VS Code")) return false;
+    if (!gitValue(field)) return true;
+    return field.default !== undefined && display(value.value) !== display(field.default);
+  }
+  function returnToDefault(field) {
+    if (!gitValue(field)) switchSide(field, "clear", "user");
+    else change(field, field.kind === "list" ? JSON.stringify(field.default) : String(field.default), false, "user");
+  }
   // The two slots, Git then yours: flaps on the card edge beside each setting.
   function slot(field, side) {
     const isGit = side === "git";
@@ -687,31 +813,40 @@
     }
     const value = isGit ? gitValue(field) : userValue(field);
     const parked = !isGit && !value && has(state.parked, field.key);
-    const inUse = origin(field) === side;
+    // Where Git sets nothing the value is yours, at the default until you change it.
+    const atDefault = !isGit && origin(field) === "app" && !drafts.has(field.key);
+    const inUse = origin(field) === side || atDefault;
     const drafting = drafts.get(field.key) === side;
     const button = element("button", "slot " + side);
     button.id = field.key + "-" + side;
     button.setAttribute("aria-pressed", String(inUse || drafting));
     button.append(icon(isGit ? "git" : "person", "mark"));
     const shown = value ? ": " + display(value.value) : parked ? ": " + display(state.parked[field.key]) : "";
+    if (atDefault) {
+      button.className += " on";
+      const tip = "User Setting: the default, " + display(current(field.key));
+      button.title = tip;
+      button.setAttribute("aria-label", field.label + ", " + tip);
+      button.onclick = () => document.getElementById(field.key)?.focus();
+      return button;
+    }
     if (inUse) {
       button.className += " on";
-      // The value in use is removed with its own icon: Git's after a confirmation, yours at once
-      // (kept aside, so it comes back when you use yours again).
-      const removable = isGit ? value.file === GIT_FILE : value.file === USER_FILE || value.file === "VS Code";
-      if (removable) {
+      // Git's value in use turns into a cross, removed after a confirmation. Yours goes back with
+      // the arrow beside the setting's name (kept aside, so it comes back when you use yours again).
+      if (isGit && value.file === GIT_FILE) {
         button.className += " clear";
         button.append(icon("cross", "cross"));
-        const tip = isGit
-          ? has(state.pyproject, field.key)
-            ? "Remove from wintestkit.yaml and use pyproject.toml"
-            : "Remove the Git value and use the app default"
-          : gitValue(field)
-            ? "Remove the User Setting and use Git"
-            : "Remove the User Setting and use the app default";
+        const tip = has(state.pyproject, field.key)
+          ? "Remove from wintestkit.yaml and use pyproject.toml"
+          : "Remove the Git value and use the default";
         button.setAttribute("data-tip", tip);
         button.setAttribute("aria-label", field.label + ", " + who + shown + ". " + tip);
-        button.onclick = () => (isGit ? confirmRemoval(field) : switchSide(field, "clear", side));
+        button.onclick = () => confirmRemoval(field);
+      } else if (!isGit && userValue(field) && (userValue(field).file === USER_FILE || userValue(field).file === "VS Code")) {
+        button.title = who + shown;
+        button.setAttribute("aria-label", field.label + ", " + who + shown);
+        button.onclick = () => document.getElementById(field.key)?.focus();
       } else {
         const where = "Set in " + value.file + ". Edits here go to " + (isGit ? GIT_FILE : USER_FILE) + ", which comes first.";
         button.title = who + shown + " · " + where;
@@ -720,9 +855,14 @@
       }
       return button;
     }
-    button.className += drafting ? " draft" : value || parked ? " stored" : " unset";
-    const action = isGit ? "use the Git value" : parked ? "use it again" : "set a User Setting";
-    button.title = who + shown + " · " + (drafting ? "enter a value" : action);
+    // Your side always has a value to go back to: yours, the one set aside, or the default. Only
+    // Git can be empty.
+    button.className += drafting ? " draft" : value || parked || !isGit ? " stored" : " unset";
+    const action = isGit ? "use the Git value" : parked ? "use it again" : "use it instead of Git";
+    const fallback = !isGit && !value && !parked
+      ? field.default !== undefined ? ": the default, " + display(field.default) : ""
+      : shown;
+    button.title = who + fallback + " · " + (drafting ? "enter a value" : action);
     button.setAttribute("aria-label", field.label + ", " + who + shown + ", " + (drafting ? "waiting for a value" : action));
     button.onclick = () => (drafting ? document.getElementById(field.key)?.focus() : useSide(field, side));
     return button;
@@ -743,13 +883,14 @@
   function statusLabel(field) {
     const git = gitValue(field);
     const mine = userValue(field);
-    if (field.repositoryOnly) return git ? ["git", "Set in Git"] : ["", "App default"];
-    if (!canGit(field))
-      return mine ? ["user", mine.scope === "workspace" ? "User Setting · this workspace" : "User Setting"] : ["", "App default"];
+    // Three states: Follows Git, User Setting (Overriding Git) and User Setting. Where Git sets
+    // nothing the value is yours, at the default until you change it. Only a setting decided for
+    // the whole repository can be unset, and then it is dulled.
+    if (field.repositoryOnly) return git ? ["git", "Follows Git"] : ["", "Not set in Git"];
     if (mine && git) return ["user", "User Setting (Overriding Git)"];
-    if (mine) return ["user", "User Setting"];
-    if (git) return ["git", "Follows Git"];
-    return ["", "App default"];
+    if (mine?.scope === "workspace") return ["user", "User Setting · this workspace"];
+    if (mine || !git) return ["user", "User Setting"];
+    return ["git", "Follows Git"];
   }
   // Plays the switch between Git and the User Setting: the chosen tab grows out and fills, the
   // other folds back, and the row's tint and status fade across.
@@ -790,14 +931,26 @@
     label.id = field.key + "-label";
     label.htmlFor = field.key;
     const ids = [];
+    const title = element("div", "title");
+    title.append(label);
+    let reset;
+    if (canReturn(field)) {
+      reset = element("button", "reset");
+      reset.id = field.key + "-reset";
+      reset.append(icon("reset"));
+      reset.title = "Return to default";
+      reset.setAttribute("aria-label", "Return to default: " + field.label);
+      reset.onclick = () => returnToDefault(field);
+      title.append(reset);
+    }
     const text = field.description?.[side === "git" ? "repository" : "user"];
     if (text) {
       label.title = text;
       const description = element("p", "description", text);
       description.id = field.key + "-description";
       ids.push(description.id);
-      info.append(label, description);
-    } else info.append(label);
+      info.append(title, description);
+    } else info.append(title);
     const [tone, words] = statusLabel(field);
     const wash = drafting ? side : tone;
     if (wash) row.className += " tone-" + wash;
@@ -857,10 +1010,19 @@
         tab.onclick = null;
         tab.removeAttribute("data-tip");
         tab.setAttribute("aria-disabled", "true");
-        tab.title = "Saving…";
+        tab.title = "Updating…";
+      }
+      if (reset) {
+        reset.onclick = null;
+        reset.setAttribute("aria-disabled", "true");
+        reset.title = "Updating…";
       }
     }
-    const controls = element("div", "controls edits-" + side + (!drafting && origin(field) === "app" ? " is-default" : "") + (gated ? " locked" : ""));
+    // Only a repository setting that Git leaves unset shows its value as not chosen; a default
+    // anywhere else is your User Setting.
+    const unset = !drafting && origin(field) === "app" && !canUser(field);
+    if (unset) row.className += " unset";
+    const controls = element("div", "controls edits-" + side + (unset ? " is-default" : "") + (gated ? " locked" : ""));
     // Held until the save is confirmed: change() ignores it, and boxes are read-only (not
     // disabled, so focus stays where it is).
     if (held) {
@@ -943,8 +1105,9 @@
     box.replaceChildren(
       item("User set", sample("user", "on")),
       item("Git set", sample("git", "on")),
+      // Your value is kept aside while the Git one applies; it comes back when you use yours again.
+      item("User set but Git in use", sample("user", "stored")),
       item("Git set but overridden", sample("git", "stored")),
-      item("Not set", sample("user", "unset")),
       item("Not available", none),
     );
   }
@@ -998,7 +1161,10 @@
         render();
       }
       showError(message.message, lastKey);
-      endSaving();
+      return;
+    }
+    if (message.type === "restart") {
+      showRestart(message);
       return;
     }
     if (message.type === "committed") {
@@ -1021,11 +1187,7 @@
     status.textContent = "";
     document.getElementById("project-name").textContent = state.name;
     legend();
-    // Every change is saved by the extension, so there is no unsaved banner: the file being dirty
-    // between an edit (or an undo or redo) and its save is just "Saving".
-    if (state.saving) {
-      if (!savingActive) startSaving();
-    } else if (!state.dirty) endSaving();
+    renderUnsaved();
     status.hidden = true;
     let banner = document.getElementById("configuration-problem");
     if (banner) banner.remove();

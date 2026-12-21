@@ -465,6 +465,23 @@ def test_check_page_reports_dotted_qualnames(
     assert [r.qualname for r in plain][-2:] == ["Plain.loose.root", "Plain.loose.field"]
 
 
+def test_check_page_reports_progress_before_each_element(
+    project: tuple[ModuleLoader, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loader, file = project
+    monkeypatch.setattr(model.BoundElement, "resolve", lambda self, timeout: FakeElement("Edit"))
+    monkeypatch.setattr(model.BoundWindow, "resolve", lambda self, timeout: FakeElement("Window"))
+    seen: list[tuple[int, int, str]] = []
+    results = targets.check_page(
+        APP,
+        loader,
+        file,
+        "Host",
+        progress=lambda done, total, name: seen.append((done, total, name)),
+    )
+    assert seen == [(index, len(results), r.qualname) for index, r in enumerate(results)]
+
+
 def test_bound_at_resolves_paths(project: tuple[ModuleLoader, Path]) -> None:
     loader, file = project
     host = loader.get_page(Target(file, "Host"))(APP)

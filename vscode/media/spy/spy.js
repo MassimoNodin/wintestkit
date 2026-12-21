@@ -734,7 +734,8 @@
         (total ? " · " + completed + "/" + total : "");
     }
     element("clear-filter").hidden = !query;
-    element("choose-app").hidden = !(appState && appState.hasProject && !appState.appRunning && rootsLoaded);
+    // Only the selected app is shown and it isn't running: the way forward is the other apps.
+    element("empty-other-apps").hidden = !(appState && appState.hasProject && !appState.appRunning && rootsLoaded && !showOtherApps);
     if (!treeHasMatches) {
       if (!nodes.size && treeTasks.length)
         emptyState(
@@ -1045,8 +1046,9 @@
       return;
     }
     if (image.src !== source) image.src = source;
-    image.alt = context ? "The selected object outlined in red inside its window" : "The selected object";
-    status.textContent = context ? "The object is outlined in red." : "";
+    image.alt = context ? "The selected object outlined inside its window" : "The selected object";
+    // The outline is drawn in the Highlight color setting, the same as Spy and the highlight commands.
+    status.textContent = context ? "The object is outlined in the highlight color." : "";
     status.title = "";
   };
   const renderObjectPreview = (preview, reason) => {
@@ -1067,11 +1069,11 @@
     const source = previewImages && (previewMode === "context" ? previewImages.windowDataUrl : previewImages.elementDataUrl);
     if (source) post("openPreview", { view: previewMode === "context" ? "window" : "element", dataUrl: source });
   };
+  // The picture fills the frame; one shown larger than it was captured keeps sharp pixels instead of blurring.
   element("object-preview-image").addEventListener("load", () => {
     const image = element("object-preview-image");
     const ratio = window.devicePixelRatio || 1;
-    image.style.width = (image.naturalWidth / ratio) + "px";
-    image.style.height = (image.naturalHeight / ratio) + "px";
+    image.classList.toggle("magnified", image.naturalWidth / ratio < image.clientWidth && image.naturalHeight / ratio < image.clientHeight);
   });
   element("preview-retry").addEventListener("click", () => {
     if (propertiesView && selected) { loadingPreview(); post("retryPreview"); }
@@ -2698,7 +2700,13 @@
     filter();
     element("search").focus();
   });
-  element("choose-app").addEventListener("click", () => post("chooseApp"));
+  element("empty-other-apps").addEventListener("click", () => {
+    if (showOtherApps) return;
+    showOtherApps = true;
+    vscode.setState({ ...(vscode.getState() || {}), showOtherApps });
+    renderStatus();
+    post("showOtherApps", { enabled: true });
+  });
   element("collapse").addEventListener("click", () => {
     element("search").value = "";
     for (const entry of nodes.values()) entry.open = false;
@@ -2929,15 +2937,38 @@
     if (elsewhere) element("show-properties-error").hidden = true;
     else { fitDetails(); applySplit(); }
   };
-  element("upgrade-package").addEventListener("click", () => vscode.postMessage({ type: "upgradePackage" }));
+  /** The upgrade button's label, and whether an install is running: then it spins and can't be pressed again. */
+  let upgradeLabel = "";
+  let upgradeBusy = false;
+  const renderUpgrade = () => {
+    const button = element("upgrade-package");
+    button.disabled = upgradeBusy;
+    button.setAttribute("aria-busy", String(upgradeBusy));
+    button.textContent = upgradeBusy ? "Installing\u2026" : upgradeLabel;
+    if (upgradeBusy) {
+      const spinner = document.createElement("span");
+      spinner.className = "codicon codicon-loading codicon-modifier-spin";
+      spinner.setAttribute("aria-hidden", "true");
+      button.prepend(spinner, " ");
+    }
+  };
+  element("upgrade-package").addEventListener("click", () => {
+    if (!upgradeBusy) vscode.postMessage({ type: "upgradePackage" });
+  });
   window.addEventListener("message", (event) => {
     const message = event.data;
     if (message.type === "compatibilityBlocked") {
       element("tree-empty").hidden = false;
       emptyState("tree", "warning", "Spy cannot start.", message.message);
-      const button = element("upgrade-package");
-      button.textContent = message.label;
-      button.hidden = false;
+      upgradeLabel = message.label;
+      upgradeBusy = !!message.busy;
+      renderUpgrade();
+      element("upgrade-package").hidden = false;
+      return;
+    }
+    if (message.type === "packageInstalling") {
+      upgradeBusy = message.busy;
+      renderUpgrade();
       return;
     }
     if (message.type === "roots") element("upgrade-package").hidden = true;

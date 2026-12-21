@@ -240,11 +240,25 @@ def test_page_check_captures_every_found_element(tmp_path, monkeypatch):
     monkeypatch.setattr(
         object_previews, "capture_bound", lambda bound, element: captured.append(bound.qualname)
     )
+    notified: list[tuple[str, dict[str, Any]]] = []
+    monkeypatch.setattr(server, "notify", lambda method, params: notified.append((method, params)))
     results = request(server, output, "page.check", {"file": "page.py", "page": "Main"})["result"][
         "results"
     ]
     assert results and all(result["status"] == "found" for result in results)
     assert captured == [result["qualname"] for result in results]
+    # Before each element the editor hears how far the check has got.
+    updates = [params for method, params in notified if method == "page.checkProgress"]
+    assert updates == [
+        {
+            "file": "page.py",
+            "page": "Main",
+            "done": index,
+            "total": len(results),
+            "element": result["qualname"],
+        }
+        for index, result in enumerate(results)
+    ]
 
 
 def test_page_presence_checks_each_page_in_order(tmp_path, monkeypatch):

@@ -120,6 +120,11 @@ p {
     border-radius: 6px;
     font-size: 24px;
     color: var(--muted);
+    /* A codicon sits on a soft square; a picture (the Python logo, the app's icon) brings its own. */
+    background: color-mix(in srgb, var(--vscode-foreground, #263345) 8%, transparent);
+}
+.tile-icon .codicon {
+    font-size: 18px;
 }
 .tile-icon img {
     width: 28px;
@@ -132,9 +137,26 @@ p {
 }
 .tile-icon[data-tone="launch"] {
     color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 22%, transparent);
 }
 .tile-icon[data-tone="stop"] {
     color: var(--error);
+    background: color-mix(in srgb, var(--error) 22%, transparent);
+}
+/* The run actions (Launch, Restart, Try again, Retry) are green, Close red: tinted, with a border in their colour. */
+.tile:has(> .tile-icon[data-tone="launch"]) {
+    border-color: color-mix(in srgb, var(--ok) 45%, var(--surface));
+    background: color-mix(in srgb, var(--ok) 10%, var(--surface));
+}
+.tile:has(> .tile-icon[data-tone="launch"]):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ok) 18%, var(--surface));
+}
+.tile:has(> .tile-icon[data-tone="stop"]) {
+    border-color: color-mix(in srgb, var(--error) 45%, var(--surface));
+    background: color-mix(in srgb, var(--error) 10%, var(--surface));
+}
+.tile:has(> .tile-icon[data-tone="stop"]):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--error) 18%, var(--surface));
 }
 .tile-icon[data-tone="link"],
 .tile-icon[data-tone="project"] {
@@ -163,6 +185,7 @@ p {
 .tile-title {
     overflow: hidden;
     font-size: 14px;
+    font-weight: 600;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -269,6 +292,10 @@ p {
 }
 .hint .hint-actions button:hover {
     text-decoration: none;
+}
+.hint .hint-actions button:disabled {
+    opacity: 0.55;
+    cursor: default;
 }
 .hint .hint-actions .primary {
     color: var(--vscode-button-foreground, #fff);
@@ -441,8 +468,8 @@ p {
     display: flex;
     align-items: center;
     gap: 6px;
-    min-height: 28px;
-    padding: 4px 10px;
+    min-height: 34px;
+    padding: 7px 12px 8px;
     border: 1px solid var(--border);
     border-top: 0;
     border-radius: 0 0 5px 5px;

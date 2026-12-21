@@ -90,8 +90,8 @@ export interface Checklist {
 
 export interface TourView {
   step: TourStep;
-  /** `setup` is the first run, `repair` is a step that stopped working, `extras` is the Spy tour. */
-  phase: "setup" | "repair" | "extras";
+  /** `setup` is the checklist, `extras` is the Spy tour. */
+  phase: "setup" | "extras";
   kind: "todo" | "attention" | "done";
   /** "Step 2 of 8" in the Spy tour. */
   progress?: { index: number; total: number };
@@ -114,8 +114,10 @@ export interface TourContext {
   views: Record<StepId, StepView>;
   /** The user has confirmed or changed how the app is launched. */
   modeConfirmed: boolean;
-  /** The first setup was finished or skipped; only steps that stop working bring the checklist back. */
+  /** The first setup was finished or skipped; from then on problems show in the sidebar's box, not the checklist. */
   completed: boolean;
+  /** The user opened the checklist again (Open Setup Guide) after the first setup. */
+  reopened?: boolean;
   /** Where the Spy tour is, once the user started it. */
   extra?: ExtraStep;
   closed: boolean;
@@ -164,22 +166,22 @@ export function firstOpenStep(ctx: TourContext): SetupStep | undefined {
   );
 }
 
-/** Whether there is something to show, even if the checklist is closed right now. */
-export function hasWork(ctx: TourContext): boolean {
-  return !!ctx.extra || !ctx.completed || !!firstOpenStep(ctx);
-}
-
+/**
+ * The checklist is the first setup only. After it was finished or skipped it shows again only when the user
+ * opens it (Open Setup Guide), and then it walks every step that is not done, like the first time.
+ */
 export function planTour(ctx: TourContext): TourView | undefined {
   if (ctx.closed) return undefined;
   if (ctx.extra) return extraView(ctx.extra);
+  if (ctx.completed && !ctx.reopened) return undefined;
+  ctx = { ...ctx, completed: false };
   const open = firstOpenStep(ctx);
-  if (ctx.completed && !open) return undefined;
   const rows = SETUP_STEPS.map((step) => row(ctx, step, open));
   const done = rows.filter((entry) => entry.state === "done").length;
   const openRow = rows.find((entry) => entry.state === "open");
   return {
     step: open ?? "complete",
-    phase: ctx.completed ? "repair" : "setup",
+    phase: "setup",
     kind: openRow?.attention ? "attention" : open ? "todo" : "done",
     title: "Set up WinTestKit",
     text: openRow?.text ?? rows[rows.length - 1].text ?? "",
@@ -189,6 +191,54 @@ export function planTour(ctx: TourContext): TourView | undefined {
     buttons: [],
     canBack: false,
     canNext: false,
+  };
+}
+
+/** A button of the setup box: a setup problem's button runs as a tile does, a checklist step's button as the checklist does. */
+export interface IssueAction {
+  id: SetupProblem["actions"][number]["command"] | TourAction;
+  label: string;
+  /** Sent as a checklist action rather than a tile. */
+  tour?: boolean;
+  disabled?: boolean;
+  busy?: boolean;
+}
+
+/** What is wrong after the first setup, as the sidebar's box shows it: the same words and buttons as the checklist step. */
+export interface SetupIssue {
+  step: SetupStep;
+  tone: "warn" | "error";
+  text: string;
+  actions: IssueAction[];
+  details: string[];
+}
+
+/** The steps whose fix is on a tile: the Python tile (and its package strip) or the app tile. */
+const TILE_FIXES: ReadonlySet<SetupStep> = new Set<SetupStep>(["interpreter", "package", "app"]);
+
+/**
+ * The one problem to show in the sidebar's box when the checklist is not on screen: the first step that
+ * stopped working, or that WinTestKit cannot work without.
+ */
+export function setupIssue(ctx: TourContext): SetupIssue | undefined {
+  const step = firstOpenStep({ ...ctx, completed: true });
+  if (!step) return undefined;
+  const body = openBody(ctx, step);
+  const problem = (step === "interpreter" || step === "package") && !ctx.installing && !ctx.installError
+    ? setupProblem(ctx.health, ctx.pythonName)
+    : undefined;
+  // Python, package and app problems are fixed on their own tile: the box only explains them.
+  const actions: IssueAction[] = TILE_FIXES.has(step)
+    ? []
+    : body.problem
+      ? body.problem.actions.map((action) => ({ id: action.id, label: action.label }))
+      : body.buttons.map((button) => ({ id: button.id, label: button.label, tour: true, disabled: button.disabled, busy: button.busy }));
+  return {
+    step,
+    tone: problem ? problem.tone : body.attention ? "error" : "warn",
+    text: body.text ?? "",
+    actions,
+    details: body.problem?.details ?? body.details ?? [],
   };
 }
 

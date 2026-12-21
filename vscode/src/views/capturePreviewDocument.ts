@@ -1,6 +1,6 @@
 export const CAPTURE_PREVIEW_MARKUP = `
 <section id="capture-preview" aria-label="Saved element preview">
-  <button id="capture-toggle" type="button" aria-expanded="false" aria-controls="capture-body"><span id="capture-toggle-label">&#9656; Preview</span><span id="capture-summary"></span></button>
+  <button id="capture-toggle" type="button" aria-expanded="false" aria-controls="capture-body"><span id="capture-chevron" class="codicon codicon-chevron-right" aria-hidden="true"></span><span id="capture-toggle-label">Preview</span><span id="capture-summary"></span></button>
   <div id="capture-body" hidden>
   <div class="capture-heading">
     <button id="capture-open" type="button" disabled aria-label="Open preview in VS Code's image viewer" title="Open in VS Code's image viewer to zoom and pan"><span class="codicon codicon-link-external" aria-hidden="true"></span></button>
@@ -24,12 +24,16 @@ export const CAPTURE_PREVIEW_STYLE = `
   display: flex; flex-direction: column; flex: 0 0 auto;
   min-width: 0;
   border-top: 1px solid var(--vscode-panel-border, var(--border));
-  background: var(--vscode-sideBar-background); padding: 10px 12px;
+  background: var(--vscode-sideBar-background);
 }
 #capture-preview:has(#capture-body:not([hidden])) { height: clamp(150px, 34vh, 280px); }
-#capture-body { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-#capture-preview #capture-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 0; background: transparent; color: var(--vscode-foreground); text-align: left; font-weight: 600; }
-#capture-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: normal; color: var(--vscode-descriptionForeground); }
+#capture-body { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 8px 12px 10px; }
+/* The same folding header as Spy's sections (Selected object, Defined in pages, Preview): chevron, bold title, note at the right. */
+#capture-preview #capture-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 27px; padding: 3px 12px; border: 0; border-radius: 0; background: var(--vscode-sideBar-background); color: var(--vscode-foreground); text-align: left; font-size: 12px; font-weight: 600; }
+#capture-preview #capture-toggle:focus-visible { outline-offset: -1px; }
+#capture-chevron { flex-shrink: 0; font-size: 14px; }
+#capture-toggle-label { flex-shrink: 0; }
+#capture-summary { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; color: var(--vscode-descriptionForeground); }
 .capture-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-shrink: 0; }
 .capture-heading h3 { font-size: inherit; font-weight: 600; margin: 0; flex: 1; }
 #capture-preview button { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); border: 1px solid transparent; border-radius: 3px; padding: 3px 7px; cursor: pointer; }
@@ -55,7 +59,7 @@ export const CAPTURE_PREVIEW_SCRIPT = `
   const panel = document.getElementById("capture-preview");
   if (!panel) return;
   const toggle = document.getElementById("capture-toggle");
-  const toggleLabel = document.getElementById("capture-toggle-label");
+  const chevron = document.getElementById("capture-chevron");
   const summary = document.getElementById("capture-summary");
   const body = document.getElementById("capture-body");
   let expanded = window.vscodeApi.getState?.()?.capturePreviewOpen === true;
@@ -79,7 +83,7 @@ export const CAPTURE_PREVIEW_SCRIPT = `
     const visible = expanded;
     body.hidden = !visible;
     toggle.setAttribute("aria-expanded", String(visible));
-    toggleLabel.textContent = (visible ? "\u25be" : "\u25b8") + " Preview";
+    chevron.className = "codicon codicon-chevron-" + (visible ? "down" : "right");
     summary.textContent = hasPicture && typeof capture?.age === "string" ? selection.qualname.split(".").at(-1) + " \u00b7 saved " + capture.age : selection && !hasPicture ? "no saved picture" : "";
     image.hidden = !available;
     empty.hidden = available;

@@ -613,6 +613,10 @@ class Server:
             self.output.write(encoded)
             self.output.flush()
 
+    def _highlight_color(self) -> str:
+        """The colour every outline uses: on screen, in Spy and in previews."""
+        return self.cfg.highlight_color if self.cfg is not None else "#FF0000"
+
     def notify(self, method: str, params: dict[str, Any]) -> None:
         if not self._stopping.is_set():
             self._write({"jsonrpc": "2.0", "method": method, "params": params})
@@ -3281,11 +3285,24 @@ class Server:
             file = Path(params["file"])
             file = (self.cfg.root / file).resolve()
             if method == "page.check":
+                # How far the check has got, so the editor can show it while a long page runs.
+                def checking(done: int, total: int, qualname: str) -> None:
+                    self.notify(
+                        "page.checkProgress",
+                        {
+                            "file": params["file"],
+                            "page": params["page"],
+                            "done": done,
+                            "total": total,
+                            "element": qualname,
+                        },
+                    )
+
                 return {
                     "results": [
                         result.to_dict()
                         for result in check_page(
-                            app, self.loader, file, params["page"], capture=True
+                            app, self.loader, file, params["page"], capture=True, progress=checking
                         )
                     ]
                 }
@@ -3696,7 +3713,7 @@ class Server:
             if method == "inspect.preview":
                 from wintestkit.live_preview import capture_live_preview
 
-                return capture_live_preview(wpf_node)
+                return capture_live_preview(wpf_node, outline=self._highlight_color())
             return self._highlight(wpf_node, params, raise_window=params.get("bringToFront", False))
         if isinstance(selected, WpfElement) and method in (
             "inspect.definitions",
@@ -3835,7 +3852,11 @@ class Server:
         if method == "inspect.preview":
             from wintestkit.live_preview import capture_live_preview
 
-            return capture_live_preview(node, whole_window=params["nodeId"] in self._wpf_windows)
+            return capture_live_preview(
+                node,
+                whole_window=params["nodeId"] in self._wpf_windows,
+                outline=self._highlight_color(),
+            )
         if method == "suggest.locator":
             from wintestkit.engine.suggest import WindowSelectedError, suggest_locator
 

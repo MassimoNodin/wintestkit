@@ -502,6 +502,9 @@ describe("Spy view bridge", () => {
     spyScope = false,
     parentBoxes = false,
   ) => {
+    // The tests' setup monitors only fake the checklist: no install is running.
+    if (setup && !("installer" in setup))
+      Object.defineProperty(setup, "installer", { value: { busy: false, onDidChange: () => ({ dispose() {} }) } });
     const project = {
       root: { fsPath: "C:/demo", toString: () => "demo" },
       name: "demo",
@@ -4482,7 +4485,7 @@ describe("Spy view bridge", () => {
       runInNewContext(script.slice(start, stop) + "\nrenderObjectPreview(preview);", context);
       expect(image.src).toBe(mode === "context" ? context.preview.windowDataUrl : context.preview.elementDataUrl);
       expect(image.hidden).toBe(false);
-      expect(status.textContent).toBe(mode === "context" ? "The object is outlined in red." : "");
+      expect(status.textContent).toBe(mode === "context" ? "The object is outlined in the highlight color." : "");
       expect(context.previewImages).not.toHaveProperty("capturedAt");
     });
     const select = async (preview: () => Promise<unknown>) => {

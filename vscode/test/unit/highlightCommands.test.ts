@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => ({
   status: vi.fn(),
   progress: vi.fn(),
   progressDone: vi.fn(),
+  report: vi.fn(),
+  notifications: new Map<string, (value: unknown) => void>(),
   show: vi.fn(),
   log: vi.fn(),
   logError: vi.fn(),
@@ -45,9 +47,9 @@ vi.mock("vscode", () => ({
     showWarningMessage: mocks.warning,
     showErrorMessage: mocks.error,
     setStatusBarMessage: mocks.status,
-    withProgress: (_options: unknown, action: () => Promise<unknown>) => {
+    withProgress: (_options: unknown, action: (progress: { report: (value: unknown) => void }) => Promise<unknown>) => {
       mocks.progress();
-      return action().finally(mocks.progressDone);
+      return action({ report: mocks.report }).finally(mocks.progressDone);
     },
   },
   ProgressLocation: { Notification: 15 },
@@ -79,7 +81,15 @@ beforeEach(() => {
     { projectFor: () => project } as unknown as Projects,
     { get: mocks.discovery } as unknown as DiscoveryStore,
     {
-      get: async () => ({ client: { request: mocks.request } }),
+      get: async () => ({
+        client: {
+          request: mocks.request,
+          onNotification: (method: string, handler: (value: unknown) => void) => {
+            mocks.notifications.set(method, handler);
+            return { dispose: () => mocks.notifications.delete(method) };
+          },
+        },
+      }),
     } as unknown as ServerManager,
     {
       set: mocks.set,
@@ -372,6 +382,24 @@ describe("editor highlight commands", () => {
     });
     expect(mocks.feedback).toHaveBeenCalledTimes(elements.length * 2);
     expect(mocks.set).toHaveBeenCalledTimes(elements.length);
+  });
+  it("shows which element a whole-page check is on, and fills the bar as it goes", async () => {
+    mocks.report.mockClear();
+    mocks.request.mockImplementation(async () => {
+      const update = mocks.notifications.get("page.checkProgress");
+      update?.({ file: page.file, page: "Other", done: 0, total: 2, element: "Other.x" });
+      update?.({ file: page.file, page: page.qualname, done: 0, total: 2, element: page.qualname + ".first" });
+      update?.({ file: page.file, page: page.qualname, done: 1, total: 2, element: page.qualname + ".second" });
+      return { results: [] };
+    });
+    await mocks.commands.get("wintestkit.checkPage")?.({ file: page.file, page: page.qualname });
+    expect(mocks.report.mock.calls).toEqual([
+      [{ message: "1 of 2 \u00b7 first", increment: 0 }],
+      [{ message: "2 of 2 \u00b7 second", increment: 50 }],
+    ]);
+    // It stops listening when the check ends.
+    expect(mocks.notifications.has("page.checkProgress")).toBe(false);
+    mocks.request.mockReset();
   });
   describe("a page that mounts components", () => {
     const base = page.elements[0];

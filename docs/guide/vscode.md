@@ -258,7 +258,7 @@ navigation remain available, but clicks and keyboard actions on Spy controls do 
 Normal interaction returns when you finish, close, or skip the tutorial.
 
 Reloading the extension during the optional walkthrough restores it paused rather than replaying
-blocking UI. Resume it explicitly with **WinTestKit: Open Setup Guide**. Spy never dims itself because
+blocking UI. Start it again with **WinTestKit: Start Spy Tour**. Spy never dims itself because
 of the setup checklist.
 
 Initialization keeps `pages/main.py` and `MainPage`, but their window targets the application you
@@ -486,17 +486,23 @@ changing the project; **Back** on the first card ends the tutorial. **Finish** c
 the tutorial. **Skip tutorial** dismisses it without disabling WinTestKit. Return to the sidebar
 after running a test to see its result and report link in Test Target.
 
-If the guide is closed while something required is still missing, the sidebar shows an interpreter tile and
-a **Resume setup** button (also **WinTestKit: Open Setup Guide**).
+The checklist is for the first setup only. Closing it part way counts as **Skip setup**, and neither
+brings it back by itself: **WinTestKit: Open Setup Guide** shows it again, at the first step not done.
 
-After setup is finished or skipped, the guide only visits steps that need repair. It disappears once those
-problems are fixed.
-WinTestKit keeps checking what it set up, and when a step that worked stops
-working (the interpreter is deleted, the package is uninstalled, the project's files are removed, the
-application's executable is gone, or the application runs elevated while VS Code does not) the checklist
-comes back with that step open and in red, saying what is wrong, and a notification names it if the
-sidebar is closed. A stopped application is not a problem. **WinTestKit: Check Setup** looks again on
-demand.
+After the first setup, a problem shows as one box at the bottom of Test Target, in the same words the
+checklist step would use. Its fix is on the tile it is about: **Install WinTestKit**, **Upgrade WinTestKit**,
+**Update extension** or **Try again** sits under the Python tile, next to what is wrong; clicking the Python
+tile chooses another Python, and clicking the application tile chooses the application again. A problem
+with this machine, the project or elevation has no tile, so its buttons stay in the box. The same fix also
+shows under the Python tile while the checklist is open. WinTestKit keeps checking what it set up, so the box appears when
+a step that worked stops working (the interpreter is deleted, the package is uninstalled or too old, the
+project's files are removed, the application's executable is gone, or the application runs elevated
+while VS Code does not), and when a step WinTestKit cannot work without was skipped. While a box like
+that is about Python, the package, this machine or the project, the sidebar shows only the interpreter
+tile and the box. A notification names the problem once. A stopped application is not a problem.
+**WinTestKit: Check Setup** looks again on demand.
+
+While the checklist is on screen, a problem shows only at its step, never in a box as well.
 
 **Disable for this workspace** (**WinTestKit: Disable for This Workspace** or the Test Target menu) returns the sidebar to the Enable button. The choice is remembered per workspace.
 
@@ -514,10 +520,13 @@ as raw YAML, for settings the page does not show.
 Each setting has two tabs on the edges of its card: yours (a person) on the left and Git (the Git
 logo) on the right. The larger, filled tab is the value in use; an outlined tab holds a value that
 is not in use; a dashed tab has no value; a dash means the setting can't be kept there. Under the
-name, the setting says where its value comes from: **Follows Git**, **User Setting**, **User
-Setting (Overriding Git)** when yours replaces a Git value, or **App default**. Repository-only
-settings say **Set in Git** instead. Git is shown in red, your values in blue, and the default in
-the normal text colour.
+name, the setting says where its value comes from: **Follows Git**, **User Setting**, or **User
+Setting (Overriding Git)** when yours replaces a Git value. A setting nobody has changed is your
+User Setting at its default; nothing is written to a file until you change it. Repository-only
+settings say **Follows Git**, or **Not set in Git** and look faded when Git has no value. Git is
+shown in red and your values in blue. When your value is in use, a curved arrow beside the
+setting's name is **Return to default**: it puts your value back to the default. Where Git has a
+value, yours stays in use at the default; click the Git slot to follow Git instead.
 
 The control edits the side in use, with a red edge when it edits Git and a blue one when it
 edits your value. A setting that only has its default is edited as your value (a repository-only
@@ -528,8 +537,8 @@ setting, in Git).
   in the row, which changes it for everyone.
 - Click your slot to use your own value on this machine, starting from the value you set aside or
   from the value in use.
-- Hover the slot in use to see a cross and what removing it leaves in use. Your value is removed at
-  once and set aside; a Git value is removed from `wintestkit.yaml` after you confirm. A value from
+- Hover the slot in use to see what removing it leaves in use. Your value is removed at once and
+  set aside; a Git value is removed from `wintestkit.yaml` after you confirm. A value from
   `pyproject.toml` or `wintestkit.local.toml` is edited here by setting one in the YAML file above it,
   and removed in that file.
 
@@ -546,8 +555,13 @@ illustrations preview Input mode, the replay capture scope, the replay action co
 color. Evidence includes the screenshot policy, replay recording mode (`replay`), replay FPS (greater
 than 0 and no more than 30), capture scope (**window** or **desktop**), and the replay action color,
 the outline drawn around the element each action used in the report's replay (blue by default).
-Changes in both files are saved immediately. Comments and other settings are preserved. Saving
-reloads the backend and refreshes the Test Target section. Invalid settings show actionable errors.
+Changes wait until you save. While there are any, a bar along the bottom of the page counts them,
+for Git and for you (User), with **Discard** and **Save**; **Ctrl+S** also saves. Discard puts both
+files and your VS Code settings back as they were. Closing the page with changes still waiting asks
+whether to save them. Comments and other settings are preserved. When a save changes the files, the
+test server restarts to use them: the page waits behind a **Restarting WinTestKit** card until the
+server is ready, or shows **Show log** if it doesn't start. Saving also refreshes the Test Target
+section. Invalid settings show actionable errors.
 
 Executable paths, working directories, arguments and viewing preferences are edited in
 ignored `wintestkit.local.yaml`; shareable defaults go in `wintestkit.yaml`. Missing files

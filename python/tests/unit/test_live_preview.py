@@ -61,6 +61,14 @@ def test_preview_pairs_the_element_crop_with_its_outlined_window(window_frame: l
     assert context.getpixel((35, 18)) == pytest.approx((200, 200, 200), abs=4)
 
 
+def test_preview_outlines_in_the_highlight_color(window_frame: list[int]) -> None:
+    window = Node(WINDOW, hwnd=7)
+    button = Node(Rect(110, 55, 10, 5), parent=window)
+    result = live_preview.capture_live_preview(button, outline="#8000FF")  # type: ignore[arg-type]
+    corner = decode(result["window"]).getpixel((10, 5))
+    assert corner == pytest.approx((128, 0, 255), abs=24)
+
+
 def test_preview_clips_an_element_that_extends_past_its_window(window_frame: list[int]) -> None:
     window = Node(WINDOW, hwnd=7)
     wide = Node(Rect(130, 60, 100, 100), parent=window)

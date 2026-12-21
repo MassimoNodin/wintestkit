@@ -123,6 +123,13 @@ def capture(preview):
     return json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else None
 
 
+def test_saved_window_outlines_in_the_highlight_color(preview, tmp_path):
+    runtime.set_config(load_config(tmp_path, overrides={"highlight_color": "#00C050"}))
+    manifest = capture(preview)
+    with Image.open(preview.directory / manifest["window"]) as window:
+        assert window.convert("RGB").getpixel((2, 2)) == pytest.approx((0, 192, 80), abs=24)
+
+
 def test_pair_contract_clean_crop_and_declaring_identity(preview, monkeypatch):
     monkeypatch.setattr(model, "_qualified_name", lambda page, definition: "Home.address.submit")
     manifest = capture(preview)

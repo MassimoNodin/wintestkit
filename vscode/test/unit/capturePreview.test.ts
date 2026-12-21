@@ -67,9 +67,12 @@ describe("pinned capture preview", () => {
   it("folds by default and remembers the choice even without a picture", () => {
     const client = boot({ other: 42 });
     expect(client.get("capture-body").hidden).toBe(true);
+    expect((client.get("capture-chevron") as unknown as { className: string }).className).toBe("codicon codicon-chevron-right");
     expect(client.get("capture-summary").textContent).toBe("");
     client.get("capture-toggle").emit("click");
     expect(client.get("capture-body").hidden).toBe(false);
+    // The same chevron header as Spy's sections.
+    expect((client.get("capture-chevron") as unknown as { className: string }).className).toBe("codicon codicon-chevron-down");
     expect(client.get("capture-empty").textContent).toBe("");
     client.select("submit");
     client.respond({ message: "Preview not saved: element contains a password field" });

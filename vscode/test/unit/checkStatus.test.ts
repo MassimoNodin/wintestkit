@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { summarizeChecks } from "../../src/editor/checkStatus";
+import { pageCheckProgress, summarizeChecks } from "../../src/editor/checkStatus";
 import type { CheckResult } from "../../src/protocol/generated";
 const result = (status: CheckResult["status"]): CheckResult => ({ status, qualname: "Main.ok", durationMs: 1 });
 describe("summarizeChecks", () => {
@@ -14,5 +14,19 @@ describe("summarizeChecks", () => {
   it("counts several matches on their own and uses a singular noun", () => {
     expect(summarizeChecks([result("found"), result("ambiguous"), result("ambiguous")], "Main")).toBe("Checked 3 elements in Main: 1 found, 2 matches several.");
     expect(summarizeChecks([result("found")], "Main")).toBe("Checked 1 element in Main: 1 found.");
+  });
+});
+describe("pageCheckProgress", () => {
+  const file = "C:/work/pages/main.py";
+  it("names the element being checked and how far the check has got", () => {
+    expect(pageCheckProgress({ file, page: "Main", done: 2, total: 12, element: "Main.box.submit" }, file, "Main"))
+      .toEqual({ done: 2, total: 12, message: "3 of 12 \u00b7 box.submit" });
+    expect(pageCheckProgress({ file, page: "Main", done: 0, total: 1 }, file, "Main")?.message).toBe("1 of 1");
+  });
+  it("ignores another page's check and anything malformed", () => {
+    expect(pageCheckProgress({ file, page: "Other", done: 1, total: 2 }, file, "Main")).toBeUndefined();
+    expect(pageCheckProgress({ file: "C:/other.py", page: "Main", done: 1, total: 2 }, file, "Main")).toBeUndefined();
+    for (const bad of [undefined, null, {}, { file, page: "Main", done: 3, total: 2 }, { file, page: "Main", done: 0, total: 0 }, { file, page: "Main", done: "1", total: 2 }])
+      expect(pageCheckProgress(bad, file, "Main")).toBeUndefined();
   });
 });

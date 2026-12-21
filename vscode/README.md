@@ -42,8 +42,8 @@ timeouts do not stop them. Restart the target to unload the agent.
   at once, grouped as **Application** (including the executable, with **Browse…**), **Test runs**,
   **Evidence** and **Debugging**, with a Git slot and a personal slot beside each value to follow
   Git, override it, or go back to the default. Shared defaults live in `wintestkit.yaml`; the executable may be a
-  project-relative path there, while absolute paths and other machine-specific values stay in Git-ignored `wintestkit.local.yaml`. Changes in both files are saved immediately and reload the
-  backend; open raw YAML for settings the form does not show.
+  project-relative path there, while absolute paths and other machine-specific values stay in Git-ignored `wintestkit.local.yaml`. Changes wait for **Save** (or Ctrl+S) in a bar along
+  the bottom of the page, and saving restarts the backend while the page waits; open raw YAML for settings the form does not show.
 
 - **Highlight and check elements from the editor.** CodeLens actions above every `Element`
   definition flash the matching control on screen or report why it can't be found (no match,
@@ -180,7 +180,7 @@ these example locators before using the starter tests with a different applicati
 | WinTestKit: Open Last Report | Open the report of the last run in a panel, drawn from its `results.json` |
 | Open in Report (Testing sidebar) | Open the newest retained report containing the clicked test, with that test selected |
 | WinTestKit: Export Last Report as HTML | Save the report as one self-contained HTML file |
-| WinTestKit: Open Setup Guide | Show the guided setup in the sidebar; it also comes back by itself at a step that stopped working |
+| WinTestKit: Open Setup Guide | Show the setup checklist in the sidebar again, after it was finished, skipped or closed |
 | WinTestKit: Start Spy Tour | Start the optional Spy walkthrough in the bottom panel; it never starts by itself |
 | WinTestKit: Enable / Disable for This Workspace | WinTestKit does nothing in a workspace until it is enabled there |
 | WinTestKit: Check Setup | Re-run the checks behind the guided setup |

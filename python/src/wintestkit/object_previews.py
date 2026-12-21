@@ -605,7 +605,8 @@ def _capture_bound(
                 if not window_reason and not is_window:
                     ImageDraw.Draw(outlined).rectangle(
                         (left, top, left + bounds.width - 1, top + bounds.height - 1),
-                        outline="red",
+                        # The highlight colour, as Spy and the highlight commands outline it.
+                        outline=runtime.get_config().highlight_color,
                         width=2,
                     )
                     _blackout(outlined, redactions, window_bounds)
