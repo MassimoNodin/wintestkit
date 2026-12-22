@@ -28,6 +28,22 @@ Unreleased changes must be moved to a dated candidate section before a release c
 - **Preview:** both previews call the whole-window picture **In window**.
 - **Interpreter:** **Stop overriding** removes the `wintestkit.pythonPath` setting from the folder. Before, it failed when the setting was stored there.
 - **Test server:** when `wintestkit.yaml` is deleted and comes back, for example while switching branches, the extension reads it again. Before, it kept using a server that had started without the file until you reloaded VS Code. Two configuration files changed at the same moment are now both noticed.
+- **Large projects:** these now take time in proportion to the size of the project, or less. Before, doubling the project made most of them take up to four times as long. Times are from a generated project on one PC.
+  - **`wtk lint`** with 100 pages: 127 s before, under 0.1 s now. **`wtk unused`**: 38 s before, 0.5 s now.
+  - **`wtk coverage`** on a window with 614 controls and 20 pages: 124 s before, with most definitions left unchecked; 8 s now, with all of them checked.
+  - **Defined in pages** for a control you click in Spy, with 100 pages: 53 s before, 0.3 s now.
+  - The Testing view after an edit, with 20 stored runs of 4,000 tests: 10 s before, under 0.1 s now.
+  - The Page Tree and the marks in the editor are redrawn once for a burst of results, and the tree draws only the rows you can see.
+- **Checking pages:** an element that is missing takes about 0.03 s instead of 0.8 s, so checking a page while the app shows another one is much quicker. Finding an element takes about half as long.
+- **Data grids:** `cell()` and `row()` go straight to their row. Reading every row of a 100-row grid took 49 s and now takes 4 s; the last cell of 2,000 rows took 19 s and now takes 0.05 s. `find_row()` stops at the first match.
+- **Data grids, fixed:** a grid whose rows are a class derived from `DataGridRow` no longer counts 0 rows, and `row()` and table reads work when the first column is hidden.
+- **Data grids bound to groups:** `row_count()` returns 0 for a grid whose items are groups, because they are not data rows. Before, it returned the number of groups. A test that relied on that number needs an update.
+- **`wtk unused` and `wtk find`:** the limit of 10,000 paths counts for each page instead of the whole project. Before, a project of about 200 pages could reach it, and `wtk unused` then reported nothing.
+- **Defined in pages:** Spy looks for up to 4 seconds, shows what it has found so far, and goes on with the rest. Meanwhile it says "Checking your pages…"; if it can't finish, it says "Some pages couldn't be checked in time."
+- **Reports:** a run also writes `tests.json`, a short list of its test ids, beside `results.json`. Clearing the previous report no longer delays the start of a run: it is deleted in the background.
+- **UI tree diffs:** a project with more than 500 tests keeps a baseline for each of them. After a run, baselines that no passing test has renewed for 30 days are removed, except the newest 500. Before, only 500 were ever kept.
+- **Object snapshot of a failure:** `objects.json` says so when it ran out of time. Before, a snapshot that was cut short looked complete.
+- **Inspector:** attaching to an app that is still starting no longer fails now and then with an error about listing its modules.
 
 ## [0.4.0rc4] - 2026-12-21
 
