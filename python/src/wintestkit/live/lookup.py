@@ -37,6 +37,7 @@ import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -113,8 +114,12 @@ ABSENCE_NOTE = (
 # -- paths in the output -------------------------------------------------------------------------
 
 
+@lru_cache(maxsize=65536)
 def project_path(file: str, root: Path) -> str:
-    """``file`` relative to the project root (posix); a file outside it keeps only its name."""
+    """``file`` relative to the project root (posix); a file outside it keeps only its name.
+
+    Kept: a report over many controls names the same files again for each of them.
+    """
     path = Path(file)
     try:
         return path.resolve().relative_to(root.resolve()).as_posix()

@@ -3344,6 +3344,7 @@ class Server:
                 for node_id, selected_node in selected_nodes.items()
                 if not isinstance(selected_node, WpfElement)
             }
+            elements: dict[str, Any] = {node_id: selected_nodes[node_id] for node_id in aliases}
             groups: dict[int, list[tuple[int, ...]]] = {}
             unresolved: list[tuple[str, WpfElement, tuple[int, tuple[int, ...]]]] = []
             for node_id, selected_node in selected_nodes.items():
@@ -3368,6 +3369,7 @@ class Server:
                     continue
                 info = peer.info()
                 infos[info.runtime_id] = info
+                elements[info.runtime_id] = selected_node
                 aliases.setdefault(info.runtime_id, []).append(node_id)
             mapped = map_runtime_ids(groups) if groups else {}
             for node_id, selected_node, key in unresolved:
@@ -3376,8 +3378,9 @@ class Server:
                     selected_node.cached_uia = peer
                     info = peer.info()
                     infos[info.runtime_id] = info
+                    elements[info.runtime_id] = selected_node
                     aliases.setdefault(info.runtime_id, []).append(node_id)
-            result = self._coverage().covered_nodes(app, infos)
+            result = self._coverage().covered_nodes(app, infos, elements=elements)
             result["covered"] = {
                 alias: value
                 for key, value in result["covered"].items()
@@ -3763,11 +3766,11 @@ class Server:
                 peer = selected.as_live().as_uia()
             except NoUiaPeerError:
                 return self._coverage().definitions_of(
-                    self._app(False), params["nodeId"], selected.info()
+                    self._app(False), params["nodeId"], selected.info(), node=selected
                 )
             if method == "inspect.definitions":
                 return self._coverage().definitions_of(
-                    self._app(False), peer.runtime_id, peer.info()
+                    self._app(False), peer.runtime_id, peer.info(), node=selected
                 )
         if method == "inspect.helper":
             if selected is None:
@@ -3824,7 +3827,7 @@ class Server:
         node = self._node(params["nodeId"])
         if method == "inspect.definitions":
             app = self._app(False)
-            return self._coverage().definitions_of(app, params["nodeId"], node.info())
+            return self._coverage().definitions_of(app, params["nodeId"], node.info(), node=node)
         if method == "inspect.children":
             from wintestkit.uia.constants import TreeScope
             from wintestkit.uia.element import ElementEnumerationError

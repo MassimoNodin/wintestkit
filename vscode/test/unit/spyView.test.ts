@@ -2844,6 +2844,7 @@ describe("Spy view bridge", () => {
         errors: [],
         pageCount: 4,
         appRunning: false,
+        pending: 0,
       },
     });
     const fixture = await create();
@@ -2857,7 +2858,42 @@ describe("Spy view bridge", () => {
       errors: [],
       pageCount: 4,
       appRunning: false,
+      pending: 0,
+      checking: false,
     });
+    fixture.provider.dispose();
+  });
+  it("asks again for definitions the server ran out of time for, showing what it has found so far", async () => {
+    const other = { ...definition, id: "other", qualname: "Other.save" };
+    const answers = [
+      { definitions: [], pending: 40 }, { definitions: [definition], pending: 30 },
+      { definitions: [definition], pending: 10 }, { definitions: [definition, other], pending: 0 },
+    ];
+    let asked = 0;
+    selectWith({ "inspect.definitions": () => Promise.resolve({ errors: [], pageCount: 90, appRunning: true, ...answers[asked++] }) });
+    const fixture = await create();
+    fixture.receive({ type: "select", nodeId: "save" });
+    await vi.waitFor(() => expect(asked).toBe(4));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(asked).toBe(4);
+    const shown = fixture.sent.filter((message) => message.type === "definitions" && message.state === "ready");
+    expect(shown).toEqual([
+      expect.objectContaining({ definitions: [definition], pending: 30, checking: true }),
+      expect.objectContaining({ definitions: [definition, other], pending: 0, checking: false }),
+    ]);
+    fixture.provider.dispose();
+  });
+  it("stops asking when the server gets no further", async () => {
+    let asked = 0;
+    selectWith({ "inspect.definitions": () => { asked++; return Promise.resolve({ definitions: [], errors: [], pageCount: 90, appRunning: true, pending: 40 }); } });
+    const fixture = await create();
+    fixture.receive({ type: "select", nodeId: "save" });
+    await vi.waitFor(() => expect(sawDefinitions(fixture, "ready")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(asked).toBe(2);
+    expect(fixture.sent.filter((message) => message.type === "definitions" && message.state === "ready")).toEqual([
+      expect.objectContaining({ definitions: [], pending: 40, checking: false }),
+    ]);
     fixture.provider.dispose();
   });
   it("reports definitions as unavailable when the server cannot answer", async () => {
