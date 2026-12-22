@@ -46,11 +46,23 @@ export class ConfigChanges {
       if (this.seen.has(key)) return;
       let pending = this.priming.get(key);
       if (!pending) {
-        pending = fingerprint(file).then((value) => { if (!this.seen.has(key)) this.seen.set(key, value); });
+        pending = fingerprint(file).then((value) => { if (this.priming.get(key) === pending && !this.seen.has(key)) this.seen.set(key, value); });
         this.priming.set(key, pending);
       }
       try { await pending; } finally { if (this.priming.get(key) === pending) this.priming.delete(key); }
     }));
+  }
+
+  /**
+   * Drops what a project's config files contained, once the project is gone. Kept contents would
+   * hide a file that comes back later exactly as it was.
+   */
+  forget(root: string): void {
+    for (const name of CONFIG_FILES) {
+      const key = ConfigChanges.key(path.join(root, name));
+      this.seen.delete(key);
+      this.priming.delete(key);
+    }
   }
 
   /** Whether ``file`` now holds something different from when it was last looked at. */
