@@ -114,6 +114,33 @@ describe("server manager", () => {
     await expect(manager.restartIfStarted(project)).resolves.toBeDefined();
     expect(mocks.spawn).toHaveBeenCalledTimes(2);
   });
+  it("restarts a server whose first start is still running, since it may have read the old settings", async () => {
+    const starting = manager.get(project);
+    await expect(manager.restartIfStarted(project)).resolves.toBeDefined();
+    await expect(starting).resolves.toBeDefined();
+    expect(mocks.spawn).toHaveBeenCalledTimes(2);
+  });
+  it("never brings back a removed project's server, and starts a new one when the project returns", async () => {
+    await manager.shutdown();
+    let listed = true;
+    manager = new ServerManager(log, () => listed);
+    const first = await manager.get(project);
+    // The configuration is deleted: a restart is under way when the project leaves the list.
+    const restarting = manager.restart(project);
+    listed = false;
+    const released = manager.release(project);
+    await expect(restarting).rejects.toThrow("The project was removed");
+    await released;
+    await expect(manager.get(project)).rejects.toThrow("The project was removed");
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    expect(mocks.spawn.mock.results[0].value.kill).toHaveBeenCalled();
+    expect(manager.state(project)).toBe("stopped");
+    // The configuration is back: the next launch must not reach a server that started without it.
+    listed = true;
+    const second = await manager.get(project);
+    expect(second).not.toBe(first);
+    expect(mocks.spawn).toHaveBeenCalledTimes(2);
+  });
   it("creates a fresh private capability for each spawned server", async () => {
     const old = process.env.WINTESTKIT_SPY_HOST_CAPABILITY;
     process.env.WINTESTKIT_SPY_HOST_CAPABILITY = "inherited-secret";
