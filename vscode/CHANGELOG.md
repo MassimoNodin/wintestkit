@@ -7,6 +7,10 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+## [0.4.0rc5] - 2026-12-22
+
+Fifth 0.4 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.4.0rc5"`; add the `web` extra for WebView2 content and the `mcp` extra (`"wintestkit[inspector,mcp]==0.4.0rc5"`) for the MCP server.
+
 - **Test Target folds:** the chevron on the line above **Page Tree** folds everything from the Python tile to **Close** into two rows: the app with its buttons, and under it Python, the companion processes and what the Testing tab does. Each part still opens what its tile opens. A problem and its button always stay visible, and the sidebar remembers the choice.
 - **Spy:** companion processes (`app.companions`) no longer ask before the inspector is attached. Their windows open in the Objects tree like the app's own.
 - **Element pictures on scaled displays:** the picture of an element, and its outline in the window picture, are in the right place for an app that Windows stretches because it is not DPI aware. Before, at 150% display scaling the window filled only part of the picture and the outline landed beside it. Replay recordings, failure screenshots and the areas blacked out in saved previews had the same error.
