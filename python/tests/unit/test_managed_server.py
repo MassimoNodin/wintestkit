@@ -304,6 +304,32 @@ def test_app_under_test_identity_and_config(managed_server: Any, tmp_path: Path)
     assert server._is_app_under_test(matching)
 
 
+def test_companions_identify_as_the_app_under_test(
+    managed_server: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, _ = managed_server
+    server.cfg = load_config(
+        tmp_path,
+        {
+            "launch": "per-test",
+            "app.path": "app.exe",
+            "app.companions": ["Helper", "Viewer.exe"],
+        },
+    )
+
+    def identified(executable: str) -> bool:
+        facts = replace(_facts(42), executable=executable)
+        monkeypatch.setattr(probe, "identify", lambda pid: facts)
+        response = request(server, output, "inspect.managed.identify", {"nodeId": "window"})
+        return response["result"]["appUnderTest"]
+
+    assert identified(r"C:\Suite\HELPER.exe")
+    assert identified(r"C:\Suite\viewer.exe")
+    assert not identified(r"C:\Suite\Other.exe")
+    # Failures of a companion keep its own name, not the application's.
+    assert not server._is_app_under_test(replace(_facts(42), executable="Helper.exe"))
+
+
 @pytest.fixture(scope="module")
 def schema_registry() -> Registry[Any]:
     paths = [

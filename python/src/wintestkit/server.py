@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
 from wintestkit import __version__
-from wintestkit.config import load_config, sync_object_previews_ignore
+from wintestkit.config import exe_name, load_config, sync_object_previews_ignore
 from wintestkit.engine.parent_boxes import Member, ParentBoxes
 from wintestkit.errors import (
     AppError,
@@ -1136,6 +1136,13 @@ class Server:
             if executable != configured:
                 return False
         return True
+
+    def _is_companion(self, facts: ProcessFacts) -> bool:
+        """Match the exe names in ``app.companions``: they belong to the application under test."""
+        if self.cfg is None or self.cfg.app is None:
+            return False
+        name = exe_name(ntpath.basename(facts.executable)).casefold()
+        return any(exe_name(item).casefold() == name for item in self.cfg.app.companions)
 
     def _coverage(self) -> Coverage:
         from wintestkit.coverage import Coverage
@@ -2584,7 +2591,7 @@ class Server:
                     "architecture": facts.architecture,
                     "wpfLoaded": facts.wpf_loaded,
                     "winformsLoaded": facts.winforms_loaded,
-                    "appUnderTest": self._is_app_under_test(facts),
+                    "appUnderTest": self._is_app_under_test(facts) or self._is_companion(facts),
                 }
             runtime.require_managed()
             if method in {"inspect.managed.attach", "inspect.managed.status"}:
