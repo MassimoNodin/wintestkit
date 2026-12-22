@@ -6,7 +6,7 @@ import ast
 from collections import Counter
 from typing import Any, cast
 
-from wintestkit.discovery import ClassInfo, Source, Workspace
+from wintestkit.discovery import ClassInfo, Source, Workspace, statements_in, walk
 
 Literal = str | int | float
 
@@ -21,11 +21,11 @@ def _bindings(body: list[ast.stmt]) -> tuple[Counter[str], dict[str, Literal]]:
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 global_names = {
                     name
-                    for node in ast.walk(stmt)
+                    for node in statements_in(stmt)
                     if isinstance(node, ast.Global)
                     for name in node.names
                 }
-                for node in ast.walk(stmt):
+                for node in walk(stmt) if global_names else ():
                     if (
                         isinstance(node, ast.Name)
                         and isinstance(node.ctx, (ast.Store, ast.Del))
@@ -40,7 +40,7 @@ def _bindings(body: list[ast.stmt]) -> tuple[Counter[str], dict[str, Literal]]:
         if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
             targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
             for target in targets:
-                for node in ast.walk(target):
+                for node in walk(target):
                     if isinstance(node, ast.Name):
                         counts[node.id] += 1
             value = stmt.value
@@ -55,7 +55,7 @@ def _bindings(body: list[ast.stmt]) -> tuple[Counter[str], dict[str, Literal]]:
             return
         for child in ast.iter_child_nodes(stmt):
             if isinstance(child, ast.expr):
-                for item in ast.walk(child):
+                for item in walk(child):
                     if isinstance(item, ast.Name) and isinstance(item.ctx, (ast.Store, ast.Del)):
                         counts[item.id] += 1
             if isinstance(child, ast.stmt):
@@ -78,20 +78,40 @@ class Resolver:
             source.rel: _bindings(source.tree.body) for source in workspace.sources if source.tree
         }
         self.classes = {id(info): _bindings(info.node.body) for info in workspace.classes}
-        # A write through a class or instance attribute makes its class constant uncertain.
+        self._declared: dict[int, dict[str, int]] = {}
+        # A write through a class or instance attribute makes its class constant uncertain. The
+        # writes of a file are collected once, however many classes it holds.
+        writes: dict[int, dict[str, set[str]]] = {}
         for info in workspace.classes:
             _, literals = self.classes[id(info)]
             tree = info.source.tree
-            if tree is None:
+            if tree is None or not literals:
                 continue
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.Attribute)
-                    and isinstance(node.ctx, (ast.Store, ast.Del))
-                    and isinstance(node.value, ast.Name)
-                    and node.value.id in (info.name, "self", "cls")
-                ):
-                    literals.pop(node.attr, None)
+            written = writes.get(id(tree))
+            if written is None:
+                written = writes[id(tree)] = {}
+                for node in walk(tree):
+                    if (
+                        isinstance(node, ast.Attribute)
+                        and isinstance(node.ctx, (ast.Store, ast.Del))
+                        and isinstance(node.value, ast.Name)
+                    ):
+                        written.setdefault(node.value.id, set()).add(node.attr)
+            for receiver in (info.name, "self", "cls"):
+                for attribute in written.get(receiver, ()):
+                    literals.pop(attribute, None)
+
+    def declared(self, source: Source) -> dict[str, int]:
+        """The line of the first module-level assignment that mentions each name."""
+        found = self._declared.get(id(source))
+        if found is None:
+            found = self._declared[id(source)] = {}
+            for statement in source.tree.body if source.tree is not None else ():
+                if isinstance(statement, (ast.Assign, ast.AnnAssign)):
+                    for item in walk(statement):
+                        if isinstance(item, ast.Name):
+                            found.setdefault(item.id, statement.lineno)
+        return found
 
     def value(self, node: ast.expr, info: ClassInfo) -> Literal | None:
         if isinstance(node, ast.Constant) and type(node.value) in (str, int, float):
@@ -102,23 +122,8 @@ class Resolver:
             if node.id in class_counts:
                 return None
             if node.id in values:
-                tree = info.source.tree
-                if tree is not None:
-                    declaration = next(
-                        (
-                            stmt
-                            for stmt in tree.body
-                            if isinstance(stmt, (ast.Assign, ast.AnnAssign))
-                            and any(
-                                isinstance(item, ast.Name) and item.id == node.id
-                                for item in ast.walk(stmt)
-                            )
-                        ),
-                        None,
-                    )
-                    if declaration is not None and declaration.lineno < node.lineno:
-                        return values[node.id]
-                return None
+                declared = self.declared(info.source).get(node.id)
+                return values[node.id] if declared is not None and declared < node.lineno else None
             if counts[node.id] != 1:
                 return None
             return self.imported(info.source, node.id)

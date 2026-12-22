@@ -25,8 +25,9 @@ def add_parser(subparsers: Any) -> None:
 
 def _report(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     inv = build_inventory(common.resolve_root(args))
-    findings = lint(inv)
-    _, exclusions, complete = duplicates(inv)
+    repeated = duplicates(inv)
+    findings = lint(inv, repeated)
+    _, exclusions, complete = repeated
     complete = complete and not inv.unknowns
     code = int(
         any(
