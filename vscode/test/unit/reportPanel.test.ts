@@ -135,11 +135,11 @@ describe("report panel", () => {
     instance.record(project, path.join(runDir, "index.html"), 0, 1);
     await instance.preview(path.join(runDir, "index.html"));
     const panel = mocks.panel!;
-    expect(await instance.reportedTestIds(project)).toEqual(new Set(["t.py::cleared"]));
+    expect(await instance.reportedTests(project)).toEqual(new Set(["t.py::cleared", "t.py"]));
     await instance.history.discard("cleared");
     expect(panel.dispose).toHaveBeenCalledOnce();
     expect(instance.lastRun(project)).toBeUndefined();
-    expect(await instance.reportedTestIds(project)).toEqual(new Set());
+    expect(await instance.reportedTests(project)).toEqual(new Set());
     expect(instance.history.list()).toEqual([]);
   });
 

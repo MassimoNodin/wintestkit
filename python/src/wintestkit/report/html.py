@@ -49,8 +49,14 @@ def write_report(directory: Path, results: dict[str, Any], *, html: bool = True)
     """Write ``results.json`` and, unless ``html`` is false, the self-contained ``index.html``.
 
     Returns where the HTML report is (or would be); ``results.json`` is always written first.
+    ``tests.json`` beside it lists the ids alone: the editor looks up which stored runs hold a test,
+    and the results of a large suite are over 100 MB.
     """
     directory.mkdir(parents=True, exist_ok=True)
+    (directory / "tests.json").write_text(
+        json.dumps([test["id"] for test in results.get("tests", [])], ensure_ascii=False),
+        encoding="utf-8",
+    )
     (directory / "results.json").write_text(
         json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"
     )

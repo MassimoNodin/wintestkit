@@ -18,6 +18,17 @@ export async function readResults(dir: string): Promise<Json> {
   return results;
 }
 
+/**
+ * The ids of the tests in the results saved in `dir`. They are also in `tests.json`, a small file
+ * beside `results.json`, which holds every step of every test and can be over 100 MB.
+ */
+export async function readTestIds(dir: string): Promise<string[]> {
+  const listed: unknown = await readFile(path.join(dir, "tests.json"), "utf8").then(JSON.parse).catch(() => undefined);
+  if (Array.isArray(listed)) return listed.filter((id): id is string => typeof id === "string");
+  const { tests } = await readResults(dir);
+  return (Array.isArray(tests) ? (tests as Json[]) : []).flatMap((test) => (typeof test?.id === "string" ? [test.id] : []));
+}
+
 async function readLimited(file: string, limit: number): Promise<Buffer> {
   const handle = await open(file, "r");
   try {
