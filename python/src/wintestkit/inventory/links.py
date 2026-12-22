@@ -32,6 +32,9 @@ from wintestkit.discovery import (
     ClassInfo,
     Source,
     element_entries,
+    source_text,
+    statements_in,
+    walk,
 )
 from wintestkit.inventory.model import (
     Binding,
@@ -252,6 +255,44 @@ def _expression_call(statement: ast.stmt) -> ast.Call | None:
     return value if isinstance(value, ast.Call) else None
 
 
+# -- fixtures -------------------------------------------------------------------------------------
+
+
+class _Fixtures:
+    """The project's fixtures by where they can be seen from.
+
+    Test files often each define a fixture of the same name (``page``), so a request looks only
+    in its own file and in the ``conftest.py`` of its folder and the folders above.
+    """
+
+    def __init__(self, fixtures: Iterable[_Fixture]) -> None:
+        self._in_file: dict[tuple[str, str], list[_Fixture]] = {}
+        self._in_folder: dict[tuple[str, str], list[_Fixture]] = {}
+        for fixture in fixtures:
+            self._in_file.setdefault((fixture.name, fixture.job.source.rel), []).append(fixture)
+            if fixture.is_conftest:
+                self._in_folder.setdefault((fixture.name, fixture.directory), []).append(fixture)
+
+    def visible(self, name: str, job: _Job) -> _Fixture | None:
+        """The fixture ``name`` that ``job`` gets: the nearest one, the first of equals."""
+
+        def first(candidates: Iterable[_Fixture]) -> _Fixture | None:
+            # A fixture that asks for its own name gets the one it overrides.
+            return next((f for f in candidates if f.job.function is not job.function), None)
+
+        rel = job.source.rel
+        own = self._in_file.get((name, rel), ())
+        found = first(f for f in own if f.job.class_key and f.job.class_key == job.class_key)
+        found = found or first(f for f in own if not f.job.class_key)
+        directory = rel.rpartition("/")[0]
+        while found is None:
+            found = first(self._in_folder.get((name, directory), ()))
+            if not directory:
+                break
+            directory = directory.rpartition("/")[0]
+        return found
+
+
 # -- the linker -----------------------------------------------------------------------------------
 
 
@@ -260,7 +301,7 @@ class _Linker:
         self,
         builder: Builder,
         names: Mapping[str, tuple[str, ...]],
-        fixtures: Mapping[str, list[_Fixture]],
+        fixtures: _Fixtures,
     ) -> None:
         self.b = builder
         self.names = names
@@ -271,6 +312,8 @@ class _Linker:
         self.unknowns: list[Unknown] = []
         self._fixture_cache: dict[int, _Obj | None] = {}
         self._class_attrs: dict[int, dict[str, _Obj]] = {}
+        self._rebinds: dict[tuple[int, str, int], bool] = {}
+        self._nodes: tuple[ast.AST | None, list[ast.AST]] = (None, [])
 
     # -- resolution -----------------------------------------------------------------------------
 
@@ -300,10 +343,18 @@ class _Linker:
         return None
 
     def _rebound(self, cls: Cls, name: str, member: Member) -> bool:
-        """Whether a subclass of ``cls`` binds ``name`` to something else."""
-        return any(
-            self.b.effective_members(sub).get(name) is not member for sub in self.b.subclasses(cls)
-        )
+        """Whether a subclass of ``cls`` binds ``name`` to something else.
+
+        A base page can have every page as a subclass and be used everywhere, so the answer is kept.
+        """
+        key = (id(cls), name, id(member))
+        found = self._rebinds.get(key)
+        if found is None:
+            found = self._rebinds[key] = any(
+                self.b.effective_members(sub).get(name) is not member
+                for sub in self.b.subclasses(cls)
+            )
+        return found
 
     def _mount_root(self, base: _Obj) -> _Hit | None:
         """``right.root`` where the mount supplies the root and the component declares none."""
@@ -427,33 +478,8 @@ class _Linker:
 
     def _fixture_for(self, name: str, job: _Job) -> _Obj | None:
         """The page a pytest fixture called ``name`` provides to ``job``, if its type is known."""
-        candidates = self.fixtures.get(name)
-        if not candidates:
-            return None
-        rel = job.source.rel
-        directory = rel.rpartition("/")[0]
-        best: tuple[int, _Fixture] | None = None
-        for fixture in candidates:
-            if fixture.job.function is job.function:
-                continue  # a fixture that asks for its own name gets the one it overrides
-            same_file = fixture.job.source.rel == rel
-            if same_file and fixture.job.class_key and fixture.job.class_key == job.class_key:
-                rank = 3000
-            elif same_file and not fixture.job.class_key:
-                rank = 2000
-            elif fixture.is_conftest and (
-                not fixture.directory
-                or directory == fixture.directory
-                or directory.startswith(fixture.directory + "/")
-            ):
-                rank = 1000 + len(fixture.directory)
-            else:
-                continue
-            if best is None or rank > best[0]:
-                best = (rank, fixture)
-        if best is None:
-            return None
-        return self._fixture_object(best[1])
+        fixture = self.fixtures.visible(name, job)
+        return self._fixture_object(fixture) if fixture is not None else None
 
     def _fixture_object(self, fixture: _Fixture) -> _Obj | None:
         key = id(fixture.job.function)
@@ -467,7 +493,7 @@ class _Linker:
             found = _Obj(cls, False, True, "", None, cls)
         else:
             classes: dict[int, _Obj] = {}
-            for node in ast.walk(job.function):
+            for node in walk(job.function):
                 value = (
                     node.value
                     if isinstance(node, ast.Return | ast.Yield) and node.value is not None
@@ -484,10 +510,17 @@ class _Linker:
 
     # -- one function ---------------------------------------------------------------------------
 
+    def _nodes_of(self, function: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.AST]:
+        """Every node in the function's body; the last function asked for is kept."""
+        if self._nodes[0] is not function:
+            nodes = [node for statement in function.body for node in walk(statement)]
+            self._nodes = (function, nodes)
+        return self._nodes[1]
+
     def _scope_for(self, job: _Job) -> tuple[_Scope, Counter[str]]:
         function = job.function
         arguments = [*function.args.posonlyargs, *function.args.args, *function.args.kwonlyargs]
-        decorators = {ast.unparse(decorator) for decorator in function.decorator_list}
+        decorators = {source_text(decorator) for decorator in function.decorator_list}
         in_method = job.owner is not None or job.in_class is not None
         first = (
             arguments[0].arg
@@ -495,7 +528,7 @@ class _Linker:
             else None
         )
         self_name = first if job.owner is not None else None
-        nodes = [node for statement in function.body for node in ast.walk(statement)]
+        nodes = self._nodes_of(function)
         stores = Counter(
             node.id
             for node in nodes
@@ -592,7 +625,7 @@ class _Linker:
                 continue
             first = arguments[0].arg
             scope: _Scope | None = None
-            for node in ast.walk(statement):
+            for node in walk(statement):
                 if not (
                     isinstance(node, ast.Assign)
                     and len(node.targets) == 1
@@ -623,12 +656,12 @@ class _Linker:
     def link(self, job: _Job) -> None:
         """Record every use inside one function."""
         scope, _ = self._scope_for(job)
-        self._walk(job.function.body, scope)
+        self._uses(self._nodes_of(job.function), scope)
         self._blocks(job.function.body, scope, [0])
 
     def link_module(self, source: Source, body: list[ast.stmt]) -> None:
         """Record the uses at module level (not inside a function or class)."""
-        nodes = [node for statement in body for node in ast.walk(statement)]
+        nodes = [node for statement in body for node in walk(statement)]
         stores = Counter(
             node.id
             for node in nodes
@@ -655,7 +688,7 @@ class _Linker:
                 )
             else:
                 scope.env.pop(name, None)
-        self._walk(body, scope)
+        self._uses(nodes, scope)
         self._blocks(body, scope, [0])
 
     # -- the references -------------------------------------------------------------------------
@@ -689,19 +722,18 @@ class _Linker:
             from_id=scope.from_id,
             target_id=target_id,
             certainty="definite" if certain else "uncertain",
-            expression=ast.unparse(node),
+            expression=source_text(node),
             path=path,
             receiver_id=receiver,
             basis=basis,
         )
 
-    def _walk(self, body: list[ast.stmt], scope: _Scope) -> None:
-        for statement in body:
-            for node in ast.walk(statement):
-                if isinstance(node, ast.Attribute):
-                    self._attribute_use(node, scope)
-                elif isinstance(node, ast.Call):
-                    self._call_use(node, scope)
+    def _uses(self, nodes: Iterable[ast.AST], scope: _Scope) -> None:
+        for node in nodes:
+            if isinstance(node, ast.Attribute):
+                self._attribute_use(node, scope)
+            elif isinstance(node, ast.Call):
+                self._call_use(node, scope)
 
     def _attribute_use(self, node: ast.Attribute, scope: _Scope) -> None:
         hit = self.resolve(node, scope)
@@ -830,7 +862,7 @@ class _Linker:
                 function=name,
                 locator=locator,
                 dynamic=dynamic,
-                expression=ast.unparse(node),
+                expression=source_text(node),
             )
         )
 
@@ -883,7 +915,7 @@ class _Linker:
                 if isinstance(hit, _Hit) and hit.target_id in self.b.definitions:
                     args = ", ".join(
                         [
-                            *(ast.unparse(argument) for argument in call.args),
+                            *(source_text(argument) for argument in call.args),
                             *(ast.unparse(keyword) for keyword in call.keywords),
                         ]
                     )
@@ -1087,21 +1119,16 @@ def link_project(
     assignments and calls. The project's imports are checked for names that do not resolve.
     """
     jobs, items = _jobs(builder, list(classes))
-    fixtures: dict[str, list[_Fixture]] = {}
+    fixtures: list[_Fixture] = []
     for job in jobs:
         if job.kind != "fixture":
             continue
         name = _is_fixture(job.function) or job.function.name
         directory = job.source.rel.rpartition("/")[0]
-        fixtures.setdefault(name, []).append(
-            _Fixture(
-                name,
-                job,
-                directory,
-                job.source.rel.rsplit("/", 1)[-1] == "conftest.py",
-            )
+        fixtures.append(
+            _Fixture(name, job, directory, job.source.rel.rsplit("/", 1)[-1] == "conftest.py")
         )
-    linker = _Linker(builder, _names_index(bindings, intent_bindings), fixtures)
+    linker = _Linker(builder, _names_index(bindings, intent_bindings), _Fixtures(fixtures))
     for job in jobs:
         linker.link(job)
     for source in builder.ws.parsed:
@@ -1184,7 +1211,7 @@ def _top_level_names(source: Source) -> tuple[frozenset[str], bool]:
                     statement.targets if isinstance(statement, ast.Assign) else [statement.target]
                 )
                 for target in targets:
-                    for node in ast.walk(target):
+                    for node in walk(target):
                         if isinstance(node, ast.Name):
                             names.add(node.id)
             elif isinstance(statement, ast.If | ast.Try | ast.With | ast.For | ast.While):
@@ -1205,6 +1232,11 @@ def _import_unknowns(builder: Builder) -> list[Unknown]:
     index = builder.index
     known = index.sources
     tops = {module.split(".")[0] for module in known}
+    packages: set[str] = set()  # every module name that has modules below it
+    for module in known:
+        while "." in module:
+            module = module.rpartition(".")[0]
+            packages.add(module)
     cache: dict[str, tuple[frozenset[str], bool]] = {}
     found: list[Unknown] = []
 
@@ -1212,10 +1244,6 @@ def _import_unknowns(builder: Builder) -> list[Unknown]:
         if module not in cache:
             cache[module] = _top_level_names(known[module])
         return cache[module]
-
-    def has_submodules(module: str) -> bool:
-        prefix = module + "."
-        return any(name.startswith(prefix) for name in known)
 
     def report(
         source: Source,
@@ -1236,11 +1264,7 @@ def _import_unknowns(builder: Builder) -> list[Unknown]:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 module = alias.name
-                if (
-                    module.split(".")[0] in tops
-                    and module not in known
-                    and not has_submodules(module)
-                ):
+                if module.split(".")[0] in tops and module not in known and module not in packages:
                     report(
                         source,
                         node,
@@ -1258,7 +1282,7 @@ def _import_unknowns(builder: Builder) -> list[Unknown]:
         elif module.split(".")[0] not in tops:
             return
         if module not in known:
-            if has_submodules(module) or not module:
+            if module in packages or not module:
                 for alias in node.names:
                     if alias.name != "*" and f"{module}.{alias.name}" not in known:
                         report(
@@ -1292,11 +1316,14 @@ def _import_unknowns(builder: Builder) -> list[Unknown]:
     for source in builder.ws.parsed:
         assert source.tree is not None
         skipped: set[int] = set()  # imports that only exist for the type checker
-        for node in ast.walk(source.tree):
+        # Imports are statements, so only statements are searched (not every expression).
+        imports: list[ast.Import | ast.ImportFrom] = []
+        for node in statements_in(source.tree):
             if isinstance(node, ast.If) and _is_type_checking(node.test):
-                for child in node.body:
-                    skipped.update(id(inner) for inner in ast.walk(child))
-        for node in ast.walk(source.tree):
-            if isinstance(node, ast.Import | ast.ImportFrom) and id(node) not in skipped:
+                skipped.update(id(inner) for child in node.body for inner in statements_in(child))
+            elif isinstance(node, ast.Import | ast.ImportFrom):
+                imports.append(node)
+        for node in imports:
+            if id(node) not in skipped:
                 check(source, node)
     return found

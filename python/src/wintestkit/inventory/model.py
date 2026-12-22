@@ -600,12 +600,21 @@ class Inventory:
         self, intent_id: str, *, components: bool = False
     ) -> tuple[IntentBinding, ...]:
         """Every page path that reaches ``intent_id``."""
-        pool: Iterable[IntentBinding] = (
-            (*self.intent_bindings, *self.component_intent_bindings)
-            if components
-            else self.intent_bindings
-        )
-        return tuple(binding for binding in pool if binding.intent_id == intent_id)
+
+        def build() -> dict[str, list[IntentBinding]]:
+            pool: Iterable[IntentBinding] = (
+                (*self.intent_bindings, *self.component_intent_bindings)
+                if components
+                else self.intent_bindings
+            )
+            grouped: dict[str, list[IntentBinding]] = {}
+            for binding in pool:
+                grouped.setdefault(binding.intent_id, []).append(binding)
+            return grouped
+
+        name = "all_intent_bindings_of" if components else "intent_bindings_of"
+        found: dict[str, list[IntentBinding]] = self._index(name, build)
+        return tuple(found.get(intent_id, ()))
 
     def references_to(self, target_id: str) -> tuple[Reference, ...]:
         """The uses of a definition or intent."""

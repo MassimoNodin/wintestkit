@@ -11,10 +11,14 @@ import ast
 import configparser
 import contextlib
 import fnmatch
+import gc
 import os
 import re
+import threading
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections import deque
+from collections.abc import Generator, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -111,6 +115,99 @@ _REGEX_FLAGS = {
 }
 _NO_OP_FLAGS = {"A", "ASCII", "U", "UNICODE", "L", "LOCALE"}
 _LINE_BREAK = re.compile(r"\r\n|\r|\n")
+_DECLARED_NAME = re.compile(r"\b(?:async\s+def|def|class)\s+(\w+)")
+
+
+# -- walking a tree --------------------------------------------------------------------------------
+
+# Fields that never lead to a node anybody looks for: names, positions and the load/store marker.
+_LEAF_FIELDS = frozenset(
+    {"ctx", "id", "attr", "kind", "level", "module", "asname", "type_comment", "conversion"}
+)
+_child_fields: dict[type[ast.AST], tuple[str, ...]] = {}
+
+
+def _children(node: ast.AST) -> list[ast.AST]:
+    kind = type(node)
+    fields = _child_fields.get(kind)
+    if fields is None:
+        fields = tuple(name for name in kind._fields if name not in _LEAF_FIELDS)
+        _child_fields[kind] = fields
+    found: list[ast.AST] = []
+    for name in fields:
+        value: Any = getattr(node, name, None)
+        if isinstance(value, ast.AST):
+            found.append(value)
+        elif isinstance(value, list):
+            found.extend(item for item in cast("list[Any]", value) if isinstance(item, ast.AST))
+    return found
+
+
+def walk(node: ast.AST) -> Iterator[ast.AST]:
+    """``ast.walk`` without the ``ctx`` markers: the same order, in under half the time.
+
+    The analyses here walk every function of a project several times, which is most of their cost.
+    """
+    todo = deque((node,))
+    while todo:
+        node = todo.popleft()
+        todo.extend(_children(node))
+        yield node
+
+
+def statements_in(node: ast.AST) -> Iterator[ast.stmt]:
+    """Every statement at or below ``node``, in the order ``walk`` meets them."""
+    todo = deque((node,))
+    while todo:
+        node = todo.popleft()
+        if isinstance(node, ast.stmt):
+            yield node
+        for name in ("body", "handlers", "orelse", "finalbody", "cases"):
+            value: Any = getattr(node, name, None)
+            if isinstance(value, list):
+                todo.extend(cast("list[ast.AST]", value))
+
+
+def source_text(node: ast.expr) -> str:
+    """``ast.unparse``, without its cost for the common case of a name such as ``self.box.ok``."""
+    names: list[str] = []
+    current = node
+    while isinstance(current, ast.Attribute):
+        names.append(current.attr)
+        current = current.value
+    if isinstance(current, ast.Name):
+        names.append(current.id)
+        return ".".join(reversed(names))
+    if isinstance(node, ast.Constant) and type(node.value) is str and node.kind is None:
+        return repr(node.value)
+    return ast.unparse(node)
+
+
+_paused = 0
+_pausing = threading.Lock()
+
+
+@contextmanager
+def collector_paused() -> Generator[None]:
+    """Keep the garbage collector from running while a large result is built.
+
+    Parsing and linking a project creates millions of objects that all stay in use, so every
+    collection searches them and frees nothing. That was a third of the time.
+    """
+    global _paused
+    with _pausing:
+        ours = _paused > 0 or gc.isenabled()
+        if ours:
+            _paused += 1
+            gc.disable()
+    try:
+        yield
+    finally:
+        if ours:
+            with _pausing:
+                _paused -= 1
+                if not _paused:
+                    gc.enable()
 
 
 # -- result types ---------------------------------------------------------------------------------
@@ -260,12 +357,7 @@ def _flow_start_page(
         if found:
             return found
     calls = sorted(
-        (
-            call
-            for statement in node.body
-            for call in ast.walk(statement)
-            if isinstance(call, ast.Call)
-        ),
+        (call for statement in node.body for call in walk(statement) if isinstance(call, ast.Call)),
         key=lambda call: (call.lineno, call.col_offset),
     )
     for call in calls:
@@ -537,6 +629,8 @@ class _Source:
 
     def position(self, line1: int, col_utf8: int) -> Position:
         line = self.lines[line1 - 1] if 0 < line1 <= len(self.lines) else ""
+        if line.isascii():  # bytes, characters and UTF-16 units count the same
+            return Position(line1 - 1, min(col_utf8, len(line)))
         prefix = line.encode("utf-8")[:col_utf8].decode("utf-8", errors="ignore")
         return Position(line1 - 1, len(prefix.encode("utf-16-le")) // 2)
 
@@ -561,7 +655,7 @@ class _Source:
     def name_range(self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> Range:
         """Range of the identifier after ``def`` / ``async def`` / ``class``."""
         line = self.lines[node.lineno - 1] if node.lineno <= len(self.lines) else ""
-        match = re.compile(r"\b(?:async\s+def|def|class)\s+(\w+)").search(line)
+        match = _DECLARED_NAME.search(line)
         if match is None:
             return self.range_of(node)
         # Character offsets here are in str characters; convert through UTF-16.
@@ -599,7 +693,7 @@ class MountDecl:
 
 
 def _base_text(base: ast.expr) -> str:
-    return ast.unparse(base)
+    return source_text(base)
 
 
 def _base_short_name(base: ast.expr) -> str | None:
@@ -697,6 +791,13 @@ class _Index:
         self.by_symbol: dict[str, _ClassInfo] = {}
         self._module_aliases: dict[str, dict[str, str]] = {}
         self._linearized: dict[int, tuple[list[_ClassInfo], list[str], bool]] = {}
+        # Every reference in a file asks what a name means there, so each file's imports and
+        # functions are read once and each answer is kept: linear in the project, not in
+        # references times statements.
+        self._imports: dict[int, dict[str, str]] = {}
+        self._functions: dict[int, dict[str, ast.FunctionDef | ast.AsyncFunctionDef]] = {}
+        self._resolved: dict[tuple[int, str], _ClassInfo | None] = {}
+        self._pages: dict[int, bool] = {}
         # Modules without classes still matter: a package ``__init__`` re-exports classes.
         self.sources: dict[str, _Source] = {self.module_name(m): m for m in modules}
         for info in classes:
@@ -729,7 +830,18 @@ class _Index:
         head, separator, tail = expression.partition(".")
         if source.tree is None:
             return expression
-        for statement in source.tree.body:
+        target = self._imported_names(source).get(head)
+        if target is None:
+            return self.module_name(source) + "." + expression
+        return target + separator + tail
+
+    def _imported_names(self, source: _Source) -> dict[str, str]:
+        """What each name a module imports stands for: ``{"Box": "pages.box.Box"}``."""
+        found = self._imports.get(id(source))
+        if found is not None:
+            return found
+        found = self._imports[id(source)] = {}
+        for statement in source.tree.body if source.tree is not None else ():
             if isinstance(statement, ast.ImportFrom):
                 module = statement.module or ""
                 if statement.level:
@@ -738,15 +850,13 @@ class _Index:
                         package.pop()
                     package = package[: len(package) - statement.level + 1]
                     module = ".".join([*package, *([module] if module else [])])
-                for alias in statement.names:
-                    if (alias.asname or alias.name) == head:
-                        return module + "." + alias.name + (separator + tail if separator else "")
+                for alias in statement.names:  # the first import of a name decides
+                    found.setdefault(alias.asname or alias.name, module + "." + alias.name)
             elif isinstance(statement, ast.Import):
                 for alias in statement.names:
-                    if (alias.asname or alias.name.split(".")[0]) == head:
-                        prefix = alias.name if alias.asname else head
-                        return prefix + (separator + tail if separator else "")
-        return self.module_name(source) + "." + expression
+                    head = alias.asname or alias.name.split(".")[0]
+                    found.setdefault(head, alias.name if alias.asname else head)
+        return found
 
     def resolve_symbol(self, symbol: str, seen: frozenset[str] = frozenset()) -> _ClassInfo | None:
         if symbol in seen:
@@ -775,7 +885,7 @@ class _Index:
                 for statement in source.tree.body:
                     name, value = _assignment(statement)
                     if name is not None and isinstance(value, ast.Name | ast.Attribute):
-                        found[name] = ast.unparse(value)
+                        found[name] = source_text(value)
             self._module_aliases[source.rel] = found
         return found
 
@@ -784,7 +894,13 @@ class _Index:
 
     def resolve_in(self, source: _Source, expression: ast.expr) -> _ClassInfo | None:
         """The project class ``expression`` names in ``source``, through its imports."""
-        text = ast.unparse(expression)
+        text = source_text(expression)
+        key = (id(source), text)
+        if key not in self._resolved:
+            self._resolved[key] = self._resolve_text(source, text)
+        return self._resolved[key]
+
+    def _resolve_text(self, source: _Source, text: str) -> _ClassInfo | None:
         symbol = self.reference(source, text)
         resolved = self.resolve_symbol(symbol)
         if resolved is not None:
@@ -804,10 +920,14 @@ class _Index:
         target = self.sources.get(module)
         if target is None or target.tree is None:
             return None
-        for node in target.tree.body:
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == function:
-                return target, node
-        return None
+        functions = self._functions.get(id(target))
+        if functions is None:
+            functions = self._functions[id(target)] = {}
+            for node in target.tree.body:
+                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                    functions.setdefault(node.name, node)
+        found = functions.get(function)
+        return (target, found) if found is not None else None
 
     def element_class_kind(
         self, info: _ClassInfo, seen: frozenset[int] = frozenset()
@@ -832,12 +952,23 @@ class _Index:
                     return kind
         return None
 
-    def is_page(self, info: _ClassInfo, seen: frozenset[int] = frozenset()) -> bool:
+    def is_page(self, info: _ClassInfo) -> bool:
+        """Whether the class derives from ``Page``, through any classes of the project."""
+        known = self._pages.get(id(info))
+        if known is None:
+            known = self._pages[id(info)] = self._derives_from_page(info, frozenset())
+        return known
+
+    def _derives_from_page(self, info: _ClassInfo, seen: frozenset[int]) -> bool:
+        known = self._pages.get(id(info))
+        if known is not None:
+            return known
         if id(info) in seen:
             return False
         for base in info.node.bases:
-            reference = self.reference(info.source, ast.unparse(base))
-            if ast.unparse(base) in {"Page", "PageObject"} or reference in {
+            text = source_text(base)
+            reference = self.reference(info.source, text)
+            if text in {"Page", "PageObject"} or reference in {
                 "wintestkit.Page",
                 "wintestkit.PageObject",
                 "wintestkit.model.Page",
@@ -845,7 +976,7 @@ class _Index:
             }:
                 return True
             parent = self.resolve_class(info, base)
-            if parent is not None and self.is_page(parent, seen | {id(info)}):
+            if parent is not None and self._derives_from_page(parent, seen | {id(info)}):
                 return True
         return False
 
@@ -983,7 +1114,7 @@ class _Index:
             if parent is not None:
                 parents.append(parent)
             elif not _is_framework_base(self, info.source, expression):
-                unresolved.append(ast.unparse(base))
+                unresolved.append(source_text(base))
         consistent = True
         sequences: list[list[_ClassInfo]] = []
         for parent in parents:
@@ -1045,7 +1176,7 @@ _FRAMEWORK_BASES = frozenset(
 
 def _is_framework_base(index: _Index, source: _Source, expression: ast.expr) -> bool:
     """Whether a base is the page base itself or a typing helper, not a project class."""
-    text = ast.unparse(expression)
+    text = source_text(expression)
     if text in _FRAMEWORK_BASES:
         return True
     reference = index.reference(source, text)
@@ -1056,6 +1187,8 @@ def _is_framework_base(index: _Index, source: _Source, expression: ast.expr) -> 
 
 def _literal(node: ast.expr) -> Any:
     """str / int / None literal value, or the sentinel ``_NOT_LITERAL``."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
     try:
         value = ast.literal_eval(node)
     except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
@@ -1402,18 +1535,6 @@ def _resolve_window(node: ast.expr, built: _Built, cls: _ClassInfo, index: _Inde
 # -- per-file analysis ----------------------------------------------------------------------------
 
 
-def _page_names(classes: Sequence[_ClassInfo]) -> set[str]:
-    names = {"Page", "PageObject"}
-    changed = True
-    while changed:
-        changed = False
-        for info in classes:
-            if info.name not in names and any(base in names for base in info.base_names):
-                names.add(info.name)
-                changed = True
-    return names
-
-
 def _element_entries(source: _Source, info: _ClassInfo, index: _Index) -> list[ElementEntry]:
     """The element and window declarations written in one class body, in source order."""
     elements: list[ElementEntry] = []
@@ -1446,12 +1567,11 @@ def _element_entries(source: _Source, info: _ClassInfo, index: _Index) -> list[E
     return elements
 
 
-def _page_entries(
-    source: _Source, classes: Sequence[_ClassInfo], pages: set[str], index: _Index
-) -> list[PageEntry]:
+def _page_entries(source: _Source, classes: Sequence[_ClassInfo], index: _Index) -> list[PageEntry]:
+    """The pages among ``classes``, which are the classes of ``source``."""
     entries: list[PageEntry] = []
     for info in classes:
-        if info.source is not source or not index.is_page(info):
+        if not index.is_page(info):
             continue
         entries.append(
             PageEntry(
@@ -1526,18 +1646,24 @@ def _test_entries(source: _Source, rules: PytestRules) -> list[TestEntry]:
 
 # -- scanning -------------------------------------------------------------------------------------
 
-_cache: dict[tuple[str, int, int], _Source] = {}
+# One entry per file, so an edit replaces what it made out of date. A project read in full is
+# always kept in full: evicting part of it would make every later read parse all of it again.
+_cache: dict[str, tuple[int, int, _Source]] = {}
 _CACHE_LIMIT = 4096
 
 
 def _read_source(path: Path, rel: str, overrides: Mapping[Path, str]) -> _Source:
-    if path in overrides:
+    if overrides and path in overrides:
         return _Source(path, rel, overrides[path])
     stat = path.stat()
-    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    key = str(path)
     cached = _cache.get(key)
-    if cached is not None and cached.rel == rel:
-        return cached
+    if (
+        cached is not None
+        and cached[:2] == (stat.st_mtime_ns, stat.st_size)
+        and cached[2].rel == rel
+    ):
+        return cached[2]
     try:
         text = path.read_bytes().decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -1546,10 +1672,16 @@ def _read_source(path: Path, rel: str, overrides: Mapping[Path, str]) -> _Source
         source.error = DiscoveryError(path.as_posix(), f"not valid UTF-8: {exc.reason}", 0)
     else:
         source = _Source(path, rel, text)
-    if len(_cache) >= _CACHE_LIMIT:
-        _cache.pop(next(iter(_cache)))
-    _cache[key] = source
+    _cache[key] = (stat.st_mtime_ns, stat.st_size, source)
     return source
+
+
+def _trim_cache(root: Path) -> None:
+    """Drop the files of other projects once the cache is large (a process that serves several)."""
+    if len(_cache) > _CACHE_LIMIT:
+        prefix = str(root) + os.sep
+        for key in [key for key in list(_cache) if not key.startswith(prefix)]:
+            _cache.pop(key, None)
 
 
 def _report_dir(root: Path) -> Path | None:
@@ -1560,18 +1692,52 @@ def _report_dir(root: Path) -> Path | None:
 
 
 def _scan(root: Path, report_dir: Path | None) -> list[Path]:
+    """The Python files under ``root`` (already resolved), each as its resolved path.
+
+    Folders are listed without following links, so everything found below a resolved root is
+    resolved too; only a file that is itself a link has to ask the disk where it leads.
+    """
+    skipped = os.path.normcase(report_dir) if report_dir is not None else None
     files: list[Path] = []
-    for directory, subdirs, names in os.walk(root):
+    pending = [str(root)]
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as listing:
+                entries = sorted(listing, key=lambda entry: entry.name)
+        except OSError:
+            continue
+        folders: list[str] = []
         here = Path(directory)
-        subdirs[:] = sorted(
-            d
-            for d in subdirs
-            if not d.startswith(".")
-            and d not in EXCLUDED_DIRS
-            and (report_dir is None or (here / d).resolve() != report_dir)
-        )
-        files.extend(here / name for name in sorted(names) if name.endswith(".py"))
+        for entry in entries:
+            name = entry.name
+            try:
+                if entry.is_dir():
+                    if (
+                        not name.startswith(".")
+                        and name not in EXCLUDED_DIRS
+                        and not entry.is_symlink()
+                        and not entry.is_junction()
+                        and os.path.normcase(entry.path) != skipped
+                    ):
+                        folders.append(entry.path)
+                elif name.endswith(".py"):
+                    path = here / name
+                    files.append(path.resolve() if entry.is_symlink() else path)
+            except OSError:
+                continue
+        pending.extend(reversed(folders))
     return files
+
+
+def _project_name(path: Path, root: Path) -> str | None:
+    """``path`` relative to ``root`` (posix); ``None`` outside it or below a hidden folder."""
+    prefix = str(root).rstrip("\\/") + os.sep
+    text = str(path)
+    if not text.startswith(prefix):
+        return None
+    rel = text[len(prefix) :].replace(os.sep, "/")
+    return None if (rel.startswith(".") and "/" in rel) or "/." in rel.rpartition("/")[0] else rel
 
 
 def _within(path: Path, candidates: Sequence[Path]) -> bool:
@@ -1625,18 +1791,17 @@ def _load_workspace(root: Path, overrides: Mapping[Path, str] | None = None) -> 
     contents = {p.resolve(): text for p, text in (overrides or {}).items()}
     rules = load_pytest_rules(root)
     disk_files = _scan(root, _report_dir(root))
-    all_files = sorted(
-        {*(f.resolve() for f in disk_files), *(p for p in contents if _is_under(p, root))}
-    )
+    all_files = sorted({*disk_files, *(p for p in contents if _is_under(p, root))})
     sources: list[_Source] = []
     for path in all_files:
-        if any(part.startswith(".") for part in path.relative_to(root).parts[:-1]):
+        rel = _project_name(path, root)
+        if rel is None:
             continue
-        rel = path.relative_to(root).as_posix()
         try:
             sources.append(_read_source(path, rel, contents))
         except OSError:
             continue  # deleted between the scan and the read
+    _trim_cache(root)
     parsed = [s for s in sources if s.tree is not None]
     classes: list[_ClassInfo] = []
     for source in parsed:
@@ -1667,6 +1832,7 @@ def _flow_entries(source: _Source, index: _Index) -> list[FlowEntry]:
     ]
 
 
+@collector_paused()
 def discover(
     root: Path,
     *,
@@ -1684,7 +1850,9 @@ def discover(
     rules = workspace.rules
     selected = [p.resolve() for p in paths] if paths else None
     testpath_roots = _testpath_roots(root, rules) if rules.testpaths else None
-    pages = _page_names(workspace.classes)
+    classes: dict[int, list[_ClassInfo]] = {}
+    for info in workspace.classes:
+        classes.setdefault(id(info.source), []).append(info)
 
     tests: list[TestEntry] = []
     page_entries: list[PageEntry] = []
@@ -1700,7 +1868,7 @@ def discover(
             testpath_roots is None or _within(source.path, testpath_roots)
         ):
             tests.extend(_test_entries(source, rules))
-        page_entries.extend(_page_entries(source, workspace.classes, pages, workspace.index))
+        page_entries.extend(_page_entries(source, classes.get(id(source), ()), workspace.index))
         flows.extend(_flow_entries(source, workspace.index))
     return DiscoveryResult(
         root=root.as_posix(),
@@ -1729,7 +1897,7 @@ def discover_file(
     classes = _collect_classes(parsed, parsed.tree.body)
     index = _Index(classes)
     tests = _test_entries(parsed, rules) if _is_test_file(rel, rules) else []
-    return tests, _page_entries(parsed, classes, _page_names(classes), index), []
+    return tests, _page_entries(parsed, classes, index), []
 
 
 # -- shared with the inventory ---------------------------------------------------------------------
@@ -1746,6 +1914,16 @@ Index = _Index
 def load_workspace(root: Path, overrides: Mapping[Path, str] | None = None) -> Workspace:
     """Read and index every Python file under ``root`` (``overrides``: unsaved contents)."""
     return _load_workspace(root.resolve(), overrides)
+
+
+def python_files(root: Path, report_dir: Path | None) -> list[Path]:
+    """The Python files of a project, resolved, without the report folder and hidden ones."""
+    return _scan(root, report_dir)
+
+
+def read_source(path: Path, rel: str) -> Source:
+    """One file as it is on disk, parsed at most once until it changes."""
+    return _read_source(path, rel, {})
 
 
 def element_entries(info: ClassInfo, index: Index) -> list[ElementEntry]:
@@ -1777,7 +1955,5 @@ def scanned_files(root: Path) -> list[Path]:
     """The Python files discovery reads under ``root``, sorted."""
     root = root.resolve()
     return [
-        path
-        for path in _scan(root, _report_dir(root))
-        if not any(part.startswith(".") for part in path.resolve().relative_to(root).parts[:-1])
+        path for path in _scan(root, _report_dir(root)) if _project_name(path, root) is not None
     ]
