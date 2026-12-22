@@ -20,6 +20,30 @@ describe("line splitter", () => {
     splitter.end();
     expect(lines).toEqual(["one", "two", "café", "tail"]);
   });
+  it("reads a long line that arrives in many pieces without searching it again for each one", () => {
+    const lines: string[] = [];
+    const splitter = new LineSplitter((line) => lines.push(line));
+    const piece = "x".repeat(65536);
+    const search = vi.spyOn(String.prototype, "indexOf");
+    let searched = 0;
+    try {
+      for (let index = 0; index < 100; index++) splitter.push(piece);
+      splitter.push("y\r\nnext\n");
+      searched = search.mock.contexts.reduce<number>((sum, text) => sum + String(text).length, 0);
+    } finally {
+      search.mockRestore();
+    }
+    expect(lines).toEqual([piece.repeat(100) + "y", "next"]);
+    expect(searched).toBeLessThan(piece.length * 101);
+  });
+  it("forgets the line it was told to discard, and reads the next", () => {
+    const lines: string[] = [];
+    const splitter = new LineSplitter((line) => lines.push(line));
+    splitter.push("lost");
+    splitter.discard();
+    splitter.push("kept\n");
+    expect(lines).toEqual(["kept"]);
+  });
 });
 describe("JSON-RPC client", () => {
   it("matches out-of-order responses and preserves RPC errors", async () => {

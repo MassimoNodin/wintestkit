@@ -1,4 +1,3 @@
-import * as path from "node:path";
 import type {
   DiscoveryResult,
   ElementHighlightResult,
@@ -7,6 +6,7 @@ import type {
   Matcher,
   WindowLocatorData,
 } from "../protocol/generated";
+import { normalizedPath } from "../paths";
 import { failureLensText, failureTooltip } from "./flowFailure";
 
 export interface LensSpec {
@@ -196,16 +196,9 @@ export function describeLocator(locator: LocatorData, kind?: string): string {
     ? describeWindow(locator.window) + " >> " + result
     : result;
 }
-const normalize = (value: string): string => {
-  const resolved =
-    process.platform === "win32"
-      ? path.win32.resolve(value).toLowerCase()
-      : path.resolve(value);
-  return resolved.replaceAll("\\", "/");
-};
 /** Identifies a page for the "Check all elements" progress state. */
 export function pageKey(file: string, qualname: string): string {
-  return normalize(file) + "::" + qualname;
+  return normalizedPath(file) + "::" + qualname;
 }
 export function buildLenses(
   discovery: DiscoveryResult,
@@ -232,8 +225,9 @@ export function buildLenses(
       args: command ? [args] : [],
       tooltip,
     });
+  const target = normalizedPath(file);
   for (const page of discovery.pages) {
-    if (normalize(page.file) !== normalize(file)) continue;
+    if (normalizedPath(page.file) !== target) continue;
     add(
       page.range.start.line,
       pageRunning(page.file, page.qualname)
@@ -268,7 +262,7 @@ export function buildLenses(
     }
   }
   for (const flow of discovery.flows ?? []) {
-    if (!flow.runnable || normalize(flow.file) !== normalize(file)) continue;
+    if (!flow.runnable || normalizedPath(flow.file) !== target) continue;
     const status = flowStatus(flow.file, flow.name);
     const failed = status?.status === "failed" ? status : undefined;
     const failure = failed?.failure;

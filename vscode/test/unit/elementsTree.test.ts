@@ -8,11 +8,11 @@ import type { DiscoveryStore } from "../../src/discovery/store";
 import type { UnusedDefinitions } from "../../src/views/unusedDefinitions";
 import { CheckResultsStore } from "../../src/editor/decorations";
 import type { PresenceToolsState, UnusedToolsState } from "../../src/views/navigationDocument";
-import type { ElementNode } from "../../src/views/elementsTreeModel";
+import { buildTree, type ElementNode } from "../../src/views/elementsTreeModel";
 import type { DiscoveryResult } from "../../src/protocol/generated";
 import { flowKey, type FlowRuns } from "../../src/editor/flowRuns";
 import type { FlowStatus } from "../../src/editor/lensModel";
-import { actionsFor } from "../../src/views/navigationModel";
+import { actionsFor, toNavNodes } from "../../src/views/navigationModel";
 import type { ElementPreviews } from "../../src/editor/elementPreviews";
 
 const mocks = vi.hoisted(() => ({
@@ -30,9 +30,13 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("vscode", () => ({
   EventEmitter: class {
-    event = vi.fn(() => ({ dispose: vi.fn() }));
-    fire = vi.fn();
-    dispose = vi.fn();
+    private readonly listeners = new Set<(value: unknown) => void>();
+    event = (listener: (value: unknown) => void) => {
+      this.listeners.add(listener);
+      return { dispose: () => this.listeners.delete(listener) };
+    };
+    fire = (value?: unknown) => this.listeners.forEach((listener) => listener(value));
+    dispose = () => this.listeners.clear();
   },
   TreeItem: class {
     constructor(
@@ -451,7 +455,7 @@ describe("navigation view", () => {
     await Promise.resolve();
     expect(mocks.posted).toEqual([]);
   });
-  it("shows a whole page's check result on its row, in grey once the app has closed", () => {
+  it("shows a whole page's check result on its row, in grey once the app has closed", async () => {
     const element = (name: string) => ({ id: "pages/main.py::Main." + name, name, qualname: "Main." + name, kind: "element" as const, elementType: "Element", range, nameRange: range, locator: { alternatives: [{ automation_id: name }] } });
     const page = { ...result.pages[0], elements: [element("ok"), element("cancel")] };
     const state = { running: true };
@@ -471,16 +475,82 @@ describe("navigation view", () => {
     check(1, "not_found");
     expect(html()).toContain('<span class="checked" data-failed="true" aria-hidden="true">1 of 2 not found</span><span class="presence" data-open="true"');
     expect(html()).toContain('aria-label="Main, 1 of 2 not found, Open now, ');
+    const drawn = mocks.posted.length;
+    await vi.waitFor(() => expect(mocks.posted.length).toBe(drawn + 1)); // the redraw those checks asked for
     state.running = false;
     const posted = mocks.posted.length;
     changed();
-    expect(mocks.posted.length).toBe(posted + 1);
-    expect(html()).toContain('<span class="checked" aria-hidden="true">1 of 2 not found, app closed</span>');
+    // The row changes by itself, without anything else asking for a redraw.
+    await vi.waitFor(() => expect(mocks.posted.length).toBe(posted + 1));
+    expect((mocks.posted.at(-1) as { html: string }).html)
+      .toContain('<span class="checked" aria-hidden="true">1 of 2 not found, app closed</span>');
     state.running = true;
     check(1, "found");
     expect(html()).toContain('<span class="checked" aria-hidden="true">2 found</span>');
     checks.clear();
     expect(html()).not.toContain('class="checked"');
+  });
+  /** Two folders of pages with two elements each, and a way to store a result for one of them. */
+  function manyPages(count: number) {
+    const pages = ["a", "b"].flatMap((folder) => Array.from({ length: count }, (_, index) => {
+      const file = `pages/${folder}/p${index}.py`;
+      const name = `${folder.toUpperCase()}${index}`;
+      return {
+        ...result.pages[0], id: `${file}::${name}`, name, qualname: name, file: "/project/" + file,
+        elements: ["ok", "cancel"].map((element) => ({
+          id: `${file}::${name}.${element}`, name: element, qualname: `${name}.${element}`, kind: "element" as const, elementType: "Element",
+          range, nameRange: range, locator: { alternatives: [{ automation_id: element }] },
+        })),
+      };
+    }));
+    const store = (checks: CheckResultsStore, page: (typeof pages)[number], index: number, status: "found" | "not_found") =>
+      checks.set({ project, page, element: page.elements[index], result: { qualname: page.elements[index].qualname, status, durationMs: 1 } } as unknown as Parameters<typeof checks.set>[0]);
+    return { pages, store, discovery: { ...result, pages } as unknown as DiscoveryResult };
+  }
+  it("keeps a page's words current while the tree itself is reused", async () => {
+    const { pages, store, discovery } = manyPages(1);
+    let answered = () => {};
+    const presence = { ...presenceStub(["A0"]), onDidChange: (listener: () => void) => { answered = listener; return { dispose: vi.fn() }; } };
+    const { tree, checks } = createTree(hostFor(), { result: discovery, presence });
+    resolve(tree);
+    const built = tree.getChildren();
+    const row = (label: string) => {
+      const { html } = mocks.posted.at(-1) as { html: string };
+      return new RegExp(`aria-label="(${label}, [^"]*)"`).exec(html)?.[1];
+    };
+    for (const folder of built[0].kind === "folder" ? built : []) tree.handleMessage({ type: "toggle", id: folder.id });
+    store(checks, pages[0], 0, "found");
+    store(checks, pages[0], 1, "not_found");
+    await vi.waitFor(() => expect(row("A0")).toBe("A0, 1 of 2 not found, Open now, p0.py"));
+    expect(row("B0")).toBe("B0, Not open, p0.py");
+    // A search hides one of the two elements, but the page was still checked as a whole.
+    tree.handleMessage({ type: "search", query: "cancel" });
+    expect(row("A0")).toBe("A0, 1 of 2 not found, Open now, p0.py");
+    tree.handleMessage({ type: "search", query: "" });
+    store(checks, pages[0], 1, "found");
+    await vi.waitFor(() => expect(row("A0")).toBe("A0, 2 found, Open now, p0.py"));
+    // The app closed: its answers are gone.
+    presence.get.mockReturnValue(undefined as never);
+    presence.hasResults = false;
+    answered();
+    await vi.waitFor(() => expect(row("A0")).toBe("A0, 2 found, p0.py"));
+    expect(row("B0")).toBe("B0, p0.py");
+    expect(tree.getChildren()).toBe(built);
+  });
+  it("works out page results only for the pages on screen", () => {
+    const { pages, store, discovery } = manyPages(100);
+    const { tree, checks } = createTree(hostFor(), { result: discovery, presence: presenceStub([]) });
+    resolve(tree);
+    for (const page of pages) for (const index of [0, 1]) store(checks, page, index, "found");
+    const read = vi.spyOn(checks.results, "get");
+    const draw = () => {
+      read.mockClear();
+      tree.handleMessage({ type: "ready" });
+      return [(mocks.posted.at(-1) as { html: string }).html.match(/>2 found</g)?.length ?? 0, read.mock.calls.length];
+    };
+    expect(draw()).toEqual([0, 0]);
+    tree.handleMessage({ type: "toggle", id: tree.getChildren()[0].id });
+    expect(draw()).toEqual([100, 200]);
   });
   function presenceStub(open: string[]) {
     return {
@@ -665,6 +735,33 @@ describe("navigation view", () => {
       ],
     };
     const last = () => mocks.posted.at(-1) as { html: string; presence?: Record<string, unknown> };
+    it("draws a stream of answers once for each burst, from a tree that is built once", async () => {
+      const listeners: Array<() => void> = [];
+      const presence = { ...presenceStub(["Main"]), onDidChange: (listener: () => void) => { listeners.push(listener); return { dispose: vi.fn() }; } };
+      const { tree, checks } = createTree(hostFor(), { result: withStart, presence });
+      resolve(tree);
+      const built = tree.getChildren();
+      mocks.posted.length = 0;
+      for (let page = 0; page < 200; page++) { listeners.forEach((listener) => listener()); checks.setPageRunning("/project/pages/main.py", "Main", page % 2 === 0); }
+      expect(mocks.posted).toHaveLength(0);
+      await vi.waitFor(() => expect(mocks.posted).toHaveLength(1));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(mocks.posted).toHaveLength(1);
+      expect(last().html).toContain("1 page · 1 open");
+      expect(tree.getChildren()).toBe(built);
+    });
+    it("makes no rows for what is inside a closed row, and still shows that it opens", () => {
+      const nodes = buildTree([withStart]);
+      const resultFor = vi.fn(() => undefined);
+      const closed = toNavNodes(nodes, new Set(), resultFor);
+      expect(resultFor).toHaveBeenCalledTimes(nodes.length);
+      expect(closed.map((node) => [node.children.length, node.closed])).toEqual(nodes.map(() => [0, true]));
+      const html = renderBody({ nodes: closed, expanded: new Set() });
+      expect(html.match(/aria-expanded="false"/g)).toHaveLength(nodes.length);
+      const [first] = nodes;
+      const opened = toNavNodes(nodes, new Set([first.id]), resultFor);
+      expect(opened[0].children.map((node) => node.id)).toEqual(first.children.map((node) => node.id));
+    });
     it("says which pages are open and which flows start on one", () => {
       const presence = presenceStub(["Main"]);
       const { tree } = createTree(hostFor(), { result: withStart, presence });

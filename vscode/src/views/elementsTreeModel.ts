@@ -94,6 +94,7 @@ export function buildTree(discoveries: DiscoveryResult[]): ElementNode[] {
             return [element.name, node] as const;
           }),
         );
+        const named = new Map([...ordered].reverse().map((element) => [element.name, element]));
         const children: ElementNode[] = [];
         for (const element of ordered) {
           const node = elements.get(element.name)!;
@@ -106,9 +107,7 @@ export function buildTree(discoveries: DiscoveryResult[]): ElementNode[] {
               break;
             }
             seen.add(ancestor.withinName);
-            const parent = ordered.find(
-              (candidate) => candidate.name === ancestor.withinName,
-            );
+            const parent = named.get(ancestor.withinName);
             if (!parent) break;
             ancestor = parent;
           }

@@ -83,11 +83,12 @@ function renderItem(
 ): string {
   const match = matcher?.exec(node.label);
   const label = match ? escapeText(node.label.slice(0, match.index)) + '<span class="match">' + escapeText(match[0]) + '</span>' + escapeText(node.label.slice(match.index + match[0].length)) : escapeText(node.label);
+  const parent = node.children.length > 0 || node.closed === true;
   const open = expanded.has(node.id) && node.children.length > 0;
   const selected = node.id === focusId;
   const accessible = [node.label, node.checked?.text, node.presence?.text, node.description].filter(Boolean).join(", ");
   const tooltip = [...new Set([node.label, node.description, node.tooltip].filter(Boolean))].join("\n");
-  const twist = node.children.length
+  const twist = parent
     ? `<button type="button" class="twist" tabindex="-1" data-twist="true" aria-label="${escapeAttribute(
         (open ? "Collapse " : "Expand ") + node.label,
       )}"><span class="codicon codicon-chevron-${open ? "down" : "right"}" aria-hidden="true"></span></button>`
@@ -110,10 +111,10 @@ function renderItem(
     : "";
   const icon = node.icon === "folder" && open ? "folder-opened" : node.icon;
   return (
-    `<div role="treeitem" class="item${rowClass(node.context.webviewSection, insidePage)}${node.children.length ? "" : " leaf"}" data-id="${escapeAttribute(node.id)}" ` +
+    `<div role="treeitem" class="item${rowClass(node.context.webviewSection, insidePage)}${parent ? "" : " leaf"}" data-id="${escapeAttribute(node.id)}" ` +
     `aria-label="${escapeAttribute(accessible)}" ` +
     `title="${escapeAttribute(tooltip)}" ` +
-    (node.children.length
+    (parent
       ? `aria-expanded="${open ? "true" : "false"}" `
       : "") +
     `aria-selected="${selected ? "true" : "false"}" tabindex="${selected ? "0" : "-1"}" ` +
