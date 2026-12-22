@@ -270,7 +270,7 @@ list, menu or dialog, as window replays do; where one reaches past the main wind
 grows to include it, and the part no window covers is transparent. Failure and step
 screenshots, like replay frames, use lossless WebP with unchanged pixels and dimensions.
 Older PNG reports remain readable. Results are also saved
-as `wtk-report/results.json`.
+as `wtk-report/results.json`; `tests.json` beside it lists only the ids of the tests.
 
 For a WPF application with an inspector session, a failure also saves `objects.json`: the WPF
 object tree (the tree `WPFObject` steps and `tree="objects"` locators search) with the rows of your

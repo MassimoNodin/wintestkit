@@ -177,7 +177,8 @@ the single match when needed, rather than realizing every row. Ask the container
   expression, realizing it if necessary.
 - `row(i)` and `cell(row, column)` address grid items by index; `column` may be a header name.
 - `find_row(column, value)` scans a grid for the first row whose cell matches.
-- `row_count()` and `column_count()` read the grid size.
+- `row_count()` and `column_count()` read the grid size. The empty row for a new item isn't counted,
+  and neither are groups when the grid's items are groups themselves.
 
 ```python
 # pseudo-code
