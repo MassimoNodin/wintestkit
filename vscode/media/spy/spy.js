@@ -31,7 +31,7 @@
     "attach failed": "Try connecting again.",
     "mapping unavailable": "Could not find this element. Pick it again.",
     "detached (idle)": "The inspector disconnected. Attach again to continue.",
-    "ready": "Attached. Public getters can be read automatically after confirmation. Name-based redaction cannot identify every secret.",
+    "ready": "Attached. Spy asks before it reads property values. It hides values whose names look secret, but it can miss some.",
     "not attached to this process": "This element belongs to another app. Attach to inspect it.",
   };
   // What the Properties view says, as a notice of its own, while .NET values can't be read for a reason the user can fix.
@@ -664,12 +664,6 @@
     otherApps.hidden = false;
     otherApps.disabled = false;
     otherApps.setAttribute("aria-pressed", String(showOtherApps));
-    const otherAppsText = showOtherApps
-      ? "Show Only Selected App"
-      : "Show Other Apps";
-    otherApps.title = otherAppsText;
-    otherApps.setAttribute("aria-label", otherAppsText);
-    element("other-apps-label").textContent = otherAppsText;
     const active = [...tasks.values()];
     const detailScope = active.filter((task) => task.target === "details");
     element("tree-region").setAttribute("aria-busy", String(active.some((task) => (task.target || "tree") === "tree")));
@@ -1009,9 +1003,10 @@
     if (!source) {
       image.src = "";
       previewReason = reason || "";
-      // The host's reason is technical: the tooltip keeps it.
-      status.textContent = reason === "Capturing preview\u2026" ? reason : "No preview available.";
-      status.title = reason && reason !== "Capturing preview\u2026" ? reason : "";
+      // Why there is no picture and what to do; anything technical after "Details:" is for the tooltip.
+      const [text, ...details] = (reason || "No preview available.").split("\nDetails: ");
+      status.textContent = text;
+      status.title = details.join("\n");
       return;
     }
     if (image.src !== source) image.src = source;

@@ -2116,7 +2116,7 @@ def test_properties_repairs_managed_ancestors(
     ("node_id", "expected"),
     [
         ("process:1234", {"reason": "windows of 1234"}),
-        ("process:abc", {"reason": "The process identity is invalid."}),
+        ("process:abc", {"reason": "No preview: this app is no longer running. Refresh Spy."}),
     ],
 )
 def test_process_row_preview_is_answered_with_a_reason(

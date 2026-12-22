@@ -43,10 +43,10 @@ it("rebuilds expanded branches and clears old selections when roots are replaced
   // The side panel mirrors the tree; it never reports expansion or asks for children itself.
   expect(posts.map((post) => (post as { type: string }).type)).toEqual(["propertiesReady"]);
   send({ type: "selected", nodeId: "old-child", properties: { source: "wpf", info: child("old-child").info, properties: {} } });
-  send({ type: "objectPreview", nodeId: "old-child", reason: "Inspector session ended. Reconnecting" });
-  // The status says it plainly; the host's technical reason stays in the tooltip.
-  expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toBe("No preview available.");
-  expect(dom.window.document.querySelector("#object-preview-status")?.getAttribute("title")).toContain("Reconnecting");
+  send({ type: "objectPreview", nodeId: "old-child", reason: "No preview: the window couldn't be captured. Try again.\nDetails: device lost" });
+  // The status says why in plain words; what is technical stays in the tooltip.
+  expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toBe("No preview: the window couldn't be captured. Try again.");
+  expect(dom.window.document.querySelector("#object-preview-status")?.getAttribute("title")).toBe("device lost");
   send({ type: "roots", nodes: [root("new")] });
   expect(dom.window.document.querySelector('[data-node-id="old-child"]')).toBeNull();
   send({ type: "children", nodeId: "new", nodes: [child("new-child")], expanded: true });
@@ -55,7 +55,7 @@ it("rebuilds expanded branches and clears old selections when roots are replaced
   send({ type: "objectPreview", nodeId: "new-child", reason: "Capture unavailable. Retry." });
   expect(dom.window.document.querySelector('[data-node-id="new-child"]')).not.toBeNull();
   expect(dom.window.document.querySelector("#selection-name")?.textContent).toBe("Save");
-  expect(dom.window.document.querySelector("#object-preview-status")?.getAttribute("title")).toContain("Retry");
+  expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toBe("Capture unavailable. Retry.");
   dom.window.close();
 });
 
@@ -693,7 +693,7 @@ it.each(["spy-view", "properties-view"])("shows gone element actions in %s", (su
   const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
   send({ type: "selectionPending", nodeId: "gone" });
   send({ type: "progress", taskId: 1, target: "details", nodeId: "gone", done: true, failed: true });
-  send({ type: "objectPreview", nodeId: "gone", reason: "No preview: the element is gone." });
+  send({ type: "objectPreview", nodeId: "gone", reason: "No preview: this element is gone. Refresh Spy or pick it again." });
   send({ type: "error", message: "This element is gone (its window may have closed).", failure: { title: "This element is gone (its window may have closed).", nextStep: "Refresh the Spy tree or pick the element again.", actions: ["refresh", "pickAgain"], actionLabels: { refresh: "Refresh", pickAgain: "Pick again" }, failureId: "gone" } });
   // Said once, in the section that shows the selected object, in plain words with the host's recovery actions.
   const target = dom.window.document.querySelector("#details-empty")!;

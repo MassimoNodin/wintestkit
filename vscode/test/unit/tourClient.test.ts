@@ -1182,14 +1182,13 @@ describe("introduction clients", () => {
       select(page);
       page.send({ type: "objectPreview", nodeId: "control", reason: "The window cannot be captured." });
       expect(page.element("object-preview-image").hidden).toBe(true);
-      expect(page.element("object-preview-status").textContent).toBe("No preview available.");
-      expect(page.element("object-preview-status").title).toBe("The window cannot be captured.");
+      expect(page.element("object-preview-status").textContent).toBe("The window cannot be captured.");
+      expect(page.element("object-preview-status").title).toBe("");
       page.send({ type: "objectPreview", nodeId: "control", preview: {
         elementDataUrl: "https://example.test/a.png", windowDataUrl: context,
       }, reason: "Unsafe image." });
       expect(page.element("object-preview-image").hidden).toBe(true);
-      expect(page.element("object-preview-status").textContent).toBe("No preview available.");
-      expect(page.element("object-preview-status").title).toBe("Unsafe image.");
+      expect(page.element("object-preview-status").textContent).toBe("Unsafe image.");
     });
   });
 

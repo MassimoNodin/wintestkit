@@ -1573,12 +1573,9 @@ describe("Spy view bridge", () => {
       /id="collapse"[\s\S]*?<\/button>\s*<button[\s\S]*?id="other-apps"/,
     );
     expect(html).toMatch(/id="other-apps"[\s\S]*?\bhidden\b/);
-    expect(html).toContain(
-      '<span id="other-apps-label">Show Other Apps</span>',
-    );
-    expect(readFileSync("media/spy/spy.css", "utf8")).toMatch(
-      /#other-apps\s*\{[^}]*margin-left:\s*auto/,
-    );
+    // One name for a switch: whether it is pressed says if it is on.
+    expect(html).toMatch(/id="parent-boxes"[\s\S]*?<\/button>\s*<button\s+id="other-apps"[\s\S]*?<span>Other apps<\/span>/);
+    expect(html).not.toContain("Show Only Selected App");
     const css = readFileSync("media/spy/spy.css", "utf8");
     expect(css).not.toMatch(/#tree ul\s*\{[^}]*border-left/);
     expect(css).toMatch(
@@ -1692,7 +1689,7 @@ describe("Spy view bridge", () => {
       await vi.waitFor(() => expect(starts()).toHaveLength(2));
       expect(mocks.warning).toHaveBeenCalledTimes(1);
       expect(mocks.warning).toHaveBeenCalledWith(
-        "Can't pick from Helper: the Spy shows only Demo. Switch to Show Other Apps to pick from any app.",
+        "Can't pick from Helper: the Spy shows only Demo. Turn on Other apps to pick from any app.",
         "Show Other Apps",
       );
       expect(starts()[1]).toMatchObject({ includeOtherApps: true });
@@ -1707,7 +1704,7 @@ describe("Spy view bridge", () => {
       mocks.notifications.get("spy.outOfScope")!({ sessionId: latestSession(), processId: 9, app: "", appRunning: false });
       await vi.waitFor(() =>
         expect(mocks.warning).toHaveBeenCalledWith(
-          "Can't pick from that app: the Spy shows only Demo, which is not running. Switch to Show Other Apps to pick from any app.",
+          "Can't pick from that app: the Spy shows only Demo, which is not running. Turn on Other apps to pick from any app.",
           "Show Other Apps",
         ),
       );
@@ -1740,7 +1737,7 @@ describe("Spy view bridge", () => {
       mocks.notifications.get("spy.outOfScope")!({ sessionId: latestSession(), processId: 3, app: "Notepad", appRunning: true });
       await vi.waitFor(() =>
         expect(mocks.warning).toHaveBeenCalledWith(
-          "Can't pick from Notepad: the Spy shows only Demo, Helper and Viewer. Switch to Show Other Apps to pick from any app.",
+          "Can't pick from Notepad: the Spy shows only Demo, Helper and Viewer. Turn on Other apps to pick from any app.",
           "Show Other Apps",
         ),
       );
@@ -2610,18 +2607,17 @@ describe("Spy view bridge", () => {
     });
     it.each([
       [undefined, false],
-      ["Read automatically", false],
-      ["Read automatically and don't ask again", false],
-      ["Read Without Asking", true],
+      ["Read values", false],
+      ["Always read values", true],
     ])("enables getter consent only after explicit confirmation (%s)", async (answer, enabled) => {
       const fixture = await create();
-      mocks.quickPick.mockImplementationOnce(async (items: { label: string }[]) => items.find((item) => item.label.includes("Read WPF getters without asking"))).mockResolvedValueOnce(undefined);
+      mocks.quickPick.mockImplementationOnce(async (items: { label: string }[]) => items.find((item) => item.label.includes("Read property values without asking"))).mockResolvedValueOnce(undefined);
       mocks.warning.mockResolvedValueOnce(answer);
       await mocks.commands.get("wintestkit.spy.viewOptions")?.();
       expect(mocks.warning).toHaveBeenCalledWith(
-        "Let Spy read WPF getters without asking?",
-        { modal: true, detail: "Getters run application code. They can have side effects or hang the application, and a timeout can't stop a running getter. You can turn this off in Spy View Options." },
-        "Read Without Asking",
+        "Let Spy always read property values?",
+        { modal: true, detail: "Reading a value runs a little of the app's own code. In rare cases that can change something or freeze the app. You can turn this off in Spy View Options." },
+        "Always read values",
       );
       expect(mocks.updateConfig.mock.calls.some(([key, value]) => key === "spy.readGettersWithoutAsking" && value === true)).toBe(enabled);
       fixture.provider.dispose();
@@ -2810,7 +2806,7 @@ describe("Spy view bridge", () => {
       const labels = (mocks.quickPick.mock.calls[0][0] as { label: string }[]).map((item) => item.label.replace(/^\$\(.*?\) /, ""));
       expect(labels.slice(0, 7)).toEqual([
         "Bring window to front when highlighting", "Show template parts", "Show parent boxes", "Mark objects defined in pages",
-        "Show refresh counts", "", "Read WPF getters without asking",
+        "Show refresh counts", "", "Read property values without asking",
       ]);
       fixture.provider.dispose();
     });
@@ -3937,7 +3933,7 @@ describe("Spy view bridge", () => {
       const fixture = await create();
       const properties = await openProperties();
       fixture.receive({ type: "select", nodeId: "wpf:old-save", path: route });
-      await vi.waitFor(() => expect(properties.sent).toContainEqual(expect.objectContaining({ type: "objectPreview", nodeId: "wpf:old-save", reason: expect.stringContaining("Reconnecting") })));
+      await vi.waitFor(() => expect(properties.sent).toContainEqual(expect.objectContaining({ type: "objectPreview", nodeId: "wpf:old-save", reason: "No preview: the connection to the app ended. Spy is reconnecting." })));
       if (fail) {
         await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "error", message: expect.stringContaining("server unavailable") })));
       } else {
@@ -4492,7 +4488,7 @@ describe("Spy view bridge", () => {
       const fixture = await create();
       const properties = await openProperties();
       fixture.receive({ type: "select", nodeId: "control" });
-      await vi.waitFor(() => expect(properties.sent).toContainEqual({ type: "objectPreview", nodeId: "control", reason: "No preview: the element is gone." }));
+      await vi.waitFor(() => expect(properties.sent).toContainEqual({ type: "objectPreview", nodeId: "control", reason: "No preview: this element is gone. Refresh Spy or pick it again." }));
       expect(mocks.request.mock.calls.some(([method]) => method === "inspect.preview")).toBe(false);
       await vi.waitFor(() => expect(properties.sent).toContainEqual(expect.objectContaining({
         type: "error", message: "This element is gone (its window may have closed).",
@@ -4506,7 +4502,7 @@ describe("Spy view bridge", () => {
       const properties = await openProperties();
       fixture.receive({ type: "select", nodeId: "process:1234" });
       await vi.waitFor(() => expect(properties.sent).toContainEqual(expect.objectContaining({
-        type: "objectPreview", nodeId: "process:1234", reason: "The preview could not be captured: device lost",
+        type: "objectPreview", nodeId: "process:1234", reason: "No preview: the window couldn't be captured. Check that it's visible and try again.\nDetails: device lost",
       })));
     });
     it("routes only the current capture to the sidebar and replays it after reopening", async () => {
@@ -4581,7 +4577,7 @@ describe("Spy view bridge", () => {
     it("rejects a malformed capture instead of forwarding it", async () => {
       const fixture = await select(() => Promise.resolve({ element: { data: "AAAA", width: 1, height: 1 }, window: {} }));
       const message = fixture.properties.sent.find((entry) => entry.type === "objectPreview");
-      expect(message).toMatchObject({ reason: "The preview could not be displayed. Try again." });
+      expect(message).toMatchObject({ reason: "No preview: the picture could not be shown. Try again." });
       expect(message).not.toHaveProperty("preview");
       fixture.provider.dispose();
     });

@@ -89,7 +89,7 @@ def capture_live_preview(
         from wintestkit.errors import is_stale
 
         if is_stale(exc):
-            return {"reason": "No preview: the element is gone."}
+            return {"reason": "No preview: this element is gone. Refresh Spy or pick it again."}
         return {
             "reason": (
                 "No preview: the window couldn't be captured. Check "
