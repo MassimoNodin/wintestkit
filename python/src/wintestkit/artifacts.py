@@ -7,6 +7,7 @@ import hashlib
 import logging
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -20,7 +21,9 @@ _MAX_ID_LENGTH = 120
 TREE_MAX_DEPTH = 12
 TREE_MAX_NODES = 3000
 TREE_TEXT_MAX_BYTES = 512 * 1024
-BASELINE_MAX_FILES = 500
+#: The newest baselines are always kept; older ones go once no passing run renewed them for a while.
+BASELINE_MIN_KEPT = 500
+BASELINE_DAYS = 30
 
 
 def _stable_tree(text: str) -> str:
@@ -204,8 +207,26 @@ def store_tree_text(text: str | None, path: Path) -> None:
         temporary = path.with_suffix(f".{os.getpid()}.tmp")
         temporary.write_bytes(encoded)
         os.replace(temporary, path)
-        files = sorted(path.parent.glob("*.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
-        for stale in files[BASELINE_MAX_FILES:]:
-            stale.unlink(missing_ok=True)
     except Exception:
         log.warning("could not store the UI tree baseline", exc_info=True)
+
+
+def prune_baselines(report_dir: Path) -> None:
+    """Remove the baselines of tests that are gone: old ones, beyond the newest few hundred.
+
+    Done once per run. A suite may have any number of tests that pass now and then, and a run of
+    one test leaves the baselines of the others alone.
+    """
+    oldest = time.time() - BASELINE_DAYS * 24 * 60 * 60
+    try:
+        with os.scandir(report_dir / "ui-tree-baselines") as entries:
+            files = [
+                (entry.stat().st_mtime, entry.path)
+                for entry in entries
+                if entry.name.endswith(".txt")
+            ]
+        for stored, path in sorted(files, reverse=True)[BASELINE_MIN_KEPT:]:
+            if stored < oldest:
+                os.unlink(path)
+    except OSError:
+        log.debug("could not prune the UI tree baselines", exc_info=True)

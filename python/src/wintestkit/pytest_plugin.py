@@ -392,6 +392,7 @@ class _Controller:
         self.report_path: str | None = None
         self.runs: dict[str, _Run] = {}
         self.finished: list[_Finished] = []
+        self.baselines_stored = False
         self.collect_errors: list[dict[str, str]] = []
         self.current: pytest.Item | None = None
         self.restore_config: WtkConfig | None = None
@@ -697,6 +698,7 @@ class _Controller:
                 self.config.report_dir, repr(self.config.app), report.nodeid
             )
             artifact_files.store_tree_text(run.tree_baseline, baseline)
+            self.baselines_stored = self.baselines_stored or run.tree_baseline is not None
         run.tree_baseline = None
         duration = sum(r.duration for r in run.reports.values())
         self.finished.append(_Finished(report.nodeid, outcome, duration))
@@ -771,6 +773,8 @@ class _Controller:
         self._emit(event)
         if self.report_enabled:
             write_report(self.config.report_dir, self.recorder.results(), html=self.write_html)
+            if self.baselines_stored:
+                artifact_files.prune_baselines(self.config.report_dir)
             self.report_path = str(event["reportPath"])
 
     def pytest_terminal_summary(self, terminalreporter: Any) -> None:

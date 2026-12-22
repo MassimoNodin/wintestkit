@@ -5,6 +5,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { buildReportHtml, readResults } from "./reportPage";
+import { ReportedTests } from "./reportedTests";
 import { RUN_NAME_PREFIX, RunHistory, type RunEntry } from "./runHistory";
 import type { Project, ServerManager } from "./server/serverManager";
 
@@ -163,6 +164,7 @@ export class Reports {
   private templateText?: string;
   /** The runs started from the Testing view, each with its own report folder. */
   readonly history: RunHistory;
+  private readonly tests = new ReportedTests();
   constructor(
     private readonly servers: ServerManager,
     private readonly log: vscode.LogOutputChannel,
@@ -333,34 +335,32 @@ export class Reports {
       for (const run of this.history.list()) {
         const dir = run.projects[project.root.toString()]?.dir;
         if (!dir) continue;
-        const results = await readResults(dir).catch(() => undefined);
-        const tests = Array.isArray(results?.tests) ? results.tests : [];
-        const matching = tests.filter((test) => typeof test?.id === "string" &&
-          (test.id === testId || test.id.startsWith(testId + "::") || test.id.startsWith(testId + "[")));
-        const selected = matching.find((test) => test.id === testId) ??
-          matching.find((test) => test.outcome === "failed" || test.outcome === "error") ?? matching[0];
-        if (selected) {
-          await this.preview(path.join(dir, "index.html"), selected.id);
-          return;
-        }
+        const matching = new Set((await this.tests.ids(dir)).filter((id) =>
+          id === testId || id.startsWith(testId + "::") || id.startsWith(testId + "[")));
+        if (!matching.size) continue;
+        const selected = matching.has(testId) ? testId : (await this.failedAmong(dir, matching)) ?? [...matching][0];
+        await this.preview(path.join(dir, "index.html"), selected);
+        return;
       }
     }
     await vscode.window.showInformationMessage("No stored WinTestKit report contains this test. Run it with a report-enabled profile first.");
   }
 
-  async reportedTestIds(project: Project): Promise<Set<string>> {
-    const ids = new Set<string>();
-    for (const run of this.history.list()) {
-      const directory = run.projects[project.root.toString()]?.dir;
-      if (!directory) continue;
-      const results = await readResults(directory).catch(() => undefined);
-      for (const test of Array.isArray(results?.tests) ? results.tests : [])
-        if (typeof test?.id === "string") ids.add(test.id);
-    }
-    return ids;
+  /** The first of these tests that failed in a run. */
+  private async failedAmong(dir: string, ids: ReadonlySet<string>): Promise<string | undefined> {
+    const results = await readResults(dir).catch(() => undefined);
+    const tests = Array.isArray(results?.tests) ? results.tests : [];
+    return tests.find((test) => ids.has(test?.id) && (test.outcome === "failed" || test.outcome === "error"))?.id;
+  }
+
+  /** Every test of the project a stored report covers, with its class and file. */
+  async reportedTests(project: Project): Promise<ReadonlySet<string>> {
+    const key = project.root.toString();
+    return this.tests.names(key, this.history.list().flatMap((run) => run.projects[key]?.dir ?? []));
   }
 
   private forget(removed: RunEntry): void {
+    for (const { dir } of Object.values(removed.projects)) this.tests.forget(dir);
     const directories = new Set(Object.values(removed.projects).map((project) => path.resolve(project.dir)));
     const contains = (file: string | undefined) => !!file && directories.has(path.resolve(path.dirname(file)));
     for (const [root, summary] of this.summaries)

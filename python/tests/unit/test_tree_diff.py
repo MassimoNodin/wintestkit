@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import os
+import time
 from types import SimpleNamespace
 
 import pytest
 from fakes import FakeElement
 
+from wintestkit import artifacts
 from wintestkit.artifacts import (
     TREE_TEXT_MAX_BYTES,
     baseline_path,
@@ -111,9 +114,23 @@ def test_native_child_iterator_fetches_only_requested_siblings(monkeypatch):
     assert calls == ["first", "next"]
 
 
-def test_corrupt_baseline_does_not_abort_pytest(pytester, monkeypatch):
-    from wintestkit import artifacts
+def test_only_old_baselines_beyond_the_newest_are_removed(tmp_path, monkeypatch):
+    monkeypatch.setattr(artifacts, "BASELINE_MIN_KEPT", 3)
+    paths = [artifacts.baseline_path(tmp_path, "app", f"test_{index}") for index in range(6)]
+    now = time.time()
+    for days, path in zip((90, 31, 29, 2, 1, 0), paths, strict=True):
+        artifacts.store_tree_text("Window", path)
+        os.utime(path, (now - days * 86400,) * 2)
+    artifacts.prune_baselines(tmp_path)
+    assert [path.exists() for path in paths] == [False, False, True, True, True, True]
+    for path in paths[2:]:
+        os.utime(path, (0, 0))
+    artifacts.prune_baselines(tmp_path)
+    assert sum(path.exists() for path in paths) == 3
+    artifacts.prune_baselines(tmp_path / "none")
 
+
+def test_corrupt_baseline_does_not_abort_pytest(pytester, monkeypatch):
     report_dir = pytester.path / "report"
     pytester.makepyprojecttoml('[tool.wintestkit]\ntimeout = 1\nreport_dir = "report"\n')
     pytester.makepyfile(

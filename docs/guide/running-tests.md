@@ -292,7 +292,7 @@ With reports enabled, failure capture can include the whole desktop, including
 when a failing test has no `app` fixture; keep reports private and review them.
 
 WinTestKit clears only the files it created in the report directory (`index.html`,
-`results.json`, `artifacts/`) at the start of a run. To regenerate `index.html` from
+`results.json`, `tests.json`, `artifacts/`) at the start of a run. To regenerate `index.html` from
 `results.json`, or open it:
 
 ```powershell
@@ -497,8 +497,9 @@ Enable with `pytest --wtk-ui-tree-diff`. On successful tests, WinTestKit capture
 window tree and keeps one baseline per test ID and configured app target. Later failures for that
 same pair write a text diff to `tree-diff.txt` in the test's artifacts and record it as `treeDiff`
 in `results.json`; the HTML report does not display it. Baselines are capped at 512 KiB each, and
-the baseline directory keeps at most 500 files, pruning oldest entries. Screen coordinates are
-removed before comparison; names, AutomationIds, classes, and hierarchy remain.
+after each run those that no passing test renewed for 30 days are removed, except the newest 500.
+Screen coordinates are removed before comparison; names, AutomationIds, classes, and hierarchy
+remain.
 
 Capture is disabled with `--wtk-no-report` or `--wtk-screenshots=off`, and is opt-in by default.
 Baseline capture and writes are best-effort, so they do not fail a passing test. Keep the local

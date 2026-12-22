@@ -1,7 +1,11 @@
 """Report safety, portability, cleanup and regeneration."""
 
+import contextlib
 import json
+import shutil
+import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,6 +23,48 @@ def test_owned_cleanup_preserves_other_files(tmp_path: Path) -> None:
     assert (tmp_path / "notes.txt").read_text(encoding="utf-8") == "keep"
     assert not (tmp_path / "artifacts").exists()
     assert not (tmp_path / "index.html").exists()
+    _finish_cleanup()
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["notes.txt"]
+
+
+def _finish_cleanup() -> None:
+    for thread in threading.enumerate():
+        if thread.name == "wintestkit-cleanup":
+            thread.join(10)
+
+
+def test_a_run_starts_before_the_old_artifacts_are_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("artifacts", ".discarded-interrupted"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "old.png").write_bytes(b"old")
+    allowed = threading.Event()
+    delete = shutil.rmtree
+
+    def waiting(path: Path, **options: Any) -> None:
+        assert allowed.wait(10)
+        delete(path, **options)
+
+    monkeypatch.setattr(shutil, "rmtree", waiting)
+    prepare_directory(tmp_path)
+    assert not (tmp_path / "artifacts").exists()
+    (tmp_path / "artifacts").mkdir()
+    (tmp_path / "artifacts" / "new.png").write_bytes(b"new")
+    allowed.set()
+    _finish_cleanup()
+    assert [path.name for path in tmp_path.rglob("*.png")] == ["new.png"]
+    assert [path.name for path in tmp_path.iterdir()] == ["artifacts"]
+
+
+def test_open_artifacts_are_deleted_in_place(tmp_path: Path) -> None:
+    (tmp_path / "artifacts").mkdir()
+    held = tmp_path / "artifacts" / "log.txt"
+    with held.open("w", encoding="utf-8"), contextlib.suppress(PermissionError):
+        prepare_directory(tmp_path)
+    prepare_directory(tmp_path)
+    _finish_cleanup()
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_embedded_json_cannot_end_script() -> None:
@@ -253,7 +299,13 @@ def test_write_audits_in_report_and_command(
     }
     results = {
         "version": 1,
-        "tests": [{"name": "example", "steps": [{"action": "write", "audits": [audit]}]}],
+        "tests": [
+            {
+                "id": "example",
+                "name": "example",
+                "steps": [{"action": "write", "audits": [audit]}],
+            }
+        ],
     }
     write_report(tmp_path, results)
     html = (tmp_path / "index.html").read_text(encoding="utf-8")
