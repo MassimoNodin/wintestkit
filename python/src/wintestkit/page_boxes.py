@@ -292,6 +292,13 @@ class _Watch:
     #: When someone last used the application or a box moved, and when a change was last reported.
     _active: float = field(default_factory=time.monotonic)
     _heard: float = 0.0
+    #: Something has changed since the elements were last looked for, and since the pages were.
+    _changed: bool = False
+    _ask: bool = False
+    #: The pages are not asked for again before this.
+    _ask_from: float = 0.0
+    #: The pages that opened while the elements of others were looked for.
+    _next: list[PageElements] | None = None
     #: Set by the overlay once its window has settled at another place or size.
     _settled: threading.Event = field(default_factory=threading.Event)
     #: A window moved while the bounds in it were read, so some of them are wrong.
@@ -319,9 +326,11 @@ class _Watch:
                     started = time.monotonic()
                     self._look(there)
                     now = time.monotonic() - started
-                    # One slow look means nothing: the first also attaches to the application.
-                    usual, before = min(before, now), 0.0 if self._unanswered else now
-                    there = self._follow(usual)
+                    there, self._next = self._next, None
+                    if there is None:
+                        # One slow look means nothing: the first also attaches to the application.
+                        usual, before = min(before, now), 0.0 if self._unanswered else now
+                        there = self._follow(usual)
         except AppNotRunningError:
             self._clear(CLOSED)
         except Exception as exc:
@@ -349,7 +358,7 @@ class _Watch:
         """Find the elements of the open pages, and draw them; ``there``: the pages, if known."""
         from wintestkit.errors import AppNotRunningError, WtkError
 
-        self._unanswered = False
+        self._unanswered = self._changed = self._ask = False
         had = {element.key for element in self._found}
         try:
             with _looking():
@@ -365,6 +374,8 @@ class _Watch:
                 self._tell(BoxesState(message=_BUSY if self._unanswered else str(exc)))
             return
         if there is None or found is None:
+            if there is not None:
+                self._there, self._opening = there, True
             return
         found.sort(key=lambda each: -_visible(each[1]))
         groups = self._arrange([elements for _, elements in found])
@@ -417,7 +428,8 @@ class _Watch:
     ) -> list[tuple[PageElements, list[_Found]]] | None:
         """The elements of these pages; ``None`` once another request has taken over.
 
-        What is found is drawn while it goes on, the pages that have just opened first.
+        What is found is drawn while it goes on, the pages that have just opened first. If others
+        open meanwhile, it stops: ``None``, and ``_next`` has them.
         """
         before = self._found
         # The boxes of the request before this one stay until all of the new ones are there.
@@ -436,10 +448,15 @@ class _Watch:
                 declared, matches = self._skipping_unreadable(look) or (None, [])
                 if declared is not None and matches:
                     elements[declared] = matches
+                if self._changes.wait(0):
+                    self._hear()
                 if gradually and time.monotonic() - self._read_at >= self._pause * self._calm():
                     so_far = [list(chain(*each.values())) for _, each in found]
                     self._arrange([*sorted(so_far, key=lambda each: -_visible(each)), before])
                     self._read_again()
+                self._next = self._others(there)
+                if self._next is not None:
+                    return None
         return [(page, list(chain(*elements.values()))) for page, elements in found]
 
     def _skipping_unreadable[T](self, read: Callable[[], T]) -> T | None:
@@ -495,53 +512,59 @@ class _Watch:
 
         ``took`` is how long a look usually takes. Returns the open pages when others have opened.
         """
-        from wintestkit.errors import AppNotRunningError, WtkError
-
         looked = time.monotonic()
         usual = RETRY if self._unanswered else max(LOOK_AGAIN, LOOK_SHARE * took)
         gap = LOOK_GAP if self._opening else max(LOOK_GAP, LOOK_GAP_SHARE * took)
-        # A page that has just opened is looked at once more: it may still have been filling.
-        changed, ask = self._opening, False
-        ask_from = 0.0
         while self._current():
-            if self._wait():
-                changed = ask = True
+            self._wait()
             if not self._current():
                 return None
-            if self._read_again():
-                changed = ask = True
-            if ask and time.monotonic() >= ask_from:
-                # Which pages are open is known much sooner than where all their elements are.
-                started = time.monotonic()
-                try:
-                    with _looking():
-                        there = self._open_pages()
-                except AppNotRunningError:
-                    raise
-                except WtkError as exc:
-                    log.debug("The open pages could not be looked for: %s", exc)
-                    self._unanswered, there = _is_busy(exc), self._there
-                if there != self._there:
-                    return there
-                ask = False
-                now = time.monotonic()
-                ask_from = now + max(LOOK_GAP, FOLLOW_SHARE * (now - started)) * self._calm()
+            self._read_again()
+            others = self._others(self._there)
+            if others is not None:
+                return others
+            # A page that has just opened is looked at once more: it may still have been filling.
+            again = min(gap, usual) if self._changed or self._opening else usual
             # Without any box there is little to look for, and more to wait for.
             calm = self._calm() if self._found else 1
-            if time.monotonic() >= looked + (min(gap, usual) if changed else usual) * calm:
+            if time.monotonic() >= looked + again * calm:
                 return None
         return None
 
-    def _read_again(self) -> bool:
-        """Move the boxes to where their elements are now; whether any has left the screen."""
+    def _others(self, there: Sequence[PageElements]) -> list[PageElements] | None:
+        """The open pages, if something has changed and they are not the ones ``there``.
+
+        Which pages are open is known much sooner than where all their elements are.
+        """
+        from wintestkit.errors import AppNotRunningError, WtkError
+
+        started = time.monotonic()
+        if not self._ask or started < self._ask_from:
+            return None
+        self._ask = False
+        others = None
+        try:
+            with _looking():
+                others = self._open_pages()
+        except AppNotRunningError:
+            raise
+        except WtkError as exc:
+            log.debug("The open pages could not be looked for: %s", exc)
+            self._unanswered = _is_busy(exc)
+        now = time.monotonic()
+        self._ask_from = now + max(LOOK_GAP, FOLLOW_SHARE * (now - started)) * self._calm()
+        return None if others == there else others
+
+    def _read_again(self) -> None:
+        """Move the boxes to where their elements are now."""
         from wintestkit.errors import is_stale
         from wintestkit.uia import win32
 
-        left = self._unanswered = self._mixed = False
+        self._unanswered = self._mixed = False
         started = time.monotonic()
         for found in self._found:
             if not self._current():
-                return False
+                return
             if win32.IsIconic(found.window):
                 continue  # it has no bounds now, and its boxes are hidden with it
             had = found.rect
@@ -556,9 +579,10 @@ class _Watch:
                     self._unanswered = True
                     break
                 found.rect = None
-            left |= had is not None and found.rect is None
             if had != found.rect:
                 self._active = time.monotonic()
+                if found.rect is None:  # it has left the screen, and its page perhaps as well
+                    self._changed = self._ask = True
         else:
             self._draw()
         self._read_at = time.monotonic()
@@ -567,7 +591,6 @@ class _Watch:
         share = FOLLOW_SHARE * min(self._read_took, took)
         self._pause = RETRY if self._unanswered else max(FOLLOW, share)
         self._read_took = 0.0 if self._unanswered else took
-        return left
 
     def _measure(self, found: _Found, element: TargetElement) -> None:
         """Read where an element is, and where its window is meanwhile."""
@@ -618,8 +641,8 @@ class _Watch:
 
     # -- when to do so --------------------------------------------------------------------------
 
-    def _wait(self) -> bool:
-        """Wait until the bounds are to be read again; whether a change was reported meanwhile.
+    def _wait(self) -> None:
+        """Wait until the bounds are to be read again.
 
         The first change after a while is answered at once. More of them are not: one is seldom
         alone, and reading after each would keep the application busy.
@@ -636,12 +659,15 @@ class _Watch:
             if now >= due:
                 break
             if self._changes.wait(min(_TICK, due - now)):
-                now = time.monotonic()
-                if now - self._heard >= QUIET:
-                    first = now
-                self._heard, changed = now, True
+                changed = True
+                if time.monotonic() - self._heard >= QUIET:
+                    first = time.monotonic()
+                self._hear()
         self._settled.clear()
-        return changed
+
+    def _hear(self) -> None:
+        self._heard = time.monotonic()
+        self._changed = self._ask = True
 
     def _calm(self) -> float:
         """How many times longer than usual to wait: the longer nothing happens, the more."""

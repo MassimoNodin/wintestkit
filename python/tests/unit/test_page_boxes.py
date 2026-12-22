@@ -574,6 +574,32 @@ def test_other_open_pages_are_noticed_long_before_the_next_look_is_due(
     assert looks[2:] == [[], ["Login", "Shell"], ["Login", "Shell"]]
 
 
+def test_a_page_that_opens_while_another_is_looked_at_is_not_kept_waiting(
+    desktop: Desktop,
+    shown: Shown,
+    changes: dict[str, threading.Event],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    looked: list[str] = []
+    elements = page_boxes._Watch._elements
+
+    def switch(self: Any, page: Any, name: str, extending: Any) -> Any:
+        looked.append(f"{page.__name__}.{name}")
+        if looked[-1] == "Login.root":
+            desktop.show_results()
+            changes["app"].set()
+            wait_until(lambda: not changes["app"].is_set())
+            time.sleep(0.05)
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", switch)
+    shown.show()
+    wait_until(lambda: shown.states)
+    assert shown.names() == [("Results", 3, 4), ("Shell", 1, 1)]
+    assert "Results.rows[2]" in desktop.boxed()["Demo"]
+    assert [name for name in looked if name.startswith("Login")] == ["Login.home", "Login.root"]
+
+
 def test_the_boxes_of_a_page_that_opened_appear_as_they_are_found(
     desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
 ) -> None:
