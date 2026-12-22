@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Unused definitions:** **Find unused definitions** checks every definition. Before, it stopped after the first 300 in each project.
+
 ## [0.4.0rc5] - 2026-12-22
 
 Fifth 0.4 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.4.0rc5"`; add the `web` extra for WebView2 content and the `mcp` extra (`"wintestkit[inspector,mcp]==0.4.0rc5"`) for the MCP server.
