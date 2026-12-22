@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 from types import SimpleNamespace
 from typing import Any
 
@@ -111,3 +112,57 @@ def test_launch_attaches_to_wpf_applications_only(
         result = runtime.attach_on_launch(window, deadline=time.monotonic() + 2)
     assert (result == IDENTITY) is attaches
     assert bool(calls) is attaches
+
+
+def _module_kernel(errors: list[int]) -> SimpleNamespace:
+    """Windows failing to list the modules once per error, then listing one."""
+
+    def snapshot(flags: int, pid: int) -> Any:
+        if errors:
+            ctypes.set_last_error(errors.pop(0))
+            return probe._INVALID  # pyright: ignore[reportPrivateUsage]
+        return 7
+
+    def first(handle: int, entry: Any) -> int:
+        entry._obj.path = CORE
+        return 1
+
+    def following(handle: int, entry: Any) -> int:
+        ctypes.set_last_error(18)
+        return 0
+
+    return SimpleNamespace(
+        CreateToolhelp32Snapshot=snapshot,
+        Module32FirstW=first,
+        Module32NextW=following,
+        CloseHandle=lambda handle: 1,
+    )
+
+
+def test_modules_are_listed_once_a_starting_app_has_loaded_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    kernel = _module_kernel([24, 299] * 10)
+    monkeypatch.setattr(probe, "_libraries", lambda: (kernel, None))
+    monkeypatch.setattr(probe, "current_identity", lambda pid: IDENTITY)
+    monkeypatch.setattr(probe.time, "sleep", lambda seconds: None)
+    assert probe.loaded_modules(42) == (CORE,)
+
+
+def test_listing_modules_stops_when_the_app_closes_or_access_is_denied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def closed(pid: int) -> ProcessIdentity:
+        raise InspectorUnavailableError("Target process exited", code="processExited")
+
+    kernel = _module_kernel([24, 24])
+    monkeypatch.setattr(probe, "_libraries", lambda: (kernel, None))
+    monkeypatch.setattr(probe, "current_identity", closed)
+    with pytest.raises(InspectorUnavailableError) as stopped:
+        probe.loaded_modules(42)
+    assert stopped.value.code == "processExited"
+    denied = _module_kernel([5])
+    monkeypatch.setattr(probe, "_libraries", lambda: (denied, None))
+    with pytest.raises(InspectorUnavailableError) as refused:
+        probe.loaded_modules(42)
+    assert refused.value.code == "accessDenied"

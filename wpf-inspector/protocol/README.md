@@ -83,7 +83,7 @@ a resource ceiling.
 | Attach readiness | 10 s; no automatic retry |
 | Normal request | 2 s, bounded by the caller's remaining deadline; `timeoutMs` is 1–2000 |
 | Dispatcher queue wait | 500 ms; cancelled if not yet running |
-| Traversal slice | 200 objects or 10 ms, then yield |
+| Traversal slice | 10 ms or 10,000 objects, then yield |
 | Tree, mapping or query scan | 10,000 objects and 2 s |
 | Result page | default 100, maximum 200 |
 | Explicit read batch | 32 paths and 32 UIA candidates |

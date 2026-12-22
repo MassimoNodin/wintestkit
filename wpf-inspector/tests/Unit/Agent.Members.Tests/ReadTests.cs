@@ -196,6 +196,31 @@ namespace WinTestKit.Inspector.Agent.Members.Tests
                 window.Close();
             });
         }
+        public sealed class Order { public string Name { get; set; } = ""; public string Kind { get; set; } = ""; }
+        [Fact]
+        public void DataRowCountLeavesOutTheNewItemRowAndGroupsBoundAsRows()
+        {
+            Sta(() =>
+            {
+                var inspector = new ObjectInspector(); var registry = new Registry(); var dispatcher = Dispatcher.CurrentDispatcher;
+                string Read(object target, string name) => ((JsonNumberNode)inspector.ReadPath(target, new[] { new PathSegment { Kind = "uia", Name = name } }, registry, dispatcher, CancellationToken.None).Scalar!).RawText;
+                var orders = new System.Collections.Generic.List<Order> { new Order { Name = "a", Kind = "x" }, new Order { Name = "b", Kind = "y" }, new Order { Name = "c", Kind = "x" } };
+                var grid = new System.Windows.Controls.DataGrid { ItemsSource = orders };
+                var window = new System.Windows.Window { Width = 300, Height = 300, Content = grid, ShowInTaskbar = false }; window.Show(); window.UpdateLayout();
+                try
+                {
+                    Assert.Equal("4", Read(grid, "item_count"));
+                    Assert.Equal("3", Read(grid, "data_row_count"));
+                    var view = new System.Windows.Data.ListCollectionView(orders); view.GroupDescriptions!.Add(new System.Windows.Data.PropertyGroupDescription("Kind"));
+                    grid.ItemsSource = view; window.UpdateLayout();
+                    Assert.Equal("3", Read(grid, "data_row_count"));
+                    grid.CanUserAddRows = false; grid.ItemsSource = view.Groups; window.UpdateLayout();
+                    Assert.Equal("2", Read(grid, "item_count"));
+                    Assert.Equal("0", Read(grid, "data_row_count"));
+                }
+                finally { window.Close(); }
+            });
+        }
         [Fact]
         public void ReadsMultipleSelectionNamesWithoutPeerFromProvider()
         {

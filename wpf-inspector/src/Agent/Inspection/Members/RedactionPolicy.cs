@@ -11,7 +11,10 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
     internal sealed class RedactionPolicy
     {
         private static readonly string[] BuiltIn = { "password", "passwd", "pwd", "secret", "token", "credential", "connectionstring", "apikey", "privatekey" };
+        private const int MaxMatches = 4096;
         private readonly string[] rules;
+        // Every read asks about the names on its path, so the same few names come up again and again.
+        private readonly Dictionary<string, string?> matches = new Dictionary<string, string?>(StringComparer.Ordinal);
         internal RedactionPolicy(IEnumerable<string> additional)
         {
             var all = new List<string>(BuiltIn);
@@ -35,6 +38,17 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             rules = all.ToArray();
         }
         internal string? Match(string name)
+        {
+            lock (matches) { if (matches.TryGetValue(name, out string? known)) return known; }
+            string? found = Find(name);
+            lock (matches)
+            {
+                if (matches.Count >= MaxMatches) matches.Clear();
+                matches[name] = found;
+            }
+            return found;
+        }
+        private string? Find(string name)
         {
             name = ReflectionCatalog.BackingPropertyName(name) ?? name;
             foreach (string rule in rules)
@@ -60,19 +74,19 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
         }
 
         /// <summary>Only password fields are protected: a PasswordBox, its template parts, an element whose own peer reports IsPassword, or a WinForms password text box.</summary>
-        internal static bool IsProtectedIdentity(object target)
+        internal static bool IsProtectedIdentity(object target, ObjectTreeCache? cache = null)
         {
-            try { return ReadProtectedIdentity(target); } catch (Exception) { return true; }
+            try { return ReadProtectedIdentity(target, cache); } catch (Exception) { return true; }
         }
 
-        internal static bool ReadProtectedIdentity(object target)
+        internal static bool ReadProtectedIdentity(object target, ObjectTreeCache? cache = null)
         {
             if (WinFormsNative.IsWinFormsObject(target)) return WinFormsNative.IsPasswordText(target);
             if (!(target is DependencyObject dependency)) return false;
             try
             {
                 dependency.VerifyAccess();
-                if (IsPasswordBoxOrTemplatePart(dependency)) return true;
+                if (cache == null ? IsPasswordBoxOrTemplatePart(dependency) : IsPasswordBoxOrTemplatePart(dependency, cache)) return true;
                 AutomationPeer? peer = dependency is UIElement element ?
                     UIElementAutomationPeer.FromElement(element) ?? UIElementAutomationPeer.CreatePeerForElement(element) :
                     dependency is ContentElement contentElement ?
@@ -84,20 +98,51 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             catch (Exception) { throw; }
         }
 
+        private const int MaxAncestors = 256;
+
         private static bool IsPasswordBoxOrTemplatePart(DependencyObject dependency)
         {
             DependencyObject? current = dependency;
             var visited = new HashSet<object>(ReferenceComparer.Instance);
-            for (int depth = 0; current != null && depth < 256 && visited.Add(current); depth++)
+            for (int depth = 0; current != null && depth < MaxAncestors && visited.Add(current); depth++)
             {
-                if (current is PasswordBox) return true;
-                DependencyObject? templated = current is FrameworkElement frameworkElement ? frameworkElement.TemplatedParent as DependencyObject :
-                    current is FrameworkContentElement contentElement ? contentElement.TemplatedParent as DependencyObject : null;
-                if (templated is PasswordBox) return true;
-                DependencyObject? parent = current is System.Windows.Media.Visual || current is System.Windows.Media.Media3D.Visual3D ? System.Windows.Media.VisualTreeHelper.GetParent(current) :
-                    current is ContentElement content ? ContentOperations.GetParent(content) ?? (content as FrameworkContentElement)?.Parent : null;
-                current = parent ?? templated ?? (current as FrameworkElement)?.Parent ?? LogicalTreeHelper.GetParent(current);
+                if (IsPasswordBoxOrItsPart(current, out DependencyObject? templated)) return true;
+                current = Above(current, templated);
             }
             return false;
-        }    }
+        }
+
+        /// <summary>The same answer, taken from the first ancestor that already has one: a traversal reaches an element through its parent.</summary>
+        private static bool IsPasswordBoxOrTemplatePart(DependencyObject dependency, ObjectTreeCache cache)
+        {
+            List<object> climbed = cache.Climbed;
+            climbed.Clear();
+            DependencyObject? current = dependency;
+            bool result = false;
+            while (current != null && !cache.PasswordParts.TryGetValue(current, out result))
+            {
+                // Too deep, or a loop: nothing is known about the elements on the way.
+                if (climbed.Count == MaxAncestors) return false;
+                climbed.Add(current);
+                if (IsPasswordBoxOrItsPart(current, out DependencyObject? templated)) { result = true; break; }
+                current = Above(current, templated);
+            }
+            foreach (object element in climbed) cache.PasswordParts[element] = result;
+            return result;
+        }
+
+        private static bool IsPasswordBoxOrItsPart(DependencyObject element, out DependencyObject? templated)
+        {
+            templated = element is FrameworkElement frameworkElement ? frameworkElement.TemplatedParent as DependencyObject :
+                element is FrameworkContentElement contentElement ? contentElement.TemplatedParent as DependencyObject : null;
+            return element is PasswordBox || templated is PasswordBox;
+        }
+
+        private static DependencyObject? Above(DependencyObject element, DependencyObject? templated)
+        {
+            DependencyObject? parent = element is System.Windows.Media.Visual || element is System.Windows.Media.Media3D.Visual3D ? System.Windows.Media.VisualTreeHelper.GetParent(element) :
+                element is ContentElement content ? ContentOperations.GetParent(content) ?? (content as FrameworkContentElement)?.Parent : null;
+            return parent ?? templated ?? (element as FrameworkElement)?.Parent ?? LogicalTreeHelper.GetParent(element);
+        }
+    }
 }

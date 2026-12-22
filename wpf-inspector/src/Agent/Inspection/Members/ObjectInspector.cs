@@ -17,6 +17,12 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
         private readonly RedactionPolicy redaction;
         public ObjectInspector() : this(Array.Empty<string>()) { }
         public ObjectInspector(IEnumerable<string> extraRedactNames) { redaction = new RedactionPolicy(extraRedactNames ?? throw new ArgumentNullException(nameof(extraRedactNames))); }
+        /// <summary>Whether a path starts at the password of a password box; the same for every object of the type.</summary>
+        private static bool StartsAtPassword(Type type, PathSegment first) => ReflectionCatalog.Get(type).Any(declaration =>
+            declaration.Name == first.Name && RedactionPolicy.IsPasswordIdentity(declaration.DeclaringType, declaration.Name) &&
+            (first.MemberKey == null || first.MemberKey == declaration.Key) &&
+            (first.DeclaringType == null || first.DeclaringType == Declaration.TypeName(declaration.DeclaringType)));
+
         internal bool IsPathRedacted(IReadOnlyList<PathSegment> path) => path.Any(segment => redaction.Match(segment.Name) != null);
 
         /// <summary>
@@ -147,6 +153,9 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
         internal ValueDto ReadObjectKey(object root, PathSegment segment, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct, ObjectTreeCache? cache)
             => ObjectTreeValues.Read(root, segment.Name, redaction, registry, dispatcher, ct, cache, segment.Arguments);
 
+        internal string? ReadObjectText(object root, bool nameText, CancellationToken ct, ObjectTreeCache cache, out ValueDto? unreadable)
+            => ObjectTreeValues.ReadText(root, nameText, redaction, ct, cache, out unreadable);
+
         /// <summary>Largest sequence position reachable by enumerating a collection that has no indexer.</summary>
         internal const int MaxEnumeratedIndex = 10000;
         internal const string IndexOutOfRangeText = "index out of range";
@@ -178,6 +187,17 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             return true;
         }
 
+        /// <summary>The redaction rule that hides a name on the path, if any.</summary>
+        private string? RuleFor(IReadOnlyList<PathSegment> path)
+        {
+            foreach (PathSegment segment in path)
+            {
+                string? rule = segment.Kind == "uia" && (segment.Name == "is_password" || segment.Name == "supported_patterns") ? null : redaction.Match(segment.Name);
+                if (rule != null) return rule;
+            }
+            return null;
+        }
+
         private ValueDto ReadPathCore(object root, IReadOnlyList<PathSegment> path, IObjectRegistry registry, Dispatcher dispatcher, CancellationToken ct, bool spyField, bool? knownProtectedRoot, PathMemo? memo)
         {
             if (memo == null)
@@ -186,17 +206,12 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 foreach (PathSegment segment in path) segment.ToJson();
             }
             PathSegment first = path[0];
-            if ((first.Kind == "property" || first.Kind == "field") && ReflectionCatalog.Get(root.GetType()).Any(declaration =>
-                declaration.Name == first.Name && RedactionPolicy.IsPasswordIdentity(declaration.DeclaringType, declaration.Name) &&
-                (first.MemberKey == null || first.MemberKey == declaration.Key) &&
-                (first.DeclaringType == null || first.DeclaringType == Declaration.TypeName(declaration.DeclaringType))))
+            if ((first.Kind == "property" || first.Kind == "field") &&
+                (memo == null ? StartsAtPassword(root.GetType(), first) : memo.StartsAtPassword(root.GetType(), first)))
                 return new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" };
             if (first.Kind == "object") return ReadObjectKey(root, first, registry, dispatcher, ct, null);
-            foreach (PathSegment segment in path)
-            {
-                string? rule = segment.Kind == "uia" && (segment.Name == "is_password" || segment.Name == "supported_patterns") ? null : redaction.Match(segment.Name);
-                if (rule != null) return new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule };
-            }
+            string? rule = memo == null ? RuleFor(path) : memo.RuleFor(this, path);
+            if (rule != null) return new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule };
             if (first.Kind == "uia" && WinFormsNative.IsWinFormsObject(root)) return WinFormsNative.ReadUia(root, first.Name, registry, dispatcher);
             if (first.Kind == "uia")
             {
@@ -279,16 +294,17 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     if (Declaration.Unsupported(dependencyEntry.Property.PropertyType)) return new ValueDto { Status = "unsupported", Kind = "unavailable" };
                 }
                 Declaration? declaration = null;
+                StepPlan? plan = null;
                 if (!protectedIdentity && !spyField && (segment.Kind == "property" || segment.Kind == "field") && !(current is System.ComponentModel.ICustomTypeDescriptor))
                 {
-                    StepPlan plan = PlanFor(current!.GetType(), segment);
+                    plan = memo == null ? PlanFor(current!.GetType(), segment) : memo.PlanFor(this, current!.GetType(), segment, i);
                     if (plan.Kind == PlanKind.NoMember) throw new ProtocolException(ErrorCodes.MemberNotFound, "Member was not found");
                     if (plan.Kind == PlanKind.Declared) declaration = plan.Declaration;
                 }
                 if (declaration != null)
                 {
-                    if (RedactionPolicy.IsPasswordIdentity(declaration.DeclaringType, declaration.Name)) return new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" };
-                    string? reason = ReadabilityReason(declaration);
+                    if (plan!.Password) return new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" };
+                    string? reason = plan.Reason;
                     if (reason != null) return new ValueDto { Status = reason == "unsupportedType" ? "unsupported" : "notReadable", Kind = "unavailable", DeclaredType = Declaration.TypeName(declaration.ValueType) };
                 }
                 else if (dependencyEntry == null)
@@ -399,12 +415,22 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             return d.Property != null && getter == null ? "writeOnly" : !isPublic ? "nonPublic" : Declaration.Unsupported(d.ValueType) ? "unsupportedType" : null;
         }
 
-        private enum PlanKind { Slow, NoMember, Declared }
-        private sealed class StepPlan
+        internal enum PlanKind { Slow, NoMember, Declared }
+        internal sealed class StepPlan
         {
-            internal StepPlan(PlanKind kind, Declaration? declaration) { Kind = kind; Declaration = declaration; }
+            internal StepPlan(PlanKind kind, Declaration? declaration)
+            {
+                Kind = kind;
+                Declaration = declaration;
+                if (declaration == null) return;
+                Password = RedactionPolicy.IsPasswordIdentity(declaration.DeclaringType, declaration.Name);
+                Reason = ReadabilityReason(declaration);
+            }
             internal PlanKind Kind { get; }
             internal Declaration? Declaration { get; }
+            internal bool Password { get; }
+            /// <summary>Why the declaration cannot be read, or null when it can.</summary>
+            internal string? Reason { get; }
         }
         private readonly Dictionary<Tuple<Type, string, string, string?, string?, int?>, StepPlan> plans = new Dictionary<Tuple<Type, string, string, string?, string?, int?>, StepPlan>();
 
@@ -478,6 +504,30 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             private readonly Dictionary<MemoKey, Entry> entries = new Dictionary<MemoKey, Entry>();
             private readonly List<MemoKey> trail = new List<MemoKey>();
             private const int MaxEntries = 50000;
+            private readonly Dictionary<Type, bool> passwords = new Dictionary<Type, bool>();
+            private readonly List<Dictionary<Type, StepPlan>> plans = new List<Dictionary<Type, StepPlan>>();
+            private bool ruled;
+            private string? rule;
+
+            internal string? RuleFor(ObjectInspector inspector, IReadOnlyList<PathSegment> path)
+            {
+                if (!ruled) { rule = inspector.RuleFor(path); ruled = true; }
+                return rule;
+            }
+
+            /// <summary>How a step of the path resolves on a type. The path never changes, so the step alone names the segment.</summary>
+            internal StepPlan PlanFor(ObjectInspector inspector, Type type, PathSegment segment, int step)
+            {
+                while (plans.Count <= step) plans.Add(new Dictionary<Type, StepPlan>());
+                if (!plans[step].TryGetValue(type, out StepPlan? plan)) plans[step].Add(type, plan = inspector.PlanFor(type, segment));
+                return plan;
+            }
+
+            internal bool StartsAtPassword(Type type, PathSegment first)
+            {
+                if (!passwords.TryGetValue(type, out bool found)) passwords.Add(type, found = ObjectInspector.StartsAtPassword(type, first));
+                return found;
+            }
             private readonly struct MemoKey : IEquatable<MemoKey>
             {
                 private readonly object subject; private readonly int step;
