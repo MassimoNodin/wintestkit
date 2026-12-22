@@ -50,6 +50,11 @@ LOOK_SHARE = 6
 #: The least time between two looks, however often the application changes; the factor as above.
 LOOK_GAP = 0.5
 LOOK_GAP_SHARE = 2
+#: How many times longer than asking for the open pages it is until that is done again. Once is
+#: enough when others have just opened, which may be left as soon, and after this share of the
+#: boxes has left the screen at once, which is seldom scrolling.
+ASK_SHARE = 4
+MANY = 0.25
 #: Seconds until an application that did not answer is asked again.
 RETRY = 1.0
 #: Seconds until the bounds are read after the first change that follows this many without any.
@@ -295,9 +300,13 @@ class _Watch:
     #: Something has changed since the elements were last looked for, and since the pages were.
     _changed: bool = False
     _ask: bool = False
-    #: The pages are not asked for again before this.
+    #: The pages are not asked for again before this, or before that if many boxes have left.
     _ask_from: float = 0.0
-    #: The pages that opened while the elements of others were looked for.
+    _ask_soon: float = 0.0
+    #: Many boxes have left the screen at once since the pages were asked for: if the same are open,
+    #: they were left and are back, perhaps with other elements.
+    _gone: bool = False
+    #: The pages to look at next, because they opened while the elements of others were looked for.
     _next: list[PageElements] | None = None
     #: Set by the overlay once its window has settled at another place or size.
     _settled: threading.Event = field(default_factory=threading.Event)
@@ -358,7 +367,7 @@ class _Watch:
         """Find the elements of the open pages, and draw them; ``there``: the pages, if known."""
         from wintestkit.errors import AppNotRunningError, WtkError
 
-        self._unanswered = self._changed = self._ask = False
+        self._unanswered = self._changed = self._ask = self._gone = False
         had = {element.key for element in self._found}
         try:
             with _looking():
@@ -434,7 +443,7 @@ class _Watch:
         before = self._found
         # The boxes of the request before this one stay until all of the new ones are there.
         gradually = self._told is not None or not self.boxes.windows()
-        if there != self._there:
+        if there != self._there or self._opening:
             self._pause = SOON  # the first boxes of the page that opened show that it was noticed
         found: list[tuple[PageElements, dict[_Declared, list[_Found]]]] = []
         for page in sorted(there, key=lambda page: page in self._there):
@@ -453,10 +462,18 @@ class _Watch:
                 if gradually and time.monotonic() - self._read_at >= self._pause * self._calm():
                     so_far = [list(chain(*each.values())) for _, each in found]
                     self._arrange([*sorted(so_far, key=lambda each: -_visible(each)), before])
+                    gone, new = self._gone, list(chain(*so_far))
+                    boxes = _visible(new)
                     self._read_again()
+                    # Those of the page that was open before are expected to leave.
+                    self._gone = gone or _many(boxes - _visible(new), boxes)
                 self._next = self._others(there)
                 if self._next is not None:
                     return None
+        # This replaces the boxes that are there, so its pages must still be the open ones.
+        self._next = self._others(there, now=True)
+        if self._next is not None:
+            return None
         return [(page, list(chain(*elements.values()))) for page, elements in found]
 
     def _skipping_unreadable[T](self, read: Callable[[], T]) -> T | None:
@@ -531,17 +548,20 @@ class _Watch:
                 return None
         return None
 
-    def _others(self, there: Sequence[PageElements]) -> list[PageElements] | None:
-        """The open pages, if something has changed and they are not the ones ``there``.
+    def _others(
+        self, there: Sequence[PageElements], *, now: bool = False
+    ) -> list[PageElements] | None:
+        """The open pages to look at, if something has changed and they are not the ones ``there``.
 
-        Which pages are open is known much sooner than where all their elements are.
+        Which pages are open is known much sooner than where all their elements are. ``now``: ask
+        even if that was done only a moment ago.
         """
         from wintestkit.errors import AppNotRunningError, WtkError
 
         started = time.monotonic()
-        if not self._ask or started < self._ask_from:
+        if not self._ask or (started < self._ask_from and not now):
             return None
-        self._ask = False
+        gone, self._ask, self._gone = self._gone, False, False
         others = None
         try:
             with _looking():
@@ -551,9 +571,14 @@ class _Watch:
         except WtkError as exc:
             log.debug("The open pages could not be looked for: %s", exc)
             self._unanswered = _is_busy(exc)
-        now = time.monotonic()
-        self._ask_from = now + max(LOOK_GAP, FOLLOW_SHARE * (now - started)) * self._calm()
-        return None if others == there else others
+        ended = time.monotonic()
+        took = ended - started
+        self._ask_soon = ended + max(LOOK_GAP, took)
+        if others is not None and (gone or others != there):
+            self._ask_from = self._ask_soon
+            return others
+        self._ask_from = ended + max(LOOK_GAP, ASK_SHARE * took) * self._calm()
+        return None
 
     def _read_again(self) -> None:
         """Move the boxes to where their elements are now."""
@@ -562,6 +587,7 @@ class _Watch:
 
         self._unanswered = self._mixed = False
         started = time.monotonic()
+        boxes, left = _visible(self._found), 0
         for found in self._found:
             if not self._current():
                 return
@@ -583,8 +609,11 @@ class _Watch:
                 self._active = time.monotonic()
                 if found.rect is None:  # it has left the screen, and its page perhaps as well
                     self._changed = self._ask = True
+                    left += 1
         else:
             self._draw()
+        if _many(left, boxes):
+            self._ask_from, self._gone = min(self._ask_from, self._ask_soon), True
         self._read_at = time.monotonic()
         took = self._read_at - started
         # One slow read is an application that was busy for a moment, not a large page.
@@ -730,6 +759,11 @@ def _moved(rect: Rect, anchor: Rect | None, to: Rect) -> Rect | None:
 
 def _visible(elements: Sequence[_Found]) -> int:
     return sum(element.rect is not None for element in elements)
+
+
+def _many(left: int, boxes: int) -> bool:
+    """So many of the boxes have left the screen that their page may have been closed."""
+    return left > 0 and left >= MANY * boxes
 
 
 def _is_busy(error: Exception) -> bool:

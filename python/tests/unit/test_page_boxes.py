@@ -562,6 +562,7 @@ def test_other_open_pages_are_noticed_long_before_the_next_look_is_due(
     shown.show()
     wait_until(lambda: len(looks) == 2)
     monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)
+    monkeypatch.setattr(page_boxes, "ASK_SHARE", 100_000)
     desktop.window.name = "Another"
     changes["app"].set()
     wait_until(lambda: len(looks) == 3)
@@ -598,6 +599,97 @@ def test_a_page_that_opens_while_another_is_looked_at_is_not_kept_waiting(
     assert shown.names() == [("Results", 3, 4), ("Shell", 1, 1)]
     assert "Results.rows[2]" in desktop.boxed()["Demo"]
     assert [name for name in looked if name.startswith("Login")] == ["Login.home", "Login.root"]
+
+
+def test_a_search_that_ends_after_its_page_was_left_keeps_the_boxes_of_the_open_page(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    login = desktop.window.children_list[1]
+    places = [(element, element.rect) for element in [login, *login._descendants()]]
+    drawn: list[int] = []
+    elements = page_boxes._Watch._elements
+
+    def go_back(self: Any, page: Any, name: str, extending: Any) -> Any:
+        found = elements(self, page, name, extending)
+        if name == "first" and not drawn:  # the last one of the page that is looked at
+            desktop._open(login)
+            for element, rect in places:
+                element.rect = rect
+            self._hear()
+            self._ask_from = time.monotonic() + 60  # the pages have only just been asked for
+            drawn.append(len(Boxed.opened[0].pictures))
+        return found
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", go_back)
+    desktop.show_results()
+    wait_until(lambda: drawn and len(looks) >= 4 and desktop.boxed() == {"Demo": LOGIN})
+    assert all("Login.user" in each.boxes for each in Boxed.opened[0].pictures[drawn[0] :])
+
+
+def test_a_search_starts_again_when_its_page_was_replaced_by_a_new_one(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looked: list[str] = []
+    elements = page_boxes._Watch._elements
+
+    def leave_and_return(self: Any, page: Any, name: str, extending: Any) -> Any:
+        looked.append(name)
+        if len(looked) == 4:
+            desktop.show_login()
+            time.sleep(0.02)
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", leave_and_return)
+    shown.show()
+    wait_until(lambda: shown.states)
+    assert looked[:6] == ["home", "root", "user", "missing", "home", "root"]
+    assert desktop.boxed() == {"Demo": LOGIN}
+
+
+def test_a_page_that_is_replaced_by_a_new_one_gets_its_boxes_back_at_once(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    old = desktop.window.children_list[1]
+    desktop.show_login()
+    wait_until(lambda: len(looks) == 3, 2)
+    wait_until(lambda: desktop.boxed() == {"Demo": LOGIN})
+    assert old.rect is None
+
+
+def test_the_open_pages_are_soon_asked_for_when_many_boxes_leave_the_screen_at_once(
+    desktop: Desktop,
+    shown: Shown,
+    changes: dict[str, threading.Event],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    looks, asked = count_looks(monkeypatch), []
+    open_pages = page_boxes._Watch._open_pages
+
+    def ask(self: Any) -> Any:
+        asked.append(None)
+        return open_pages(self)
+
+    monkeypatch.setattr(page_boxes._Watch, "_open_pages", ask)
+    monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)
+    monkeypatch.setattr(page_boxes, "ASK_SHARE", 100_000)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    changes["app"].set()
+    wait_until(lambda: len(asked) == 3)
+    desktop.user.rect = None  # one of five: it was scrolled away, or hidden
+    wait_until(lambda: "Login.user" not in desktop.boxed()["Demo"])
+    time.sleep(0.05)
+    assert (len(looks), len(asked)) == (2, 3)
+    desktop.show_results()
+    wait_until(lambda: len(looks) == 3)
+    assert looks[2] == ["Results", "Shell"]
 
 
 def test_the_boxes_of_a_page_that_opened_appear_as_they_are_found(
