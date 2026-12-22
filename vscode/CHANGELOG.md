@@ -7,6 +7,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Spy tree icons:** the app under test has its tick again and a companion app its link icon, in place of the words. An object that your pages define has a small Python logo; its tooltip names the definition.
 - **Unused definitions:** **Find unused definitions** checks every definition. Before, it stopped after the first 300 in each project.
 
 ## [0.4.0rc5] - 2026-12-22

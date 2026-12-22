@@ -384,6 +384,11 @@
     entry.label.prepend(image);
     image.src = source;
   };
+  // The two halves of the Python logo.
+  const PYTHON_LOGO = [
+    "M15.885,2.1c-7.1,0-6.651,3.07-6.651,3.07V8.36h6.752v1H6.545S2,8.8,2,16.005s4.013,6.912,4.013,6.912H8.33V19.556s-.13-4.013,3.9-4.013h6.762s3.772.06,3.772-3.652V5.8s.572-3.712-6.842-3.712h0ZM12.153,4.237a1.214,1.214,0,1,1-1.183,1.244v-.02a1.214,1.214,0,0,1,1.214-1.214h0Z",
+    "M16.085,29.91c7.1,0,6.651-3.08,6.651-3.08V23.65H15.985v-1h9.47S30,23.158,30,15.995s-4.013-6.912-4.013-6.912H23.64V12.4s.13,4.013-3.9,4.013H12.975S9.2,16.356,9.2,20.068V26.2s-.572,3.712,6.842,3.712h.04Zm3.732-2.147A1.214,1.214,0,1,1,21,26.519v.03a1.214,1.214,0,0,1-1.214,1.214h.03Z",
+  ];
   const markerText = (info) =>
     info.count === 1
       ? "Defined in your pages: " + info.first
@@ -419,8 +424,10 @@
     }
     const marker = existing || document.createElement("span");
     marker.className = "defined-marker";
-    marker.textContent = info.first + (info.count > 1 ? " +" + (info.count - 1) + " more" : "");
+    marker.setAttribute("role", "img");
     marker.title = markerText(info);
+    marker.setAttribute("aria-label", marker.title);
+    if (!existing) marker.innerHTML = pythonIcon();
     if (!existing) entry.label.append(marker);
   };
   /** Marks a row with the colour of its box in the application, while Show parent boxes is on. */
@@ -485,10 +492,10 @@
       id +
       'b" x1="-133.575" y1="-203.203" x2="-133.495" y2="-203.133" gradientTransform="translate(25309.061 38583.42) scale(189.38 189.81)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffe052"/><stop offset="1" stop-color="#ffc331"/></linearGradient>' +
       "</defs>" +
-      '<path d="M15.885,2.1c-7.1,0-6.651,3.07-6.651,3.07V8.36h6.752v1H6.545S2,8.8,2,16.005s4.013,6.912,4.013,6.912H8.33V19.556s-.13-4.013,3.9-4.013h6.762s3.772.06,3.772-3.652V5.8s.572-3.712-6.842-3.712h0ZM12.153,4.237a1.214,1.214,0,1,1-1.183,1.244v-.02a1.214,1.214,0,0,1,1.214-1.214h0Z" fill="url(#' +
+      '<path d="' + PYTHON_LOGO[0] + '" fill="url(#' +
       id +
       'a)"/>' +
-      '<path d="M16.085,29.91c7.1,0,6.651-3.08,6.651-3.08V23.65H15.985v-1h9.47S30,23.158,30,15.995s-4.013-6.912-4.013-6.912H23.64V12.4s.13,4.013-3.9,4.013H12.975S9.2,16.356,9.2,20.068V26.2s-.572,3.712,6.842,3.712h.04Zm3.732-2.147A1.214,1.214,0,1,1,21,26.519v.03a1.214,1.214,0,0,1-1.214,1.214h.03Z" fill="url(#' +
+      '<path d="' + PYTHON_LOGO[1] + '" fill="url(#' +
       id +
       'b)"/>' +
       "</svg>"
@@ -2398,10 +2405,11 @@
       if (node.info.controlType !== "Process" && badge.textContent !== named) label.append(badge);
       if (selectedApp || companionApp) {
         const marker = document.createElement("span");
-        marker.className = "app-marker";
-        marker.textContent = selectedApp ? "app under test" : "companion app";
+        marker.className = "app-marker codicon codicon-" + (selectedApp ? "pass" : "link");
+        marker.setAttribute("role", "img");
         marker.title = (selectedApp ? "Selected application" : "Companion of the selected application") +
           (appState.appName ? ": " + appState.appName : "");
+        marker.setAttribute("aria-label", marker.title);
         label.append(marker);
       }
       label.addEventListener("click", () => choose(row.dataset.nodeId));
