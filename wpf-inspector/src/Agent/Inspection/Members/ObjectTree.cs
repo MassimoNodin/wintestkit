@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Linq;
 using System.Threading;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
@@ -98,13 +99,50 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
         }
     }
 
-    /// <summary>Ordinals of the last parent that was asked about; a traversal asks about siblings one after another. Cleared for every slice.</summary>
+    /// <summary>
+    /// What the objects of one traversal slice have in common. The application cannot run between two objects of a slice, so an answer
+    /// found for one holds for the next. Cleared for every slice.
+    /// </summary>
     internal sealed class ObjectTreeCache
     {
+        // Ordinals of the last parent that was asked about; a traversal asks about siblings one after another.
         private DependencyObject? parent;
         private ObjectTree.OrdinalMap? map;
+        // The peer of the last element; the traversal and each predicate ask for the same one.
+        private DependencyObject? peerOwner;
+        private AutomationPeer? peer;
+        private readonly Dictionary<object, ItemPeerMap> itemPeers = new Dictionary<object, ItemPeerMap>(ReferenceComparer.Instance);
 
-        internal void Clear() { parent = null; map = null; }
+        /// <summary>Which elements are a password box or a part of one; an element shares the answer of the ancestors above it.</summary>
+        internal Dictionary<object, bool> PasswordParts { get; } = new Dictionary<object, bool>(ReferenceComparer.Instance);
+        /// <summary>Scratch space for the elements whose answer is being looked up.</summary>
+        internal List<object> Climbed { get; } = new List<object>();
+
+        internal void Clear()
+        {
+            parent = null;
+            map = null;
+            peerOwner = null;
+            peer = null;
+            itemPeers.Clear();
+            PasswordParts.Clear();
+            Climbed.Clear();
+        }
+
+        internal AutomationPeer? Peer(DependencyObject target)
+        {
+            if (ReferenceEquals(target, peerOwner)) return peer;
+            AutomationPeer? found = PeerIdentity.GetPeer(target, this);
+            peer = found;
+            peerOwner = target;
+            return found;
+        }
+
+        internal ItemPeerMap ItemPeers(ItemsControlAutomationPeer owner)
+        {
+            if (!itemPeers.TryGetValue(owner, out ItemPeerMap? found)) itemPeers.Add(owner, found = new ItemPeerMap(owner));
+            return found;
+        }
 
         internal int Ordinal(DependencyObject value)
         {
@@ -146,7 +184,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 if (name == "AutomationId")
                 {
                     if (!(root is DependencyObject element)) return new ValueDto { Status = "unavailable", Kind = "unavailable" };
-                    if (RedactionPolicy.IsProtectedIdentity(element)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+                    if (RedactionPolicy.IsProtectedIdentity(element, cache)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
                     return ValueSerializer.Serialize(Guard(() => System.Windows.Automation.AutomationProperties.GetAutomationId(element)) ?? string.Empty, typeof(string), registry, dispatcher);
                 }
                 if (name == "ItemTexts" || name == "SelectedIndices")
@@ -172,14 +210,26 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     return ValueSerializer.Serialize(encoded, typeof(string), registry, dispatcher);
                 }
                 if (name != "Text" && name != "NameText") throw new ProtocolException(ErrorCodes.MemberNotFound, "Member was not found");
-                string text = Text(root, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), name == "NameText");
+                string text = Text(root, redaction, ct, name == "NameText", cache);
                 return ValueSerializer.Serialize(text, typeof(string), registry, dispatcher);
             }
             catch (Unreadable unreadable) { return unreadable.Value; }
         }
 
+        /// <summary>
+        /// The <c>Text</c> or <c>NameText</c> of an object as plain text, or null and why it cannot be read: what <see cref="Read"/> gives,
+        /// without the envelope that a query would throw away for every object it passes.
+        /// </summary>
+        internal static string? ReadText(object root, bool nameText, RedactionPolicy redaction, CancellationToken ct, ObjectTreeCache cache, out ValueDto? unreadable)
+        {
+            ct.ThrowIfCancellationRequested();
+            unreadable = null;
+            try { return Text(root, redaction, ct, nameText, cache); }
+            catch (Unreadable error) { unreadable = error.Value; return null; }
+        }
+
         private static string ItemText(object? item, RedactionPolicy redaction, CancellationToken ct) =>
-            Member("Text", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => item, false);
+            Member("Text", redaction, ct, () => item, false);
 
         private static ValueDto Error(string message) => new ValueDto { Status = "error", Kind = "unavailable", Message = message };
 
@@ -242,7 +292,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 string? headerRule = redaction.Match("Header");
                 if (headerRule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = headerRule });
                 object? header = Guard(() => ((DataGridColumn)GridColumns((DataGrid)root)[indices[0]]!).Header);
-                result = header is UIElement ? Text(header, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false) : Member("Header", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => header, false);
+                result = header is UIElement ? Text(header, redaction, ct, false) : Member("Header", redaction, ct, () => header, false);
             }
             else
             {
@@ -251,14 +301,14 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                 {
                     var content = column.GetCellContent(row);
                     if (content != null && RedactionPolicy.IsProtectedIdentity(content)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
-                    result = content is TextBox box ? Member("Text", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => box.Text, false) : Text(content, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false);
+                    result = content is TextBox box ? Member("Text", redaction, ct, () => box.Text, false) : Text(content, redaction, ct, false);
                 }
                 else
                 {
                     var binding = (column as DataGridBoundColumn)?.Binding as Binding;
                     if (binding?.Path == null) binding = column.ClipboardContentBinding as Binding;
                     if (RedactionPolicy.IsProtectedIdentity(item)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
-                    result = binding?.Path == null ? "" : Member("Text", redaction, ct, new HashSet<object>(ReferenceComparer.Instance), () => BoundText(item, binding), false);
+                    result = binding?.Path == null ? "" : Member("Text", redaction, ct, () => BoundText(item, binding), false);
                 }
             }
             return ValueSerializer.Serialize(result, result is bool ? typeof(bool) : typeof(string), registry, dispatcher);
@@ -294,7 +344,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             if (header == null) return string.Empty;
             if (header is string text) return text;
             if (RedactionPolicy.IsProtectedIdentity(header)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
-            if (header is UIElement) return Text(header, redaction, ct, new HashSet<object>(ReferenceComparer.Instance), false);
+            if (header is UIElement) return Text(header, redaction, ct, false);
             Type type = header.GetType();
             MethodInfo? method = Guard(() => type.GetMethod(nameof(ToString), Type.EmptyTypes));
             if (method == null || method.DeclaringType == typeof(object)) return string.Empty;
@@ -314,43 +364,41 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             return result;
         }
 
-        private static string Text(object? value, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, bool nameText)
+        private static string Text(object? value, RedactionPolicy redaction, CancellationToken ct, bool nameText, ObjectTreeCache? cache = null)
         {
             ct.ThrowIfCancellationRequested();
             if (value == null) return string.Empty;
             if (WinFormsNative.IsWinFormsObject(value))
             {
                 if (RedactionPolicy.IsProtectedIdentity(value)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
-                if (!seen.Add(value)) return string.Empty;
-                return Member("Text", redaction, ct, seen, () => WinFormsNative.Text(value), nameText);
+                return Member("Text", redaction, ct, () => WinFormsNative.Text(value), nameText);
             }
             if (value is UIElement || value is ContentElement)
             {
                 var element = (DependencyObject)value;
-                if (RedactionPolicy.IsProtectedIdentity(element)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
-                if (!seen.Add(element)) return string.Empty;
-                return ElementText(element, redaction, ct, seen, nameText);
+                if (RedactionPolicy.IsProtectedIdentity(element, cache)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
+                return ElementText(element, redaction, ct, nameText);
             }
             return string.Empty;
         }
 
-        private static string ElementText(DependencyObject element, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, bool nameText)
+        private static string ElementText(DependencyObject element, RedactionPolicy redaction, CancellationToken ct, bool nameText)
         {
-            if (element is TextBlock block) return Member("Text", redaction, ct, seen, () => block.Text, nameText);
-            if (element is AccessText accessText) return Member("Text", redaction, ct, seen, () => accessText.Text, nameText);
-            if (element is Window window) return Member("Title", redaction, ct, seen, () => window.Title, nameText);
+            if (element is TextBlock block) return Member("Text", redaction, ct, () => block.Text, nameText);
+            if (element is AccessText accessText) return Member("Text", redaction, ct, () => accessText.Text, nameText);
+            if (element is Window window) return Member("Title", redaction, ct, () => window.Title, nameText);
             if (element is HeaderedContentControl headeredContent)
             {
-                string header = Member("Header", redaction, ct, seen, () => headeredContent.Header, nameText);
-                return header.Length != 0 ? header : Member("Content", redaction, ct, seen, () => headeredContent.Content, nameText);
+                string header = Member("Header", redaction, ct, () => headeredContent.Header, nameText);
+                return header.Length != 0 ? header : Member("Content", redaction, ct, () => headeredContent.Content, nameText);
             }
-            if (element is HeaderedItemsControl headeredItems) return Member("Header", redaction, ct, seen, () => headeredItems.Header, nameText);
-            if (element is ContentControl control) return Member("Content", redaction, ct, seen, () => control.Content, nameText);
-            if (element is ContentPresenter presenter) return nameText ? string.Empty : Member("Content", redaction, ct, seen, () => presenter.Content, false);
+            if (element is HeaderedItemsControl headeredItems) return Member("Header", redaction, ct, () => headeredItems.Header, nameText);
+            if (element is ContentControl control) return Member("Content", redaction, ct, () => control.Content, nameText);
+            if (element is ContentPresenter presenter) return nameText ? string.Empty : Member("Content", redaction, ct, () => presenter.Content, false);
             return string.Empty;
         }
 
-        private static string Member(string memberName, RedactionPolicy redaction, CancellationToken ct, HashSet<object> seen, Func<object?> read, bool nameText)
+        private static string Member(string memberName, RedactionPolicy redaction, CancellationToken ct, Func<object?> read, bool nameText)
         {
             string? rule = redaction.Match(memberName);
             if (rule != null) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = rule });
@@ -359,7 +407,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             if (value == null) return string.Empty;
             if (value is string text) return text;
             if (RedactionPolicy.IsProtectedIdentity(value)) throw new Unreadable(new ValueDto { Status = "redacted", Kind = "unavailable", RedactionRule = "identity" });
-            if (value is TextBlock block) return Member("Text", redaction, ct, seen, () => block.Text, nameText);
+            if (value is TextBlock block) return Member("Text", redaction, ct, () => block.Text, nameText);
             return nameText ? string.Empty : Rendered(value, redaction);
         }
 

@@ -109,8 +109,9 @@ namespace WinTestKit.Inspector.Agent.Query
             internal string Binding = "";
             internal DateTime Expires;
             internal readonly Search Result = new Search();
-            internal readonly List<IQueryPredicate> Cheap = new List<IQueryPredicate>();
-            internal readonly List<IQueryPredicate> Deferred = new List<IQueryPredicate>();
+            /// <summary>In the order they run; those from <see cref="FirstRead"/> on read a member of the element.</summary>
+            internal IQueryPredicate[] Predicates = Array.Empty<IQueryPredicate>();
+            internal int FirstRead;
             internal readonly List<PresentationSource> Sources = new List<PresentationSource>();
             internal object? Scoped;
             internal Dispatcher? ScopedDispatcher;
@@ -127,16 +128,18 @@ namespace WinTestKit.Inspector.Agent.Query
         private Scan Begin(Locator locator)
         {
             var scan = new Scan { Binding = Binding(locator) };
+            var cheap = new List<IQueryPredicate>();
             var deferred = new List<IQueryPredicate>();
             foreach (Predicate predicate in locator.Predicates)
             {
                 IQueryPredicate compiled = PredicateFactory.Create(predicate, inspector, registry);
                 // Type and identity predicates cannot be unreadable, so a mismatch rejects an element before any member is read.
-                if (predicate.Kind == "assignableTo" || predicate.Path != null && predicate.Path.Count == 1 && (predicate.Path[0].Kind == "uia" || predicate.Path[0].Kind == "type")) scan.Cheap.Add(compiled);
+                if (predicate.Kind == "assignableTo" || predicate.Path != null && predicate.Path.Count == 1 && (predicate.Path[0].Kind == "uia" || predicate.Path[0].Kind == "type")) cheap.Add(compiled);
                 else deferred.Add(compiled);
             }
             // Cheaper member reads first; an unreadable value is still reported whatever the other predicates say.
-            scan.Deferred.AddRange(deferred.Select((predicate, position) => new { predicate, position }).OrderBy(x => x.predicate.Cost).ThenBy(x => x.position).Select(x => x.predicate));
+            scan.Predicates = cheap.Concat(deferred.OrderBy(predicate => predicate.Cost)).ToArray();
+            scan.FirstRead = cheap.Count;
             if (locator.Scope.Kind == "allRoots")
             {
                 foreach (PresentationSource source in PresentationSource.CurrentSources) scan.Sources.Add(source);
@@ -225,6 +228,9 @@ namespace WinTestKit.Inspector.Agent.Query
             Search result = scan.Result;
             int roots = scan.Roots;
             bool objectTree = locator.Tree == "objects";
+            // The object tree counts its own levels; peers and tree depth modes apply to the visual and logical trees.
+            bool peerDepth = !objectTree && locator.DepthMode == "peers";
+            bool treeDepth = objectTree || locator.DepthMode == "tree";
             while (scan.RootIndex < roots)
             {
                 ct.ThrowIfCancellationRequested();
@@ -261,10 +267,8 @@ namespace WinTestKit.Inspector.Agent.Query
                             if (current is DependencyObject owned && owned.Dispatcher != dispatcher || !scan.Seen.Add(current)) continue;
                             result.Visited++;
                             scan.RequestVisited++;
-                            // The object tree counts its own levels; peers and tree depth modes apply to the visual and logical trees.
-                            bool peerDepth = !objectTree && locator.DepthMode == "peers";
                             // A WinForms object has no peer, but it is a level of its own tree.
-                            bool hasPeer = peerDepth && frame.Depth > 0 && (current is DependencyObject peered ? PeerIdentity.GetPeer(peered) != null : true);
+                            bool hasPeer = peerDepth && frame.Depth > 0 && (current is DependencyObject peered ? context.Objects.Peer(peered) != null : true);
                             int currentDepth = peerDepth && frame.Depth > 0 ? frame.Depth - 1 + (hasPeer ? 1 : 0) : frame.Depth;
                             if (currentDepth > locator.Depth) continue;
                             // Predicates run cheapest first and stop at the first one that rejects the element: a mismatch, or a value
@@ -273,10 +277,10 @@ namespace WinTestKit.Inspector.Agent.Query
                             string? unreadable = null;
                             bool checkedCandidate = false;
                             context.MemberMissing = false;
-                            foreach (IQueryPredicate predicate in scan.Cheap.Concat(scan.Deferred))
+                            for (int index = 0; index < scan.Predicates.Length; index++)
                             {
-                                if (scan.Deferred.Count != 0 && ReferenceEquals(predicate, scan.Deferred[0])) { result.Checked++; checkedCandidate = true; }
-                                try { if (!predicate.Matches(current, dispatcher, context)) { matches = false; break; } }
+                                if (index == scan.FirstRead) { result.Checked++; checkedCandidate = true; }
+                                try { if (!scan.Predicates[index].Matches(current, dispatcher, context)) { matches = false; break; } }
                                 catch (ProtocolException error) when (UnreadableReason(error) != null) { matches = false; unreadable = UnreadableReason(error); break; }
                             }
                             if (!matches && unreadable == null && context.MemberMissing) unreadable = "memberMissing";
@@ -288,7 +292,7 @@ namespace WinTestKit.Inspector.Agent.Query
                                     result.Matches.Add(registry.Register(current, dispatcher, TypeInfoBuilder.Build(current.GetType())));
                                 else if (!find && (!locator.Index.HasValue || locator.Index.Value == matchIndex)) result.Overflow = true;
                             }
-                            if ((objectTree || locator.DepthMode == "tree") ? currentDepth < locator.Depth : !(hasPeer && currentDepth == locator.Depth))
+                            if (treeDepth ? currentDepth < locator.Depth : !(hasPeer && currentDepth == locator.Depth))
                                 scan.Stack.Push(new Frame(Children(current, locator.Tree).GetEnumerator(), currentDepth + 1));
                         }
                         return scan.Stack.Count == 0 || scan.RequestVisited >= ProtocolLimits.ScanMaxObjects || DateTime.UtcNow >= budgetDeadline;

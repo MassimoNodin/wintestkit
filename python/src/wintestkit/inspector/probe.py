@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+import time
 from ctypes import wintypes
 from functools import lru_cache
 from pathlib import PureWindowsPath
@@ -220,17 +221,21 @@ def controller_supported() -> bool:
         kernel.CloseHandle(handle)
 
 
+#: Windows can't list the modules of an application while it loads one, which it still does for a
+#: while after its first window shows: ERROR_BAD_LENGTH and ERROR_PARTIAL_COPY.
+_LOADING_MODULES = (24, 299)
+_MODULES_SECONDS = 2.0
+
+
 def _modules(pid: int) -> tuple[str, ...]:
     kernel, _ = _libraries()
-    snapshot: Any = None
-    for _ in range(3):
-        snapshot = kernel.CreateToolhelp32Snapshot(0x18, pid)
-        if snapshot != _INVALID:
-            break
-        if ctypes.get_last_error() != 24:
-            raise _failure("enumerate target modules", exited=True)
-    if snapshot == _INVALID:
-        raise _failure("enumerate target modules", exited=True)
+    deadline = time.monotonic() + _MODULES_SECONDS
+    while (snapshot := kernel.CreateToolhelp32Snapshot(0x18, pid)) == _INVALID:
+        failure = _failure("enumerate target modules", exited=True)
+        if ctypes.get_last_error() not in _LOADING_MODULES or time.monotonic() >= deadline:
+            raise failure
+        current_identity(pid)  # says so when the application closed in the meantime
+        time.sleep(0.005)
     try:
         entry = _ModuleEntry()
         entry.size = ctypes.sizeof(entry)

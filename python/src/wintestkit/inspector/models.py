@@ -113,8 +113,11 @@ def _obj(value: object, required: str, optional: str = "") -> dict[str, Any]:
 def _str(value: object, maximum: int = 128, *, empty: bool = False) -> str:
     if not isinstance(value, str) or len(value) > maximum or (not value and not empty):
         raise ValueError("Invalid string")
-    if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
-        raise ValueError("Invalid Unicode string")
+    if not value.isascii():
+        try:
+            value.encode()
+        except UnicodeEncodeError:  # half of a surrogate pair
+            raise ValueError("Invalid Unicode string") from None
     return value
 
 

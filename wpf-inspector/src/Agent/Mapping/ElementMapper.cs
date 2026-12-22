@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -30,13 +31,45 @@ namespace WinTestKit.Inspector.Agent.Mapping
         private async Task<PeerIndex> BuildIndexAsync(Dispatcher dispatcher, ScanBudget budget, bool createMissing, CancellationToken ct)
         {
             Interlocked.Increment(ref indexBuildCount);
-            if (!adapter.IsAvailable) return new PeerIndex(false);
+            var index = new PeerIndex(adapter.IsAvailable);
+            if (index.IsAvailable) await AddAllAsync(index, dispatcher, budget, createMissing, ct).ConfigureAwait(false);
+            return index;
+        }
+
+        /// <summary>
+        /// Indexes the peers of every dispatcher, no further than it takes to find the wanted IDs. UI Automation
+        /// shows the peers below each window's own peer, and a window has far fewer of those than visuals, so the
+        /// whole tree is only walked for an ID that is not among them.
+        /// </summary>
+        private async Task<List<PeerIndex>> BuildIndexesAsync(IReadOnlyList<Dispatcher> dispatchers, ScanBudget budget, IReadOnlyList<int[]> wanted, CancellationToken ct)
+        {
+            var indexes = new List<PeerIndex>();
+            foreach (Dispatcher dispatcher in dispatchers)
+            {
+                Interlocked.Increment(ref indexBuildCount);
+                var index = new PeerIndex(adapter.IsAvailable);
+                indexes.Add(index);
+                if (!index.IsAvailable) continue;
+                IReadOnlyList<DependencyObject> roots = await executor.ExecuteAsync(dispatcher, () => new List<DependencyObject>(TreeWalker.EnumerateRoots(dispatcher)), ct).ConfigureAwait(false);
+                await AddPeersAsync(index, dispatcher, roots, budget, false, ct).ConfigureAwait(false);
+            }
+            if (!adapter.IsAvailable || indexes.Any(index => index.LimitExceeded) || wanted.All(id => indexes.Any(index => index.Find(id).Count != 0))) return indexes;
+            for (int position = 0; position < indexes.Count; position++)
+                await AddAllAsync(indexes[position], dispatchers[position], budget, false, ct).ConfigureAwait(false);
+            return indexes;
+        }
+
+        private async Task AddAllAsync(PeerIndex index, Dispatcher dispatcher, ScanBudget budget, bool createMissing, CancellationToken ct)
+        {
             TreeScanResult scan = await walker.WalkAsync(dispatcher, budget, ct).ConfigureAwait(false);
-            IReadOnlyList<DependencyObject> objects = scan.Objects;
-            var index = new PeerIndex(true) { LimitExceeded = scan.LimitExceeded };
-            if (scan.LimitExceeded) return index;
+            if (scan.LimitExceeded) index.LimitExceeded = true;
+            else await AddPeersAsync(index, dispatcher, scan.Objects, budget, createMissing, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>Adds the peers of the objects and every peer below them.</summary>
+        private async Task AddPeersAsync(PeerIndex index, Dispatcher dispatcher, IReadOnlyList<DependencyObject> objects, ScanBudget budget, bool createMissing, CancellationToken ct)
+        {
             var queue = new Queue<AutomationPeer>();
-            var seen = new HashSet<object>(ReferenceComparer.Instance);
             int offset = 0;
             while (offset < objects.Count || queue.Count != 0)
             {
@@ -60,7 +93,7 @@ namespace WinTestKit.Inspector.Agent.Mapping
                             }
                         }
                         else peer = queue.Dequeue();
-                        if (peer == null || !seen.Add(peer)) continue;
+                        if (peer == null || !index.Seen.Add(peer)) continue;
                         if (!budget.Take()) { index.LimitExceeded = true; return true; }
                         processed++;
                         int[]? id = adapter.GetRuntimeId(peer);
@@ -83,7 +116,6 @@ namespace WinTestKit.Inspector.Agent.Mapping
                 if (index.LimitExceeded) break;
             }
             if (budget.Expired) index.LimitExceeded = true;
-            return index;
         }
 
         public Task<DependencyObject?> ResolveWindowRootAsync(Dispatcher dispatcher, long hwnd, CancellationToken ct) =>
@@ -109,6 +141,7 @@ namespace WinTestKit.Inspector.Agent.Mapping
         public bool IsAvailable { get; }
         public bool LimitExceeded { get; internal set; }
         internal bool UnsupportedPeer { get; set; }
+        internal HashSet<object> Seen { get; } = new HashSet<object>(ReferenceComparer.Instance);
         internal void Add(int[] id, AutomationPeer peer)
         {
             string key = Key(id);

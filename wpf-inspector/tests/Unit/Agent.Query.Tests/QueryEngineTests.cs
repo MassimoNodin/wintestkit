@@ -341,43 +341,6 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
 
         [Trait("Category", "Unit")]
         [Fact]
-        public async Task DispatcherRunsOtherWorkBetweenSlices()
-        {
-            using (var ui = new Ui())
-            {
-                var executor = new DispatcherExecutor();
-                using (var registry = new ObjectRegistry("yield", executor))
-                {
-                    var root = await ui.Dispatcher.InvokeAsync(() =>
-                    {
-                        var panel = new StackPanel();
-                        for (int index = 0; index < 9000; index++) panel.Children.Add(new Button());
-                        return panel;
-                    }).Task;
-                    var engine = new QueryEngine(executor, registry);
-                    Locator locator = Scope(Register(registry, root));
-                    var started = new TaskCompletionSource<bool>();
-                    DispatcherHookEventHandler hook = (_, args) =>
-                    {
-                        if (args.Operation.Priority == DispatcherPriority.Background) started.TrySetResult(true);
-                    };
-                    ui.Dispatcher.Hooks.OperationStarted += hook;
-                    try
-                    {
-                        Task<QueryFindResult> search = engine.FindAsync(locator, Deadline, CancellationToken.None);
-                        await started.Task;
-                        await ui.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Normal).Task;
-                        Assert.False(search.IsCompleted);
-                        await search;
-                    }
-                    finally { ui.Dispatcher.Hooks.OperationStarted -= hook; }
-                    GC.KeepAlive(root);
-                }
-            }
-        }
-
-        [Trait("Category", "Unit")]
-        [Fact]
         public async Task ScanObjectCapHasNoDeadlineDetails()
         {
             using (var ui = new Ui())

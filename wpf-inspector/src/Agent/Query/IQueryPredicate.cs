@@ -23,7 +23,7 @@ namespace WinTestKit.Inspector.Agent.Query
         /// <summary>Records that the member path does not exist on the candidate; a missing member is a non-match.</summary>
         internal bool NoteMemberMissing() { MemberMissing = true; return false; }
 
-        /// <summary>Sibling ordinals shared by the predicates of one traversal slice; the tree can change between slices.</summary>
+        /// <summary>What the traversal and its predicates share within one slice; the tree can change between slices.</summary>
         internal ObjectTreeCache Objects { get; } = new ObjectTreeCache();
 
         /// <summary>A token that cancels when the request budget elapses; created once per request instead of once per element.</summary>
@@ -45,7 +45,7 @@ namespace WinTestKit.Inspector.Agent.Query
         {
             if (!ReferenceEquals(target, lastTarget))
             {
-                lastProtected = RedactionPolicy.IsProtectedIdentity(target);
+                lastProtected = RedactionPolicy.IsProtectedIdentity(target, Objects);
                 lastTarget = target;
             }
             return lastProtected;
