@@ -168,7 +168,7 @@ function createTree(
     workspaceState: vscode.Memento;
     extensionUri: vscode.Uri;
   },
-  options: { result?: DiscoveryResult; unused?: unknown; previews?: Pick<ElementPreviews, "treeCapture">; presence?: unknown } = {},
+  options: { result?: DiscoveryResult; unused?: unknown; previews?: Pick<ElementPreviews, "treeCapture">; presence?: unknown; status?: unknown } = {},
 ) {
   const subscribe = () => ({ dispose: vi.fn() });
   const projects = {
@@ -199,6 +199,7 @@ function createTree(
     undefined,
     options.previews,
     options.presence as ConstructorParameters<typeof ElementsTree>[9],
+    options.status as ConstructorParameters<typeof ElementsTree>[10],
   );
   trees.push(tree);
   return { tree, projects, checks, flows };
@@ -449,6 +450,37 @@ describe("navigation view", () => {
     finish(undefined);
     await Promise.resolve();
     expect(mocks.posted).toEqual([]);
+  });
+  it("shows a whole page's check result on its row, in grey once the app has closed", () => {
+    const element = (name: string) => ({ id: "pages/main.py::Main." + name, name, qualname: "Main." + name, kind: "element" as const, elementType: "Element", range, nameRange: range, locator: { alternatives: [{ automation_id: name }] } });
+    const page = { ...result.pages[0], elements: [element("ok"), element("cancel")] };
+    const state = { running: true };
+    let changed = () => {};
+    const status = { applicationState: () => state, onDidChangeApplication: (listener: () => void) => { changed = listener; return { dispose: vi.fn() }; } };
+    const { tree, checks } = createTree(hostFor(), { result: { ...result, pages: [page] } as unknown as DiscoveryResult, presence: presenceStub(["Main"]), status });
+    resolve(tree);
+    const html = () => {
+      mocks.listener?.({ type: "ready" });
+      return (mocks.posted.at(-1) as { html: string }).html;
+    };
+    const check = (index: number, outcome: "found" | "not_found") =>
+      checks.set({ project, page, element: page.elements[index], result: { qualname: page.elements[index].qualname, status: outcome, durationMs: 1 } } as unknown as Parameters<typeof checks.set>[0]);
+    check(0, "found");
+    // One element says nothing about the page.
+    expect(html()).not.toContain('class="checked"');
+    check(1, "not_found");
+    expect(html()).toContain('<span class="checked" data-failed="true" aria-hidden="true">1 of 2 not found</span><span class="presence" data-open="true"');
+    expect(html()).toContain('aria-label="Main, 1 of 2 not found, Open now, ');
+    state.running = false;
+    const posted = mocks.posted.length;
+    changed();
+    expect(mocks.posted.length).toBe(posted + 1);
+    expect(html()).toContain('<span class="checked" aria-hidden="true">1 of 2 not found, app closed</span>');
+    state.running = true;
+    check(1, "found");
+    expect(html()).toContain('<span class="checked" aria-hidden="true">2 found</span>');
+    checks.clear();
+    expect(html()).not.toContain('class="checked"');
   });
   function presenceStub(open: string[]) {
     return {

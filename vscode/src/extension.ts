@@ -248,6 +248,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     setupMonitor,
     elementPreviews,
     presence,
+    status,
   );
   context.subscriptions.push(
     presence,

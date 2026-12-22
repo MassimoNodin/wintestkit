@@ -481,6 +481,8 @@ export interface NavNode extends TreeSource {
   icon: string;
   /** Whether the page was open at the last check, in words at the right; a flow says when its start page was. */
   presence?: { text: string; open: boolean };
+  /** What the last check of every element on the page found, in words before `presence`. */
+  checked?: RowCheck;
   color?: NonNullable<ReturnType<typeof checkPresentation>>["color"];
   context: Record<string, string | boolean>;
   actions: NavigationAction[];
@@ -499,7 +501,14 @@ export function flowPresentation(
 /** What the last Check open pages said about a row: open, not open or (undefined) not known, and a line for its tooltip. */
 export interface RowPresence {
   open?: boolean;
-  note: string;
+  note?: string;
+  checked?: RowCheck;
+}
+
+/** The result of checking a whole page: `failed` marks it as an error while the app it was read from still runs. */
+export interface RowCheck {
+  text: string;
+  failed: boolean;
 }
 
 /** The words at the right of a row. A flow whose start page is closed says nothing: it can still be run. */
@@ -533,9 +542,10 @@ export function toNavNodes(
       id: node.id,
       label: node.label,
       description: opened ? node.description + " · " + opened + word : node.description,
-      tooltip: presence ? [tooltip, presence.note].filter(Boolean).join("\n") : tooltip,
+      tooltip: presence?.note ? [tooltip, presence.note].filter(Boolean).join("\n") : tooltip,
       icon: presentation?.icon ?? node.icon,
       ...(words ? { presence: words } : {}),
+      ...(presence?.checked ? { checked: presence.checked } : {}),
       color: presentation?.color,
       context: menuContext(node),
       actions: actionsFor(node),
