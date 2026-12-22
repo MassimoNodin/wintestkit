@@ -495,12 +495,11 @@ def _node(
         node["n"] = found.name
     if found.name_text:
         node["x"] = found.name_text[:MAX_TEXT]
-    children = _children(client, found.managed, walk) if not walk.out_of_budget() else None
-    if children is None:
-        node["more"] = bool(found.managed.has_visual_children or found.managed.has_logical_children)
-        values["Standard/ChildCount"] = None
-    else:
-        values["Standard/ChildCount"] = len(children)
+    children, listed = _children(client, found.managed, walk)
+    values["Standard/ChildCount"] = len(children) if listed else None
+    if not listed:
+        node["more"] = True
+    if children:
         read: list[_Object] = []
         for child in children:
             if walk.out_of_budget():
@@ -522,13 +521,16 @@ def _node(
     return node
 
 
-def _children(client: InspectorClient, managed: ManagedNode, walk: _Walk) -> list[ManagedNode]:
+def _children(
+    client: InspectorClient, managed: ManagedNode, walk: _Walk
+) -> tuple[list[ManagedNode], bool]:
+    """An object's children and whether that is all of them."""
     if not (managed.has_visual_children or managed.has_logical_children):
-        return []
+        return [], True
     ref = managed.object_ref
     found: list[ManagedNode] = []
     token: str | None = None
-    while True:
+    while not walk.out_of_budget():
         try:
             page = client.children(
                 ref.object_id,
@@ -539,13 +541,14 @@ def _children(client: InspectorClient, managed: ManagedNode, walk: _Walk) -> lis
                 deadline=walk.call_deadline(),
             )
         except Exception:
-            walk.errors += 1
+            if not walk.out_of_budget():  # the time ran out during the request
+                walk.errors += 1
             break
         found.extend(page.items)
         token = page.next_token
         if page.complete or not token:
-            break
-    return found
+            return found, True
+    return found, False
 
 
 def _release(client: InspectorClient, walk: _Walk, *, force: bool) -> None:
