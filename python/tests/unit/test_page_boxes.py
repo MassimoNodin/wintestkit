@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Self
 
 import pytest
 from fakes import FakeApp, FakeElement
@@ -16,6 +16,7 @@ from wintestkit.config import load_config
 from wintestkit.engine import overlay, query
 from wintestkit.engine.box_layout import Level
 from wintestkit.errors import InspectorDeadlineError, UIAError
+from wintestkit.inspector import change_listener
 from wintestkit.page_boxes import BoxesState, PageBoxes, PageElements, PageState
 from wintestkit.targets import ModuleLoader
 from wintestkit.uia import win32
@@ -60,12 +61,13 @@ class Boxed:
     def __init__(self) -> None:
         self.pictures: list[Any] = []
         self.closed = False
+        self.moved: Any = None
         self.click: Any = None
         Boxed.opened.append(self)
 
     def show(self, picture: Any, on_moved: Callable[[], None], on_open: Any) -> None:
         self.pictures.append(picture)
-        self.click = on_open
+        self.moved, self.click = on_moved, on_open
 
     def close(self) -> None:
         self.closed = True
@@ -146,8 +148,10 @@ def desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Desktop
         win32, "window_rect", lambda hwnd: windows()[hwnd].rect if hwnd in windows() else None
     )
     monkeypatch.setattr(FakeApp, "pids", property(lambda self: [1] if desktop.running else []))
+    monkeypatch.setattr(win32, "seconds_since_input", lambda: 1000.0)
     monkeypatch.setattr(page_boxes, "FOLLOW", 0.01)
     monkeypatch.setattr(page_boxes, "LOOK_GAP", 0.01)
+    monkeypatch.setattr(page_boxes, "SOON", 0.0)
     yield desktop
     runtime.reset()
 
@@ -291,19 +295,15 @@ def test_another_page_and_another_window_change_the_boxes(desktop: Desktop, show
 def test_the_boxes_follow_their_elements_without_looking_for_the_page_again(
     desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    looks: list[None] = []
-    find = page_boxes._Watch._find
-    monkeypatch.setattr(
-        page_boxes._Watch, "_find", lambda self: (looks.append(None), find(self))[1]
-    )
+    looks = count_looks(monkeypatch)
     shown.show()
-    wait_until(lambda: shown.states)
+    wait_until(lambda: len(looks) == 2)  # once more, in case the page was still filling
     desktop.user.rect = Rect(10, 60, 100, 20)
     wait_until(lambda: desktop.boxed()["Demo"]["Login.user"] == Rect(10, 60, 100, 20))
     # The same boxes are not drawn again.
     pictures = len(Boxed.opened[0].pictures)
     time.sleep(0.05)
-    assert (len(looks), len(Boxed.opened[0].pictures)) == (1, pictures)
+    assert (len(looks), len(Boxed.opened[0].pictures)) == (2, pictures)
     assert len(shown.states) == 1
 
 
@@ -343,10 +343,10 @@ def test_a_busy_application_keeps_its_boxes_and_is_asked_again(
     find = page_boxes._Watch._find
     monkeypatch.setattr(page_boxes, "RETRY", 0.02)
 
-    def answer(self: Any) -> Any:
+    def answer(self: Any, there: Any) -> Any:
         if busy:
             raise InspectorDeadlineError("no answer", code="timeout")
-        return find(self)
+        return find(self, there)
 
     monkeypatch.setattr(page_boxes._Watch, "_find", answer)
     shown.show()
@@ -367,8 +367,9 @@ def test_a_busy_application_keeps_its_boxes_and_is_asked_again(
 def test_bounds_that_cannot_be_read_now_leave_the_boxes_as_they_are(
     desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    looks = count_looks(monkeypatch)
     shown.show()
-    wait_until(lambda: shown.states)
+    wait_until(lambda: len(looks) == 2)
     failing = True
     # The time an unanswered read took is no reason to wait longer until the next one.
     monkeypatch.setattr(page_boxes, "RETRY", 0.02)
@@ -396,19 +397,21 @@ def test_one_slow_read_does_not_delay_the_next_but_slow_reads_do(
     pauses: list[float] = []
     reads = iter([0.0, 0.06, 0.0, 0.06, 0.06])
 
-    def wait(self: Any, seconds: float) -> bool:
-        pauses.append(seconds)
+    def wait(self: Any) -> bool:
+        pauses.append(self._pause)
         return False
 
-    def read(self: Any) -> bool:
+    def draw(self: Any) -> bool:
         try:
             time.sleep(next(reads))
         except StopIteration:
             shown.boxes.take_turn()
-        return False
+        return True
 
+    monkeypatch.setattr(page_boxes, "FOLLOW", 0.04)
+    monkeypatch.setattr(page_boxes._Watch, "_look", lambda self, there: None)
     monkeypatch.setattr(page_boxes._Watch, "_wait", wait)
-    monkeypatch.setattr(page_boxes._Watch, "_read_again", read)
+    monkeypatch.setattr(page_boxes._Watch, "_draw", draw)
     shown.show()
     wait_until(lambda: not watching())
     assert pauses[:5] == [page_boxes.FOLLOW] * 5
@@ -478,40 +481,266 @@ def test_long_collections_are_cut_off(
     assert "Results.rows[2]" not in desktop.boxed()["Demo"]
 
 
-def test_a_change_event_makes_it_look_again(
-    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from wintestkit.inspector import event_waiter
+class Changes:
+    """Stands in for ``EventWaiter``: the changes that each process reports."""
 
-    changed = threading.Event()
-    closed: list[None] = []
+    happened: dict[str, threading.Event]
+    closed: list[str]
 
-    class Waiter:
-        def __init__(self, client: Any, kinds: set[str]) -> None:
-            assert client == "client" and "treeChanged" in kinds
+    def __init__(self, client: str, kinds: set[str]) -> None:
+        assert "treeChanged" in kinds
+        self.client = client
 
-        def wait(self, seconds: float, *, fallback: float) -> str:
-            happened = changed.wait(seconds)
-            changed.clear()
-            return "event" if happened else "timeout"
+    def __enter__(self) -> Self:
+        return self
 
-        def close(self) -> None:
-            closed.append(None)
+    def __exit__(self, *exc: object) -> None:
+        Changes.closed.append(self.client)
 
-    monkeypatch.setattr(event_waiter, "EventWaiter", Waiter)
-    sessions = SimpleNamespace(clients_for_pids=lambda pids: ["client"], close=lambda: None)
+    def wait(self, seconds: float, *, fallback: float) -> str:
+        happened = Changes.happened[self.client].wait(0.01)
+        Changes.happened[self.client].clear()
+        return "event" if happened else "timeout"
+
+
+@pytest.fixture
+def changes(monkeypatch: pytest.MonkeyPatch) -> dict[str, threading.Event]:
+    """The changes that the application and its companion report when set."""
+    clients = {1: "app", 2: "companion"}
+    Changes.happened, Changes.closed = {name: threading.Event() for name in clients.values()}, []
+    sessions = SimpleNamespace(
+        clients_for_pids=lambda pids: [clients[pid] for pid in sorted(pids)], close=lambda: None
+    )
+    monkeypatch.setattr(change_listener, "EventWaiter", Changes)
     monkeypatch.setattr(runtime, "inspector_sessions", lambda: sessions)
+    return Changes.happened
+
+
+def count_looks(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The names of the pages that were open, for every time their elements are looked for."""
+    looks: list[list[str]] = []
+    find = page_boxes._Watch._find
+
+    def count(self: Any, there: list[PageElements]) -> Any:
+        found = find(self, there)
+        looks.append([page.page.__name__ for page in there])
+        return found
+
+    monkeypatch.setattr(page_boxes._Watch, "_find", count)
+    return looks
+
+
+@pytest.mark.parametrize("process", ["app", "companion"])
+def test_a_change_that_any_process_reports_makes_it_look_again(
+    desktop: Desktop,
+    shown: Shown,
+    changes: dict[str, threading.Event],
+    monkeypatch: pytest.MonkeyPatch,
+    process: str,
+) -> None:
+    desktop.app.companion_map = {"Helper.exe": [2]}
+    looks = count_looks(monkeypatch)
     desktop.window.children_list[1:] = []
     shown.show()
-    wait_until(lambda: shown.states)
-    assert shown.names() == [("Shell", 1, 1)]
+    wait_until(lambda: len(looks) == 2)
     desktop.show_login()  # nothing that has a box left the screen
     time.sleep(0.05)
     assert shown.names() == [("Shell", 1, 1)]
-    changed.set()
+    changes[process].set()
     wait_until(lambda: shown.names()[0][0] == "Login")
     shown.boxes.hide()
-    wait_until(lambda: closed)
+    wait_until(lambda: sorted(Changes.closed) == ["app", "companion"])
+
+
+def test_other_open_pages_are_noticed_long_before_the_next_look_is_due(
+    desktop: Desktop,
+    shown: Shown,
+    changes: dict[str, threading.Event],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    looks = count_looks(monkeypatch)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)
+    desktop.window.name = "Another"
+    changes["app"].set()
+    wait_until(lambda: len(looks) == 3)
+    # Looking for the elements themselves waits: the same pages are still open.
+    desktop.window.name = "Demo"
+    changes["app"].set()
+    wait_until(lambda: len(looks) == 5)
+    changes["app"].set()
+    time.sleep(0.05)
+    assert looks[2:] == [[], ["Login", "Shell"], ["Login", "Shell"]]
+
+
+def test_the_boxes_of_a_page_that_opened_appear_as_they_are_found(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    waiting, go_on = threading.Event(), threading.Event()
+    elements = page_boxes._Watch._elements
+
+    def slow(self: Any, page: Any, name: str, extending: Any) -> Any:
+        if name == "first":
+            waiting.set()
+            assert go_on.wait(5)
+            time.sleep(0.02)
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", slow)
+    monkeypatch.setattr(page_boxes, "FOLLOW", 0.0)
+    monkeypatch.setattr(page_boxes, "FOLLOW_SHARE", 0)
+    states = len(shown.states)
+    desktop.show_results()
+    assert waiting.wait(5)
+    # The home button was found before. It stays, and the old page's boxes are gone.
+    rows = {f"Results.rows[{i}]": Rect(0, 50 + 20 * i, 90, 20) for i in range(3)}
+    home, root = LOGIN["Shell.home"], Rect(0, 30, 800, 570)
+    assert desktop.boxed() == {"Demo": {"Results.root": root, **rows, "Shell.home": home}}
+    assert len(shown.states) == states  # the counts are told once they are complete
+    go_on.set()
+    wait_until(lambda: len(shown.states) > states)
+    assert "Results.first" in desktop.boxed()["Demo"]
+
+
+def test_a_page_that_is_still_filling_is_looked_at_again_until_it_is_complete(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(page_boxes, "FOLLOW", 0.0)
+    monkeypatch.setattr(page_boxes, "FOLLOW_SHARE", 0)
+    looks: list[None] = []
+    find = page_boxes._Watch._find
+
+    def fill(self: Any, there: list[PageElements]) -> Any:
+        found = find(self, there)
+        looks.append(None)
+        if len(looks) == 1:  # nothing reports this
+            late = FakeElement("Button", "Missing", rect=Rect(10, 400, 90, 20))
+            desktop.window.children_list[1].add(without_handle(late))
+        return found
+
+    monkeypatch.setattr(page_boxes._Watch, "_find", fill)
+    shown.show()
+    wait_until(lambda: "Login.missing" in desktop.boxed().get("Demo", {}))
+    wait_until(lambda: len(looks) == 3)
+    time.sleep(0.05)
+    assert len(looks) == 3
+
+
+def test_a_new_request_replaces_the_boxes_of_the_one_before_at_once(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown.show()
+    wait_until(lambda: shown.states)
+    monkeypatch.setattr(page_boxes, "FOLLOW", 0.0)
+    monkeypatch.setattr(page_boxes, "FOLLOW_SHARE", 0)
+    shown.boxes.take_turn()
+    wait_until(lambda: not watching())
+    pictures = Boxed.opened[0].pictures
+    drawn = len(pictures)
+    shown.show()
+    wait_until(lambda: len(shown.states) == 2)
+    assert len(pictures[drawn].boxes) == len(LOGIN)
+
+
+def test_boxes_move_with_their_window_and_wait_for_its_new_layout(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    monkeypatch.setattr(page_boxes, "FOLLOW", 60)
+    boxes = Boxed.opened[0]
+    time.sleep(0.05)
+    watch: Any = boxes.moved.__self__  # the event that a settled window sets
+    # Where they were read a moment ago, and the window has moved since.
+    desktop.window.rect = Rect(100, 50, 800, 600)
+    drawn = page_boxes._moved(LOGIN["Login.user"], Rect(0, 0, 800, 600), desktop.window.rect)
+    assert drawn == Rect(110, 150, 100, 20)
+    # With another size they are elsewhere in it: nothing is drawn until they are read again.
+    assert page_boxes._moved(LOGIN["Login.user"], Rect(0, 0, 800, 600), Rect(0, 0, 9, 9)) is None
+    pictures = len(boxes.pictures)
+    desktop.window.rect, desktop.user.rect = Rect(0, 0, 900, 600), Rect(10, 100, 200, 20)
+    boxes.moved()
+    wait_until(lambda: len(boxes.pictures) > pictures)
+    assert desktop.boxed()["Demo"]["Login.user"] == Rect(10, 100, 200, 20)
+    assert not watch.is_set()
+
+
+def test_bounds_read_while_the_window_moved_are_soon_read_again(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    monkeypatch.setattr(page_boxes, "UNMIX", 0.01)
+    time.sleep(0.05)
+    reads: list[None] = []
+    as_live = FakeElement.as_live
+
+    def moving(self: FakeElement) -> FakeElement:
+        if self is desktop.user:
+            reads.append(None)
+        return as_live(self)
+
+    window_rect, places = win32.window_rect, iter(range(1, 40))
+    monkeypatch.setattr(FakeElement, "as_live", moving)
+    monkeypatch.setattr(page_boxes, "FOLLOW", 60)
+    wait_until(lambda: reads)
+    time.sleep(0.05)
+    reads.clear()
+
+    def rect(hwnd: int) -> Rect | None:
+        desktop.window.rect = Rect(next(places, 40), 0, 800, 600)
+        return window_rect(hwnd)
+
+    monkeypatch.setattr(win32, "window_rect", rect)
+    Boxed.opened[0].moved()
+    wait_until(lambda: len(reads) > 2)
+    wait_until(lambda: next(places, None) is None)
+    time.sleep(0.05)
+    count = len(reads)
+    time.sleep(0.05)
+    assert len(reads) == count
+
+
+def test_it_looks_less_often_the_longer_nothing_happens(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    turn = shown.boxes.take_turn()
+    watch = page_boxes._Watch(
+        shown.boxes, turn, desktop.app, desktop.cfg, [], shown.states.append, shown.open
+    )
+    watch._processes = frozenset({1})
+    now = 1000.0
+    monkeypatch.setattr(page_boxes.time, "monotonic", lambda: now)
+    monkeypatch.setattr(win32, "has_attention", lambda processes: processes == {1})
+    watch._active = now
+    expected = {1: 1, page_boxes.AWAKE: 1, 2 * page_boxes.AWAKE: 2, 1000: page_boxes.CALMEST}
+    for quiet, calm in expected.items():
+        now = watch._active + quiet
+        assert watch._calm() == calm
+    # Input in the application counts, and input elsewhere does not.
+    monkeypatch.setattr(win32, "seconds_since_input", lambda: 0.1)
+    monkeypatch.setattr(win32, "has_attention", lambda processes: False)
+    assert watch._calm() == page_boxes.CALMEST
+    monkeypatch.setattr(win32, "has_attention", lambda processes: True)
+    assert watch._calm() == 1
+
+
+def test_an_application_has_attention_when_active_or_under_the_mouse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    active, pointed = 11, 22
+    monkeypatch.setattr(win32, "GetForegroundWindow", lambda: active)
+    monkeypatch.setattr(win32, "GetCursorPos", lambda point: 1)
+    monkeypatch.setattr(win32, "WindowFromPoint", lambda point: pointed)
+    monkeypatch.setattr(win32, "window_pid", lambda hwnd: {11: 1, 22: 2}[hwnd])
+    assert win32.has_attention({1}) and win32.has_attention({2, 5})
+    assert not win32.has_attention({5})
 
 
 def test_page_states_compare_by_value() -> None:

@@ -21,6 +21,7 @@ gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+imm32 = ctypes.WinDLL("imm32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
 dwmapi.DwmGetWindowAttribute.argtypes = [
     wintypes.HWND,
@@ -269,6 +270,10 @@ class BITMAPINFOHEADER(ctypes.Structure):
     ]
 
 
+class LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
 class PROCESSENTRY32W(ctypes.Structure):
     _fields_ = [
         ("dwSize", wintypes.DWORD),
@@ -327,6 +332,7 @@ GetCursorPos = _declare(user32, "GetCursorPos", _B, ctypes.POINTER(POINT))
 SetCursorPos = _declare(user32, "SetCursorPos", _B, _I, _I)
 GetSystemMetrics = _declare(user32, "GetSystemMetrics", _I, _I)
 GetForegroundWindow = _declare(user32, "GetForegroundWindow", HWND)
+GetLastInputInfo = _declare(user32, "GetLastInputInfo", _B, ctypes.POINTER(LASTINPUTINFO))
 GetLastActivePopup = _declare(user32, "GetLastActivePopup", HWND, HWND)
 WindowFromPoint = _declare(user32, "WindowFromPoint", HWND, POINT)
 SetForegroundWindow = _declare(user32, "SetForegroundWindow", _B, HWND)
@@ -473,7 +479,11 @@ SetBkMode = _declare(gdi32, "SetBkMode", _I, wintypes.HDC, _I)
 SetTextColor = _declare(gdi32, "SetTextColor", wintypes.COLORREF, wintypes.HDC, wintypes.COLORREF)
 TextOutW = _declare(gdi32, "TextOutW", _B, wintypes.HDC, _I, _I, _S, _I)
 
+# imm32
+ImmDisableIME = _declare(imm32, "ImmDisableIME", _B, _D)
+
 # kernel32
+GetTickCount = _declare(kernel32, "GetTickCount", _D)
 GetCurrentThreadId = _declare(kernel32, "GetCurrentThreadId", _D)
 OpenProcess = _declare(kernel32, "OpenProcess", HANDLE, _D, _B, _D)
 GetProcessTimes = _declare(
@@ -738,6 +748,24 @@ def window_pid(hwnd: int) -> int:
     pid = wintypes.DWORD(0)
     GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     return int(pid.value)
+
+
+def seconds_since_input() -> float:
+    """How long ago the mouse or the keyboard was last used, in any program."""
+    info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
+    if not GetLastInputInfo(ctypes.byref(info)):
+        return 0.0
+    return float((GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
+
+
+def has_attention(processes: Collection[int]) -> bool:
+    """Whether the active window or the one under the mouse belongs to any of these processes."""
+    if window_pid(GetForegroundWindow()) in processes:
+        return True
+    point = POINT()
+    if not GetCursorPos(ctypes.byref(point)):
+        return False
+    return window_pid(WindowFromPoint(point)) in processes
 
 
 def is_hung_window(hwnd: int) -> bool:

@@ -343,9 +343,9 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
     up to 100, named `ResultsPage.rows[0]`.
   - Elements of a mounted component are named after the page that mounts it (`LoginPage.address.street`), and
     inherited elements after the page that is open. A `Window` gets no box.
-  - The boxes follow scrolling and layout changes within about half a second. A page that opens without any boxed
-    element leaving the screen can take longer, up to about ten seconds on a page with many elements;
-    **Refresh objects** looks at once.
+  - The boxes follow scrolling and layout changes within about half a second. When another page opens, its boxes
+    appear a few at a time. In a window with very many controls it can take up to about ten seconds until the page
+    is noticed, and longer while nobody uses the application; **Refresh objects** looks at once.
   - After you save a Python file, the boxes show what it defines now.
   - Like the parent boxes, they hide while you pick, while tests run, and while the Spy and Properties views are
     hidden. Both kinds of boxes can be on together.

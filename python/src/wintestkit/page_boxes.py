@@ -7,18 +7,21 @@ A box that the user Ctrl+Clicks is reported, so that the Spy can show its elemen
 
 Finding every element again takes up to a few seconds, so that happens when something suggests
 that another page has opened: the inspector reports a change, or a boxed element leaves the screen.
-The change reports cover only the outer part of a large window, so it also happens now and then
-without a reason. In between only the bounds are read again, which is quick and follows scrolling.
+Which pages are open is asked first, which is quick; if others are, their elements are drawn as
+they are found. The change reports cover only the outer part of a large window, so it also happens
+now and then without a reason. In between only the bounds are read again, which follows scrolling.
+All of this gets rarer while nobody uses the application and nothing in it moves.
 """
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import logging
 import threading
 import time
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Generator, Sequence
+from dataclasses import dataclass, field, replace
 from functools import partial
 from itertools import chain
 from pathlib import Path
@@ -31,8 +34,7 @@ if TYPE_CHECKING:
     from wintestkit.engine.box_layout import Level
     from wintestkit.engine.locator import WindowLocator
     from wintestkit.engine.overlay import BoxesOverlay, Picture
-    from wintestkit.inspector.client import InspectorClient
-    from wintestkit.inspector.event_waiter import EventWaiter
+    from wintestkit.inspector.change_listener import ChangeListener
     from wintestkit.model import Page
     from wintestkit.targets import ModuleLoader
     from wintestkit.uia.element import Rect
@@ -50,6 +52,17 @@ LOOK_GAP = 0.5
 LOOK_GAP_SHARE = 2
 #: Seconds until an application that did not answer is asked again.
 RETRY = 1.0
+#: Seconds until the bounds are read after the first change that follows this many without any.
+SOON = 0.1
+QUIET = 2.0
+#: Seconds until they are read again when the window moved during a read.
+UNMIX = 0.25
+#: How long the application counts as in use after the last input in it or movement of a box. After
+#: twice as long without any everything takes twice as long, and so on up to this many times.
+AWAKE = 3.0
+CALMEST = 6.0
+#: How often to look whether something has happened.
+_TICK = 0.05
 #: Boxes of one ``Elements`` collection.
 MAX_ITEMS = 100
 #: Thinner than a highlight: there are many boxes, and the one under the mouse is twice as thick.
@@ -148,7 +161,9 @@ class _Found:
     window: int
     #: The element and its definition: pages with a common base or component find it repeatedly.
     key: tuple[Any, ...]
-    rect: Rect | None
+    rect: Rect | None = None
+    #: Where the window was then.
+    anchor: Rect | None = None
 
 
 class PageBoxes:
@@ -214,10 +229,13 @@ class PageBoxes:
         turn: int,
         pictures: dict[int, Picture | None],
         on_open: Callable[[tuple[str, ...]], None] | None = None,
+        on_moved: Callable[[], None] = lambda: None,
     ) -> bool:
         """Replace the boxes of these windows (``None``: take them away) and of no others.
 
-        ``on_open`` gets the names of a box that was Ctrl+Clicked, and must return at once.
+        ``on_open`` gets the names of a box that was Ctrl+Clicked. ``on_moved`` is called when a
+        window has settled at another place or size than its boxes were drawn for. Both must return
+        at once.
         """
         from wintestkit.engine.overlay import BoxesOverlay
 
@@ -229,8 +247,7 @@ class PageBoxes:
                 if picture is not None:
                     if window not in self._overlays:
                         self._overlays[window] = BoxesOverlay()
-                    # The bounds are read again soon in any case, also after the window moved.
-                    self._overlays[window].show(picture, lambda: None, on_open)
+                    self._overlays[window].show(picture, on_moved, on_open)
             return True
 
     def windows(self) -> set[int]:
@@ -255,6 +272,10 @@ class _Watch:
     pages: Sequence[PageElements]
     on_changed: Callable[[BoxesState], None]
     on_open: OnOpen
+    #: The pages that were open when their elements were last looked for.
+    _there: list[PageElements] = field(default_factory=list[PageElements])
+    #: The open pages have just changed, and may still be filling with elements.
+    _opening: bool = False
     _found: list[_Found] = field(default_factory=list["_Found"])
     #: The elements that have a box, by name; replaced as a whole, for the thread of a click.
     _boxed: dict[str, TargetElement] = field(default_factory=dict[str, "TargetElement"])
@@ -263,8 +284,21 @@ class _Watch:
     _told: BoxesState | None = None
     #: The application did not answer the last look or read: how long that took means nothing.
     _unanswered: bool = False
-    _client: InspectorClient | None = None
-    _waiter: EventWaiter | None = None
+    #: Seconds until the next read of the bounds, and how long the last one took.
+    _pause: float = field(default_factory=lambda: FOLLOW)
+    _read_took: float = 0.0
+    #: When the bounds were last read.
+    _read_at: float = field(default_factory=time.monotonic)
+    #: When someone last used the application or a box moved, and when a change was last reported.
+    _active: float = field(default_factory=time.monotonic)
+    _heard: float = 0.0
+    #: Set by the overlay once its window has settled at another place or size.
+    _settled: threading.Event = field(default_factory=threading.Event)
+    #: A window moved while the bounds in it were read, so some of them are wrong.
+    _mixed: bool = False
+    #: The processes of the application, and its companions.
+    _processes: frozenset[int] = frozenset()
+    _changes: ChangeListener = field(default_factory=lambda: _change_listener())
 
     def run(self) -> None:
         from wintestkit import runtime
@@ -275,6 +309,7 @@ class _Watch:
             ensure_com_initialized()
             with runtime.config_scope(self.cfg):
                 processes = set(self.app.pids)
+                there: list[PageElements] | None = None
                 before = 0.0
                 while self._current():
                     # Not the same application started again: whoever starts it may want to
@@ -282,19 +317,18 @@ class _Watch:
                     if processes.isdisjoint(self.app.pids):
                         raise AppNotRunningError(CLOSED)
                     started = time.monotonic()
-                    self._look()
+                    self._look(there)
                     now = time.monotonic() - started
                     # One slow look means nothing: the first also attaches to the application.
                     usual, before = min(before, now), 0.0 if self._unanswered else now
-                    self._follow(usual)
+                    there = self._follow(usual)
         except AppNotRunningError:
             self._clear(CLOSED)
         except Exception as exc:
             log.exception("The boxes of the open page stopped")
             self._clear(str(exc))
         finally:
-            if self._waiter is not None:
-                self._waiter.close()
+            self._changes.close()
 
     def _current(self) -> bool:
         return self.boxes.is_current(self.turn)
@@ -311,17 +345,16 @@ class _Watch:
 
     # -- finding the elements -------------------------------------------------------------------
 
-    def _look(self) -> None:
-        """Find the open pages and their elements, and draw them."""
-        from wintestkit.engine.diagnose import quiet_diagnostics
-        from wintestkit.engine.resolve import shared_missing_scopes, shared_windows
+    def _look(self, there: list[PageElements] | None = None) -> None:
+        """Find the elements of the open pages, and draw them; ``there``: the pages, if known."""
         from wintestkit.errors import AppNotRunningError, WtkError
 
-        self._listen()
         self._unanswered = False
+        had = {element.key for element in self._found}
         try:
-            with shared_missing_scopes(), shared_windows(), quiet_diagnostics():
-                found = self._find()
+            with _looking():
+                there = self._open_pages() if there is None else there
+                found = None if there is None else self._find(there)
         except AppNotRunningError:
             raise
         except WtkError as exc:
@@ -331,24 +364,37 @@ class _Watch:
             if not self._drawn:
                 self._tell(BoxesState(message=_BUSY if self._unanswered else str(exc)))
             return
-        if found is None:
+        if there is None or found is None:
             return
-        self._found = []
-        states: list[PageState] = []
-        seen: set[tuple[Any, ...]] = set()
-        # An element that several pages share is named after the page that shows the most.
-        for page, elements in sorted(found, key=lambda each: -_visible(each[1])):
-            new = [element for element in elements if element.key not in seen]
-            seen.update(element.key for element in elements)
-            self._found += new
-            if _visible(new):
-                shown = {each.name.split("[")[0] for each in elements if each.rect is not None}
-                states.append(PageState(page.page.__qualname__, len(page.names), len(shown)))
+        found.sort(key=lambda each: -_visible(each[1]))
+        groups = self._arrange([elements for _, elements in found])
         if self._draw():
+            states: list[PageState] = []
+            for (page, elements), new in zip(found, groups, strict=True):
+                if _visible(new):
+                    shown = {each.name.split("[")[0] for each in elements if each.rect is not None}
+                    states.append(PageState(page.page.__qualname__, len(page.names), len(shown)))
             self._tell(BoxesState(tuple(states)))
+        other, more = there != self._there, not had.issuperset(each.key for each in self._found)
+        if other or more:
+            self._active = time.monotonic()
+        self._there, self._opening = there, other or (self._opening and more)
 
-    def _find(self) -> list[tuple[PageElements, list[_Found]]] | None:
-        """The elements of every open page; ``None`` once another request has taken over."""
+    def _arrange(self, groups: Sequence[list[_Found]]) -> list[list[_Found]]:
+        """Box these elements, each once: in the first group that has it. Returns what is left.
+
+        An element that several pages share is named after the page of that group.
+        """
+        seen: set[tuple[Any, ...]] = set()
+        left: list[list[_Found]] = []
+        for elements in groups:
+            left.append([element for element in elements if element.key not in seen])
+            seen.update(element.key for element in elements)
+        self._found = list(chain(*left))
+        return left
+
+    def _open_pages(self) -> list[PageElements] | None:
+        """The pages that are open now; ``None`` once another request has taken over."""
         from wintestkit.targets import is_open, presence_anchor, undecided_presence
 
         there: list[PageElements] = []
@@ -360,13 +406,29 @@ class _Watch:
                 continue
             if self._skipping_unreadable(partial(is_open, self.app, page.page, anchor)):
                 there.append(page)
+        self._listen()  # looking has attached to the processes that the pages are in
         # A page comes before the pages it extends. What it found is not looked for again for them:
         # only what it can't reach is left, such as a toolbar outside the page's own root.
         there.sort(key=lambda page: -len(page.page.__mro__))
+        return there
+
+    def _find(
+        self, there: Sequence[PageElements]
+    ) -> list[tuple[PageElements, list[_Found]]] | None:
+        """The elements of these pages; ``None`` once another request has taken over.
+
+        What is found is drawn while it goes on, the pages that have just opened first.
+        """
+        before = self._found
+        # The boxes of the request before this one stay until all of the new ones are there.
+        gradually = self._told is not None or not self.boxes.windows()
+        if there != self._there:
+            self._pause = SOON  # the first boxes of the page that opened show that it was noticed
         found: list[tuple[PageElements, dict[_Declared, list[_Found]]]] = []
-        for page in there:
+        for page in sorted(there, key=lambda page: page in self._there):
             extending = [each for other, each in found if issubclass(other.page, page.page)]
             elements: dict[_Declared, list[_Found]] = {}
+            found.append((page, elements))
             for name in page.names:
                 if not self._current():
                     return None
@@ -374,7 +436,10 @@ class _Watch:
                 declared, matches = self._skipping_unreadable(look) or (None, [])
                 if declared is not None and matches:
                     elements[declared] = matches
-            found.append((page, elements))
+                if gradually and time.monotonic() - self._read_at >= self._pause * self._calm():
+                    so_far = [list(chain(*each.values())) for _, each in found]
+                    self._arrange([*sorted(so_far, key=lambda each: -_visible(each)), before])
+                    self._read_again()
         return [(page, list(chain(*elements.values()))) for page, elements in found]
 
     def _skipping_unreadable[T](self, read: Callable[[], T]) -> T | None:
@@ -396,7 +461,6 @@ class _Watch:
     ) -> tuple[_Declared, list[_Found]]:
         """What a name declares, and its elements: one, or every match of a collection."""
         from wintestkit.backends.element import WpfElement
-        from wintestkit.engine.highlight import bounds
         from wintestkit.engine.resolve import resolve_window
         from wintestkit.model import BoundElements, scope_window
         from wintestkit.uia import win32
@@ -419,59 +483,101 @@ class _Watch:
                 handle = resolve_window(self.app, window).native_window_handle
             title = f"{page.__qualname__}.{name}" + (f"[{index}]" if many else "")
             key = (*identity, id(bound.definition))
-            root = win32.root_window(handle)
-            found.append(_Found(title, element, root, key, bounds(element)))
+            one = _Found(title, element, win32.root_window(handle), key)
+            self._measure(one, element)
+            found.append(one)
         return declared, found
 
     # -- keeping the boxes right ----------------------------------------------------------------
 
-    def _follow(self, took: float) -> None:
-        """Read the bounds again and again until it is time to look for the page again.
+    def _follow(self, took: float) -> list[PageElements] | None:
+        """Read the bounds again and again until it is time to look for the elements again.
 
-        ``took`` is how long a look usually takes.
+        ``took`` is how long a look usually takes. Returns the open pages when others have opened.
         """
+        from wintestkit.errors import AppNotRunningError, WtkError
+
         looked = time.monotonic()
-        due = looked + (RETRY if self._unanswered else max(LOOK_AGAIN, LOOK_SHARE * took))
-        changed = False
-        pause, before = FOLLOW, 0.0
-        while self._current() and time.monotonic() < due:
-            changed |= self._wait(pause)
+        usual = RETRY if self._unanswered else max(LOOK_AGAIN, LOOK_SHARE * took)
+        gap = LOOK_GAP if self._opening else max(LOOK_GAP, LOOK_GAP_SHARE * took)
+        # A page that has just opened is looked at once more: it may still have been filling.
+        changed, ask = self._opening, False
+        ask_from = 0.0
+        while self._current():
+            if self._wait():
+                changed = ask = True
             if not self._current():
-                return
-            started = time.monotonic()
-            changed |= self._read_again()
-            now = time.monotonic() - started
-            # One slow read is an application that was busy for a moment, not a large page.
-            pause = RETRY if self._unanswered else max(FOLLOW, FOLLOW_SHARE * min(before, now))
-            before = 0.0 if self._unanswered else now
-            if changed:
-                due = min(due, looked + max(LOOK_GAP, LOOK_GAP_SHARE * took))
+                return None
+            if self._read_again():
+                changed = ask = True
+            if ask and time.monotonic() >= ask_from:
+                # Which pages are open is known much sooner than where all their elements are.
+                started = time.monotonic()
+                try:
+                    with _looking():
+                        there = self._open_pages()
+                except AppNotRunningError:
+                    raise
+                except WtkError as exc:
+                    log.debug("The open pages could not be looked for: %s", exc)
+                    self._unanswered, there = _is_busy(exc), self._there
+                if there != self._there:
+                    return there
+                ask = False
+                now = time.monotonic()
+                ask_from = now + max(LOOK_GAP, FOLLOW_SHARE * (now - started)) * self._calm()
+            # Without any box there is little to look for, and more to wait for.
+            calm = self._calm() if self._found else 1
+            if time.monotonic() >= looked + (min(gap, usual) if changed else usual) * calm:
+                return None
+        return None
 
     def _read_again(self) -> bool:
         """Move the boxes to where their elements are now; whether any has left the screen."""
-        from wintestkit.engine.highlight import bounds
         from wintestkit.errors import is_stale
         from wintestkit.uia import win32
 
-        left = self._unanswered = False
+        left = self._unanswered = self._mixed = False
+        started = time.monotonic()
         for found in self._found:
             if not self._current():
                 return False
             if win32.IsIconic(found.window):
                 continue  # it has no bounds now, and its boxes are hidden with it
+            had = found.rect
             try:
-                gone = not win32.IsWindow(found.window)
-                rect = None if gone else bounds(found.element.as_live())
+                if win32.IsWindow(found.window):
+                    self._measure(found, found.element.as_live())
+                else:
+                    found.rect = None
             except Exception as exc:
                 if not is_stale(exc):
                     log.debug("The bounds could not be read again: %s", exc)
                     self._unanswered = True
-                    return left
-                rect = None
-            left |= found.rect is not None and rect is None
-            found.rect = rect
-        self._draw()
+                    break
+                found.rect = None
+            left |= had is not None and found.rect is None
+            if had != found.rect:
+                self._active = time.monotonic()
+        else:
+            self._draw()
+        self._read_at = time.monotonic()
+        took = self._read_at - started
+        # One slow read is an application that was busy for a moment, not a large page.
+        share = FOLLOW_SHARE * min(self._read_took, took)
+        self._pause = RETRY if self._unanswered else max(FOLLOW, share)
+        self._read_took = 0.0 if self._unanswered else took
         return left
+
+    def _measure(self, found: _Found, element: TargetElement) -> None:
+        """Read where an element is, and where its window is meanwhile."""
+        from wintestkit.engine.highlight import bounds
+        from wintestkit.uia import win32
+
+        before = win32.window_rect(found.window)
+        rect = bounds(element)
+        found.rect, found.anchor = rect, win32.window_rect(found.window)
+        self._mixed |= found.anchor != before
 
     def _draw(self) -> bool:
         """Draw the windows whose boxes have changed; ``False`` once another request took over."""
@@ -479,26 +585,79 @@ class _Watch:
         from wintestkit.engine.overlay import draw_boxes
         from wintestkit.uia import win32
 
-        levels: dict[int, list[Level]] = {}
+        inside: dict[int, list[tuple[_Found, Rect]]] = {}
         for found in self._found:
             if found.rect is not None:
-                level = Level(Name(found.name), found.rect, node_id=found.name)
-                levels.setdefault(found.window, []).append(level)
+                inside.setdefault(found.window, []).append((found, found.rect))
         self._boxed = {each.name: each.element for each in self._found if each.rect is not None}
         # Also the windows that only the request before this one had boxes in.
-        pictures: dict[int, Picture | None] = dict.fromkeys(self.boxes.windows() - levels.keys())
+        pictures: dict[int, Picture | None] = dict.fromkeys(self.boxes.windows() - inside.keys())
         drawn: dict[int, tuple[Rect, list[Level]]] = {}
-        for window, inside in levels.items():
+        for window, elements in inside.items():
             anchor = win32.window_rect(window)
             if anchor is None:
                 pictures[window] = None
                 continue
-            drawn[window] = (anchor, inside)
-            if self._drawn.get(window) != drawn[window] and not win32.IsIconic(window):
+            places = [_moved(rect, found.anchor, anchor) for found, rect in elements]
+            if win32.IsIconic(window) or None in places:
+                # Its overlay hides until it has its size back, and otherwise reports a new one.
+                if window in self._drawn:
+                    drawn[window] = self._drawn[window]
+                continue
+            levels = [
+                Level(Name(found.name), place, node_id=found.name)
+                for (found, _), place in zip(elements, places, strict=True)
+                if place is not None
+            ]
+            drawn[window] = (anchor, levels)
+            if self._drawn.get(window) != drawn[window]:
                 color = self.cfg.highlight_color
-                pictures[window] = draw_boxes(inside, window, anchor, _THICKNESS, page_color=color)
+                pictures[window] = draw_boxes(levels, window, anchor, _THICKNESS, page_color=color)
         self._drawn = drawn
-        return self.boxes.draw(self.turn, pictures, self._clicked)
+        return self.boxes.draw(self.turn, pictures, self._clicked, self._settled.set)
+
+    # -- when to do so --------------------------------------------------------------------------
+
+    def _wait(self) -> bool:
+        """Wait until the bounds are to be read again; whether a change was reported meanwhile.
+
+        The first change after a while is answered at once. More of them are not: one is seldom
+        alone, and reading after each would keep the application busy.
+        """
+        started, first = time.monotonic(), None
+        changed = False
+        while self._current() and not self._settled.is_set():
+            now = time.monotonic()
+            due = started + self._pause * self._calm() * (0.5 if changed else 1)
+            if first is not None:
+                due = min(due, first + SOON)
+            if self._mixed:
+                due = min(due, started + UNMIX)
+            if now >= due:
+                break
+            if self._changes.wait(min(_TICK, due - now)):
+                now = time.monotonic()
+                if now - self._heard >= QUIET:
+                    first = now
+                self._heard, changed = now, True
+        self._settled.clear()
+        return changed
+
+    def _calm(self) -> float:
+        """How many times longer than usual to wait: the longer nothing happens, the more."""
+        from wintestkit.uia import win32
+
+        now = time.monotonic()
+        if win32.seconds_since_input() < AWAKE and win32.has_attention(self._processes):
+            self._active = now
+        return min(CALMEST, max(1.0, (now - self._active) / AWAKE))
+
+    def _listen(self) -> None:
+        """Hear of the changes that the inspectors attached to the application now report."""
+        from wintestkit import runtime
+
+        self._processes = frozenset([*self.app.pids, *self.app.companion_pids])
+        self._changes.listen_to(runtime.inspector_sessions().clients_for_pids(set(self._processes)))
 
     # -- opening an element ---------------------------------------------------------------------
 
@@ -519,39 +678,28 @@ class _Watch:
         with runtime.config_scope(self.cfg):
             self.on_open(name, element)
 
-    # -- hearing of changes ---------------------------------------------------------------------
 
-    def _listen(self) -> None:
-        """Hear of the application's changes from the inspector attached to it now, if any."""
-        from wintestkit import runtime
-        from wintestkit.inspector.event_waiter import EventWaiter
+@contextlib.contextmanager
+def _looking() -> Generator[None]:
+    """For looking at many elements in a row: share what they have in common, explain no miss."""
+    from wintestkit.engine.diagnose import quiet_diagnostics
+    from wintestkit.engine.resolve import shared_missing_scopes, shared_windows
 
-        clients = runtime.inspector_sessions().clients_for_pids(set(self.app.pids))
-        client = clients[0] if clients else None
-        if client is self._client:
-            return
-        if self._waiter is not None:
-            self._waiter.close()
-        self._client = client
-        # Its own subscription: a shared one would take events from a wait that needs them.
-        kinds = {"treeChanged", "windowOpened", "windowClosed"}
-        self._waiter = EventWaiter(client, kinds) if client is not None else None
+    with shared_missing_scopes(), shared_windows(), quiet_diagnostics():
+        yield
 
-    def _wait(self, seconds: float) -> bool:
-        """Wait, or until the application changes; whether it did."""
-        from wintestkit.errors import InspectorError
 
-        started = time.monotonic()
-        changed = False
-        if self._waiter is not None:
-            try:
-                changed = self._waiter.wait(seconds, fallback=seconds) != "timeout"
-            except InspectorError:
-                log.debug("No change events", exc_info=True)
-        # One change is seldom alone, and reading after each would keep the application busy.
-        least = seconds / 2 if changed else seconds
-        time.sleep(max(0.0, started + least - time.monotonic()))
-        return changed
+def _change_listener() -> ChangeListener:
+    from wintestkit.inspector.change_listener import ChangeListener
+
+    return ChangeListener()
+
+
+def _moved(rect: Rect, anchor: Rect | None, to: Rect) -> Rect | None:
+    """Where ``rect`` is now that its window has moved; ``None`` if the window changed size."""
+    if anchor is None or (anchor.width, anchor.height) != (to.width, to.height):
+        return None
+    return replace(rect, left=rect.left + to.left - anchor.left, top=rect.top + to.top - anchor.top)
 
 
 def _visible(elements: Sequence[_Found]) -> int:

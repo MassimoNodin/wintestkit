@@ -311,6 +311,33 @@ def test_a_ctrl_click_in_a_box_opens_it_and_other_clicks_reach_the_application(
     assert opened == [("Login.ok",)]
 
 
+def test_boxes_are_above_a_window_that_is_always_on_top(window: int) -> None:
+    keep_place = win32.SWP_NOMOVE | win32.SWP_NOSIZE | win32.SWP_NOACTIVATE
+    win32.SetWindowPos(window, win32.HWND_TOPMOST, 0, 0, 0, 0, keep_place)
+    with BoxesOverlay() as boxes:
+        boxes.show(picture(window), lambda: None)
+        assert int(win32.GetWindow(window, win32.GW_HWNDPREV) or 0) == boxes.hwnd
+        # A second, hidden window for text input would be put there instead.
+        owners = map(win32.window_owner, win32.top_level_windows(visible_only=False))
+        assert boxes.hwnd not in owners
+        win32.SetWindowPos(window, win32.HWND_NOTOPMOST, 0, 0, 0, 0, keep_place)
+        style = lambda: int(win32.GetWindowLongW(boxes.hwnd, win32.GWL_EXSTYLE))  # noqa: E731
+        wait_until(lambda: not style() & win32.WS_EX_TOPMOST)
+        assert int(win32.GetWindow(window, win32.GW_HWNDPREV) or 0) == boxes.hwnd
+
+
+def test_every_settled_move_is_reported_until_the_boxes_are_drawn_again(window: int) -> None:
+    moved = threading.Event()
+    keep_size = win32.SWP_NOSIZE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE
+    with BoxesOverlay() as boxes:
+        boxes.show(picture(window), moved.set)
+        for left in (360, 420):
+            win32.SetWindowPos(window, None, left, 280, 0, 0, keep_size)
+            assert moved.wait(5)
+            moved.clear()
+        assert not moved.wait(0.5)  # once for each place
+
+
 def test_two_kinds_of_boxes_share_the_place_above_their_window(
     window: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:

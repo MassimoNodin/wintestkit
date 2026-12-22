@@ -191,6 +191,9 @@ class _OverlayWindow:
         self._thread_id = win32.GetCurrentThreadId()
         hinstance = win32.GetModuleHandleW(None)
         registered = False
+        # With text input the window gets a hidden second one, and Windows then puts only that one
+        # above a window that is always on top.
+        win32.ImmDisableIME(0)
         try:
             wndclass = win32.WNDCLASSEXW()
             wndclass.cbSize = ctypes.sizeof(win32.WNDCLASSEXW)
@@ -486,7 +489,7 @@ class BoxesOverlay(_OverlayWindow):
         on_moved: Callable[[], None],
         on_open: Callable[[tuple[str, ...]], None] | None = None,
     ) -> None:
-        """Draw ``picture``; ``on_moved`` is called once its window has settled elsewhere.
+        """Draw ``picture``; ``on_moved`` is called each time its window has settled elsewhere.
 
         ``on_open`` gets the ids of the box that was Ctrl+Clicked, when its label shows on hover.
         Both run on the overlay's thread, so they must return at once.
@@ -621,6 +624,7 @@ class BoxesOverlay(_OverlayWindow):
             return
         if position != self._position:
             self._position, self._position_since = position, time.monotonic()
+            self._asked = False  # what is being read since the last call may be out of date
         anchor = picture.anchor
         # The boxes move with the window, but a new size lays its content out again.
         same_size = (position.width, position.height) == (anchor.width, anchor.height)
