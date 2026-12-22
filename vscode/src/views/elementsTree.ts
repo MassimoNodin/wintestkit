@@ -299,7 +299,14 @@ export class ElementsTree implements vscode.Disposable {
   }
   private async perform(action: NavigationAction, id: string): Promise<void> {
     const node = findNode(this.sectionNodes(), id);
-    if (!node || !actionsFor(node).includes(action)) return;
+    if (!node || !actionsFor(node, this.statusOf(node)).includes(action)) return;
+    if (action === "findInSpy") {
+      if (!node.file || !node.qualname) return;
+      // A component's row under a page that was checked stands for the one that page mounts.
+      const target = this.checks.scopedEntries.get(node.id)?.checkedAs ?? { file: node.file, qualname: node.qualname };
+      await vscode.commands.executeCommand("wintestkit.spy.revealDefinition", target);
+      return;
+    }
     if (action === "highlight" || action === "check") {
       if (!node.file || !node.qualname) return;
       await vscode.commands.executeCommand(

@@ -1110,6 +1110,8 @@ export interface ProtocolContracts {
   ElementHighlightParams?: ElementHighlightParams;
   ElementHighlightResult?: ElementHighlightResult;
   ElementInfo?: ElementInfo;
+  ElementLocateParams?: ElementLocateParams;
+  ElementLocateResult?: ElementLocateResult;
   ElementResult?: ElementResult;
   ElementState?: ElementState;
   ErrorInfo?: ErrorInfo;
@@ -2403,7 +2405,44 @@ export interface ElementCheckResult {
   actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
+  node?: NodeInfo;
   durationMs: number;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "NodeInfo".
+ */
+export interface NodeInfo {
+  nodeId: string;
+  info: ElementInfo;
+  hasChildren: boolean;
+  source?: "wpf" | "winforms" | "uia";
+  identity?: {
+    type: string;
+    xName?: string;
+    automationId?: string;
+    siblingIndex?: number;
+  };
+  /**
+   * Hosted adapter position among same-class sibling windows.
+   */
+  adapterIndex?: number;
+  /**
+   * WPF label text excluding values rendered with ToString.
+   */
+  wpfNameText?: string;
+  /**
+   * The wpf:Text of a WPF object, the text a label step selects by; absent when it cannot be read. For a window node it is the window title.
+   */
+  wpfText?: string;
+  /**
+   * The wpf:Ordinal of a WPF object: its 1-based place among the object-tree siblings of the same type.
+   */
+  wpfOrdinal?: number;
+  /**
+   * A WPF window row: a window node whose only child is the root visual. identity describes that root visual (its type and x:Name), wpfText is the window title.
+   */
+  windowNode?: true;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2424,6 +2463,31 @@ export interface ElementHighlightResult {
   actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
+  node?: NodeInfo;
+  durationMs: number;
+}
+/**
+ * Resolves a definition like element.check, without saving a picture, and adds node to the result: the Spy tree's row for the element, when it was found. tree is the tree the Spy shows.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "ElementLocateParams".
+ */
+export interface ElementLocateParams {
+  file: string;
+  qualname: string;
+  tree?: "visual" | "logical" | "objects";
+}
+export interface ElementLocateResult {
+  status: "found" | "not_found" | "ambiguous" | "error" | "not_responding";
+  element?: ElementInfo;
+  diagnostic?: Diagnostic;
+  message?: string;
+  code?: string;
+  hint?: string;
+  actions?: string[];
+  outlinedAncestor?: string;
+  outlinedTarget?: string;
+  node?: NodeInfo;
   durationMs: number;
 }
 /**
@@ -2440,6 +2504,7 @@ export interface ElementResult {
   actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
+  node?: NodeInfo;
   durationMs: number;
 }
 /**
@@ -2754,42 +2819,6 @@ export interface InspectChildrenParams {
    * Continuation token from the preceding page.
    */
   pageToken?: string;
-}
-/**
- * This interface was referenced by `ProtocolContracts`'s JSON-Schema
- * via the `definition` "NodeInfo".
- */
-export interface NodeInfo {
-  nodeId: string;
-  info: ElementInfo;
-  hasChildren: boolean;
-  source?: "wpf" | "winforms" | "uia";
-  identity?: {
-    type: string;
-    xName?: string;
-    automationId?: string;
-    siblingIndex?: number;
-  };
-  /**
-   * Hosted adapter position among same-class sibling windows.
-   */
-  adapterIndex?: number;
-  /**
-   * WPF label text excluding values rendered with ToString.
-   */
-  wpfNameText?: string;
-  /**
-   * The wpf:Text of a WPF object, the text a label step selects by; absent when it cannot be read. For a window node it is the window title.
-   */
-  wpfText?: string;
-  /**
-   * The wpf:Ordinal of a WPF object: its 1-based place among the object-tree siblings of the same type.
-   */
-  wpfOrdinal?: number;
-  /**
-   * A WPF window row: a window node whose only child is the root visual. identity describes that root visual (its type and x:Name), wpfText is the window title.
-   */
-  windowNode?: true;
 }
 export interface ManagedProcessIdentity {
   pid: number;
@@ -5303,6 +5332,7 @@ export interface ElementResult1 {
   actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
+  node?: NodeInfo;
   durationMs: number;
 }
 /**
@@ -5319,6 +5349,24 @@ export interface ElementResult2 {
   actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
+  node?: NodeInfo;
+  durationMs: number;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "ElementLocateResult".
+ */
+export interface ElementResult3 {
+  status: "found" | "not_found" | "ambiguous" | "error" | "not_responding";
+  element?: ElementInfo;
+  diagnostic?: Diagnostic;
+  message?: string;
+  code?: string;
+  hint?: string;
+  actions?: string[];
+  outlinedAncestor?: string;
+  outlinedTarget?: string;
+  node?: NodeInfo;
   durationMs: number;
 }
 /**

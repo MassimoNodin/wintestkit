@@ -132,6 +132,11 @@ def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: 
             {"file": "page.py", "qualname": "Main.ok"},
             "ElementCheckResult",
         ),
+        (
+            "element.locate",
+            {"file": "page.py", "qualname": "Main.ok", "tree": "objects"},
+            "ElementLocateResult",
+        ),
         ("inspect.roots", {}, "InspectRootsResult"),
         ("inspect.refresh", {}, "InspectRefreshResult"),
         ("inspect.children", {"nodeId": node["nodeId"]}, "InspectChildrenResult"),

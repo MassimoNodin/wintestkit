@@ -401,7 +401,7 @@ export class HighlightCommands implements vscode.Disposable {
         // element would also mark the same component under every other page that mounts it.
         if (!own) {
           scoped.set(nodeId, { ...checked, qualname: located.element.qualname });
-          scopedEntries.set(nodeId, { ...located, result: checked });
+          scopedEntries.set(nodeId, { ...located, result: checked, checkedAs: { file: page.file, qualname: resultName } });
         }
         else if (this.checks.setFeedback(located, "check", checked, pendingStatus))
           this.checks.set({ ...located, result: checked });

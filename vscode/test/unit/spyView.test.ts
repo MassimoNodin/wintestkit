@@ -38,7 +38,11 @@ const mocks = vi.hoisted(() => ({
   projectListeners: [] as Array<() => void>,
   openDocument: vi.fn((uri: unknown) => Promise.resolve({ uri })),
   showDocument: vi.fn(() => Promise.resolve(undefined)),
+  recover: vi.fn(() => Promise.resolve(false)),
+  failure: vi.fn(() => Promise.resolve()),
 }));
+vi.mock("../../src/editor/appRecovery", () => ({ recoverStoppedApp: mocks.recover }));
+vi.mock("../../src/plainFailure", () => ({ plainFailure: mocks.failure }));
 vi.mock("../../src/spy/appIcons", () => ({
   readApplicationIcons: mocks.icons,
 }));
@@ -2195,6 +2199,104 @@ describe("Spy view bridge", () => {
     fixture.receive({ type: "refreshChildren", nodeId: "root", revision: refresh!.revision });
     await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "childrenDiff", nodeId: "root", blocked: expect.any(Object) })));
     fixture.provider.dispose();
+  });
+  describe("Find in Spy", () => {
+    const target = { file: "C:/demo/pages/main.py", qualname: "MainPage.save" };
+    const root = { nodeId: "root", hasChildren: true, info: { name: "Main", controlType: "Window", processId: 42 } };
+    const save = { nodeId: "save", hasChildren: false, info: { name: "Save", controlType: "Button", processId: 42 } };
+    const setup = async (locate: () => unknown) => {
+      mocks.request.mockImplementation(async (method: string) => {
+        if (method === "inspect.refresh") return { nodes: [root], status: { running: true, pids: [42] } };
+        if (method === "inspect.roots") return [root];
+        if (method === "inspect.children") return [save];
+        if (method === "element.locate") return locate();
+        if (method === "inspect.properties") return { info: save.info, properties: {}, ancestors: [root] };
+        if (method === "inspect.definitions") return { definitions: [], errors: [], pageCount: 0 };
+        return undefined;
+      });
+      const fixture = await create();
+      const projects = (fixture.provider as unknown as { projects: { all: unknown[]; projectFor: () => unknown } }).projects;
+      projects.projectFor = () => projects.all[0];
+      const find = () => Promise.resolve(mocks.commands.get("wintestkit.spy.revealDefinition")!(target));
+      const selected = () => fixture.sent.filter((message) => message.type === "selected");
+      const methods = () => mocks.request.mock.calls.map(([method]) => method as string);
+      return { ...fixture, find, selected, methods };
+    };
+    it("opens the Spy, waits for its tree and selects the element the definition finds", async () => {
+      const spy = await setup(() => ({ status: "found", durationMs: 1, node: save }));
+      const finding = spy.find();
+      await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("wintestkit.spy.focus"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // A webview that has just opened reloads its tree, which would drop an earlier selection.
+      expect(spy.methods()).not.toContain("element.locate");
+      spy.receive({ type: "ready" });
+      await finding;
+      expect(mocks.request).toHaveBeenCalledWith("element.locate", { ...target, tree: "objects" });
+      expect(spy.methods().indexOf("inspect.refresh")).toBeLessThan(spy.methods().indexOf("element.locate"));
+      expect(spy.selected()).toEqual([expect.objectContaining({ nodeId: "save", treeNodeId: "save", revealNote: undefined })]);
+      await vi.waitFor(() => expect(spy.methods()).toContain("inspect.definitions"));
+      // Nothing was clicked in the app, so a lost object is never looked for at a point.
+      expect((spy.provider as unknown as { pickedPoint?: unknown }).pickedPoint).toBeUndefined();
+      expect(mocks.information).not.toHaveBeenCalled();
+      spy.provider.dispose();
+    });
+    it("keeps a loaded tree in place", async () => {
+      const spy = await setup(() => ({ status: "found", durationMs: 1, node: save }));
+      spy.receive({ type: "ready" });
+      await spy.find();
+      await spy.find();
+      expect(spy.methods().filter((method) => method === "inspect.refresh")).toHaveLength(1);
+      expect(spy.selected()).toHaveLength(2);
+      expect(spy.sent.filter((message) => message.type === "roots")).toHaveLength(1);
+      spy.provider.dispose();
+    });
+    it.each([
+      ["not_found", "MainPage.save isn't on screen now."],
+      ["ambiguous", "Found more than one match for MainPage.save."],
+      ["not_responding", "The app isn't responding. Try again when it does."],
+      ["error", "Couldn't find MainPage.save in the app. Check it again."],
+    ])("says so when the element is %s now", async (status, message) => {
+      const spy = await setup(() => ({ status, durationMs: 1 }));
+      spy.receive({ type: "ready" });
+      await spy.find();
+      expect(mocks.warning).toHaveBeenCalledExactlyOnceWith(message);
+      expect(spy.selected()).toHaveLength(0);
+      spy.provider.dispose();
+    });
+    it("leaves an object selected meanwhile alone", async () => {
+      let finish!: (value: unknown) => void;
+      const spy = await setup(() => new Promise((resolve) => { finish = resolve; }));
+      spy.receive({ type: "ready" });
+      const finding = spy.find();
+      await vi.waitFor(() => expect(spy.methods()).toContain("element.locate"));
+      spy.receive({ type: "select", nodeId: "other" });
+      finish({ status: "found", durationMs: 1, node: save });
+      await finding;
+      await vi.waitFor(() => expect(spy.selected()).toHaveLength(1));
+      expect(spy.selected()[0]).toMatchObject({ nodeId: "other" });
+      spy.provider.dispose();
+    });
+    it("offers to start a stopped app, then looks once more", async () => {
+      let running = false;
+      mocks.recover.mockImplementationOnce(async () => (running = true));
+      const spy = await setup(() => {
+        if (!running) throw new RpcError(-32002, "not running");
+        return { status: "found", durationMs: 1, node: save };
+      });
+      spy.receive({ type: "ready" });
+      await spy.find();
+      expect(mocks.recover).toHaveBeenCalledTimes(1);
+      expect(spy.selected()).toHaveLength(1);
+      expect(mocks.failure).not.toHaveBeenCalled();
+      spy.provider.dispose();
+    });
+    it("asks for an update when the project's package can't do it", async () => {
+      const spy = await setup(() => { throw new RpcError(-32601, "method not found"); });
+      spy.receive({ type: "ready" });
+      await spy.find();
+      expect(mocks.failure).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Update WinTestKit"), expect.any(RpcError), expect.anything());
+      spy.provider.dispose();
+    });
   });
   describe("picked object replacement", () => {
     const oldNode = { nodeId: "old", info: { name: "Save", controlType: "Button", processId: 42 } };

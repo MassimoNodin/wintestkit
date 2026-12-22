@@ -7,6 +7,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Find in Spy:** once a check has found an element, its row in the **Page Tree** has **Find in Spy** next to **Highlight** and **Check**. It opens the Spy with that element selected in the tree. It needs this version of the `wintestkit` package in the project's Python environment.
 - **Spy tree icons:** the app under test has its tick again and a companion app its link icon, in place of the words. An object that your pages define has a small Python logo; its tooltip names the definition.
 - **Unused definitions:** **Find unused definitions** checks every definition. Before, it stopped after the first 300 in each project.
 

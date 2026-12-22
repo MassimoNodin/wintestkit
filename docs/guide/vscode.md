@@ -206,6 +206,10 @@ A **Page Tree | Flows** control switches the list, and the selected tab is remem
   application, shows a spinner while it runs and a pass or fail icon afterwards, and reports an
   exception as a failed run. Flows that need other arguments have no Run button.
 
+Once **Check**, **Check all** or **Highlight** has found an element, its row also has **Find in Spy** (**Spy** in a narrow sidebar). It opens the Spy
+with that element selected in the tree. The element is looked up again in the running app, so if it is no longer on
+screen a message says so. For a component's row under a page you checked, it is the one that page mounts.
+
 The search box below the buttons searches names in each tab separately. Matching rows keep their
 contents, and rows above a match open while searching. Press Escape to clear the search. Search
 works together with the Open and Unused filters.

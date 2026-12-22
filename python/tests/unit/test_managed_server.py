@@ -2387,3 +2387,65 @@ def test_managed_read_passes_indexer_arguments(managed_server: Any) -> None:
         assert "result" in response, method
         calls = [call for call in client.calls if call[0] == "read"]
         assert calls[-1][1][2][0][0].to_json() == segment, method
+
+
+def test_locate_describes_a_resolved_object_as_its_tree_row(
+    managed_server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, _, client = managed_server
+    monkeypatch.setattr(WpfElement, "state", lambda self: SimpleNamespace(window_handle=7))
+    monkeypatch.setattr(WpfElement, "_get_state", lambda self: SimpleNamespace(window_handle=7))
+    node_id = _managed_node_id(REF)
+    # A parent from an earlier tree kind may be wrong now; inspect.properties finds it again.
+    server._wpf_parents[node_id] = "old-parent"
+    node = server._tree_node(WpfElement(client, client.owned(REF), 42))
+    assert (node["nodeId"], node["source"]) == (node_id, "wpf")
+    assert node["identity"]["type"] == REF.type.full_name
+    assert isinstance(server.nodes[node_id], WpfElement)
+    assert node_id not in server._wpf_parents
+    assert server._managed_clients[client.session.session_id] is client
+
+
+@pytest.mark.parametrize("case", ["mapped", "unmapped", "hosted", "detached", "window"])
+def test_locate_finds_the_tree_row_of_a_uia_element(
+    managed_server: Any, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    from wintestkit.uia import win32
+
+    server, _, client = managed_server
+    peer = SimpleNamespace(
+        process_id=42,
+        framework_id="Win32" if case == "hosted" else "WPF",
+        native_window_handle=7 if case == "window" else 0,
+    )
+    peer.as_live = lambda: peer
+    monkeypatch.setattr(win32, "root_window", lambda hwnd: hwnd)
+    monkeypatch.setattr(server, "_register", lambda element: {"nodeId": "uia", "source": "uia"})
+    hosted = SimpleNamespace(node={"nodeId": "hosted", "source": "uia"})
+    monkeypatch.setattr(
+        server,
+        "_registered_hosted_hit",
+        lambda element, pid: hosted if case == "hosted" else None,
+    )
+    if case == "unmapped":
+        client.resolve = lambda *args, **kwargs: Mapping("notFound", IDENTITY, (1, 2), None)
+    client.closed = case == "detached"
+    expected = {"mapped": _managed_node_id(REF), "hosted": "hosted"}.get(case, "uia")
+    assert server._tree_node(peer)["nodeId"] == expected
+
+
+def test_locate_shows_a_form_as_its_window_row(
+    managed_server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.uia import element as uia_element
+    from wintestkit.uia import win32
+
+    server, _, client = managed_server
+    monkeypatch.setattr(ObjectRef, "is_winforms", property(lambda self: True))
+    monkeypatch.setattr(WpfElement, "_get_state", lambda self: SimpleNamespace(window_handle=7))
+    monkeypatch.setattr(win32, "root_window", lambda hwnd: hwnd)
+    window = SimpleNamespace(process_id=42, framework_id="WinForm", native_window_handle=7)
+    window.as_live = lambda: window
+    monkeypatch.setattr(uia_element, "from_handle", lambda hwnd: window)
+    monkeypatch.setattr(server, "_register", lambda element: {"nodeId": "form", "source": "uia"})
+    assert server._tree_node(WpfElement(client, client.owned(REF), 42))["nodeId"] == "form"
