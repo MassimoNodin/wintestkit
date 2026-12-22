@@ -28,10 +28,10 @@ describe("editor lens model", () => {
   const element = page.elements.find((element) => element.kind !== "window")!;
   it.each([
     ["running", "Highlighting…", "Checking…"],
-    ["found", "Highlighted", "Check: Found"],
-    ["not_found", "Highlight: Not found", "Check: Not found"],
-    ["ambiguous", "Highlight: Multiple matches", "Check: Multiple matches"],
-    ["error", "Highlight: Failed", "Check: Failed"],
+    ["found", "Highlighted", "Found"],
+    ["not_found", "Highlight: Not found", "Not found"],
+    ["ambiguous", "Highlight: Multiple matches", "Multiple matches"],
+    ["error", "Highlight failed", "Check failed"],
   ] as const)(
     "shows %s feedback and preserves retry actions",
     (status, highlight, check) => {
@@ -69,6 +69,16 @@ describe("editor lens model", () => {
       (item) => item.command === "wintestkit.checkElement" && (item.args[0] as { qualname: string }).qualname === element.qualname,
     );
     expect(lens?.tooltip).toBe(message);
+  });
+  it("says how old a result is, and that the app has closed since", () => {
+    const title = (status: "found" | "not_found" | "running", appClosed: boolean) =>
+      buildLenses(discovery, page.file, new Map([[element.id, { check: status === "running" ? { status } : { status, durationMs: 1 } }]]),
+        undefined, false, undefined, (id, action) => id === element.id && action === "check" ? { text: "12 min ago", appClosed } : undefined)
+        .find((lens) => lens.command === "wintestkit.checkElement" && (lens.args[0] as { qualname: string }).qualname === element.qualname)!.title;
+    expect(title("found", false)).toBe("$(pass-filled)\u00a0\u00a0Found 12 min ago");
+    expect(title("not_found", false)).toBe("$(error)\u00a0\u00a0Not found 12 min ago");
+    expect(title("not_found", true)).toBe("$(history)\u00a0\u00a0Not found 12 min ago, app closed");
+    expect(title("running", true)).toBe("$(loading~spin)\u00a0\u00a0Checking…");
   });
   it("keeps highlight and check feedback independent", () => {
     const lenses = buildLenses(

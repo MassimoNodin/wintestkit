@@ -58,13 +58,13 @@ timeouts do not stop them. Restart the target to unload the agent.
   separate **WinTestKit Spy** bottom panel. A **Page Tree | Flows** control remembers the
   selected tab. Browse pages with their child pages and elements nested by `within`
   containers, and reusable flow functions grouped by file; both are grouped by folder when they
-  live in more than one. **Check open pages** ticks the pages open in the running app and the flows
-  that start on one. **Recheck** looks again; the adjacent **Open** filter counts open pages and
-  filters both tabs. **Clear checks** clears the ticks, the Open filter and saved element checks
+  live in more than one. **Check open pages** says which pages are open in the running app and which flows
+  start on one. **Recheck** looks again; the adjacent **Open** filter counts open pages and
+  filters both tabs. **Clear checks** clears what is open, the Open filter and saved element checks
   and highlights without affecting the unused scan. Jump to definitions,
   highlight/check page elements, or run flows that only need `app` inline. Use the beaker action in the view header to open VS Code's Testing view and run or debug tests.
   Select an element in **Page Tree** to see its most recent Check exists capture in the bottom-pinned
-  **Preview** section. Switch between **Element** and **In App context**, or open the image to zoom
+  **Preview** section. Switch between **Element** and **In window**, or open the image to zoom
   and pan. Keyboard selection updates the preview too. Captures are not live; run Check exists again
   to refresh them. Empty states distinguish no selection from an element without a saved check image.
 - **Spy.** Explore the live WPF or UI Automation tree. **Pick element** and **Refresh objects** stay in
@@ -80,7 +80,7 @@ timeouts do not stop them. Restart the target to unload the agent.
 
 The Spy displays the WPF visual tree for WPF windows and UI Automation for other windows. Use
 **WPF tree** to switch between visual and logical trees; the choice is remembered per workspace.
-WPF nodes show their type and `x:Name` (or AutomationId), with WPF/UIA source badges. Large trees
+WPF nodes show their type and `x:Name` (or AutomationId). Large trees
 load in pages via **Load more**. When required, select **Attach** and confirm instrumentation; the
 confirmation is remembered for that process run. A blocked inspector shows its error and guidance;
 run `wtk doctor --agent` for diagnostics rather than falling back to UI Automation. The picker

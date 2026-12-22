@@ -448,7 +448,7 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   send({ type: "managedPanel", sequence: 3, visible: true, state: "ready", object: { objectId: "o", type: { fullName: "Example", assemblyName: "A", baseTypes: [] } }, rows: [], methods: { status: "ready", items: [method, { ...method, parameters: [{ name: "text", type: "System.String" }] }], page: { complete: false, nextToken: true } } });
   search.value = ""; search.dispatchEvent(new dom.window.Event("input"));
   expect(names()).toEqual(["<Run>(System.Int32 count)", "<Run>(System.String text)"]);
-  expect(doc.querySelector('[data-name="<Run>(System.Int32 count)"] td')?.textContent).toBe("System.Void public static");
+  expect(doc.querySelector('[data-name="<Run>(System.Int32 count)"] td')?.textContent).toBe("Void");
   expect(doc.querySelector("#sidebar-rows")?.textContent).not.toContain("generic");
   expect(doc.querySelector("#sidebar-rows img")).toBeNull();
   expect(doc.querySelector("#sidebar-rows")?.textContent).toContain("Partial list");
@@ -561,12 +561,39 @@ it("toggles the parent boxes next to the template parts and follows the host's s
   const { doc, posts, send } = spyDom("spy-view");
   const button = doc.querySelector<HTMLButtonElement>("#parent-boxes")!;
   expect(button.previousElementSibling?.id).toBe("template-parts");
-  expect([button.title, button.getAttribute("aria-pressed")]).toEqual(["Show parent boxes: off", "false"]);
+  expect([button.textContent!.trim(), button.getAttribute("aria-pressed")]).toEqual(["Parent boxes", "false"]);
   button.click();
   expect(posts).toContainEqual({ type: "showParentBoxes", enabled: true });
-  expect([button.title, button.getAttribute("aria-label"), button.getAttribute("aria-pressed")]).toEqual(["Show parent boxes: on", "Show parent boxes: on", "true"]);
+  expect(button.getAttribute("aria-pressed")).toBe("true");
   send({ type: "state", showParentBoxes: false });
   expect(button.getAttribute("aria-pressed")).toBe("false");
+});
+
+it("dims the part of a label every row repeats and says in words where an object is defined", () => {
+  const { doc, send } = spyDom("spy-view");
+  send({ type: "state", appPids: [42], appName: "Demo" });
+  send({ type: "roots", nodes: [windowRow("w1", "MainView", "", "Main")] });
+  send({ type: "children", nodeId: "w1", nodes: [wpfNode("root", "MainView", "Main", 1)], expanded: true });
+  send({ type: "children", nodeId: "root", nodes: [wpfNode("save", "Button", 'Save "as", now', 1), wpfNode("cancel", "Button", "Cancel", 2)], expanded: true });
+  const label = (id: string) => doc.querySelector(`[data-node-id="${id}"] .tree-name`)!;
+  expect(label("save").textContent).toBe('WPFObject("Button", "Save \\"as\\", now")');
+  expect(label("save").querySelector(".label-name")?.textContent).toBe('"Save \\"as\\", now"');
+  expect(label("process:42").textContent).toMatch(/^Process\("/);
+  expect(label("process:42").querySelector(".label-common")).toBeNull();
+  send({ type: "coverage", nodeIds: ["save"], covered: { save: { count: 3, first: "MainPage.save" } } });
+  expect(doc.querySelector('[data-node-id="save"] .defined-marker')?.textContent).toBe("MainPage.save +2 more");
+  expect(label("save").textContent).toBe('WPFObject("Button", "Save \\"as\\", now")');
+});
+
+it("counts what the filter matches, without the parents shown around it", () => {
+  const { doc, dom, send } = spyDom("spy-view");
+  send({ type: "roots", nodes: [windowRow("w1", "MainView", "", "Main")] });
+  send({ type: "children", nodeId: "w1", nodes: [wpfNode("save", "Button", "Save", 1), wpfNode("cancel", "Button", "Cancel", 2)], expanded: true });
+  const search = doc.querySelector<HTMLInputElement>("#search")!;
+  expect(doc.querySelector("#object-count")?.textContent).toBe("4 loaded");
+  search.value = "cancel";
+  search.dispatchEvent(new dom.window.Event("input"));
+  expect(doc.querySelector("#object-count")?.textContent).toBe("1 of 4");
 });
 
 it("marks the rows of outlined objects with the colour of their box", () => {

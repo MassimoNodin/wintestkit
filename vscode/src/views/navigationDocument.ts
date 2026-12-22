@@ -85,7 +85,7 @@ function renderItem(
   const label = match ? escapeText(node.label.slice(0, match.index)) + '<span class="match">' + escapeText(match[0]) + '</span>' + escapeText(node.label.slice(match.index + match[0].length)) : escapeText(node.label);
   const open = expanded.has(node.id) && node.children.length > 0;
   const selected = node.id === focusId;
-  const accessible = [node.label, node.badge, node.description].filter(Boolean).join(", ");
+  const accessible = [node.label, node.presence?.text, node.description].filter(Boolean).join(", ");
   const tooltip = [...new Set([node.label, node.description, node.tooltip].filter(Boolean))].join("\n");
   const twist = node.children.length
     ? `<button type="button" class="twist" tabindex="-1" data-twist="true" aria-label="${escapeAttribute(
@@ -99,7 +99,7 @@ function renderItem(
       return (
         `<button type="button" class="action" tabindex="-1" data-action="${action}" ` +
         `aria-label="${escapeAttribute(presentation.title)}" title="${escapeAttribute(presentation.title)}">` +
-        `<span class="codicon codicon-${presentation.icon}" aria-hidden="true"></span></button>`
+        `${escapeText(presentation.label)}</button>`
       );
     })
     .join("");
@@ -120,14 +120,14 @@ function renderItem(
     `data-vscode-context="${escapeAttribute(JSON.stringify(node.context))}">` +
     `<div class="line" title="${escapeAttribute(tooltip)}">${twist}` +
     `<span class="codicon codicon-${escapeAttribute(icon)}${icon === "loading" ? " codicon-modifier-spin" : ""} icon${color}" aria-hidden="true"></span>` +
-    (node.badge
-      ? `<span class="codicon codicon-check presence" title="${escapeAttribute(node.badge)}" aria-hidden="true"></span>`
-      : "") +
     `<span class="label">${label}</span>` +
     (node.description
       ? `<span class="desc" title="${escapeAttribute(node.description)}">${escapeText(node.description)}</span>`
       : "") +
     (actions ? `<span class="actions">${actions}</span>` : "") +
+    (node.presence
+      ? `<span class="presence" data-open="${node.presence.open}" aria-hidden="true">${escapeText(node.presence.text)}</span>`
+      : "") +
     `</div>${children}</div>`
   );
 }
@@ -311,8 +311,10 @@ ${CAPTURE_PREVIEW_STYLE}
 .folder-item > .line .desc { font-weight: normal; }
 .folder-item + .folder-item { border-top: 1px solid var(--vscode-panel-border, var(--vscode-widget-border, transparent)); }
 .icon.codicon-folder, .icon.codicon-folder-opened { color: var(--vscode-icon-foreground, var(--vscode-foreground)); }
-/* The tick of Check open pages: the page is open, or the flow's start page is. */
-.presence { flex: 0 0 auto; margin: 0 4px 0 -2px; font-size: 12px; color: var(--vscode-testing-iconPassed); }
+/* What Check open pages found, in words: the page is open or not, or the flow's start page is open. */
+.presence { flex: 0 0 auto; margin: 0 8px 0 auto; padding-left: 8px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.presence[data-open="true"] { color: var(--vscode-foreground); }
+.item[aria-selected="true"] > .line .presence { color: inherit; }
 .page-item > .group { padding-bottom: 6px; }
 /* Dotted trail from a page to its children, as in the Spy's object tree. Only elements below a
    page get it: pages and flows are separate, divided rows. */
@@ -366,7 +368,8 @@ ${CAPTURE_PREVIEW_STYLE}
   flex: 0 0 auto;
   cursor: pointer;
 }
-.action { width: 22px; border-radius: 3px; }
+.action { width: auto; padding: 0 5px; border-radius: 3px; font: inherit; font-size: 12px; color: var(--vscode-textLink-foreground); }
+.item[aria-selected="true"] > .line .action { color: inherit; }
 .twist:hover, .action:hover {
   background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
 }
@@ -387,7 +390,8 @@ ${CAPTURE_PREVIEW_STYLE}
 .label { flex: 0 1 auto; min-width: 0; text-overflow: ellipsis; }
 .desc { flex: 1 1 0; min-width: 0; margin-left: 6px; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .item[aria-selected="true"] > .line .desc { color: inherit; }
-.actions { display: none; margin-left: auto; flex: 0 0 auto; }
+.actions { display: none; margin-left: auto; padding-right: 4px; flex: 0 0 auto; }
+.actions + .presence { margin-left: 0; }
 .item:hover > .line .actions, .item:focus-within > .line .actions,
 .item[aria-selected="true"] > .line .actions { display: flex; }
 .empty { padding: 8px 12px; color: var(--vscode-descriptionForeground); }

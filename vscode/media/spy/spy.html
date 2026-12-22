@@ -38,43 +38,28 @@
                     aria-hidden="true"
                 ></span>
             </button>
-            <button
-                id="bring-front"
-                class="icon-button secondary"
-                aria-pressed="false"
-                aria-label="Bring window to front when highlighting: off"
-                title="Bring window to front when highlighting: off"
-            >
-                <span
-                    id="bring-front-icon"
-                    class="codicon codicon-pin"
-                    aria-hidden="true"
-                ></span>
-            </button>
+            <span class="toolbar-separator" aria-hidden="true"></span>
+            <span class="toolbar-label" aria-hidden="true">Show</span>
             <button
                 id="template-parts"
-                class="icon-button secondary"
+                class="secondary"
                 aria-pressed="false"
-                aria-label="Show template parts: off"
-                title="Show template parts: off"
+                title="Show the parts inside each control's template. While this is on, labels can't be pasted into code."
             >
                 <span
-                    id="template-parts-icon"
                     class="codicon codicon-type-hierarchy"
                     aria-hidden="true"
-                ></span>
+                ></span
+                ><span>Template parts</span>
             </button>
             <button
                 id="parent-boxes"
-                class="icon-button secondary"
+                class="secondary"
                 aria-pressed="false"
-                aria-label="Show parent boxes: off"
-                title="Show parent boxes: off"
+                title="Outline the selected object and its parents in the application."
             >
-                <span
-                    class="codicon codicon-screen-full"
-                    aria-hidden="true"
-                ></span>
+                <span class="codicon codicon-layers" aria-hidden="true"></span
+                ><span>Parent boxes</span>
             </button>
             <button
                 id="other-apps"
@@ -158,7 +143,7 @@
                             <h2 id="details-title" class="disclosure"><span id="selection-heading">Selected object</span></h2>
                             <button id="highlight" class="secondary" type="button" disabled>
                                 <span
-                                    class="codicon codicon-go-to-file"
+                                    class="codicon codicon-eye"
                                     aria-hidden="true"
                                 ></span
                                 >Highlight
@@ -287,7 +272,7 @@
                             <div class="tabs-holder"><div class="sidebar-tabs" role="tablist" aria-label="Inspection categories"><button role="tab" id="sidebar-tab-properties" data-sidebar-tab="properties">Properties</button><button role="tab" id="sidebar-tab-fields" data-sidebar-tab="fields">Fields</button><button role="tab" id="sidebar-tab-methods" data-sidebar-tab="methods">Methods</button></div></div>
                             <div class="sidebar-search-row"><label class="sidebar-search"><span class="codicon codicon-search" aria-hidden="true"></span><input id="sidebar-search" type="search" aria-label="Search" placeholder="Search" /></label><details id="sidebar-actions"><summary class="icon-button secondary" aria-label="Properties actions" aria-haspopup="menu" aria-expanded="false" title="Properties actions"><span class="codicon codicon-kebab-horizontal" aria-hidden="true"></span></summary><div class="sidebar-actions-menu" role="menu"><button id="sidebar-detach" role="menuitem">Detach</button><button id="sidebar-refresh" role="menuitem">Refresh metadata</button><button id="sidebar-export" role="menuitem">Export metadata</button><button id="sidebar-copy-chain" role="menuitem" disabled>Copy label chain</button><button id="sidebar-copy-code" role="menuitem" disabled>Copy as code</button></div></details></div>
                             <div id="sidebar-mode-row" class="sidebar-mode-row"><label id="sidebar-mode-toggle" class="sidebar-toggle"><input id="sidebar-mode" type="checkbox" role="switch" /><span>Show all properties</span></label><button id="sidebar-reset-basic" class="secondary" type="button" title="Restore the default rows of the Basic view"><span class="codicon codicon-discard" aria-hidden="true"></span>Reset Basic view</button></div>
-                            <table id="sidebar-table" class="sidebar-table"><thead><tr><th>Name</th><th>Value</th><th></th></tr></thead><tbody id="sidebar-rows"></tbody></table>
+                            <table id="sidebar-table" class="sidebar-table"><thead><tr><th>Name</th><th id="sidebar-value-heading">Value</th><th></th></tr></thead><tbody id="sidebar-rows"></tbody></table>
                             <p id="sidebar-empty" class="muted" hidden></p>
                         </div>
                         <div id="property-groups" hidden>

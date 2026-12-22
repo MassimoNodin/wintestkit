@@ -115,7 +115,7 @@ const tooltip = (view: { doc: Document }, name: string) => view.doc.querySelecto
 // The messages the host replays or sends, in the order it sends them for a selected object.
 const hostSession = (): Message[] => [
   { type: "tour", dim: false, spyLit: false },
-  { type: "state", picking: false, appRunning: true, targetName: "demo", appName: "Fixture", appPids: [42], hasProject: true, showOtherApps: true, bringToFront: false, basicProperties: [...DEFAULT_BASIC_PROPERTIES], basicDefaults: [...DEFAULT_BASIC_PROPERTIES], showRefreshCounts: false },
+  { type: "state", picking: false, appRunning: true, targetName: "demo", appName: "Fixture", appPids: [42], hasProject: true, showOtherApps: true, basicProperties: [...DEFAULT_BASIC_PROPERTIES], basicDefaults: [...DEFAULT_BASIC_PROPERTIES], showRefreshCounts: false },
   { type: "roots", nodes: [windowNode] },
   { type: "children", nodeId: "win", nodes: [borderNode], expanded: true },
   { type: "children", nodeId: "border", nodes: [presenterNode], expanded: true },
@@ -791,8 +791,10 @@ describe("Properties sidebar acceptance", () => {
     expect(view.posts).toContainEqual({ type: "managedMethods", action: "activate" });
     view.send(managed({ sequence: 2, methods: { status: "ready", canInvoke: true, items: [{ key: "k", name: "Measure", declaringType: "System.Windows.UIElement", returnType: "System.Void", visibility: "public", isStatic: false, parameters: [{ name: "width", type: "System.Double" }] }] } }));
     expect(view.names()).toEqual(["Measure(System.Double width)"]);
-    // The value is the return type and the flags; the declaring type is the tooltip and the description.
-    expect(view.value("Measure(System.Double width)")).toBe("System.Void public instance");
+    // Types are short in the row; the tooltip and the description have the full names.
+    expect(view.doc.querySelector("#sidebar-rows .sidebar-own-name")?.textContent).toBe("Measure(Double width)");
+    expect(view.text("#sidebar-value-heading")).toBe("Returns");
+    expect(view.value("Measure(System.Double width)")).toBe("Void");
     expect(view.doc.querySelector("#sidebar-rows details")).toBeNull();
     expect(view.errors).toEqual([]);
   });
@@ -1206,14 +1208,14 @@ describe("Methods tab invocation", () => {
     }
   });
 
-  it("shows the Methods value as the return type and flags only, with the rest in the tooltips", () => {
+  it("shows the Methods value as the return type and any access but public, with the rest in the tooltips", () => {
     const view = methodsView([method({ name: "Hidden", visibility: "private", isStatic: true, returnType: "System.Void", parameters: [{ name: "x", type: "App.Thing", isOut: false }], unsupportedReason: "A parameter type is not supported." }), method({ key: "k2", name: "Both", visibility: "protectedInternal", parameters: [] })]);
     const hidden = rowFor(view, "Hidden(App.Thing x)");
-    expect((hidden.children[1] as HTMLElement).textContent).toBe("System.Void private static");
+    expect((hidden.children[1] as HTMLElement).textContent).toBe("Void\u00b7 private");
     expect((hidden.children[1] as HTMLElement).title).toBe("WinTestKit.Fixture.FixtureControl\nA parameter type is not supported.");
     expect(view.text("#sidebar-rows")).not.toContain("A parameter type is not supported.");
     expect(view.text("#sidebar-rows")).not.toContain("WinTestKit.Fixture.FixtureControl");
-    expect(view.value("Both()")).toBe("System.String protected internal instance");
+    expect(view.value("Both()")).toBe("String\u00b7 protected internal");
     const description = (hidden.children[0] as HTMLElement).title;
     for (const line of ["Declaring type: WinTestKit.Fixture.FixtureControl", "Returns: System.Void", "Access: private static", "Why this method cannot be called: A parameter type is not supported.", "Invocation: This method cannot be called: A parameter type is not supported."]) expect(description).toContain(line);
     expect(view.errors).toEqual([]);
@@ -1404,7 +1406,7 @@ describe("Win32 window rows", () => {
   };
   const session = (properties: Record<string, unknown>): Message[] => [
     { type: "tour", dim: false, spyLit: false },
-    { type: "state", picking: false, appRunning: true, targetName: "demo", appName: "Fixture", appPids: [7], hasProject: true, showOtherApps: true, bringToFront: false, basicProperties: [...DEFAULT_BASIC_PROPERTIES], basicDefaults: [...DEFAULT_BASIC_PROPERTIES], showRefreshCounts: false },
+    { type: "state", picking: false, appRunning: true, targetName: "demo", appName: "Fixture", appPids: [7], hasProject: true, showOtherApps: true, basicProperties: [...DEFAULT_BASIC_PROPERTIES], basicDefaults: [...DEFAULT_BASIC_PROPERTIES], showRefreshCounts: false },
     { type: "roots", nodes: [dialog] },
     { type: "children", nodeId: "dlg", nodes: [edit], expanded: true },
     { type: "selectionPending", nodeId: "edit" },
@@ -1542,7 +1544,7 @@ describe("Properties sidebar for a WinForms object", () => {
   });
   const session = (): Message[] => [
     { type: "tour", dim: false, spyLit: false },
-    { type: "state", picking: false, appRunning: true, targetName: "demo", appName: "Fixture", appPids: [42], hasProject: true, showOtherApps: true, bringToFront: false, basicProperties: [...DEFAULT_BASIC_PROPERTIES], basicDefaults: [...DEFAULT_BASIC_PROPERTIES], showRefreshCounts: false },
+    { type: "state", picking: false, appRunning: true, targetName: "demo", appName: "Fixture", appPids: [42], hasProject: true, showOtherApps: true, basicProperties: [...DEFAULT_BASIC_PROPERTIES], basicDefaults: [...DEFAULT_BASIC_PROPERTIES], showRefreshCounts: false },
     { type: "roots", nodes: [formNode] },
     { type: "children", nodeId: "form", nodes: [buttonNode], expanded: true },
     { type: "selectionPending", nodeId: "winforms:button" },
@@ -1570,12 +1572,12 @@ describe("Properties sidebar for a WinForms object", () => {
     expect(view.value("FullName")).toContain('WinFormsObject("WinFormsAdapter", "", 2)');
   });
 
-  it("labels the row WinFormsObject with the control name and shows the WinForms badge", () => {
+  it("labels the row WinFormsObject with the control name and leaves out the badge the label repeats", () => {
     const view = open("spy-view");
     view.send(...session());
     const row = view.doc.querySelector('[data-node-id="winforms:button"]')!;
     expect(row.getAttribute("aria-label")).toBe('WinFormsObject("button1")');
-    expect(row.querySelector(".technology-badge")?.textContent).toBe("WinForms");
+    expect(row.querySelector(".technology-badge")).toBeNull();
     expect(view.doc.querySelector('[data-node-id="form"] .technology-badge')?.textContent).toBe("WinForms");
     expect(view.errors).toEqual([]);
   });

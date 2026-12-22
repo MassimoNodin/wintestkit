@@ -33,7 +33,7 @@ import { annotateUnused, type UnusedLookup } from "./unusedAnnotation";
 import type { PresenceToolsState, UnusedToolsState } from "./navigationDocument";
 import type { SetupMonitor } from "../setup/monitor";
 import type { ElementPreviews } from "../editor/elementPreviews";
-import { describePresence, presenceTime, type PagePresenceStore } from "../editor/pagePresence";
+import { describePresence, presenceTime, type PagePresenceStore, type PresenceEntry } from "../editor/pagePresence";
 import type { RowPresence } from "./navigationModel";
 
 interface NavigationHost {
@@ -41,6 +41,10 @@ interface NavigationHost {
   workspaceState: vscode.Memento;
   extensionUri: vscode.Uri;
 }
+
+/** Open, not open, or undefined when the check could not tell. */
+const openState = (entry: PresenceEntry): boolean | undefined =>
+  entry.status === "present" ? true : entry.status === "absent" ? false : undefined;
 
 /** The Pages & Flows part of the sidebar view (see `SidebarView`). */
 export class ElementsTree implements vscode.Disposable {
@@ -431,20 +435,20 @@ export class ElementsTree implements vscode.Disposable {
       return children.length ? [{ ...node, children }] : [];
     });
   }
-  /** The tick and tooltip line Check open pages gives a page's own row, or a flow with a known start page. */
+  /** The state and tooltip line Check open pages gives a page's own row, or a flow with a known start page. */
   private presenceOf(node: ElementNode): RowPresence | undefined {
     if (!this.presence) return undefined;
     if (node.kind === "page" && !node.mounted && node.file && node.page) {
       const entry = this.presence.get(node.file, node.page);
-      return entry && { open: entry.status === "present", note: describePresence(entry) };
+      return entry && { open: openState(entry), note: describePresence(entry) };
     }
     if (node.kind === "flow" && node.startPage) {
       const start = node.startPage;
       const entry = this.presence.get(start.file, start.page);
-      if (!entry) return { open: false, note: "Starts on " + start.name };
+      if (!entry) return { note: "Starts on " + start.name };
       const state = entry.status === "present" ? "open" : entry.status === "absent" ? "not open" : "not checked";
       return {
-        open: entry.status === "present",
+        open: openState(entry),
         note: `Starts on ${start.name}: ${state} (checked ${presenceTime(entry)})`,
       };
     }

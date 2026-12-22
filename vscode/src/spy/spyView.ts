@@ -257,7 +257,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           this.managedPanel?.consentPreferenceChanged(preferences.get(key));
           this.syncContexts();
         }
-        if (["spy.bringWindowToFront", "spy.showTemplateParts", "spy.showParentBoxes", "spy.basicProperties", "spy.showRefreshCounts"].includes(key)) this.state();
+        if (["spy.showTemplateParts", "spy.showParentBoxes", "spy.basicProperties", "spy.showRefreshCounts"].includes(key)) this.state();
         if (key === "spy.showParentBoxes" && this.client && !this.parentBoxes && preferences.get(key))
           void vscode.window.showWarningMessage("Show parent boxes needs a newer wintestkit package in the project's Python environment.");
         if (key === "spy.showTemplateParts" && this.loaded && this.treeKind() !== this.treeInUse) void this.safe(() => this.reloadTree());
@@ -848,7 +848,6 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         targetName: root.info.name,
         hasProject: true,
         showOtherApps: true,
-        bringToFront: this.bringToFront(),
       },
       { type: "roots", nodes: roots },
       {
@@ -908,7 +907,6 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       companionPids: this.companionPids,
       hasProject: !!this.currentProject(),
       showOtherApps: this.showOtherApps,
-      bringToFront: this.bringToFront(),
       showTemplateParts: this.showTemplateParts(),
       showParentBoxes: this.preferences.get("spy.showParentBoxes"),
       basicProperties: this.basicProperties(),
@@ -2215,7 +2213,6 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       }
       return;
     }
-    if (message.type === "bringToFront") { await this.preferences.set("spy.bringWindowToFront", message.enabled); return; }
     if (message.type === "showTemplateParts") { await this.preferences.set("spy.showTemplateParts", message.enabled); return; }
     if (message.type === "showParentBoxes") { await this.preferences.set("spy.showParentBoxes", message.enabled); return; }
     if (message.type === "hoverParentBox") {

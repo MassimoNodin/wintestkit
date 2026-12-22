@@ -31,6 +31,17 @@ function answerUnlessCancelled<T>(
   });
 }
 
+/** A click on Start after the caller stopped waiting still starts the app, as the button says. */
+function startLater(answer: Thenable<string | undefined>, start: string | undefined, project: Project): void {
+  answer.then(
+    (late) => {
+      if (late && late === start)
+        void vscode.commands.executeCommand("wintestkit.launchApp", { resourceUri: project.root });
+    },
+    () => undefined,
+  );
+}
+
 /**
  * Ask for a safe, mode-aware recovery and return true only when retry is appropriate. Cancelling
  * the token stops waiting for an answer (VS Code can't close the notification): the result is then
@@ -45,13 +56,23 @@ export async function recoverStoppedApp(
   const config = await readConfiguration(project.root);
   if (effectiveRunMode(project.root, config.launch) === "attach") {
     const name = friendlyApp(config);
-    const choice = await answerUnlessCancelled(
-      vscode.window.showInformationMessage(
-        `Attach mode won't start or close ${name}. Start it yourself, then choose Refresh to retry.`,
-        "Refresh",
-      ),
-      token,
+    // Tests never start the app in this mode, but the user may: the sidebar offers the same button.
+    const path = config["app.path"];
+    const start = typeof path === "string" && path.trim() ? `Start ${name}` : undefined;
+    const answer = vscode.window.showInformationMessage(
+      start ? `${name} isn't running.` : `${name} isn't running. Start it yourself, then choose Refresh.`,
+      ...(start ? [start] : []),
+      "Refresh",
     );
+    const choice = await answerUnlessCancelled(answer, token);
+    if (choice === STOPPED_WAITING) {
+      startLater(answer, start, project);
+      return false;
+    }
+    if (choice && choice === start) {
+      await vscode.commands.executeCommand("wintestkit.launchAppStrict", { resourceUri: project.root });
+      return true;
+    }
     if (choice !== "Refresh") return false;
     const connection = await servers.get(project);
     const status = await connection.client.request<{ running: boolean }>(
@@ -69,13 +90,7 @@ export async function recoverStoppedApp(
   const answer = vscode.window.showInformationMessage(`${name} isn't running.`, start);
   const choice = await answerUnlessCancelled(answer, token);
   if (choice === STOPPED_WAITING) {
-    answer.then(
-      (late) => {
-        if (late === start)
-          void vscode.commands.executeCommand("wintestkit.launchApp", { resourceUri: project.root });
-      },
-      () => undefined,
-    );
+    startLater(answer, start, project);
     return false;
   }
   if (choice !== start) return false;

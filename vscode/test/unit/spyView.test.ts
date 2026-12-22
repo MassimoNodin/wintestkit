@@ -2626,25 +2626,6 @@ describe("Spy view bridge", () => {
       expect(mocks.updateConfig.mock.calls.some(([key, value]) => key === "spy.readGettersWithoutAsking" && value === true)).toBe(enabled);
       fixture.provider.dispose();
     });
-    it("saves the toggle to the user settings and tells the panel", async () => {
-      const fixture = await create();
-      fixture.receive({ type: "bringToFront", enabled: true });
-      await vi.waitFor(() =>
-        expect(mocks.updateConfig).toHaveBeenCalledWith(
-          "spy.bringWindowToFront",
-          true,
-        ),
-      );
-      mocks.bringToFront = true;
-      for (const listener of mocks.configListeners)
-        listener({
-          affectsConfiguration: (key) =>
-            key === "spy.bringWindowToFront",
-        });
-      const states = fixture.sent.filter((message) => message.type === "state");
-      expect(states.at(-1)).toMatchObject({ bringToFront: true });
-      fixture.provider.dispose();
-    });
     it("shows the object tree unless template parts are shown, and reloads when that changes", async () => {
       mocks.request.mockImplementation(async (method: string) =>
         method === "inspect.refresh" ? { nodes: [], status: { running: false } } : method === "inspect.children" ? { nodes: [] } : [],
@@ -2666,19 +2647,6 @@ describe("Spy view bridge", () => {
       expect(fixture.sent.filter((message) => message.type === "state").at(-1)).toMatchObject({ showTemplateParts: true });
       fixture.receive({ type: "expand", nodeId: "wpf" });
       await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("inspect.children", { nodeId: "wpf", tree: "visual" }));
-      fixture.provider.dispose();
-    });
-    it("tells the panel the option is off at first", async () => {
-      const fixture = await create();
-      fixture.receive({ type: "ready" });
-      await vi.waitFor(() =>
-        expect(fixture.sent.some((message) => message.type === "state")).toBe(
-          true,
-        ),
-      );
-      expect(
-        fixture.sent.find((message) => message.type === "state"),
-      ).toMatchObject({ bringToFront: false });
       fixture.provider.dispose();
     });
   });

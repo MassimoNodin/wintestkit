@@ -424,14 +424,14 @@ two images after a successful lookup: a clean crop and its owning application wi
 object outlined in red. Only that object is checked and captured. Test runs, flows,
 discovery, Spy inspection, **Highlight**, and whole-page checks do not update these images.
 Hover over the name in Python to see the saved crop and its age, with links to open the full
-crop or app context. After a failed check or highlight, the hover folds the picture and offers
+crop or the element in its window. After a failed check or highlight, the hover folds the picture and offers
 **Show saved picture** instead. In the Page Tree, select an element and open **Preview** to
 see its saved crop; the panel starts folded and remembers your choice. Viewing an image never
 takes another capture. When nothing was saved, the hover and the Page Tree panel say why
 (`Preview not saved: ...`).
 
 - **Windows:** the crop is the whole window and the context is the same window without an
-  outline, so the app context link is not offered. Password and sensitive controls are blacked
+  outline, so **Show in window** is not offered. Password and sensitive controls are blacked
   out in both images (a window is never saved when its controls cannot all be checked).
 - **Collections** (`Elements`): the first match is captured, with its window context outlined.
   The manifest records the match count (`matchCount`) and the editor says the image is the

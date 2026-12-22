@@ -6,7 +6,7 @@ export const CAPTURE_PREVIEW_MARKUP = `
     <button id="capture-open" type="button" disabled aria-label="Open preview in VS Code's image viewer" title="Open in VS Code's image viewer to zoom and pan"><span class="codicon codicon-link-external" aria-hidden="true"></span></button>
     <div id="capture-mode" role="group" aria-label="Preview view">
       <button id="capture-element" type="button" aria-pressed="true" disabled>Element</button>
-      <button id="capture-context" type="button" aria-pressed="false" disabled>In App context</button>
+      <button id="capture-context" type="button" aria-pressed="false" disabled>In window</button>
     </div>
   </div>
   <div id="capture-name" hidden></div>
@@ -95,7 +95,7 @@ export const CAPTURE_PREVIEW_SCRIPT = `
     if (available) {
       if (image.getAttribute("src") !== source) image.src = source;
     } else image.removeAttribute("src");
-    image.alt = mode === "element" ? "Last checked capture of " + (selection?.qualname ?? "element") : "Last checked app context for " + (selection?.qualname ?? "element");
+    image.alt = mode === "element" ? "Last checked capture of " + (selection?.qualname ?? "element") : "Last checked window of " + (selection?.qualname ?? "element");
   }
   function openImage() {
     if (selection && !open.disabled) window.vscodeApi.postMessage({ type: "openCapture", id: selection.id, view: mode });

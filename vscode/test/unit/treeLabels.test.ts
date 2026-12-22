@@ -52,7 +52,7 @@ it("maps every UIA type and WPF panels", () => {
   for (const type of [...types, "ListBox", "ListBoxItem", "TextBox", "TextBlock", "Border", "StackPanel", "Grid", "DockPanel", "Canvas", "ContentPresenter", "ScrollViewer"]) expect(iconFor(type), type).not.toBe("symbol-object");
   expect(iconFor("unknown")).toBe("symbol-object");
 });
-it("shows mixed labels, badges, and General Name", () => {
+it("shows mixed labels and General Name", () => {
   const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "properties-view"), { runScripts: "outside-only" });
   Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage() {} }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
   dom.window.eval(readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8"));
@@ -64,8 +64,8 @@ it("shows mixed labels, badges, and General Name", () => {
   const row = dom.window.document.querySelector('[data-node-id="child"]')!;
   expect(row.getAttribute("aria-label")).toBe('WPFObject("item")');
   expect(row.textContent).toContain('WPFObject("item")');
-  expect(row.querySelector(".technology-badge")?.getAttribute("aria-label")).toBe("WPF object");
-  expect(dom.window.document.querySelector('[data-node-id="other"] .technology-badge')?.textContent).toBe("UIA");
+  // The label already says which technology it is.
+  expect(dom.window.document.querySelector('[data-node-id="child"] .technology-badge, [data-node-id="other"] .technology-badge')).toBeNull();
   send({ type: "children", nodeId: "root", append: true, nodes: [{ ...w("Beta", "item"), nodeId: "third", hasChildren: false }] });
   expect(row.getAttribute("aria-label")).toBe('WPFObject("ListBoxItem", "Alpha")');
   send({ type: "selected", nodeId: "child", properties: { source: "wpf", info: child.info, properties: {} } });
