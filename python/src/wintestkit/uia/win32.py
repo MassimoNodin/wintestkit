@@ -354,6 +354,8 @@ GetUserObjectInformationW = _declare(
     user32, "GetUserObjectInformationW", _B, HANDLE, _I, _P, _D, ctypes.POINTER(_D)
 )
 SetProcessDpiAwarenessContext = _declare(user32, "SetProcessDpiAwarenessContext", _B, _P)
+SetThreadDpiAwarenessContext = _declare(user32, "SetThreadDpiAwarenessContext", _P, _P)
+GetWindowDpiAwarenessContext = _declare(user32, "GetWindowDpiAwarenessContext", _P, HWND)
 GetDpiForWindow = _declare(user32, "GetDpiForWindow", _U, HWND)
 GetDpiForSystem = _declare(user32, "GetDpiForSystem", _U)
 SetWindowsHookExW = _declare(
@@ -948,6 +950,22 @@ def window_rect(hwnd: int) -> Rect | None:
     if not GetWindowRect(hwnd, ctypes.byref(box)):
         return None
     return Rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
+
+
+def drawn_window_size(hwnd: int) -> tuple[int, int] | None:
+    """The size the application itself draws the window at; ``None`` when it cannot be read.
+
+    It differs from :func:`window_rect` when Windows stretches the window on screen: the
+    application is not DPI aware, or only for another monitor's scaling.
+    """
+    previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd))
+    if not previous:
+        return None
+    try:
+        rect = window_rect(hwnd)
+    finally:
+        SetThreadDpiAwarenessContext(previous)
+    return None if rect is None else (rect.width, rect.height)
 
 
 def monitor_rect(hwnd: int) -> Rect:

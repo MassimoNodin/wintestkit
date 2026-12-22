@@ -43,6 +43,47 @@ def test_window_capture_uses_window_renderer(monkeypatch: pytest.MonkeyPatch) ->
     assert calls == [(Rect(10, 20, 100, 80), 42, Rect(7, 0, 86, 73))]
 
 
+def test_window_drawn_smaller_than_shown_is_stretched_to_screen_pixels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Not DPI aware at 150%: the application draws 100x80, the screen shows 150x120.
+    monkeypatch.setattr(win32, "drawn_window_size", lambda hwnd: (100, 80))
+    drawn = Image.new("RGB", (100, 80), (32, 32, 32))
+    drawn.paste((255, 0, 0), (40, 60, 60, 70))
+    calls: list[tuple[Rect, int | None]] = []
+
+    def pixels(rect: Rect, hwnd: int | None = None, crop: Rect | None = None):
+        calls.append((rect, hwnd))
+        return 100, 80, drawn.tobytes()
+
+    monkeypatch.setattr(screenshot, "_capture_pixels", pixels)
+    rect, visible = Rect(10, 20, 150, 120), Rect(12, 0, 126, 108)
+    width, height, rgb = screenshot._render_window(42, rect, visible)
+    assert calls == [(Rect(10, 20, 100, 80), 42)]
+    assert (width, height) == (126, 108)
+    shown = Image.frombytes("RGB", (width, height), rgb)
+    # The red box is at 60,90 to 90,105 on screen, less the 12 px invisible border.
+    assert shown.getpixel((63, 97)) == (255, 0, 0)
+    assert shown.getpixel((40, 60)) == (32, 32, 32)
+    assert shown.getpixel((120, 104)) == (32, 32, 32)
+
+
+def test_stretching_keeps_the_invisible_borders_out_of_the_edges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Measured at 150%: black borders of 8 drawn pixels at the sides and 7 at the bottom, while
+    # the visible frame starts 11 screen pixels (7.3 drawn ones) in.
+    monkeypatch.setattr(win32, "drawn_window_size", lambda hwnd: (1400, 970))
+    drawn = Image.new("RGB", (1400, 970))
+    drawn.paste((192, 192, 192), (8, 0, 1392, 963))
+    monkeypatch.setattr(screenshot, "_capture_pixels", lambda *args: (1400, 970, drawn.tobytes()))
+    width, height, rgb = screenshot._render_window(
+        42, Rect(2733, -1560, 2100, 1455), Rect(11, 0, 2078, 1444)
+    )
+    assert (width, height) == (2078, 1444)
+    assert rgb == b"\xc0" * (2078 * 1444 * 3)
+
+
 def test_black_border_hairline_is_trimmed_but_content_is_kept() -> None:
     black, grey = b"\x00\x00\x00", b"\x20\x20\x20"
     # Black on the left, right and bottom edges, as a rendered window leaves them.
