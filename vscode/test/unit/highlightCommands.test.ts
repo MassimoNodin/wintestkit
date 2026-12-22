@@ -467,6 +467,12 @@ describe("editor highlight commands", () => {
         [box + "|" + row("c.py::Box.field"), "not_found", "Box.field"],
         [inner + "|" + row("i.py::Inner.leaf"), "found", "Inner.leaf"],
       ]);
+      // Find in Spy looks for the component this page mounts, so it needs the name from the page.
+      const entries = mocks.scoped.mock.calls.at(-1)?.[1] as Map<string, { checkedAs?: unknown }>;
+      expect([...entries.values()].map((entry) => entry.checkedAs)).toEqual([
+        { file: page.file, qualname: "Host.box.field" },
+        { file: page.file, qualname: "Host.box.inner.leaf" },
+      ]);
       // Only the page's own elements show as checking in the editor.
       expect(mocks.feedback.mock.calls.map(([entry]) => entry.element.id)).toEqual([
         "h.py::Host.window",

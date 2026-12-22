@@ -10,14 +10,16 @@ export const SECTION_LABEL: Record<NavigationSection, string> = {
 export const navigationSectionKey = "wintestkit.navigation.section";
 export const navigationExpandedKey = "wintestkit.navigation.expanded";
 
-export type NavigationAction = "highlight" | "check" | "checkPage" | "run";
+export type NavigationAction = "highlight" | "check" | "findInSpy" | "checkPage" | "run";
 
 export const ACTION_PRESENTATION: Record<
   NavigationAction,
-  { label: string; title: string }
+  /** `lead` is the start of the label that a narrow sidebar leaves out. */
+  { label: string; title: string; lead?: string }
 > = {
   highlight: { label: "Highlight", title: "Highlight Element" },
   check: { label: "Check", title: "Check exists" },
+  findInSpy: { lead: "Find in ", label: "Spy", title: "Select this element in the Spy" },
   checkPage: { label: "Check all", title: "Check all elements in this class exist" },
   run: { label: "Run", title: "Run Flow" },
 };
@@ -55,7 +57,8 @@ export function nodeContext(node: ElementNode): string {
   return node.kind;
 }
 
-export function actionsFor(node: ElementNode): NavigationAction[] {
+/** The buttons of a row; one whose last check found the element also leads to it in the Spy. */
+export function actionsFor(node: ElementNode, status?: CheckResult["status"]): NavigationAction[] {
   const context = nodeContext(node);
   const actions: NavigationAction[] = [];
   if (
@@ -63,7 +66,7 @@ export function actionsFor(node: ElementNode): NavigationAction[] {
     node.file &&
     node.qualname
   )
-    actions.push("highlight", "check");
+    actions.push("highlight", "check", ...(status === "found" ? ["findInSpy" as const] : []));
   if (context === "page" && node.file && node.page) actions.push("checkPage");
   if (context === "flow" && node.runnable && node.file) actions.push("run");
   return actions;
@@ -563,7 +566,7 @@ export function toNavNodes(
       ...(checked ? { checked } : {}),
       color: presentation?.color,
       context: menuContext(node),
-      actions: actionsFor(node),
+      actions: actionsFor(node, result?.status),
       children: closed ? [] : toNavNodes(node.children, expanded, resultFor, flowStateFor, presenceFor, checkFor),
       ...(closed ? { closed } : {}),
     };

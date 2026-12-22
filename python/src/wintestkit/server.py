@@ -39,7 +39,7 @@ from wintestkit.protocol import PROTOCOL_VERSION
 
 if TYPE_CHECKING:
     from wintestkit.app import App
-    from wintestkit.backends.element import TargetElement
+    from wintestkit.backends.element import TargetElement, WpfElement
     from wintestkit.config import WtkConfig
     from wintestkit.coverage import Coverage
     from wintestkit.engine.box_layout import Box
@@ -63,6 +63,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "app.processes": (set(), {"background"}),
     "element.highlight": ({"file", "qualname"}, {"durationMs"}),
     "element.check": ({"file", "qualname"}, set()),
+    "element.locate": ({"file", "qualname"}, {"tree"}),
     "page.check": ({"file", "page"}, set()),
     "page.presence": ({"pages"}, set()),
     "flow.run": ({"file", "name"}, {"arguments"}),
@@ -2112,6 +2113,79 @@ class Server:
             fallback.extra = {"source": "uia"}
             return fallback
 
+    def _tree_node(self, element: TargetElement) -> dict[str, Any]:
+        """The Spy tree's row for an element a page definition resolved to.
+
+        The definition can resolve through UI Automation while the tree lists the window's own
+        objects, or the other way round, so the element is described the way its tree lists it.
+        ``inspect.properties`` with ``includeAncestors`` finds the rows above it.
+        """
+        from wintestkit.backends.element import WpfElement
+        from wintestkit.uia import element as uia_element
+        from wintestkit.uia import win32
+
+        if isinstance(element, WpfElement):
+            hwnd = element.managed_window_handle
+            if element.ref.is_winforms and hwnd and win32.root_window(hwnd) == hwnd:
+                # A form is represented by the window row itself.
+                return self._tree_node(uia_element.from_handle(hwnd))
+            return self._managed_tree_node(element)
+        peer = cast("UIAElement", element).as_live()
+        hwnd = peer.native_window_handle
+        if hwnd and win32.root_window(hwnd) == hwnd:
+            return self._register(peer)
+        if self._wpf_enabled(peer):
+            try:
+                managed = self._managed_object(peer)
+            except Exception:
+                log.debug("No managed object for the located element", exc_info=True)
+            else:
+                if managed is not None:
+                    return self._managed_tree_node(managed)
+        # Content of a hosted native window is listed below the object that hosts it.
+        hosted = self._registered_hosted_hit(peer, peer.process_id)
+        if hosted is not None and hosted.node is not None:
+            return hosted.node
+        return self._register(peer)
+
+    def _managed_object(self, peer: UIAElement) -> WpfElement | None:
+        """The object behind a UI Automation element, when the inspector is attached to its app."""
+        from wintestkit import runtime
+        from wintestkit.backends.element import WpfElement
+        from wintestkit.inspector.probe import current_identity
+
+        assert self.cfg is not None
+        with runtime.config_scope(self.cfg):
+            client = runtime.inspector_sessions().get(current_identity(peer.process_id))
+            if client is None:
+                return None
+            rid, hwnd = runtime.managed_element_identity(peer)
+            deadline = time.monotonic() + self.cfg.inspector.request_timeout
+            mapping = client.resolve(rid, hwnd, deadline=deadline)
+        if mapping.status != "exact" or mapping.object_ref is None:
+            return None
+        return WpfElement(client, mapping.object_ref, peer.process_id)
+
+    def _managed_tree_node(self, element: WpfElement) -> dict[str, Any]:
+        """Describe an object that was not listed from its parent; its parent is left unknown."""
+        assert self.cfg is not None
+        client, ref = element.client, element.ref
+        with self._managed_lock:
+            self._managed_clients[client.session.session_id] = client
+        node = self._wpf_describe(
+            client,
+            ref,
+            self._wpf_root_identity(client, ref),
+            True,
+            self._spy_tree,
+            element.process_id,
+            "",
+            time.monotonic() + self.cfg.inspector.request_timeout,
+        )
+        with self._node_lock:
+            self._wpf_parents.pop(node["nodeId"], None)
+        return node
+
     @staticmethod
     def _with_process_name(item: dict[str, Any]) -> dict[str, Any]:
         """The executable name of a window row: a label chain starts with Process(...)."""
@@ -3286,7 +3360,7 @@ class Server:
             if cancelled is not None and cancelled.is_set():
                 raise RpcError(-32800, "request cancelled")
             return {"results": [r.to_dict() for r in results]}
-        if method in ("element.highlight", "element.check", "page.check"):
+        if method in ("element.highlight", "element.check", "element.locate", "page.check"):
             app = self._app()
             assert app is not None
             file = Path(params["file"])
@@ -3319,6 +3393,11 @@ class Server:
                 ).to_dict()
             result = resolve_target(app, self.loader, Target(file, params["qualname"]), timeout=0)
             response = result.to_dict()
+            if method == "element.locate":
+                if result.status == "found" and result.uia is not None:
+                    self._spy_tree = params.get("tree", "visual")
+                    response["node"] = self._tree_node(result.uia)
+                return response
             if result.status == "found":
                 if result.uia is not None:
                     response.update(self._highlight(result.uia, params, raise_window=True))

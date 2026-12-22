@@ -62,7 +62,7 @@ timeouts do not stop them. Restart the target to unload the agent.
   start on one. **Recheck** looks again; the adjacent **Open** filter counts open pages and
   filters both tabs. **Clear checks** clears what is open, the Open filter and saved element checks
   and highlights without affecting the unused scan. Jump to definitions,
-  highlight/check page elements, or run flows that only need `app` inline. Use the beaker action in the view header to open VS Code's Testing view and run or debug tests.
+  highlight/check page elements, open a found element with **Find in Spy**, or run flows that only need `app` inline. Use the beaker action in the view header to open VS Code's Testing view and run or debug tests.
   Select an element in **Page Tree** to see its most recent Check exists capture in the bottom-pinned
   **Preview** section. Switch between **Element** and **In window**, or open the image to zoom
   and pan. Keyboard selection updates the preview too. Captures are not live; run Check exists again

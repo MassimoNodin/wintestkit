@@ -5,6 +5,8 @@ import { ManagedPanel } from "./managedPanel";
 import type { Preferences, PreferenceKey } from "../preferences";
 import * as os from "node:os";
 import { SpyTrace } from "./trace";
+import { plainFailure } from "../plainFailure";
+import { recoverStoppedApp } from "../editor/appRecovery";
 import { isManagedNodeId, isManagedSource, ManagedInspector, managedFailure } from "./managedSession";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -15,6 +17,7 @@ import { JsonRpcClient, RpcError } from "../server/jsonrpc";
 import type {
   AppStatusResult,
   DefinitionMatch,
+  ElementLocateResult,
   InspectChildrenResult,
   ManagedProcessIdentity,
   InspectCoverageResult,
@@ -48,6 +51,25 @@ import { PreviewViewer } from "./previewViewer";
 import { bestMatch, matchManagedIdentity, describeSegment, parseSelectionPath, processSegment, segmentOf, type PathSegment } from "./selectionPath";
 import * as path from "node:path";
 class RevealSuperseded extends Error {}
+
+/** An element definition: its file, and its name from the page through any components. */
+interface DefinitionTarget { file: string; qualname: string }
+
+/** A node to select in the tree; one that was clicked in the app also has its point. */
+type RevealTarget = Omit<SpyPickedNotification, "suggestion" | "point"> & Partial<Pick<SpyPickedNotification, "suggestion" | "point">>;
+
+const SPY_OPEN_WAIT_MS = 15_000;
+
+/** Settles once a new Spy webview has asked for its tree: a selection made before that is lost. */
+class TreeAsked {
+  done: () => void = () => undefined;
+  private readonly asked = new Promise<void>((resolve) => { this.done = resolve; });
+  async wait(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The Spy view did not open in time.")), SPY_OPEN_WAIT_MS); });
+    try { await Promise.race([this.asked, late]); } finally { clearTimeout(timer); }
+  }
+}
 
 /** Retry only contention with earlier inspector work; the budget includes time spent in later RPCs. */
 export const PICK_BUSY_WAIT_MS = 10_000;
@@ -211,6 +233,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private retryAttempt = 0;
   private recovering = false;
   private expandedPaths: PathSegment[][] = [];
+  private treeAsked = new TreeAsked();
   private recoveryAttempts = new Map<string, number>();
   private recoveryFailures = new Set<string>();
   private recoveryProcess?: ManagedProcessIdentity;
@@ -247,6 +270,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         "wintestkit.spy.revealRelocation",
         (path: string) => this.safe(() => this.revealRelocation(path)),
       ),
+      vscode.commands.registerCommand("wintestkit.spy.revealDefinition", (target: DefinitionTarget) => this.findInSpy(target)),
       vscode.commands.registerCommand("wintestkit.spy.startTrace", () => this.startTrace()),
       vscode.commands.registerCommand("wintestkit.spy.stopTrace", () => this.stopTrace()),
       vscode.commands.registerCommand("wintestkit.spy.resetGetterConsent", () => this.resetGetterConsent()),
@@ -362,6 +386,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.viewSubscriptions.forEach((subscription) => subscription.dispose());
     this.view = view;
     this.loaded = false; // a new webview starts empty
+    this.treeAsked = new TreeAsked();
     if (this.tutorialActive()) this.extrasActive = true;
     const assets = vscode.Uri.joinPath(this.extensionUri, "media", "spy");
     const icons = vscode.Uri.joinPath(this.extensionUri, "media", "codicons");
@@ -419,6 +444,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       view.onDidDispose(() => {
         if (this.view !== view) return;
         this.view = undefined;
+        this.treeAsked = new TreeAsked();
         this.updateKeepalive();
         void this.safe(() => this.stopPick());
       }),
@@ -1348,7 +1374,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
    * through the fresh tree and opening each level on the way. If it is not there any more, says
    * so once in a VS Code notification and forgets it.
    */
-  private async revealPicked(client: JsonRpcClient, picked: Omit<SpyPickedNotification, "suggestion"> & { suggestion?: Suggestion }, announce: boolean): Promise<void> {
+  private async revealPicked(client: JsonRpcClient, picked: RevealTarget, announce: boolean): Promise<void> {
           if (picked.blocked || picked.attachRequired) {
             await this.stopPick();
             const roots = await this.requestRoots(client);
@@ -1378,14 +1404,14 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
             }
             return;
           }
-          this.pickedPoint = { ...picked.point, nodeId: picked.node.nodeId };
+          this.pickedPoint = picked.point && { ...picked.point, nodeId: picked.node.nodeId };
           this.selectedNodeId = picked.node.nodeId;
           this.revealing++;
           try { await this.revealPickedPath(client, picked, announce); }
           catch (error) { if (!(error instanceof RevealSuperseded)) throw error; }
           finally { this.revealing--; if (!this.revealing) this.resumeCoverage(client); }
   }
-  private async revealPickedPath(client: JsonRpcClient, picked: Omit<SpyPickedNotification, "suggestion"> & { suggestion?: Suggestion }, announce: boolean): Promise<void> {
+  private async revealPickedPath(client: JsonRpcClient, picked: RevealTarget, announce: boolean): Promise<void> {
           const selection = ++this.selection;
           this.managedPanel?.beginPick();
           this.post({ type: "selectionPending", nodeId: picked.node.nodeId }, false, true);
@@ -1752,6 +1778,60 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     await this.handle({ type: "select", nodeId: target.node.nodeId });
     await vscode.commands.executeCommand("wintestkit.spy.focus");
+  }
+  /** Opens the Spy on the element a definition finds in the running app now, and says so when it can't. */
+  private async findInSpy(target: DefinitionTarget, retry = true): Promise<void> {
+    const project = this.projects.projectFor(vscode.Uri.file(target.file));
+    if (!project) return;
+    try {
+      await this.revealDefinition(target, project);
+    } catch (error) {
+      if (error instanceof RpcError && error.code === -32002) {
+        if (retry && await recoverStoppedApp(project, this.servers)) await this.findInSpy(target, false);
+        return;
+      }
+      await plainFailure(
+        error instanceof RpcError && error.code === -32601
+          ? "Couldn't find the element in the Spy. Update WinTestKit in this project's Python environment and try again."
+          : `Couldn't find ${target.qualname} in the Spy. Try again.`,
+        error, this.log,
+      );
+    }
+  }
+  private async revealDefinition(target: DefinitionTarget, project: Project): Promise<void> {
+    if (this.tutorialActive()) {
+      void vscode.window.showInformationMessage("Finish or skip the Spy tour first, then choose Find in Spy again.");
+      return;
+    }
+    // The Spy follows the file in the editor, so an element of another project brings its file along.
+    if (this.currentProject()?.root.toString() !== project.root.toString())
+      await vscode.window.showTextDocument(vscode.Uri.file(target.file), { preview: true });
+    await vscode.commands.executeCommand("wintestkit.spy.focus");
+    await this.treeAsked.wait();
+    await this.refreshing?.catch(() => undefined);
+    await this.refreshIfStale();
+    const { client } = await this.connect();
+    if (!client) throw new Error("The Spy has no connection to the project.");
+    // Takes over from the selection that a reloaded tree is still restoring.
+    const selection = ++this.selection;
+    const found = await this.loading("Finding " + target.qualname, 1, (phase) =>
+      phase("Looking in the app", () => client.request<ElementLocateResult>("element.locate", { ...target, tree: this.treeKind() })),
+    );
+    // Another object was selected, or the project changed, while the app was searched.
+    if (this.disposed || client !== this.client || selection !== this.selection) return;
+    if (found.status !== "found" || !found.node) {
+      this.log.info("Find in Spy: " + target.qualname + ": " + (found.message ?? found.status));
+      void vscode.window.showWarningMessage(
+        found.status === "not_found" ? `${target.qualname} isn't on screen now.`
+          : found.status === "ambiguous" ? `Found more than one match for ${target.qualname}.`
+          : found.status === "not_responding" ? "The app isn't responding. Try again when it does."
+          : `Couldn't find ${target.qualname} in the app. Check it again.`,
+      );
+      return;
+    }
+    await this.revealPicked(client, { node: found.node }, false);
+    if (client === this.client && this.selectedNodeId === found.node.nodeId)
+      this.loadSelectionDetails(client, found.node.nodeId, this.selection);
   }
   private sameScope(scopeRevision: number, revision: number): boolean {
     return scopeRevision === this.scopeRevision && revision === this.revision;
@@ -2175,7 +2255,9 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (typeof message.showOtherApps === "boolean")
         this.showOtherApps = message.showOtherApps;
       this.invalidateScope();
-      return this.refresh();
+      const refreshed = this.refresh();
+      this.treeAsked.done();
+      return refreshed;
     }
     if (message.type === "selectionRemoved") {
       this.cancelDetailsRetry();
