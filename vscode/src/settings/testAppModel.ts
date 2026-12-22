@@ -76,6 +76,8 @@ export interface Tile {
   /** A muted small line above the title (the label of a setting whose value is the title). */
   overline?: string;
   title: string;
+  /** What the folded Test Target says for this tile, where a word or two has to do; the title when missing. */
+  short?: string;
   subtitle?: string;
   /** Colours the subtitle: the passed green for a running app. */
   subtitleTone?: "ok";
@@ -179,6 +181,7 @@ export function interpreterTile(
     id: "interpreter",
     icon,
     title: interpreter.name,
+    short: interpreter.version,
     subtitle: interpreter.version ? "Python " + interpreter.version : undefined,
     codicon: "server-environment",
     tone: "project",
@@ -225,16 +228,18 @@ export interface TestAppInput {
 /** `title` is the mode's one-sentence value (the setup checklist words it the same way); `description` is its tooltip. */
 const MODES: Record<
   string,
-  { title: string; codicon: string; description: string }
+  { title: string; short: string; codicon: string; description: string }
 > = {
   attach: {
     title: "Use the running app",
+    short: "Running app",
     codicon: "link",
     description:
       "When you run tests from the Testing tab, they use the app that is already running. They never start or close it.\nRuns from a terminal or CI use launch in wintestkit.yaml.",
   },
   "per-test": {
     title: "Start a fresh copy for each test",
+    short: "Fresh copy",
     codicon: "rocket",
     description:
       "When you run tests from the Testing tab, each test starts a fresh copy of the app and closes it afterwards.\nRuns from a terminal or CI use launch in wintestkit.yaml.",
@@ -287,6 +292,19 @@ export function appActionItems(name: string, running: boolean, launchable: boole
     { id: "app" as const, label: "Choose another app" },
     ...(companions ? [{ id: "companions" as const, label: "Companion processes" }] : []),
   ];
+}
+
+/**
+ * A failed app action in one sentence, with its technical lines folded away. A reason that already
+ * names the app stands alone: "calc did not start: calc closed without showing a window" says it twice.
+ */
+function failureText(verb: string, name: string | undefined, message: string): { text: string; details: string[] } {
+  const [reason, ...rest] = message.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const own = !!name && !!reason && reason.toLowerCase().startsWith(name.toLowerCase());
+  return {
+    text: own ? reason : reason ? verb + ": " + reason : verb + ".",
+    details: rest.map((line) => line.replace(/^Details:\s*/, "").replace(/^./, (first) => first.toUpperCase())),
+  };
 }
 
 /** `per-session` was removed; projects that still name it get the same behaviour as `per-test`. */
@@ -471,6 +489,7 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
   const attaching = modeId === "attach";
   const mode = MODES[modeId] ?? {
     title: modeId,
+    short: modeId,
     codicon: "history",
     description: modeId,
   };
@@ -510,6 +529,7 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
     id: "mode",
     overline: MODE_TITLE,
     title: mode.title,
+    short: mode.short,
     codicon: mode.codicon,
     tone: "link",
     chevron: true,
@@ -635,9 +655,11 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
       state.failure.action === "close"
         ? "Closing " + (target ? name : "the app") + " failed"
         : subject + " did not start";
+    const { text, details } = failureText(verb, target ? name : undefined, state.failure.message);
     model.message = {
       tone: "error",
-      text: verb + ": " + state.failure.message,
+      text,
+      ...(details.length ? { details } : {}),
       action: state.failure.environment
         ? { id: "doctor", label: "Check Environment" }
         : { id: "output", label: "Show output" },
@@ -662,16 +684,17 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
 
   // Attach mode never starts the app by itself: the buttons under the tiles are the user's to press.
   const waiting: { id: TileId; label: string }[] = [
-    { id: "refresh", label: "Refresh" },
     ...(launchable ? [{ id: "launch" as const, label: "Start " + name }] : []),
+    { id: "refresh", label: "Refresh" },
   ];
+  const startIt = launchable ? "Start it to run tests." : "Start it yourself to run tests.";
   if (attaching) {
     model.status = { label: "Waiting for the app", tone: "warn" };
     if (target) {
       attachState(false);
       model.message = {
         tone: "warn",
-        text: "Tests will wait for " + name + ". Start it yourself, then refresh.",
+        text: name + " isn't running. " + startIt,
         actions: waiting,
       };
     }
@@ -718,7 +741,7 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
       text:
         "The last test run failed because " +
         name +
-        " wasn't running. Tests never start it. Start it yourself, then refresh.",
+        " wasn't running. " + startIt,
       actions: waiting,
       icon: "warning",
       dismiss: "dismiss",

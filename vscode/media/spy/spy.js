@@ -259,7 +259,7 @@
   const refreshTutorial = () => {
     const subject = tutorialView ? tutorialSubject(tutorialView) : undefined;
     const extraTargets = tutorialView?.spyTarget === "pick"
-      ? ["refresh", "collapse", "bring-front"]
+      ? ["refresh", "collapse"]
       : tutorialView?.spyTarget === "selection-summary" && subject === element("selection-summary")
         ? ["highlight"] : [];
     const spotlights = [subject, ...extraTargets.map(element)].filter(Boolean);
@@ -327,7 +327,6 @@
   const nodes = new Map();
   const tasks = new Map();
   let appState;
-  let bringToFront = false;
   // The full visual tree is shown (template parts and items panels included): its labels are not pasteable.
   let templateParts = false;
   let parentBoxes = false;
@@ -392,12 +391,20 @@
         info.count +
         " times in your pages, for example " +
         info.first;
+  /** Writes a tree label with the part every row repeats dimmed, so that the name stands out: the first argument is the type or class unless it is the only one. */
+  const renderLabel = (target, name) => {
+    const match = /^(\w+\()("(?:[^"\\]|\\.)*")(?:(, )(.*))?\)$/s.exec(name);
+    if (!match || match[1] === "Process(") { target.textContent = name; return; }
+    const [, call, first, comma, rest] = match;
+    const part = (className, text) => { const span = document.createElement("span"); span.className = className; span.textContent = text; return span; };
+    target.replaceChildren(part("label-common", comma ? call + first + comma : call), part("label-name", comma ? rest : first), part("label-common", ")"));
+  };
   const applyMarker = (entry) => {
     if (!entry) return;
     const info = coverage.get(entry.node.nodeId);
     const existing = entry.label.querySelector(".defined-marker");
     // Keep the object label visible while exposing definitions in the tooltip.
-    entry.text.textContent = entry.name;
+    renderLabel(entry.text, entry.name);
     entry.row.title = info
       ? "Defined as " +
         info.first +
@@ -411,10 +418,9 @@
       return;
     }
     const marker = existing || document.createElement("span");
-    marker.className = "defined-marker codicon codicon-pass";
-    marker.setAttribute("role", "img");
+    marker.className = "defined-marker";
+    marker.textContent = info.first + (info.count > 1 ? " +" + (info.count - 1) + " more" : "");
     marker.title = markerText(info);
-    marker.setAttribute("aria-label", marker.title);
     if (!existing) entry.label.append(marker);
   };
   /** Marks a row with the colour of its box in the application, while Show parent boxes is on. */
@@ -649,33 +655,9 @@
     element(target + "-empty").dataset.loading = String(loading);
     element(target + "-empty").dataset.tone = icon === "warning" ? "error" : "";
   };
-  const renderBringToFront = () => {
-    const button = element("bring-front");
-    const text =
-      "Bring window to front when highlighting: " + (bringToFront ? "on" : "off");
-    button.setAttribute("aria-pressed", String(bringToFront));
-    button.title = text;
-    button.setAttribute("aria-label", text);
-    element("bring-front-icon").className =
-      "codicon codicon-" + (bringToFront ? "pinned" : "pin");
-  };
-  const renderTemplateParts = () => {
-    const button = element("template-parts");
-    const text = "Show template parts: " + (templateParts ? "on (labels cannot be pasted into code)" : "off");
-    button.setAttribute("aria-pressed", String(templateParts));
-    button.title = text;
-    button.setAttribute("aria-label", text);
-    element("template-parts-icon").className = "codicon codicon-" + (templateParts ? "layers" : "type-hierarchy");
-  };
-  const renderParentBoxes = () => {
-    const button = element("parent-boxes");
-    const text = "Show parent boxes: " + (parentBoxes ? "on" : "off");
-    button.setAttribute("aria-pressed", String(parentBoxes));
-    button.title = text;
-    button.setAttribute("aria-label", text);
-  };
+  const renderTemplateParts = () => element("template-parts").setAttribute("aria-pressed", String(templateParts));
+  const renderParentBoxes = () => element("parent-boxes").setAttribute("aria-pressed", String(parentBoxes));
   const renderStatus = () => {
-    renderBringToFront();
     renderTemplateParts();
     renderParentBoxes();
     const otherApps = element("other-apps");
@@ -823,6 +805,7 @@
   };
   const filter = () => {
     const query = element("search").value.trim().toLowerCase();
+    let matches = 0;
     const visit = (parent) => {
       let any = false;
       let lastVisible;
@@ -830,10 +813,9 @@
         const entry = nodes.get(item.firstElementChild?.dataset.nodeId);
         if (!entry) { item.hidden = !!query; continue; }
         const childMatch = visit(entry.children);
-        item.hidden =
-          !!query &&
-          !entry.row.title.toLowerCase().includes(query) &&
-          !childMatch;
+        const ownMatch = entry.row.title.toLowerCase().includes(query);
+        if (ownMatch) matches++;
+        item.hidden = !!query && !ownMatch && !childMatch;
         item.classList.remove("last-branch");
         const open = entry.open || (!!query && childMatch);
         entry.children.hidden = !open;
@@ -853,7 +835,7 @@
       return any;
     };
     treeHasMatches = visit(element("tree"));
-    element("object-count").textContent = nodes.size + " loaded";
+    element("object-count").textContent = query ? matches + " of " + nodes.size : nodes.size + " loaded";
     renderStatus();
   };
   let picking = false;
@@ -908,7 +890,7 @@
     const exe = entry?.node.info.processName || entry?.node.info.name || ancestors?.find((node) => node?.info?.processName)?.info.processName || "";
     return String(exe).replace(/\.exe$/i, "");
   };
-  const ancestorLabel = (node) => node?.info?.name || node?.identity?.xName || (isManaged(node?.source) && node?.info?.className) || node?.info?.controlType || node?.info?.automationId || "";
+  const ancestorLabel = (node) => node?.info?.name || node?.identity?.xName || (isManaged(node?.source) && node?.info?.className?.split(/[.+]/).pop()) || node?.info?.controlType || node?.info?.automationId || "";
   /** The objects between the top-level window and the selection, from the host's list or the loaded tree. */
   const routeOf = (nodeId, ancestors) => {
     const treeRoute = [];
@@ -1472,6 +1454,8 @@
   const INVOKE_NUMBERS = ["System.Int32", "System.Int64", "System.Single", "System.Double", "System.Decimal"];
   const invokeKind = (type) => type === "int" ? "int" : type === "System.String" ? "string" : type === "System.Boolean" ? "boolean" : INVOKE_NUMBERS.includes(type) ? "number" : "enum";
   const invokeDefaults = (method) => (method.parameters || []).map((parameter) => ({ kind: invokeKind(parameter.type) === "enum" ? "enum" : "value", text: invokeKind(parameter.type) === "boolean" ? "false" : "" }));
+  /** Type names without their namespaces, also inside generic arguments and arrays. */
+  const shortTypes = (text) => String(text || "").replace(/[\w`]+(?:[.+][\w`]+)+/g, (name) => name.split(/[.+]/).pop()).replace(/`\d+/g, "");
   const methodLabel = (method) => method.name + "(" + (method.parameters || []).map((parameter) => (parameter.isOut ? "out " : "") + parameter.type + " " + parameter.name).join(", ") + ")";
   function inputRow(method, label, helper, reason) {
     const key = (helper ? "helper:" + method.name : "index:" + method.memberKey);
@@ -1561,10 +1545,13 @@
   /** One Methods row: the return type and flags as its value, everything else in the description and the row menu. */
   function methodItem(method, methods) {
     const label = methodLabel(method), availability = invokeAvailability(method, methods), invocation = methods.invocation && methods.invocation.key === method.key ? methods.invocation.text : "";
-    const flags = [String(method.visibility || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase(), method.isStatic ? "static" : "instance"].filter(Boolean).join(" ");
+    const access = String(method.visibility || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+    const flags = [access, method.isStatic ? "static" : "instance"].filter(Boolean).join(" ");
     return {
       name: label, method,
-      value: [method.returnType, flags].filter(Boolean).join(" "),
+      display: method.name + shortTypes(label.slice(method.name.length)),
+      value: shortTypes(method.returnType),
+      countLabel: method.visibility === "public" ? "" : access,
       tooltip: [method.declaringType, method.unsupportedReason].filter(Boolean).join("\n"),
       description: [["Name", method.name], ["Signature", `${method.returnType} ${method.declaringType}.${label}`], ["Returns", method.returnType], ["Declaring type", method.declaringType], ["Access", flags], ["Why this method cannot be called", method.unsupportedReason], ["Invocation", availability.enabled ? "available" : availability.reason], invocation.startsWith("Result: ") ? ["Result", invocation.slice(8)] : ["Outcome", invocation]],
       invoke: { ...availability, open: () => {
@@ -1893,6 +1880,7 @@
     element("sidebar-mode-toggle").hidden = sidebarTab !== "properties"; element("sidebar-mode").checked = sidebarShowAll;
     element("sidebar-mode-row").hidden = sidebarTab !== "properties";
     element("sidebar-table").dataset.pins = String(sidebarTab === "properties");
+    element("sidebar-value-heading").textContent = sidebarTab === "methods" ? "Returns" : "Value";
     element("sidebar-reset-basic").disabled = !basicProperties || sameKeys(basicProperties, basicDefaults);
     const entry = nodes.get(selected);
     const status = element("wpf-details-note");
@@ -1986,7 +1974,7 @@
             prefix.textContent = item.path.slice(0, item.path.length - item.path.split(/\.(?![^[]*\])|(?=\[)/).pop().length);
             label.append(prefix);
           }
-          const own = document.createElement("span"); own.className = "sidebar-own-name"; own.textContent = item.name; label.append(own);
+          const own = document.createElement("span"); own.className = "sidebar-own-name"; own.textContent = item.display ?? item.name; label.append(own);
         }
         if (item.managedProperty && item.writable) { const marker = document.createElement("span"); marker.className = "settable-marker"; marker.innerHTML = ROW_ICONS.pencil; marker.title = "Settable"; marker.setAttribute("aria-label", "Settable"); label.append(marker); }
         // The pin stays at the left edge; each nesting level moves the chevron and name 24px right.
@@ -2399,6 +2387,7 @@
       const icon = document.createElement("span");
       setIcon(icon, node.info.controlType, node.identity?.type?.split(/[.+]/).pop());
       const text = document.createElement("span");
+      text.className = "tree-name";
       text.textContent = name;
       label.append(icon, text);
       const badge = document.createElement("span");
@@ -2406,14 +2395,15 @@
       badge.textContent = WtkTreeLabels.badgeFor(node, parent.id === "tree");
       badge.title = badge.textContent + " object";
       badge.setAttribute("aria-label", badge.title);
-      if (node.info.controlType !== "Process") label.append(badge);
+      // The label already names the technology of an object: WPFObject, WinFormsObject, UIAObject.
+      const named = { WPFObject: "WPF", WindowNode: "WPF", WinFormsObject: "WinForms", UIAObject: "UIA" }[WtkTreeLabels.kind(node)];
+      if (node.info.controlType !== "Process" && badge.textContent !== named) label.append(badge);
       if (selectedApp || companionApp) {
         const marker = document.createElement("span");
-        marker.className = "app-marker codicon codicon-" + (selectedApp ? "pass" : "link");
-        marker.setAttribute("role", "img");
+        marker.className = "app-marker";
+        marker.textContent = selectedApp ? "app under test" : "companion app";
         marker.title = (selectedApp ? "Selected application" : "Companion of the selected application") +
           (appState.appName ? ": " + appState.appName : "");
-        marker.setAttribute("aria-label", marker.title);
         label.append(marker);
       }
       label.addEventListener("click", () => choose(row.dataset.nodeId));
@@ -2697,11 +2687,6 @@
     element("search").value = "";
     for (const entry of nodes.values()) entry.open = false;
     filter();
-  });
-  element("bring-front").addEventListener("click", () => {
-    bringToFront = !bringToFront;
-    renderBringToFront();
-    post("bringToFront", { enabled: bringToFront });
   });
   element("template-parts").addEventListener("click", () => {
     templateParts = !templateParts;
@@ -3029,8 +3014,6 @@
       if (typeof message.treeWidth === "number") restoreTreeWidth(message.treeWidth);
       if (typeof message.showOtherApps === "boolean")
         showOtherApps = message.showOtherApps;
-      if (typeof message.bringToFront === "boolean")
-        bringToFront = message.bringToFront;
       if (typeof message.showTemplateParts === "boolean" && message.showTemplateParts !== templateParts) {
         templateParts = message.showTemplateParts;
         relabelAll();

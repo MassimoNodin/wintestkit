@@ -852,3 +852,232 @@ p {
     font-size: 12px;
     line-height: 1.45;
 }
+
+/* Folds Test Target to two rows. It sits on the line above Pages & Flows, outside the part that scrolls. */
+#target-fold {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    color: var(--muted);
+    background: transparent;
+    cursor: pointer;
+}
+#target-fold:hover {
+    color: var(--vscode-foreground, inherit);
+    background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.2));
+}
+#target-fold:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+}
+body.foldable:has(#target-notices:empty) #tiles {
+    padding-bottom: 4px;
+}
+/* Two rows are never squeezed for Pages & Flows; only a long notice under them scrolls. */
+body.target-folded #test-target {
+    flex-shrink: 0;
+    min-height: 0;
+    max-height: max(50%, calc(100% - var(--pages-min)));
+}
+.folded {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 10px 4px;
+}
+body.foldable:not(:has(#target-notices:empty)) .folded {
+    padding-bottom: 10px;
+}
+/* The 1px gaps show the border colour between the parts, also where a narrow sidebar wraps them. */
+.folded-card {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--border);
+}
+.folded-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 6px;
+    background: var(--surface);
+}
+.folded button {
+    color: inherit;
+    cursor: pointer;
+}
+.folded button:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+}
+.folded-app {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    min-height: 40px;
+    padding: 6px 0 6px 10px;
+    border: 0;
+    text-align: left;
+    background: transparent;
+}
+.folded-app img {
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    object-fit: contain;
+}
+.folded-app .codicon {
+    flex-shrink: 0;
+    color: var(--muted);
+    font-size: 18px;
+}
+.folded-app[data-tone="warn"] .codicon {
+    color: var(--warn);
+}
+.folded-name {
+    flex: 0 1 auto;
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.folded-state {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 11px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.folded-state[data-tone="ok"] {
+    color: var(--ok);
+}
+.folded-action {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+}
+.folded-action:hover:not(:disabled) {
+    background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.2));
+}
+.folded .folded-action[data-tone="launch"] {
+    color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 15%, transparent);
+}
+.folded .folded-action[data-tone="launch"]:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ok) 27%, transparent);
+}
+.folded .folded-action[data-tone="stop"] {
+    color: var(--error);
+    background: color-mix(in srgb, var(--error) 15%, transparent);
+}
+.folded .folded-action[data-tone="stop"]:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--error) 27%, transparent);
+}
+.folded .folded-action[data-tone="busy"] {
+    color: var(--accent);
+}
+.folded .folded-action:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+.folded .folded-action.busy:disabled {
+    opacity: 1;
+}
+.folded-parts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1px;
+}
+.folded-part {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 36px;
+    padding: 8px 9px;
+    border: 0;
+    font-size: 11px;
+    background: var(--surface);
+}
+.folded .folded-part {
+    color: var(--muted);
+}
+.folded-app:hover,
+.folded-part:hover {
+    background: var(--vscode-list-hoverBackground, #edf2f8);
+}
+.folded-part img {
+    flex-shrink: 0;
+    width: 14px;
+    height: 14px;
+    object-fit: contain;
+}
+.folded-part .codicon {
+    flex-shrink: 0;
+    font-size: 14px;
+}
+.folded-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.folded-mark[data-state="ok"] {
+    color: var(--ok);
+}
+.folded-mark[data-state="missing"],
+.folded-mark[data-state="error"] {
+    color: var(--error);
+}
+.folded-mark[data-state="outdated"] {
+    color: var(--warn);
+}
+.folded-mark[data-state="busy"] {
+    color: var(--accent);
+}
+.folded .folded-part.alert {
+    color: var(--error);
+    background: color-mix(in srgb, var(--error) 14%, var(--surface));
+}
+/* A package that needs attention is never folded away: its line and its button stay under the card. */
+.folded .strip {
+    border-top: 1px solid var(--border);
+    border-radius: 5px;
+}
+.folded .strip[data-state="missing"],
+.folded .strip[data-state="error"] {
+    border-color: var(--error);
+}
+.folded .strip-text {
+    white-space: normal;
+}
+.folded .strip-action {
+    padding: 0;
+    color: var(--vscode-textLink-foreground, #3794ff);
+    background: transparent;
+    font-size: 12px;
+}
+.folded .strip-action:hover {
+    text-decoration: underline;
+    background: transparent;
+}

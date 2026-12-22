@@ -55,7 +55,7 @@ export type SpyRequest =
       showOtherApps?: boolean;
     }
   | {
-      type: "showOtherApps" | "bringToFront" | "showTemplateParts" | "showParentBoxes";
+      type: "showOtherApps" | "showTemplateParts" | "showParentBoxes";
       enabled: boolean;
     }
   | {
@@ -124,7 +124,6 @@ export type SpyResponse =
       companionPids?: number[];
       hasProject: boolean;
       showOtherApps: boolean;
-      bringToFront: boolean;
       /** The full visual tree is shown, template parts included; labels read in it cannot be pasted into code. */
       showTemplateParts?: boolean;
       /** The selected object and its parents are outlined in the application while this is on. */
@@ -212,7 +211,7 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
       : { type: "ready" };
   if (message.type === "hoverParentBox")
     return typeof message.nodeId === "string" ? { type: "hoverParentBox", nodeId: message.nodeId } : { type: "hoverParentBox" };
-  if (message.type === "showOtherApps" || message.type === "bringToFront" || message.type === "showTemplateParts" || message.type === "showParentBoxes")
+  if (message.type === "showOtherApps" || message.type === "showTemplateParts" || message.type === "showParentBoxes")
     return typeof message.enabled === "boolean"
       ? { type: message.type, enabled: message.enabled }
       : undefined;

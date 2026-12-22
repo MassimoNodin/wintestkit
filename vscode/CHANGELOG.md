@@ -7,6 +7,22 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Test Target folds:** the chevron on the line above **Page Tree** folds everything from the Python tile to **Close** into two rows: the app with its buttons, and under it Python, the companion processes and what the Testing tab does. Each part still opens what its tile opens. A problem and its button always stay visible, and the sidebar remembers the choice.
+- **Spy:** companion processes (`app.companions`) no longer ask before the inspector is attached. Their windows open in the Objects tree like the app's own.
+- **Element pictures on scaled displays:** the picture of an element, and its outline in the window picture, are in the right place for an app that Windows stretches because it is not DPI aware. Before, at 150% display scaling the window filled only part of the picture and the outline landed beside it. Replay recordings, failure screenshots and the areas blacked out in saved previews had the same error.
+- **Spy tree:** the part of a label every row repeats, such as `WPFObject("Button", …)`, is dimmed so the name stands out, and rows no longer repeat **WPF**, **WinForms** or **UIA** in a box when the label already says it. The ticks are words now: **app under test** or **companion app** on a process row, and where your pages define a control, such as `LoginPage.sign_in`. With a filter typed, the count above the tree says how many objects match, such as "2 of 155".
+- **Spy toolbar:** **Template parts** and **Parent boxes** are named switches after the word **Show**. The pin button is gone; **Bring window to front when highlighting** stays in **Spy View Options**.
+- **Page Tree:** a tick only means that an element was found. After **Check open pages**, a page says **Open now** or **Not open** at the right of its row, and a flow whose start page is open says **Ready**. These are cleared when the app closes. The buttons on a row are words: **Highlight**, **Check**, **Check all** and **Run**.
+- **Editor results:** the result of a check or highlight above an element says how old it is, such as **Found 12 min ago**, and adds **app closed** once the app has closed.
+- **Report:** after a lookup that found nothing, the **Matches** tab is called **Candidates**. When no element is close, it says what nothing had, such as `Nothing has the AutomationId "PrintButton".`, and lists elements that were there without ranks or "0%". A lookup that matched several elements still has **Matches**.
+- **Move to another page:** **Move** on an element found on another page changes the files at once and opens the moved line. **Ctrl+Z** undoes it. Before, it opened a preview in which every change was unticked, so pressing **Apply** did nothing.
+- **Check Environment:** its terminal stays open, so you can read the result. Before, it closed as soon as the check finished.
+- **Test Target:** when the app isn't running the notice says so in one line, with **Start** first and **Refresh** beside it. A failed launch says what went wrong once, with the rest under **Details**.
+- **Properties:** the **…** menu is no longer covered by the group headings. The **Methods** tab has a **Returns** column with short type names such as `Void`; the tooltip has them in full. The path of the selected object shows `StackPanel` instead of the full .NET type, and **Highlight** has the same eye icon as in the editor.
+- **Preview:** both previews call the whole-window picture **In window**.
+- **Interpreter:** **Stop overriding** removes the `wintestkit.pythonPath` setting from the folder. Before, it failed when the setting was stored there.
+- **Test server:** when `wintestkit.yaml` is deleted and comes back, for example while switching branches, the extension reads it again. Before, it kept using a server that had started without the file until you reloaded VS Code. Two configuration files changed at the same moment are now both noticed.
+
 ## [0.4.0rc4] - 2026-12-21
 
 Fourth 0.4 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.4.0rc4"`; add the `web` extra for WebView2 content and the `mcp` extra (`"wintestkit[inspector,mcp]==0.4.0rc4"`) for the MCP server.

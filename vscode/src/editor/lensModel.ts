@@ -21,6 +21,11 @@ export interface LensSpec {
 export type ElementAction = "highlight" | "check";
 export type ActionStatus = ElementHighlightResult | { status: "running" };
 export type ActionFeedback = Partial<Record<ElementAction, ActionStatus>>;
+/** How old a shown result is ("12 min ago"), and whether the app has closed since. */
+export interface ResultAge {
+  text: string;
+  appClosed: boolean;
+}
 export type FlowStatus = FlowRunResult | { status: "running" };
 
 function flowLabel(status?: FlowStatus): string {
@@ -32,8 +37,17 @@ function flowLabel(status?: FlowStatus): string {
     : "$(error) Flow failed";
 }
 
-function actionLabel(action: ElementAction, result?: ActionStatus): string {
+function actionLabel(action: ElementAction, result?: ActionStatus, age?: ResultAge): string {
   if (!result) return "";
+  const label = resultLabel(action, result);
+  if (!age || result.status === "running") return label;
+  // A CodeLens has no colour of its own to dim, so a result from a closed app says so and loses its pass or fail icon.
+  return age.appClosed
+    ? label.replace(/^\$\([^)]+\)/, "$(history)") + " " + age.text + ", app closed"
+    : label + " " + age.text;
+}
+
+function resultLabel(action: ElementAction, result: ActionStatus): string {
   if (result.status === "running")
     return (
       "$(loading~spin) " +
@@ -42,20 +56,21 @@ function actionLabel(action: ElementAction, result?: ActionStatus): string {
   if (result.status === "found")
     return (
       "$(pass-filled) " +
-      (action === "highlight" ? "Highlighted" : "Check: Found")
+      (action === "highlight" ? "Highlighted" : "Found")
     );
   if (result.status === "not_responding") return "$(info) App not responding";
   if (result.status === "ambiguous")
     return (
       "$(warning) " +
-      (action === "highlight" ? "Highlight: " : "Check: ") +
+      (action === "highlight" ? "Highlight: " : "") +
       (result.diagnostic?.matchCount ?? "Multiple") +
       " matches"
     );
   return (
     "$(error) " +
-    (action === "highlight" ? "Highlight: " : "Check: ") +
-    (result.status === "not_found" ? "Not found" : "Failed")
+    (result.status === "not_found"
+      ? (action === "highlight" ? "Highlight: " : "") + "Not found"
+      : (action === "highlight" ? "Highlight" : "Check") + " failed")
   );
 }
 
@@ -200,6 +215,7 @@ export function buildLenses(
     undefined,
   classOnly = false,
   pageRunning: (file: string, qualname: string) => boolean = () => false,
+  ageOf: (elementId: string, action: ElementAction) => ResultAge | undefined = () => undefined,
 ): LensSpec[] {
   const lenses: LensSpec[] = [];
   const add = (
@@ -235,7 +251,7 @@ export function buildLenses(
           : describeLocator(element.locator, element.elementType);
       add(
         element.range.start.line,
-        actionLabel("highlight", status?.highlight) ||
+        actionLabel("highlight", status?.highlight, ageOf(element.id, "highlight")) ||
           "$(eye) Highlight " +
             (element.kind === "window" ? "window" : "element"),
         "wintestkit.highlightElement",
@@ -244,7 +260,7 @@ export function buildLenses(
       );
       add(
         element.range.start.line,
-        actionLabel("check", status?.check) || "$(check) Check exists",
+        actionLabel("check", status?.check, ageOf(element.id, "check")) || "$(check) Check exists",
         "wintestkit.checkElement",
         { file, qualname: element.qualname },
         actionTooltip(status?.check, tooltip),

@@ -14,12 +14,12 @@ export type NavigationAction = "highlight" | "check" | "checkPage" | "run";
 
 export const ACTION_PRESENTATION: Record<
   NavigationAction,
-  { icon: string; title: string }
+  { label: string; title: string }
 > = {
-  highlight: { icon: "eye", title: "Highlight Element" },
-  check: { icon: "check", title: "Check exists" },
-  checkPage: { icon: "check-all", title: "Check all elements in this class exist" },
-  run: { icon: "play", title: "Run Flow" },
+  highlight: { label: "Highlight", title: "Highlight Element" },
+  check: { label: "Check", title: "Check exists" },
+  checkPage: { label: "Check all", title: "Check all elements in this class exist" },
+  run: { label: "Run", title: "Run Flow" },
 };
 
 const ACTIONS = new Set<string>(Object.keys(ACTION_PRESENTATION));
@@ -479,8 +479,8 @@ export interface NavNode extends TreeSource {
   description: string;
   tooltip: string;
   icon: string;
-  /** A tick beside the icon: the page is open, or the flow's start page is. Holds its tooltip. */
-  badge?: string;
+  /** Whether the page was open at the last check, in words at the right; a flow says when its start page was. */
+  presence?: { text: string; open: boolean };
   color?: NonNullable<ReturnType<typeof checkPresentation>>["color"];
   context: Record<string, string | boolean>;
   actions: NavigationAction[];
@@ -496,10 +496,17 @@ export function flowPresentation(
     : { icon: "error", color: "testing.iconFailed" };
 }
 
-/** What the last Check open pages said about a row: a tick when open, and a line for its tooltip. */
+/** What the last Check open pages said about a row: open, not open or (undefined) not known, and a line for its tooltip. */
 export interface RowPresence {
-  open: boolean;
+  open?: boolean;
   note: string;
+}
+
+/** The words at the right of a row. A flow whose start page is closed says nothing: it can still be run. */
+function presenceText(node: ElementNode, open: boolean | undefined): NavNode["presence"] {
+  if (open === undefined) return undefined;
+  if (node.kind === "flow") return open ? { text: "Ready", open } : undefined;
+  return { text: open ? "Open now" : "Not open", open };
 }
 
 export function toNavNodes(
@@ -516,20 +523,19 @@ export function toNavNodes(
       ? flowPresentation(flowState)
       : checkPresentation(statusFor(node));
     const presence = presenceFor(node);
+    const words = presenceText(node, presence?.open);
     const tooltip = node.tooltip ?? node.description;
     const children = toNavNodes(node.children, statusFor, flowStateFor, presenceFor);
-    // A folder says how many of its rows have a tick, so a collapsed one still shows where they are.
-    const ticked = node.kind === "folder" ? children.filter((child) => child.badge).length : 0;
+    // A folder counts its open rows, so a collapsed one still shows where they are.
+    const opened = node.kind === "folder" ? children.filter((child) => child.presence?.open).length : 0;
     const word = node.children[0]?.kind === "flow" ? " ready" : " open";
     return {
       id: node.id,
       label: node.label,
-      description: ticked ? node.description + " · " + ticked + word : node.description,
+      description: opened ? node.description + " · " + opened + word : node.description,
       tooltip: presence ? [tooltip, presence.note].filter(Boolean).join("\n") : tooltip,
       icon: presentation?.icon ?? node.icon,
-      ...(presence?.open
-        ? { badge: node.kind === "flow" ? "Its start page is open" : "Open on screen" }
-        : {}),
+      ...(words ? { presence: words } : {}),
       color: presentation?.color,
       context: menuContext(node),
       actions: actionsFor(node),

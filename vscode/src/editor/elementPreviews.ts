@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import type { DiscoveryStore, LocatedElement } from "../discovery/store";
 import { readObjectPreview, readObjectPreviewStatus } from "../spy/objectPreviews";
 import { PreviewViewer } from "../spy/previewViewer";
+import { ageText } from "./age";
 import type { CheckResultsStore } from "./decorations";
 
 const openCommand = "wintestkit.openElementCapture";
@@ -16,15 +17,7 @@ export interface ElementCapture {
   age?: string;
 }
 
-function captureAge(capturedAt: string): string {
-  const elapsed = Math.max(0, Date.now() - Date.parse(capturedAt));
-  if (!Number.isFinite(elapsed)) return "at an unknown time";
-  for (const [unit, duration] of [["days", 86400000], ["h", 3600000], ["min", 60000]] as const) {
-    const count = Math.floor(elapsed / duration);
-    if (count >= 1) return count + " " + (unit === "days" && count === 1 ? "day" : unit) + " ago";
-  }
-  return "just now";
-}
+const captureAge = (capturedAt: string): string => ageText(Date.parse(capturedAt));
 
 function captureNote(preview: { capturedAt: string; matchCount?: number }, kind: string): string {
   const matches = kind === "elements" && preview.matchCount
@@ -107,7 +100,7 @@ export class ElementPreviews implements vscode.HoverProvider, vscode.Disposable 
           contents.appendMarkdown("**Saved** \u00b7 " + captureAge(preview.capturedAt) + "\n\n");
           contents.appendMarkdown('<img src="' + preview.cropDataUrl + '" width="' + Math.max(1, Math.round(preview.width * scale)) + '" height="' + Math.max(1, Math.round(preview.height * scale)) + '" alt="Saved element capture" />\n\n');
           const links = [link("element", "Open full image")];
-          if (located.element.kind !== "window") links.push(link("window", "Show app context"));
+          if (located.element.kind !== "window") links.push(link("window", "Show in window"));
           contents.appendMarkdown(links.join(" \u00b7 ") + "\n\n");
           contents.appendText("Run Check exists again to update this capture.");
           if (located.element.kind === "elements" && preview.matchCount)

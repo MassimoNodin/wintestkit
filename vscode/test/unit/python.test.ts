@@ -1,11 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ execFile: vi.fn() }));
+const mocks = vi.hoisted(() => ({ execFile: vi.fn(), executeTask: vi.fn() }));
 vi.mock("node:child_process", () => ({ execFile: mocks.execFile }));
-vi.mock("vscode", () => ({}));
+vi.mock("vscode", () => ({
+  workspace: { isTrusted: true, getConfiguration: () => ({ get: () => "C:/venv/python.exe" }), getWorkspaceFolder: () => undefined },
+  tasks: { executeTask: mocks.executeTask },
+  TaskScope: { Workspace: 2 }, TaskRevealKind: { Always: 1 }, TaskPanelKind: { Dedicated: 2 },
+  ProcessExecution: class { constructor(readonly process: string, readonly args: string[], readonly options: unknown) {} },
+  Task: class { presentationOptions: unknown; constructor(readonly definition: unknown, readonly scope: unknown, readonly name: string, readonly source: string, readonly execution: unknown) {} },
+}));
 vi.mock("@vscode/python-extension", () => ({ PythonExtension: {} }));
 
-import { installArguments, requirePip } from "../../src/python";
+import { installArguments, requirePip, runTerminal } from "../../src/python";
 import { ALLOW_PRERELEASE, PYTHON_REQUIREMENT, UPGRADE_REQUIREMENT } from "../../src/compatibility";
 
 beforeEach(() => vi.clearAllMocks());
@@ -39,5 +45,15 @@ describe("installer selection", () => {
   it("keeps manual guidance when neither is available", async () => {
     mocks.execFile.mockImplementation((_file, _args, _options, callback) => callback(new Error("missing")));
     await expect(requirePip("C:/O'Brien/python.exe", ["--pre", PYTHON_REQUIREMENT])).rejects.toThrow("uv pip install --python 'C:/O''Brien/python.exe' --upgrade --prerelease allow '" + PYTHON_REQUIREMENT + "'");
+  });
+});
+
+describe("commands run in a terminal", () => {
+  it("runs as a task, whose terminal stays open so the result can be read", async () => {
+    await runTerminal({ fsPath: "C:/demo" } as never, ["-m", "wintestkit", "doctor"], "Check Environment");
+    const task = mocks.executeTask.mock.calls[0][0];
+    expect(task.name).toBe("Check Environment");
+    expect(task.execution).toMatchObject({ process: "C:/venv/python.exe", args: ["-m", "wintestkit", "doctor"], options: { cwd: "C:/demo" } });
+    expect(task.presentationOptions).toMatchObject({ reveal: 1 });
   });
 });

@@ -633,7 +633,7 @@ describe("navigation view", () => {
       ],
     };
     const last = () => mocks.posted.at(-1) as { html: string; presence?: Record<string, unknown> };
-    it("ticks open pages and the flows that start on one", () => {
+    it("says which pages are open and which flows start on one", () => {
       const presence = presenceStub(["Main"]);
       const { tree } = createTree(hostFor(), { result: withStart, presence });
       resolve(tree);
@@ -642,13 +642,15 @@ describe("navigation view", () => {
       const pages = last();
       expect(pages.presence).toEqual({ running: false, done: 2, total: 2, checked: true, count: 1, filtering: false });
       expect(pages.html).toContain("1 page · 1 open");
-      expect(pages.html.match(/codicon-check presence/g)).toHaveLength(1);
-      expect(pages.html).toContain('aria-label="Main, Open on screen, main.py"');
+      expect(pages.html.match(/data-open="true" aria-hidden="true">Open now</g)).toHaveLength(1);
+      expect(pages.html.match(/data-open="false" aria-hidden="true">Not open</g)).toHaveLength(1);
+      expect(pages.html).toContain('aria-label="Main, Open now, main.py"');
       expect(pages.html).toContain("Not open (checked ");
       mocks.listener?.({ type: "select", section: "flows" });
       const flows = last();
       expect(flows.presence).toEqual(pages.presence);
-      expect(flows.html.match(/codicon-check presence/g)).toHaveLength(1);
+      expect(flows.html.match(/data-open="true" aria-hidden="true">Ready</g)).toHaveLength(1);
+      expect(flows.html).not.toContain("Not open<");
       expect(flows.html).toContain("Starts on Main: open (checked ");
       expect(flows.html).toContain("Starts on About: not open (checked ");
     });
@@ -685,14 +687,14 @@ describe("navigation view", () => {
       expect(last().html).not.toContain('data-id="/project|folder|pages"');
       tree.handleMessage({ type: "presenceFilter" });
       expect(last().html).toContain('aria-label="Collapse pages"');
-      expect(last().html).toContain('aria-label="Main, main.py"');
+      expect(last().html).toContain('aria-label="Main, Not open, main.py"');
     });
     it("counts open pages, not the number of flows that start on them", () => {
       const discovery = { ...withStart, flows: withStart.flows!.map((flow) => ({ ...flow, startPage: "pages/main.py::Main" })) };
       const { tree } = createTree(hostFor(), { result: discovery, presence: presenceStub(["Main"]) });
       resolve(tree);
       mocks.listener?.({ type: "select", section: "flows" });
-      expect(last().html.match(/codicon-check presence/g)).toHaveLength(2);
+      expect(last().html.match(/>Ready</g)).toHaveLength(2);
       expect(last().presence?.count).toBe(1);
     });
     it("protects partial answers from clearing until the page check stops", () => {

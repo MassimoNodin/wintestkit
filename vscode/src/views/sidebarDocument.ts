@@ -42,6 +42,7 @@ export function sidebarDocument(options: {
 <aside id="setup-guide" aria-live="polite" aria-label="WinTestKit setup instructions"></aside>
 <div id="target-notices" aria-live="polite"></div>
 </main>
+<button id="target-fold" type="button" aria-controls="card" hidden><span class="codicon codicon-chevron-up" aria-hidden="true"></span></button>
 <section id="pages" aria-label="Pages and Flows" hidden>
 ${navigationMarkup({ section: options.section, treeHtml: options.treeHtml, search: options.search })}
 </section>

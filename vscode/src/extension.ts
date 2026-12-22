@@ -233,10 +233,10 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const checkAfterFlow = new CheckAfterFlow(projects, discovery, context.workspaceState);
   const projectSweep = new ProjectSweep(projects, discovery, servers, context.workspaceState);
   const flows = new FlowRuns(projects, discovery, servers, log, (file, name) => checkAfterFlow.afterFlow(file, name));
-  const lenses = new CodeLenses(projects, discovery, checks, flows, preferences);
+  const lenses = new CodeLenses(projects, discovery, checks, flows, preferences, status);
   const unused = new UnusedDefinitions(projects, discovery);
   const elementPreviews = new ElementPreviews(discovery, log, () => enablement.enabled, checks);
-  const presence = new PagePresenceStore(projects, discovery, servers, log);
+  const presence = new PagePresenceStore(projects, discovery, servers, log, status);
   const elements = new ElementsTree(
     projects,
     discovery,
@@ -499,7 +499,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     "wintestkit.runDoctor": async (target) => {
       const folder = await setupFolder(target);
       if (folder)
-        await runTerminal(folder, ["-m", "wintestkit", "--root", folder.fsPath, "doctor"]).catch(
+        await runTerminal(folder, ["-m", "wintestkit", "--root", folder.fsPath, "doctor"], "Check Environment").catch(
           (error) => plainFailure("Couldn't check the setup. Try again.", error, log),
         );
     },

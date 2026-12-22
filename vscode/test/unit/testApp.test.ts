@@ -463,14 +463,15 @@ describe("Test Target tiles", () => {
       ]);
       expect(model.message).toMatchObject({
         tone: "warn",
-        text: "Tests will wait for calc. Start it yourself, then refresh.",
-        actions: [{ id: "refresh", label: "Refresh" }, { id: "launch", label: "Start calc" }],
+        text: "calc isn't running. Start it to run tests.",
+        actions: [{ id: "launch", label: "Start calc" }, { id: "refresh", label: "Refresh" }],
       });
       expect(model.status.label).toBe("Waiting for the app");
     });
     it("offers Start only when an executable is configured", () => {
       expect(build(calc, { running: false }).message?.actions).toEqual([{ id: "refresh", label: "Refresh" }]);
-      expect(build(calcWithExe, { running: false }).message?.actions?.map((action) => action.label)).toEqual(["Refresh", "Start calc"]);
+      expect(build(calcWithExe, { running: false }).message?.actions?.map((action) => action.label)).toEqual(["Start calc", "Refresh"]);
+      expect(build(calc, { running: false }).message?.text).toBe("calc isn't running. Start it yourself to run tests.");
     });
     it("says nothing about an app that is not chosen yet", () => {
       const model = build({ launch: "attach" }, { running: false });
@@ -613,6 +614,15 @@ describe("Test Target tiles", () => {
       expect(model.message).toBeUndefined();
     });
   });
+  it("says a failed launch once and folds its technical line away", () => {
+    const fail = (message: string) => build(launchable, { running: false, failure: { action: "launch", message, at: 1 } }).message;
+    expect(fail("Demo closed without showing a window. Check that it opens on its own.\nDetails: waited 30s; new windows: none.")).toMatchObject({
+      text: "Demo closed without showing a window. Check that it opens on its own.",
+      details: ["Waited 30s; new windows: none."],
+    });
+    expect(fail("access denied")).toMatchObject({ text: "Demo did not start: access denied" });
+    expect(fail("access denied")?.details).toBeUndefined();
+  });
   it("shows a failed launch with the reason, a way to retry and the output", () => {
     const model = build(launchable, {
       running: false,
@@ -623,7 +633,7 @@ describe("Test Target tiles", () => {
       },
     });
     expect(model.status).toEqual({ label: "Failed", tone: "error" });
-    expect(model.message?.text).toContain("did not show a window within 30s");
+    expect(model.message?.text).toBe("Demo.exe did not show a window within 30s");
     expect(model.message?.action).toEqual({
       id: "output",
       label: "Show output",

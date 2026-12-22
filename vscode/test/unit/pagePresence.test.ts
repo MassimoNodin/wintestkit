@@ -95,6 +95,8 @@ const pages = (count: number): DiscoveryResult["pages"] =>
   }));
 let discovered: DiscoveryResult["pages"] = [];
 let store: PagePresenceStore;
+let appState: { running: boolean; error?: string } | undefined;
+let applicationChanged: (project: Project) => void;
 type Batch = { pages: Array<{ file: string; page: string }> };
 type Options = { cancellation?: { onCancellationRequested(listener: () => void): unknown } };
 /** Answers page.presence like the server, and app.status from mocks.running. */
@@ -122,11 +124,24 @@ beforeEach(() => {
     { all: [project] } as unknown as Projects,
     { get: () => ({ pages: discovered }) } as unknown as DiscoveryStore,
     { get: async () => ({ client: { request: mocks.request } }) } as unknown as ServerManager,
+    undefined,
+    { applicationState: () => appState, onDidChangeApplication: (listener: typeof applicationChanged) => { applicationChanged = listener; return { dispose() {} }; } } as never,
   );
 });
 afterEach(() => store.dispose());
 
 describe("Check open pages", () => {
+  it("forgets the answers when the app closes, not when its state is unknown", async () => {
+    await mocks.commands.get("wintestkit.checkOpenPages")!();
+    const state = (next: typeof appState) => { appState = next; applicationChanged(project); };
+    state({ running: false });
+    expect(store.hasResults).toBe(true);
+    state({ running: true });
+    state({ running: false, error: "The server isn't answering" });
+    expect(store.hasResults).toBe(true);
+    state({ running: false });
+    expect(store.hasResults).toBe(false);
+  });
   it("asks for every page in small batches and keeps each answer by page", async () => {
     answer((index) => (index % 2 ? "present" : "absent"));
     const changes = vi.fn();

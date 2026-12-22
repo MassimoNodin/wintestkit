@@ -14,6 +14,8 @@ export class CheckResultsStore implements vscode.Disposable {
   readonly results = new Map<string, CheckResult>();
   readonly entries = new Map<string, CheckedElement>();
   readonly feedback = new Map<string, ActionFeedback>();
+  /** When each shown highlight or check result was read. */
+  private readonly readAt = new Map<string, Partial<Record<ElementAction, number>>>();
   /**
    * Whole-page check results of mounted components' elements, by Page Tree row id. A component's
    * rows repeat under every page that mounts it, so these belong to the one page that was checked.
@@ -61,6 +63,7 @@ export class CheckResultsStore implements vscode.Disposable {
   }
   private drop(id: string): void {
     this.feedback.delete(id);
+    this.readAt.delete(id);
     this.feedbackLocations.delete(id);
     this.results.delete(id);
     this.entries.delete(id);
@@ -94,6 +97,7 @@ export class CheckResultsStore implements vscode.Disposable {
     this.scopedEntries.clear();
     this.entries.clear();
     this.feedback.clear();
+    this.readAt.clear();
     this.feedbackLocations.clear();
     this.changed.fire();
   }
@@ -110,8 +114,19 @@ export class CheckResultsStore implements vscode.Disposable {
       ...this.feedback.get(entry.element.id),
       [action]: status,
     });
+    if (status.status !== "running")
+      this.readAt.set(entry.element.id, { ...this.readAt.get(entry.element.id), [action]: Date.now() });
     this.changed.fire();
     return true;
+  }
+  /** When the shown result of an action was read; undefined without a finished result. */
+  resultTime(elementId: string, action: ElementAction): number | undefined {
+    const status = this.feedback.get(elementId)?.[action]?.status;
+    return status && status !== "running" ? this.readAt.get(elementId)?.[action] : undefined;
+  }
+  /** Whether any result with a time is shown. */
+  get hasTimes(): boolean {
+    return this.readAt.size > 0;
   }
   /** Removes a pending status without recording a result, unless something newer replaced it. */
   clearFeedback(entry: LocatedElement, action: ElementAction, expected: ActionStatus): void {
@@ -170,7 +185,7 @@ export class CheckDecorations implements vscode.Disposable {
   private readonly subscriptions: vscode.Disposable[];
   constructor(private readonly results: CheckResultsStore) {
     // Only problems are marked, with inline text and no gutter icon. A passing element is left
-    // unmarked; the "Check: Found" CodeLens still reports it.
+    // unmarked; the "Found" CodeLens still reports it.
     this.styles = Object.fromEntries(
       ["not_found", "ambiguous"].map((status) => [
         status,

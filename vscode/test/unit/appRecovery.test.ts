@@ -65,6 +65,14 @@ describe("stopped app recovery", () => {
     expect(mocks.execute).not.toHaveBeenCalled();
   });
 
+  it("starts the app in Attach mode when its executable is known", async () => {
+    vi.mocked(readConfiguration).mockResolvedValue({ launch: "attach", "app.path": "C:/Demo.exe" });
+    mocks.info.mockImplementation(async (_text: string, start: string) => start);
+    await expect(recoverStoppedApp(project, servers)).resolves.toBe(true);
+    expect(mocks.info).toHaveBeenCalledWith("Demo isn't running.", "Start Demo", "Refresh");
+    expect(mocks.execute).toHaveBeenCalledWith("wintestkit.launchAppStrict", { resourceUri: project.root });
+  });
+
   it("does not retry Attach mode while the app remains stopped", async () => {
     vi.mocked(readConfiguration).mockResolvedValue({ launch: "attach" });
     mocks.info.mockResolvedValue("Refresh");

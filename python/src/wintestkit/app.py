@@ -959,7 +959,7 @@ class App:
                     )
                     raise AppError(
                         f"Found multiple apps with new windows for "
-                        f"{friendly_app(self.process_name)}. Pass process= to choose one.\n"
+                        f"{friendly_app(self.process_name)}. Set app.process to choose one.\n"
                         f"Details: {details}."
                     )
                 if candidates:
@@ -976,8 +976,9 @@ class App:
                     )
                     raise AppError(
                         f"{friendly_app(self.process_name)} closed without showing "
-                        f"a window. Check the app or pass process=.\n"
-                        f"Details: waited {startup_timeout:g}s; new windows seen: {details}."
+                        f"a window. Check that it opens on its own. If another process shows "
+                        f"its window, set app.process to that process.\n"
+                        f"Details: waited {startup_timeout:g}s; new windows: {details}."
                     )
                 raise AppError(
                     f"{friendly_app(self.process_name)} did not show a window. "

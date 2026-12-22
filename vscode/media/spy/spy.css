@@ -192,12 +192,20 @@ summary:focus-visible {
     width: 29px;
     padding: 5px;
 }
-#bring-front[aria-pressed="true"],
+#template-parts[aria-pressed="true"],
 #parent-boxes[aria-pressed="true"] {
-    background: var(
-        --vscode-toolbar-activeBackground,
-        var(--vscode-toolbar-hoverBackground)
-    );
+    border-color: color-mix(in srgb, var(--vscode-foreground) 45%, transparent);
+    background: color-mix(in srgb, var(--vscode-foreground) 16%, transparent);
+}
+.toolbar-separator {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    background: var(--border);
+}
+.toolbar-label {
+    color: var(--muted);
+    font-size: 12px;
 }
 #other-apps {
     margin-left: auto;
@@ -661,17 +669,26 @@ summary {
     opacity: 0.7;
 }
 /* A label read in the full visual tree (template parts shown): it names an object but cannot be pasted into code. */
-.node.unpasteable .label > span:not(.technology-badge):not(.control-icon) {
+.node.unpasteable .tree-name {
   font-style: italic;
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
 
-.defined-marker {
+/* What a row is, in words: the page element it is defined as, or the application under test. */
+.defined-marker,
+.app-marker {
     flex-shrink: 0;
-    margin-left: 6px;
-    font-size: 13px;
-    color: var(--vscode-testing-iconPassed, #73c991);
+    font-size: 12px;
+    font-weight: normal;
+    color: var(--muted);
+}
+.label-common {
+    color: var(--muted);
+}
+.node.selected :is(.defined-marker, .app-marker, .label-common) {
+    color: inherit;
+    opacity: 0.7;
 }
 /* The ring keeps the dark box colours visible on dark themes and on the selected row. */
 .box-marker {
@@ -681,12 +698,6 @@ summary {
     border-radius: 2px;
     box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 60%, transparent);
     forced-color-adjust: none;
-}
-.app-marker {
-    flex-shrink: 0;
-    margin-left: 6px;
-    font-size: 13px;
-    color: var(--vscode-textLink-foreground, #3794ff);
 }
 table {
     border-collapse: collapse;
@@ -1150,7 +1161,8 @@ body.vscode-high-contrast-light .copy-toast { border-color: var(--vscode-contras
 #sidebar-actions > summary:focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--accent)); outline-offset: -1px; }
 .sidebar-actions-menu { position: absolute; right: 0; top: calc(100% + 2px); z-index: 5; min-width: 160px; padding: 4px; border: 1px solid var(--vscode-menu-border, var(--border)); border-radius: 4px; color: var(--vscode-menu-foreground, inherit); background: var(--vscode-menu-background, var(--surface)); box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, .3)); }
 #sidebar-actions summary { cursor: pointer; list-style: none; }
-#sidebar-actions[open] { z-index: 2; }
+/* Above the sticky group headings (12), below the sticky tabs (15). */
+#sidebar-actions[open] { z-index: 14; }
 #sidebar-actions .sidebar-actions-menu button { display: block; white-space: nowrap; width: 100%; padding: 4px 10px; border: 0; border-radius: 3px; text-align: left; color: var(--vscode-menu-foreground, inherit); background: transparent; }
 #sidebar-actions .sidebar-actions-menu button:hover, #sidebar-actions .sidebar-actions-menu button:focus { color: var(--vscode-menu-selectionForeground, inherit); background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); outline: none; }
 /* A method's argument form and its result sit in their own rows under the method. */
