@@ -85,7 +85,7 @@ function renderItem(
   const label = match ? escapeText(node.label.slice(0, match.index)) + '<span class="match">' + escapeText(match[0]) + '</span>' + escapeText(node.label.slice(match.index + match[0].length)) : escapeText(node.label);
   const open = expanded.has(node.id) && node.children.length > 0;
   const selected = node.id === focusId;
-  const accessible = [node.label, node.presence?.text, node.description].filter(Boolean).join(", ");
+  const accessible = [node.label, node.checked?.text, node.presence?.text, node.description].filter(Boolean).join(", ");
   const tooltip = [...new Set([node.label, node.description, node.tooltip].filter(Boolean))].join("\n");
   const twist = node.children.length
     ? `<button type="button" class="twist" tabindex="-1" data-twist="true" aria-label="${escapeAttribute(
@@ -125,6 +125,9 @@ function renderItem(
       ? `<span class="desc" title="${escapeAttribute(node.description)}">${escapeText(node.description)}</span>`
       : "") +
     (actions ? `<span class="actions">${actions}</span>` : "") +
+    (node.checked
+      ? `<span class="checked"${node.checked.failed ? ' data-failed="true"' : ""} aria-hidden="true">${escapeText(node.checked.text)}</span>`
+      : "") +
     (node.presence
       ? `<span class="presence" data-open="${node.presence.open}" aria-hidden="true">${escapeText(node.presence.text)}</span>`
       : "") +
@@ -241,6 +244,8 @@ ${CAPTURE_PREVIEW_STYLE}
   #tree-tools [data-mode="initial"] .tool-short { display: inline; }
 }
 @media (max-width: 349px) {
+  /* The page's name comes first: the tooltip and the folder above still say whether it is open. */
+  .checked + .presence { display: none; }
   #tree-tools, #tree-tools .tool-pairs { gap: 4px; }
   #tree-tools .tool { padding-inline: 5px; gap: 3px; }
   #tree-tools .badge { min-width: 15px; padding-inline: 4px; }
@@ -314,7 +319,13 @@ ${CAPTURE_PREVIEW_STYLE}
 /* What Check open pages found, in words: the page is open or not, or the flow's start page is open. */
 .presence { flex: 0 0 auto; margin: 0 8px 0 auto; padding-left: 8px; font-size: 12px; color: var(--vscode-descriptionForeground); }
 .presence[data-open="true"] { color: var(--vscode-foreground); }
-.item[aria-selected="true"] > .line .presence { color: inherit; }
+/* What Check all found on the page, before whether it is open. */
+.line:has(> .checked) > .label { flex-shrink: 0; max-width: 100%; }
+.checked { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 8px 0 auto; padding-left: 8px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+.checked[data-failed="true"] { color: var(--vscode-errorForeground); }
+.checked + .presence { margin-left: -8px; padding-left: 0; }
+.checked + .presence::before { content: "\\00a0\\00b7\\00a0"; color: var(--vscode-descriptionForeground); }
+.item[aria-selected="true"] > .line .presence, .item[aria-selected="true"] > .line .checked { color: inherit; }
 .page-item > .group { padding-bottom: 6px; }
 /* Dotted trail from a page to its children, as in the Spy's object tree. Only elements below a
    page get it: pages and flows are separate, divided rows. */
@@ -391,7 +402,7 @@ ${CAPTURE_PREVIEW_STYLE}
 .desc { flex: 1 1 0; min-width: 0; margin-left: 6px; color: var(--vscode-descriptionForeground); font-size: 12px; }
 .item[aria-selected="true"] > .line .desc { color: inherit; }
 .actions { display: none; margin-left: auto; padding-right: 4px; flex: 0 0 auto; }
-.actions + .presence { margin-left: 0; }
+.actions + .presence, .actions + .checked { margin-left: 0; }
 .item:hover > .line .actions, .item:focus-within > .line .actions,
 .item[aria-selected="true"] > .line .actions { display: flex; }
 .empty { padding: 8px 12px; color: var(--vscode-descriptionForeground); }
