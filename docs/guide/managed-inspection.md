@@ -110,7 +110,8 @@ Set `attach: on-demand` to attach on the first managed query, `enabled: false` t
 inspection, or `attach: manual` to require explicit attachment.
 Review that authorization with your team. Spy requires workspace trust. It attaches automatically
 when you expand a WPF window belonging to the configured app under test: an app launched by
-WinTestKit, or the executable identified by the workspace's attach settings. Other applications
+WinTestKit, the executable identified by the workspace's attach settings, or one of its
+[companion processes](running-tests.md#companion-processes). Other applications
 require consent once per process run; cancelling leaves the window waiting for attachment.
 
 Attaching loads a small inspector into the application so Spy can show WPF types, `x:Name`,
