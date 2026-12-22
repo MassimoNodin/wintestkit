@@ -1,12 +1,21 @@
 from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any
 
+from wintestkit.backends.element import TargetElement, WpfElement
 from wintestkit.engine.diagnose import (
+    MAX_CANDIDATES,
     NOT_READ,
     _best_score,
     _name_similarity,
     _specified_property_count,
+    compared_elements,
+    diagnose_not_found,
+    shared_comparisons,
 )
 from wintestkit.engine.locator import Locator
+from wintestkit.errors import InspectorError
+from wintestkit.inspector.models import ObjectRef, TypeInfo
 from wintestkit.uia.element import ElementInfo
 
 
@@ -49,98 +58,115 @@ def test_managed_conditions_score_and_report_mismatches() -> None:
     assert _name_similarity(link, info) > _name_similarity(link, other)
 
 
-def test_diagnostic_batches_managed_values_and_preserves_ranking() -> None:
-    from types import SimpleNamespace
-    from unittest.mock import MagicMock
+def _element(client: Any, number: int) -> WpfElement:
+    kind = TypeInfo("Button", "Fixture.Button", "A", "B", ())
+    return WpfElement(client, ObjectRef("session", str(number), 1, kind, "dispatcher"), 1)
 
-    from wintestkit.backends.element import WpfElement
-    from wintestkit.engine.diagnose import diagnose_not_found
-    from wintestkit.inspector.models import ObjectRef, TypeInfo
 
-    client = MagicMock()
-    elements = []
-    for i in range(4):
-        ref = ObjectRef(
-            "session", str(i), 1, TypeInfo("Button", "Fixture.Button", "A", "B", ()), "dispatcher"
-        )
-        element = WpfElement(client, ref, 1)
-        element._state = SimpleNamespace(uia_runtime_id=(i + 1,), window_handle=123)
-        element._identity = {
-            "automation_id": "",
-            "name": "",
+class _Inspector:
+    """Answers identity, text and state reads, and counts them."""
+
+    def __init__(self, texts: bool = True) -> None:
+        self.texts = texts
+        self.reads: list[str] = []
+        self.states: list[str] = []
+
+    def read(self, object_id: str, generation: int, paths: Any, *, deadline: float) -> Any:
+        self.reads.append(object_id)
+        if not self.texts and len(paths) > 4:
+            raise InspectorError("busy", code="timeout")
+        known = {
             "class_name": "Button",
             "control_type": "Button",
+            "Name": f"name{object_id}",
+            "Text": "Save",
         }
-        element._state.bounds = None
-        element._state.enabled = True
-        element._state.offscreen = False
-        element._state.focused = False
-        elements.append(element)
-
-    def read_batch(requests, paths, *, deadline):
         return [
-            SimpleNamespace(
-                mapping=SimpleNamespace(status="exact", object_ref=element.ref),
-                values=tuple(
-                    SimpleNamespace(value=SimpleNamespace(status="ok", scalar=value))
-                    for value in (f"name{i}", "Save", "Save")
-                ),
-            )
-            for i, element in enumerate(elements)
-        ]
+            SimpleNamespace(value=SimpleNamespace(status="ok", scalar=known.get(path[0].name, "")))
+            for path in paths
+        ], "read"
 
-    client.read_batch.side_effect = read_batch
-    link = Locator(where=(("clr:Name", "name3"),))
+    def state_get(self, ref: ObjectRef, *, timeout_ms: int, deadline: float) -> Any:
+        self.states.append(ref.object_id)
+        return SimpleNamespace(
+            uia_runtime_id=(1, int(ref.object_id)),
+            window_handle=123,
+            bounds=SimpleNamespace(x=0, y=0, width=10, height=5),
+            enabled=True,
+            offscreen=False,
+            focused=False,
+        )
+
+
+def test_candidates_are_compared_by_one_read_each_and_only_shown_ones_are_read_in_full() -> None:
+    inspector = _Inspector()
+    elements = [_element(inspector, number) for number in range(40)]
+    link = Locator(where=(("clr:Name", "name33"),))
     diagnostic = diagnose_not_found(None, link, "root", link, diagnostic_elements=elements)
-    assert client.read_batch.call_count == 1
-    assert len(client.read_batch.call_args.args[0]) == 4
-    assert dict(diagnostic.candidates[0].info.managed_values)["clr:Name"] == "name3"
+    assert sorted(map(int, inspector.reads)) == list(range(40))
+    assert len(inspector.states) == len(diagnostic.candidates) == MAX_CANDIDATES
+    best = diagnostic.candidates[0]
+    assert dict(best.info.managed_values)["clr:Name"] == "name33"
+    assert best.info.rect is not None and best.info.rect.width == 10
+    assert best.info.is_enabled and best.info.runtime_id == "1.33"
 
 
-def test_failed_batch_keeps_diagnostic_and_uses_one_deadline() -> None:
-    import time
-    from types import SimpleNamespace
-    from unittest.mock import MagicMock
+def test_elements_missing_from_one_window_share_what_they_are_compared_with() -> None:
+    inspector = _Inspector()
+    found: list[str] = []
 
-    from wintestkit.backends.element import WpfElement
-    from wintestkit.engine.diagnose import diagnose_not_found
-    from wintestkit.inspector.models import ObjectRef, TypeInfo
+    def find() -> list[TargetElement]:
+        found.append("search")
+        return [_element(inspector, number) for number in range(40)]
 
-    client = MagicMock()
-    ref = ObjectRef("session", "one", 1, TypeInfo("Button", "Button", "A", "B", ()), "dispatcher")
-    element = WpfElement(client, ref, 1)
-    element._state = SimpleNamespace(
-        uia_runtime_id=(1,),
-        window_handle=1,
-        bounds=None,
-        enabled=True,
-        offscreen=False,
-        focused=False,
-    )
-    element._identity = {
-        "automation_id": "",
-        "name": "",
-        "class_name": "Button",
-        "control_type": "Button",
-    }
+    def closest(name: str) -> str:
+        link = Locator(where=(("clr:Name", name),))
+        elements = compared_elements(("window",), find)
+        diagnostic = diagnose_not_found(None, link, "root", link, diagnostic_elements=elements)
+        return dict(diagnostic.candidates[0].info.managed_values)["clr:Name"]
 
-    def fail(requests, paths, *, deadline):
-        assert deadline <= time.monotonic() + 1
-        raise TimeoutError("busy")
+    with shared_comparisons():
+        assert [closest(f"name{number}") for number in (7, 21, 39)] == ["name7", "name21", "name39"]
+        assert len(found) == 1
+        assert len(inspector.reads) == 40
+    # Nothing is remembered outside a page check: the application moves on between two lookups.
+    closest("name3")
+    closest("name3")
+    assert len(found) == 3
+    assert len(inspector.reads) == 120
 
-    client.read_batch.side_effect = fail
+
+def test_an_element_that_vanished_is_not_shown() -> None:
+    inspector = _Inspector()
+    gone = {"33"}
+    read_state = inspector.state_get
+
+    def state_get(ref: ObjectRef, *, timeout_ms: int, deadline: float) -> Any:
+        if ref.object_id in gone:
+            raise InspectorError("gone", code="objectStale")
+        return read_state(ref, timeout_ms=timeout_ms, deadline=deadline)
+
+    inspector.state_get = state_get  # type: ignore[method-assign]
+    elements = [_element(inspector, number) for number in range(40)]
+    link = Locator(where=(("clr:Name", "name33"),))
+    diagnostic = diagnose_not_found(None, link, "root", link, diagnostic_elements=elements)
+    names = [dict(candidate.info.managed_values)["clr:Name"] for candidate in diagnostic.candidates]
+    assert len(names) == MAX_CANDIDATES
+    assert "name33" not in names
+
+
+def test_a_known_element_whose_text_cannot_be_read_stays_a_candidate() -> None:
+    inspector = _Inspector(texts=False)
+    element = _element(inspector, 1)
+    assert element.control_type == "Button"
     link = Locator(where=(("wpf:Text", "Save"),))
-    started = time.monotonic()
     diagnostic = diagnose_not_found(None, link, "root", link, diagnostic_elements=[element])
-    assert time.monotonic() - started < 1
-    assert diagnostic.candidates
-    assert client.read_batch.call_count == 1
+    assert [(m.property, m.actual) for m in diagnostic.candidates[0].mismatches] == [
+        ("wpf:Text", NOT_READ)
+    ]
 
 
 def test_empty_diagnostic_has_no_closest_label() -> None:
-    from wintestkit.engine.diagnose import diagnose_not_found
-    from wintestkit.engine.locator import Locator
-
     link = Locator(name="Missing", tree="objects", depth=30)
     diagnostic = diagnose_not_found(None, link, "window", link, diagnostic_elements=[])
     assert "closest:" not in diagnostic.message

@@ -9,7 +9,9 @@ import shutil
 import subprocess
 import time
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -158,6 +160,29 @@ def _running_name(process: str) -> str | None:
     __tracebackhide__ = True
     candidates = [process] if process.casefold().endswith(".exe") else [process, process + ".exe"]
     return next((name for name in candidates if win32.pids_by_name(name)), None)
+
+
+#: How old a list of windows may be within ``shared_window_lists``.
+_LISTED_SECONDS = 0.25
+#: By ``id`` of the App: when its windows were listed, and the windows.
+_listed_windows: ContextVar[dict[int, tuple[float, list[UIAElement]]] | None] = ContextVar(
+    "_listed_windows", default=None
+)
+
+
+@contextmanager
+def shared_window_lists() -> Generator[None]:
+    """Within the block, one list of an application's windows serves the lookups of a moment.
+
+    For looking at many elements in a row without acting on the application: listing its windows
+    takes about 5 ms, which each lookup would otherwise spend two or three times.
+    """
+    __tracebackhide__ = True
+    token = _listed_windows.set({})
+    try:
+        yield
+    finally:
+        _listed_windows.reset(token)
 
 
 class App:
@@ -608,6 +633,18 @@ class App:
         Uses ``EnumWindows`` rather than the UIA desktop root, whose children can take seconds to
         enumerate on machines with slow UIA providers.
         """
+        __tracebackhide__ = True
+        listed = _listed_windows.get()
+        if listed is None:
+            return self._list_windows()
+        now = time.monotonic()
+        read, windows = listed.get(id(self), (float("-inf"), []))
+        if now - read >= _LISTED_SECONDS:
+            windows = self._list_windows()
+            listed[id(self)] = (time.monotonic(), windows)
+        return list(windows)
+
+    def _list_windows(self) -> list[UIAElement]:
         __tracebackhide__ = True
         pids = set(self.pids)
         if not pids:

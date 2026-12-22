@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import time
 from collections.abc import Sequence
-from dataclasses import replace
 from typing import Any, Protocol
 
 from wintestkit.backends.mapping import map_runtime_ids, map_state_at_point
@@ -17,10 +16,17 @@ from wintestkit.errors import (
 )
 from wintestkit.inspector.client import InspectorClient
 from wintestkit.inspector.handouts import owner_of
-from wintestkit.inspector.models import ElementState, ObjectRef
-from wintestkit.inspector.paths import ManagedPath, PathSegment
+from wintestkit.inspector.models import ElementState, ObjectRef, PathValue
+from wintestkit.inspector.paths import PathSegment
 from wintestkit.uia.constants import CONTROL_TYPES
 from wintestkit.uia.element import ElementInfo, Rect, UIAElement
+
+_IDENTITY = ("automation_id", "name", "class_name", "control_type")
+_TEXTS = {
+    "clr:Name": PathSegment("property", "Name"),
+    "wpf:Text": PathSegment("object", "Text"),
+    "wpf:NameText": PathSegment("object", "NameText"),
+}
 
 
 class TargetElement(Protocol):
@@ -92,15 +98,18 @@ class WpfElement:
         if owner is not None:
             owner.detach()
 
-    def _get_identity(self) -> dict[str, str]:
+    def _read_identity(self, more: Sequence[PathSegment] = ()) -> tuple[PathValue, ...]:
+        """Read the identity, and ``more`` values in the same request, which are returned."""
+        paths = [(PathSegment("uia", name),) for name in _IDENTITY]
+        values, _ = self.client.read(
+            self.ref.object_id,
+            self.ref.generation,
+            [*paths, *((segment,) for segment in more)],
+            deadline=operation_deadline(2),
+        )
         if self._identity is None:
-            names = ("automation_id", "name", "class_name", "control_type")
-            paths = [(PathSegment("uia", name),) for name in names]
-            values, _ = self.client.read(
-                self.ref.object_id, self.ref.generation, paths, deadline=operation_deadline(2)
-            )
             identity: dict[str, str] = {}
-            for name, item in zip(names, values, strict=True):
+            for name, item in zip(_IDENTITY, values, strict=False):
                 value = item.value
                 if value.status == "unavailable":
                     identity[name] = ""
@@ -116,6 +125,12 @@ class WpfElement:
                         title=f"Can't read the element's {name.replace('_', ' ')}.",
                     )
             self._identity = identity
+        return values[len(_IDENTITY) :]
+
+    def _get_identity(self) -> dict[str, str]:
+        if self._identity is None:
+            self._read_identity()
+        assert self._identity is not None
         return self._identity
 
     def _read_state(self) -> ElementState:
@@ -239,13 +254,14 @@ class WpfElement:
             raise
         return True
 
+    @property
+    def identity(self) -> tuple[str, str, int]:
+        """What two wrappers of the same WPF object share."""
+        return self.ref.session_id, self.ref.object_id, self.ref.generation
+
     def same_as(self, other: UIAElement | WpfElement) -> bool:
         if isinstance(other, WpfElement):
-            return (self.ref.session_id, self.ref.object_id, self.ref.generation) == (
-                other.ref.session_id,
-                other.ref.object_id,
-                other.ref.generation,
-            )
+            return self.identity == other.identity
         state = self._get_state()
         if state.uia_runtime_id and self.runtime_id == other.runtime_id:
             return True
@@ -334,57 +350,40 @@ class WpfElement:
             ),
         )
 
-    @staticmethod
-    def diagnostic_info(
-        candidates: Sequence[tuple[WpfElement, ElementInfo]],
-    ) -> list[ElementInfo]:
-        """Read candidate ranking values in bounded batches under one deadline."""
-        result = [info for _, info in candidates]
-        groups: dict[InspectorClient, list[tuple[int, WpfElement]]] = {}
-        for index, (element, _) in enumerate(candidates):
-            state = element._state
-            if state is not None and state.uia_runtime_id:
-                groups.setdefault(element.client, []).append((index, element))
-        paths = [
-            ManagedPath("clr:Name", (PathSegment("property", "Name"),)),
-            ManagedPath("wpf:Text", (PathSegment("object", "Text"),)),
-            ManagedPath("wpf:NameText", (PathSegment("object", "NameText"),)),
-        ]
-        deadline = operation_deadline(1)
-        for client, group in groups.items():
-            for start in range(0, len(group), 32):
-                if time.monotonic() >= deadline:
-                    return result
-                chunk = group[start : start + 32]
-                try:
-                    requests = [
-                        (state.uia_runtime_id, state.window_handle)
-                        for _, element in chunk
-                        if (state := element._state) is not None and state.uia_runtime_id
-                    ]
-                    batch = client.read_batch(requests, paths, deadline=deadline)
-                    for (index, element), candidate in zip(chunk, batch, strict=True):
-                        ref = candidate.mapping.object_ref
-                        if (
-                            candidate.mapping.status != "exact"
-                            or ref is None
-                            or ref.object_id != element.ref.object_id
-                            or ref.generation != element.ref.generation
-                        ):
-                            continue
-                        managed = list(result[index].managed_values)
-                        for key, item in zip(
-                            ("clr:Name", "wpf:Text", "wpf:NameText"),
-                            candidate.values,
-                            strict=True,
-                        ):
-                            if item.value.status == "ok" and isinstance(item.value.scalar, str):
-                                managed.append((key, item.value.scalar))
-                        result[index] = replace(result[index], managed_values=tuple(managed))
-                except Exception:
-                    # A failed diagnostic read must not mask the lookup error.
-                    continue
-        return result
+    def described(self) -> ElementInfo:
+        """What a locator can ask for by name or text, read in one request.
+
+        For comparing many elements with a locator that matched none of them: the position and
+        states, which cost another request, are left at their defaults.
+        """
+        try:
+            texts = self._read_identity(tuple(_TEXTS.values()))
+        except InspectorError:
+            if self._identity is None:
+                raise
+            texts = ()
+        return ElementInfo(
+            self.automation_id,
+            self.name,
+            self.control_type,
+            self.class_name,
+            self.framework_id,
+            self.process_id,
+            None,
+            False,
+            False,
+            False,
+            "",
+            managed_values=(
+                ("type:Name", self.ref.type.name),
+                ("type:FullName", self.ref.type.full_name),
+                *(
+                    (key, item.value.scalar)
+                    for key, item in zip(_TEXTS, texts, strict=False)
+                    if item.value.status == "ok" and isinstance(item.value.scalar, str)
+                ),
+            ),
+        )
 
 
 def uia_of(element: TargetElement) -> UIAElement:

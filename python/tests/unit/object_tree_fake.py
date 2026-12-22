@@ -48,7 +48,8 @@ class Node:
 
 
 def _value(status: str, scalar: object = None) -> SimpleNamespace:
-    return SimpleNamespace(status=status, scalar=scalar)
+    kind = "string" if status == "ok" else "unavailable"
+    return SimpleNamespace(status=status, scalar=scalar, kind=kind, truncated_at=None)
 
 
 class FakeInspector:
@@ -85,6 +86,10 @@ class FakeInspector:
                 value = _value("ok", node.text) if node.text is not None else _value("redacted")
             elif segment.kind == "property" and segment.name == "Name":
                 value = _value("ok", node.name)
+            elif segment.kind == "object" and segment.name == "Text":
+                value = _value("ok", node.text) if node.text is not None else _value("redacted")
+            elif segment.kind == "type" and segment.name == "Name":
+                value = _value("ok", node.type_name)
             else:
                 value = _value("ok", "")
             values.append(SimpleNamespace(path=path, value=value))
@@ -144,6 +149,7 @@ class FakeApp:
                 name=f"Window {index}",
                 class_name="HwndWrapper",
                 native_window_handle=1000 + index,
+                runtime_id=f"42.{index}",
                 process_id=1,
             )
             for index, root in enumerate(roots, start=1)

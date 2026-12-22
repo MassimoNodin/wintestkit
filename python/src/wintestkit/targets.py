@@ -12,12 +12,11 @@ import difflib
 import importlib
 import importlib.util
 import inspect
-import os
 import sys
 import time
 import traceback
 import weakref
-from contextlib import nullcontext, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -25,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from wintestkit import runtime
 from wintestkit.config import WtkConfig
-from wintestkit.discovery import EXCLUDED_DIRS, PageEntry, discover
+from wintestkit.discovery import EXCLUDED_DIRS, PageEntry, discover, python_files
 from wintestkit.errors import (
     AmbiguousElementError,
     AppNotRunningError,
@@ -38,7 +37,7 @@ from wintestkit.errors import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection, Generator
 
     from wintestkit.app import App
     from wintestkit.engine.diagnose import Diagnostic
@@ -223,6 +222,8 @@ class ModuleLoader:
             sys.path.insert(0, text)
         self._stamps: dict[Path, tuple[int, int]] | None = None
         self._last_scan = 0.0
+        self._locations: dict[str, Path] = {}
+        self._in_batch = False
         #: Bumped whenever the project's modules are purged because a file changed, so callers that
         #: cache what the pages declare can tell when it is stale.
         self.generation = 0
@@ -231,25 +232,20 @@ class ModuleLoader:
 
     def _scan(self) -> dict[Path, tuple[int, int]]:
         stamps: dict[Path, tuple[int, int]] = {}
-        report_dir = self.cfg.report_dir.resolve()
-        for directory, subdirs, names in os.walk(self.root):
-            here = Path(directory)
-            subdirs[:] = [
-                d
-                for d in subdirs
-                if not d.startswith(".")
-                and d not in EXCLUDED_DIRS
-                and (here / d).resolve() != report_dir
-            ]
-            for name in names:
-                if name.endswith(".py"):
-                    path = here / name
-                    try:
-                        stat = path.stat()
-                    except OSError:
-                        continue
-                    stamps[path] = (stat.st_mtime_ns, stat.st_size)
+        for path in python_files(self.root, self.cfg.report_dir.resolve()):
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            stamps[path] = (stat.st_mtime_ns, stat.st_size)
         return stamps
+
+    def _resolved(self, file: str) -> Path:
+        """Where a loaded module's file (or package folder) really is, asked of the disk once."""
+        found = self._locations.get(file)
+        if found is None:
+            found = self._locations[file] = Path(file).resolve()
+        return found
 
     def _project_modules(
         self, candidates: list[tuple[str, ModuleType]] | None = None
@@ -261,22 +257,28 @@ class ModuleLoader:
             file = getattr(module, "__file__", None)
             if not file:
                 continue
-            path = Path(file).resolve()
-            if self.root in path.parents and not any(
+            path = self._resolved(file)
+            if path.is_relative_to(self.root) and not any(
                 part in EXCLUDED_DIRS for part in path.relative_to(self.root).parts
             ):
                 modules.append((name, module, path))
         return modules
 
-    def _purge_project_modules(self) -> None:
+    def _purge_project_modules(self, changed: Collection[Path] | None = None) -> None:
+        """Forget every module of the project, and the bytecode of ``changed`` (``None``: of all).
+
+        Python compares bytecode with its source by whole seconds and size, which misses a quick
+        edit. The rest of the bytecode is still right, so the project loads again without compiling.
+        """
         for name, module, path in self._project_modules():
             if sys.modules.get(name) is module:
                 del sys.modules[name]
             _imported_stamps.pop(path, None)
-            if path.suffix == ".py":
+            if path.suffix == ".py" and (changed is None or path in changed):
                 cached = Path(importlib.util.cache_from_source(str(path)))
                 if cached.parent == path.parent / "__pycache__":
                     cached.unlink(missing_ok=True)
+        self._locations.clear()
         importlib.invalidate_caches()
 
     def _record_imports(self, before: dict[str, ModuleType]) -> None:
@@ -293,33 +295,57 @@ class ModuleLoader:
             if stamp is not None:
                 _imported_stamps[path] = (weakref.ref(module), stamp)
 
+    @contextmanager
+    def batch(self) -> Generator[None]:
+        """Load many files against one look at the project.
+
+        On its own each :meth:`load` looks for changed files and compares every loaded module to
+        see what it imported, which adds up to the square of the project's size for all of it.
+        """
+        if self._in_batch:
+            yield
+            return
+        self.refresh()
+        before = dict(sys.modules)
+        self._in_batch = True
+        try:
+            yield
+        finally:
+            self._in_batch = False
+            self._record_imports(before)
+
     def refresh(self, *, force: bool = False) -> bool:
         """Reload-on-change: purge the project's modules if any file changed; ``True`` if purged."""
+        if self._in_batch:
+            return False
         now = time.monotonic()
         if not force and self._stamps is not None and now - self._last_scan < _SCAN_INTERVAL:
             return False
         self._last_scan = now
         stamps = self._scan()
         if self._stamps is None:
-            changed = any(
-                (record := _imported_stamps.get(path)) is None
+            changed = {
+                path
+                for _, module, path in self._project_modules()
+                if (record := _imported_stamps.get(path)) is None
                 or record[0]() is not module
                 or record[1] != stamps.get(path)
-                for _, module, path in self._project_modules()
-            )
+            }
         else:
-            changed = stamps != self._stamps
+            changed = {path for path, _ in stamps.items() ^ self._stamps.items()}
         self._stamps = stamps
         if changed:
-            self._purge_project_modules()
+            self._purge_project_modules(changed)
             self.generation += 1
-        return changed
+        return bool(changed)
 
     # -- loading --------------------------------------------------------------------------------
 
     def module_name(self, file: Path) -> str:
         """Dotted module name of ``file`` relative to the first python path containing it."""
-        file = file.resolve()
+        return self._module_name(file.resolve())
+
+    def _module_name(self, file: Path) -> str:
         for base in self.python_paths:
             if base == file.parent or base in file.parents:
                 parts = list(file.relative_to(base).with_suffix("").parts)
@@ -330,11 +356,11 @@ class ModuleLoader:
         return file.stem
 
     def load(self, file: Path) -> ModuleType:
-        file = file.resolve()
+        file = self._resolved(str(file))
         if not file.is_file() or file.suffix != ".py":
             raise TargetError(f"file not found: {file}")
         self.refresh()
-        name = self.module_name(file)
+        name = self._module_name(file)
         if not any(base in file.parents or base == file.parent for base in self.python_paths):
             parent = str(file.parent)
             if parent not in sys.path:
@@ -347,22 +373,24 @@ class ModuleLoader:
             locations = getattr(existing, "__path__", None)
             origin = getattr(existing, "__file__", None)
             matches = (
-                any(file.is_relative_to(Path(location).resolve()) for location in locations)
+                any(file.is_relative_to(self._resolved(location)) for location in locations)
                 if locations is not None
-                else origin is not None and Path(origin).resolve() == file
+                else origin is not None and self._resolved(origin) == file
             )
             if not matches:
                 for cached_name in list(sys.modules):
                     if cached_name == prefix or cached_name.startswith(prefix + "."):
                         del sys.modules[cached_name]
                 importlib.invalidate_caches()
-        before = dict(sys.modules)
+        # Nothing to record for a module that is loaded; a batch records all of its imports at once.
+        before = None if self._in_batch or name in sys.modules else dict(sys.modules)
         try:
             return importlib.import_module(name)
         except Exception as exc:
             raise TargetError(self._summarize(file, exc)) from exc
         finally:
-            self._record_imports(before)
+            if before is not None:
+                self._record_imports(before)
 
     def _summarize(self, file: Path, exc: BaseException) -> str:
         """``cannot import FILE: ErrorType: message (file:line)`` — the user's innermost frame."""
@@ -403,7 +431,7 @@ class ModuleLoader:
         mounted: set[type[Page]] = set()
         for module in list(sys.modules.values()):
             file = getattr(module, "__file__", None)
-            if not file or self.root not in Path(file).resolve().parents:
+            if not file or not self._resolved(file).is_relative_to(self.root):
                 continue
             for value in list(vars(module).values()):
                 if (
@@ -987,10 +1015,11 @@ def page_presence(
     Cheaper than :func:`check_page`: one element per page, and no diagnosis of a miss. Once
     ``stop`` returns true it looks no further and returns the pages looked at so far.
     """
+    from wintestkit.engine.diagnose import quiet_diagnostics
     from wintestkit.engine.resolve import shared_missing_scopes
 
     results: list[PresenceResult] = []
-    with runtime.config_scope(loader.cfg), shared_missing_scopes():
+    with runtime.config_scope(loader.cfg), shared_missing_scopes(), quiet_diagnostics():
         for file, name in pages:
             if stop is not None and stop():
                 break

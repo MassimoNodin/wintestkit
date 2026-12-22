@@ -485,6 +485,9 @@ TerminateProcess = _declare(kernel32, "TerminateProcess", _B, HANDLE, _U)
 CreateToolhelp32Snapshot = _declare(kernel32, "CreateToolhelp32Snapshot", HANDLE, _D, _D)
 Process32FirstW = _declare(kernel32, "Process32FirstW", _B, HANDLE, ctypes.POINTER(PROCESSENTRY32W))
 Process32NextW = _declare(kernel32, "Process32NextW", _B, HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+K32EnumProcesses = _declare(
+    kernel32, "K32EnumProcesses", _B, ctypes.POINTER(_D), _D, ctypes.POINTER(_D)
+)
 QueryFullProcessImageNameW = _declare(
     kernel32, "QueryFullProcessImageNameW", _B, HANDLE, _D, wintypes.LPWSTR, ctypes.POINTER(_D)
 )
@@ -522,8 +525,72 @@ def process_image_name(pid: int) -> str | None:
         CloseHandle(handle)
 
 
+#: How long the names of running processes are used again, and when they were read.
+_PROCESS_NAMES_SECONDS = 1.0
+#: Up to this many new processes are cheaper to name one by one (0.03 ms each).
+_PROCESSES_READ_ALONE = 32
+_processes_read: tuple[float, list[tuple[int, str]]] = (float("-inf"), [])
+
+
 def list_processes() -> list[tuple[int, str]]:
-    """Return ``(pid, exe name)`` for every running process."""
+    """Return ``(pid, exe name)`` for every running process.
+
+    Every lookup of a control asks for this, and reading the names is slow (10 ms) where reading
+    the ids is not (0.3 ms). So the names are kept for a second, and only the names of the few
+    processes that started since are read. Windows lists processes in the order they started, so
+    one that got the id of another that ended is noticed too: it is not in the same place.
+    """
+    global _processes_read
+    now = time.monotonic()
+    read, known = _processes_read
+    if now - read < _PROCESS_NAMES_SECONDS:
+        running = _still_running(known, _process_ids())
+        if running:
+            _processes_read = (read, running)
+            return list(running)
+    found = _read_processes()
+    _processes_read = (now, found)
+    return list(found)
+
+
+def _still_running(known: list[tuple[int, str]], pids: list[int]) -> list[tuple[int, str]] | None:
+    """The processes ``pids`` with their names, those in ``known`` as they were read before.
+
+    ``None`` when so many are new, or one of them is so protected, that they must all be read.
+    """
+    places = {pid: place for place, (pid, _) in enumerate(known)}
+    found: list[tuple[int, str]] = []
+    last = -1
+    started = 0
+    for pid in pids:
+        place = places.get(pid, -1)
+        if place > last:
+            found.append(known[place])
+            last = place
+            continue
+        started += 1
+        name = process_image_name(pid) if started <= _PROCESSES_READ_ALONE else None
+        if name is None:
+            return None
+        found.append((pid, name))
+    return found
+
+
+def _process_ids() -> list[int]:
+    """The ids of the running processes, in the order they started."""
+    size = 1024
+    while True:
+        ids = (wintypes.DWORD * size)()
+        used = wintypes.DWORD()
+        if not K32EnumProcesses(ids, ctypes.sizeof(ids), ctypes.byref(used)):
+            return []
+        count = used.value // ctypes.sizeof(wintypes.DWORD)
+        if count < size:
+            return ids[:count]
+        size *= 2
+
+
+def _read_processes() -> list[tuple[int, str]]:
     snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snapshot is None or snapshot == INVALID_HANDLE_VALUE:
         return []

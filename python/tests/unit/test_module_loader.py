@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -59,6 +60,42 @@ def test_unrecorded_import_is_purged(tmp_path: Path, isolated_modules: None) -> 
     current = loader.load(page)
     assert current is not original and current.VALUE == 222
     assert loader.generation == 1
+
+
+def test_a_batch_loads_what_single_loads_give(tmp_path: Path, isolated_modules: None) -> None:
+    (tmp_path / "batch_shared.py").write_text("VALUE = 'old'\n", encoding="utf-8")
+    pages = [tmp_path / f"batch_page_{number}.py" for number in range(5)]
+    for number, page in enumerate(pages):
+        page.write_text(f"from batch_shared import VALUE\nNUMBER = {number}\n", encoding="utf-8")
+    loader = ModuleLoader(load_config(tmp_path))
+    with loader.batch():
+        modules = [loader.load(page) for page in pages]
+    assert [(module.VALUE, module.NUMBER) for module in modules] == [
+        ("old", number) for number in range(5)
+    ]
+    assert [loader.load(page) for page in pages] == modules
+    # The imports of a batch are recorded too, so another loader sees that one is out of date.
+    (tmp_path / "batch_shared.py").write_text("VALUE = 'new value'\n", encoding="utf-8")
+    other = ModuleLoader(load_config(tmp_path))
+    with other.batch():
+        assert [other.load(page).VALUE for page in pages] == ["new value"] * 5
+
+
+def test_an_edit_of_the_same_size_within_a_second_is_seen(
+    tmp_path: Path, isolated_modules: None
+) -> None:
+    """Python's own bytecode check misses it: it compares whole seconds and the size."""
+    page, other = tmp_path / "quick_page.py", tmp_path / "quick_other.py"
+    page.write_text("VALUE = 1\n", encoding="utf-8")
+    other.write_text("VALUE = 5\n", encoding="utf-8")
+    second = 1_700_000_000 * 10**9
+    os.utime(page, ns=(second, second))
+    loader = ModuleLoader(load_config(tmp_path))
+    assert (loader.load(page).VALUE, loader.load(other).VALUE) == (1, 5)
+    page.write_text("VALUE = 2\n", encoding="utf-8")
+    os.utime(page, ns=(second + 1000, second + 1000))
+    assert loader.refresh(force=True)
+    assert (loader.load(page).VALUE, loader.load(other).VALUE) == (2, 5)
 
 
 def test_cli_suggest_then_edit_then_check(
