@@ -15,12 +15,15 @@ export interface SettingDescription {
 export interface SettingField {
   key: string;
   label: string;
+  /** What a message calls the setting, when its label doesn't read as a name. */
+  name?: string;
   kind: "string" | "number" | "boolean" | "list" | "select" | "color";
   description: SettingDescription;
   /** An example shown in an empty text box, worded for the file: paths differ between them. */
   placeholder?: SettingDescription;
   default?: unknown;
   choices?: string[];
+  /** What the page calls each choice; the files keep the choice itself. */
   choiceLabels?: Record<string, string>;
   preference?: PreferenceKey;
   localOnly?: boolean;
@@ -43,12 +46,12 @@ const same = (text: string): SettingDescription => ({
   repository: text,
 });
 export const settingFields: SettingField[] = [
-  { key: "inspector.enabled", label: "Enable managed inspector", kind: "boolean", description: same("Allow managed inspection of WPF applications; enabled by default."), default: true, group: "Debugging" },
-  { key: "inspector.attach", label: "Managed inspector attachment", kind: "select", description: same("On-launch attaches after the first WPF window; on-demand attaches when needed; manual requires explicit attachment."), default: "on-launch", choices: ["manual", "on-demand", "on-launch"], group: "Debugging" },
-  { key: "inspector.attach_timeout", label: "Inspector attach timeout (seconds)", kind: "number", description: same("Maximum time to wait for attachment, up to 10 seconds."), default: 10, minimum: 0, maximum: 10, group: "Debugging" },
-  { key: "inspector.request_timeout", label: "Inspector request timeout (seconds)", kind: "number", description: same("Maximum time to wait for a request, up to 2 seconds."), default: 2, minimum: 0, maximum: 2, group: "Debugging" },
-  { key: "inspector.redact_names", label: "Additional redacted names (JSON array)", kind: "list", description: same("Additional sensitive name substrings to redact."), default: [], group: "Debugging" },
-  { key: "inspector.writes.allow", label: "Allowed managed writes (JSON array)", kind: "list", description: same("Repository-only allowlist of exact runtime type members: Namespace.Type.Property or Namespace.Type.Method(System.String,System.Int64). An empty list denies all writes; protected and redacted members remain denied."), default: [], repositoryOnly: true, group: "Debugging" },
+  { key: "inspector.enabled", label: "Enable managed inspector", kind: "boolean", description: same("Lets WinTestKit load its inspector into a WPF app, so Spy and tests can read the app's own objects."), default: true, group: "Debugging" },
+  { key: "inspector.attach", label: "When the inspector attaches", name: "Managed inspector attachment", kind: "select", description: same("At launch means as soon as the app's first WPF window opens."), default: "on-launch", choices: ["manual", "on-demand", "on-launch"], choiceLabels: { manual: "Manually", "on-demand": "When needed", "on-launch": "At launch" }, group: "Debugging" },
+  { key: "inspector.attach_timeout", label: "Inspector attach timeout (seconds)", kind: "number", description: same("Seconds to wait for the inspector to attach, up to 10."), default: 10, minimum: 0, maximum: 10, group: "Debugging" },
+  { key: "inspector.request_timeout", label: "Inspector request timeout (seconds)", kind: "number", description: same("Seconds to wait for each answer from the inspector, up to 2."), default: 2, minimum: 0, maximum: 2, group: "Debugging" },
+  { key: "inspector.redact_names", label: "Additional redacted names", kind: "list", description: same("Values are also hidden when their name contains one of these words. One per line."), default: [], group: "Debugging" },
+  { key: "inspector.writes.allow", label: "Allowed managed writes", kind: "list", description: same("What tests may change inside the app, by exact runtime type: Namespace.Type.Property or Namespace.Type.Method(System.String,System.Int64). One per line. An empty list denies all writes; protected and redacted members are always denied."), default: [], repositoryOnly: true, group: "Debugging" },
   {
     key: "app.path",
     label: "Application executable",
@@ -77,25 +80,20 @@ export const settingFields: SettingField[] = [
   },
   {
     key: "app.companions",
-    label: "Companion processes (JSON array)",
+    label: "Companion processes",
     kind: "list",
-    placeholder: same('["Helper.exe"]'),
-    description: {
-      user:
-        "Other programs that belong to the app on this machine, such as a window it opens from a separate .exe. Spy shows and picks their windows with the app's, and closing the app closes them. Choose… lists the running programs.",
-      repository:
-        "Other programs that belong to the app, such as a window it opens from a separate .exe. Spy shows and picks their windows with the app's, and closing the app closes them. Choose… lists the running programs.",
-    },
+    placeholder: same("Helper.exe"),
+    description: same("Other programs that belong to the app. One per line."),
     default: [],
     group: "Application",
   },
   {
     key: "app.args",
-    label: "Application arguments (JSON array)",
+    label: "Application arguments",
     kind: "list",
     description: {
-      user: 'Arguments for this machine, for example ["--demo"].',
-      repository: 'Arguments for everyone, for example ["--demo"].',
+      user: "Passed to the app when it starts on this machine, for example --demo. One per line.",
+      repository: "Passed to the app when it starts, for example --demo. One per line.",
     },
     default: [],
     group: "Application",
@@ -111,13 +109,13 @@ export const settingFields: SettingField[] = [
   },
   {
     key: "launch",
-    label: "Application lifecycle",
+    label: "How terminal and CI runs get the app",
+    name: "Application lifecycle",
     kind: "select",
-    description: same(
-      "How tests get the app when run from a terminal or CI. Runs from the Testing tab use the choice in the WinTestKit side bar.",
-    ),
+    description: same("The Testing tab has its own choice, in the side bar."),
     default: "per-test",
     choices: ["per-test", "attach"],
+    choiceLabels: { "per-test": "Start a fresh copy", attach: "Use the running app" },
     group: "Application",
   },
   {
@@ -170,40 +168,45 @@ export const settingFields: SettingField[] = [
   },
   {
     key: "backend",
-    label: "Backend",
+    label: "How elements are found",
+    name: "Backend",
     kind: "select",
-    description: same("Auto uses the in-process WPF agent for WPF windows and UI Automation elsewhere; UIA uses UI Automation everywhere."),
+    description: same("Automatic reads WPF windows directly and uses UI Automation elsewhere."),
     default: "auto",
     choices: ["auto", "uia"],
+    choiceLabels: { auto: "Automatic", uia: "UI Automation only" },
     group: "Test runs",
   },
   {
     key: "input_mode",
     label: "Input mode",
     kind: "select",
-    description: same("Use simulated mouse input (default) or UI Automation patterns."),
+    description: same("How tests click."),
     default: "mouse",
     choices: ["pattern", "mouse"],
+    choiceLabels: { pattern: "UI Automation", mouse: "Real mouse" },
     group: "Test runs",
   },
   {
     key: "actionability",
-    label: "Action waiting",
+    label: "Before each action, wait until the element",
+    name: "Action waiting",
     kind: "select",
-    description: same(
-      "Strict (default): actions wait for the element to exist, be enabled and be visible, up to the timeout, before any input is sent. Exists: actions wait only for the element to exist, and fail at once when it is disabled or hidden.",
-    ),
+    description: same("If it is only there but disabled or hidden, the action fails at once."),
     default: "strict",
     choices: ["exists", "strict"],
+    choiceLabels: { exists: "is there", strict: "can be used" },
     group: "Test runs",
   },
   {
     key: "screenshots",
-    label: "Screenshot policy",
+    label: "When to take screenshots",
+    name: "Screenshot policy",
     kind: "select",
-    description: same("Never, on failure, or after every step."),
+    description: same("They are saved with the report."),
     default: "on-failure",
     choices: ["off", "on-failure", "every-step"],
+    choiceLabels: { off: "Never", "on-failure": "When a test fails", "every-step": "After every step" },
     group: "Evidence",
   },
   {
@@ -244,9 +247,10 @@ export const settingFields: SettingField[] = [
     key: "replay",
     label: "Test replay recording",
     kind: "select",
-    description: same("Record screenshots for playback in the report."),
+    description: same("Records the screen during a test, to play back in the report."),
     default: "off",
     choices: ["off", "on", "retain-on-failure"],
+    choiceLabels: { off: "Off", on: "Every test", "retain-on-failure": "Failed tests only" },
     group: "Evidence",
   },
   {
@@ -261,11 +265,13 @@ export const settingFields: SettingField[] = [
   },
   {
     key: "replay_scope",
-    label: "Replay capture scope",
+    label: "What a replay shows",
+    name: "Replay capture scope",
     kind: "select",
-    description: same("Record the app window or the whole desktop."),
+    description: same("The whole desktop can show other applications."),
     default: "window",
     choices: ["window", "desktop"],
+    choiceLabels: { window: "App window", desktop: "Whole desktop" },
     group: "Evidence",
   },
   {
@@ -286,9 +292,9 @@ export const settingFields: SettingField[] = [
   },
   {
     key: "python_paths",
-    label: "Python import paths (JSON array)",
+    label: "Python import paths",
     kind: "list",
-    description: same("Folders added to Python's import path."),
+    description: same("Folders Python also imports from. One per line."),
     default: ["."],
     group: "Test runs",
   },
@@ -334,10 +340,10 @@ export const settingFields: SettingField[] = [
     localOnly: true,
     group: "Debugging",
   },
-  { key: "codeLens.mode", preference: "codeLens.mode", label: "CodeLens", kind: "select", choices: ["all", "classes", "off"], choiceLabels: { all: "All", classes: "Classes only", off: "Off" }, default: "all", group: "Editor", description: same("Choose which CodeLens links appear above page classes and elements in Python files. Classes only keeps the class check link; Page Tree controls stay available. Off hides the links. Saved in VS Code for you, not in project files.") },
-  { key: "reports.keep", preference: "reports.keep", label: "Reports to retain", kind: "number", minimum: 1, integer: true, default: 20, group: "Reporting", description: same("How many runs started from the Testing view keep their own report. Test Results buttons open these reports; older ones are deleted. Saved in VS Code for you, not in project files.") },
+  { key: "codeLens.mode", preference: "codeLens.mode", label: "CodeLens", kind: "select", choices: ["all", "classes", "off"], choiceLabels: { all: "All", classes: "Classes only", off: "Off" }, default: "all", group: "Editor", description: same("Links above page classes and elements in Python files. Saved in VS Code for you, not in project files.") },
+  { key: "reports.keep", preference: "reports.keep", label: "Reports to retain", kind: "number", minimum: 1, integer: true, default: 20, group: "Reporting", description: same("How many runs started from the Testing tab keep their report. Older reports are deleted. Saved in VS Code for you, not in project files.") },
   { key: "reports.openOnFailure", preference: "reports.openOnFailure", label: "Open report on failure", kind: "boolean", default: true, group: "Reporting", description: same("Open the HTML report in the editor when a run has failures. Off shows a notification instead. Saved in VS Code for you, not in project files.") },
-  { key: "run.extraArgs", preference: "run.extraArgs", label: "Additional run arguments (JSON array)", kind: "list", default: [], group: "Advanced", description: same('Extra arguments for wtk run when you run tests from VS Code, for example ["-x"]. Arguments that change the report or event stream (--report, --no-report, --no-html, --events) are not allowed. Saved in VS Code for you, not in project files.') },
+  { key: "run.extraArgs", preference: "run.extraArgs", label: "Additional run arguments", kind: "list", default: [], group: "Advanced", description: same("Passed to wtk run when you run tests from VS Code, for example -x. One per line. --report, --no-report, --no-html and --events are not allowed. Saved in VS Code for you, not in project files.") },
 ];
 
 const positiveInteger = (entry: unknown) => Number.isInteger(entry) && (entry as number) > 0;
@@ -516,7 +522,7 @@ export function validateSettings(
       field.kind === "list" &&
       (!Array.isArray(entry) || (key === "inspector.redact_names" && entry.length > 32) || entry.some((item) => typeof item !== "string" || (key === "inspector.redact_names" && (!item.length || item.length > 128))))
     )
-      throw new SettingValidationError(key, key === "inspector.redact_names" ? "inspector.redact_names must be an array of at most 32 non-empty strings, each at most 128 characters." : key + " must be a JSON array of strings.");
+      throw new SettingValidationError(key, key === "inspector.redact_names" ? "inspector.redact_names must be a list of at most 32 non-empty strings, each at most 128 characters." : key + " must be a list of text values.");
     if (key === "app.companions" && (entry as string[]).some((item) => !item.trim() || /[\\/:]/.test(item)))
       throw new SettingValidationError(key, 'app.companions lists program names such as "Helper.exe", not paths.');
   }

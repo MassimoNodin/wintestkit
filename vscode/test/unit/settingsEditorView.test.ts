@@ -93,7 +93,7 @@ describe("project settings page", () => {
     expect(view.status("app.args").textContent).toBe("User Setting");
     expect(view.status("slow_mo_ms").textContent).toBe("User Setting");
     // Where Git sets nothing the value is yours, at the default.
-    expect(view.status("backend").textContent).toBe("User Setting");
+    expect(view.status("backend").textContent).toBe("User Setting · default");
     expect(view.status("backend").className).toBe("badge user");
     expect(view.must("backend-row").className).toBe("setting tone-user");
     expect(view.status("object_previews_share").textContent).toBe("Follows Git");
@@ -152,7 +152,7 @@ describe("project settings page", () => {
     view.must("backend-uia").click();
     expect(view.last()).toMatchObject({ type: "change", side: "user", key: "backend", value: "uia" });
     view.emit(state({ repository: { "app.process": "Billing.exe", timeout: 15 }, user: { timeout: 45, backend: "uia" } }));
-    view.change("inspector.writes.allow", '["A.B.C"]');
+    view.change("inspector.writes.allow", "A.B.C");
     expect(view.last()).toMatchObject({ type: "change", side: "git", key: "inspector.writes.allow", value: ["A.B.C"] });
   });
 
@@ -222,7 +222,7 @@ describe("project settings page", () => {
     view.slot("app.close_existing", "git").click();
     expect(dialog.hasAttribute("open")).toBe(true);
     expect(view.must("confirm-text").textContent).toBe(
-      "Close running copy before launch will be deleted from wintestkit.yaml for everyone. The default (false) will be used.",
+      "The Git value of Close running copy before launch will be deleted from wintestkit.yaml for everyone. The default (off) will be used.",
     );
     expect(view.doc.activeElement?.id).toBe("confirm-cancel");
     view.must("confirm-cancel").click();
@@ -240,11 +240,39 @@ describe("project settings page", () => {
     expect(view.status("python_paths").textContent).toBe("Follows Git");
     expect(git.className).toBe("slot git on");
     expect(git.getAttribute("data-tip")).toBeNull();
-    expect(git.title).toBe('Git: [".","pages"] · Set in pyproject.toml. Edits here go to wintestkit.yaml, which comes first.');
+    expect(git.title).toBe('Git: ., pages · Set in pyproject.toml. Edits here go to wintestkit.yaml, which comes first.');
     git.click();
     expect(view.last()).toEqual({ type: "ready" });
-    view.change("python_paths", '["."]');
+    view.change("python_paths", ".");
     expect(view.last()).toMatchObject({ type: "change", side: "git", key: "python_paths", value: ["."] });
+  });
+
+  it("edits a list with one item per line", () => {
+    const view = boot({ repository: { "app.companions": ["Viewer.exe"] }, user: { "app.args": ["--demo", "--fast"] } });
+    const args = view.must<HTMLTextAreaElement>("app.args");
+    expect(args.tagName).toBe("TEXTAREA");
+    expect(args.value).toBe("--demo\n--fast");
+    expect(args.rows).toBe(2);
+    view.change("app.args", "--demo\n\n  --slow \n");
+    expect(view.last()).toMatchObject({ type: "change", side: "user", key: "app.args", value: ["--demo", "--slow"], remove: false });
+    // An emptied box takes your value away where that means the same, and is an empty list for Git.
+    const other = boot({ repository: { "app.companions": ["Viewer.exe"] }, user: { "app.args": ["--demo"] } });
+    other.change("app.args", "");
+    expect(other.last()).toMatchObject({ type: "change", side: "user", key: "app.args", remove: true });
+    const git = boot({ repository: { "app.companions": ["Viewer.exe"] } });
+    git.change("app.companions", "");
+    expect(git.last()).toMatchObject({ type: "change", side: "git", key: "app.companions", value: [], remove: false });
+  });
+
+  it("words each choice plainly and keeps the file's own values", () => {
+    const view = boot();
+    const choices = (key: string) => [...view.must(key).querySelectorAll("button")].map((button) => button.textContent);
+    expect(view.must("launch-label").textContent).toBe("How terminal and CI runs get the app");
+    expect(choices("launch")).toEqual(["Start a fresh copy", "Use the running app"]);
+    expect(choices("actionability")).toEqual(["is there", "can be used"]);
+    expect(choices("backend")).toEqual(["Automatic", "UI Automation only"]);
+    view.must("launch-attach").click();
+    expect(view.last()).toMatchObject({ type: "change", key: "launch", value: "attach" });
   });
 
   it("waits for a value when a slot has nothing to start from", () => {
@@ -361,11 +389,10 @@ describe("project settings page", () => {
     expect(view.last()).toEqual({ type: "source", file: "wintestkit.local.yaml" });
   });
 
-  it("describes each setting for the side it edits, on hover and to screen readers", () => {
+  it("describes each setting under its name for the side it edits, and to screen readers", () => {
     const view = boot({ repository: { "app.path": "bin/Orders.exe" } });
-    const label = view.must("app.path-label");
-    expect(label.title).toBe("The .exe to start for tests. A path relative to the project folder is recommended.");
-    expect(view.must("app.path").getAttribute("aria-describedby")).toBe("app.path-description app.path-status");
+    expect(view.must("app.path-description").textContent).toBe("The .exe to start for tests. A path relative to the project folder is recommended.");
+    expect(view.must("app.path").getAttribute("aria-describedby")).toBe("app.path-status app.path-description");
   });
 
   it("floats an error above its setting until dismissed", () => {

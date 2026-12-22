@@ -205,7 +205,7 @@ export async function readConfigurationState(root: vscode.Uri, overrides: Record
         value = data && typeof data === "object" ? flattenSettings(data as Record<string, unknown>)[key] : undefined;
       } catch { /* The validation message remains available in the log. */ }
       const kind = field?.kind === "number" ? (typeof value !== "number" || !Number.isFinite(value) ? "notANumber" : "outOfRange") : field?.kind === "select" && typeof value === "string" ? "notAllowed" : "wrongType";
-      return { state: "invalid", problem: { key, label: field?.label.replace(/\s*\([^)]*\)\s*$/, "") ?? (key || "Settings"), file, kind, rule: field && { minimum: field.minimum, maximum: field.maximum, default: field.default, choices: field.choices }, detail } };
+      return { state: "invalid", problem: { key, label: field?.name ?? field?.label.replace(/\s*\([^)]*\)\s*$/, "") ?? (key || "Settings"), file, kind, rule: field && { minimum: field.minimum, maximum: field.maximum, default: field.default, choices: field.choices }, detail } };
     }
   }
   if (!found) return { state: "missing" };

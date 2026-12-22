@@ -64,7 +64,7 @@ describe("inspector settings", () => {
     expect(parsed).toEqual({ inspector: { enabled: true, writes: { allow: entries } } });
     expect(flattenSettings(parsed)["inspector.writes.allow"]).toEqual(entries);
     expect(parseSettings(updateSetting(edited, "shared", "inspector.writes.allow", null, true)).toJS()).toEqual({ inspector: { enabled: true } });
-    expect(() => validateSettings({ inspector: { writes: { allow: [1] } } })).toThrow("JSON array of strings");
+    expect(() => validateSettings({ inspector: { writes: { allow: [1] } } })).toThrow("list of text values");
     expect(() => validateSettings({ inspector: { writes: { other: [] } } })).toThrow("Unknown setting");
   });
   it("validates types, bounds and messages", () => {
