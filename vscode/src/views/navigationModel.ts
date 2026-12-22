@@ -274,6 +274,8 @@ export class NavigationSession {
   private readonly collapsed: Record<NavigationSection, Set<string>> = { pages: new Set(), flows: new Set() };
   private typed = "";
   private typedAt = 0;
+  /** The ids in the tree `prune` was last given. */
+  private known?: { nodes: readonly TreeSource[]; ids: ReadonlySet<string> };
   constructor(
     public section: NavigationSection,
     expanded?: Partial<Record<NavigationSection, string[]>>,
@@ -343,14 +345,18 @@ export class NavigationSession {
     };
   }
   prune(nodes: readonly TreeSource[]): void {
-    const ids = new Set<string>();
-    const visit = (list: readonly TreeSource[]) => {
-      for (const node of list) {
-        ids.add(node.id);
-        visit(node.children);
-      }
-    };
-    visit(nodes);
+    if (this.known?.nodes !== nodes) {
+      const all = new Set<string>();
+      const visit = (list: readonly TreeSource[]) => {
+        for (const node of list) {
+          all.add(node.id);
+          visit(node.children);
+        }
+      };
+      visit(nodes);
+      this.known = { nodes, ids: all };
+    }
+    const { ids } = this.known;
     const open = this.expanded[this.section];
     for (const id of open) if (!ids.has(id)) open.delete(id);
     const focused = this.focus[this.section];
@@ -487,6 +493,8 @@ export interface NavNode extends TreeSource {
   context: Record<string, string | boolean>;
   actions: NavigationAction[];
   children: NavNode[];
+  /** It has rows, but is closed, so `children` leaves them out. */
+  closed?: boolean;
 }
 
 export function flowPresentation(
@@ -501,8 +509,7 @@ export function flowPresentation(
 /** What the last Check open pages said about a row: open, not open or (undefined) not known, and a line for its tooltip. */
 export interface RowPresence {
   open?: boolean;
-  note?: string;
-  checked?: RowCheck;
+  note: string;
 }
 
 /** The result of checking a whole page: `failed` marks it as an error while the app it was read from still runs. */
@@ -518,38 +525,47 @@ function presenceText(node: ElementNode, open: boolean | undefined): NavNode["pr
   return { text: open ? "Open now" : "Not open", open };
 }
 
+/**
+ * The rows to draw. Only rows that can be seen are made: those inside a row that isn't in `expanded`
+ * are left out, so a redraw costs what is on screen rather than every page of the project.
+ */
 export function toNavNodes(
   nodes: readonly ElementNode[],
-  statusFor: (node: ElementNode) => CheckResult["status"] | undefined,
+  expanded: ReadonlySet<string>,
+  resultFor: (node: ElementNode) => CheckResult | undefined,
   flowStateFor: (
     node: ElementNode,
   ) => "running" | "passed" | "failed" | undefined = () => undefined,
   presenceFor: (node: ElementNode) => RowPresence | undefined = () => undefined,
+  checkFor: (node: ElementNode) => RowCheck | undefined = () => undefined,
 ): NavNode[] {
   return nodes.map((node) => {
+    const result = resultFor(node);
     const flowState = flowStateFor(node);
     const presentation = flowState
       ? flowPresentation(flowState)
-      : checkPresentation(statusFor(node));
+      : checkPresentation(result?.status);
     const presence = presenceFor(node);
     const words = presenceText(node, presence?.open);
-    const tooltip = node.tooltip ?? node.description;
-    const children = toNavNodes(node.children, statusFor, flowStateFor, presenceFor);
+    const checked = checkFor(node);
+    const tooltip = result?.message ?? node.tooltip ?? node.description;
+    const closed = node.children.length > 0 && !expanded.has(node.id);
     // A folder counts its open rows, so a collapsed one still shows where they are.
-    const opened = node.kind === "folder" ? children.filter((child) => child.presence?.open).length : 0;
+    const opened = node.kind === "folder" ? node.children.filter((child) => presenceFor(child)?.open).length : 0;
     const word = node.children[0]?.kind === "flow" ? " ready" : " open";
     return {
       id: node.id,
       label: node.label,
       description: opened ? node.description + " · " + opened + word : node.description,
-      tooltip: presence?.note ? [tooltip, presence.note].filter(Boolean).join("\n") : tooltip,
+      tooltip: presence ? [tooltip, presence.note].filter(Boolean).join("\n") : tooltip,
       icon: presentation?.icon ?? node.icon,
       ...(words ? { presence: words } : {}),
-      ...(presence?.checked ? { checked: presence.checked } : {}),
+      ...(checked ? { checked } : {}),
       color: presentation?.color,
       context: menuContext(node),
       actions: actionsFor(node),
-      children,
+      children: closed ? [] : toNavNodes(node.children, expanded, resultFor, flowStateFor, presenceFor, checkFor),
+      ...(closed ? { closed } : {}),
     };
   });
 }

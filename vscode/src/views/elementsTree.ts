@@ -1,5 +1,6 @@
 ﻿import * as vscode from "vscode";
 import { plainFailure } from "../plainFailure";
+import { Coalesced } from "../coalesce";
 import type { Projects } from "../projects";
 import type { Project } from "../server/serverManager";
 import type { DiscoveryStore } from "../discovery/store";
@@ -44,6 +45,21 @@ interface NavigationHost {
   extensionUri: vscode.Uri;
 }
 
+interface BuiltTree {
+  from: DiscoveryResult[];
+  nodes: ElementNode[];
+  /** The page rows by id, without the pages mounted inside another. */
+  pages: ReadonlyMap<string, ElementNode>;
+}
+
+function pagesById(nodes: readonly ElementNode[], found = new Map<string, ElementNode>()): Map<string, ElementNode> {
+  for (const node of nodes) {
+    if (node.kind === "page") found.set(node.id, node);
+    else pagesById(node.children, found);
+  }
+  return found;
+}
+
 /** Open, not open, or undefined when the check could not tell. */
 const openState = (entry: PresenceEntry): boolean | undefined =>
   entry.status === "present" ? true : entry.status === "absent" ? false : undefined;
@@ -55,6 +71,11 @@ export class ElementsTree implements vscode.Disposable {
   private view?: vscode.WebviewView;
   private viewSubscriptions: vscode.Disposable[] = [];
   private disposed = false;
+  /** Checks report one row or a few pages at a time; the tree is drawn once for each burst of them. */
+  private readonly redraw = new Coalesced(() => this.publish());
+  /** The trees last built, kept until the pages they were built from change. */
+  private readonly built = new Map<NavigationSection, BuiltTree>();
+  private marked?: { from: ElementNode[]; filtering: boolean; nodes: ElementNode[] };
   constructor(
     private readonly projects: Projects,
     private readonly discovery: DiscoveryStore,
@@ -75,14 +96,19 @@ export class ElementsTree implements vscode.Disposable {
       readSection(host?.globalState.get(navigationSectionKey)),
       readExpanded(host?.workspaceState.get(navigationExpandedKey)),
     );
-    const refresh = () => this.publish();
+    const refresh = () => this.redraw.schedule();
     this.subscriptions = [
       projects.onDidChange(refresh),
       discovery.onDidChange(refresh),
       checks.onDidChange(refresh),
       flows.onDidChange(refresh),
       ...(reports ? [reports.onDidChange(refresh)] : []),
-      ...(unused ? [unused.onDidChange(refresh)] : []),
+      ...(unused
+        ? [unused.onDidChange(() => {
+            this.marked = undefined;
+            refresh();
+          })]
+        : []),
       ...(presence ? [presence.onDidChange(refresh)] : []),
       // Check results outlive the app they were read from; their rows then say it has closed.
       ...(status ? [status.onDidChangeApplication(() => { if (checks.hasResults) refresh(); })] : []),
@@ -116,9 +142,7 @@ export class ElementsTree implements vscode.Disposable {
   }
   getChildren(node?: ElementNode, section?: NavigationSection): ElementNode[] {
     if (node) return node.children;
-    return section === "flows"
-      ? buildProjectTree(this.discoveries())
-      : buildTree(this.discoveries());
+    return this.tree(section ?? "pages", this.discoveries());
   }
   getTreeItem(node: ElementNode): vscode.TreeItem {
     const item = new vscode.TreeItem(
@@ -146,6 +170,7 @@ export class ElementsTree implements vscode.Disposable {
   }
   dispose(): void {
     this.disposed = true;
+    this.redraw.dispose();
     this.view = undefined;
     this.viewSubscriptions.forEach((subscription) => subscription.dispose());
     this.subscriptions.forEach((subscription) => subscription.dispose());
@@ -167,9 +192,21 @@ export class ElementsTree implements vscode.Disposable {
       .filter((result): result is DiscoveryResult => result !== undefined);
   }
   private sectionNodes(discoveries = this.discoveries()): ElementNode[] {
-    return this.session.section === "pages"
-      ? buildTree(discoveries)
-      : buildProjectTree(discoveries);
+    return this.tree(this.session.section, discoveries);
+  }
+  private tree(section: NavigationSection, discoveries: DiscoveryResult[]): ElementNode[] {
+    const built = this.built.get(section);
+    if (built && built.from.length === discoveries.length && built.from.every((from, index) => from === discoveries[index]))
+      return built.nodes;
+    const nodes = section === "pages" ? buildTree(discoveries) : buildProjectTree(discoveries);
+    this.built.set(section, { from: discoveries, nodes, pages: pagesById(nodes) });
+    return nodes;
+  }
+  /** The tree with its unused definitions marked, which only a scan can find. */
+  private withUnused(nodes: ElementNode[], filtering: boolean): ElementNode[] {
+    if (this.marked?.from !== nodes || this.marked.filtering !== filtering)
+      this.marked = { from: nodes, filtering, nodes: annotateUnused(nodes, this.unusedLookup(), filtering) };
+    return this.marked.nodes;
   }
   private onMessage(value: unknown): void {
     if (value && typeof value === "object") {
@@ -333,7 +370,7 @@ export class ElementsTree implements vscode.Disposable {
     const full = this.sectionNodes(discoveries);
     this.session.prune(full);
     const unusedState = this.unusedState();
-    let source = unusedState ? annotateUnused(full, this.unusedLookup(), unusedState.filtering) : full;
+    let source = unusedState?.scanned ? this.withUnused(full, unusedState.filtering) : full;
     const presenceState = this.presenceState(discoveries);
     if (presenceState?.filtering) source = this.onlyOpen(source);
     const beforeSearch = source;
@@ -362,13 +399,12 @@ export class ElementsTree implements vscode.Disposable {
     const searchNotice = searchEmpty
       ? (this.session.section === "pages" ? `No pages or elements match “${query}”.` : `No flows match “${query}”.`) + suffix
       : undefined;
-    const withResults = (nodes: ElementNode[]): ElementNode[] => nodes.map((node) => ({
-      ...node, tooltip: this.resultOf(node)?.message ?? node.tooltip, children: withResults(node.children),
-    }));
-    const checked = this.pageChecks(discoveries);
+    const expanded = this.session.effectiveExpanded(source);
+    const checked = this.session.section === "pages" && this.checks.hasResults;
     const nodes = toNavNodes(
-      withResults(source),
-      (node) => this.statusOf(node),
+      source,
+      expanded,
+      (node) => this.resultOf(node),
       (node) => {
         if (
           node.kind === "page" &&
@@ -383,10 +419,8 @@ export class ElementsTree implements vscode.Disposable {
         )?.status;
         return status;
       },
-      (node) => {
-        const check = checked.get(node.id);
-        return check ? { ...this.presenceOf(node), checked: check } : this.presenceOf(node);
-      },
+      (node) => this.presenceOf(node),
+      checked ? (node) => this.pageCheck(node) : undefined,
     );
     const selectedId = this.session.focus[this.session.section];
     const selected = selectedId ? findNode(source, selectedId) : undefined;
@@ -401,7 +435,7 @@ export class ElementsTree implements vscode.Disposable {
         : undefined,
       html: renderBody({
         nodes,
-        expanded: this.session.effectiveExpanded(source),
+        expanded,
         query,
         focusId: this.session.focus[this.session.section],
         welcome: filteredEmpty
@@ -435,26 +469,26 @@ export class ElementsTree implements vscode.Disposable {
     }
     return { ...this.presence.progress, checked, count, filtering: this.showOpenOnly && checked };
   }
-  /** What was found on each page whose elements have all been checked, by row id; filters don't change it. */
-  private pageChecks(discoveries: DiscoveryResult[]): Map<string, RowCheck> {
-    const found = new Map<string, RowCheck>();
-    if (this.session.section !== "pages" || !this.checks.hasResults) return found;
-    const statuses = (nodes: readonly ElementNode[]): (CheckResult["status"] | undefined)[] =>
-      nodes.flatMap((node) => [...(node.kind === "page" ? [] : [this.statusOf(node)]), ...statuses(node.children)]);
-    const visit = (nodes: readonly ElementNode[]): void => {
-      for (const node of nodes) {
-        if (node.kind !== "page") {
-          visit(node.children);
-          continue;
-        }
-        const read = statuses(node.children);
-        if (!read.length || !read.every((status): status is CheckResult["status"] => status !== undefined)) continue;
-        const words = pageCheckWords(read);
-        found.set(node.id, this.appClosed(node) ? { text: words.text + ", app closed", failed: false } : words);
+  /**
+   * What was found on a page whose elements have all been checked. The page is read as it was built,
+   * so filters don't change the count. Asked only for rows being drawn, and answered from the
+   * current results and app state every time.
+   */
+  private pageCheck({ id }: ElementNode): RowCheck | undefined {
+    const page = this.built.get("pages")?.pages.get(id);
+    if (!page) return undefined;
+    const read: CheckResult["status"][] = [];
+    const allChecked = (nodes: readonly ElementNode[]): boolean => nodes.every((node) => {
+      if (node.kind !== "page") {
+        const status = this.statusOf(node);
+        if (!status) return false;
+        read.push(status);
       }
-    };
-    visit(this.sectionNodes(discoveries));
-    return found;
+      return allChecked(node.children);
+    });
+    if (!allChecked(page.children) || !read.length) return undefined;
+    const words = pageCheckWords(read);
+    return this.appClosed(page) ? { text: words.text + ", app closed", failed: false } : words;
   }
   /** Whether the app of the row's project is known not to run. */
   private appClosed(node: ElementNode): boolean {

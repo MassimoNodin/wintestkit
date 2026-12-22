@@ -38,9 +38,13 @@ export function presenceKey(file: string, page: string): string {
   return normalizedPath(file) + "::" + page;
 }
 
-/** The time of day a result was read, for tooltips. */
+const times = new WeakMap<PresenceEntry, string>();
+
+/** The time of day a result was read, for tooltips. Every redraw asks for it, so it is formatted once. */
 export function presenceTime(entry: PresenceEntry): string {
-  return new Date(entry.checkedAt).toLocaleTimeString();
+  let time = times.get(entry);
+  if (time === undefined) times.set(entry, (time = new Date(entry.checkedAt).toLocaleTimeString()));
+  return time;
 }
 
 /** One line about a page's last check, for its row tooltip. */
