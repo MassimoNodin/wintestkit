@@ -67,7 +67,7 @@ so you can confirm a locator before a test uses it:
 <img src="docs/images/app-highlight.png" width="720" alt="The sample app with WinTestKit's red highlight around its custom-drawn order progress control">
 
 When a test fails, the report explains it. This test looks for a **Discard** button that the app
-doesn't have. The report opens on the failing step with the closest button, and its **Matches** tab
+doesn't have. The report opens on the failing step with the closest button, and its **Candidates** tab
 compares each nearby button with what the test looked for:
 
 ![The WinTestKit HTML report for a failed test: the steps with the failing one selected, what broke, the failing line, the locator, and the closest matching button](docs/images/report-failure.png)

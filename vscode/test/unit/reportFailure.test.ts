@@ -103,7 +103,7 @@ describe("report failure summary", () => {
     expect(document.querySelector('#dtabs [aria-selected="true"]')?.textContent).toBe("Summary");
   });
 
-  it("compares the closest match with the locator on the Matches tab, without the raw details", () => {
+  it("compares the closest match with the locator on the Candidates tab, without the raw details", () => {
     const { document, texts } = page(failing(), false, "#t=" + encodeURIComponent("tests/test_a.py::test_a") + "&tab=matches");
     expect(texts(".dbody .sec")).toEqual(["Closest of 3 text-bearing objects within 1 level (first 200 at most)"]);
     expect(texts(".cand .mh .mono")).toEqual(['HeaderItem "Name"']);
@@ -114,8 +114,35 @@ describe("report failure summary", () => {
   it("explains why a tab has nothing for a step that did not fail", () => {
     const { document, texts } = page(failing(), false, "#t=" + encodeURIComponent("tests/test_a.py::test_a") + "&s=0&tab=matches");
     expect(texts("#dhead h2")).toEqual(["Step 1 · click Home.b1"]);
-    expect(texts(".unavailable b")).toEqual(["Only the step that failed has matches"]);
+    expect(texts(".unavailable b")).toEqual(["Only the step that failed has candidates"]);
     expect(document.querySelector('[data-k="tab-matches"]')?.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("calls elements that share nothing with the locator candidates, not matches", () => {
+    const wanted = [{ property: "id", expected: '"PrintButton"', actual: '"UpButton"' }];
+    const button = (name: string, automationId: string) => ({ info: { name, controlType: "Button", className: "Button", automationId }, score: 0, mismatches: wanted });
+    const diagnostic = { kind: "not_found", locator: 'Window[Name="Demo"] >> Button[AutomationId="PrintButton"]', searchedIn: "Demo", matchCount: 0,
+      candidates: [button("Line up", "UpButton"), button("Line down", "DownButton")] };
+    const message = `Couldn't find Home.print. Check its locator.\nDetails: locator Button; searched in Demo; searched 29 elements (first 200 objects within 12 levels at most) (closest: Button "Line up" — id differs)`;
+    const error = { type: "ElementNotFoundError", message, diagnostic };
+    const test = (changes: object = {}) => ({ ...failedTest([step(1, { action: "click", target: "Home.print", status: "failed", error })]), message, error: { ...error, diagnostic: { ...diagnostic, ...changes } } });
+    const { document, texts } = page(test());
+    expect(texts(".closest-line")).toEqual(["None is close to your locatorSee all 2 candidates"]);
+    (document.querySelector(".closest-line button") as HTMLButtonElement).click();
+    expect(texts('[data-k="tab-matches"]')).toEqual(["Candidates2"]);
+    expect(texts(".none-close b")).toEqual(['Nothing has the AutomationId "PrintButton".']);
+    expect(texts(".none-close p")).toEqual(["29 elements searched. These are the same type:"]);
+    expect(texts(".cand .mh")).toEqual(['Button "Line up"UpButton', 'Button "Line down"DownButton']);
+    expect(document.querySelector(".cand .rank, .cand .pct, .cand .tie, .cand.on")).toBeNull();
+    // A row still opens to compare its properties.
+    (document.querySelector('[data-k="cand-1"]') as HTMLButtonElement).click();
+    expect(texts(".cand.on .cmp .v")).toEqual(['id "PrintButton"', 'id "UpButton"']);
+
+    const other = page(test({ locator: 'Edit[AutomationId="PrintButton"]' }), false, "#t=" + encodeURIComponent("tests/test_a.py::test_a") + "&tab=matches");
+    expect(other.texts(".none-close p")).toEqual(["29 elements searched. These were there:"]);
+    const several = page(test({ kind: "ambiguous", matchCount: 2 }), false, "#t=" + encodeURIComponent("tests/test_a.py::test_a") + "&tab=matches");
+    expect(several.texts('[data-k="tab-matches"]')).toEqual(["Matches2"]);
+    expect(several.texts(".dbody .sec")).toEqual(["2 elements matched"]);
   });
 
   it("adds the failure as the last step for an older run that did not record it", () => {
