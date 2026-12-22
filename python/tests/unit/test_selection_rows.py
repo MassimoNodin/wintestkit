@@ -1051,6 +1051,7 @@ def test_unreadable_managed_row_keeps_its_index(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(actions, "uia_of", lambda el: raw)
     monkeypatch.setattr(actions, "grid_headers", lambda el: [])
     monkeypatch.setattr(actions, "_managed_group_row", lambda *args: False)
+    monkeypatch.setattr(actions, "_data_range", lambda *args: None)
     monkeypatch.setattr(patterns, "grid_size", lambda el: (6, 1))
 
     def item(el: Any, row: int, column: int) -> Any:
