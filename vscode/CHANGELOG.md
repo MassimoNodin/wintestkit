@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Spy, page boxes:** **Page boxes**, next to **Parent boxes**, outlines every element of the open page that your page classes define. Move the mouse into a box to see its name, such as `LoginPage.sign_in`. The boxes change by themselves when another page opens, and a line under the toolbar says how many of the page's elements are on screen. Off by default.
+
 ## [0.4.0rc5] - 2026-12-22
 
 Fifth 0.4 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.4.0rc5"`; add the `web` extra for WebView2 content and the `mcp` extra (`"wintestkit[inspector,mcp]==0.4.0rc5"`) for the MCP server.

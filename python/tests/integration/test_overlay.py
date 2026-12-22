@@ -165,3 +165,95 @@ def test_boxes_leave_the_screen_with_their_window_and_their_thread_ends(window: 
     boxes.close()
     assert not boxes.is_alive()
     assert not win32.IsWindow(boxes.hwnd)
+
+
+# -- the boxes of a page's elements --------------------------------------------------------------
+
+
+@pytest.fixture
+def target() -> Iterator[int]:
+    """Unlike ``window``, one that the mouse can point at."""
+    hwnd = win32.CreateWindowExW(
+        win32.WS_EX_TOOLWINDOW,
+        "BUTTON",
+        "Boxed",
+        win32.WS_POPUP,
+        *(300, 250, 500, 400),
+        *(None, None, win32.GetModuleHandleW(None), None),
+    )
+    assert hwnd
+    win32.ShowWindow(hwnd, win32.SW_SHOWNOACTIVATE)
+    win32.raise_window(int(hwnd))
+    yield int(hwnd)
+    win32.DestroyWindow(hwnd)
+
+
+def test_a_name_shows_only_while_the_mouse_is_in_its_box(
+    target: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    anchor = win32.window_rect(target)
+    assert anchor is not None
+    group = Rect(anchor.left + 20, anchor.top + 60, 300, 200)
+    button = Rect(anchor.left + 40, anchor.top + 100, 90, 30)
+    levels = [Level(Name("Login.group"), group), Level(Name("Login.ok"), button)]
+    mouse = [button.left + 5, button.top + 5]
+
+    def cursor(point: object) -> int:
+        point._obj.x, point._obj.y = mouse  # type: ignore[attr-defined]
+        return 1
+
+    monkeypatch.setattr(win32, "GetCursorPos", cursor)
+    drawn = overlay.draw_boxes(levels, target, anchor, 2, on_hover=True)
+    assert [label.text for label in drawn.labels] == ["Login.group", "Login.ok"]
+
+    def hovered() -> str | None:
+        index = boxes._drawn
+        return None if index is None else drawn.labels[index].text
+
+    with BoxesOverlay() as boxes:
+        boxes.show(drawn, lambda: None)
+        assert hovered() == "Login.ok"  # the inner one, although the mouse never moved
+        mouse[:] = group.left + 5, group.top + 5
+        wait_until(lambda: hovered() == "Login.group")
+        mouse[:] = anchor.left + 1, anchor.top + 1
+        wait_until(lambda: hovered() is None)
+        # The boxes move with the window before their bounds are read again.
+        keep_size = win32.SWP_NOSIZE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE
+        win32.SetWindowPos(target, None, anchor.left + 60, anchor.top, 0, 0, keep_size)
+        mouse[:] = button.right + 40, button.top + 5
+        wait_until(lambda: hovered() == "Login.ok")
+        # Another window in front has the mouse.
+        cover = win32.CreateWindowExW(
+            win32.WS_EX_TOOLWINDOW | win32.WS_EX_TOPMOST,
+            "BUTTON",
+            "Cover",
+            win32.WS_POPUP,
+            *(anchor.left, anchor.top, 700, 400),
+            *(None, None, win32.GetModuleHandleW(None), None),
+        )
+        win32.ShowWindow(cover, win32.SW_SHOWNOACTIVATE)
+        wait_until(lambda: hovered() is None)
+        win32.DestroyWindow(cover)
+        wait_until(lambda: hovered() == "Login.ok")
+
+
+def test_two_kinds_of_boxes_share_the_place_above_their_window(
+    window: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with BoxesOverlay() as first, BoxesOverlay() as second:
+        first.show(picture(window), lambda: None)
+        second.show(picture(window), lambda: None)
+        below = int(win32.GetWindow(window, win32.GW_HWNDPREV) or 0)
+        above = int(win32.GetWindow(below, win32.GW_HWNDPREV) or 0)
+        assert {below, above} == {first.hwnd, second.hwnd}
+        moved: list[int] = []
+        place = win32.SetWindowPos
+
+        def record(hwnd: object, after: object, *rest: int) -> int:
+            if after is not None:
+                moved.append(int(hwnd))  # type: ignore[call-overload]
+            return int(place(hwnd, after, *rest))
+
+        monkeypatch.setattr(win32, "SetWindowPos", record)
+        time.sleep(0.3)  # about ten looks at the window by each
+        assert not {first.hwnd, second.hwnd} & set(moved)

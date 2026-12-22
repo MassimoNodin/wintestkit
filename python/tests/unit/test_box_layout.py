@@ -6,11 +6,15 @@ import random
 import pytest
 
 from wintestkit.engine.box_layout import (
+    PAGE_COLOR,
     PARENT_COLORS,
     SELECTED_COLOR,
     Level,
     Name,
+    box_at,
     combine,
+    lone_labels,
+    page_boxes,
     place_labels,
     texts,
 )
@@ -200,3 +204,49 @@ def test_random_chains_never_overlap_labels_or_cover_the_selected_object() -> No
             height = min(label.rect.bottom, selected.bottom) - max(label.rect.top, selected.top)
             if width > 0 and height > 0:
                 assert width * height <= selected.width * selected.height / 4
+
+
+# -- the elements of a page ----------------------------------------------------------------------
+
+
+def elements(**rects: Rect) -> list[Level]:
+    return [Level(Name(f"Login.{name}"), rect) for name, rect in rects.items()]
+
+
+def test_elements_with_the_same_bounds_share_a_box_that_names_three_of_them() -> None:
+    small, large = Rect(10, 10, 50, 20), Rect(0, 0, 400, 300)
+    levels = elements(ok=small, root=large, save=Rect(11, 10, 50, 19), ok_again=small, more=small)
+    levels += elements(ok=small)  # found through two pages
+    boxes = page_boxes(levels)
+    assert [(str(box.names[0]), box.rect) for box in boxes] == [
+        ("Login.root", large),
+        ("Login.ok, Login.save, Login.ok_again +1", small),
+    ]
+    assert {box.color for box in boxes} == {PAGE_COLOR}
+
+
+def test_the_smallest_box_around_the_mouse_is_the_hovered_one() -> None:
+    nested = elements(
+        root=Rect(0, 0, 400, 300), group=Rect(10, 10, 200, 100), ok=Rect(20, 20, 50, 20)
+    )
+    boxes = page_boxes(nested)
+
+    def hovered(x: int, y: int) -> str | None:
+        index = box_at(boxes, x, y)
+        return None if index is None else str(boxes[index].names[0])
+
+    assert hovered(20, 20) == "Login.ok"
+    assert hovered(70, 20) == "Login.group"  # the right and bottom edges are outside
+    assert hovered(399, 299) == "Login.root"
+    assert hovered(400, 0) is None and hovered(-1, 5) is None
+    assert box_at([], 0, 0) is None
+
+
+def test_every_box_of_a_page_has_a_whole_label_on_the_screen_however_many_there_are() -> None:
+    many = {f"row_{i}": Rect(1700, 4 * i, 200, 24) for i in range(200)}
+    boxes = page_boxes(elements(**many))
+    labels = lone_labels(boxes, SCREEN, measure)
+    assert [label.box for label in labels] == list(range(200))
+    for label in labels:
+        assert label.text == str(boxes[label.box].names[0])
+        assert inside(label.rect, SCREEN)

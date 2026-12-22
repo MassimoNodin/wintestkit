@@ -330,6 +330,9 @@
   // The full visual tree is shown (template parts and items panels included): its labels are not pasteable.
   let templateParts = false;
   let parentBoxes = false;
+  let pageBoxes = false;
+  // The open pages and how many of their elements have a box; undefined until the application has answered.
+  let openPages;
   // The box in the application of each outlined object, by node id.
   let boxOf = new Map();
   // The row under the mouse, and the box that is drawn heavier because of it.
@@ -660,9 +663,23 @@
   };
   const renderTemplateParts = () => element("template-parts").setAttribute("aria-pressed", String(templateParts));
   const renderParentBoxes = () => element("parent-boxes").setAttribute("aria-pressed", String(parentBoxes));
+  const openPagesText = () => {
+    if (!openPages) return "Looking for the open page…";
+    if (openPages.message) return openPages.message;
+    if (!openPages.pages.length) return "None of your pages is open in the app.";
+    return openPages.pages.map((page) => page.page + ": " + page.onScreen + " of " + page.elements + (page.elements === 1 ? " element" : " elements") + " on screen").join(", ");
+  };
+  const renderPageBoxes = () => {
+    element("page-boxes").setAttribute("aria-pressed", String(pageBoxes));
+    const status = element("open-pages");
+    status.hidden = !pageBoxes || picking;
+    const text = status.hidden ? "" : openPagesText();
+    if (status.textContent !== text) status.textContent = text;
+  };
   const renderStatus = () => {
     renderTemplateParts();
     renderParentBoxes();
+    renderPageBoxes();
     const otherApps = element("other-apps");
     otherApps.hidden = false;
     otherApps.disabled = false;
@@ -2705,6 +2722,11 @@
     renderParentBoxes();
     post("showParentBoxes", { enabled: parentBoxes });
   });
+  element("page-boxes").addEventListener("click", () => {
+    pageBoxes = !pageBoxes;
+    renderPageBoxes();
+    post("showPageBoxes", { enabled: pageBoxes });
+  });
   element("other-apps").addEventListener("click", () => {
     showOtherApps = !showOtherApps;
     vscode.setState({ ...(vscode.getState() || {}), showOtherApps });
@@ -3005,6 +3027,9 @@
       selectionIcon(selected);
     } else if (message.type === "parentBoxes") {
       showBoxColors(message.boxes);
+    } else if (message.type === "pageBoxes") {
+      openPages = message.pageBoxes;
+      renderPageBoxes();
     } else if (message.type === "state") {
       appState = message;
       updateCounts();
@@ -3018,6 +3043,9 @@
       }
       if (typeof message.showParentBoxes === "boolean")
         parentBoxes = message.showParentBoxes;
+      if (typeof message.showPageBoxes === "boolean")
+        pageBoxes = message.showPageBoxes;
+      openPages = message.pageBoxes;
       picking = message.picking;
       element("pick-label").textContent = picking
         ? "Stop picking"

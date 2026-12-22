@@ -377,3 +377,36 @@ def test_a_page_check_searches_a_missing_scope_root_once(
     with pytest.raises(ElementNotFoundError):
         resolve(demo.scope, first)
     assert searches.count('Group[Name="Panel C"]') == 2
+
+
+def test_shared_windows_finds_a_window_once_a_second(
+    demo: Demo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.engine import resolve as resolver
+
+    asked: list[Any] = []
+    find = resolver._find_window
+    monkeypatch.setattr(
+        resolver, "_find_window", lambda app, window: (asked.append(window), find(app, window))[1]
+    )
+    clock = [100.0]
+    monkeypatch.setattr(resolver.time, "monotonic", lambda: clock[0])
+    dialog, missing = WindowLocator(title="WTK Demo - Dialog"), WindowLocator(title="Foo")
+    app = demo.scope.app
+    with resolver.shared_windows():
+        assert resolve_window(app, dialog) is resolve_window(app, dialog) is demo.dialog
+        assert resolve_window(app, None) is demo.window
+        errors = []
+        for _ in range(2):
+            with pytest.raises(WindowNotFoundError) as caught:
+                resolve_window(app, missing)
+            errors.append(caught.value)
+        # Each caller gets an error of its own: raising one twice would join their tracebacks.
+        assert errors[0] is not errors[1] and str(errors[0]) == str(errors[1])
+        assert asked == [dialog, None, missing]
+        clock[0] += 1
+        resolve_window(app, dialog)
+        assert asked == [dialog, None, missing, dialog]
+    resolve_window(app, dialog)
+    resolve_window(app, dialog)
+    assert len(asked) == 6

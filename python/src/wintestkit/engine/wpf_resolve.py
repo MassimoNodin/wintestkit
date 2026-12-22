@@ -5,7 +5,9 @@ from __future__ import annotations
 import logging
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from typing import cast
 
@@ -169,7 +171,37 @@ def winforms_form(link: Locator) -> Locator:
     return link.for_uia() if link.uia_form is not None else replace(link, tree=None)
 
 
+#: Within ``shared_routes``: by ``id``, a window and the root its elements are searched from.
+_routes: ContextVar[dict[int, tuple[UIAElement, UIAElement | WpfElement]] | None] = ContextVar(
+    "_routes", default=None
+)
+
+
+@contextmanager
+def shared_routes() -> Generator[None]:
+    """Within the block, find the search root of one window object only once."""
+    __tracebackhide__ = True
+    token = _routes.set({})
+    try:
+        yield
+    finally:
+        _routes.reset(token)
+
+
 def route(window: UIAElement, *, force: bool = False) -> UIAElement | WpfElement:
+    """Where to search the elements of ``window``: its WPF object, else the window itself."""
+    __tracebackhide__ = True
+    shared = _routes.get()
+    if shared is None or force:
+        return _route(window, force)
+    known = shared.get(id(window))
+    if known is None:
+        known = shared[id(window)] = (window, _route(window, force))
+    return known[1]
+
+
+def _route(window: UIAElement, force: bool) -> UIAElement | WpfElement:
+    __tracebackhide__ = True
     if not force and (runtime.get_config().backend != "auto" or window.framework_id != "WPF"):
         log.debug("Resolution backend: UIA")
         return window

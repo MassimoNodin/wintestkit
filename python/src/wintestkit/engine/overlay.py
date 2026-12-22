@@ -14,9 +14,18 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from types import TracebackType
-from typing import Any, Self
+from typing import Any, ClassVar, Self
 
-from wintestkit.engine.box_layout import Box, Label, Level, combine, place_labels
+from wintestkit.engine.box_layout import (
+    Box,
+    Label,
+    Level,
+    box_at,
+    combine,
+    lone_labels,
+    page_boxes,
+    place_labels,
+)
 from wintestkit.errors import EnvironmentNotReadyError
 from wintestkit.uia import win32
 from wintestkit.uia.element import Rect
@@ -314,6 +323,8 @@ class Picture:
     scale: float
     window: int
     anchor: Rect
+    #: Only the box under the mouse has its label; it is drawn heavier too.
+    on_hover: bool = False
 
     @property
     def bounds(self) -> Rect:
@@ -348,8 +359,14 @@ def _utf16_length(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
-def draw_boxes(levels: Sequence[Level], window: int, anchor: Rect, thickness: int) -> Picture:
-    """Lay out the boxes of ``levels``, which were read while the window was at ``anchor``."""
+def draw_boxes(
+    levels: Sequence[Level], window: int, anchor: Rect, thickness: int, *, on_hover: bool = False
+) -> Picture:
+    """Lay out the boxes of ``levels``, which were read while the window was at ``anchor``.
+
+    With ``on_hover`` the levels are elements of a page rather than an object and its parents: the
+    boxes look alike, and each shows its label only while the mouse is inside it.
+    """
     monitor = win32.monitor_rect(window)
     scale = win32.monitor_scale(window)
     if win32.IsZoomed(window):
@@ -359,7 +376,7 @@ def draw_boxes(levels: Sequence[Level], window: int, anchor: Rect, thickness: in
         area = monitor
     else:
         area = monitor if clip(anchor, monitor) == anchor else win32.virtual_screen_rect()
-    boxes = combine(levels)
+    boxes = page_boxes(levels) if on_hover else combine(levels)
     horizontal, vertical = (round(padding * scale) for padding in _LABEL_PADDING)
     hdc = win32.CreateCompatibleDC(None)
 
@@ -369,13 +386,20 @@ def draw_boxes(levels: Sequence[Level], window: int, anchor: Rect, thickness: in
         return size.cx + 2 * horizontal, size.cy + 2 * vertical
 
     try:
-        with _label_font(hdc, scale):
-            labels = place_labels(boxes, area, measure, thickness=thickness, scale=scale)
-        with _label_font(hdc, scale * _EMPHASIS_TEXT):
-            emphasized = [_grown(label.rect, *measure(label.text), area) for label in labels]
+        if on_hover:
+            with _label_font(hdc, scale * _EMPHASIS_TEXT):
+                labels = lone_labels(boxes, area, measure, thickness=thickness, scale=scale)
+            emphasized = [label.rect for label in labels]
+        else:
+            with _label_font(hdc, scale):
+                labels = place_labels(boxes, area, measure, thickness=thickness, scale=scale)
+            with _label_font(hdc, scale * _EMPHASIS_TEXT):
+                emphasized = [_grown(label.rect, *measure(label.text), area) for label in labels]
     finally:
         win32.DeleteDC(hdc)
-    return Picture(tuple(boxes), tuple(labels), tuple(emphasized), thickness, scale, window, anchor)
+    return Picture(
+        tuple(boxes), tuple(labels), tuple(emphasized), thickness, scale, window, anchor, on_hover
+    )
 
 
 def _grown(rect: Rect, width: int, height: int, area: Rect) -> Rect:
@@ -392,7 +416,9 @@ class BoxesOverlay(_OverlayWindow):
     moves with the window and hides while the window is hidden, minimized or being resized.
     """
 
-    _thread_name = "wtk-parent-boxes"
+    _thread_name = "wtk-boxes"
+    #: The windows of all of them: several can belong above the same application window.
+    _open: ClassVar[set[int]] = set()
 
     def __init__(self) -> None:
         self._picture: Picture | None = None
@@ -402,8 +428,16 @@ class BoxesOverlay(_OverlayWindow):
         self._position_since = 0.0
         self._asked = False
         self._emphasized: str | None = None
+        self._hovered: int | None = None
         self._drawn: int | None = None
         super().__init__()
+
+    def _created(self, hwnd: Any) -> None:
+        self._open.add(self._hwnd)
+
+    def close(self) -> None:
+        self._open.discard(self._hwnd)
+        super().close()
 
     def show(self, picture: Picture, on_moved: Callable[[], None]) -> None:
         """Draw ``picture``; ``on_moved`` is called once its window has settled elsewhere.
@@ -423,6 +457,7 @@ class BoxesOverlay(_OverlayWindow):
     def _place(self, hwnd: Any, content: tuple[Picture, Callable[[], None]]) -> None:
         self._picture, self._on_moved = content
         self._position, self._asked = None, False
+        self._hovered = self._box_under_mouse(self._picture, self._picture.anchor)
         if self._picture.boxes:
             self._render(hwnd, self._picture)
         self._tick(hwnd)
@@ -433,7 +468,22 @@ class BoxesOverlay(_OverlayWindow):
         if picture is not None and picture.boxes and self._emphasized_box(picture) != self._drawn:
             self._render(hwnd, picture, in_place=True)
 
+    def _box_under_mouse(self, picture: Picture, position: Rect) -> int | None:
+        """The box the mouse is in while its window, now at ``position``, is what it points at."""
+        point = win32.POINT()
+        if not picture.on_hover or not win32.GetCursorPos(ctypes.byref(point)):
+            return None
+        # Cheaper than asking for the window, and the answer most of the time.
+        left, top = position.left - picture.anchor.left, position.top - picture.anchor.top
+        box = box_at(picture.boxes, point.x - left, point.y - top)
+        if box is None:
+            return None
+        hit = int(win32.WindowFromPoint(point) or 0)
+        return box if hit and win32.root_window(hit) == picture.window else None
+
     def _emphasized_box(self, picture: Picture) -> int | None:
+        if picture.on_hover:
+            return self._hovered
         node_id = self._emphasized
         if not node_id:
             return None
@@ -466,7 +516,7 @@ class BoxesOverlay(_OverlayWindow):
             win32.SetTextColor(hdc, _WHITE)
             with _label_font(hdc, picture.scale):
                 for _, label in labels:
-                    if label.box != emphasized:
+                    if label.box != emphasized and not picture.on_hover:
                         self._write(hdc, local(label.rect), label, picture.scale)
             with _label_font(hdc, picture.scale * _EMPHASIS_TEXT):
                 for index, label in labels:
@@ -527,8 +577,10 @@ class BoxesOverlay(_OverlayWindow):
                 0,
                 win32.SWP_NOSIZE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE,
             )
-            win32.place_above(hwnd, window)
+            win32.place_above(hwnd, window, self._open)
             self._set_visible(hwnd, True)
+            self._hovered = self._box_under_mouse(picture, position)
+            self._update(hwnd)
         else:
             self._set_visible(hwnd, False)
         settled = time.monotonic() - self._position_since >= _SETTLED

@@ -3,12 +3,15 @@
 This module decides what to draw and where; ``engine.overlay`` draws it. Objects that share their
 bounds share one box, whose label names them from the outermost to the innermost. A label never
 covers another one: it moves along its box, and is shortened only when the full text fits nowhere.
+
+The boxes of a page's elements (:func:`page_boxes`) are simpler: all have one colour, and only the
+label of the box under the mouse is shown, so each label is placed as if it were the only one.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from wintestkit.uia.element import Rect
@@ -26,6 +29,10 @@ PARENT_COLORS = (
     "#5D4037",  # brown
     "#455A64",  # slate
 )
+#: The boxes of a page's elements. They are all alike: the one under the mouse has the name.
+PAGE_COLOR = PARENT_COLORS[0]
+#: How many elements with the same bounds a label names before it counts the rest.
+_MAX_SHARED = 3
 
 #: Display scaling rounds the edges of equal bounds to different pixels.
 _SAME_BOUNDS = 1
@@ -94,16 +101,9 @@ class Label:
 
 def combine(levels: Sequence[Level]) -> list[Box]:
     """Group the levels (outermost first) that have the same bounds, and colour each group."""
-    groups: list[list[Level]] = []
-    for level in levels:
-        group = next((group for group in groups if _same(group[0].rect, level.rect)), None)
-        if group is None:
-            groups.append([level])
-        else:
-            group.append(level)
     boxes: list[Box] = []
     parents = 0
-    for group in groups:
+    for group in _groups(levels):
         selected = any(level.selected for level in group)
         color = SELECTED_COLOR if selected else PARENT_COLORS[parents % len(PARENT_COLORS)]
         parents += not selected
@@ -111,6 +111,51 @@ def combine(levels: Sequence[Level]) -> list[Box]:
         node_ids = tuple(level.node_id for level in group)
         boxes.append(Box(group[0].rect, color, names, selected, node_ids))
     return boxes
+
+
+def _groups(levels: Sequence[Level]) -> list[list[Level]]:
+    """The levels by their bounds, in the order in which each bounds came first."""
+    groups: list[list[Level]] = []
+    for level in levels:
+        group = next((group for group in groups if _same(group[0].rect, level.rect)), None)
+        if group is None:
+            groups.append([level])
+        else:
+            group.append(level)
+    return groups
+
+
+def page_boxes(levels: Sequence[Level]) -> list[Box]:
+    """One box for each distinct bounds, the largest first; its one name lists its elements."""
+    boxes: list[Box] = []
+    for group in _groups(levels):
+        names = list(dict.fromkeys(str(level.name) for level in group))
+        text = ", ".join(names[:_MAX_SHARED])
+        if len(names) > _MAX_SHARED:
+            text += f" +{len(names) - _MAX_SHARED}"
+        boxes.append(Box(group[0].rect, PAGE_COLOR, (Name(text),)))
+    return sorted(boxes, key=lambda box: -box.rect.width * box.rect.height)
+
+
+def lone_labels(
+    boxes: Sequence[Box], area: Rect, measure: Measure, *, thickness: int = 3, scale: float = 1.0
+) -> list[Label]:
+    """Every box's label, placed without regard to the others: only one is shown at a time."""
+    return [
+        replace(label, box=index)
+        for index, box in enumerate(boxes)
+        for label in place_labels([box], area, measure, thickness=thickness, scale=scale)
+    ]
+
+
+def box_at(boxes: Sequence[Box], x: int, y: int) -> int | None:
+    """The position of the smallest box around a point: the innermost of nested ones."""
+    around = [
+        (box.rect.width * box.rect.height, -index)
+        for index, box in enumerate(boxes)
+        if box.rect.left <= x < box.rect.right and box.rect.top <= y < box.rect.bottom
+    ]
+    return -min(around)[1] if around else None
 
 
 def texts(names: Sequence[Name]) -> list[str]:

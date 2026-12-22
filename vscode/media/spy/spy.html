@@ -62,6 +62,15 @@
                 ><span>Parent boxes</span>
             </button>
             <button
+                id="page-boxes"
+                class="secondary"
+                aria-pressed="false"
+                title="Outline every element of the open page that your page classes define. Point at a box to see its name."
+            >
+                <span class="codicon codicon-symbol-class" aria-hidden="true"></span
+                ><span>Page boxes</span>
+            </button>
+            <button
                 id="other-apps"
                 class="secondary"
                 aria-pressed="false"
@@ -73,6 +82,7 @@
             </button>
         </header>
         <p id="refresh-counts" class="muted" role="status" hidden></p>
+        <p id="open-pages" class="muted" role="status" hidden></p>
         <main id="workspace">
             <section id="tree-pane" class="pane" aria-label="Object browser">
                 <p id="enumeration-status" class="muted" role="status" hidden></p>

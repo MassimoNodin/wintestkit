@@ -610,14 +610,17 @@ class SessionRegistry:
                 entry.waiter = EventWaiter(client, {"treeChanged", "windowOpened", "windowClosed"})
             return entry.waiter
 
-    def event_waiter_for_pids(self, pids: set[int]) -> EventWaiter | None:
+    def clients_for_pids(self, pids: set[int]) -> list[InspectorClient]:
+        """The inspectors attached to these processes now; attaches to none."""
         with self._lock:
-            clients = [
+            return [
                 entry.client
                 for identity, entry in self._entries.items()
                 if identity.pid in pids and entry.client is not None
             ]
-        for client in clients:
+
+    def event_waiter_for_pids(self, pids: set[int]) -> EventWaiter | None:
+        for client in self.clients_for_pids(pids):
             waiter = self.event_waiter(client)
             if waiter is not None:
                 return waiter

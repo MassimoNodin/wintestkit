@@ -395,6 +395,16 @@ export type InspectChildrenResult =
 export type InspectEmphasizeParentResult = null;
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectHidePageBoxesParams".
+ */
+export type InspectHidePageBoxesParams = Record<string, never>;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectHidePageBoxesResult".
+ */
+export type InspectHidePageBoxesResult = null;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectHideParentsParams".
  */
 export type InspectHideParentsParams = Record<string, never>;
@@ -622,6 +632,18 @@ export type SpyInvokeArgument1 = {
  * via the `definition` "InspectRootsResult".
  */
 export type InspectRootsResult = NodeInfo[];
+/**
+ * Outlines every element that the project's pages declare and that is on screen, until inspect.hidePageBoxes. A name shows while the mouse is in its box. Answers at once; inspect.pageBoxes follows.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectShowPageBoxesParams".
+ */
+export type InspectShowPageBoxesParams = Record<string, never>;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectShowPageBoxesResult".
+ */
+export type InspectShowPageBoxesResult = null;
 /**
  * Depth-first pre-order; scoped roots are depth 0; combined visits visual before logical-only children and deduplicates identity.
  *
@@ -1143,6 +1165,8 @@ export interface ProtocolContracts {
   InspectDefinitionsResult?: InspectDefinitionsResult;
   InspectEmphasizeParentParams?: InspectEmphasizeParentParams;
   InspectEmphasizeParentResult?: InspectEmphasizeParentResult;
+  InspectHidePageBoxesParams?: InspectHidePageBoxesParams;
+  InspectHidePageBoxesResult?: InspectHidePageBoxesResult;
   InspectHideParentsParams?: InspectHideParentsParams;
   InspectHideParentsResult?: InspectHideParentsResult;
   InspectHighlightParams?: InspectHighlightParams;
@@ -1187,6 +1211,7 @@ export interface ProtocolContracts {
   InspectManagedStatusResult?: InspectManagedStatusResult;
   InspectManagedStylingParams?: InspectManagedStylingParams;
   InspectManagedStylingResult?: InspectManagedStylingResult;
+  InspectPageBoxesNotification?: InspectPageBoxesNotification;
   InspectParentBoxesNotification?: InspectParentBoxesNotification;
   InspectPartialErrorData?: InspectPartialErrorData;
   InspectPreviewParams?: InspectPreviewParams;
@@ -1197,6 +1222,8 @@ export interface ProtocolContracts {
   InspectRefreshResult?: InspectRefreshResult;
   InspectRootsParams?: InspectRootsParams;
   InspectRootsResult?: InspectRootsResult;
+  InspectShowPageBoxesParams?: InspectShowPageBoxesParams;
+  InspectShowPageBoxesResult?: InspectShowPageBoxesResult;
   InspectShowParentsParams?: InspectShowParentsParams;
   InspectShowParentsResult?: InspectShowParentsResult;
   InspectionProperty?: InspectionProperty;
@@ -2716,6 +2743,10 @@ export interface InitializeResult {
      * inspect.showParents, inspect.emphasizeParent and inspect.hideParents are available. Older backends omit it.
      */
     parentBoxes?: boolean;
+    /**
+     * inspect.showPageBoxes and inspect.hidePageBoxes are available. Older backends omit it.
+     */
+    pageBoxes?: boolean;
   };
   config: {
     found: boolean;
@@ -3718,6 +3749,35 @@ export interface StylingResourceEntry {
 export interface StylingMergedDictionary {
   source?: string;
   count: number;
+}
+/**
+ * The open pages whose elements inspect.showPageBoxes outlines now. Sent whenever that changes.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectPageBoxesNotification".
+ */
+export interface InspectPageBoxesNotification {
+  /**
+   * The page with the most boxes first. Empty when no page of the project is open.
+   */
+  pages: {
+    /**
+     * The page's class name.
+     */
+    page: string;
+    /**
+     * How many elements it declares, with those of its components.
+     */
+    elements: number;
+    /**
+     * How many of them have a box.
+     */
+    onScreen: number;
+  }[];
+  /**
+   * Why there are no boxes, when it is not that no page is open.
+   */
+  message?: string;
 }
 /**
  * The boxes of inspect.showParents after they were read again, because the window moved or changed size. Empty when they could not be read and were taken away.

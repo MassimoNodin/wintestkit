@@ -328,7 +328,25 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
     minimise with it. They hide while you pick, while tests run, and while the Spy and Properties views are hidden.
   - After scrolling or a layout change inside the application, the boxes stay where they were. Choose
     **Refresh objects** or select the object again to update them.
-- The toolbar starts with **Pick element**, **Refresh objects**, **Collapse all** and, after **Show**, **Template parts**, **Parent boxes** and **Other apps**. **Pick
+- **Page boxes** (after **Parent boxes**, also in **Spy View Options**; off by default) outlines every element of
+  the open page that your page classes define. Move the mouse into a box to see its name, such as
+  `LoginPage.sign_in`. You don't have to choose the page: WinTestKit looks for the pages of the project that are
+  open and changes the boxes when another one opens.
+  - The line under the toolbar says which pages are open and how many of their elements are on screen, such as
+    "LoginPage: 12 of 14 elements on screen". The rest were not found, matched more than one control, or are
+    scrolled out of view or hidden.
+  - Where boxes lie inside each other, the name is that of the smallest box under the mouse. Elements with the same
+    bounds share one box, and its name lists up to three of them. An `Elements` collection gets a box for each match,
+    up to 100, named `ResultsPage.rows[0]`.
+  - Elements of a mounted component are named after the page that mounts it (`LoginPage.address.street`), and
+    inherited elements after the page that is open. A `Window` gets no box.
+  - The boxes follow scrolling and layout changes within about half a second. A page that opens without any boxed
+    element leaving the screen can take longer, up to about ten seconds on a page with many elements;
+    **Refresh objects** looks at once.
+  - After you save a Python file, the boxes show what it defines now.
+  - Like the parent boxes, they hide while you pick, while tests run, and while the Spy and Properties views are
+    hidden. Both kinds of boxes can be on together.
+- The toolbar starts with **Pick element**, **Refresh objects**, **Collapse all** and, after **Show**, **Template parts**, **Parent boxes**, **Page boxes** and **Other apps**. **Pick
   element** (or `wtk spy` in a terminal): hold **Ctrl** and click a control in the application.
   The picker picks from what the tree shows: only the selected app's windows, or any app's
   while **Other apps** is on. A Ctrl+Click in another app picks nothing and a notification
@@ -591,7 +609,7 @@ file settings when running tests. See [configuration](running-tests.md#configura
 
 Use **Flash elements during test runs** on the Project settings page (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
 
-The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, parent boxes, objects defined in pages, refresh counts, and reading property values without asking. Turning that on asks you to confirm first; turn it off there or with **WinTestKit: Ask Before Spy Reads Property Values**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
+The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, parent boxes, page boxes, objects defined in pages, refresh counts, and reading property values without asking. Turning that on asks you to confirm first; turn it off there or with **WinTestKit: Ask Before Spy Reads Property Values**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
 
 Choose **Don't Ask Again** on the Python test discovery prompt to remember that choice; **WinTestKit: Ask Again About Python Test Discovery** restores the prompt.
 

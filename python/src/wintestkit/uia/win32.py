@@ -7,6 +7,7 @@ import ctypes
 import logging
 import os
 import time
+from collections.abc import Collection
 from ctypes import wintypes
 from typing import Any
 
@@ -1099,12 +1100,15 @@ def raise_window(hwnd: int) -> bool:
     return raised
 
 
-def place_above(hwnd: int, window: int) -> None:
+def place_above(hwnd: int, window: int, siblings: Collection[int] = ()) -> None:
     """Put ``hwnd`` directly above another process's ``window`` in the z-order.
 
-    Windows in front of ``window`` stay in front of both. Neither window is activated.
+    Windows in front of ``window`` stay in front of both. Neither window is activated. Several
+    ``siblings`` can belong above one window: they share the place instead of taking it in turns.
     """
     above = int(GetWindow(window, GW_HWNDPREV) or 0)
+    while above != int(hwnd) and above in siblings:
+        above = int(GetWindow(above, GW_HWNDPREV) or 0)
     if above == int(hwnd):
         return
     flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE

@@ -35,6 +35,7 @@ from wintestkit.errors import (
     EnvironmentNotReadyError,
     WtkError,
 )
+from wintestkit.page_boxes import PageBoxes
 from wintestkit.protocol import PROTOCOL_VERSION
 
 if TYPE_CHECKING:
@@ -108,6 +109,8 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "inspect.showParents": ({"nodeId"}, set()),
     "inspect.hideParents": (set(), set()),
     "inspect.emphasizeParent": (set(), {"nodeId"}),
+    "inspect.showPageBoxes": (set(), set()),
+    "inspect.hidePageBoxes": (set(), set()),
     "inspect.preview": ({"nodeId"}, set()),
     "suggest.locator": ({"nodeId"}, set()),
     "inspect.definitions": ({"nodeId"}, set()),
@@ -117,6 +120,9 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "spy.stop": (set(), set()),
 }
 
+
+#: They take a turn when they arrive, so that hiding in the meantime counts.
+_BOXES_METHODS = frozenset({"inspect.showParents", "inspect.showPageBoxes"})
 
 MAX_COVERAGE_NODES = 500
 MAX_PRESENCE_PAGES = 50
@@ -567,6 +573,7 @@ class Server:
         self.window_reader: NativeWindowReader | None = None
         self.spy: SpySession | None = None
         self._parent_boxes = ParentBoxes()
+        self._page_boxes = PageBoxes()
         self._write_lock = threading.Lock()
         self._node_lock = threading.Lock()
         self._spy_lock = threading.RLock()
@@ -855,7 +862,7 @@ class Server:
                 from wintestkit.uia.com import ensure_com_initialized
 
                 ensure_com_initialized()
-            arrived = "_boxesTurn" if method == "inspect.showParents" else "_spyEpoch"
+            arrived = "_boxesTurn" if method in _BOXES_METHODS else "_spyEpoch"
             result = self.dispatch(method, params, request.get(arrived))
             if not notification and (not self._stopping.is_set() or method == "shutdown"):
                 for response_id in ids:
@@ -992,6 +999,28 @@ class Server:
             # What is still on screen belongs to the object selected before.
             self._parent_boxes.hide(turn)
             raise
+
+    def _show_page_boxes(self, turn: int | None) -> None:
+        """Box the elements of the open page until hidden; ``inspect.pageBoxes`` says which."""
+        from wintestkit import page_boxes
+
+        assert self.cfg is not None and self.loader is not None
+        if turn is None:
+            turn = self._page_boxes.take_turn()
+
+        def changed(state: page_boxes.BoxesState) -> None:
+            self.notify("inspect.pageBoxes", state.to_dict())
+
+        try:
+            app = self._app(required=False)
+            pages = self._page_boxes.pages_of(self.loader) if app is not None else []
+        except Exception:
+            self._page_boxes.hide(turn)
+            raise
+        if app is not None:
+            self._page_boxes.show(turn, app, self.cfg, pages, changed)
+        elif self._page_boxes.hide(turn):
+            changed(page_boxes.BoxesState(message=page_boxes.CLOSED))
 
     def _parent_members(self, node_id: str) -> tuple[list[Member], int]:
         """The object and its parents as the Spy tree shows them, window first, and their HWND."""
@@ -3078,8 +3107,8 @@ class Server:
         return status
 
     def dispatch(self, method: str, params: dict[str, Any], arrived: int | None = None) -> Any:
-        """Answer one request. ``arrived`` is the picker's epoch, or the parent boxes' turn, at the
-        time the request was received.
+        """Answer one request. ``arrived`` is the picker's epoch, or the boxes' turn, at the time
+        the request was received.
         """
         from wintestkit.targets import ModuleLoader, Target, check_page, resolve_target
 
@@ -3094,6 +3123,7 @@ class Server:
                 self._managed_holds.clear()
             self.stop_spy()
             self._parent_boxes.hide()
+            self._page_boxes.hide()
             self._stopping.set()
             return None
         if method == "initialize":
@@ -3134,10 +3164,12 @@ class Server:
                 "config": settings,
                 # spyScope: spy.start takes includeOtherApps and reports spy.outOfScope.
                 # parentBoxes: inspect.showParents, inspect.emphasizeParent, inspect.hideParents.
+                # pageBoxes: inspect.showPageBoxes, inspect.hidePageBoxes.
                 "capabilities": {
                     "managedInspector": managed_available,
                     "spyScope": True,
                     "parentBoxes": True,
+                    "pageBoxes": True,
                 },
             }
         if self.cfg is None or self.loader is None:
@@ -3160,6 +3192,12 @@ class Server:
             return None
         if method == "inspect.showParents":
             return self._show_parents(params["nodeId"], arrived)
+        if method == "inspect.hidePageBoxes":
+            self._page_boxes.hide()
+            return None
+        if method == "inspect.showPageBoxes":
+            self._show_page_boxes(arrived)
+            return None
         if method == "discover":
             from wintestkit.discovery import discover
 
@@ -4022,6 +4060,7 @@ class Server:
                     "shutdown",
                     "inspect.hideParents",
                     "inspect.emphasizeParent",
+                    "inspect.hidePageBoxes",
                 ):
                     self.handle(request)
                     if self._stopping.is_set():
@@ -4063,9 +4102,11 @@ class Server:
                     method = message.get("method") if message is not None else None
                     if message is not None:
                         message["_spyEpoch"] = self._spy_epoch
-                        if method == "inspect.showParents":
+                        if method in _BOXES_METHODS:
                             # Taken on arrival: it overtakes the ones waiting or still reading.
-                            message["_boxesTurn"] = self._parent_boxes.take_turn()
+                            parents = method == "inspect.showParents"
+                            boxes = self._parent_boxes if parents else self._page_boxes
+                            message["_boxesTurn"] = boxes.take_turn()
                     request_id = message.get("id") if message is not None else None
                     valid_id = isinstance(request_id, str | int) and not isinstance(
                         request_id, bool
@@ -4119,6 +4160,7 @@ class Server:
             self._stopping.set()
             self.stop_spy()
             self._parent_boxes.hide()
+            self._page_boxes.hide()
             requests.put(finished)
             picker.shutdown(wait=True)
             reads.shutdown(wait=False, cancel_futures=True)

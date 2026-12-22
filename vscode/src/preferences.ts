@@ -19,6 +19,7 @@ export interface PreferenceValues {
   "spy.readGettersWithoutAsking": boolean;
   "spy.showTemplateParts": boolean;
   "spy.showParentBoxes": boolean;
+  "spy.showPageBoxes": boolean;
   "spy.showRefreshCounts": boolean;
   "spy.bringWindowToFront": boolean;
   "spy.markDefinedObjects": boolean;
@@ -41,6 +42,7 @@ export const PREFERENCE_DEFAULTS: Readonly<PreferenceValues> = {
   "spy.readGettersWithoutAsking": false,
   "spy.showTemplateParts": false,
   "spy.showParentBoxes": false,
+  "spy.showPageBoxes": false,
   "spy.showRefreshCounts": false,
   "spy.bringWindowToFront": false,
   "spy.markDefinedObjects": true,
@@ -104,6 +106,7 @@ const labels: Partial<Record<PreferenceKey, string>> = {
   "spy.readGettersWithoutAsking": "Reading property values without asking",
   "spy.showTemplateParts": "Show template parts",
   "spy.showParentBoxes": "Show parent boxes",
+  "spy.showPageBoxes": "Show page boxes",
   "spy.showRefreshCounts": "Show refresh counts",
   "spy.bringWindowToFront": "Bring window to front",
   "spy.markDefinedObjects": "Mark defined objects",

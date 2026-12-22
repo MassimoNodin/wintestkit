@@ -233,6 +233,10 @@
             "parentBoxes": {
               "type": "boolean",
               "description": "inspect.showParents, inspect.emphasizeParent and inspect.hideParents are available. Older backends omit it."
+            },
+            "pageBoxes": {
+              "type": "boolean",
+              "description": "inspect.showPageBoxes and inspect.hidePageBoxes are available. Older backends omit it."
             }
           },
           "required": ["managedInspector"],
@@ -837,6 +841,44 @@
       "additionalProperties": false
     },
     "InspectHideParentsResult": {
+      "type": "null"
+    },
+    "InspectShowPageBoxesParams": {
+      "type": "object",
+      "description": "Outlines every element that the project's pages declare and that is on screen, until inspect.hidePageBoxes. A name shows while the mouse is in its box. Answers at once; inspect.pageBoxes follows.",
+      "additionalProperties": false
+    },
+    "InspectShowPageBoxesResult": {
+      "type": "null"
+    },
+    "InspectPageBoxesNotification": {
+      "type": "object",
+      "description": "The open pages whose elements inspect.showPageBoxes outlines now. Sent whenever that changes.",
+      "properties": {
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "page": {"type": "string", "description": "The page's class name."},
+              "elements": {"type": "integer", "minimum": 0, "description": "How many elements it declares, with those of its components."},
+              "onScreen": {"type": "integer", "minimum": 0, "description": "How many of them have a box."}
+            },
+            "required": ["page", "elements", "onScreen"],
+            "additionalProperties": false
+          },
+          "description": "The page with the most boxes first. Empty when no page of the project is open."
+        },
+        "message": {"type": "string", "description": "Why there are no boxes, when it is not that no page is open."}
+      },
+      "required": ["pages"],
+      "additionalProperties": false
+    },
+    "InspectHidePageBoxesParams": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "InspectHidePageBoxesResult": {
       "type": "null"
     },
     "PreviewImage": {
