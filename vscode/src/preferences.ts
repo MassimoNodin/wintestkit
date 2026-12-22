@@ -20,6 +20,7 @@ export interface PreferenceValues {
   "spy.showTemplateParts": boolean;
   "spy.showParentBoxes": boolean;
   "spy.showPageBoxes": boolean;
+  "spy.pageBoxesColor": string;
   "spy.showRefreshCounts": boolean;
   "spy.bringWindowToFront": boolean;
   "spy.markDefinedObjects": boolean;
@@ -43,6 +44,7 @@ export const PREFERENCE_DEFAULTS: Readonly<PreferenceValues> = {
   "spy.showTemplateParts": false,
   "spy.showParentBoxes": false,
   "spy.showPageBoxes": false,
+  "spy.pageBoxesColor": "#ff0000",
   "spy.showRefreshCounts": false,
   "spy.bringWindowToFront": false,
   "spy.markDefinedObjects": true,
@@ -152,6 +154,10 @@ export function validatePreference(
       (!value || path.isAbsolute(value) || path.win32.isAbsolute(value))
       ? undefined
       : "Trace file must be an absolute path or empty.";
+  if (key === "spy.pageBoxesColor")
+    return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
+      ? undefined
+      : "The color of the page boxes must look like #ff0000.";
   return typeof value === "boolean"
     ? undefined
     : `${labels[key] ?? key} must be on or off.`;

@@ -183,6 +183,8 @@ class PageBoxes:
         self._turn = 0
         self._overlays: dict[int, BoxesOverlay] = {}
         self._pages: tuple[ModuleLoader, int, list[PageElements]] | None = None
+        self._watch: _Watch | None = None
+        self.color = "#FF0000"
 
     def pages_of(self, loader: ModuleLoader) -> list[PageElements]:
         """:func:`load_pages`, again only after a file of the project changed."""
@@ -217,8 +219,14 @@ class PageBoxes:
         before stay until the new ones are found.
         """
         if self.is_current(turn):
-            watch = _Watch(self, turn, app, cfg, pages, on_changed, on_open)
+            self._watch = watch = _Watch(self, turn, app, cfg, pages, on_changed, on_open)
             threading.Thread(target=watch.run, name="wtk-page-boxes", daemon=True).start()
+
+    def recolor(self, color: str) -> None:
+        """Change the colour (``#RRGGBB``) of the boxes that are on screen and of later ones."""
+        self.color = color
+        if self._watch is not None:
+            self._watch.redraw()
 
     def hide(self, turn: int | None = None) -> bool:
         """Take the boxes off the screen; with ``turn``, only while that request is the latest."""
@@ -284,8 +292,8 @@ class _Watch:
     _found: list[_Found] = field(default_factory=list["_Found"])
     #: The elements that have a box, by name; replaced as a whole, for the thread of a click.
     _boxed: dict[str, TargetElement] = field(default_factory=dict[str, "TargetElement"])
-    #: What each window shows: its place and the levels its picture was made of.
-    _drawn: dict[int, tuple[Rect, list[Level]]] = field(default_factory=dict[int, Any])
+    #: What each window shows: its place, and the levels and the colour its picture was made of.
+    _drawn: dict[int, tuple[Rect, list[Level], str]] = field(default_factory=dict[int, Any])
     _told: BoxesState | None = None
     #: The application did not answer the last look or read: how long that took means nothing.
     _unanswered: bool = False
@@ -308,7 +316,7 @@ class _Watch:
     _gone: bool = False
     #: The pages to look at next, because they opened while the elements of others were looked for.
     _next: list[PageElements] | None = None
-    #: Set by the overlay once its window has settled at another place or size.
+    #: Do not wait any longer. Also set by the overlay once its window has settled elsewhere.
     _settled: threading.Event = field(default_factory=threading.Event)
     #: A window moved while the bounds in it were read, so some of them are wrong.
     _mixed: bool = False
@@ -350,6 +358,10 @@ class _Watch:
 
     def _current(self) -> bool:
         return self.boxes.is_current(self.turn)
+
+    def redraw(self) -> None:
+        """Read the bounds and draw what has changed now, not when that is due."""
+        self._settled.set()
 
     def _tell(self, state: BoxesState) -> None:
         if state != self._told and self._current():
@@ -644,7 +656,8 @@ class _Watch:
         self._boxed = {each.name: each.element for each in self._found if each.rect is not None}
         # Also the windows that only the request before this one had boxes in.
         pictures: dict[int, Picture | None] = dict.fromkeys(self.boxes.windows() - inside.keys())
-        drawn: dict[int, tuple[Rect, list[Level]]] = {}
+        drawn: dict[int, tuple[Rect, list[Level], str]] = {}
+        color = self.boxes.color
         for window, elements in inside.items():
             anchor = win32.window_rect(window)
             if anchor is None:
@@ -661,9 +674,8 @@ class _Watch:
                 for (found, _), place in zip(elements, places, strict=True)
                 if place is not None
             ]
-            drawn[window] = (anchor, levels)
+            drawn[window] = (anchor, levels, color)
             if self._drawn.get(window) != drawn[window]:
-                color = self.cfg.highlight_color
                 pictures[window] = draw_boxes(levels, window, anchor, _THICKNESS, page_color=color)
         self._drawn = drawn
         return self.boxes.draw(self.turn, pictures, self._clicked, self._settled.set)

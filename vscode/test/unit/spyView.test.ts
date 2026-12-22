@@ -551,7 +551,7 @@ describe("Spy view bridge", () => {
       setup,
       memory as never,
       {
-        get: (key: string) => key === "spy.basicProperties" ? normalizeBasicProperties(mocks.basicProperties) : key === "spy.bringWindowToFront" ? mocks.bringToFront : key === "spy.showTemplateParts" ? mocks.templateParts : key === "spy.markDefinedObjects" ? mocks.markers : key === "spy.traceFile" || key === "spy.lastTraceFile" ? (mocks.extraPreferences.get(key) ?? "") : (mocks.extraPreferences.get(key) ?? false),
+        get: (key: string) => key === "spy.basicProperties" ? normalizeBasicProperties(mocks.basicProperties) : key === "spy.bringWindowToFront" ? mocks.bringToFront : key === "spy.showTemplateParts" ? mocks.templateParts : key === "spy.markDefinedObjects" ? mocks.markers : key === "spy.traceFile" || key === "spy.lastTraceFile" ? (mocks.extraPreferences.get(key) ?? "") : key === "spy.pageBoxesColor" ? (mocks.extraPreferences.get(key) ?? "#ff0000") : (mocks.extraPreferences.get(key) ?? false),
         set: async (key: string, value: unknown) => {
           await mocks.updateConfig(key, value);
           mocks.extraPreferences.set(key, value);
@@ -561,7 +561,7 @@ describe("Spy view bridge", () => {
         },
         reset: async (key: string) => { await mocks.updateConfig(key, undefined); for (const listener of mocks.configListeners) listener({ affectsConfiguration: (name) => name === key }); },
         scopeOf: () => undefined,
-        onDidChange: (listener: (key: PreferenceKey) => void) => { const wrapped = (event: { affectsConfiguration(key: string): boolean }) => { for (const key of ["spy.bringWindowToFront", "spy.showTemplateParts", "spy.showParentBoxes", "spy.showPageBoxes", "spy.basicProperties", "spy.showRefreshCounts", "spy.markDefinedObjects", "spy.traceFile", "spy.readGettersWithoutAsking"] as PreferenceKey[]) if (event.affectsConfiguration(key)) listener(key); }; mocks.configListeners.push(wrapped); return { dispose() {} }; },
+        onDidChange: (listener: (key: PreferenceKey) => void) => { const wrapped = (event: { affectsConfiguration(key: string): boolean }) => { for (const key of ["spy.bringWindowToFront", "spy.showTemplateParts", "spy.showParentBoxes", "spy.showPageBoxes", "spy.pageBoxesColor", "spy.basicProperties", "spy.showRefreshCounts", "spy.markDefinedObjects", "spy.traceFile", "spy.readGettersWithoutAsking"] as PreferenceKey[]) if (event.affectsConfiguration(key)) listener(key); }; mocks.configListeners.push(wrapped); return { dispose() {} }; },
       } as unknown as Preferences,
     );
     let receive: (value: unknown) => void = () => {};
@@ -1577,7 +1577,7 @@ describe("Spy view bridge", () => {
     );
     expect(html).toMatch(/id="other-apps"[\s\S]*?\bhidden\b/);
     // One name for a switch: whether it is pressed says if it is on.
-    expect(html).toMatch(/id="parent-boxes"[\s\S]*?<\/button>\s*<button\s+id="other-apps"[\s\S]*?<span>Other apps<\/span>/);
+    expect(html).toMatch(/id="page-boxes-color"[\s\S]*?\/>\s*<\/span>\s*<button\s+id="other-apps"[\s\S]*?<span>Other apps<\/span>/);
     expect(html).not.toContain("Show Only Selected App");
     const css = readFileSync("media/spy/spy.css", "utf8");
     expect(css).not.toMatch(/#tree ul\s*\{[^}]*border-left/);
@@ -2848,6 +2848,19 @@ describe("Spy view bridge", () => {
       expect(reported(fixture)).toHaveLength(2);
       fixture.provider.dispose();
     });
+    it("recolors the boxes that are on screen without looking for the page again", async () => {
+      const fixture = await createBoxes();
+      await fixture.provider.refresh();
+      fixture.receive({ type: "pageBoxesColor", color: "#00aaff" });
+      await vi.waitFor(() => expect(fixture.sent.filter((message) => message.type === "state").at(-1)).toMatchObject({ pageBoxesColor: "#00aaff" }));
+      expect(mocks.request).not.toHaveBeenCalledWith("inspect.colorPageBoxes", expect.anything());
+      fixture.receive({ type: "showPageBoxes", enabled: true });
+      await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("inspect.showPageBoxes", expect.objectContaining({ color: "#00aaff" })));
+      fixture.receive({ type: "pageBoxesColor", color: "#ffcc00" });
+      await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("inspect.colorPageBoxes", { color: "#ffcc00" }));
+      expect(calls()).toEqual(["show"]);
+      fixture.provider.dispose();
+    });
     describe("clicked with Ctrl", () => {
       const root = { nodeId: "root", hasChildren: true, info: { name: "Main", controlType: "Window", processId: 42 } };
       const save = { nodeId: "save", hasChildren: false, info: { name: "Save", controlType: "Button", processId: 42 } };
@@ -2875,7 +2888,7 @@ describe("Spy view bridge", () => {
       it("selects the element in the tree and opens no file", async () => {
         const fixture = await boxed();
         // The server brings this window to the front, so it has to know which one it is.
-        expect(mocks.request).toHaveBeenCalledWith("inspect.showPageBoxes", { foregroundForProcessId: process.pid, tree: "objects" });
+        expect(mocks.request).toHaveBeenCalledWith("inspect.showPageBoxes", { foregroundForProcessId: process.pid, tree: "objects", color: "#ff0000" });
         const before = calls();
         open({ name: "LoginPage.save", node: save });
         await vi.waitFor(() => expect(selected(fixture)).toEqual(["save"]));
@@ -2891,7 +2904,7 @@ describe("Spy view bridge", () => {
         const fixture = await boxed();
         const before = calls().length;
         fixture.receive({ type: "showTemplateParts", enabled: true });
-        await vi.waitFor(() => expect(mocks.request).toHaveBeenLastCalledWith("inspect.showPageBoxes", { foregroundForProcessId: process.pid, tree: "visual" }));
+        await vi.waitFor(() => expect(mocks.request).toHaveBeenLastCalledWith("inspect.showPageBoxes", { foregroundForProcessId: process.pid, tree: "visual", color: "#ff0000" }));
         expect(calls().slice(before)).not.toContain("hide");
         fixture.provider.dispose();
       });

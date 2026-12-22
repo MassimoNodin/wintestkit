@@ -7,7 +7,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
-- **Spy, page boxes:** **Page boxes**, next to **Parent boxes**, outlines every element of the open page that your page classes define. Move the mouse into a box to see its name, such as `LoginPage.sign_in`, or Ctrl+Click it to select the element in the Spy tree. The boxes have the project's highlight color. They change by themselves when another page opens, also on dialogs and in companion programs, and a line under the toolbar says how many of the page's elements are on screen. Off by default.
+- **Spy, page boxes:** **Page boxes**, next to **Parent boxes**, outlines every element of the open page that your page classes define. Move the mouse into a box to see its name, such as `LoginPage.sign_in`, or Ctrl+Click it to select the element in the Spy tree. While it is on, a small box in the button sets their color. They change by themselves when another page opens, also on dialogs and in companion programs, and a line under the toolbar says how many of the page's elements are on screen. Off by default.
 
 ## [0.4.0rc5] - 2026-12-22
 

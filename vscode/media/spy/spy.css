@@ -200,6 +200,35 @@ summary:focus-visible {
     border-color: color-mix(in srgb, var(--vscode-foreground) 45%, transparent);
     background: color-mix(in srgb, var(--vscode-foreground) 16%, transparent);
 }
+/* Looks like a part of the button, but is a control beside it: a button can't contain one. */
+.with-color {
+    position: relative;
+    display: inline-flex;
+}
+.with-color > button[aria-pressed="true"] {
+    padding-right: 30px;
+}
+.with-color > input {
+    position: absolute;
+    top: 50%;
+    right: 9px;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border: 1px solid color-mix(in srgb, var(--vscode-foreground) 45%, transparent);
+    border-radius: 2px;
+    background: none;
+    transform: translateY(-50%);
+    cursor: pointer;
+    appearance: none;
+}
+.with-color > input::-webkit-color-swatch-wrapper {
+    padding: 0;
+}
+.with-color > input::-webkit-color-swatch {
+    border: 0;
+    border-radius: 1px;
+}
 .toolbar-separator {
     width: 1px;
     height: 18px;

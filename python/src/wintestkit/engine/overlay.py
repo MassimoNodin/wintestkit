@@ -315,6 +315,8 @@ _WM_LBUTTONDOWN = 0x0201
 _WM_LBUTTONUP = 0x0202
 _FONT_PIXELS = 12
 _LABEL_PADDING = (5, 2)
+#: Beside the name of the box under the mouse.
+_HINT = "Ctrl+Click to open in Spy"
 #: How much heavier the outline and the text of the box under the mouse are.
 _EMPHASIS_LINE = 2
 _EMPHASIS_TEXT = 1.25
@@ -367,11 +369,11 @@ def _only_ctrl() -> bool:
 
 
 @contextlib.contextmanager
-def _label_font(hdc: Any, scale: float) -> Iterator[None]:
+def _label_font(hdc: Any, scale: float, weight: int = win32.FW_SEMIBOLD) -> Iterator[None]:
     font = win32.CreateFontW(
         -round(_FONT_PIXELS * scale),
         *(0, 0, 0),
-        win32.FW_SEMIBOLD,
+        weight,
         *(0, 0, 0),
         win32.DEFAULT_CHARSET,
         *(0, 0),
@@ -425,8 +427,12 @@ def draw_boxes(
 
     try:
         if on_hover:
+            with _label_font(hdc, scale * _EMPHASIS_TEXT, win32.FW_NORMAL):
+                hint, _ = measure(_HINT)
             with _label_font(hdc, scale * _EMPHASIS_TEXT):
-                labels = lone_labels(boxes, area, measure, thickness=thickness, scale=scale)
+                labels = lone_labels(
+                    boxes, area, measure, thickness=thickness, scale=scale, hint=hint
+                )
             emphasized = [label.rect for label in labels]
         else:
             with _label_font(hdc, scale):
@@ -604,6 +610,10 @@ class BoxesOverlay(_OverlayWindow):
             label.text,
             _utf16_length(label.text),
         )
+        if label.hint:
+            with _label_font(hdc, scale * _EMPHASIS_TEXT, win32.FW_NORMAL):
+                left = rect.right - label.hint + horizontal
+                win32.TextOutW(hdc, left, rect.top + vertical, _HINT, _utf16_length(_HINT))
 
     def _tick(self, hwnd: Any) -> None:
         self._hovered = None

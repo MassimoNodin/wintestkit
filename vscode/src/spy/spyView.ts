@@ -287,7 +287,9 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           this.managedPanel?.consentPreferenceChanged(preferences.get(key));
           this.syncContexts();
         }
-        if (["spy.showTemplateParts", "spy.showParentBoxes", "spy.showPageBoxes", "spy.basicProperties", "spy.showRefreshCounts"].includes(key)) this.state();
+        if (["spy.showTemplateParts", "spy.showParentBoxes", "spy.showPageBoxes", "spy.pageBoxesColor", "spy.basicProperties", "spy.showRefreshCounts"].includes(key)) this.state();
+        if (key === "spy.pageBoxesColor" && this.pageBoxesFor !== undefined)
+          void this.client?.request("inspect.colorPageBoxes", { color: preferences.get(key) }).catch((error: unknown) => this.log.warn("The page boxes could not be recolored: " + String(error)));
         if (key === "spy.showParentBoxes" && this.client && !this.parentBoxes && preferences.get(key))
           void vscode.window.showWarningMessage("Show parent boxes needs a newer wintestkit package in the project's Python environment.");
         if (key === "spy.showPageBoxes" && this.client && !this.pageBoxes && preferences.get(key))
@@ -947,6 +949,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       showTemplateParts: this.showTemplateParts(),
       showParentBoxes: this.preferences.get("spy.showParentBoxes"),
       showPageBoxes: this.preferences.get("spy.showPageBoxes"),
+      pageBoxesColor: this.preferences.get("spy.pageBoxesColor"),
       ...(this.openPages ? { pageBoxes: this.openPages } : {}),
       basicProperties: this.basicProperties(),
       basicDefaults: [...DEFAULT_BASIC_PROPERTIES],
@@ -2266,6 +2269,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (message.type === "showTemplateParts") { await this.preferences.set("spy.showTemplateParts", message.enabled); return; }
     if (message.type === "showParentBoxes") { await this.preferences.set("spy.showParentBoxes", message.enabled); return; }
     if (message.type === "showPageBoxes") { await this.preferences.set("spy.showPageBoxes", message.enabled); return; }
+    if (message.type === "pageBoxesColor") { await this.preferences.set("spy.pageBoxesColor", message.color); return; }
     if (message.type === "hoverParentBox") {
       // Only a hint: without boxes on screen there is nothing to emphasize.
       if (this.boxedNodeId !== undefined) await this.client?.request("inspect.emphasizeParent", message.nodeId ? { nodeId: message.nodeId } : {}).catch(() => {});
@@ -2521,7 +2525,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     const tree = this.treeKind(), shown = [tree, ...this.appPids].join();
     if (shown === this.pageBoxesFor && !again) return;
     this.pageBoxesFor = shown;
-    client.request("inspect.showPageBoxes", { foregroundForProcessId: process.pid, tree }).catch((error: unknown) => {
+    client.request("inspect.showPageBoxes", { foregroundForProcessId: process.pid, tree, color: this.preferences.get("spy.pageBoxesColor") }).catch((error: unknown) => {
       if (client !== this.client || shown !== this.pageBoxesFor) return;
       this.log.warn("The page boxes could not be shown: " + String(error));
       this.showOpenPages({ pages: [], message: error instanceof Error ? error.message : String(error) });

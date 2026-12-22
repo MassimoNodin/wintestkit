@@ -671,6 +671,7 @@
   };
   const renderPageBoxes = () => {
     element("page-boxes").setAttribute("aria-pressed", String(pageBoxes));
+    element("page-boxes-color").hidden = !pageBoxes;
     const status = element("open-pages");
     status.hidden = !pageBoxes || picking;
     const text = status.hidden ? "" : openPagesText();
@@ -2727,6 +2728,7 @@
     renderPageBoxes();
     post("showPageBoxes", { enabled: pageBoxes });
   });
+  element("page-boxes-color").addEventListener("change", (event) => post("pageBoxesColor", { color: event.target.value }));
   element("other-apps").addEventListener("click", () => {
     showOtherApps = !showOtherApps;
     vscode.setState({ ...(vscode.getState() || {}), showOtherApps });
@@ -3045,6 +3047,7 @@
         parentBoxes = message.showParentBoxes;
       if (typeof message.showPageBoxes === "boolean")
         pageBoxes = message.showPageBoxes;
+      if (message.pageBoxesColor) element("page-boxes-color").value = message.pageBoxesColor;
       openPages = message.pageBoxes;
       picking = message.picking;
       element("pick-label").textContent = picking

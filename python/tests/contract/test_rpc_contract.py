@@ -154,6 +154,7 @@ def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: 
             "InspectEmphasizeParentResult",
         ),
         ("inspect.hideParents", {}, "InspectHideParentsResult"),
+        ("inspect.colorPageBoxes", {"color": "#00aaff"}, "InspectColorPageBoxesResult"),
         ("inspect.hidePageBoxes", {}, "InspectHidePageBoxesResult"),
         ("inspect.preview", {"nodeId": node["nodeId"]}, "InspectPreviewResult"),
         ("suggest.locator", {"nodeId": node["nodeId"]}, "SuggestLocatorResult"),

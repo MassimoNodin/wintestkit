@@ -64,6 +64,8 @@ describe("Spy message contract", () => {
     expect(parseSpyRequest({ type: "showParentBoxes" })).toBeUndefined();
     expect(parseSpyRequest({ type: "showPageBoxes", enabled: true })).toEqual({ type: "showPageBoxes", enabled: true });
     expect(parseSpyRequest({ type: "showPageBoxes", enabled: 1 })).toBeUndefined();
+    expect(parseSpyRequest({ type: "pageBoxesColor", color: "#00aaFF" })).toEqual({ type: "pageBoxesColor", color: "#00aaFF" });
+    expect(parseSpyRequest({ type: "pageBoxesColor", color: "blue" })).toBeUndefined();
     expect(parseSpyRequest({ type: "hoverParentBox", nodeId: "save" })).toEqual({ type: "hoverParentBox", nodeId: "save" });
     expect(parseSpyRequest({ type: "hoverParentBox", nodeId: 7 })).toEqual({ type: "hoverParentBox" });
     expect(parseSpyRequest({ type: "showOtherApps", enabled: false })).toEqual({

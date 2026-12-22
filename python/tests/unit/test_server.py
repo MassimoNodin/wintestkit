@@ -1394,6 +1394,9 @@ class ShownPages:
     def pages_of(self, loader: Any) -> list[str]:
         return [loader.root.name]
 
+    def recolor(self, color: str) -> None:
+        self.events.append(color)
+
     def show(self, turn: int, app: Any, cfg: Any, pages: Any, changed: Any, opened: Any) -> None:
         self.events.append(("show", turn, app, pages))
         self.changed, self.opened = changed, opened
@@ -1421,9 +1424,11 @@ def test_show_page_boxes_answers_at_once_and_reports_the_open_pages(
         "method": "inspect.pageBoxes",
         "params": {"pages": [{"page": "Main", "elements": 3, "onScreen": 2}]},
     }
+    color = {"color": "#00AAFF"}
+    assert request(server, output, "inspect.colorPageBoxes", color)["result"] is None
     assert request(server, output, "inspect.hidePageBoxes")["result"] is None
     assert request(server, output, "shutdown")["result"] is None
-    assert shown.events[1:] == ["hide", "hide"]
+    assert shown.events[1:] == ["#00AAFF", "hide", "hide"]
 
 
 def test_a_clicked_page_box_brings_the_editor_to_the_front_and_names_the_tree_row(
@@ -1441,8 +1446,9 @@ def test_a_clicked_page_box_brings_the_editor_to_the_front_and_names_the_tree_ro
     raised: list[int] = []
     monkeypatch.setattr(win32, "bring_to_foreground", raised.append)
     for _ in range(2):
-        params = {"foregroundForProcessId": 4, "tree": "objects"}
+        params = {"foregroundForProcessId": 4, "tree": "objects", "color": "#00AAFF"}
         assert request(server, output, "inspect.showPageBoxes", params)["result"] is None
+    assert shown.events[0] == "#00AAFF"  # before there are any boxes
 
     def opened(element: Any) -> Any:
         shown.opened("Main.ok", element)

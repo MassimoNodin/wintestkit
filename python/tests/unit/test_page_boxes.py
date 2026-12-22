@@ -1,6 +1,5 @@
 """Which elements of the open pages are boxed, how they are named, and when that changes."""
 
-import dataclasses
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -865,13 +864,23 @@ def test_page_states_compare_by_value() -> None:
     assert BoxesState((PageState("Login", 6, 4),)) == BoxesState((PageState("Login", 6, 4),))
 
 
-def test_the_boxes_have_the_highlight_colour_of_the_project(desktop: Desktop, shown: Shown) -> None:
+def test_a_new_colour_shows_at_once_and_stays(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    colors = lambda: [picture.color for picture in Boxed.opened[-1].pictures]  # noqa: E731
     shown.show()
-    wait_until(lambda: shown.states)
-    assert Boxed.opened[0].pictures[-1].color == "#FF0000"
-    desktop.cfg = dataclasses.replace(desktop.cfg, highlight_color="#00AA55")
+    wait_until(lambda: len(looks) == 2)
+    assert set(colors()) == {"#FF0000"}
+    monkeypatch.setattr(page_boxes, "FOLLOW", 60)
+    time.sleep(0.05)  # it is waiting for that long now
+    shown.boxes.recolor("#00AAFF")
+    wait_until(lambda: colors()[-1] == "#00AAFF")
+    assert desktop.boxed() == {"Demo": LOGIN} and len(looks) == 2
+    shown.boxes.hide()
     shown.show()
-    wait_until(lambda: Boxed.opened[0].pictures[-1].color == "#00AA55")
+    wait_until(lambda: not Boxed.opened[-1].closed)
+    assert set(colors()) == {"#00AAFF"}
 
 
 def test_a_clicked_box_reports_the_first_of_its_elements(desktop: Desktop, shown: Shown) -> None:

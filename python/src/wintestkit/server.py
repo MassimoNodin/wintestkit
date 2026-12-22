@@ -110,7 +110,8 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "inspect.showParents": ({"nodeId"}, set()),
     "inspect.hideParents": (set(), set()),
     "inspect.emphasizeParent": (set(), {"nodeId"}),
-    "inspect.showPageBoxes": (set(), {"foregroundForProcessId", "tree"}),
+    "inspect.showPageBoxes": (set(), {"foregroundForProcessId", "tree", "color"}),
+    "inspect.colorPageBoxes": ({"color"}, set()),
     "inspect.hidePageBoxes": (set(), set()),
     "inspect.preview": ({"nodeId"}, set()),
     "suggest.locator": ({"nodeId"}, set()),
@@ -1016,6 +1017,8 @@ class Server:
             # Known for certain only while the editor is in front, so an earlier answer counts too.
             host = win32.host_window(params["foregroundForProcessId"])
             self._host_window = host or self._host_window
+        if "color" in params:
+            self._page_boxes.recolor(params["color"])
 
         def changed(state: page_boxes.BoxesState) -> None:
             self.notify("inspect.pageBoxes", state.to_dict())
@@ -3264,7 +3267,8 @@ class Server:
                 "config": settings,
                 # spyScope: spy.start takes includeOtherApps and reports spy.outOfScope.
                 # parentBoxes: inspect.showParents, inspect.emphasizeParent, inspect.hideParents.
-                # pageBoxes: inspect.showPageBoxes, inspect.hidePageBoxes, inspect.pageBoxOpened.
+                # pageBoxes: inspect.showPageBoxes, inspect.colorPageBoxes, inspect.hidePageBoxes,
+                # inspect.pageBoxOpened.
                 "capabilities": {
                     "managedInspector": managed_available,
                     "spyScope": True,
@@ -3297,6 +3301,9 @@ class Server:
             return None
         if method == "inspect.showPageBoxes":
             self._show_page_boxes(arrived, params)
+            return None
+        if method == "inspect.colorPageBoxes":
+            self._page_boxes.recolor(params["color"])
             return None
         if method == "discover":
             from wintestkit.discovery import discover

@@ -4,8 +4,8 @@ This module decides what to draw and where; ``engine.overlay`` draws it. Objects
 bounds share one box, whose label names them from the outermost to the innermost. A label never
 covers another one: it moves along its box, and is shortened only when the full text fits nowhere.
 
-The boxes of a page's elements (:func:`page_boxes`) are simpler: all have the colour of highlights,
-and only the label of the box under the mouse is shown, so each is placed as if it were alone.
+The boxes of a page's elements (:func:`page_boxes`) are simpler: all have the same colour, and only
+the label of the box under the mouse is shown, so each is placed as if it were alone.
 """
 
 from __future__ import annotations
@@ -95,6 +95,8 @@ class Label:
     color: str
     #: The position of its box among the boxes.
     box: int
+    #: How much of its width, at the right, is for saying what a click does.
+    hint: int = 0
 
 
 def combine(levels: Sequence[Level]) -> list[Box]:
@@ -137,14 +139,29 @@ def page_boxes(levels: Sequence[Level], color: str) -> list[Box]:
 
 
 def lone_labels(
-    boxes: Sequence[Box], area: Rect, measure: Measure, *, thickness: int = 3, scale: float = 1.0
+    boxes: Sequence[Box],
+    area: Rect,
+    measure: Measure,
+    *,
+    thickness: int = 3,
+    scale: float = 1.0,
+    hint: int = 0,
 ) -> list[Label]:
-    """Every box's label, placed without regard to the others: only one is shown at a time."""
-    return [
-        replace(label, box=index)
-        for index, box in enumerate(boxes)
-        for label in place_labels([box], area, measure, thickness=thickness, scale=scale)
-    ]
+    """Every box's label, placed without regard to the others: only one is shown at a time.
+
+    Each gets ``hint`` more pixels at the right, unless the screen is too narrow for that.
+    """
+    labels: list[Label] = []
+    for index, box in enumerate(boxes):
+        more = hint if measure(texts(box.names)[0])[0] + hint <= area.width else 0
+
+        def wider(text: str, more: int = more) -> tuple[int, int]:
+            width, height = measure(text)
+            return width + more, height
+
+        placed = place_labels([box], area, wider, thickness=thickness, scale=scale)
+        labels += [replace(label, box=index, hint=more) for label in placed]
+    return labels
 
 
 def box_at(boxes: Sequence[Box], x: int, y: int) -> int | None:

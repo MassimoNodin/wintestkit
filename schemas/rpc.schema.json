@@ -852,12 +852,25 @@
           "minimum": 1,
           "description": "Remember the window that this process or an ancestor has, and bring it to the front after a Ctrl+Click on a box."
         },
-        "tree": {"enum": ["visual", "logical", "objects"], "description": "The tree the Spy shows, for the row in inspect.pageBoxOpened."}
+        "tree": {"enum": ["visual", "logical", "objects"], "description": "The tree the Spy shows, for the row in inspect.pageBoxOpened."},
+        "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "As inspect.colorPageBoxes; red until either says otherwise."}
       },
       "required": [],
       "additionalProperties": false
     },
     "InspectShowPageBoxesResult": {
+      "type": "null"
+    },
+    "InspectColorPageBoxesParams": {
+      "type": "object",
+      "description": "Changes the colour of the boxes and names of inspect.showPageBoxes, also of those that are on screen.",
+      "properties": {
+        "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
+      },
+      "required": ["color"],
+      "additionalProperties": false
+    },
+    "InspectColorPageBoxesResult": {
       "type": "null"
     },
     "InspectPageBoxesNotification": {

@@ -573,7 +573,7 @@ it("toggles the page boxes next to the parent boxes and says which pages are ope
   const { doc, posts, send } = spyDom("spy-view");
   const button = doc.querySelector<HTMLButtonElement>("#page-boxes")!;
   const status = doc.querySelector<HTMLElement>("#open-pages")!;
-  expect(button.previousElementSibling?.id).toBe("parent-boxes");
+  expect(button.parentElement!.previousElementSibling?.id).toBe("parent-boxes");
   expect([button.textContent!.trim(), button.getAttribute("aria-pressed"), status.hidden]).toEqual(["Page boxes", "false", true]);
   button.click();
   expect(posts).toContainEqual({ type: "showPageBoxes", enabled: true });
@@ -592,6 +592,20 @@ it("toggles the page boxes next to the parent boxes and says which pages are ope
   expect(status.hidden).toBe(true);
   send({ type: "state", showPageBoxes: false });
   expect([button.getAttribute("aria-pressed"), status.hidden]).toEqual(["false", true]);
+});
+
+it("offers the color of the page boxes in their button while they are on", () => {
+  const { doc, posts, send } = spyDom("spy-view");
+  const color = doc.querySelector<HTMLInputElement>("#page-boxes-color")!;
+  expect([color.previousElementSibling?.id, color.hidden]).toEqual(["page-boxes", true]);
+  send({ type: "state", showPageBoxes: true, pageBoxesColor: "#00aaff" });
+  expect([color.hidden, color.value]).toEqual([false, "#00aaff"]);
+  color.value = "#123456";
+  color.dispatchEvent(new (doc.defaultView!.Event)("change"));
+  expect(posts.filter((message) => message.type !== "ready")).toContainEqual({ type: "pageBoxesColor", color: "#123456" });
+  expect(posts).not.toContainEqual(expect.objectContaining({ type: "showPageBoxes" }));
+  send({ type: "state", showPageBoxes: false });
+  expect(color.hidden).toBe(true);
 });
 
 it("dims the part of a label every row repeats and says in words where an object is defined", () => {

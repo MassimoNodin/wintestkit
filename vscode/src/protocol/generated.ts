@@ -390,6 +390,11 @@ export type InspectChildrenResult =
     };
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectColorPageBoxesResult".
+ */
+export type InspectColorPageBoxesResult = null;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectEmphasizeParentResult".
  */
 export type InspectEmphasizeParentResult = null;
@@ -1152,6 +1157,8 @@ export interface ProtocolContracts {
   InitializeResult?: InitializeResult;
   InspectChildrenParams?: InspectChildrenParams;
   InspectChildrenResult?: InspectChildrenResult;
+  InspectColorPageBoxesParams?: InspectColorPageBoxesParams;
+  InspectColorPageBoxesResult?: InspectColorPageBoxesResult;
   InspectCoverageParams?: InspectCoverageParams;
   InspectCoverageResult?: InspectCoverageResult;
   InspectDefinitionsParams?: InspectDefinitionsParams;
@@ -2821,6 +2828,15 @@ export interface ManagedProcessIdentity {
   creationTimeUtc: string;
 }
 /**
+ * Changes the colour of the boxes and names of inspect.showPageBoxes, also of those that are on screen.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectColorPageBoxesParams".
+ */
+export interface InspectColorPageBoxesParams {
+  color: string;
+}
+/**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectCoverageParams".
  */
@@ -4000,6 +4016,10 @@ export interface InspectShowPageBoxesParams {
    * The tree the Spy shows, for the row in inspect.pageBoxOpened.
    */
   tree?: "visual" | "logical" | "objects";
+  /**
+   * As inspect.colorPageBoxes; red until either says otherwise.
+   */
+  color?: string;
 }
 /**
  * Outlines an object and each of its parents, with labels, until inspect.hideParents or the next inspect.showParents.

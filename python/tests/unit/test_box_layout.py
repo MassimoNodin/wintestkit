@@ -245,6 +245,16 @@ def test_the_smallest_box_around_the_mouse_is_the_hovered_one() -> None:
     assert box_at([], 0, 0) is None
 
 
+def test_a_label_has_room_for_a_hint_beside_its_name_when_the_screen_does() -> None:
+    boxes = page_boxes(elements(ok=Rect(1800, 100, 50, 20)), "#FF0000")
+    (plain,) = lone_labels(boxes, SCREEN, measure)
+    (label,) = lone_labels(boxes, SCREEN, measure, hint=150)
+    assert (label.text, label.rect.width, label.hint) == ("Login.ok", plain.rect.width + 150, 150)
+    assert inside(label.rect, SCREEN)
+    (narrow,) = lone_labels(boxes, SCREEN, measure, hint=SCREEN.width)
+    assert narrow == plain
+
+
 def test_every_box_of_a_page_has_a_whole_label_on_the_screen_however_many_there_are() -> None:
     many = {f"row_{i}": Rect(1700, 4 * i, 200, 24) for i in range(200)}
     boxes = page_boxes(elements(**many), "#FF0000")
