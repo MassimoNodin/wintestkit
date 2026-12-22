@@ -101,7 +101,8 @@ separate results, and Check All Elements updates each element's Check result. Re
 last attempt, not live app state. They stay when you close, save or edit a file and follow their
 element if it moves; they are only cleared by reloading the window or the **Clear checks** icon
 in the Page Tree or Flows toolbar. **Check all elements in this class** shows a spinner (**Checking all
-elements…**) in its CodeLens and on the page's row in the Page Tree while it runs.
+elements…**) in its CodeLens and on the page's row in the Page Tree while it runs. The row then says
+what was found, such as **12 found** or **2 of 9 not found**.
 
 If the application isn't running, **Highlight** offers to launch it. Turn the CodeLens off with
 **Editor > CodeLens** on the Project settings page.
@@ -327,10 +328,10 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
     minimise with it. They hide while you pick, while tests run, and while the Spy and Properties views are hidden.
   - After scrolling or a layout change inside the application, the boxes stay where they were. Choose
     **Refresh objects** or select the object again to update them.
-- The toolbar starts with **Pick element**, **Refresh objects**, **Collapse all** and, after **Show**, **Template parts** and **Parent boxes**. **Pick
+- The toolbar starts with **Pick element**, **Refresh objects**, **Collapse all** and, after **Show**, **Template parts**, **Parent boxes** and **Other apps**. **Pick
   element** (or `wtk spy` in a terminal): hold **Ctrl** and click a control in the application.
   The picker picks from what the tree shows: only the selected app's windows, or any app's
-  while other apps are shown. A Ctrl+Click in another app picks nothing and a notification
+  while **Other apps** is on. A Ctrl+Click in another app picks nothing and a notification
   offers **Show Other Apps**, which widens the tree and the running picker to every app.
   A control picked in another program gets a suggested window with `process="<program>.exe"`.
   The WPF picker also finds elements without automation peers and popup content; a hit on a part of a control's
@@ -339,11 +340,10 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   visible with a note. Reveal details are recorded in the WinTestKit output channel.
   **Esc** cancels. **Refresh objects** reloads the tree. **Pick element** and **Refresh objects**
   stay in the Spy toolbar.
-- A button at the right end of the toolbar switches the tree scope, and the picker's with it.
-  Spy starts with other apps shown and the button reads **Show Only Selected App**; click it to
-  list (and pick from) only the current application's windows, followed by those of its
-  [companion processes](running-tests.md#companion-processes). It then reads **Show Other
-  Apps**; click it to append other desktop windows after those again. The application's own
+- **Other apps** switches the tree scope, and the picker's with it. It is on when Spy starts.
+  Turn it off to list (and pick from) only the current application's windows, followed by those of
+  its [companion processes](running-tests.md#companion-processes). With it on, every other
+  app's windows come after those. The application's own
   process row says **app under test**, a companion's **companion app**.
 - The selected object has one home at a time. While the **Properties** view (in the right sidebar by default) is open, Spy shows only the tree, at full width, and Properties shows the object above its tabs: its name, type and path, **Highlight**, **Defined in pages** (one row per file; click a row to open the definition), the **Suggested locator** with **Copy locator** and **Add to page…**, and a folded **Preview**. When Properties is closed or hidden, Spy shows the same section beside the tree, without the preview and the property tables, and ends it with **Open Properties**; if the view cannot be opened, Spy says so. Switching between the two never reads the object again. A process row has no path, Highlight, definitions or locator; a window row has Highlight and its matching page windows, but no element locator. You can drag the view elsewhere; VS Code remembers its location. The **suggested locator** is
   made only when you press **Generate suggested locator**, because it searches the whole window
@@ -387,7 +387,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   automation id, name and class of each object on its route from the window, plus its position
   among its siblings. It will not guess: if several objects fit equally well, or the object has
   closed or changed, a VS Code notification says it could not find it, nothing is selected, and
-  the selection is forgotten so the message is not repeated. Changing **Show Other Apps** is not
+  the selection is forgotten so the message is not repeated. Changing **Other apps** is not
   a reload and clears the selection as before. The remembered selection is kept per workspace in
   VS Code's own storage, never in a project or its git repository.
 - The **Preview** section in Properties starts folded; click it to open or close it, and VS Code remembers your choice. When open it shows
@@ -401,7 +401,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   toggle, to open the current view in VS Code’s built-in image viewer for zooming and panning;
   it is the only time an image is written to disk (see below). There is no image
   when the object has no on-screen rectangle, a process has no visible window, or the window is
-  minimized, hidden or cannot be rendered; the section then says **No preview available.** and its tooltip says why. Opening an image saves it to a private temporary folder, deletes it
+  minimized, hidden or cannot be rendered; the section then says why, and what to do about it. Opening an image saves it to a private temporary folder, deletes it
   when its editor tab closes and removes the rest when VS Code shuts down; the viewer shows the
   capture at the size sent: the real size of the window or element, and only a capture over 7680 px
   on its longest edge is scaled down. Live previews need `wintestkit` 0.1.1 or newer in the project's
@@ -515,15 +515,17 @@ While the checklist is on screen, a problem shows only at its step, never in a b
 
 **Disable for this workspace** (**WinTestKit: Disable for This Workspace** or the Test Target menu) returns the sidebar to the Enable button. The choice is remembered per workspace.
 
-The **Action waiting** setting in **Test runs** selects `strict` (default) or `exists`;
-see [auto-waiting](actions-and-assertions.md#auto-waiting).
+**Before each action, wait until the element** in **Test runs** offers **can be used** (`strict`, the
+default) or **is there** (`exists`); see [auto-waiting](actions-and-assertions.md#auto-waiting).
 
 The custom YAML editor is the **Project settings** page. It shows both files at once: values in
 Git (the committed `wintestkit.yaml`, or `[tool.wintestkit]` in `pyproject.toml` below it) and
 your own values (the ignored `wintestkit.local.yaml`, or VS Code for editor preferences). Every
 setting is shown at once, grouped as **Application** (starting with **Application executable** and
 its **Browse…** button), **Test runs**, **Evidence**, **Reporting**, **Debugging**, **Editor** and
-**Advanced**. Hover a setting's name to read what it does. The file names in the header open them
+**Advanced**. A line under each setting's name says what it does. The page words choices plainly, such
+as **Start a fresh copy** for `per-test`; the files keep their own values. A setting that takes a list,
+such as **Companion processes**, has one item per line. The file names in the header open them
 as raw YAML, for settings the page does not show.
 
 Each setting has two tabs on the edges of its card: yours (a person) on the left and Git (the Git
@@ -531,7 +533,7 @@ logo) on the right. The larger, filled tab is the value in use; an outlined tab 
 is not in use; a dashed tab has no value; a dash means the setting can't be kept there. Under the
 name, the setting says where its value comes from: **Follows Git**, **User Setting**, or **User
 Setting (Overriding Git)** when yours replaces a Git value. A setting nobody has changed is your
-User Setting at its default; nothing is written to a file until you change it. Repository-only
+**User Setting · default**; nothing is written to a file until you change it. Repository-only
 settings say **Follows Git**, or **Not set in Git** and look faded when Git has no value. Git is
 shown in red and your values in blue. When your value is in use, a curved arrow beside the
 setting's name is **Return to default**: it puts your value back to the default. Where Git has a
@@ -552,7 +554,7 @@ setting, in Git).
   and removed in that file.
 
 When a slot has nothing to start from, such as the executable, the row waits for you to enter a
-value. Emptying a text box removes your value; a Git value is only removed with the Git slot. Your
+value. Emptying a text box removes your value (a list becomes empty); a Git value is only removed with the Git slot. Your
 set-aside values are kept by VS Code for this workspace, not in project files.
 
 Git takes the executable as a path relative to the project folder (**Browse…** stores it that way).
@@ -560,9 +562,9 @@ An absolute path is accepted too, for example when **Browse…** picks a file ou
 the setting then shows a warning: it only works on machines that have the file in the same place, so
 teammates and CI need their own value. The working directory and the personal debugging aids (Flash
 elements during test runs, Highlight color and thickness, Slow motion) are yours only. Small
-illustrations preview Input mode, the replay capture scope, the replay action color and the highlight
-color. Evidence includes the screenshot policy, replay recording mode (`replay`), replay FPS (greater
-than 0 and no more than 30), capture scope (**window** or **desktop**), and the replay action color,
+illustrations preview **Input mode**, **What a replay shows**, the replay action color and the highlight
+color. Evidence includes **When to take screenshots**, replay recording mode (`replay`), replay FPS (greater
+than 0 and no more than 30), what a replay shows (**App window** or **Whole desktop**), and the replay action color,
 the outline drawn around the element each action used in the report's replay (blue by default).
 Changes wait until you save. While there are any, a bar along the bottom of the page counts them,
 for Git and for you (User), with **Discard** and **Save**; **Ctrl+S** also saves. Discard puts both
@@ -585,11 +587,11 @@ file settings when running tests. See [configuration](running-tests.md#configura
 | `wintestkit.pythonPath` | `""` | Python interpreter to use. Empty uses the Python extension's selection |
 | `wintestkit.server.logLevel` | `"info"` | Log level of the Python server |
 
-**Personal preferences:** On the WinTestKit Project settings page, these settings are yours only and saved in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** is a JSON array (default `[]`) used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
+**Personal preferences:** On the WinTestKit Project settings page, these settings are yours only and saved in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** takes one argument per line (none by default) and is used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
 
 Use **Flash elements during test runs** on the Project settings page (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
 
-The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, parent boxes, objects defined in pages, refresh counts, and reading WPF getters without asking. Turning on getter reads without asking first asks for consent; turn it off there or with **WinTestKit: Ask Before Spy Reads WPF Getters**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
+The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, parent boxes, objects defined in pages, refresh counts, and reading property values without asking. Turning that on asks you to confirm first; turn it off there or with **WinTestKit: Ask Before Spy Reads Property Values**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
 
 Choose **Don't Ask Again** on the Python test discovery prompt to remember that choice; **WinTestKit: Ask Again About Python Test Discovery** restores the prompt.
 

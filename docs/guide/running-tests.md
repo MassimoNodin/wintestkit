@@ -144,7 +144,7 @@ the app but belongs to another .exe. List those programs in `app.companions`, by
 (`OrdersViewer.exe`; `OrdersViewer` means the same, paths are refused). They then belong to the
 application under test:
 
-- The Spy's **Show Only Selected App** lists their windows after the app's own and picks from them.
+- With **Other apps** off, the Spy lists their windows after the app's own and picks from them.
 - The Test Target view lists them under the application tile with their process IDs.
 - Closing the app (the fixture's teardown in `per-test` mode, **Close** in the Test Target view,
   `app.close()`) asks the companions that are still running to close too. Only the companions of
