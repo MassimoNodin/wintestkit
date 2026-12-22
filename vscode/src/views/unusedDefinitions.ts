@@ -15,7 +15,7 @@ export function isUnusedFromReferences(
   return !refs.some((ref) => ref.uri.toString() !== uri.toString() || !ref.range.contains(position));
 }
 
-/** A bounded, explicitly on-demand static estimate. Unknown is never treated as unused. */
+/** An explicitly on-demand static estimate. Unknown is never treated as unused. */
 export class UnusedDefinitions implements vscode.Disposable {
   private readonly results = new Map<string, Set<string>>();
   private readonly changed = new vscode.EventEmitter<void>();
@@ -59,14 +59,13 @@ export class UnusedDefinitions implements vscode.Disposable {
     return total;
   }
   get hasResults(): boolean { return this.results.size > 0; }
-  async scan(): Promise<{ cancelled: boolean; capped: boolean; unavailable: number }> {
+  async scan(): Promise<{ cancelled: boolean; unavailable: number }> {
     this.run?.cancel();
     const source = new vscode.CancellationTokenSource();
     this.run = source;
     this.edited.clear();
     this.changed.fire();
     let unavailable = 0;
-    let capped = false;
     try {
       await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Finding unused definitions", cancellable: true }, async (progress, token) => {
         token.onCancellationRequested(() => source.cancel());
@@ -81,12 +80,10 @@ export class UnusedDefinitions implements vscode.Disposable {
               .filter((element) => element.kind !== "window" && element.name !== "root")
               .map((element) => ({ page, element })),
           );
-          if (entries.length > 300) capped = true;
           const unused = new Set<string>();
-          const limit = 300;
-          for (const [index, { page, element }] of entries.slice(0, limit).entries()) {
+          for (const [index, { page, element }] of entries.entries()) {
             if (source.token.isCancellationRequested) break;
-            progress.report({ message: `${index + 1}/${Math.min(entries.length, limit)} definitions` });
+            progress.report({ message: `${index + 1}/${entries.length} definitions` });
             try {
               const uri = vscode.Uri.file(page.file);
               const position = new vscode.Position(element.nameRange.start.line, element.nameRange.start.character);
@@ -103,7 +100,7 @@ export class UnusedDefinitions implements vscode.Disposable {
         }
       });
       this.changed.fire();
-      return { cancelled: source.token.isCancellationRequested, capped, unavailable };
+      return { cancelled: source.token.isCancellationRequested, unavailable };
     } finally {
       if (this.run === source) this.run = undefined;
       source.dispose();

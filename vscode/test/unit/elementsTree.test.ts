@@ -585,7 +585,7 @@ describe("navigation view", () => {
       const state = { ...initial, ids: new Set(initial.ids ?? []) };
       return {
         state,
-        scan: vi.fn(() => Promise.resolve({ cancelled: false, capped: false, unavailable: 0 })),
+        scan: vi.fn(() => Promise.resolve({ cancelled: false, unavailable: 0 })),
         has: (_project: unknown, id: string) => state.ids.has(id),
         hasResult: () => state.scanned,
         get hasResults() { return state.scanned; },

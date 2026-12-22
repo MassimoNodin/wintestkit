@@ -3,7 +3,7 @@ import * as vscode from "vscode";
 import type { ExtensionApi } from "../../../src/extension";
 
 interface ScanApi {
-  scan(): Promise<{ cancelled: boolean; capped: boolean; unavailable: number }>;
+  scan(): Promise<{ cancelled: boolean; unavailable: number }>;
   has(project: unknown, elementId: string): boolean;
   hasResult(project: unknown): boolean;
   count: number;

@@ -224,7 +224,8 @@ even on **Flows**. Toggle it to show only open pages and flows that start on one
 stays on when you switch tabs. Results are a snapshot: choose **Recheck** after the app moves on. They are cleared when the app closes.
 
 On **Page Tree**, **Find unused definitions** adds an **Unused** filter with a count of possible
-matches. Use it with **Open** to see only those matches on open pages. Choose **Rescan** to
+matches. Every definition is checked, however large the project; cancel a long scan in its notification.
+Use the filter with **Open** to see only those matches on open pages. Choose **Rescan** to
 refresh the estimate. In a narrow sidebar, the refresh icons stand in for **Recheck** and **Rescan**.
 
 The **Clear checks** icon on the right clears which pages are open, the **Open** filter and saved **Check

@@ -239,7 +239,6 @@ export class ElementsTree implements vscode.Disposable {
         this.publish();
         if (summary.cancelled) void vscode.window.showInformationMessage("Unused-definition scan cancelled. Completed project results remain available.");
         else if (summary.unavailable > 0) void vscode.window.showWarningMessage(`${summary.unavailable} definition(s) could not be checked because the Python reference provider was unavailable or failed. They remain unmarked.`);
-        if (summary.capped) void vscode.window.showInformationMessage("Scan limit reached: only the first 300 definitions per project were checked.");
       }).catch((error: unknown) => plainFailure("Couldn't check for unused definitions. Try again.", error));
       return;
     }
