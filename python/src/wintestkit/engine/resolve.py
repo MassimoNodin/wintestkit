@@ -17,17 +17,21 @@ from difflib import SequenceMatcher
 from typing import Any, cast
 
 from wintestkit import labels, runtime
-from wintestkit.app import App
+from wintestkit.app import App, shared_window_lists
 from wintestkit.backends.element import TargetElement, WpfElement, uia_of
 from wintestkit.engine.diagnose import (
     Diagnostic,
+    compared_elements,
     diagnose_ambiguous,
     diagnose_index_out_of_range,
     diagnose_no_has_match,
     diagnose_not_found,
     diagnose_window,
     diagnose_within_failed,
+    diagnostics_are_quiet,
+    elements_below,
     quote,
+    shared_comparisons,
 )
 from wintestkit.engine.locator import (
     ItemSelector,
@@ -262,6 +266,17 @@ def _diagnostic_locator(link: Locator) -> Locator:
         where=((key, re.compile(".+")),) if key else (),
         allow_empty=True,
     )
+
+
+def _compared_with(root: WpfElement, near: Locator) -> list[TargetElement]:
+    """The elements to compare a missing one with; none when nobody asks why it is missing."""
+    __tracebackhide__ = True
+    if diagnostics_are_quiet():
+        return []
+    try:
+        return compared_elements((*root.identity, near), lambda: list(wpf_query(root, near)))
+    except WtkError:
+        return []
 
 
 def _window_query(
@@ -735,15 +750,8 @@ def _resolve_link(
                     else uia_of(root)
                 )
         if isinstance(root, WpfElement) and diagnostic_root is None:
-            try:
-                candidates = list(
-                    wpf_query(
-                        root,
-                        Locator(tree="objects", depth=min(link.depth or 12, 12), allow_empty=True),
-                    )
-                )[:200]
-            except WtkError:
-                candidates = []
+            near = Locator(tree="objects", depth=min(link.depth or 12, 12), allow_empty=True)
+            candidates = cast(list[WpfElement], _compared_with(root, near)[:200])
         elif not isinstance(root, WpfElement):
             try:
                 diagnostic_root = uia_of(root)
@@ -794,12 +802,14 @@ def shared_missing_scopes() -> Generator[None]:
 
     A page check of a component that is not on screen would otherwise walk the whole window
     again for each of its elements (about 1.5 s each in a large WPF window) to rediscover that
-    its root is missing. Only failures are remembered, and only inside the block.
+    its root is missing. Only failures are remembered, and only inside the block; so are the
+    elements that the missing ones are compared with. A list of the windows serves for a moment.
     """
     __tracebackhide__ = True
     token = _missing_links.set({})
     try:
-        yield
+        with shared_comparisons(), shared_window_lists():
+            yield
     finally:
         _missing_links.reset(token)
 
@@ -873,6 +883,43 @@ def _window_node_matches(
     return not rest or matches_root(root, rest)
 
 
+class _Distinct:
+    """The elements seen so far, by what tells two of a kind apart."""
+
+    def __init__(self) -> None:
+        __tracebackhide__ = True
+        self._wpf: dict[tuple[str, str, int], WpfElement] = {}
+        self._uia: dict[str, UIAElement] = {}
+        #: Those without a runtime ID; only a comparison tells them apart.
+        self._nameless: list[UIAElement] = []
+
+    def add(self, element: TargetElement) -> bool:
+        """Whether ``element`` was not seen before."""
+        __tracebackhide__ = True
+        if isinstance(element, WpfElement):
+            peers = (*self._uia.values(), *self._nameless)
+            if element.identity in self._wpf or any(map(element.same_as, peers)):
+                return False
+            self._wpf[element.identity] = element
+            return True
+        peer = cast(UIAElement, element)
+        if any(other.same_as(peer) for other in self._wpf.values()):
+            return False
+        try:
+            runtime_id = peer.runtime_id
+        except UIAError:
+            runtime_id = ""
+        if not runtime_id:
+            if any(map(peer.same_as, (*self._uia.values(), *self._nameless))):
+                return False
+            self._nameless.append(peer)
+            return True
+        if runtime_id in self._uia or any(map(peer.same_as, self._nameless)):
+            return False
+        self._uia[runtime_id] = peer
+        return True
+
+
 def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetElement]:
     """Search top-level windows and their descendants in window order.
 
@@ -888,6 +935,7 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
     diagnostic_roots: list[TargetElement] = []
     node_ordinals: dict[str, int] = {}
     type_ordinals: dict[str, int] = {}
+    distinct = _Distinct()
     windows = scope.app.top_level_windows()
     if locator.tree == "objects" and locator.uia_form is None:
         # Only a WPF window has an object tree; other windows of the application (a native
@@ -1014,14 +1062,7 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
                         if child.tree == "windows"
                         else query_all(root, child)
                     )
-        for candidate in candidates:
-            if not any(
-                other.same_as(cast(Any, candidate))
-                if isinstance(other, WpfElement)
-                else cast(Any, candidate).same_as(other)
-                for other in found
-            ):
-                found.append(candidate)
+        found.extend(candidate for candidate in candidates if distinct.add(candidate))
     readiness = ""
     if readiness_errors:
         readiness = "; inspector unavailable: " + "; ".join(
@@ -1051,21 +1092,16 @@ def _app_walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetEle
     if len(found) > 1:
         raise AmbiguousElementError(diagnose_ambiguous(found, locator, "application", locator))
     if not found:
-        from wintestkit.engine.query import relaxed_descendants
-
         for diagnostic_root in diagnostic_roots:
-            if len(diagnostic_elements) >= 200:
+            if len(diagnostic_elements) >= 200 or diagnostics_are_quiet():
                 break
             try:
                 if isinstance(diagnostic_root, WpfElement) and locator.depth == 1:
-                    nearby = [diagnostic_root]
+                    nearby: list[TargetElement] = [diagnostic_root]
                 elif isinstance(diagnostic_root, WpfElement):
-                    nearby = wpf_query(
-                        diagnostic_root,
-                        _diagnostic_locator(locator),
-                    )
+                    nearby = _compared_with(diagnostic_root, _diagnostic_locator(locator))
                 else:
-                    nearby = relaxed_descendants(uia_of(diagnostic_root), None)
+                    nearby = elements_below(uia_of(diagnostic_root), None)
                 diagnostic_elements.extend(nearby[: 200 - len(diagnostic_elements)])
             except WtkError:
                 pass
@@ -1362,10 +1398,9 @@ def _apply_item(
 
     column = item.column
     if isinstance(column, str):
-        names = grid_headers(grid_target)
         column_index = grid_header_index(grid_target, column)
         if column_index is None:
-            listed = ", ".join(names) or "none"
+            listed = ", ".join(grid_headers(grid_target)) or "none"
             raise ElementNotFoundError(
                 Diagnostic(
                     kind="not_found",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -59,6 +59,46 @@ def quiet_diagnostics() -> Generator[None]:
         yield
     finally:
         _quiet.reset(token)
+
+
+@dataclass
+class _Comparisons:
+    """The elements that missing ones were compared with, and what was read of them."""
+
+    elements: dict[tuple[Any, ...], list[TargetElement]]
+    #: By ``id``; the element is held so that its id stays its own.
+    infos: dict[int, tuple[TargetElement, ElementInfo | None]]
+
+
+_comparisons: ContextVar[_Comparisons | None] = ContextVar("wintestkit_comparisons", default=None)
+
+
+@contextmanager
+def shared_comparisons() -> Generator[None]:
+    """Read the elements that a missing one is compared with once for all of a page check.
+
+    Every element missing from the same window is compared with the same elements. Reading them
+    takes far longer than comparing them.
+    """
+    __tracebackhide__ = True
+    token = _comparisons.set(_Comparisons({}, {}))
+    try:
+        yield
+    finally:
+        _comparisons.reset(token)
+
+
+def compared_elements(
+    key: tuple[Any, ...], find: Callable[[], list[TargetElement]]
+) -> list[TargetElement]:
+    """The elements ``find`` gives, searched once per ``key`` within ``shared_comparisons``."""
+    __tracebackhide__ = True
+    shared = _comparisons.get()
+    if shared is None:
+        return find()
+    if key not in shared.elements:
+        shared.elements[key] = find()
+    return shared.elements[key]
 
 
 @dataclass(frozen=True)
@@ -341,6 +381,46 @@ def _safe_info(element: TargetElement) -> ElementInfo | None:
         return None
 
 
+def _compared_info(element: TargetElement) -> ElementInfo | None:
+    """What a locator is compared with; the rest of an element is only read once it is shown."""
+    __tracebackhide__ = True
+    shared = _comparisons.get()
+    if shared is not None and id(element) in shared.infos:
+        return shared.infos[id(element)][1]
+    info: ElementInfo | None
+    if isinstance(element, WpfElement):
+        try:
+            info = element.described()
+            if not info.control_type:
+                info = replace(info, control_type=element.ref.type.name)
+        except Exception:
+            info = None
+    else:
+        info = _safe_info(element)
+    if shared is not None:
+        shared.infos[id(element)] = element, info
+    return info
+
+
+def _shown_info(element: TargetElement, compared: ElementInfo) -> ElementInfo | None:
+    __tracebackhide__ = True
+    if not isinstance(element, WpfElement):
+        return compared
+    info = _safe_info(element)
+    return info and replace(
+        info, control_type=compared.control_type, managed_values=compared.managed_values
+    )
+
+
+def elements_below(root: UIAElement, control_type: str | None) -> list[TargetElement]:
+    """Everything (of one control type when given) that a missing element is compared with."""
+    __tracebackhide__ = True
+    if _comparisons.get() is None:
+        return list(relaxed_descendants(root, control_type))
+    key = (root.native_window_handle, root.runtime_id, control_type)
+    return compared_elements(key, lambda: list(relaxed_descendants(root, control_type)))
+
+
 def _window_label(window: UIAElement) -> str:
     """Quoted title, or ``<class>`` for windows without one (popups, tool windows)."""
     __tracebackhide__ = True
@@ -575,32 +655,14 @@ def diagnose_not_found(
         descendants = (
             list(diagnostic_elements)
             if diagnostic_elements is not None
-            else relaxed_descendants(root, shared_type)
+            else elements_below(root, shared_type)
             if root is not None
             else []
         )
     except Exception:
         descendants = []
-    infos = [_safe_info(element) for element in descendants]
-    if any(
-        key in {"clr:Name", "wpf:Text", "wpf:NameText"}
-        for alt in expand_alternatives(link)
-        for key, _ in alt.where
-    ):
-        pending = [
-            (index, element, info)
-            for index, (element, info) in enumerate(zip(descendants, infos, strict=True))
-            if isinstance(element, WpfElement)
-            and info is not None
-            and not {"clr:Name", "wpf:Text", "wpf:NameText"} <= dict(info.managed_values).keys()
-        ]
-        enriched = WpfElement.diagnostic_info([(element, info) for _, element, info in pending])
-        for (index, _, _), info in zip(pending, enriched, strict=True):
-            infos[index] = info
-    for order, info in enumerate(infos):
-        element = descendants[order]
-        if info is not None and not info.control_type and isinstance(element, WpfElement):
-            info = replace(info, control_type=element.ref.type.name)
+    for order, element in enumerate(descendants):
+        info = _compared_info(element)
         if info is None or not info.short().strip():
             continue
         score, mismatches = _best_score(link, info)
@@ -609,10 +671,13 @@ def diagnose_not_found(
     # Score first, then how close the name is (so typos rank their intended target high), then
     # document order.
     scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
-    candidates = tuple(
-        Candidate(info, score, mismatches)
-        for score, _, _, info, mismatches in scored[:MAX_CANDIDATES]
-    )
+    shown: list[Candidate] = []
+    for score, _, order, compared, mismatches in scored:
+        if len(shown) == MAX_CANDIDATES:
+            break
+        if (info := _shown_info(descendants[order], compared)) is not None:
+            shown.append(Candidate(info, score, mismatches))
+    candidates = tuple(shown)
     filtered = next(
         (key for key, _ in link.where if key in {"clr:Name", "wpf:Text", "wpf:NameText"}), None
     )

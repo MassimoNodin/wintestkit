@@ -11,7 +11,7 @@ from wintestkit import runtime
 from wintestkit.backends import WpfElement
 from wintestkit.backends import element as backend_element
 from wintestkit.engine import diagnose, resolve
-from wintestkit.errors import ElementNotFoundError
+from wintestkit.errors import ElementNotFoundError, UIAError
 from wintestkit.finders import find_child, from_label
 
 
@@ -137,6 +137,76 @@ def test_missing_cache_keeps_anchored_roots_separate(monkeypatch: Any) -> None:
         assert fake.queries[-1].allow_empty  # the failed link itself was cached
     assert first > 1
     assert costs.walks == 3
+
+
+def _missing_page(monkeypatch: Any, count: int) -> tuple[FakeApp, list[Any]]:
+    boxes = [Node("TextBox", f"text {number}", f"box{number}") for number in range(30)]
+    fake = FakeApp(monkeypatch, Node("MainView", "Main", "", *boxes))
+    root = root_of(fake)
+    return fake, [find_child(root, "WPFControlName", f"bxo{number}") for number in range(count)]
+
+
+def test_elements_missing_from_one_window_are_compared_with_one_listing(monkeypatch: Any) -> None:
+    fake, missing = _missing_page(monkeypatch, 8)
+    reads: list[str] = []
+    read = fake.inspector.read
+
+    def counted(object_id: str, *args: Any, **options: Any) -> Any:
+        reads.append(object_id)
+        return read(object_id, *args, **options)
+
+    monkeypatch.setattr(fake.inspector, "read", counted)
+    with resolve.shared_missing_scopes():
+        for element in missing:
+            with pytest.raises(ElementNotFoundError) as raised:
+                element.resolve_once()
+            # Still explained with the closest elements, as a miss on its own is.
+            assert len(raised.value.diagnostic.candidates) == diagnose.MAX_CANDIDATES
+    assert sum(query.allow_empty for query in fake.queries) == 1
+    assert len(reads) == len(set(reads)) == 30
+
+
+def test_a_miss_nobody_asks_about_costs_its_own_search_only(monkeypatch: Any) -> None:
+    fake, missing = _missing_page(monkeypatch, 1)
+    everywhere = find_child(fake.app, "WPFControlName", "nowhere", 30)
+    with diagnose.quiet_diagnostics():
+        for element in (*missing, everywhere):
+            with pytest.raises(ElementNotFoundError):
+                element.resolve_once()
+    assert not any(query.allow_empty for query in fake.queries)
+
+
+class _Peer:
+    """A UI Automation element that counts how often it is compared."""
+
+    compared = 0
+
+    def __init__(self, runtime_id: str, real: str = "") -> None:
+        self._id, self._real = runtime_id, real or runtime_id
+
+    @property
+    def runtime_id(self) -> str:
+        if self._id == "gone":
+            raise UIAError("gone")
+        return self._id
+
+    def same_as(self, other: _Peer) -> bool:
+        _Peer.compared += 1
+        return self._real == other._real
+
+
+def test_found_elements_are_told_apart_without_comparing_each_pair() -> None:
+    _Peer.compared = 0
+    distinct = resolve._Distinct()
+    peers: list[Any] = [_Peer(f"42.{number}") for number in range(500)]
+    assert all(map(distinct.add, peers))
+    assert not any(map(distinct.add, [_Peer("42.7"), _Peer("42.499")]))
+    assert _Peer.compared == 0
+    # Without an id only a comparison can tell.
+    unnamed: list[Any] = [_Peer("", "a"), _Peer("gone", "b")]
+    assert all(map(distinct.add, unnamed))
+    again: list[Any] = [_Peer("", "a"), _Peer("gone", "b"), _Peer("", "42.7"), _Peer("7", "a")]
+    assert not any(map(distinct.add, again))
 
 
 def test_indexed_miss_avoids_uia(monkeypatch: Any) -> None:
