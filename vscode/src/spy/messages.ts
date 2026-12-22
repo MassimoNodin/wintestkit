@@ -158,6 +158,10 @@ export type SpyResponse =
       errors?: DefinitionError[];
       pageCount?: number;
       appRunning?: boolean;
+      /** Definitions the server hasn't checked yet. */
+      pending?: number;
+      /** The rest are still being checked; another message follows. */
+      checking?: boolean;
       reason?: string;
     }
   | {

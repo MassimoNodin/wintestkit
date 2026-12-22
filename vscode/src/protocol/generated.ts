@@ -2840,6 +2840,10 @@ export interface InspectDefinitionsResult {
   errors: DefinitionError[];
   pageCount: number;
   appRunning?: boolean;
+  /**
+   * Definitions not checked before the time ran out. Asking again for the same node goes on from there.
+   */
+  pending: number;
 }
 /**
  * Draws the box of one outlined object heavier than the others, or of none without nodeId. inspect.hideParents ends it.

@@ -1148,13 +1148,14 @@ def test_wpf_coverage_definitions_and_suggestion(
     monkeypatch.setattr(server, "_app", lambda *args: object())
 
     class FakeCoverage:
-        def covered_nodes(self, app: Any, nodes: Any) -> Any:
+        def covered_nodes(self, app: Any, nodes: Any, *, elements: Any) -> Any:
+            assert set(elements) == set(nodes)
             return {
                 "covered": {key: {"count": 1, "first": "Page.button"} for key in nodes},
                 "pending": [],
             }
 
-        def definitions_of(self, app: Any, node_id: str, node_info: Any) -> Any:
+        def definitions_of(self, app: Any, node_id: str, node_info: Any, *, node: Any) -> Any:
             return {
                 "definitions": [node_id] if node_id == "1.2" else [],
                 "errors": [],
@@ -2162,7 +2163,10 @@ def test_coverage_maps_many_wpf_nodes_in_one_call(
         server,
         "_coverage",
         lambda: SimpleNamespace(
-            covered_nodes=lambda app, infos: {"covered": {key: {} for key in infos}, "pending": []}
+            covered_nodes=lambda app, infos, elements: {
+                "covered": {key: {} for key in elements},
+                "pending": [],
+            }
         ),
     )
     result = request(server, output, "inspect.coverage", {"nodeIds": [str(i) for i in range(43)]})[

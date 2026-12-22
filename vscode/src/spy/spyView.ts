@@ -2527,29 +2527,43 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.definitionTargets = [];
     this.post({ type: "definitions", nodeId, state: "loading" });
     try {
-      const response = await this.pickedCall(client, nodeId, (id) => client.request<InspectDefinitionsResult>("inspect.definitions", { nodeId: id }));
-      nodeId = response.nodeId;
-      const result = response.value;
-      if (nodeId !== this.selectedNodeId || client !== this.client) return;
-      if (!result) {
-        this.post({
-          type: "definitions",
-          nodeId,
-          state: "unavailable",
-          reason: "The automation server returned no definitions.",
-        });
-        return;
+      // The server answers within a few seconds however many pages there are, and says how many
+      // definitions it hasn't checked yet. Ask again for those until none are left or it gets no further.
+      for (let left = Infinity, shown = 0; ;) {
+        const response = await this.pickedCall(client, nodeId, (id) => client.request<InspectDefinitionsResult>("inspect.definitions", { nodeId: id }));
+        nodeId = response.nodeId;
+        const result = response.value;
+        if (nodeId !== this.selectedNodeId || client !== this.client) return;
+        if (!result) {
+          this.post({
+            type: "definitions",
+            nodeId,
+            state: "unavailable",
+            reason: "The automation server returned no definitions.",
+          });
+          return;
+        }
+        const checking = result.pending > 0 && result.pending < left;
+        // What was found so far shows at once, and is drawn again only when more was found.
+        if (!checking || result.definitions.length !== shown) {
+          this.definitionTargets = result.definitions;
+          this.post({
+            type: "definitions",
+            nodeId,
+            state: "ready",
+            definitions: result.definitions,
+            errors: result.errors,
+            pageCount: result.pageCount,
+            appRunning: result.appRunning,
+            pending: result.pending,
+            checking,
+          });
+        }
+        // A newer selection of the same object has its own load, which goes on from here.
+        if (!checking || !current()) return;
+        left = result.pending;
+        shown = result.definitions.length;
       }
-      this.definitionTargets = result.definitions;
-      this.post({
-        type: "definitions",
-        nodeId,
-        state: "ready",
-        definitions: result.definitions,
-        errors: result.errors,
-        pageCount: result.pageCount,
-        appRunning: result.appRunning,
-      });
     } catch (error) {
       if (!current()) return;
       this.log.error(String(error));

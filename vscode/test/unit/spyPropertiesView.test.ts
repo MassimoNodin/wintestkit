@@ -3027,6 +3027,12 @@ describe("One home for the selected object", () => {
     expect(view.text("#definitions-note")).toBe("No pages");
     view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [], errors: [{ message: "bad" }], pageCount: 3 });
     expect(view.text("#definitions-status")).toBe("Not defined in any page. Couldn't read 1 page file.");
+    view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [], errors: [], pageCount: 3, pending: 5, checking: true });
+    expect(view.text("#definitions-status")).toBe("Checking your pages…");
+    expect(view.text("#definitions-note")).toBe("Checking…");
+    view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [], errors: [], pageCount: 3, pending: 5, checking: false });
+    expect(view.text("#definitions-status")).toBe("Some pages couldn't be checked in time.");
+    expect(view.text("#definitions-note")).toBe("Not checked");
     view.send({ type: "definitions", nodeId: "presenter", state: "ready", definitions: [], errors: [], pageCount: 3, appRunning: false });
     expect(view.text("#definitions-status")).toBe("Page definitions are only checked for Fixture and its companion processes. Start Fixture to check them.");
     // A stale answer for another object changes nothing.

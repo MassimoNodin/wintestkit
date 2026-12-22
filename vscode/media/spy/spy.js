@@ -613,13 +613,16 @@
     const none = !(message.definitions || []).length;
     const stopped = none && (message.appRunning ?? appState?.appRunning) === false;
     const noPages = none && !stopped && message.pageCount === 0 && !errors.length;
-    if (none)
+    const unchecked = !stopped && message.pending > 0;
+    if (message.checking) parts.push("Checking your pages\u2026");
+    else if (unchecked) parts.push("Some pages couldn't be checked in time.");
+    else if (none)
       parts.push(stopped ? "Page definitions are only checked for " + configuredApp() + " and its companion processes. Start " + configuredApp() + " to check them." : noPages ? "This project has no pages." : "Not defined in any page.");
     if (errors.length) parts.push("Couldn't read " + errors.length + " page file" + (errors.length === 1 ? "" : "s") + ".");
     definitionsStatus(parts.join(" "), errors.map((error) => error.message).join("\n"));
     // Distinct files, not references; or what the group would say when opened.
-    note.textContent = files.size ? String(files.size) : stopped ? "" : noPages ? "No pages" : "Not defined";
-    settleDisclosure("definitions", (files.size > 0 && wideSheet()) || errors.length > 0 || stopped);
+    note.textContent = files.size ? String(files.size) : stopped ? "" : message.checking ? "Checking\u2026" : unchecked ? "Not checked" : noPages ? "No pages" : "Not defined";
+    settleDisclosure("definitions", (files.size > 0 && wideSheet()) || errors.length > 0 || stopped || (unchecked && !message.checking));
   };
   const progress = (message) => {
     if (message.done) {

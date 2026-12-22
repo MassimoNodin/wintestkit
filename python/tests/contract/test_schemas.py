@@ -415,6 +415,7 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             ],
             "errors": [{"file": "C:/wtk/pages/broken.py", "message": "cannot import broken.py"}],
             "pageCount": 3,
+            "pending": 0,
         },
         "NodeCoverage": {"count": 1, "bindingCount": 2, "first": "MainPage.sign_in"},
         "InspectCoverageParams": {"nodeIds": [node["nodeId"]]},

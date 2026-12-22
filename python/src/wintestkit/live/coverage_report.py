@@ -33,12 +33,13 @@ import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from heapq import merge
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from wintestkit import runtime
 from wintestkit.backends.element import WpfElement
-from wintestkit.coverage import DEFAULT_EVALUATE_SECONDS, Coverage, Evaluation
+from wintestkit.coverage import DEFAULT_EVALUATE_SECONDS, CandidateMatch, Coverage, Evaluation
 from wintestkit.engine.diagnose import quiet_diagnostics
 from wintestkit.engine.locator import match_value
 from wintestkit.engine.resolve import resolve_window
@@ -328,8 +329,10 @@ def coverage_report(
             app, [query for query in queries if query is not None], max_seconds=max_seconds
         )
         root = coverage.cfg.root.resolve()
-        static, blind = _static_evidence(inventory, coverage, batch.revision, batch.errors, root)
+        found, blind = _static_evidence(inventory, coverage, batch.revision, batch.errors, root)
+        static = _StaticIndex(found)
         evaluations = iter(batch.nodes)
+        shared: dict[int, _Doubts] = {}  # by the tuple the nodes share
         classified: list[CoverageNode] = []
         pending: set[str] = set()
         for position, (node, query) in enumerate(zip(nodes, queries, strict=True)):
@@ -344,10 +347,14 @@ def coverage_report(
                 )
                 continue
             evaluation = next(evaluations)
+            doubts = shared.get(id(evaluation.common))
+            if doubts is None:
+                doubts = shared[id(evaluation.common)] = _doubts(evaluation.common, root)
+                pending.update(doubts.pending)
             pending.update(
                 str(item.match["id"]) for item in evaluation.candidates if item.reason == "pending"
             )
-            classified.append(_classify(node, query[1], evaluation, static, blind, root))
+            classified.append(_classify(node, query[1], evaluation, doubts, static, blind, root))
     page_errors = tuple(
         {
             "file": project_path(error.get("file", ""), root),
@@ -734,45 +741,104 @@ def _static_fits(binding: Binding, info: ElementInfo) -> bool:
     return identified
 
 
+def _identifiers(window: bool) -> tuple[str, str]:
+    """The keys of a locator that name one control: its id and its name."""
+    return "automationId", "title" if window else "name"
+
+
+class _StaticIndex:
+    """The offline bindings by the literal id or name they need (only those can name a control)."""
+
+    def __init__(self, items: Sequence[_Static]) -> None:
+        self._items = items
+        self._literal: dict[tuple[Any, ...], list[int]] = {}
+        self._patterns: dict[bool, list[int]] = {True: [], False: []}
+        for position, item in enumerate(items):
+            locator = item.binding.locator
+            for window in (True, False):
+                inner: Any = locator.get("window")
+                source = cast(
+                    "Mapping[str, Any]", inner if window and isinstance(inner, Mapping) else locator
+                )
+                wanted = [(key, source.get(key)) for key in _identifiers(window)]
+                literal = next((one for one in wanted if isinstance(one[1], str)), None)
+                if literal is not None:
+                    self._literal.setdefault((window, *literal), []).append(position)
+                elif any(value is not None for _, value in wanted):
+                    self._patterns[window].append(position)
+
+    def fitting(self, info: ElementInfo) -> list[_Static]:
+        window = info.control_type == "Window"
+        near = list(self._patterns[window])
+        for key, value in zip(_identifiers(window), (info.automation_id, info.name), strict=True):
+            near += self._literal.get((window, key, value), ())
+        items = (self._items[position] for position in sorted(near))
+        return [item for item in items if _static_fits(item.binding, info)]
+
+
+@dataclass(frozen=True)
+class _Doubts:
+    """What the definitions that would fit any control leave open at each of them."""
+
+    reasons: frozenset[str]
+    #: Ids of the definitions still to be resolved.
+    pending: frozenset[str]
+    #: The first few of them, in listing order.
+    blocked: tuple[tuple[tuple[Any, ...], dict[str, Any]], ...]
+
+
+def _doubts(common: Sequence[CandidateMatch], root: Path) -> _Doubts:
+    return _Doubts(
+        frozenset(item.reason for item in common),
+        frozenset(str(item.match["id"]) for item in common if item.reason == "pending"),
+        tuple((item.order(), _related(item, root)) for item in common[:MAX_RELATED]),
+    )
+
+
+def _related(item: CandidateMatch, root: Path) -> dict[str, Any]:
+    return {
+        "id": _definition_id(str(item.match["id"]), root),
+        "reason": item.reason,
+        "source": "catalogue",
+        "file": project_path(str(item.match["file"]), root),
+        "line": item.match["line"],
+        "paths": [_binding(one, root)["target"] for one in item.match["bindings"][:3]],
+    }
+
+
 def _classify(
     node: InspectedNode,
     info: ElementInfo,
     evaluation: Evaluation,
-    static: Sequence[_Static],
+    doubts: _Doubts,
+    static: _StaticIndex,
     blind: bool,
     root: Path,
 ) -> CoverageNode:
     definitions = _definitions(evaluation.exact, root)
-    fitting = [item for item in static if _static_fits(item.binding, info)]
-    reasons = {item.reason for item in evaluation.candidates}
+    reasons = doubts.reasons.union(item.reason for item in evaluation.candidates)
     complete = not reasons & {"pending", "error", "unavailable"}
     if definitions:
         return CoverageNode(node, "covered", definitions, definitions_complete=complete)
     partial: list[dict[str, Any]] = []
-    blocked: list[dict[str, Any]] = []
+    doubted: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     other: list[dict[str, Any]] = []
     for item in evaluation.candidates:
         tied = bool(_IDENTIFYING & set(item.fit))
-        entry: dict[str, Any] = {
-            "id": _definition_id(str(item.match["id"]), root),
-            "reason": item.reason,
-            "source": "catalogue",
-            "file": project_path(str(item.match["file"]), root),
-            "line": item.match["line"],
-            "paths": [_binding(one, root)["target"] for one in item.match["bindings"][:3]],
-        }
+        entry = _related(item, root)
         unchecked = item.reason in ("pending", "unavailable", "error") or (
             item.reason == "ambiguous" and item.contains_node is None
         )
         if unchecked or (tied and item.reason in ("root-unresolved", "window-unresolved")):
-            blocked.append(entry)
+            doubted.append((item.order(), entry))
         elif (item.reason == "ambiguous" and item.contains_node) or (
             item.reason == "type-mismatch" and tied
         ):
             partial.append(entry)
         elif tied:
             other.append(entry)
-    partial.extend(dict(item.entry) for item in fitting)
+    partial.extend(dict(item.entry) for item in static.fitting(info))
+    blocked = [entry for _, entry in merge(doubted, doubts.blocked, key=lambda one: one[0])]
     category: Category
     if "pending" in reasons:
         category = "pending"

@@ -975,9 +975,14 @@
           "items": { "$ref": "rpc.schema.json#/$defs/DefinitionError" }
         },
         "pageCount": { "type": "integer", "minimum": 0 },
-        "appRunning": { "type": "boolean" }
+        "appRunning": { "type": "boolean" },
+        "pending": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Definitions not checked before the time ran out. Asking again for the same node goes on from there."
+        }
       },
-      "required": ["definitions", "errors", "pageCount"],
+      "required": ["definitions", "errors", "pageCount", "pending"],
       "additionalProperties": false
     },
     "NodeCoverage": {

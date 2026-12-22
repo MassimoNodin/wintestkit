@@ -25,14 +25,24 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wintestkit import runtime
+from wintestkit.binding_index import (
+    BindingIndex,
+    Facts,
+    Paths,
+    Prefilter,
+    prefilter,
+    read_facts,
+)
+from wintestkit.discovery import collector_paused
 from wintestkit.engine.diagnose import quiet_diagnostics
-from wintestkit.engine.locator import Locator, WindowLocator, match_value
+from wintestkit.engine.resolve import shared_missing_scopes
 from wintestkit.errors import (
     ElementTypeError,
     InspectorUnavailableError,
@@ -58,71 +68,16 @@ MAX_PAGES_LISTED = 5
 MAX_BINDINGS_LISTED = 200
 #: Wall-clock budget of one :meth:`Coverage.evaluate` call (resolving definitions, not importing).
 DEFAULT_EVALUATE_SECONDS = 10.0
+#: Wall-clock budget of one :meth:`Coverage.definitions_of` call.
+DEFAULT_DEFINITIONS_SECONDS = 4.0
+#: The own values of this many controls are read in about the time of one search of a window.
+READS_PER_SEARCH = 32
 #: A cached resolution is trusted this long (seconds) before its controls are probed again.
 PROBE_INTERVAL = 1.0
 #: Controls kept per resolution to probe later; the id set itself always holds every id.
 TRACKED_ELEMENTS = 8
 #: Longest diagnostic message kept for a definition that did not resolve.
 MAX_MESSAGE_CHARS = 200
-
-
-@dataclass(frozen=True)
-class _Prefilter:
-    """The properties of a definition's final link that the node's own properties must satisfy.
-
-    ``None`` fields are unconstrained. ``item`` locators (grid rows and cells) resolve to an element
-    other than the one the link matches, so they are never filtered.
-    """
-
-    automation_id: Any = None
-    name: Any = None
-    class_name: Any = None
-    control_type: str | None = None
-    unfiltered: bool = False
-
-    def fit(self) -> tuple[str, ...]:
-        """The names of the properties this filter constrains (none for an unfiltered one)."""
-        if self.unfiltered:
-            return ()
-        return tuple(
-            name
-            for name, value in (
-                ("automationId", self.automation_id),
-                ("name", self.name),
-                ("className", self.class_name),
-                ("controlType", self.control_type),
-            )
-            if value is not None
-        )
-
-    def accepts(self, info: ElementInfo) -> bool:
-        if self.unfiltered:
-            return True
-        return (
-            (self.control_type is None or info.control_type == self.control_type)
-            and (self.automation_id is None or match_value(self.automation_id, info.automation_id))
-            and (self.name is None or match_value(self.name, info.name))
-            and (self.class_name is None or match_value(self.class_name, info.class_name))
-        )
-
-
-def _prefilter(locator: Locator | WindowLocator, *, window: bool) -> _Prefilter:
-    if window:
-        assert isinstance(locator, WindowLocator)
-        return _Prefilter(
-            automation_id=locator.automation_id,
-            name=locator.title,
-            class_name=locator.class_name,
-            unfiltered=locator.process is not None,
-        )
-    assert isinstance(locator, Locator)
-    return _Prefilter(
-        automation_id=locator.automation_id,
-        name=locator.name,
-        class_name=locator.class_name,
-        control_type=locator.control_type,
-        unfiltered=locator.item is not None,
-    )
 
 
 @dataclass(frozen=True)
@@ -162,7 +117,7 @@ class _Binding:
     override: _Override | None  # the mount keyword that replaces the root (else the window)
     window_override: _Override | None  # the window keyword, when a root override leads
     resolution_key: Any  # equal keys resolve identically, so they share one resolution
-    prefilter: _Prefilter
+    prefilter: Prefilter
 
     @property
     def group_key(self) -> tuple[Any, ...]:
@@ -213,6 +168,17 @@ class Catalogue:
     errors: list[dict[str, str]] = field(default_factory=lambda: list[dict[str, str]]())
     #: Fingerprint of the sources the catalogue was built from (``inventory.source_revision``).
     revision: str = ""
+    #: How to read the WPF properties the definitions ask for.
+    paths: Paths = field(default_factory=lambda: Paths())
+
+    @cached_property
+    def index(self) -> BindingIndex[_Binding]:
+        """The bindings by what they ask of a control (they are complete once this is used)."""
+        return BindingIndex(self.bindings, self.paths)
+
+    @cached_property
+    def page_count(self) -> int:
+        return len({binding.page_class for binding in self.bindings})
 
 
 class _Placeholder:
@@ -290,6 +256,7 @@ class _MountIndex:
         return Path(file).as_posix(), int(range_["start"]["line"]) + 1, range_
 
 
+@lru_cache(maxsize=65536)
 def _normal(file: str) -> str:
     """A key for a file path that ignores case, separators and ``..`` (Windows paths)."""
     return os.path.normcase(os.path.abspath(file))
@@ -376,7 +343,7 @@ class _Scopes:
         return None
 
     def effective(
-        self, chain: list[_Mount], bound: Any, *, window: bool
+        self, chain: list[_Mount], bound: Any, locator: Any, *, window: bool
     ) -> tuple[str | None, _Override | None, _Override | None]:
         """The effective window text and the mount keywords that shape this binding."""
         owner = chain[-1]
@@ -386,7 +353,6 @@ class _Scopes:
                 return None, self._keyword(owner, "window", window_override), None
             return None, None, None
         definition = bound.definition
-        locator = bound.locator
         is_root = definition is root_override or definition is type(owner.page).root
         own_window = getattr(definition, "window", None)
         if own_window is not None and not is_root:
@@ -407,6 +373,7 @@ class _Scopes:
         return text, window_written, None
 
 
+@collector_paused()
 def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
     """Import the project's pages and index every definition reachable from them.
 
@@ -428,25 +395,29 @@ def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
     pages_by_file: dict[Path, dict[str, type]] = {}
     scopes = _Scopes(_MountIndex(discovered.pages))
     with runtime.config_scope(cfg):
-        for file in files:
-            try:
-                pages_by_file[file] = dict(loader.pages_in(file))
-            except TargetError as exc:
-                catalogue.errors.append({"file": file.as_posix(), "message": str(exc)})
+        with loader.batch():
+            for file in files:
+                try:
+                    pages_by_file[file] = dict(loader.pages_in(file))
+                except TargetError as exc:
+                    catalogue.errors.append({"file": file.as_posix(), "message": str(exc)})
         mounted = loader.mounted_components()
         for file, pages in pages_by_file.items():
             for page_name, page_class in pages.items():
                 if page_class in mounted:
                     continue  # reached through the pages that mount it, under dotted paths
+                page_id = f"{_relative(str(file), root)}::{page_name}"
+                page = None
                 for attribute in loader.element_names(page_class):
                     try:
-                        page = page_class(placeholder)
+                        if page is None:
+                            page = page_class(placeholder)
                         chain, bound, mount_only = _bind(page, attribute)
                         definition = bound.definition
                         window = isinstance(bound, BoundWindow)
                         locator = bound.locator
                         window_text, override, window_override = scopes.effective(
-                            chain, bound, window=window
+                            chain, bound, locator, window=window
                         )
                         page_window = None if window else scope_window(chain[-1].page)
                     except Exception:  # a definition that cannot even be bound is not indexable
@@ -457,8 +428,7 @@ def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
                     source = getattr(definition, "source", None)
                     if owner is None or name is None or not source:
                         continue  # nothing declared to open (an undeclared window, say)
-                    file_path = Path(source[0])
-                    rel = _relative(file_path, root)
+                    rel = _relative(source[0], root)
                     definition_id = f"{rel}::{owner.__qualname__}.{name}"
                     kind = (
                         "window"
@@ -473,7 +443,7 @@ def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
                             f"{owner.__qualname__}.{name}",
                             kind,
                             definition,
-                            file_path,
+                            Path(source[0]),
                             int(source[1]),
                             ranges.get(definition_id),
                             override=override if mount_only else None,
@@ -482,7 +452,7 @@ def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
                         _Binding(
                             page_class=page_class,
                             attribute=attribute,
-                            page_id=f"{_relative(file, root)}::{page_name}",
+                            page_id=page_id,
                             page_path=f"{page_name}.{attribute}",
                             definition_id=definition_id,
                             kind=kind,
@@ -497,7 +467,7 @@ def build_catalogue(loader: ModuleLoader, cfg: WtkConfig) -> Catalogue:
                                 type(definition),
                                 getattr(definition, "validate", True),
                             ),
-                            prefilter=_prefilter(locator, window=window),
+                            prefilter=prefilter(locator, window=window, paths=catalogue.paths),
                         )
                     )
     return catalogue
@@ -550,11 +520,17 @@ def _source_revision(root: Path) -> str:
         return ""
 
 
-def _relative(path: Path, root: Path) -> str:
+@lru_cache(maxsize=65536)
+def _relative(file: str, root: Path) -> str:
+    """``file`` relative to ``root`` (posix), or as it is outside it.
+
+    Kept, because every binding asks it of its file and asking the disk where a file really is
+    costs more than all the rest of a binding.
+    """
     try:
-        return path.resolve().relative_to(root).as_posix()
+        return Path(file).resolve().relative_to(root).as_posix()
     except (ValueError, OSError):
-        return path.as_posix()
+        return Path(file).as_posix()
 
 
 # -- why a definition did not resolve --------------------------------------------------------------
@@ -645,6 +621,10 @@ class CandidateMatch:
     #: The properties of the definition that the node satisfies (its evidence for fitting).
     fit: tuple[str, ...] = ()
 
+    def order(self) -> tuple[Any, ...]:
+        """The order candidates are listed in."""
+        return (self.match["file"], self.match["line"], self.match["id"], self.reason)
+
 
 @dataclass(frozen=True)
 class Evaluation:
@@ -655,10 +635,14 @@ class Evaluation:
     counts the candidate bindings the time budget left unresolved: while it is above zero the
     answer is incomplete. ``cached`` is true when some resolution was served from the cache
     rather than made now; ``revision`` and ``epoch`` identify the state the answer is true of.
+
+    ``common`` is only filled by :meth:`Coverage.evaluate_nodes`: the candidates that would fit
+    any control and could not be told (pending, unavailable, failed). Nodes share the tuple.
     """
 
     exact: tuple[dict[str, Any], ...] = ()
     candidates: tuple[CandidateMatch, ...] = ()
+    common: tuple[CandidateMatch, ...] = ()
     considered: int = 0
     total: int = 0
     pending: int = 0
@@ -695,9 +679,10 @@ class BatchEvaluation:
 
 
 @dataclass
-class _Shared:
-    """What the scans of one batch share, so each definition is probed and listed only once."""
+class _Pass:
+    """One evaluation of one or more controls: each definition is probed and listed only once."""
 
+    deadline: float
     #: Resolution keys already resolved or probed.
     seen: set[Any] = field(default_factory=lambda: set[Any]())
     #: Projected matches, by the bindings they were built from.
@@ -708,6 +693,33 @@ class _Shared:
     listed: dict[Any, tuple[Any, ...] | None] = field(
         default_factory=lambda: dict[Any, tuple[Any, ...] | None]()
     )
+    #: When the oldest resolution served from the cache was made.
+    oldest: float | None = None
+
+
+#: One control to evaluate: its runtime id, its properties and the live control.
+_Node = tuple[str, "ElementInfo", Any]
+
+
+class _Tally:
+    """Collects what became of the bindings that may be one control (see :class:`Evaluation`)."""
+
+    def __init__(self) -> None:
+        self.exact: dict[Any, list[_Binding]] = {}
+        self.other: dict[Any, tuple[str, list[_Binding], Failure | None, int | None]] = {}
+        self.contains: dict[Any, bool | None] = {}
+        self.pending = 0
+
+    def hit(self, binding: _Binding) -> None:
+        self.exact.setdefault(binding.group_key, []).append(binding)
+
+    def miss(
+        self, binding: _Binding, reason: str, failure: Failure | None, count: int | None
+    ) -> Any:
+        slot = (binding.group_key, reason)
+        self.other.setdefault(slot, (reason, [], failure, count))[1].append(binding)
+        self.pending += reason == "pending"
+        return slot
 
 
 class Coverage:
@@ -728,6 +740,10 @@ class Coverage:
         self._failures: dict[Any, Failure] = {}
         self._resolved_at: dict[Any, float] = {}
         self._probed: dict[Any, float] = {}
+        #: The WPF property values of the controls :meth:`covered_nodes` was asked about.
+        self._facts: dict[str, Facts] = {}
+        #: What a :meth:`definitions_of` that ran out of time has resolved, and for which control.
+        self._unfinished: tuple[str, set[Any]] | None = None
         #: Incremented whenever resolutions are discarded; part of the state a result is true of.
         self._resolution_generation = 0
 
@@ -747,6 +763,8 @@ class Coverage:
         self._failures.clear()
         self._resolved_at.clear()
         self._probed.clear()
+        self._facts.clear()
+        self._unfinished = None
         self._resolution_generation += 1
 
     def _ensure_fresh(self, app: Any, *, sources: bool = False) -> None:
@@ -858,13 +876,21 @@ class Coverage:
 
     # -- queries --------------------------------------------------------------------------------
 
-    def _candidates(self, info: ElementInfo, kinds: tuple[str, ...]) -> list[_Binding]:
+    def _asks(self, nodes: int) -> bool:
+        """Whether to ask each of ``nodes`` controls for its own WPF property values.
+
+        A definition that asks for one costs a search of the whole window unless the controls'
+        own values rule it out, and reading those costs a request for every few controls.
+        """
         assert self.catalogue is not None
-        return [
-            binding
-            for binding in self.catalogue.bindings
-            if binding.kind in kinds and binding.prefilter.accepts(info)
-        ]
+        limit = nodes / READS_PER_SEARCH
+        unresolved: set[Any] = set()
+        for binding in self.catalogue.index.managed():
+            if binding.resolution_key not in self._resolved:
+                unresolved.add(binding.resolution_key)
+                if len(unresolved) > limit:
+                    return True
+        return False
 
     @staticmethod
     def _kinds(info: ElementInfo) -> tuple[str, ...]:
@@ -878,42 +904,67 @@ class Coverage:
             )
         )
 
-    def definitions_of(self, app: Any, node_id: str, info: ElementInfo) -> dict[str, Any]:
+    def definitions_of(
+        self,
+        app: Any,
+        node_id: str,
+        info: ElementInfo,
+        *,
+        node: Any = None,
+        max_seconds: float = DEFAULT_DEFINITIONS_SECONDS,
+    ) -> dict[str, Any]:
         """Every definition that resolves to exactly ``node_id`` in the current epoch.
 
         Only the bindings whose own resolution is the node are projected. Paths join one match only
         when they reach the same declaration with the same effective scope and locator, so a
         match's ``locator`` is true of every path it lists.
+
+        ``node`` is the live control, whose own values rule most definitions out. No definition is
+        resolved after ``max_seconds``: ``pending`` counts the ones left, and asking again for the
+        same control goes on from there.
         """
         with runtime.config_scope(self.cfg):
             snapshot = _SnapshotApp(app) if app is not None else None
             self._ensure_fresh(snapshot)
             assert self.catalogue is not None
-            if app is None:
-                return {
-                    "definitions": [],
-                    "errors": self.catalogue.errors,
-                    "pageCount": len({entry.page_class for entry in self.catalogue.bindings}),
-                    "appRunning": False,
-                }
-            fresh: dict[Any, frozenset[str]] = {}
+            catalogue = self.catalogue
             grouped: dict[tuple[Any, ...], list[_Binding]] = {}
-            for binding in self._candidates(info, self._kinds(info)):
-                key = binding.resolution_key
-                if key not in fresh:
-                    fresh[key] = self._ids(snapshot, binding, misses_expire=True)
-                if node_id in fresh[key]:
-                    grouped.setdefault(binding.group_key, []).append(binding)
+            pending: set[Any] = set()
+            if app is not None:
+                deadline = time.monotonic() + max_seconds
+                resumed = self._unfinished is not None and self._unfinished[0] == node_id
+                settled = self._unfinished[1] if resumed and self._unfinished else set[Any]()
+                facts = self._facts_of(info, node, deadline)
+                with shared_missing_scopes():
+                    for binding in catalogue.index.possible(info, self._kinds(info), facts):
+                        key = binding.resolution_key
+                        if key not in settled or key not in self._resolved:
+                            if key in pending:
+                                continue
+                            if not self._usable(key, misses_expire=True):
+                                if time.monotonic() >= deadline:
+                                    pending.add(key)
+                                    continue
+                                self._ids(snapshot, binding, misses_expire=True)
+                            settled.add(key)
+                        if node_id in self._resolved[key]:
+                            grouped.setdefault(binding.group_key, []).append(binding)
+                self._unfinished = (node_id, settled) if pending else None
             matches = [
-                self._match(self.catalogue.definitions[members[0].definition_id], members)
+                self._match(catalogue.definitions[members[0].definition_id], members)
                 for members in grouped.values()
             ]
             return {
                 "definitions": sorted(matches, key=lambda m: (m["file"], m["line"], m["id"])),
-                "errors": self.catalogue.errors,
-                "pageCount": len({binding.page_class for binding in self.catalogue.bindings}),
-                "appRunning": True,
+                "errors": catalogue.errors,
+                "pageCount": catalogue.page_count,
+                "appRunning": app is not None,
+                "pending": len(pending),
             }
+
+    def _facts_of(self, info: ElementInfo, node: Any, deadline: float) -> Facts:
+        assert self.catalogue is not None
+        return read_facts([(info, node)], self.catalogue.paths, deadline)[0]
 
     def evaluate(
         self,
@@ -939,7 +990,6 @@ class Coverage:
             self._ensure_fresh(snapshot, sources=True)
             assert self.catalogue is not None
             catalogue = self.catalogue
-            page_count = len({binding.page_class for binding in catalogue.bindings})
             if app is None:
                 return Evaluation(
                     total=len(catalogue.bindings),
@@ -948,16 +998,21 @@ class Coverage:
                     revision=catalogue.revision,
                     generation=self._generation,
                     epoch=self.epoch_token(),
-                    page_count=page_count,
+                    page_count=catalogue.page_count,
                 )
             if fresh:
                 self._forget()
             self._made.clear()
             mark = self._resolution_generation
 
+            facts = self._facts_of(info, node, time.monotonic() + max_seconds)
+            possible = catalogue.index.possible(info, self._kinds(info), facts)
+
             def scan() -> Evaluation:
-                deadline = time.monotonic() + max_seconds
-                return self._scan(snapshot, node_id, info, node, deadline, page_count, _Shared())
+                run = _Pass(time.monotonic() + max_seconds)
+                with shared_missing_scopes():
+                    tally = self._scan(snapshot, node_id, node, possible, run)
+                return self._evaluation(tally, len(possible), run)
 
             result = scan()
             if self._resolution_generation != mark:
@@ -993,18 +1048,14 @@ class Coverage:
                     revision=catalogue.revision,
                     epoch=self.epoch_token(),
                 )
-            page_count = len({binding.page_class for binding in catalogue.bindings})
             if fresh:
                 self._forget()
 
             def scan_all() -> tuple[Evaluation, ...]:
                 self._made.clear()
-                shared = _Shared()
-                deadline = time.monotonic() + max_seconds
-                return tuple(
-                    self._scan(snapshot, node_id, info, node, deadline, page_count, shared)
-                    for node_id, info, node in nodes
-                )
+                run = _Pass(time.monotonic() + max_seconds)
+                with shared_missing_scopes():
+                    return self._scan_all(snapshot, nodes, run)
 
             mark = self._resolution_generation
             found = scan_all()
@@ -1018,107 +1069,184 @@ class Coverage:
                 epoch=self.epoch_token(),
             )
 
+    def _settle(self, app: Any, binding: _Binding, run: _Pass) -> bool:
+        """Resolve ``binding`` unless that is still known; ``False`` when no time is left to."""
+        key = binding.resolution_key
+        if key in run.seen and key in self._resolved:
+            return True  # resolved or probed earlier in this pass
+        if self._usable(key, force=True, misses_expire=True):
+            stamp = self._resolved_at.get(key)
+            if stamp is not None and key not in self._made:
+                run.oldest = stamp if run.oldest is None else min(run.oldest, stamp)
+        elif time.monotonic() >= run.deadline:
+            return False
+        else:
+            self._resolved.pop(key, None)  # an expired miss is resolved again
+            self._ids(app, binding)
+        run.seen.add(key)
+        return True
+
+    def _outcome(self, key: Any) -> tuple[str, Failure | None, int | None]:
+        """What a resolution says about a control it did not find: reason, failure and count."""
+        ids = self._resolved[key]
+        failure = self._failures.get(key)
+        if ids:
+            return "resolved-elsewhere", None, len(ids)
+        if failure is not None:
+            return failure.kind, failure, failure.match_count
+        return "unresolved", None, None
+
+    def _matched(self, app: Any, binding: _Binding, run: _Pass) -> tuple[Any, ...] | None:
+        """The controls an ambiguous definition matches, listed once in a pass."""
+        key = binding.resolution_key
+        if key not in run.listed:
+            run.listed[key] = self._ambiguous_matches(app, binding)
+        return run.listed[key]
+
     def _scan(
+        self, app: Any, node_id: str, node: Any, bindings: Iterable[_Binding], run: _Pass
+    ) -> _Tally:
+        """What became of each of ``bindings`` for one control."""
+        tally = _Tally()
+        for binding in bindings:
+            if not self._settle(app, binding, run):
+                tally.miss(binding, "pending", None, None)
+                continue
+            key = binding.resolution_key
+            if self._is_node(key, node_id, node):
+                tally.hit(binding)
+                continue
+            reason, failure, count = self._outcome(key)
+            slot = tally.miss(binding, reason, failure, count)
+            if reason == "ambiguous" and slot not in tally.contains:
+                found = self._matched(app, binding, run)
+                tally.contains[slot] = self._contains(found, node_id, node)
+        return tally
+
+    def _scan_all(self, app: Any, nodes: Sequence[_Node], run: _Pass) -> tuple[Evaluation, ...]:
+        """:meth:`_scan` for many controls, without comparing each of them with each definition.
+
+        A control meets only the definitions its own values speak for. The others fit every
+        control alike: each is resolved once and handed to the controls it found.
+        """
+        assert self.catalogue is not None
+        index = self.catalogue.index
+        asks = self._asks(len(nodes))
+        asked = [(info, node if asks else None) for _, info, node in nodes]
+        facts = read_facts(asked, self.catalogue.paths, run.deadline)
+        tallies: list[_Tally] = []
+        considered: list[int] = []
+        alike: dict[tuple[tuple[str, ...], frozenset[str]], list[int]] = {}
+        for place, ((node_id, info, node), known) in enumerate(zip(nodes, facts, strict=True)):
+            kinds = self._kinds(info)
+            told = index.told(info, kinds, known)
+            tallies.append(self._scan(app, node_id, node, told, run))
+            considered.append(len(told))
+            alike.setdefault((kinds, index.unknown(known)), []).append(place)
+        common: list[tuple[CandidateMatch, ...]] = [()] * len(nodes)
+        for (kinds, unknown), places in alike.items():
+            untold = index.untold(kinds, unknown)
+            shared = self._scan_alike(app, untold, _Places(nodes, places), tallies, run)
+            candidates = self._candidates(shared, run)
+            for place in places:
+                common[place] = candidates
+                considered[place] += len(untold)
+                tallies[place].pending += shared.pending
+        return tuple(
+            self._evaluation(tally, count, run, common=candidates)
+            for tally, count, candidates in zip(tallies, considered, common, strict=True)
+        )
+
+    def _scan_alike(
         self,
         app: Any,
-        node_id: str,
-        info: ElementInfo,
-        node: Any,
-        deadline: float,
-        page_count: int,
-        shared: _Shared,
+        bindings: Iterable[_Binding],
+        places: _Places,
+        tallies: Sequence[_Tally],
+        run: _Pass,
+    ) -> _Tally:
+        """Resolve definitions that fit every control and note them at the ones they found.
+
+        Returns what is worth knowing at all the others: that a definition could not be told.
+        """
+        shared = _Tally()
+        for binding in bindings:
+            if not self._settle(app, binding, run):
+                shared.miss(binding, "pending", None, None)
+                continue
+            key = binding.resolution_key
+            hits = places.of(self._resolved[key], self._elements.get(key, ()))
+            for place in hits:
+                tallies[place].hit(binding)
+            reason, failure, count = self._outcome(key)
+            if reason in ("unavailable", "error"):
+                shared.miss(binding, reason, failure, count)
+            elif reason == "ambiguous":
+                found = self._matched(app, binding, run)
+                if found is None:
+                    shared.contains[shared.miss(binding, reason, failure, count)] = None
+                    continue
+                for place in places.of((element.runtime_id for element in found), found):
+                    slot = tallies[place].miss(binding, reason, failure, count)
+                    tallies[place].contains[slot] = True
+        return shared
+
+    def _candidates(self, tally: _Tally, run: _Pass) -> tuple[CandidateMatch, ...]:
+        return tuple(
+            sorted(
+                (
+                    CandidateMatch(
+                        reason,
+                        self._projected(members, run),
+                        failure,
+                        count if reason == "resolved-elsewhere" else None,
+                        tally.contains.get(slot),
+                        members[0].prefilter.fit(),
+                    )
+                    for slot, (reason, members, failure, count) in tally.other.items()
+                ),
+                key=CandidateMatch.order,
+            )
+        )
+
+    def _projected(self, members: list[_Binding], run: _Pass) -> dict[str, Any]:
+        assert self.catalogue is not None
+        built = tuple(id(member) for member in members)
+        if built not in run.matches:
+            declaration = self.catalogue.definitions[members[0].definition_id]
+            run.matches[built] = self._match(declaration, members)
+        return run.matches[built]
+
+    def _evaluation(
+        self,
+        tally: _Tally,
+        considered: int,
+        run: _Pass,
+        *,
+        common: tuple[CandidateMatch, ...] = (),
     ) -> Evaluation:
         assert self.catalogue is not None
         catalogue = self.catalogue
-        exact: dict[tuple[Any, ...], list[_Binding]] = {}
-        other: dict[tuple[Any, ...], tuple[str, list[_Binding], Failure | None, int | None]] = {}
-        contains: dict[tuple[Any, ...], bool | None] = {}
-        considered = 0
-        pending = 0
-        cached = False
-        oldest: float | None = None
-        seen = shared.seen
-        for binding in self._candidates(info, self._kinds(info)):
-            considered += 1
-            key = binding.resolution_key
-            if key in seen and key in self._resolved:
-                pass  # resolved or probed earlier in this pass
-            elif self._usable(key, force=True, misses_expire=True):
-                stamp = self._resolved_at.get(key)
-                if stamp is not None and key not in self._made:
-                    cached = True
-                    oldest = stamp if oldest is None else min(oldest, stamp)
-                seen.add(key)
-            elif time.monotonic() >= deadline:
-                pending += 1
-                group = other.setdefault(
-                    (binding.group_key, "pending"), ("pending", [], None, None)
-                )
-                group[1].append(binding)
-                continue
-            else:
-                self._resolved.pop(key, None)  # an expired miss is resolved again
-                self._ids(app, binding)
-                seen.add(key)
-            if self._is_node(key, node_id, node):
-                exact.setdefault(binding.group_key, []).append(binding)
-                continue
-            ids = self._resolved[key]
-            failure = self._failures.get(key)
-            if ids:
-                reason, count = "resolved-elsewhere", len(ids)
-            elif failure is not None:
-                reason, count = failure.kind, failure.match_count
-            else:
-                reason, count = "unresolved", None
-            slot = (binding.group_key, reason)
-            group = other.setdefault(slot, (reason, [], failure if not ids else None, count))
-            group[1].append(binding)
-            if reason == "ambiguous" and slot not in contains:
-                if key not in shared.listed:
-                    shared.listed[key] = self._ambiguous_matches(app, binding)
-                contains[slot] = self._contains(shared.listed[key], node_id, node)
-
-        def projected(members: list[_Binding]) -> dict[str, Any]:
-            built = tuple(id(member) for member in members)
-            if built not in shared.matches:
-                declaration = catalogue.definitions[members[0].definition_id]
-                shared.matches[built] = self._match(declaration, members)
-            return shared.matches[built]
-
-        exact_matches = sorted(
-            (projected(members) for members in exact.values()),
+        exact = sorted(
+            (self._projected(members, run) for members in tally.exact.values()),
             key=lambda m: (m["file"], m["line"], m["id"]),
         )
-        candidates = sorted(
-            (
-                CandidateMatch(
-                    reason,
-                    projected(members),
-                    failure,
-                    count if reason == "resolved-elsewhere" else None,
-                    contains.get(slot),
-                    members[0].prefilter.fit(),
-                )
-                for slot, (reason, members, failure, count) in other.items()
-            ),
-            key=lambda c: (c.match["file"], c.match["line"], c.match["id"], c.reason),
-        )
         return Evaluation(
-            exact=tuple(exact_matches),
-            candidates=tuple(candidates),
+            exact=tuple(exact),
+            candidates=self._candidates(tally, run),
+            common=common,
             considered=considered,
             total=len(catalogue.bindings),
-            pending=pending,
+            pending=tally.pending,
             errors=tuple(catalogue.errors),
             app_running=True,
-            cached=cached,
-            cache_age=None if oldest is None else max(0.0, time.time() - oldest),
+            cached=run.oldest is not None,
+            cache_age=None if run.oldest is None else max(0.0, time.time() - run.oldest),
             revision=catalogue.revision,
             generation=self._generation,
             epoch=self.epoch_token(),
             resolutions=len(self._resolved),
-            page_count=page_count,
+            page_count=catalogue.page_count,
         )
 
     def _is_node(self, key: Any, node_id: str, node: Any) -> bool:
@@ -1207,11 +1335,14 @@ class Coverage:
         app: Any,
         nodes: dict[str, ElementInfo],
         budget: float = DEFAULT_BUDGET_SECONDS,
+        *,
+        elements: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         """For each node id, how many definitions resolve to it, resolving as little as possible.
 
         ``count`` is the distinct declarations and ``bindingCount`` the accessible paths whose own
-        resolution is the node; a path that resolves elsewhere is not counted.
+        resolution is the node; a path that resolves elsewhere is not counted. ``elements`` holds
+        the live controls, whose own values rule most definitions out.
 
         Stops starting new resolutions once ``budget`` seconds are spent; the node ids it could
         not finish are returned as ``pending`` so the caller can ask again.
@@ -1222,32 +1353,85 @@ class Coverage:
             # The budget covers resolving definitions, not importing the pages to index them.
             deadline = time.monotonic() + budget
             assert self.catalogue is not None
-            covered: dict[str, Any] = {}
-            pending: list[str] = []
-            for node_id, info in nodes.items():
-                defined: dict[str, None] = {}  # distinct definitions, in catalogue order
-                bindings = 0
-                complete = True
-                for binding in self._candidates(info, self._kinds(info)):
-                    key = binding.resolution_key
-                    if not self._usable(key):
-                        if time.monotonic() >= deadline:
-                            complete = False
+            index = self.catalogue.index
+            hits: dict[str, list[_Binding]] = {}
+            pending: dict[str, None] = {}
+            alike: dict[tuple[tuple[str, ...], frozenset[str]], list[str]] = {}
+
+            def ids(binding: _Binding) -> frozenset[str] | None:
+                key = binding.resolution_key
+                if not self._usable(key):
+                    if time.monotonic() >= deadline:
+                        return None
+                    self._ids(snapshot, binding)
+                return self._resolved[key]
+
+            new = [node_id for node_id in nodes if node_id not in self._facts]
+            if new and self._asks(len(new)):
+                live = elements or {}
+                asked = [(nodes[node_id], live.get(node_id)) for node_id in new]
+                facts_read = read_facts(asked, index.paths, deadline)
+                in_time = time.monotonic() < deadline
+                self._facts.update(
+                    (node_id, facts)
+                    for node_id, facts in zip(new, facts_read, strict=True)
+                    if facts or in_time  # the others are asked next time
+                )
+            with shared_missing_scopes():
+                for node_id, info in nodes.items():
+                    kinds = self._kinds(info)
+                    facts = self._facts.get(node_id, {})
+                    for binding in index.told(info, kinds, facts):
+                        found = ids(binding)
+                        if found is None:
+                            pending[node_id] = None
+                        elif node_id in found:
+                            hits.setdefault(node_id, []).append(binding)
+                    alike.setdefault((kinds, index.unknown(facts)), []).append(node_id)
+                # The rest fit every control alike: each is resolved once for all of them.
+                for (kinds, unknown), node_ids in alike.items():
+                    wanted = set(node_ids)
+                    for binding in index.untold(kinds, unknown):
+                        found = ids(binding)
+                        if found is None:
+                            pending.update(dict.fromkeys(node_ids))
                             continue
-                        self._ids(snapshot, binding)
-                    if node_id in self._resolved[key]:
-                        defined[binding.definition_id] = None
-                        bindings += 1
-                if defined:
-                    first = self.catalogue.definitions[next(iter(defined))].qualname
-                    covered[node_id] = {
-                        "count": len(defined),
-                        "bindingCount": bindings,
-                        "first": first,
-                    }
-                if not complete:
-                    pending.append(node_id)
-            return {"covered": covered, "pending": pending}
+                        for node_id in found & wanted:
+                            hits.setdefault(node_id, []).append(binding)
+            covered: dict[str, Any] = {}
+            for node_id in nodes:
+                if node_id not in hits:
+                    continue
+                bindings = sorted(hits[node_id], key=index.order)
+                covered[node_id] = {
+                    "count": len({binding.definition_id for binding in bindings}),
+                    "bindingCount": len(bindings),
+                    "first": self.catalogue.definitions[bindings[0].definition_id].qualname,
+                }
+            return {"covered": covered, "pending": [node for node in nodes if node in pending]}
+
+
+class _Places:
+    """Finds the places in a list of controls that a resolution reached."""
+
+    def __init__(self, nodes: Sequence[_Node], places: Iterable[int]) -> None:
+        from wintestkit.backends.element import WpfElement
+
+        self._by_id: dict[str, list[int]] = {}
+        #: A WPF object is recognised by identity: its id text depends on how it was handed out.
+        self._by_object: dict[Any, list[int]] = {}
+        for place in places:
+            node_id, _info, node = nodes[place]
+            self._by_id.setdefault(node_id, []).append(place)
+            if isinstance(node, WpfElement):
+                self._by_object.setdefault(node.identity, []).append(place)
+
+    def of(self, ids: Iterable[str], elements: Iterable[Any]) -> list[int]:
+        found = {place for one in ids for place in self._by_id.get(one, ())}
+        if self._by_object:
+            for element in elements:
+                found.update(self._by_object.get(getattr(element, "identity", None), ()))
+        return sorted(found)
 
 
 # Popup/helper windows that come and go with tooltips and menus must not invalidate resolutions.
