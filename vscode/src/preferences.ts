@@ -101,7 +101,7 @@ export function splitRunArgs(args: readonly string[]): {
 }
 const labels: Partial<Record<PreferenceKey, string>> = {
   "reports.openOnFailure": "Open reports on failure",
-  "spy.readGettersWithoutAsking": "Reading getters without asking",
+  "spy.readGettersWithoutAsking": "Reading property values without asking",
   "spy.showTemplateParts": "Show template parts",
   "spy.showParentBoxes": "Show parent boxes",
   "spy.showRefreshCounts": "Show refresh counts",

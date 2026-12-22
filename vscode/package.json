@@ -266,7 +266,7 @@
       },
       {
         "command": "wintestkit.spy.resetGetterConsent",
-        "title": "Ask Before Spy Reads WPF Getters",
+        "title": "Ask Before Spy Reads Property Values",
         "category": "WinTestKit"
       },
       {

@@ -193,7 +193,8 @@ summary:focus-visible {
     padding: 5px;
 }
 #template-parts[aria-pressed="true"],
-#parent-boxes[aria-pressed="true"] {
+#parent-boxes[aria-pressed="true"],
+#other-apps[aria-pressed="true"] {
     border-color: color-mix(in srgb, var(--vscode-foreground) 45%, transparent);
     background: color-mix(in srgb, var(--vscode-foreground) 16%, transparent);
 }
@@ -206,9 +207,6 @@ summary:focus-visible {
 .toolbar-label {
     color: var(--muted);
     font-size: 12px;
-}
-#other-apps {
-    margin-left: auto;
 }
 #hint {
     margin: 0;

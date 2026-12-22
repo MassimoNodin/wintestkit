@@ -82,9 +82,12 @@ const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty
 /** How long Open Properties waits for the view to be visible and ready before saying it could not open it. */
 const PROPERTIES_OPEN_TIMEOUT_MS = 5000;
 const PROPERTIES_HISTORY_LIMIT = 2000;
+const ELEMENT_GONE = "No preview: this element is gone. Refresh Spy or pick it again.";
+/** What follows in a preview's reason is technical: the view keeps it for the tooltip. The server writes reasons the same way. */
+const PREVIEW_DETAILS = "\nDetails: ";
 // 2 s, 4 s, 8 s, then every 10 s: about two minutes in all.
 const DETAILS_RETRY_LIMIT = 13;
-/** The toolbar label that widens the tree (and the picker) to every app. */
+/** The action that turns on Other apps: the tree and the picker then cover every app. */
 export const SHOW_OTHER_APPS = "Show Other Apps";
 /** Refused Ctrl+Clicks this soon after the last explained one are not explained again. */
 const OUT_OF_SCOPE_QUIET_MS = 1500;
@@ -135,7 +138,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private selectionProject?: string;
   /** Set for the one refresh that follows a change of scope: that is not a reload of the same view. */
   private skipRestore = false;
-  /** Set when toggling Show Other Apps with an object selected: it is selected again if its process is still listed. */
+  /** Set when toggling Other apps with an object selected: it is selected again if its process is still listed. */
   private restoreIfListed = false;
   /** The object the webview shows details for, which a requested locator must belong to. */
   private selectedNodeId?: string;
@@ -316,7 +319,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private async resetGetterConsent(): Promise<void> {
     await this.preferences.set("spy.readGettersWithoutAsking", false);
     this.managedPanel?.revokeConsent();
-    await vscode.window.showInformationMessage("Spy will ask before it reads WPF getters.");
+    await vscode.window.showInformationMessage("Spy will ask before it reads property values.");
   }
   private async viewOptions(): Promise<void> {
     const toggles: Array<{ key: PreferenceKey; label: string }> = [
@@ -325,7 +328,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       { key: "spy.showParentBoxes", label: "Show parent boxes" },
       { key: "spy.markDefinedObjects", label: "Mark objects defined in pages" },
       { key: "spy.showRefreshCounts", label: "Show refresh counts" },
-      { key: "spy.readGettersWithoutAsking", label: "Read WPF getters without asking" },
+      { key: "spy.readGettersWithoutAsking", label: "Read property values without asking" },
     ];
     for (;;) {
       const item = (entry: typeof toggles[number]) => ({ label: `${this.preferences.get(entry.key) ? "$(check)" : "$(circle-large-outline)"} ${entry.label}`, description: this.preferences.scopeOf(entry.key) === "workspace" ? "This workspace" : undefined, key: entry.key });
@@ -341,11 +344,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         const enabled = !this.preferences.get(key);
         if (key === "spy.readGettersWithoutAsking" && enabled) {
           const answer = await vscode.window.showWarningMessage(
-            "Let Spy read WPF getters without asking?",
-            { modal: true, detail: "Getters run application code. They can have side effects or hang the application, and a timeout can't stop a running getter. You can turn this off in Spy View Options." },
-            "Read Without Asking",
+            "Let Spy always read property values?",
+            { modal: true, detail: "Reading a value runs a little of the app's own code. In rare cases that can change something or freeze the app. You can turn this off in Spy View Options." },
+            "Always read values",
           );
-          if (answer !== "Read Without Asking") continue;
+          if (answer !== "Always read values") continue;
         }
         await this.preferences.set(key as "spy.showTemplateParts", enabled);
       } else if ("action" in selection) {
@@ -974,7 +977,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       failed = true;
       if (target === "tree" && error && typeof error === "object") this.treeLoadErrors.add(error);
       if (target === "details" && nodeId && nodeId === this.selectedNodeId) {
-        this.post({ type: "objectPreview", nodeId, reason: error instanceof RpcError && error.code === -32005 ? "No preview: the element is gone." : "No preview: the element could not be read. Try again." });
+        this.post({ type: "objectPreview", nodeId, reason: error instanceof RpcError && error.code === -32005 ? ELEMENT_GONE : "No preview: the element could not be read. Try again." });
       }
       if (isManagedNodeId(nodeId) && this.isStale(error) && !this.recovering && !this.pickedPoint) {
         await this.recoverStale();
@@ -1842,7 +1845,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     const message =
       `Can't pick from ${clicked}: the Spy shows only ${selected}` +
       (refused.appRunning ? "" : stopped) +
-      `. Switch to ${SHOW_OTHER_APPS} to pick from any app.`;
+      `. Turn on Other apps to pick from any app.`;
     const choice = await vscode.window.showWarningMessage(message, SHOW_OTHER_APPS);
     if (choice === SHOW_OTHER_APPS && !this.disposed) await this.setShowOtherApps(true);
   }
@@ -1908,7 +1911,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     try { await this.refresh(); }
     catch (error) {
       const reason = "Inspector recovery failed. Refresh Spy or use Retry: " + (error instanceof Error ? error.message : String(error));
-      if (selected) this.post({ type: "objectPreview", nodeId: selected, reason });
+      if (selected) this.post({ type: "objectPreview", nodeId: selected, reason: "No preview: the connection to the app ended. Refresh Spy." + PREVIEW_DETAILS + reason });
       this.post({ type: "roots", nodes: [] });
       this.post({ type: "error", message: reason });
     } finally { this.recovering = false; this.recoveryProcess = undefined; }
@@ -2495,7 +2498,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     } catch (error) {
       if (!current()) return;
       if (isManagedNodeId(nodeId) && this.isStale(error)) {
-        this.post({ type: "objectPreview", nodeId, reason: "The connection ended. Reconnecting; try again if the selection does not return." });
+        this.post({ type: "objectPreview", nodeId, reason: "No preview: the connection to the app ended. Spy is reconnecting." });
         await this.recoverStale(); return;
       }
       this.log.error(String(error));
@@ -2503,10 +2506,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         type: "objectPreview",
         nodeId,
         reason: error instanceof RpcError && error.code === -32005
-          ? "No preview: the element is gone."
+          ? ELEMENT_GONE
           : error instanceof RpcError && error.code === -32601
-          ? "Previews need a newer wintestkit package in the project's Python environment."
-          : "The preview could not be captured: " + (error instanceof Error ? error.message : String(error)),
+          ? "No preview: it needs a newer wintestkit package. Upgrade it in the WinTestKit side bar."
+          : "No preview: the window couldn't be captured. Check that it's visible and try again." + PREVIEW_DETAILS + (error instanceof Error ? error.message : String(error)),
       });
     }
   }

@@ -8,8 +8,10 @@ import type { MethodMetadata, InspectManagedSpyMethodsResult } from "../protocol
 import { ManagedInspector, MANAGED_INSTALL_HINT } from "./managedSession";
 import { RpcNumber } from "../server/jsonrpc";
 
+const READ_VALUES = "Read values";
+const ALWAYS_READ_VALUES = "Always read values";
 export async function askGetterConsent(): Promise<string | undefined> {
-  return vscode.window.showWarningMessage("Automatically read public WPF getters in Spy?", { modal: true, detail: "Getters execute application code, can have side effects or hang the application. A timeout cannot stop a running getter." }, "Read automatically", "Read automatically and don't ask again");
+  return vscode.window.showWarningMessage("Let Spy read this app's property values?", { modal: true, detail: "Reading a value runs a little of the app's own code. In rare cases that can change something or freeze the app. If you choose Cancel, Spy still shows the tree and property names." }, READ_VALUES, ALWAYS_READ_VALUES);
 }
 
 
@@ -154,8 +156,8 @@ export class ManagedPanel {
       if (this.preferences?.get("spy.readGettersWithoutAsking")) return true;
       const answer = await askGetterConsent();
       if (revision !== this.consentRevision) return false;
-      if (answer === "Read automatically and don't ask again") await this.preferences?.set("spy.readGettersWithoutAsking", true);
-      return revision === this.consentRevision && (answer === "Read automatically" || answer === "Read automatically and don't ask again");
+      if (answer === ALWAYS_READ_VALUES) await this.preferences?.set("spy.readGettersWithoutAsking", true);
+      return revision === this.consentRevision && (answer === READ_VALUES || answer === ALWAYS_READ_VALUES);
     })();
     const result = await this.consentPending;
     if (revision !== this.consentRevision) return false;
@@ -497,7 +499,7 @@ export class ManagedPanel {
     if (message.type === "managedLoadMore" && message.group.startsWith("items:")) { const row = this.findId(message.group.slice(6)); if (row?.itemPage?.nextPageToken) await this.loadItems(row, this.epoch, true); this.publish(); return; }
     if (message.type === "managedLoadMore") { const row = this.findId(message.group); if (row?.page?.nextToken) { await this.loadChild(row, this.epoch, true); this.publish(); } else if (this.page?.nextToken) await this.load(this.epoch, true); return; }
     if (message.type === "managedRead" || message.type === "managedExpand") { await this.read([message.memberKey], message.type === "managedExpand", message.scope); return; }
-    if (message.type === "managedReadVisible") { const epoch = this.epoch; if (!this.warned) { const answer = await vscode.window.showWarningMessage("Reading getters executes application code and can hang the application. Name-based redaction cannot identify every secret.", { modal: true }, "Read"); if (answer !== "Read" || epoch !== this.epoch) return; this.warned = true; } const scopes = new Map<string, string[]>(); message.memberKeys.slice(0, 32).forEach((key, index) => { const scope = message.scopes?.[index] || ""; scopes.set(scope, [...(scopes.get(scope) || []), key]); }); for (const [scope, keys] of scopes) { if (epoch !== this.epoch) return; await this.read(keys, false, scope || undefined); } return; }
+    if (message.type === "managedReadVisible") { const epoch = this.epoch; if (!this.warned) { const answer = await vscode.window.showWarningMessage("Let Spy read these values?", { modal: true, detail: "Reading a value runs a little of the app's own code. In rare cases that can change something or freeze the app. Spy hides values whose names look secret, but it can miss some." }, READ_VALUES); if (answer !== READ_VALUES || epoch !== this.epoch) return; this.warned = true; } const scopes = new Map<string, string[]>(); message.memberKeys.slice(0, 32).forEach((key, index) => { const scope = message.scopes?.[index] || ""; scopes.set(scope, [...(scopes.get(scope) || []), key]); }); for (const [scope, keys] of scopes) { if (epoch !== this.epoch) return; await this.read(keys, false, scope || undefined); } return; }
     if (message.type === "managedCopy") {
       if (message.kind === "export") {
         const session = this.inspector.sessionInfo, epoch = this.epoch; if (!session || !this.object) return;

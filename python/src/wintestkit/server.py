@@ -3819,7 +3819,7 @@ class Server:
             try:
                 pid = int(params["nodeId"].removeprefix("process:"))
             except ValueError:
-                return {"reason": "The process identity is invalid."}
+                return {"reason": "No preview: this app is no longer running. Refresh Spy."}
             return capture_process_preview(pid)
         node = self._node(params["nodeId"])
         if method == "inspect.definitions":

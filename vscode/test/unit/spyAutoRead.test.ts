@@ -28,8 +28,8 @@ function make(count: number, options: { spyRead?: (p: Paths, background?: boolea
 }
 const settled = (rows: Sent["rows"]) => rows.map((row) => row.value ? row.value.status : row.autoStatus ?? "unread");
 
-afterEach(() => { vi.useRealTimers(); mocks.warning.mockReset().mockResolvedValue("Read automatically"); });
-mocks.warning.mockResolvedValue("Read automatically");
+afterEach(() => { vi.useRealTimers(); mocks.warning.mockReset().mockResolvedValue("Read values"); });
+mocks.warning.mockResolvedValue("Read values");
 
 describe("automatic read batching", () => {
   it("reads many rows per request, never more than the batch size, as background work", async () => {
@@ -150,7 +150,7 @@ describe("automatic read eligibility", () => {
 it("persists consent and asks again after revocation", async () => {
   let allowed = false;
   const preferences = { get: () => allowed, set: vi.fn(async (_key: string, value: boolean) => { allowed = value; }) } as unknown as Preferences;
-  mocks.warning.mockResolvedValueOnce("Read automatically and don't ask again").mockResolvedValueOnce("Read automatically");
+  mocks.warning.mockResolvedValueOnce("Always read values").mockResolvedValueOnce("Read values");
   const { panel, spyRead } = make(1, { preferences });
   panel.select("first");
   await vi.waitFor(() => expect(spyRead).toHaveBeenCalledTimes(1));
@@ -168,7 +168,7 @@ it("revocation cancels a pending consent and the automatic read", async () => {
   panel.select("first");
   await vi.waitFor(() => expect(mocks.warning).toHaveBeenCalled());
   panel.revokeConsent();
-  answer("Read automatically and don't ask again");
+  answer("Always read values");
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(spyRead).not.toHaveBeenCalled();
   panel.select("second");

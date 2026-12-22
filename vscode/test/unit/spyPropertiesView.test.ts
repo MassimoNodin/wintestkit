@@ -502,7 +502,7 @@ describe("Properties sidebar acceptance", () => {
     for (const selector of ["#object-preview", "#preview-element", "#preview-context", "#preview-retry", "#object-preview-status"]) expect(sidebar.hiddenReason(selector), selector).toBeUndefined();
     expect(sidebar.text("#preview-element")).toBe("Element");
     expect(sidebar.text("#preview-context")).toBe("In window");
-    expect(sidebar.text("#object-preview-status")).toBe("No preview available.");
+    expect(sidebar.text("#object-preview-status")).toBe("No preview was returned. Try again.");
     const panel = open("spy-view");
     panel.send(...hostSession());
     expect(panel.visible("#object-preview")).toBe(false);
