@@ -611,12 +611,30 @@ def _read_processes() -> list[tuple[int, str]]:
 def foreground_window_for_process(process_id: int) -> int | None:
     """Return the foreground window only if its owner is this process or an ancestor."""
     hwnd = GetForegroundWindow()
-    if not hwnd:
-        return None
-    owner = window_pid(hwnd)
+    return int(hwnd) if hwnd and window_pid(hwnd) in _ancestry(process_id) else None
+
+
+def host_window(process_id: int) -> int | None:
+    """The main window of the program that this process belongs to.
+
+    That is the nearest ancestor with a window, or the process itself. Of several windows only the
+    foreground one is known to be the right one.
+    """
+    for owner in _ancestry(process_id):
+        windows = [hwnd for hwnd in top_level_windows({owner}) if window_text(hwnd)]
+        if windows:
+            foreground = int(GetForegroundWindow() or 0)
+            if foreground in windows:
+                return foreground
+            return windows[0] if len(windows) == 1 else None
+    return None
+
+
+def _ancestry(process_id: int) -> list[int]:
+    """The running process, its parent, and so on; empty when that cannot be read."""
     snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snapshot is None or snapshot == INVALID_HANDLE_VALUE:
-        return None
+        return []
     parents: dict[int, int] = {}
     try:
         entry = PROCESSENTRY32W()
@@ -627,13 +645,11 @@ def foreground_window_for_process(process_id: int) -> int | None:
             available = Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         CloseHandle(snapshot)
-    seen: set[int] = set()
-    while process_id in parents and process_id not in seen:
-        if process_id == owner:
-            return int(hwnd)
-        seen.add(process_id)
+    found: list[int] = []
+    while process_id in parents and process_id not in found:
+        found.append(process_id)
         process_id = parents[process_id]
-    return None
+    return found
 
 
 def pids_by_name(exe: str) -> list[int]:

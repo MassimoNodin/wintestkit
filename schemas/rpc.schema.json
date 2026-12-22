@@ -845,7 +845,16 @@
     },
     "InspectShowPageBoxesParams": {
       "type": "object",
-      "description": "Outlines every element that the project's pages declare and that is on screen, until inspect.hidePageBoxes. A name shows while the mouse is in its box. Answers at once; inspect.pageBoxes follows.",
+      "description": "Outlines every element that the project's pages declare and that is on screen, until inspect.hidePageBoxes. A name shows while the mouse is in its box. Answers at once; inspect.pageBoxes follows, and inspect.pageBoxOpened for each Ctrl+Click on a box.",
+      "properties": {
+        "foregroundForProcessId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Remember the window that this process or an ancestor has, and bring it to the front after a Ctrl+Click on a box."
+        },
+        "tree": {"enum": ["visual", "logical", "objects"], "description": "The tree the Spy shows, for the row in inspect.pageBoxOpened."}
+      },
+      "required": [],
       "additionalProperties": false
     },
     "InspectShowPageBoxesResult": {
@@ -872,6 +881,18 @@
         "message": {"type": "string", "description": "Why there are no boxes, when it is not that no page is open."}
       },
       "required": ["pages"],
+      "additionalProperties": false
+    },
+    "InspectPageBoxOpenedNotification": {
+      "type": "object",
+      "description": "An element whose box inspect.showPageBoxes drew was Ctrl+Clicked. The application did not get the click. node is the Spy tree's row for the element; it is missing when the element has gone.",
+      "properties": {
+        "name": {"type": "string", "description": "The element's name in its page, such as LoginPage.sign_in."},
+        "node": {
+          "$ref": "rpc.schema.json#/$defs/NodeInfo"
+        }
+      },
+      "required": ["name"],
       "additionalProperties": false
     },
     "InspectHidePageBoxesParams": {

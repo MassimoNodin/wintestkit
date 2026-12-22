@@ -22,6 +22,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
@@ -40,7 +41,7 @@ from wintestkit.protocol import PROTOCOL_VERSION
 
 if TYPE_CHECKING:
     from wintestkit.app import App
-    from wintestkit.backends.element import TargetElement
+    from wintestkit.backends.element import TargetElement, WpfElement
     from wintestkit.config import WtkConfig
     from wintestkit.coverage import Coverage
     from wintestkit.engine.box_layout import Box
@@ -109,7 +110,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "inspect.showParents": ({"nodeId"}, set()),
     "inspect.hideParents": (set(), set()),
     "inspect.emphasizeParent": (set(), {"nodeId"}),
-    "inspect.showPageBoxes": (set(), set()),
+    "inspect.showPageBoxes": (set(), {"foregroundForProcessId", "tree"}),
     "inspect.hidePageBoxes": (set(), set()),
     "inspect.preview": ({"nodeId"}, set()),
     "suggest.locator": ({"nodeId"}, set()),
@@ -574,6 +575,8 @@ class Server:
         self.spy: SpySession | None = None
         self._parent_boxes = ParentBoxes()
         self._page_boxes = PageBoxes()
+        #: The editor's window, which a Ctrl+Click on a page box brings to the front.
+        self._host_window: int | None = None
         self._write_lock = threading.Lock()
         self._node_lock = threading.Lock()
         self._spy_lock = threading.RLock()
@@ -1000,13 +1003,19 @@ class Server:
             self._parent_boxes.hide(turn)
             raise
 
-    def _show_page_boxes(self, turn: int | None) -> None:
+    def _show_page_boxes(self, turn: int | None, params: dict[str, Any]) -> None:
         """Box the elements of the open page until hidden; ``inspect.pageBoxes`` says which."""
         from wintestkit import page_boxes
+        from wintestkit.uia import win32
 
         assert self.cfg is not None and self.loader is not None
         if turn is None:
             turn = self._page_boxes.take_turn()
+
+        if "foregroundForProcessId" in params:
+            # Known for certain only while the editor is in front, so an earlier answer counts too.
+            host = win32.host_window(params["foregroundForProcessId"])
+            self._host_window = host or self._host_window
 
         def changed(state: page_boxes.BoxesState) -> None:
             self.notify("inspect.pageBoxes", state.to_dict())
@@ -1018,9 +1027,27 @@ class Server:
             self._page_boxes.hide(turn)
             raise
         if app is not None:
-            self._page_boxes.show(turn, app, self.cfg, pages, changed)
+            opened = partial(self._open_page_box, params.get("tree", "visual"))
+            self._page_boxes.show(turn, app, self.cfg, pages, changed, opened)
         elif self._page_boxes.hide(turn):
             changed(page_boxes.BoxesState(message=page_boxes.CLOSED))
+
+    def _open_page_box(self, tree: str, name: str, element: TargetElement) -> None:
+        """Bring the editor to the front and tell it which object's box was Ctrl+Clicked."""
+        from wintestkit.uia import win32
+
+        if self._host_window is not None:
+            try:
+                win32.bring_to_foreground(self._host_window)
+            except Exception:
+                log.exception("Could not bring the editor to the front")
+        self._spy_tree = tree  # also for the objects above it, which the editor asks for next
+        opened: dict[str, Any] = {"name": name}
+        try:
+            opened["node"] = self._tree_node(element)
+        except Exception:  # it can have left the application since it was boxed
+            log.info("The clicked element could not be described", exc_info=True)
+        self.notify("inspect.pageBoxOpened", opened)
 
     def _parent_members(self, node_id: str) -> tuple[list[Member], int]:
         """The object and its parents as the Spy tree shows them, window first, and their HWND."""
@@ -2141,6 +2168,79 @@ class Server:
             fallback.extra = {"source": "uia"}
             return fallback
 
+    def _tree_node(self, element: TargetElement) -> dict[str, Any]:
+        """The Spy tree's row for an element a page definition resolved to.
+
+        The definition can resolve through UI Automation while the tree lists the window's own
+        objects, or the other way round, so the element is described the way its tree lists it.
+        ``inspect.properties`` with ``includeAncestors`` finds the rows above it.
+        """
+        from wintestkit.backends.element import WpfElement
+        from wintestkit.uia import element as uia_element
+        from wintestkit.uia import win32
+
+        if isinstance(element, WpfElement):
+            hwnd = element.managed_window_handle
+            if element.ref.is_winforms and hwnd and win32.root_window(hwnd) == hwnd:
+                # A form is represented by the window row itself.
+                return self._tree_node(uia_element.from_handle(hwnd))
+            return self._managed_tree_node(element)
+        peer = cast("UIAElement", element).as_live()
+        hwnd = peer.native_window_handle
+        if hwnd and win32.root_window(hwnd) == hwnd:
+            return self._register(peer)
+        if self._wpf_enabled(peer):
+            try:
+                managed = self._managed_object(peer)
+            except Exception:
+                log.debug("No managed object for the located element", exc_info=True)
+            else:
+                if managed is not None:
+                    return self._managed_tree_node(managed)
+        # Content of a hosted native window is listed below the object that hosts it.
+        hosted = self._registered_hosted_hit(peer, peer.process_id)
+        if hosted is not None and hosted.node is not None:
+            return hosted.node
+        return self._register(peer)
+
+    def _managed_object(self, peer: UIAElement) -> WpfElement | None:
+        """The object behind a UI Automation element, when the inspector is attached to its app."""
+        from wintestkit import runtime
+        from wintestkit.backends.element import WpfElement
+        from wintestkit.inspector.probe import current_identity
+
+        assert self.cfg is not None
+        with runtime.config_scope(self.cfg):
+            client = runtime.inspector_sessions().get(current_identity(peer.process_id))
+            if client is None:
+                return None
+            rid, hwnd = runtime.managed_element_identity(peer)
+            deadline = time.monotonic() + self.cfg.inspector.request_timeout
+            mapping = client.resolve(rid, hwnd, deadline=deadline)
+        if mapping.status != "exact" or mapping.object_ref is None:
+            return None
+        return WpfElement(client, mapping.object_ref, peer.process_id)
+
+    def _managed_tree_node(self, element: WpfElement) -> dict[str, Any]:
+        """Describe an object that was not listed from its parent; its parent is left unknown."""
+        assert self.cfg is not None
+        client, ref = element.client, element.ref
+        with self._managed_lock:
+            self._managed_clients[client.session.session_id] = client
+        node = self._wpf_describe(
+            client,
+            ref,
+            self._wpf_root_identity(client, ref),
+            True,
+            self._spy_tree,
+            element.process_id,
+            "",
+            time.monotonic() + self.cfg.inspector.request_timeout,
+        )
+        with self._node_lock:
+            self._wpf_parents.pop(node["nodeId"], None)
+        return node
+
     @staticmethod
     def _with_process_name(item: dict[str, Any]) -> dict[str, Any]:
         """The executable name of a window row: a label chain starts with Process(...)."""
@@ -3164,7 +3264,7 @@ class Server:
                 "config": settings,
                 # spyScope: spy.start takes includeOtherApps and reports spy.outOfScope.
                 # parentBoxes: inspect.showParents, inspect.emphasizeParent, inspect.hideParents.
-                # pageBoxes: inspect.showPageBoxes, inspect.hidePageBoxes.
+                # pageBoxes: inspect.showPageBoxes, inspect.hidePageBoxes, inspect.pageBoxOpened.
                 "capabilities": {
                     "managedInspector": managed_available,
                     "spyScope": True,
@@ -3196,7 +3296,7 @@ class Server:
             self._page_boxes.hide()
             return None
         if method == "inspect.showPageBoxes":
-            self._show_page_boxes(arrived)
+            self._show_page_boxes(arrived, params)
             return None
         if method == "discover":
             from wintestkit.discovery import discover

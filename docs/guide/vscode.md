@@ -332,6 +332,9 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   the open page that your page classes define. Move the mouse into a box to see its name, such as
   `LoginPage.sign_in`. You don't have to choose the page: WinTestKit looks for the pages of the project that are
   open and changes the boxes when another one opens.
+  - **Ctrl+Click** a box to select its element in the Spy tree. VS Code comes to the front, and the application
+    does not get the click. When elements share a box, the first one in its name is selected.
+  - The boxes and names have the project's **Highlight color** (`highlight_color`, red by default).
   - The line under the toolbar says which pages are open and how many of their elements are on screen, such as
     "LoginPage: 12 of 14 elements on screen". The rest were not found, matched more than one control, or are
     scrolled out of view or hidden.

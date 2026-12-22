@@ -4,8 +4,8 @@ This module decides what to draw and where; ``engine.overlay`` draws it. Objects
 bounds share one box, whose label names them from the outermost to the innermost. A label never
 covers another one: it moves along its box, and is shortened only when the full text fits nowhere.
 
-The boxes of a page's elements (:func:`page_boxes`) are simpler: all have one colour, and only the
-label of the box under the mouse is shown, so each label is placed as if it were the only one.
+The boxes of a page's elements (:func:`page_boxes`) are simpler: all have the colour of highlights,
+and only the label of the box under the mouse is shown, so each is placed as if it were alone.
 """
 
 from __future__ import annotations
@@ -29,8 +29,6 @@ PARENT_COLORS = (
     "#5D4037",  # brown
     "#455A64",  # slate
 )
-#: The boxes of a page's elements. They are all alike: the one under the mouse has the name.
-PAGE_COLOR = PARENT_COLORS[0]
 #: How many elements with the same bounds a label names before it counts the rest.
 _MAX_SHARED = 3
 
@@ -68,7 +66,7 @@ class Level:
     name: Name
     rect: Rect
     selected: bool = False
-    #: The object's id in the Spy tree.
+    #: The object's id in the Spy tree, or the full name of a page's element.
     node_id: str = ""
 
 
@@ -125,7 +123,7 @@ def _groups(levels: Sequence[Level]) -> list[list[Level]]:
     return groups
 
 
-def page_boxes(levels: Sequence[Level]) -> list[Box]:
+def page_boxes(levels: Sequence[Level], color: str) -> list[Box]:
     """One box for each distinct bounds, the largest first; its one name lists its elements."""
     boxes: list[Box] = []
     for group in _groups(levels):
@@ -133,7 +131,8 @@ def page_boxes(levels: Sequence[Level]) -> list[Box]:
         text = ", ".join(names[:_MAX_SHARED])
         if len(names) > _MAX_SHARED:
             text += f" +{len(names) - _MAX_SHARED}"
-        boxes.append(Box(group[0].rect, PAGE_COLOR, (Name(text),)))
+        node_ids = tuple(dict.fromkeys(level.node_id for level in group))
+        boxes.append(Box(group[0].rect, color, (Name(text),), node_ids=node_ids))
     return sorted(boxes, key=lambda box: -box.rect.width * box.rect.height)
 
 

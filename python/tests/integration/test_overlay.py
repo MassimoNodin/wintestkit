@@ -1,5 +1,6 @@
 """Overlay lifecycle tests without a fixture app."""
 
+import ctypes
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -203,7 +204,7 @@ def test_a_name_shows_only_while_the_mouse_is_in_its_box(
         return 1
 
     monkeypatch.setattr(win32, "GetCursorPos", cursor)
-    drawn = overlay.draw_boxes(levels, target, anchor, 2, on_hover=True)
+    drawn = overlay.draw_boxes(levels, target, anchor, 2, page_color="#FF0000")
     assert [label.text for label in drawn.labels] == ["Login.group", "Login.ok"]
 
     def hovered() -> str | None:
@@ -235,6 +236,79 @@ def test_a_name_shows_only_while_the_mouse_is_in_its_box(
         wait_until(lambda: hovered() is None)
         win32.DestroyWindow(cover)
         wait_until(lambda: hovered() == "Login.ok")
+
+
+def test_a_ctrl_click_in_a_box_opens_it_and_other_clicks_reach_the_application(
+    target: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    anchor = win32.window_rect(target)
+    assert anchor is not None
+    button = Rect(anchor.left + 40, anchor.top + 100, 90, 30)
+    levels = [Level(Name("Login.ok"), button, node_id="Login.ok")]
+    mouse = [button.left + 5, button.top + 5]
+    down: set[int] = set()
+    installed: list[int] = []
+    removed: list[int] = []
+
+    def cursor(point: object) -> int:
+        point._obj.x, point._obj.y = mouse  # type: ignore[attr-defined]
+        return 1
+
+    def install(kind: int, proc: object, module: object, thread: int) -> int:
+        assert (kind, thread) == (14, 0)
+        installed.append(len(installed) + 1)
+        return installed[-1]
+
+    monkeypatch.setattr(win32, "GetCursorPos", cursor)
+    monkeypatch.setattr(win32, "GetAsyncKeyState", lambda key: 0x8000 if key in down else 0)
+    # Nothing here may touch the real mouse.
+    monkeypatch.setattr(win32, "SetWindowsHookExW", install)
+    monkeypatch.setattr(win32, "UnhookWindowsHookEx", removed.append)
+    monkeypatch.setattr(win32, "CallNextHookEx", lambda *args: 42)
+    drawn = overlay.draw_boxes(levels, target, anchor, 2, page_color="#FF0000")
+    opened: list[tuple[str, ...]] = []
+
+    def send(message: int, x: int = mouse[0], y: int = mouse[1]) -> bool:
+        """Whether the hook kept the event from the application."""
+        event = win32.MSLLHOOKSTRUCT()
+        event.pt.x, event.pt.y = x, y
+        return boxes._mouse_event(0, message, ctypes.addressof(event)) == 1
+
+    press, release, move = 0x0201, 0x0202, 0x0200
+    with BoxesOverlay() as boxes:
+        boxes.show(drawn, lambda: None, opened.append)
+        time.sleep(0.1)
+        assert not installed  # the mouse is only hooked while Ctrl is down
+        down.add(win32.VK_CONTROL)
+        wait_until(lambda: installed == [1])
+        assert not send(move) and not send(release)
+        assert send(press)
+        assert opened == [("Login.ok",)]
+        down.clear()
+        time.sleep(0.1)
+        assert not removed  # the button is still down: letting it go belongs to the same click
+        assert send(release) and not send(release)
+        wait_until(lambda: removed == [1])
+        down.add(win32.VK_CONTROL)
+        wait_until(lambda: installed == [1, 2])
+        assert not send(press, anchor.left + 1, anchor.top + 1)  # beside the box
+        down.add(win32.VK_SHIFT)
+        assert not send(press)
+        wait_until(lambda: removed == [1, 2])
+        down.discard(win32.VK_SHIFT)
+        wait_until(lambda: installed == [1, 2, 3])
+        mouse[:] = anchor.left + 1, anchor.top + 1
+        wait_until(lambda: removed == [1, 2, 3])
+        mouse[:] = button.left + 5, button.top + 5
+        wait_until(lambda: installed == [1, 2, 3, 4])
+        # The boxes of a selected object and its parents do not take clicks.
+        boxes.show(drawn, lambda: None)
+        wait_until(lambda: removed == [1, 2, 3, 4])
+        assert not send(press)
+        boxes.show(drawn, lambda: None, opened.append)
+        wait_until(lambda: len(installed) == 5)
+    assert removed == installed  # closing leaves no hook behind
+    assert opened == [("Login.ok",)]
 
 
 def test_two_kinds_of_boxes_share_the_place_above_their_window(

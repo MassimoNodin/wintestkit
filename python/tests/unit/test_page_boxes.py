@@ -1,5 +1,6 @@
 """Which elements of the open pages are boxed, how they are named, and when that changes."""
 
+import dataclasses
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -59,10 +60,12 @@ class Boxed:
     def __init__(self) -> None:
         self.pictures: list[Any] = []
         self.closed = False
+        self.click: Any = None
         Boxed.opened.append(self)
 
-    def show(self, picture: Any, on_moved: Callable[[], None]) -> None:
+    def show(self, picture: Any, on_moved: Callable[[], None], on_open: Any) -> None:
         self.pictures.append(picture)
+        self.click = on_open
 
     def close(self) -> None:
         self.closed = True
@@ -126,12 +129,12 @@ def desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Desktop
         return desktop.window.native_window_handle if home else hwnd
 
     def draw(
-        levels: list[Level], window: int, anchor: Rect, thickness: int, *, on_hover: bool
+        levels: list[Level], window: int, anchor: Rect, thickness: int, *, page_color: str
     ) -> Any:
-        assert on_hover and anchor == windows()[window].rect
-        return SimpleNamespace(
-            window=window, boxes={str(level.name): level.rect for level in levels}
-        )
+        assert anchor == windows()[window].rect
+        assert all(level.node_id == str(level.name) for level in levels)
+        boxes = {str(level.name): level.rect for level in levels}
+        return SimpleNamespace(window=window, boxes=boxes, color=page_color)
 
     monkeypatch.setattr(overlay, "BoxesOverlay", Boxed)
     monkeypatch.setattr(overlay, "draw_boxes", draw)
@@ -169,11 +172,16 @@ class Shown:
     def __init__(self, desktop: Desktop, pages: list[PageElements]) -> None:
         self.boxes = PageBoxes()
         self.states: list[BoxesState] = []
+        self.opened: list[tuple[str, Any, str]] = []
         self.desktop, self.pages = desktop, pages
 
     def show(self) -> None:
         turn = self.boxes.take_turn()
-        self.boxes.show(turn, self.desktop.app, self.desktop.cfg, self.pages, self.states.append)
+        app, cfg = self.desktop.app, self.desktop.cfg
+        self.boxes.show(turn, app, cfg, self.pages, self.states.append, self.open)
+
+    def open(self, name: str, element: Any) -> None:
+        self.opened.append((name, element, threading.current_thread().name))
 
     def names(self) -> list[tuple[str, int, int]]:
         if not self.states:
@@ -438,18 +446,19 @@ def test_an_unexpected_failure_takes_the_boxes_away_and_says_so(
 def test_only_the_latest_request_draws(desktop: Desktop, pages: list[PageElements]) -> None:
     boxes = PageBoxes()
     states: list[BoxesState] = []
+    ignore = lambda name, element: None  # noqa: E731
     first, second = boxes.take_turn(), boxes.take_turn()
-    boxes.show(first, desktop.app, desktop.cfg, pages, states.append)
+    boxes.show(first, desktop.app, desktop.cfg, pages, states.append, ignore)
     assert not watching()
     assert not boxes.draw(first, {1: SimpleNamespace(window=1, boxes={})})  # type: ignore[dict-item]
     assert not boxes.hide(first)
-    boxes.show(second, desktop.app, desktop.cfg, pages, states.append)
+    boxes.show(second, desktop.app, desktop.cfg, pages, states.append, ignore)
     wait_until(lambda: states)
     # A new request leaves the boxes until it has found its own, then keeps using the overlay.
     third = boxes.take_turn()
     wait_until(lambda: not watching())
     assert desktop.boxed() == {"Demo": LOGIN}
-    boxes.show(third, desktop.app, desktop.cfg, pages, states.append)
+    boxes.show(third, desktop.app, desktop.cfg, pages, states.append, ignore)
     wait_until(lambda: len(states) == 2)
     assert len(Boxed.opened) == 1
     boxes.hide()
@@ -507,3 +516,28 @@ def test_a_change_event_makes_it_look_again(
 
 def test_page_states_compare_by_value() -> None:
     assert BoxesState((PageState("Login", 6, 4),)) == BoxesState((PageState("Login", 6, 4),))
+
+
+def test_the_boxes_have_the_highlight_colour_of_the_project(desktop: Desktop, shown: Shown) -> None:
+    shown.show()
+    wait_until(lambda: shown.states)
+    assert Boxed.opened[0].pictures[-1].color == "#FF0000"
+    desktop.cfg = dataclasses.replace(desktop.cfg, highlight_color="#00AA55")
+    shown.show()
+    wait_until(lambda: Boxed.opened[0].pictures[-1].color == "#00AA55")
+
+
+def test_a_clicked_box_reports_the_first_of_its_elements(desktop: Desktop, shown: Shown) -> None:
+    desktop.show_results()
+    shown.show()
+    wait_until(lambda: shown.states)
+    row = desktop.window.children_list[1].children_list[1]
+    Boxed.opened[0].click(("Results.rows[1]", "Results.first"))
+    wait_until(lambda: shown.opened)
+    # Not on the thread of the overlay, which holds up the mouse until it returns.
+    assert shown.opened == [("Results.rows[1]", row, "wtk-open-box")]
+    row.rect = None
+    wait_until(lambda: "Results.rows[1]" not in desktop.boxed()["Demo"])
+    Boxed.opened[0].click(("Results.rows[1]",))  # clicked just before its box went away
+    time.sleep(0.05)
+    assert len(shown.opened) == 1

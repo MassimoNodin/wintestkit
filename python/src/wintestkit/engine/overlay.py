@@ -147,6 +147,9 @@ class _OverlayWindow:
     def _tick(self, hwnd: Any) -> None:
         """Answer the window's timer."""
 
+    def _ending(self) -> None:
+        """Release what the overlay holds: its thread is about to end."""
+
     def _fill(self, hdc: Any, rect: Rect, color: int) -> None:
         if color not in self._brushes:
             self._brushes[color] = win32.CreateSolidBrush(color)
@@ -226,6 +229,7 @@ class _OverlayWindow:
         finally:
             if not self._ready.is_set():
                 self._ready.set()
+            self._ending()
             for brush in self._brushes.values():
                 win32.DeleteObject(brush)
             if registered:
@@ -300,6 +304,12 @@ class Overlay(_OverlayWindow):
 # -- the boxes of an object and its parents --------------------------------------------------------
 
 _WHITE = 0x00FFFFFF
+_BLACK = 0x00000000
+#: White text needs at least this contrast (WCAG), which every colour of the parents' boxes has.
+_READABLE = 3.0
+_WH_MOUSE_LL = 14
+_WM_LBUTTONDOWN = 0x0201
+_WM_LBUTTONUP = 0x0202
 _FONT_PIXELS = 12
 _LABEL_PADDING = (5, 2)
 #: How much heavier the outline and the text of the box under the mouse are.
@@ -334,6 +344,25 @@ class Picture:
         return Rect(left, top, right - left, bottom - top)
 
 
+def text_color(background: int) -> int:
+    """White, or black on a colour so light that white could hardly be read."""
+    channels = [(background >> shift & 0xFF) / 255 for shift in (0, 8, 16)]
+    linear = [
+        each / 12.92 if each <= 0.04045 else ((each + 0.055) / 1.055) ** 2.4 for each in channels
+    ]
+    luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    return _WHITE if 1.05 / (luminance + 0.05) >= _READABLE else _BLACK
+
+
+def _only_ctrl() -> bool:
+    """Whether Ctrl is down without Shift or Alt, whose clicks are left to the application."""
+    down = [
+        bool(win32.GetAsyncKeyState(key) & 0x8000)
+        for key in (win32.VK_CONTROL, win32.VK_SHIFT, win32.VK_MENU)
+    ]
+    return down == [True, False, False]
+
+
 @contextlib.contextmanager
 def _label_font(hdc: Any, scale: float) -> Iterator[None]:
     font = win32.CreateFontW(
@@ -360,13 +389,19 @@ def _utf16_length(text: str) -> int:
 
 
 def draw_boxes(
-    levels: Sequence[Level], window: int, anchor: Rect, thickness: int, *, on_hover: bool = False
+    levels: Sequence[Level],
+    window: int,
+    anchor: Rect,
+    thickness: int,
+    *,
+    page_color: str | None = None,
 ) -> Picture:
     """Lay out the boxes of ``levels``, which were read while the window was at ``anchor``.
 
-    With ``on_hover`` the levels are elements of a page rather than an object and its parents: the
-    boxes look alike, and each shows its label only while the mouse is inside it.
+    With ``page_color`` the levels are elements of a page rather than an object and its parents: all
+    boxes have that colour, and each shows its label only while the mouse is inside it.
     """
+    on_hover = page_color is not None
     monitor = win32.monitor_rect(window)
     scale = win32.monitor_scale(window)
     if win32.IsZoomed(window):
@@ -376,7 +411,7 @@ def draw_boxes(
         area = monitor
     else:
         area = monitor if clip(anchor, monitor) == anchor else win32.virtual_screen_rect()
-    boxes = page_boxes(levels) if on_hover else combine(levels)
+    boxes = combine(levels) if page_color is None else page_boxes(levels, page_color)
     horizontal, vertical = (round(padding * scale) for padding in _LABEL_PADDING)
     hdc = win32.CreateCompatibleDC(None)
 
@@ -414,6 +449,8 @@ class BoxesOverlay(_OverlayWindow):
 
     Unlike :class:`Overlay` it is not topmost: windows in front of the application cover it. It
     moves with the window and hides while the window is hidden, minimized or being resized.
+
+    A Ctrl+Click in a box can open what the box stands for; the application does not get that click.
     """
 
     _thread_name = "wtk-boxes"
@@ -423,6 +460,10 @@ class BoxesOverlay(_OverlayWindow):
     def __init__(self) -> None:
         self._picture: Picture | None = None
         self._on_moved: Callable[[], None] = lambda: None
+        self._on_open: Callable[[tuple[str, ...]], None] | None = None
+        self._mouse_proc = win32.HOOKPROC(self._mouse_event)  # keep a reference alive
+        self._mouse_hook: Any = None
+        self._swallow_up = False
         self._visible = False
         self._position: Rect | None = None
         self._position_since = 0.0
@@ -439,12 +480,18 @@ class BoxesOverlay(_OverlayWindow):
         self._open.discard(self._hwnd)
         super().close()
 
-    def show(self, picture: Picture, on_moved: Callable[[], None]) -> None:
+    def show(
+        self,
+        picture: Picture,
+        on_moved: Callable[[], None],
+        on_open: Callable[[tuple[str, ...]], None] | None = None,
+    ) -> None:
         """Draw ``picture``; ``on_moved`` is called once its window has settled elsewhere.
 
-        ``on_moved`` runs on the overlay's thread, so it must return at once.
+        ``on_open`` gets the ids of the box that was Ctrl+Clicked, when its label shows on hover.
+        Both run on the overlay's thread, so they must return at once.
         """
-        self._request(_WM_SHOW, (picture, on_moved))
+        self._request(_WM_SHOW, (picture, on_moved, on_open))
 
     def emphasize(self, node_id: str | None) -> None:
         """Draw the box of this object heavier, or none; returns at once.
@@ -454,8 +501,8 @@ class BoxesOverlay(_OverlayWindow):
         self._emphasized = node_id
         self._request(_WM_UPDATE, None, wait=False)
 
-    def _place(self, hwnd: Any, content: tuple[Picture, Callable[[], None]]) -> None:
-        self._picture, self._on_moved = content
+    def _place(self, hwnd: Any, content: tuple[Picture, Any, Any]) -> None:
+        self._picture, self._on_moved, self._on_open = content
         self._position, self._asked = None, False
         self._hovered = self._box_under_mouse(self._picture, self._picture.anchor)
         if self._picture.boxes:
@@ -473,6 +520,10 @@ class BoxesOverlay(_OverlayWindow):
         point = win32.POINT()
         if not picture.on_hover or not win32.GetCursorPos(ctypes.byref(point)):
             return None
+        return self._box_at(picture, position, point)
+
+    @staticmethod
+    def _box_at(picture: Picture, position: Rect, point: Any) -> int | None:
         # Cheaper than asking for the window, and the answer most of the time.
         left, top = position.left - picture.anchor.left, position.top - picture.anchor.top
         box = box_at(picture.boxes, point.x - left, point.y - top)
@@ -513,7 +564,6 @@ class BoxesOverlay(_OverlayWindow):
                 for bar in _frame(local(box.rect), line):
                     self._fill(hdc, bar, parse_color(box.color))
             win32.SetBkMode(hdc, win32.BKMODE_TRANSPARENT)
-            win32.SetTextColor(hdc, _WHITE)
             with _label_font(hdc, picture.scale):
                 for _, label in labels:
                     if label.box != emphasized and not picture.on_hover:
@@ -541,7 +591,9 @@ class BoxesOverlay(_OverlayWindow):
 
     def _write(self, hdc: Any, rect: Rect, label: Label, scale: float) -> None:
         horizontal, vertical = (round(padding * scale) for padding in _LABEL_PADDING)
-        self._fill(hdc, rect, parse_color(label.color))
+        color = parse_color(label.color)
+        self._fill(hdc, rect, color)
+        win32.SetTextColor(hdc, text_color(color))
         win32.TextOutW(
             hdc,
             rect.left + horizontal,
@@ -551,6 +603,12 @@ class BoxesOverlay(_OverlayWindow):
         )
 
     def _tick(self, hwnd: Any) -> None:
+        self._hovered = None
+        self._follow(hwnd)
+        self._watch_clicks()
+
+    def _follow(self, hwnd: Any) -> None:
+        """Stay above the window, and emphasize the box under the mouse."""
         picture = self._picture
         if picture is None:
             return
@@ -592,6 +650,54 @@ class BoxesOverlay(_OverlayWindow):
         if visible != self._visible:
             self._visible = visible
             win32.ShowWindow(hwnd, win32.SW_SHOWNOACTIVATE if visible else win32.SW_HIDE)
+
+    # -- opening what a box stands for ----------------------------------------------------------
+
+    def _watch_clicks(self) -> None:
+        """Hook the mouse while Ctrl is down over a box, and only then.
+
+        Everything the mouse does on the desktop waits for a hook, so there is usually none.
+        """
+        wanted = self._on_open is not None and self._hovered is not None and _only_ctrl()
+        if wanted and self._mouse_hook is None:
+            module = win32.GetModuleHandleW(None)
+            hook = win32.SetWindowsHookExW(_WH_MOUSE_LL, self._mouse_proc, module, 0)
+            self._mouse_hook = hook or None
+        elif not wanted and not self._swallow_up:
+            self._unhook()
+
+    def _unhook(self) -> None:
+        if self._mouse_hook is not None:
+            win32.UnhookWindowsHookEx(self._mouse_hook)
+            self._mouse_hook = None
+
+    def _ending(self) -> None:
+        self._unhook()
+
+    def _mouse_event(self, code: int, message: int, address: int) -> int:
+        if code >= 0 and message == _WM_LBUTTONDOWN:
+            event = ctypes.cast(address, ctypes.POINTER(win32.MSLLHOOKSTRUCT)).contents
+            self._swallow_up = self._open_at(event.pt)
+            if self._swallow_up:
+                return 1
+        elif code >= 0 and message == _WM_LBUTTONUP and self._swallow_up:
+            self._swallow_up = False  # the application never saw the button go down
+            return 1
+        return int(win32.CallNextHookEx(self._mouse_hook, code, message, address))
+
+    def _open_at(self, point: Any) -> bool:
+        """Open the box at a point that was just clicked; whether there is one."""
+        picture, position = self._picture, self._position
+        if picture is None or position is None or self._on_open is None or not _only_ctrl():
+            return False
+        box = self._box_at(picture, position, point)
+        if box is None:
+            return False
+        try:
+            self._on_open(picture.boxes[box].node_ids)
+        except Exception:
+            log.exception("The clicked box could not be opened")
+        return True
 
 
 def flash(

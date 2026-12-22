@@ -20,6 +20,7 @@ import type {
   InspectCoverageResult,
   InspectDefinitionsResult,
   InspectPageBoxesNotification,
+  InspectPageBoxOpenedNotification,
   InspectParentBoxesNotification,
   InspectPropertiesResult,
   InspectRefreshResult,
@@ -49,6 +50,22 @@ import { PreviewViewer } from "./previewViewer";
 import { bestMatch, matchManagedIdentity, describeSegment, parseSelectionPath, processSegment, segmentOf, type PathSegment } from "./selectionPath";
 import * as path from "node:path";
 class RevealSuperseded extends Error {}
+
+/** A node to select in the tree; one that was clicked in the app also has its point. */
+type RevealTarget = Omit<SpyPickedNotification, "suggestion" | "point"> & Partial<Pick<SpyPickedNotification, "suggestion" | "point">>;
+
+const SPY_OPEN_WAIT_MS = 15_000;
+
+/** Settles once a new Spy webview has asked for its tree: a selection made before that is lost. */
+class TreeAsked {
+  done: () => void = () => undefined;
+  private readonly asked = new Promise<void>((resolve) => { this.done = resolve; });
+  async wait(): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The Spy view did not open in time.")), SPY_OPEN_WAIT_MS); });
+    try { await Promise.race([this.asked, late]); } finally { clearTimeout(timer); }
+  }
+}
 
 /** Retry only contention with earlier inspector work; the budget includes time spent in later RPCs. */
 export const PICK_BUSY_WAIT_MS = 10_000;
@@ -164,10 +181,12 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private boxesRequest = 0;
   /** The server can outline what the open page defines (inspect.showPageBoxes). */
   private pageBoxes = false;
-  /** The processes whose page boxes were last requested and not hidden since. */
+  /** The tree and the processes that the page boxes were asked for; undefined while they are hidden. */
   private pageBoxesFor?: string;
   /** The open pages as the server last reported them. */
   private openPages?: InspectPageBoxesNotification;
+  /** Counts the Ctrl+Clicks on page boxes: only the last one is revealed. */
+  private boxClick = 0;
   /** When a refused Ctrl+Click was last explained: a double-click does not stack two notifications. */
   private outOfScopeShownAt = 0;
   /** The tree kind the loaded tree was read in; a different setting reloads it. */
@@ -218,6 +237,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private retryAttempt = 0;
   private recovering = false;
   private expandedPaths: PathSegment[][] = [];
+  private treeAsked = new TreeAsked();
   private recoveryAttempts = new Map<string, number>();
   private recoveryFailures = new Set<string>();
   private recoveryProcess?: ManagedProcessIdentity;
@@ -374,6 +394,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.viewSubscriptions.forEach((subscription) => subscription.dispose());
     this.view = view;
     this.loaded = false; // a new webview starts empty
+    this.treeAsked = new TreeAsked();
     if (this.tutorialActive()) this.extrasActive = true;
     const assets = vscode.Uri.joinPath(this.extensionUri, "media", "spy");
     const icons = vscode.Uri.joinPath(this.extensionUri, "media", "codicons");
@@ -431,6 +452,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       view.onDidDispose(() => {
         if (this.view !== view) return;
         this.view = undefined;
+        this.treeAsked = new TreeAsked();
         this.updateKeepalive();
         void this.safe(() => this.stopPick());
       }),
@@ -1167,6 +1189,9 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       client.onNotification("inspect.pageBoxes", (value) => {
         if (client === this.client && this.pageBoxesFor !== undefined) this.showOpenPages(value as InspectPageBoxesNotification);
       }),
+      client.onNotification("inspect.pageBoxOpened", (value) => {
+        void this.safe(() => this.revealPageBox(client, value as InspectPageBoxOpenedNotification));
+      }),
       client.onNotification("spy.outOfScope", (value) => {
         if (!this.currentPick(client, value)) return;
         void this.safe(() => this.explainOutOfScope(value as SpyOutOfScopeNotification));
@@ -1368,7 +1393,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
    * through the fresh tree and opening each level on the way. If it is not there any more, says
    * so once in a VS Code notification and forgets it.
    */
-  private async revealPicked(client: JsonRpcClient, picked: Omit<SpyPickedNotification, "suggestion"> & { suggestion?: Suggestion }, announce: boolean): Promise<void> {
+  private async revealPicked(client: JsonRpcClient, picked: RevealTarget, announce: boolean): Promise<void> {
           if (picked.blocked || picked.attachRequired) {
             await this.stopPick();
             const roots = await this.requestRoots(client);
@@ -1398,14 +1423,14 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
             }
             return;
           }
-          this.pickedPoint = { ...picked.point, nodeId: picked.node.nodeId };
+          this.pickedPoint = picked.point && { ...picked.point, nodeId: picked.node.nodeId };
           this.selectedNodeId = picked.node.nodeId;
           this.revealing++;
           try { await this.revealPickedPath(client, picked, announce); }
           catch (error) { if (!(error instanceof RevealSuperseded)) throw error; }
           finally { this.revealing--; if (!this.revealing) this.resumeCoverage(client); }
   }
-  private async revealPickedPath(client: JsonRpcClient, picked: Omit<SpyPickedNotification, "suggestion"> & { suggestion?: Suggestion }, announce: boolean): Promise<void> {
+  private async revealPickedPath(client: JsonRpcClient, picked: RevealTarget, announce: boolean): Promise<void> {
           const selection = ++this.selection;
           this.managedPanel?.beginPick();
           this.post({ type: "selectionPending", nodeId: picked.node.nodeId }, false, true);
@@ -2195,7 +2220,9 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (typeof message.showOtherApps === "boolean")
         this.showOtherApps = message.showOtherApps;
       this.invalidateScope();
-      return this.refresh();
+      const refreshed = this.refresh();
+      this.treeAsked.done();
+      return refreshed;
     }
     if (message.type === "selectionRemoved") {
       this.cancelDetailsRetry();
@@ -2491,11 +2518,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       this.hidePageBoxes(this.loaded ? { pages: [], message: "The app isn't running." } : undefined);
       return;
     }
-    const processes = this.appPids.join();
-    if (processes === this.pageBoxesFor && !again) return;
-    this.pageBoxesFor = processes;
-    client.request("inspect.showPageBoxes").catch((error: unknown) => {
-      if (client !== this.client || processes !== this.pageBoxesFor) return;
+    const tree = this.treeKind(), shown = [tree, ...this.appPids].join();
+    if (shown === this.pageBoxesFor && !again) return;
+    this.pageBoxesFor = shown;
+    client.request("inspect.showPageBoxes", { foregroundForProcessId: process.pid, tree }).catch((error: unknown) => {
+      if (client !== this.client || shown !== this.pageBoxesFor) return;
       this.log.warn("The page boxes could not be shown: " + String(error));
       this.showOpenPages({ pages: [], message: error instanceof Error ? error.message : String(error) });
     });
@@ -2505,6 +2532,21 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (this.pageBoxesFor === undefined) return;
     this.pageBoxesFor = undefined;
     void this.client?.request("inspect.hidePageBoxes").catch(() => {});
+  }
+  /** Selects in the tree the element whose box was Ctrl+Clicked in the application. */
+  private async revealPageBox(client: JsonRpcClient, { name, node }: InspectPageBoxOpenedNotification): Promise<void> {
+    if (client !== this.client || this.pageBoxesFor === undefined) return;
+    if (!node) {
+      void vscode.window.showWarningMessage(`${name} isn't on screen any more.`);
+      return;
+    }
+    const click = ++this.boxClick;
+    await vscode.commands.executeCommand("wintestkit.spy.focus");
+    await this.treeAsked.wait(); // only Properties may have been open
+    await this.refreshing?.catch(() => undefined);
+    if (this.disposed || client !== this.client || click !== this.boxClick) return;
+    await this.revealPicked(client, { node }, false);
+    if (client === this.client && this.selectedNodeId === node.nodeId) this.loadSelectionDetails(client, node.nodeId, this.selection);
   }
   private showOpenPages(pages: InspectPageBoxesNotification | undefined): void {
     if (JSON.stringify(pages) === JSON.stringify(this.openPages)) return;

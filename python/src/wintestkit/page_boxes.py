@@ -3,6 +3,7 @@
 :func:`load_pages` lists what every page of the project declares. :class:`PageBoxes` then keeps
 looking, on a thread of its own, for the pages that are open and draws the boxes of their elements
 with ``engine.overlay``. It only reads: the application is never clicked, scrolled or activated.
+A box that the user Ctrl+Clicks is reported, so that the Spy can show its element.
 
 Finding every element again takes up to a few seconds, so that happens when something suggests
 that another page has opened: the inspector reports a change, or a boxed element leaves the screen.
@@ -134,6 +135,10 @@ def _is_window(page: type[Page], name: str) -> bool:
 type _Declared = tuple[str, int, WindowLocator | None]
 
 
+#: Hears of the element whose box was Ctrl+Clicked, and its name.
+type OnOpen = Callable[[str, TargetElement], None]
+
+
 @dataclass(slots=True)
 class _Found:
     """One element of an open page, and where it was when its bounds were last read."""
@@ -183,14 +188,16 @@ class PageBoxes:
         cfg: WtkConfig,
         pages: Sequence[PageElements],
         on_changed: Callable[[BoxesState], None],
+        on_open: OnOpen,
     ) -> None:
         """Box the elements of whichever of ``pages`` is open, until ``hide`` or the next ``show``.
 
         Returns at once. ``on_changed`` hears on another thread what is on screen, whenever that
-        changes. The boxes of the request before stay until the new ones are found.
+        changes, and ``on_open`` which element's box was Ctrl+Clicked. The boxes of the request
+        before stay until the new ones are found.
         """
         if self.is_current(turn):
-            watch = _Watch(self, turn, app, cfg, pages, on_changed)
+            watch = _Watch(self, turn, app, cfg, pages, on_changed, on_open)
             threading.Thread(target=watch.run, name="wtk-page-boxes", daemon=True).start()
 
     def hide(self, turn: int | None = None) -> bool:
@@ -202,8 +209,16 @@ class PageBoxes:
             self._close(set(self._overlays))
             return True
 
-    def draw(self, turn: int, pictures: dict[int, Picture | None]) -> bool:
-        """Replace the boxes of these windows (``None``: take them away) and of no others."""
+    def draw(
+        self,
+        turn: int,
+        pictures: dict[int, Picture | None],
+        on_open: Callable[[tuple[str, ...]], None] | None = None,
+    ) -> bool:
+        """Replace the boxes of these windows (``None``: take them away) and of no others.
+
+        ``on_open`` gets the names of a box that was Ctrl+Clicked, and must return at once.
+        """
         from wintestkit.engine.overlay import BoxesOverlay
 
         with self._lock:
@@ -215,7 +230,7 @@ class PageBoxes:
                     if window not in self._overlays:
                         self._overlays[window] = BoxesOverlay()
                     # The bounds are read again soon in any case, also after the window moved.
-                    self._overlays[window].show(picture, lambda: None)
+                    self._overlays[window].show(picture, lambda: None, on_open)
             return True
 
     def windows(self) -> set[int]:
@@ -239,7 +254,10 @@ class _Watch:
     cfg: WtkConfig
     pages: Sequence[PageElements]
     on_changed: Callable[[BoxesState], None]
+    on_open: OnOpen
     _found: list[_Found] = field(default_factory=list["_Found"])
+    #: The elements that have a box, by name; replaced as a whole, for the thread of a click.
+    _boxed: dict[str, TargetElement] = field(default_factory=dict[str, "TargetElement"])
     #: What each window shows: its place and the levels its picture was made of.
     _drawn: dict[int, tuple[Rect, list[Level]]] = field(default_factory=dict[int, Any])
     _told: BoxesState | None = None
@@ -464,7 +482,9 @@ class _Watch:
         levels: dict[int, list[Level]] = {}
         for found in self._found:
             if found.rect is not None:
-                levels.setdefault(found.window, []).append(Level(Name(found.name), found.rect))
+                level = Level(Name(found.name), found.rect, node_id=found.name)
+                levels.setdefault(found.window, []).append(level)
+        self._boxed = {each.name: each.element for each in self._found if each.rect is not None}
         # Also the windows that only the request before this one had boxes in.
         pictures: dict[int, Picture | None] = dict.fromkeys(self.boxes.windows() - levels.keys())
         drawn: dict[int, tuple[Rect, list[Level]]] = {}
@@ -475,9 +495,29 @@ class _Watch:
                 continue
             drawn[window] = (anchor, inside)
             if self._drawn.get(window) != drawn[window] and not win32.IsIconic(window):
-                pictures[window] = draw_boxes(inside, window, anchor, _THICKNESS, on_hover=True)
+                color = self.cfg.highlight_color
+                pictures[window] = draw_boxes(inside, window, anchor, _THICKNESS, page_color=color)
         self._drawn = drawn
-        return self.boxes.draw(self.turn, pictures)
+        return self.boxes.draw(self.turn, pictures, self._clicked)
+
+    # -- opening an element ---------------------------------------------------------------------
+
+    def _clicked(self, names: tuple[str, ...]) -> None:
+        """Report the first of the elements whose box was Ctrl+Clicked, from another thread."""
+        element = self._boxed.get(names[0])
+        if element is not None:
+            arguments = (names[0], element)
+            threading.Thread(
+                target=self._open, args=arguments, name="wtk-open-box", daemon=True
+            ).start()
+
+    def _open(self, name: str, element: TargetElement) -> None:
+        from wintestkit import runtime
+        from wintestkit.uia.com import ensure_com_initialized
+
+        ensure_com_initialized()
+        with runtime.config_scope(self.cfg):
+            self.on_open(name, element)
 
     # -- hearing of changes ---------------------------------------------------------------------
 

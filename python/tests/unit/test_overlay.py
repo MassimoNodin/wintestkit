@@ -6,6 +6,7 @@ import threading
 import pytest
 
 from wintestkit.engine import overlay
+from wintestkit.engine.box_layout import PARENT_COLORS, SELECTED_COLOR
 from wintestkit.uia import win32
 from wintestkit.uia.element import Rect
 
@@ -58,3 +59,10 @@ def test_highlight_does_not_expand_target_bounds(
 )
 def test_parse_color_builds_a_colorref(text: str, colorref: int) -> None:
     assert overlay.parse_color(text) == colorref
+
+
+def test_text_is_white_unless_its_background_is_too_light_for_it() -> None:
+    dark = ["#FF0000", "#000000", "#0078D4", *PARENT_COLORS, SELECTED_COLOR]
+    light = ["#FFFF00", "#FFFFFF", "#00FF00", "#FFA500"]
+    assert {overlay.text_color(overlay.parse_color(each)) for each in dark} == {0x00FFFFFF}
+    assert {overlay.text_color(overlay.parse_color(each)) for each in light} == {0}

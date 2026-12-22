@@ -311,7 +311,7 @@ export const settingFields: SettingField[] = [
     key: "highlight_color",
     label: "Highlight color",
     kind: "color",
-    description: same("Outline color for flashes, highlights and Spy."),
+    description: same("Outline color for flashes, highlights, Spy and its page boxes."),
     default: "#FF0000",
     localOnly: true,
     group: "Debugging",

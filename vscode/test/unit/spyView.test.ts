@@ -2848,6 +2848,87 @@ describe("Spy view bridge", () => {
       expect(reported(fixture)).toHaveLength(2);
       fixture.provider.dispose();
     });
+    describe("clicked with Ctrl", () => {
+      const root = { nodeId: "root", hasChildren: true, info: { name: "Main", controlType: "Window", processId: 42 } };
+      const save = { nodeId: "save", hasChildren: false, info: { name: "Save", controlType: "Button", processId: 42 } };
+      const open = (value: unknown) => mocks.notifications.get("inspect.pageBoxOpened")?.(value);
+      const selected = (fixture: Fixture) => fixture.sent.filter((message) => message.type === "selected").map((message) => message.nodeId);
+      const boxed = async () => {
+        const fixture = await createBoxes();
+        fixture.receive({ type: "ready" });
+        await vi.waitFor(() => expect(fixture.sent.map((message) => message.type)).toContain("roots"));
+        await vi.waitFor(() => expect(calls().at(-1)).toBe("show"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        mocks.command.mockClear(); // the Spy shows itself once when it opens
+        return fixture;
+      };
+      beforeEach(() => {
+        mocks.extraPreferences.set("spy.showPageBoxes", true);
+        selectWith({
+          "inspect.refresh": { nodes: [root], status: { running: true, pids: [42] } },
+          "inspect.roots": [root],
+          "inspect.children": [save],
+          "inspect.properties": { info: save.info, properties: {}, ancestors: [root] },
+          "inspect.definitions": { definitions: [], errors: [], pageCount: 0, pending: 0 },
+        });
+      });
+      it("selects the element in the tree and opens no file", async () => {
+        const fixture = await boxed();
+        // The server brings this window to the front, so it has to know which one it is.
+        expect(mocks.request).toHaveBeenCalledWith("inspect.showPageBoxes", { foregroundForProcessId: process.pid, tree: "objects" });
+        const before = calls();
+        open({ name: "LoginPage.save", node: save });
+        await vi.waitFor(() => expect(selected(fixture)).toEqual(["save"]));
+        expect(mocks.command).toHaveBeenCalledWith("wintestkit.spy.focus");
+        await vi.waitFor(() => expect(mocks.request.mock.calls.map(([method]) => method as string)).toContain("inspect.definitions"));
+        expect(mocks.showDocument).not.toHaveBeenCalled();
+        expect(mocks.information).not.toHaveBeenCalled();
+        // The boxes stay, and nothing asks for them again.
+        expect(calls()).toEqual(before);
+        fixture.provider.dispose();
+      });
+      it("tells the server which tree a click is for", async () => {
+        const fixture = await boxed();
+        const before = calls().length;
+        fixture.receive({ type: "showTemplateParts", enabled: true });
+        await vi.waitFor(() => expect(mocks.request).toHaveBeenLastCalledWith("inspect.showPageBoxes", { foregroundForProcessId: process.pid, tree: "visual" }));
+        expect(calls().slice(before)).not.toContain("hide");
+        fixture.provider.dispose();
+      });
+      it("waits for the tree when only the properties were open", async () => {
+        const fixture = await createBoxes();
+        await fixture.provider.refresh();
+        mocks.command.mockClear();
+        open({ name: "LoginPage.save", node: save });
+        await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("wintestkit.spy.focus"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(selected(fixture)).toEqual([]);
+        fixture.receive({ type: "ready" });
+        await vi.waitFor(() => expect(selected(fixture)).toEqual(["save"]));
+        fixture.provider.dispose();
+      });
+      it("selects the last one of several clicked in a row", async () => {
+        const fixture = await boxed();
+        open({ name: "LoginPage.window", node: root });
+        open({ name: "LoginPage.save", node: save });
+        await vi.waitFor(() => expect(selected(fixture).at(-1)).toBe("save"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(selected(fixture)).toEqual(["save"]);
+        fixture.provider.dispose();
+      });
+      it("says so when the element has gone, and ignores a click from before the boxes were hidden", async () => {
+        const fixture = await boxed();
+        open({ name: "LoginPage.save" });
+        await vi.waitFor(() => expect(mocks.warning).toHaveBeenCalledExactlyOnceWith("LoginPage.save isn't on screen any more."));
+        expect(mocks.command).not.toHaveBeenCalledWith("wintestkit.spy.focus");
+        fixture.receive({ type: "showPageBoxes", enabled: false });
+        await vi.waitFor(() => expect(calls().at(-1)).toBe("hide"));
+        open({ name: "LoginPage.save", node: save });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(selected(fixture)).toEqual([]);
+        fixture.provider.dispose();
+      });
+    });
     it("asks again after a refresh and after a Python file was saved", async () => {
       mocks.extraPreferences.set("spy.showPageBoxes", true);
       const fixture = await createBoxes();
@@ -3529,7 +3610,7 @@ describe("Spy view bridge", () => {
     await Promise.resolve();
     expect(mocks.request).not.toHaveBeenCalledWith("spy.stop");
     fixture.provider.dispose();
-    expect(fixture.notificationDisposals).toHaveLength(6);
+    expect(fixture.notificationDisposals).toHaveLength(7);
   });
   it("reports stale node handles without reloading the tree on its own", async () => {
     mocks.request.mockImplementation((method: string) =>
