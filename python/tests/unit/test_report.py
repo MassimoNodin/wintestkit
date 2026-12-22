@@ -121,6 +121,15 @@ def test_report_command_regenerates_html(tmp_path: Path) -> None:
     assert "saved results" in (tmp_path / "index.html").read_text(encoding="utf-8")
 
 
+def test_a_test_without_an_id_is_reported_but_not_listed(tmp_path: Path) -> None:
+    tests = [{"id": "a.py::test_a", "name": "test_a"}, {"name": "unnamed run", "steps": []}]
+    report = write_report(tmp_path, {"version": 1, "tests": tests})
+    assert json.loads((tmp_path / "tests.json").read_text(encoding="utf-8")) == ["a.py::test_a"]
+    saved = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
+    assert saved["tests"] == tests
+    assert "unnamed run" in report.read_text(encoding="utf-8")
+
+
 def test_report_command_handles_missing_results(tmp_path: Path) -> None:
     assert main(["report", str(tmp_path)]) == 2
 
