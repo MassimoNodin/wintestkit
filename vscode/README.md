@@ -101,9 +101,9 @@ arrow keys, to resize the panes. Colours follow your VS Code theme.
 Use **Filter loaded objects** to search names, control types, classes and automation
 IDs. Filtering retains matching ancestors but only searches controls already loaded;
 expand branches to load more. **Collapse all** clears the filter and closes branches.
-A button at the right end of the toolbar switches between **Show Other Apps** (append other
-desktop windows, the default) and **Show Only Selected App** (the current application's windows
-only). **Pick element** picks from the same scope: a Ctrl+Click in an app the tree does not show
+After **Show**, the **Other apps** switch lists every app's windows after the current
+application's own (on, the default) or only the current application's windows (off). **Pick
+element** picks from the same scope: a Ctrl+Click in an app the tree does not show
 picks nothing and offers to show other apps. **Pick element** and **Refresh objects** stay in this toolbar.
 
 The inspector groups properties into Identity, State, Geometry and Automation, with
@@ -196,11 +196,11 @@ these example locators before using the starter tests with a different applicati
 | `wintestkit.pythonPath` | `""` | Python interpreter to use. Empty uses the Python extension's selection. |
 | `wintestkit.server.logLevel` | `"info"` | Log level of the Python server (shown in **Show Output**). |
 
-**Personal preferences:** On the WinTestKit Project settings page, these settings are yours only and saved in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** is a JSON array (default `[]`) used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
+**Personal preferences:** On the WinTestKit Project settings page, these settings are yours only and saved in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** takes one argument per line (none by default) and is used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
 
 Use **Flash elements during test runs** on the Project settings page (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
 
-The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, parent boxes, objects defined in pages, refresh counts, and reading WPF getters without asking. Turning on getter reads without asking first asks for consent; turn it off there or with **WinTestKit: Ask Before Spy Reads WPF Getters**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
+The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, parent boxes, objects defined in pages, refresh counts, and reading property values without asking. Turning that on asks you to confirm first; turn it off there or with **WinTestKit: Ask Before Spy Reads Property Values**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
 
 Choose **Don't Ask Again** on the Python test discovery prompt to remember that choice; **WinTestKit: Ask Again About Python Test Discovery** restores the prompt.
 
