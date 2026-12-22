@@ -231,7 +231,8 @@ h1,h2,h3,p{margin:0}
 
 .detail{container-type:inline-size}
 .detail .tabs{flex:none;padding:8px 12px;border-bottom:1px solid var(--border)}
-@container (max-width:430px){.detail .tabs .seg button:not([aria-selected="true"]) .lbl{display:none}.detail .tabs .seg button{flex:1 1 auto}}
+/* Too narrow for icons and names: the names stay, on two lines if they must. */
+@container (max-width:430px){.detail .tabs .seg .ci,.detail .tabs .seg .wide{display:none}.detail .tabs .seg{flex-wrap:wrap}.detail .tabs .seg button{flex:1 1 auto;min-width:max-content;padding:4px 5px;font-size:12px}}
 .dbody{flex:1;min-height:0;overflow:auto;padding:12px}
 .dbody>*+*{margin-top:12px}
 .dbody.fill{display:flex;flex-direction:column;gap:8px}
@@ -481,7 +482,7 @@ function tablistKeys(event){if(event.defaultPrevented)return;const tabs=[...even
   const next={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:tabs.length-1}[event.key];if(next==null)return;event.preventDefault();const tab=tabs[(next+tabs.length)%tabs.length];tab.focus();tab.click()}
 function tablist(label,items,cls='seg'){
   return el('div',{class:cls,role:'tablist','aria-label':label,onkeydown:tablistKeys},...items.map(item=>el('button',{type:'button',role:'tab','aria-selected':String(!!item.on),tabindex:item.on?'0':'-1',
-    'aria-disabled':item.why?'true':null,title:item.why||item.title||null,'data-k':item.k,onclick:item.onclick},item.icon?ic(item.icon):null,el('span',{class:'lbl',text:item.label}),item.count!=null?el('span',{class:'ct',text:item.count}):null)))}
+    'aria-disabled':item.why?'true':null,title:item.why||item.title||null,'data-k':item.k,onclick:item.onclick},item.icon?ic(item.icon):null,el('span',{class:'lbl'},item.wide?el('span',{class:'wide',text:item.wide}):null,item.label),item.count!=null?el('span',{class:'ct',text:item.count}):null)))}
 
 /* ---------- run data ---------- */
 const DATA=JSON.parse(document.getElementById('wtk-data').textContent);
@@ -931,7 +932,8 @@ function dragSplit(event){const split=$('#split'),rect=split.getBoundingClientRe
   bar.addEventListener('pointermove',move);bar.addEventListener('pointerup',up)}
 
 /* ---------- step detail ---------- */
-const TABS=[['summary','Summary','info'],['matches','Candidates','target'],['tree','UI Tree','list-tree'],['output','Output','output'],['replay','Replay','play']];
+/* Key, name, icon and the start of the name that a narrow view leaves out. */
+const TABS=[['summary','Summary','info'],['matches','Candidates','target'],['tree','Tree','list-tree','UI '],['output','Output','output'],['replay','Replay','play']];
 const hasMatches=test=>!!(test.diagnostic&&(test.diagnostic.candidates?.length||test.diagnostic.relocations?.length));
 /* Several elements matched an ambiguous lookup; after any other failed one these are only candidates, and none may be close. */
 const isAmbiguous=test=>test.diagnostic?.kind==='ambiguous';
@@ -954,12 +956,12 @@ function tabReason(test,step,key){const failing=step.i===test.failIdx;
   return null}
 function detailHeading(step){return [sIcon(step.status),el('h2',{title:step.name,text:step.synthetic?'Outside any step':`Step ${step.i+1} · ${step.name}`})]}
 function detailTabs(test,step){
-  return tablist('Step detail',TABS.map(([key,label,icon])=>{const why=tabReason(test,step,key);
+  return tablist('Step detail',TABS.map(([key,label,icon,wide])=>{const why=tabReason(test,step,key);
     const count=key==='matches'&&!why?(test.diagnostic.candidates||[]).length||null:key==='output'&&step.log.length?step.log.length:null;
-    return {k:'tab-'+key,label:tabLabel(test,key,label),icon,on:st.tab===key,why:why?.[0],count,onclick:()=>setTab(key)}}))}
+    return {k:'tab-'+key,label:tabLabel(test,key,label),wide,icon,on:st.tab===key,why:why?.[0],count,onclick:()=>setTab(key)}}))}
 function renderDetail(test){const step=test.steps[st.step]||test.steps[0];
   const why=tabReason(test,step,st.tab);
-  const body=el('div',{class:'dbody'+(st.tab==='replay'&&!why?' fill':''),id:'dbody',role:'tabpanel','aria-label':tabLabel(test,st.tab,TABS.find(tab=>tab[0]===st.tab)[1])});
+  const body=el('div',{class:'dbody'+(st.tab==='replay'&&!why?' fill':''),id:'dbody',role:'tabpanel','aria-label':tabLabel(test,st.tab,(TABS.find(tab=>tab[0]===st.tab)[3]||'')+TABS.find(tab=>tab[0]===st.tab)[1])});
   if(why)body.append(el('div',{class:'unavailable'},ic('info'),el('div',{},el('b',{text:why[0]}),why[1])));
   else ({summary:summaryTab,matches:matchesTab,tree:treeTab,output:outputTab,replay:replayTab})[st.tab](test,step,body);
   return el('section',{class:'pane detail',id:'detail','aria-label':'Step detail'},el('div',{class:'pane-heading',id:'dhead'},detailHeading(step)),el('div',{class:'tabs',id:'dtabs'},detailTabs(test,step)),body)}
