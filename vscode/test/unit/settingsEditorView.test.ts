@@ -360,6 +360,7 @@ describe("project settings page", () => {
     const view = boot({ repository: { object_previews: false } });
     expect(view.must<HTMLButtonElement>("object_previews_share").disabled).toBe(true);
     expect(view.must("object_previews_share-requires").textContent).toBe("Turn on “Save Check Element captures” first.");
+    expect(view.must("object_previews_share-requires").previousElementSibling?.className).toBe("separator");
     // Your own value does not decide for the repository.
     view.emit(state({ repository: { object_previews: false }, user: { object_previews: true } }));
     expect(view.must<HTMLButtonElement>("object_previews_share").disabled).toBe(true);
@@ -370,6 +371,8 @@ describe("project settings page", () => {
   it("warns about an absolute executable path in Git only", () => {
     const view = boot({ repository: { "app.path": "C:\\Apps\\Orders.exe" } });
     expect(view.must("app.path-machine-warning").textContent).toContain("absolute path in Git");
+    // The sign is enough: no separator dot between the status and the warning.
+    expect(view.must("app.path-machine-warning").previousElementSibling?.className).toBe("badge git");
     view.emit(state({ repository: { "app.path": "bin/Orders.exe" }, user: { "app.path": "C:\\Apps\\Orders.exe" } }));
     expect(view.doc.getElementById("app.path-machine-warning")).toBeNull();
   });
