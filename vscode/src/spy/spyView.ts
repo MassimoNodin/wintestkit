@@ -7,6 +7,7 @@ import * as os from "node:os";
 import { SpyTrace } from "./trace";
 import { plainFailure } from "../plainFailure";
 import { recoverStoppedApp } from "../editor/appRecovery";
+import { inspectorUse, readSessionCounts } from "../inspectorUse";
 import { isManagedNodeId, isManagedSource, ManagedInspector, managedFailure } from "./managedSession";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -18,6 +19,7 @@ import type {
   AppStatusResult,
   DefinitionMatch,
   ElementLocateResult,
+  InitializeResult,
   InspectChildrenResult,
   ManagedProcessIdentity,
   InspectCoverageResult,
@@ -234,6 +236,13 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private coverageTimer?: NodeJS.Timeout;
   private keepaliveTimer?: NodeJS.Timeout;
   private processTimer?: NodeJS.Timeout;
+  private capabilities: InitializeResult["capabilities"];
+  private countingSessions = false;
+  /** The counts the tree shows, as sent; unset when it has to be told again. */
+  private shownSessions?: string;
+  private attachedSession?: string;
+  /** Called when the number of inspector connections shown in the tree changes, so other views can follow. */
+  onSessionsChanged?: () => void;
   private rootNodes: NodeInfo[] = [];
   private retryTimer?: NodeJS.Timeout;
   private retryRunning = false;
@@ -566,7 +575,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.processTimer = undefined;
     if (!this.view?.visible && !this.propertiesView?.visible) this.cancelDetailsRetry(true);
     else if (this.detailsBusy || this.managedRetryNeeded || this.treeRetryNeeded) this.scheduleDetailsRetry();
-    if (!this.disposed && (this.view?.visible || this.propertiesView?.visible)) this.processTimer = setInterval(() => this.checkRootProcesses(), 3000);
+    if (!this.disposed && (this.view?.visible || this.propertiesView?.visible)) this.processTimer = setInterval(() => { this.checkRootProcesses(); void this.countSessions(); }, 3000);
     if (!this.disposed && (this.view?.visible || this.propertiesView?.visible)) {
       this.keepaliveTimer = setInterval(() => void this.managedInspector?.keepalive(), 60_000);
     }
@@ -712,7 +721,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     if (this.tutorialActive() && !tutorial && message.type !== "tour" && message.type !== "parentBoxes" && message.type !== "pageBoxes") return;
     if (this.disposed) return;
-    if (message.type === "roots" || message.type === "rootsDiff") this.rootNodes = message.nodes;
+    if (message.type === "roots" || message.type === "rootsDiff") {
+      this.rootNodes = message.nodes;
+      if (message.type === "roots") this.shownSessions = undefined;
+      queueMicrotask(() => void this.countSessions());
+    }
     if (message.type === "roots" || message.type === "selectionCleared" || message.type === "selectionPending") this.cancelDetailsRetry();
     // The boxes belong to the object selected until now; loadSelectionDetails shows the next one's.
     if ((message.type === "roots" && !message.keep) || message.type === "selectionCleared" || message.type === "selectionPending") this.hideParentBoxes();
@@ -1139,6 +1152,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.spyScope = connection.initialized.capabilities?.spyScope === true;
     this.parentBoxes = connection.initialized.capabilities?.parentBoxes === true;
     this.pageBoxes = connection.initialized.capabilities?.pageBoxes === true;
+    this.capabilities = connection.initialized.capabilities;
     this.failurePython = connection.python;
     this.managedInspector = new ManagedInspector(client, connection.initialized, (process) => void this.safe(() => this.recoverStale(process)), (line) => this.log.error(line), connection.hostCapability, (process) => void this.safe(() => this.recoverStale(process, true)), async (nodeId, call) => (await this.pickedCall(client, nodeId, call)).value, (line) => this.log.info(line));
     this.managedPanel = new ManagedPanel(this.managedInspector, (message) => {
@@ -1163,6 +1177,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         });
         registerRows(panel.rows); registerRows(panel.bindingObjects); registerRows(panel.stylingObjects);
         this.managedSnapshot = message;
+        const session = this.managedInspector?.sessionInfo?.sessionId;
+        if (session !== this.attachedSession) { this.attachedSession = session; void this.countSessions(); }
         const snapshot = panel;
         this.managedRetryNeeded = this.isBusy(snapshot.failure?.code) || !!snapshot.busyRead;
         if (this.managedRetryNeeded) this.scheduleDetailsRetry();
@@ -2538,6 +2554,25 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (generation === this.retryGeneration && selection === this.selection && client === this.client) {
         if (busy) this.scheduleDetailsRetry(); else this.retryAttempt = 0;
       } else if (wanted) this.scheduleDetailsRetry();
+    }
+  }
+  /** Shows beside each process how many WinTestKit processes are inspecting it. */
+  private async countSessions(): Promise<void> {
+    const client = this.client;
+    if (!client || this.capabilities?.inspectorSessions !== true || this.countingSessions || this.disposed || !this.view?.visible || this.tutorialActive()) return;
+    const pids = [...new Set(this.rootNodes.map((node) => node.info.processId ?? 0))];
+    this.countingSessions = true;
+    try {
+      const counts = await readSessionCounts(client, this.capabilities, pids);
+      if (this.disposed || client !== this.client || this.tutorialActive()) return;
+      const processes = Object.fromEntries(pids.flatMap((pid) => { const use = inspectorUse([pid], counts); return use ? [[String(pid), use]] : []; }));
+      const shown = JSON.stringify(processes);
+      if (shown === this.shownSessions) return;
+      this.shownSessions = shown;
+      this.post({ type: "inspectorUse", processes });
+      this.onSessionsChanged?.();
+    } finally {
+      this.countingSessions = false;
     }
   }
   private checkRootProcesses(): void {

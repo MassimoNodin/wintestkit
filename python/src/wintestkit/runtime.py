@@ -280,6 +280,7 @@ _known_apps: weakref.WeakSet[App] = weakref.WeakSet()
 _seq = 0
 _inspector_registry: SessionRegistry | None = None
 _inspector_request_timeout: float | None = None
+_inspector_max_connections: int | None = None
 _inspector_redact_names: tuple[str, ...] | None = None
 _inspector_writes_allow: tuple[str, ...] | None = None
 _inspector_failures: dict[ProcessIdentity, Exception] = {}
@@ -312,16 +313,19 @@ def inspector_sessions() -> SessionRegistry:
     global \
         _inspector_registry, \
         _inspector_request_timeout, \
+        _inspector_max_connections, \
         _inspector_redact_names, \
         _inspector_writes_allow, \
         _inspector_epoch
     config = get_config().inspector
     timeout, names, writes = config.request_timeout, config.redact_names, config.writes_allow
+    connections = config.max_connections
     old = None
     with _inspector_lock:
         if (
             _inspector_registry is None
             or _inspector_request_timeout != timeout
+            or _inspector_max_connections != connections
             or _inspector_redact_names != names
             or _inspector_writes_allow != writes
         ):
@@ -330,9 +334,13 @@ def inspector_sessions() -> SessionRegistry:
             old = _inspector_registry
             policy_changed = _inspector_redact_names != names or _inspector_writes_allow != writes
             _inspector_registry = SessionRegistry(
-                request_timeout=timeout, redact_names=names, writes_allow=writes
+                request_timeout=timeout,
+                max_connections=connections,
+                redact_names=names,
+                writes_allow=writes,
             )
             _inspector_request_timeout = timeout
+            _inspector_max_connections = connections
             _inspector_redact_names = names
             _inspector_writes_allow = writes
             _inspector_epoch += 1
@@ -657,12 +665,14 @@ def close_inspector_sessions() -> None:
     global \
         _inspector_registry, \
         _inspector_request_timeout, \
+        _inspector_max_connections, \
         _inspector_redact_names, \
         _inspector_writes_allow, \
         _inspector_epoch
     with _inspector_lock:
         registry, _inspector_registry = _inspector_registry, None
         _inspector_request_timeout = None
+        _inspector_max_connections = None
         _inspector_redact_names = None
         _inspector_writes_allow = None
         _inspector_epoch += 1

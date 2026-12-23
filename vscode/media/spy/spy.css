@@ -515,6 +515,24 @@ ul {
     box-shadow: inset 2px 0 var(--accent);
     outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
 }
+/* Left of a process id: how many WinTestKit windows, test runs and MCP servers inspect that process. */
+.session-count {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 2px;
+    margin-right: 8px;
+    color: var(--muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+.session-count[hidden] {
+    display: none;
+}
+.session-count .codicon {
+    font-size: 12px;
+}
+.node.selected .session-count,
 .node.selected .metadata,
 .node.selected .control-icon {
     color: inherit;

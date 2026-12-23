@@ -30,7 +30,8 @@ namespace WinTestKit.Inspector.Agent.Session
 
         /// <summary>
         /// The per-process semaphore whose slots live sessions hold. While it exists the loaded agent
-        /// accepts more sessions, up to <see cref="ProtocolLimits.MaxSessionsPerProcess"/>.
+        /// accepts more sessions, up to <see cref="ProtocolLimits.MaxSessionsPerProcess"/>. Controllers
+        /// read the count from it and stop earlier, at the limit their user has set.
         /// </summary>
         public static string SessionSlotsName(int pid) => @"Local\WinTestKit.Inspector.Sessions." + pid;
 

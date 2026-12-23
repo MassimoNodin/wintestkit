@@ -681,6 +681,7 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
 
         registry = SessionRegistry(
             request_timeout=cfg.inspector.request_timeout,
+            max_connections=cfg.inspector.max_connections,
             redact_names=cfg.inspector.redact_names,
             writes_allow=cfg.inspector.writes_allow,
         )

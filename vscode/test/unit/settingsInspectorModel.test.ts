@@ -67,6 +67,16 @@ describe("inspector settings", () => {
     expect(() => validateSettings({ inspector: { writes: { allow: [1] } } })).toThrow("list of text values");
     expect(() => validateSettings({ inspector: { writes: { other: [] } } })).toThrow("Unknown setting");
   });
+  it("keeps the connection limit in User Settings, as a whole number from 1 to 16", () => {
+    const key = "inspector.max_connections";
+    expect(settingFields.find((item) => item.key === key)).toMatchObject({
+      kind: "number", default: 4, minimum: 1, maximum: 16, integer: true, localOnly: true, group: "Debugging",
+    });
+    const saved = updateSetting("inspector:\n  enabled: true\n", "local", key, 6, false);
+    expect(parseSettings(saved).toJS()).toEqual({ inspector: { enabled: true, max_connections: 6 } });
+    expect(() => updateSetting("", "shared", key, 6, false)).toThrow("yours only");
+    for (const bad of [0, 17, 2.5, "4"]) expect(() => updateSetting("", "local", key, bad, false)).toThrow("whole number");
+  });
   it("validates types, bounds and messages", () => {
     validateSettings({ inspector: { enabled: true, attach: "on-demand", attach_timeout: 10, request_timeout: 2, redact_names: ["x".repeat(128)] } });
     for (const [key, value, message] of [["enabled", 1, "true or false"], ["attach", "auto", "Invalid"], ["attach_timeout", 0, "positive number"], ["attach_timeout", 10.1, "positive number"], ["request_timeout", 0, "positive number"], ["request_timeout", 2.1, "positive number"], ["redact_names", [""], "at most 32"], ["redact_names", ["x".repeat(129)], "128 characters"], ["redact_names", Array(33).fill("x"), "at most 32"]] as const) {

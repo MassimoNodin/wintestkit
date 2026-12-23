@@ -118,6 +118,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "suggest.locator": ({"nodeId"}, set()),
     "inspect.definitions": ({"nodeId"}, set()),
     "inspect.coverage": ({"nodeIds"}, set()),
+    "inspect.sessions": ({"processIds"}, set()),
     "spy.start": (set(), {"sessionId", "foregroundForProcessId", "tree", "includeOtherApps"}),
     "spy.repick": ({"x", "y"}, {"tree"}),
     "spy.stop": (set(), set()),
@@ -129,6 +130,7 @@ _BOXES_METHODS = frozenset({"inspect.showParents", "inspect.showPageBoxes"})
 
 MAX_COVERAGE_NODES = 500
 MAX_PRESENCE_PAGES = 50
+MAX_SESSION_PROCESSES = 500
 MAX_INCLUDED_PROPERTIES = 64
 
 # The automatic Properties read: each getter gets 250 ms, one request gets 2 s.
@@ -320,6 +322,9 @@ _APPLICATION_SLOW = frozenset({"timeout", "dispatcherUnavailable", "busy"})
 _MANAGED_LIFECYCLE = frozenset(
     {"inspect.managed.attach", "inspect.managed.status", "inspect.managed.detach"}
 )
+
+#: Reads of process state that never wait for the application or for other requests.
+_STATUS_READS = frozenset({"app.status", "inspect.sessions"})
 
 # Windows that XAML apps (UWP, WinUI) create to show a popup: they turn visible while a tooltip,
 # menu or flyout is open and hidden again afterwards, so they come and go in the roots list.
@@ -706,6 +711,16 @@ class Server:
                 ):
                     raise RpcError(
                         -32602, f"nodeIds must list at most {MAX_COVERAGE_NODES} nonempty strings"
+                    )
+            elif key == "processIds":
+                if (
+                    not isinstance(value, list)
+                    or len(cast("list[Any]", value)) > MAX_SESSION_PROCESSES
+                    or any(type(item) is not int or item < 1 for item in cast("list[Any]", value))
+                ):
+                    raise RpcError(
+                        -32602,
+                        f"processIds must list at most {MAX_SESSION_PROCESSES} positive integers",
                     )
             elif key == "pages":
                 if (
@@ -3210,6 +3225,26 @@ class Server:
                         continue
         return status
 
+    @staticmethod
+    def _inspector_sessions(pids: list[int], allowed: int) -> dict[str, Any]:
+        """The processes among ``pids`` that WinTestKit is inspecting, with their session counts.
+
+        ``allowed`` is ``inspector.max_connections``. An agent that takes fewer sessions than that
+        reports its own limit.
+        """
+        from wintestkit.errors import InspectorError
+        from wintestkit.inspector import probe
+
+        sessions: list[dict[str, int]] = []
+        for pid in dict.fromkeys(pids):
+            try:
+                count, limit = probe.agent_sessions(pid)
+            except InspectorError:
+                continue  # the count is a detail: a process that can't be read shows none
+            if count:
+                sessions.append({"processId": pid, "count": count, "limit": min(limit, allowed)})
+        return {"sessions": sessions}
+
     def dispatch(self, method: str, params: dict[str, Any], arrived: int | None = None) -> Any:
         """Answer one request. ``arrived`` is the picker's epoch, or the boxes' turn, at the time
         the request was received.
@@ -3270,11 +3305,13 @@ class Server:
                 # parentBoxes: inspect.showParents, inspect.emphasizeParent, inspect.hideParents.
                 # pageBoxes: inspect.showPageBoxes, inspect.colorPageBoxes, inspect.hidePageBoxes,
                 # inspect.pageBoxOpened.
+                # inspectorSessions: inspect.sessions.
                 "capabilities": {
                     "managedInspector": managed_available,
                     "spyScope": True,
                     "parentBoxes": True,
                     "pageBoxes": True,
+                    "inspectorSessions": True,
                 },
             }
         if self.cfg is None or self.loader is None:
@@ -3306,6 +3343,10 @@ class Server:
         if method == "inspect.colorPageBoxes":
             self._page_boxes.recolor(params["color"])
             return None
+        if method == "inspect.sessions":
+            return self._inspector_sessions(
+                params["processIds"], self.cfg.inspector.max_connections
+            )
         if method == "discover":
             from wintestkit.discovery import discover
 
@@ -4202,7 +4243,7 @@ class Server:
                                     running_cancelled.set()
                 elif (
                     message is not None
-                    and message.get("method") == "app.status"
+                    and message.get("method") in _STATUS_READS
                     and self.cfg is not None
                 ):
                     statuses.submit(self.handle, request)

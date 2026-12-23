@@ -9,6 +9,7 @@ import type {
   ParentBox,
   Suggestion,
 } from "../protocol/generated";
+import type { InspectorUse } from "../inspectorUse";
 import type { TourView } from "../setup/tour";
 import { isBasicKey } from "./basicProperties";
 import { MAX_PREVIEW_DATA_URL, type PreviewImages } from "./objectPreviews";
@@ -143,6 +144,8 @@ export type SpyResponse =
       treeWidth?: number;
       showRefreshCounts?: boolean;
     }
+  /** By process id: how many WinTestKit windows, test runs and MCP servers are inspecting it. Processes without any are left out. */
+  | { type: "inspectorUse"; processes: Record<string, InspectorUse> }
   | { type: "roots"; nodes: NodeInfo[]; keep?: boolean }
   | { type: "rootsDiff"; nodes: NodeInfo[]; revision: number; refresh?: boolean }
   | { type: "childrenDiff"; nodeId: string; nodes: NodeInfo[]; revision: number; nextPageToken?: string; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }

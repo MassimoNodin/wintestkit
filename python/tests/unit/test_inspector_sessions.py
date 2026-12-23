@@ -167,7 +167,7 @@ def test_attach_cleanup_failure_closes_authenticated_client(
     )
     monkeypatch.setattr(probe, "identify", lambda pid: FACTS)
     monkeypatch.setattr(probe, "current_identity", lambda pid: IDENTITY)
-    monkeypatch.setattr(probe, "agent_occupancy", lambda pid: "free")
+    monkeypatch.setattr(probe, "agent_occupancy", lambda pid, limit: "free")
     monkeypatch.setattr(sessions, "_validate_facts", lambda *args: None)
     staged = SimpleNamespace(
         verify=lambda *args: None,
@@ -259,7 +259,7 @@ def test_pipe_timeout_reports_agent_without_room(
     sessions alongside this one are no reason for the timeout."""
     checks: list[int] = []
 
-    def occupancy(pid: int) -> str:
+    def occupancy(pid: int, limit: int) -> str:
         checks.append(pid)
         # Room at the pre-attach check; the state under test afterwards.
         return "free" if len(checks) == 1 else after
@@ -285,7 +285,7 @@ def test_pipe_timeout_reports_agent_without_room(
 def test_attach_stops_before_injecting_when_the_agent_has_no_room(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, occupancy: str, title: str
 ) -> None:
-    registry, launched = _attach_without_pipe(monkeypatch, tmp_path, lambda pid: occupancy)
+    registry, launched = _attach_without_pipe(monkeypatch, tmp_path, lambda pid, limit: occupancy)
     try:
         with pytest.raises(InspectorUnavailableError) as error:
             registry.attach(IDENTITY, target_hwnd=None, deadline=time.monotonic() + 3)
@@ -300,7 +300,7 @@ def test_attach_joins_an_agent_that_other_processes_are_using(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Sessions of other WinTestKit processes don't stop this one: it injects at once."""
-    registry, launched = _attach_without_pipe(monkeypatch, tmp_path, lambda pid: "shared")
+    registry, launched = _attach_without_pipe(monkeypatch, tmp_path, lambda pid, limit: "shared")
     try:
         started = time.monotonic()
         with pytest.raises(InspectorUnavailableError) as error:
@@ -454,7 +454,7 @@ def test_launcher_outcomes(
     process = SimpleNamespace(poll=lambda: exit_code, returncode=exit_code)
     monkeypatch.setattr(probe, "identify", lambda pid: FACTS)
     monkeypatch.setattr(probe, "current_identity", lambda pid: IDENTITY)
-    monkeypatch.setattr(probe, "agent_occupancy", lambda pid: "free")
+    monkeypatch.setattr(probe, "agent_occupancy", lambda pid, limit: "free")
     monkeypatch.setattr(sessions, "_loaded_agent_mismatch", lambda *args: False)
     monkeypatch.setattr(sessions, "_validate_facts", lambda *args: None)
     monkeypatch.setattr("wintestkit.inspector.payload.cell_files", lambda *args: set())
@@ -669,7 +669,7 @@ def test_slow_injector_start_budget(
     client = InspectorClient(transport, session())
     monkeypatch.setattr(probe, "identify", lambda pid: FACTS)
     monkeypatch.setattr(probe, "current_identity", lambda pid: IDENTITY)
-    monkeypatch.setattr(probe, "agent_occupancy", lambda pid: "free")
+    monkeypatch.setattr(probe, "agent_occupancy", lambda pid, limit: "free")
     monkeypatch.setattr(sessions, "_loaded_agent_mismatch", lambda *args: False)
     monkeypatch.setattr(sessions, "_validate_facts", lambda *args: None)
     monkeypatch.setattr("wintestkit.inspector.payload.cell_files", lambda *args: set())

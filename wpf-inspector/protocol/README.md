@@ -24,7 +24,7 @@ new session reuses the loaded agent assembly with a fresh session and empty regi
 the same agent version may do so.
 
 **Concurrent sessions.** Several controllers (WinTestKit processes) can each hold a session in the
-same target, up to 4. Each session has its own pipe, token, object registry, snapshots,
+same target, up to 16. Each session has its own pipe, token, object registry, snapshots,
 subscriptions and write rate, and holds one slot of the named semaphore
 `Local\WinTestKit.Inspector.Sessions.<pid>`; an agent with no free slot exits without a pipe.
 While any session runs, the agent also keeps `Local\WinTestKit.Inspector.Agent.<pid>` open
@@ -32,10 +32,12 @@ without acquiring it. Older agents held that name as a mutex for their only sess
 controllers keep reporting `alreadyAttached` instead of loading a second agent.
 
 Controllers take turns to attach (`Local\WinTestKit.Attach.<pid>.<hash of creation time>`). Holding
-that lock, Python checks the target before injecting: no names or a free slot lets it attach, while
-a full semaphore, or the old name without the semaphore (an older agent with a live session), gives
-`alreadyAttached` after a 1 s grace for a session that is still closing. The slot check takes a
-free slot and releases it at once; nothing races it because sessions only start under the lock.
+that lock, Python counts the target's sessions from the semaphore (`NtQuerySemaphore`, which takes no
+slot) before injecting. It attaches while there are fewer than the user's limit
+(`inspector.max_connections`, 4 by default). At the limit, or with the old name but no semaphore (an
+older agent with a live session), it gives `alreadyAttached` after a 1 s grace for a session that is
+still closing. The user's limit is kept by the controller because a semaphore's size is fixed while
+it exists; nothing races the count because sessions only start under the lock.
 
 Sessions share each Dispatcher's scheduling: a UI thread runs one item from any session at a time,
 and work that overran its deadline makes that Dispatcher `dispatcherUnavailable` to every session
@@ -110,7 +112,7 @@ a resource ceiling.
 | Weak object registry | 10,000 entries, dead entries pruned first |
 | Graph path | 8 segments, 1,024 UTF-8 bytes |
 | Page snapshots | 16 per session, 30 s token expiry |
-| Sessions per process | 4; another one gives `alreadyAttached` |
+| Sessions per process | 16, and by default 4 (`inspector.max_connections`); another one gives `alreadyAttached` |
 | Queued / active work | 16 queued (`busy` beyond); 1 per Dispatcher across all sessions, 4 per session |
 | Response size | 1 MiB; a partial page is returned before exceeding it |
 | Regex match | 50 ms each (`regexTimeout`), within the request deadline |

@@ -16,7 +16,12 @@ from wintestkit import object_previews, runtime
 from wintestkit.config import load_config
 from wintestkit.errors import InspectorUnavailableError
 from wintestkit.inspector.hints import inspector_error_hint
-from wintestkit.inspector.probe import MAX_SESSIONS_PER_PROCESS, agent_occupancy, identify
+from wintestkit.inspector.probe import (
+    MAX_SESSIONS_PER_PROCESS,
+    agent_occupancy,
+    agent_sessions,
+    identify,
+)
 from wintestkit.inspector.sessions import SessionRegistry
 from wintestkit.server import Server
 from wintestkit.targets import ModuleLoader
@@ -124,19 +129,28 @@ def test_second_session_shares_the_application(tmp_path: Path, target: Any) -> N
 
 
 def test_session_limit(target: Any) -> None:
-    registries = [SessionRegistry() for _ in range(MAX_SESSIONS_PER_PROCESS + 1)]
+    limit = 4
+    registries = [SessionRegistry(max_connections=limit) for _ in range(limit + 1)]
     try:
-        for registry in registries[:-1]:
+        assert agent_sessions(target.pid) == (0, 0)
+        for running, registry in enumerate(registries[:-1], start=1):
             registry.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
+            assert agent_sessions(target.pid) == (running, MAX_SESSIONS_PER_PROCESS)
         extra = registries[-1]
         with pytest.raises(InspectorUnavailableError) as error:
             extra.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
         assert error.value.code == "alreadyAttached"
         assert error.value.title.startswith("Too many WinTestKit windows and test runs")
-        # Ending one session makes room for another.
+        # A higher limit lets another in at once: the running agent has room for it.
+        raised = SessionRegistry(max_connections=limit + 1)
+        registries.append(raised)
+        raised.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
+        assert agent_sessions(target.pid) == (limit + 1, MAX_SESSIONS_PER_PROCESS)
+        # Ending two sessions makes room under the lower one.
+        raised.close_all()
         registries[0].close_all()
         until = time.monotonic() + 3
-        while agent_occupancy(target.pid) == "full" and time.monotonic() < until:
+        while agent_occupancy(target.pid, limit) == "full" and time.monotonic() < until:
             time.sleep(0.05)
         client = extra.attach(target, target_hwnd=None, deadline=time.monotonic() + 10)
         assert client.roots(deadline=time.monotonic() + 2).items

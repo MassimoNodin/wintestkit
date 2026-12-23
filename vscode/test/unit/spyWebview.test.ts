@@ -805,6 +805,29 @@ it("covers the tree only for whole-tree loads, not one row's children", () => {
   dom.window.close();
 });
 
+it("shows what is connected to a process left of its PID", () => {
+  const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "spy-view"), { runScripts: "outside-only" });
+  Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage() {} }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
+  dom.window.eval((readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8")));
+  const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
+  const window = (nodeId: string, processId: number) => ({ nodeId, source: "wpf", hasChildren: true, info: { controlType: "Window", name: nodeId, processName: nodeId + ".exe", processId } });
+  const row = (pid: number) => dom.window.document.querySelector(`[data-node-id="process:${pid}"]`) as HTMLElement;
+  const count = (pid: number) => row(pid).querySelector(".session-count") as HTMLElement;
+  send({ type: "inspectorUse", processes: { 42: { text: "2/4", label: "2 of 4 inspector connections in use", tooltip: "2 of 4" } } });
+  send({ type: "roots", nodes: [window("one", 42), window("two", 43)] });
+  expect(count(42).hidden).toBe(false);
+  expect(count(42).textContent).toBe("2/4");
+  expect(count(42).title).toBe("2 of 4");
+  expect(count(42).nextElementSibling?.textContent).toBe("PID 42");
+  expect(row(42).getAttribute("aria-description")).toBe("2 of 4 inspector connections in use");
+  expect(count(43).hidden).toBe(true);
+  send({ type: "inspectorUse", processes: { 43: { text: "1/4", label: "1 of 4 inspector connections in use", tooltip: "1 of 4" } } });
+  expect([count(42).hidden, count(43).hidden, count(43).textContent]).toEqual([true, false, "1/4"]);
+  expect(row(42).hasAttribute("aria-description")).toBe(false);
+  expect(dom.window.document.querySelector('[data-node-id="one"] .session-count')).toBeNull();
+  dom.window.close();
+});
+
 it("shows the locator each listed definition is bound to and opens its declaration and mount keyword", () => {
   const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "properties-view"), { runScripts: "outside-only" });
   const posts: unknown[] = [];

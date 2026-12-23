@@ -271,6 +271,16 @@ describe("Test Target tiles", () => {
         "Helper.exe belongs to Demo: Spy shows and picks its windows along with Demo, and closing Demo closes it too.\nClick to change the companion processes.",
       );
     });
+    it("counts the inspector connections of the app and of each companion", () => {
+      const sessions = { 12: { count: 2, limit: 4 }, 40: { count: 1, limit: 4 } };
+      const state = { running: true, pids: [12], companions: [{ process: "Helper.exe", pids: [40] }, { process: "Viewer.exe", pids: [] }], sessions };
+      for (const launch of ["per-test", "attach"]) {
+        const tile = build({ ...withCompanions, launch }, state).tiles[1];
+        expect(tile.sessions?.text).toBe("2/4");
+        expect(tile.companions?.map((row) => row.sessions?.text)).toEqual(["1/4", undefined]);
+      }
+      expect(build(withCompanions, { ...state, running: false }).tiles[1].sessions).toBeUndefined();
+    });
     it("shows the companions without a status while the app is stopped", () => {
       const rows = build(withCompanions, { running: false }).tiles[1].companions;
       expect(rows?.map((row) => [row.title, row.status, row.running])).toEqual([
@@ -928,6 +938,17 @@ describe("Application status transitions", () => {
     expect(mocks.statusItem.tooltip).toBe(problem.message);
     expect(status.applicationState(key)?.error).toBe(problem.message);
     status.setSetupProblem(undefined);
+  });
+  it("reads the inspector connections of the app and its companions while it runs", async () => {
+    vi.mocked(configurationFiles.readConfigurationState).mockResolvedValue({ state: "missing" });
+    const request = vi.fn(async (method: string) => method === "app.status"
+      ? { running: true, owned: false, pids: [12], companions: [{ process: "Helper.exe", pids: [40] }] }
+      : { sessions: [{ processId: 12, count: 2, limit: 4 }] });
+    mocks.getServer.mockResolvedValue({ client: { request }, initialized: { capabilities: { managedInspector: true, inspectorSessions: true } } });
+    const status = make();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(request).toHaveBeenCalledWith("inspect.sessions", { processIds: [12, 40] });
+    expect(status.applicationState(key)?.sessions).toEqual({ 12: { count: 2, limit: 4 } });
   });
   it("tracks a launch from starting through its stages to done", async () => {
     const status = make();

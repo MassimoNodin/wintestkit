@@ -25,6 +25,7 @@ class CliRegistry:
         self,
         *,
         request_timeout: float,
+        max_connections: int = 4,
         redact_names: tuple[str, ...] = (),
         writes_allow: tuple[str, ...] = (),
     ) -> None:

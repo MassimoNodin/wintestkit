@@ -1225,6 +1225,8 @@ export interface ProtocolContracts {
   InspectRefreshResult?: InspectRefreshResult;
   InspectRootsParams?: InspectRootsParams;
   InspectRootsResult?: InspectRootsResult;
+  InspectSessionsParams?: InspectSessionsParams;
+  InspectSessionsResult?: InspectSessionsResult;
   InspectShowPageBoxesParams?: InspectShowPageBoxesParams;
   InspectShowPageBoxesResult?: InspectShowPageBoxesResult;
   InspectShowParentsParams?: InspectShowParentsParams;
@@ -2813,6 +2815,10 @@ export interface InitializeResult {
      * inspect.showPageBoxes and inspect.hidePageBoxes are available. Older backends omit it.
      */
     pageBoxes?: boolean;
+    /**
+     * inspect.sessions is available. Older backends omit it.
+     */
+    inspectorSessions?: boolean;
   };
   config: {
     found: boolean;
@@ -4029,6 +4035,33 @@ export interface InspectRefreshResult {
 export interface InspectRootsParams {
   includeOtherApps?: boolean;
   foregroundForProcessId?: number;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectSessionsParams".
+ */
+export interface InspectSessionsParams {
+  /**
+   * @maxItems 500
+   */
+  processIds: number[];
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectSessionsResult".
+ */
+export interface InspectSessionsResult {
+  /**
+   * The processes among processIds that have the inspector running, with how many WinTestKit processes (VS Code windows, test runs, MCP servers) are connected to it. The others are left out.
+   */
+  sessions: {
+    processId: number;
+    count: number;
+    /**
+     * How many the inspector in this process accepts at once.
+     */
+    limit: number;
+  }[];
 }
 /**
  * Outlines every element that the project's pages declare and that is on screen, until inspect.hidePageBoxes. A name shows while the mouse is in its box. Answers at once; inspect.pageBoxes follows, and inspect.pageBoxOpened for each Ctrl+Click on a box.

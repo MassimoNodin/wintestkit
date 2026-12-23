@@ -26,6 +26,13 @@
     icon.setAttribute("aria-hidden", "true");
     return icon;
   };
+  /** How many WinTestKit windows, test runs and MCP servers are connected to a program's inspector. */
+  const sessionCount = (use) => {
+    const node = el("span", "session-count");
+    node.title = use.tooltip;
+    node.append(codicon("plug"), el("span", "", use.text));
+    return node;
+  };
   const press = (id) => vscode.postMessage({ type: "tile", id });
   const tour = (action) => vscode.postMessage({ type: "tour", action });
 
@@ -46,7 +53,8 @@
     }
     node.setAttribute(
       "aria-label",
-      (spec.overline ? spec.overline + ", " : "") + spec.title + (spec.subtitle ? ", " + spec.subtitle : ""),
+      (spec.overline ? spec.overline + ", " : "") + spec.title + (spec.subtitle ? ", " + spec.subtitle : "") +
+        (spec.sessions ? ", " + spec.sessions.label : ""),
     );
 
     const icon = el("span", "tile-icon");
@@ -74,7 +82,11 @@
     if (spec.subtitle) {
       const subtitle = el("span", "tile-subtitle", spec.subtitle);
       if (spec.subtitleTone) subtitle.dataset.tone = spec.subtitleTone;
-      text.append(subtitle);
+      if (spec.sessions) {
+        const line = el("span", "tile-status");
+        line.append(subtitle, sessionCount(spec.sessions));
+        text.append(line);
+      } else text.append(subtitle);
     }
     node.append(icon, text);
     // A tile with a menu shows the menu button at its edge instead of the decorative icon.
@@ -196,7 +208,10 @@
       item.setAttribute("role", "listitem");
       item.dataset.running = String(row.running);
       item.title = row.tooltip;
-      item.setAttribute("aria-label", row.title + (row.status ? ", " + row.status : ""));
+      item.setAttribute(
+        "aria-label",
+        row.title + (row.status ? ", " + row.status : "") + (row.sessions ? ", " + row.sessions.label : ""),
+      );
       const icon = el("span", "companion-icon");
       if (row.icon && IMAGE_ICON.test(row.icon)) {
         const image = el("img");
@@ -205,6 +220,7 @@
         icon.append(image);
       } else icon.append(codicon("window"));
       item.append(codicon("indent companion-branch"), icon, el("span", "companion-title", row.title));
+      if (row.sessions) item.append(sessionCount(row.sessions));
       if (row.status) item.append(el("span", "companion-status", row.status));
       item.addEventListener("click", () => press("companions"));
       list.append(item);
@@ -274,8 +290,9 @@
 
     const head = el("div", "folded-head");
     const state = busy?.title ?? app.subtitle ?? (app.tone === "warn" ? "" : status);
+    const sessions = busy ? undefined : app.sessions;
     const name = foldedButton(
-      "folded-app", app, "app", app.title + (state ? ", " + state : ""),
+      "folded-app", app, "app", [app.title, state, sessions?.label].filter(Boolean).join(", "),
       [app.title + (state ? " (" + state + ")" : ""), app.tooltip].filter(Boolean).join("\n"));
     if (app.tone) name.dataset.tone = app.tone;
     name.append(tileIcon(app), el("span", "folded-name", app.title));
@@ -284,6 +301,7 @@
       if (!busy && app.subtitleTone) note.dataset.tone = app.subtitleTone;
       name.append(note);
     }
+    if (sessions) name.append(sessionCount(sessions));
     head.append(name);
     if (app.menu) {
       const menu = el("button", "folded-action");

@@ -719,6 +719,22 @@ describe("introduction clients", () => {
         expect(page.posts.at(-1)).toEqual({ type: "tile", id: node.dataset.area });
       }
     });
+    it("shows the inspector connections beside each process id, folded or not", () => {
+      const state = {
+        running: true, pids: [5], companions: [{ process: "One.exe", pids: [6] }],
+        sessions: { 5: { count: 3, limit: 4 }, 6: { count: 1, limit: 4 } },
+      };
+      // The number is the last child, after its icon.
+      const numbers = (page: ReturnType<typeof client>) =>
+        find(page.element("card"), "session-count").map((node) => node.children.at(-1)?.textContent);
+      const page = client("setup");
+      page.send({ type: "model", model: build({ state }) });
+      expect(numbers(page)).toEqual(["3/4", "1/4"]);
+      expect(find(find(page.element("card"), "tile-status")[0], "tile-subtitle")[0].textContent).toBe("PID 5");
+      const small = client("setup", folded);
+      small.send({ type: "model", model: build({ state }) });
+      expect(numbers(small)).toEqual(["3/4"]);
+    });
     it("offers Launch while the app is stopped, and spins the action that runs", () => {
       const page = client("setup", folded);
       page.send({ type: "model", model: build({ state: { running: false } }) });

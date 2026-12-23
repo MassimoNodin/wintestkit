@@ -262,6 +262,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   );
   const spy = new SpyView(projects, servers, context.extensionUri, log, setupMonitor, context.workspaceState, preferences);
   context.subscriptions.push(spy);
+  // Test Target shows the same numbers: read them again when the Spy sees one change.
+  spy.onSessionsChanged = () => void status.refresh();
   context.subscriptions.push(
     registerInsertElement(projects, discovery, log),
   );
@@ -461,13 +463,13 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     "wintestkit.updateExtension": () => vscode.commands.executeCommand(
       "workbench.extensions.action.showExtensionsWithIds", ["wintestkit.wintestkit"],
     ),
-    "wintestkit.enable": async () => {
-      await enablement.set(true);
     "wintestkit.mcpPrompt": async () => {
       const folder = await setupFolder();
       if (folder)
         await showMcpPrompt(folder).catch((error) => plainFailure("Couldn't prepare the MCP prompt. Try again.", error, log));
     },
+    "wintestkit.enable": async () => {
+      await enablement.set(true);
       await setupMonitor.reveal();
     },
     "wintestkit.disable": () => enablement.set(false),
