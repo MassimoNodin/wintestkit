@@ -7,6 +7,10 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+## [0.4.0rc6] - 2026-12-23
+
+Sixth 0.4 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.4.0rc6"`; add the `web` extra for WebView2 content and the `mcp` extra (`"wintestkit[inspector,mcp]==0.4.0rc6"`) for the MCP server.
+
 - **Spy, page boxes:** **Page boxes**, next to **Parent boxes**, outlines every element of the open page that your page classes define. Move the mouse into a box to see its name, such as `LoginPage.sign_in`, or Ctrl+Click it to select the element in the Spy tree. While it is on, a small box in the button sets their color. They change by themselves when another page opens, also on dialogs and in companion programs, and a line under the toolbar says how many of the page's elements are on screen. Off by default. Turning it on turns **Parent boxes** off, and the other way round.
 - **Reopening in the Spy:** when the Spy opens the rows down to the object you had selected last, the tree is blurred and says so, with the row it is opening and how many are left. It scrolls to the object as soon as it is found, not after its details are read.
 - **MCP button:** the sidebar's title has an MCP button beside the settings button. It shows a prompt to paste into your coding agent, filled in with this project's Python and folder. If the MCP server isn't installed there, the prompt has the agent install it first. The agent then asks what the server may do and adds it to its own MCP list. WinTestKit doesn't edit any agent's settings.

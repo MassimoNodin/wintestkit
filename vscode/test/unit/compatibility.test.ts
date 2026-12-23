@@ -14,23 +14,23 @@ describe("compatibility policy", () => {
     expect(packageCompatibility(version)?.kind).toBe(ALLOW_PRERELEASE ? undefined : "unknown");
   });
   it("bounds both sides and recommends the correct fix", () => {
-    expect(PYTHON_REQUIREMENT).toBe("wintestkit>=0.4.0rc5,<0.5.0");
+    expect(PYTHON_REQUIREMENT).toBe("wintestkit>=0.4.0rc6,<0.5.0");
     expect(packageCompatibility("0.1.0")).toMatchObject({ kind: "older", updateExtension: false });
     expect(packageCompatibility("0.5.0rc1")).toMatchObject({ kind: "newer", updateExtension: true });
     expect(packageCompatibility("0.5.0")).toMatchObject({ kind: "newer", updateExtension: true });
     expect(packageCompatibility("1.0.0")?.message).toContain("Update");
   });
   it("orders prereleases, final releases, post releases and ignores local labels", () => {
-    const versions = ["0.4.0.dev0", "0.4.0a1", "0.4.0b1", "0.4.0rc1", "0.4.0rc5", "0.4.0", "0.4.0.post1"];
+    const versions = ["0.4.0.dev0", "0.4.0a1", "0.4.0b1", "0.4.0rc1", "0.4.0rc6", "0.4.0", "0.4.0.post1"];
     for (let index = 1; index < versions.length; index++)
       expect(compareReleaseVersions(versions[index - 1], versions[index])).toBeLessThan(0);
-    expect(compareReleaseVersions("0.4.0rc5+local", "0.4.0rc5+other")).toBe(0);
+    expect(compareReleaseVersions("0.4.0rc6+local", "0.4.0rc6+other")).toBe(0);
     expect(packageCompatibility("0.1.1rc1")?.kind).toBe("older");
     expect(packageCompatibility("0.1.1rc3", "0.1.1rc1")?.kind).toBe("older");
     expect(packageCompatibility("0.1.1", "0.1.1rc3")?.kind).toBe("older");
-    expect(packageCompatibility("0.4.0rc5", "0.4.0rc5+local")).toBeUndefined();
-    expect(packageCompatibility("0.4.0rc4")?.kind).toBe("older");
-    expect(UPGRADE_REQUIREMENT).toBe("wintestkit[inspector]==0.4.0rc5");
+    expect(packageCompatibility("0.4.0rc6", "0.4.0rc6+local")).toBeUndefined();
+    expect(packageCompatibility("0.4.0rc5")?.kind).toBe("older");
+    expect(UPGRADE_REQUIREMENT).toBe("wintestkit[inspector]==0.4.0rc6");
   });
   it.each([undefined, "1", 0, -1, 1.5, 2])("rejects incompatible protocol %s", (protocol) => {
     const issue = protocolCompatibility("0.4.0", protocol);

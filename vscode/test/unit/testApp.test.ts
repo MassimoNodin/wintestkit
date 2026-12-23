@@ -749,14 +749,14 @@ describe("Test Target messages and manifest", () => {
     });
     const fine = await gatherHealth({
       interpreter: async () => "C:/py/other.exe", interpreterExists: () => true,
-      packageInfo: async () => ({ installed: true, version: "0.4.0rc5" }),
+      packageInfo: async () => ({ installed: true, version: "0.4.0rc6" }),
       doctor: async () => [], project: async () => undefined, appRunning: () => false,
     });
     (setup as { health: unknown }).health = fine;
-    expect((view as unknown as { packageStatus(): unknown }).packageStatus()).toEqual({ state: "ok", text: "wintestkit 0.4.0rc5" });
+    expect((view as unknown as { packageStatus(): unknown }).packageStatus()).toEqual({ state: "ok", text: "wintestkit 0.4.0rc6" });
     // A version only the server tells apart is fixed from the strip too.
     projects.push({ root: { fsPath: "C:/demo" } });
-    server.problem = compatibilityProblem({ kind: "protocol", version: "0.4.0rc5", reportedProtocol: 1 } as never, { python: "venv", path: "C:/py/other.exe" });
+    server.problem = compatibilityProblem({ kind: "protocol", version: "0.4.0rc6", reportedProtocol: 1 } as never, { python: "venv", path: "C:/py/other.exe" });
     expect((view as unknown as { packageStatus(): unknown }).packageStatus()).toMatchObject({
       state: "error", text: "WinTestKit doesn't match this extension", action: { id: "installPackage", label: "Reinstall WinTestKit" },
     });
