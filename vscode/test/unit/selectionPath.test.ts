@@ -47,6 +47,7 @@ describe("describing and building segments", () => {
     expect(describeSegment(segment({ controlType: "Button", automationId: "Save" }))).toBe("Button #Save");
     expect(describeSegment(segment({ controlType: "Pane", className: "Panel" }))).toBe("Pane [Panel]");
     expect(describeSegment(segment({ controlType: "Pane" }))).toBe("Pane");
+    expect(describeSegment(segment({ controlType: "StackPanel", className: "System.Windows.Controls.StackPanel" }))).toBe("StackPanel");
     expect(describeSegment(segment({ controlType: "Edit", name: "x".repeat(100) }))).toHaveLength('Edit "'.length + 57 + 4);
   });
   it("takes a segment from node info, with the position when known", () => {

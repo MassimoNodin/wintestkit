@@ -353,7 +353,7 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
     is noticed, and longer while nobody uses the application; **Refresh objects** looks at once.
   - After you save a Python file, the boxes show what it defines now.
   - Like the parent boxes, they hide while you pick, while tests run, and while the Spy and Properties views are
-    hidden. Both kinds of boxes can be on together.
+    hidden. Only one kind is on at a time: turning on **Page boxes** turns off **Parent boxes**, and the other way round.
 - The toolbar starts with **Pick element**, **Refresh objects**, **Collapse all** and, after **Show**, **Template parts**, **Parent boxes**, **Page boxes** and **Other apps**. **Pick
   element** (or `wtk spy` in a terminal): hold **Ctrl** and click a control in the application.
   The picker picks from what the tree shows: only the selected app's windows, or any app's

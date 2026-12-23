@@ -114,6 +114,8 @@ const labels: Partial<Record<PreferenceKey, string>> = {
   "spy.markDefinedObjects": "Mark defined objects",
   "pytestPrompt.dontAsk": "Don't ask again",
 };
+/** Only one kind of boxes is on at a time: turning one on turns the other off. */
+const BOXES = ["spy.showParentBoxes", "spy.showPageBoxes"] as const;
 /** Return a validation error for an invalid preference value. */
 export function validatePreference(
   key: PreferenceKey,
@@ -225,6 +227,9 @@ export class Preferences implements vscode.Disposable {
         Array.isArray(value) ? [...value] : value,
       ),
     );
+    if (value === true && BOXES.some((boxes) => boxes === key))
+      for (const other of BOXES)
+        if (other !== key && this.get(other)) await this.set(other, false);
   }
   async reset(key: PreferenceKey): Promise<void> {
     const scope = this.scopeOf(key);
