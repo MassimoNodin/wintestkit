@@ -4422,6 +4422,48 @@ describe("Spy view bridge", () => {
       fixture.provider.dispose();
     });
 
+    it("covers the tree while it opens the way to the last selection, and scrolls there as the cover lifts", async () => {
+      serve();
+      const fixture = await create(undefined, undefined, memento({ "wintestkit.spy.selection": { demo: route } }));
+      await fixture.provider.refresh();
+      await vi.waitFor(() => expect(selected(fixture)).toEqual(["save1"]));
+      const tasks = fixture.sent.filter((message) => message.type === "progress" && message.target === "tree");
+      const reopening = tasks.filter((message) => message.title === "Reopening your last selection");
+      expect(reopening[0]).toMatchObject({ completed: 0, total: 2, done: false });
+      expect(new Set(reopening.map((message) => message.phase))).toEqual(new Set(["", 'Opening Window "App"', "Opening Pane \"Editor\""]));
+      expect(reopening.at(-1)).toMatchObject({ completed: 2, total: 2, done: true, failed: false });
+      // It starts before the first load ends, so the tree is never uncovered in between.
+      expect(tasks.indexOf(reopening[0])).toBeLessThan(tasks.findIndex((message) => message.title === "Loading objects" && message.done));
+      const at = (type: string) => fixture.sent.findIndex((message) => message.type === type);
+      expect(at("selectionPending")).toBeGreaterThan(fixture.sent.indexOf(reopening.at(-1)!));
+      expect(at("selectionRestored")).toBeGreaterThan(at("selectionPending"));
+      expect(at("selectionRestored")).toBeLessThan(at("selected"));
+      fixture.provider.dispose();
+    });
+
+    it("doesn't cover the tree when there is nothing to open", async () => {
+      serve();
+      for (const saved of [[route[0]], [{ ...route[0], name: "Closed", automationId: "closed", className: "Gone", controlType: "Pane" }, route[1]]]) {
+        const fixture = await create(undefined, undefined, memento({ "wintestkit.spy.selection": { demo: saved } }));
+        await fixture.provider.refresh();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(fixture.sent.some((message) => message.title === "Reopening your last selection")).toBe(false);
+        fixture.provider.dispose();
+      }
+    });
+
+    it("uncovers the tree without calling it failed when a level can't be read", async () => {
+      serve();
+      const answer = mocks.request.getMockImplementation()!;
+      mocks.request.mockImplementation((method: string, params?: { nodeId?: string }) =>
+        method === "inspect.children" && params?.nodeId === "ed1" ? Promise.reject(new Error("no answer")) : answer(method, params));
+      const fixture = await create(undefined, undefined, memento({ "wintestkit.spy.selection": { demo: route } }));
+      await fixture.provider.refresh();
+      await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ title: "Reopening your last selection", done: true, failed: false })));
+      expect(selected(fixture)).toEqual([]);
+      fixture.provider.dispose();
+    });
+
     it("finds it under the new node ids after a server restart", async () => {
       let generation = 1;
       serve({ generation: () => generation });

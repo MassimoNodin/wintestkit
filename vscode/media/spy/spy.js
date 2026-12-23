@@ -727,15 +727,15 @@
     element("tree-stage").dataset.busy = String(reloading);
     element("tree-overlay").hidden = !reloading;
     if (reloading) {
-      const current = overlayTasks.at(-1);
-      const completed = overlayTasks.reduce((sum, task) => sum + task.completed, 0);
-      const total = overlayTasks.reduce((sum, task) => sum + task.total, 0);
-      element("tree-overlay-title").textContent = nodes.size
-        ? "Reloading objects…"
-        : "Loading objects…";
-      element("tree-overlay-detail").textContent =
-        (current.phase || current.title || "Connecting to your application.") +
-        (total ? " · " + completed + "/" + total : "");
+      // The newest one: a reload that reopens rows starts a task of its own inside the first.
+      const { title, phase, completed, total } = overlayTasks.at(-1);
+      element("tree-overlay-title").textContent = title && title !== "Loading objects"
+        ? title + "…"
+        : nodes.size
+          ? "Reloading objects…"
+          : "Loading objects…";
+      element("tree-overlay-detail").textContent = [phase, total ? completed + "/" + total : ""].filter(Boolean).join(" · ") ||
+        "Connecting to your application.";
     }
     element("clear-filter").hidden = !query;
     // Only the selected app is shown and it isn't running: the way forward is the other apps.

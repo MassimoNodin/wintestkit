@@ -53,6 +53,8 @@ import { PreviewViewer } from "./previewViewer";
 import { bestMatch, matchManagedIdentity, describeSegment, parseSelectionPath, processSegment, segmentOf, type PathSegment } from "./selectionPath";
 import * as path from "node:path";
 class RevealSuperseded extends Error {}
+/** Runs one named step of a loading task: the view shows its name while it runs. */
+type LoadingPhase = <Value>(label: string, work: () => Promise<Value>) => Promise<Value>;
 
 /** An element definition: its file, and its name from the page through any components. */
 interface DefinitionTarget { file: string; qualname: string }
@@ -973,12 +975,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private async loading<T>(
     title: string,
     total: number,
-    action: (
-      phase: <Value>(
-        label: string,
-        work: () => Promise<Value>,
-      ) => Promise<Value>,
-    ) => Promise<T>,
+    action: (phase: LoadingPhase) => Promise<T>,
     nodeId?: string,
     target: "tree" | "details" = "tree",
     delay = 0,
@@ -1633,50 +1630,39 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     const stale = () =>
       this.disposed || this.client !== client || revision !== this.revision ||
       selection !== this.selection || this.tutorialActive();
+    const start = path[0].controlType === "Process" ? 1 : 0;
+    const candidates = start ? roots.filter((root) => processSegment(root.info).automationId === path[0].automationId) : roots;
+    const levels = path.length - start - 1;
+    const walk = (phase: LoadingPhase) => this.walkSelection(client, candidates, path, start, loaded, stale, phase);
     try {
-      let candidates = roots;
-      let current: NodeInfo | undefined;
-      let start = 0;
-      if (path[0].controlType === "Process") {
-        candidates = roots.filter((root) => processSegment(root.info).automationId === path[0].automationId);
-        start = 1;
+      let found: Awaited<ReturnType<typeof walk>>;
+      if (levels > 0 && bestMatch(path[start], candidates)) {
+        // Rows open one after another here: the tree is covered and says so until the object is reached.
+        let failure: { error: unknown } | undefined;
+        await this.loading("Reopening your last selection", levels, async (phase) => {
+          try { found = await walk(phase); }
+          catch (error) { failure = { error }; } // the tree itself is fine, so this is not a failed tree load
+        }, undefined, "tree", this.recovering ? 300 : 0);
+        if (failure) throw failure.error;
+      } else found = await walk((_label, work) => work());
+      if (!found) return;
+      if (!found.node) {
+        const { depth, above } = found;
+        if (this.recovering && above) {
+          this.rememberSelection(path.slice(0, depth));
+          await this.handle({ type: "select", nodeId: above.nodeId });
+          this.post({ type: "selectionRestored", nodeId: above.nodeId });
+          void vscode.window.showWarningMessage("The selected object no longer exists. Spy selected its closest surviving ancestor.");
+        } else { if (this.testPause && this.recovering) this.post({ type: "selectionCleared" }); this.selectionNotFound(path); }
+        return;
       }
-      for (let depth = start; depth < path.length; depth++) {
-        if (current) {
-          const cached = loaded?.get(current.nodeId);
-          if (this.recovering && this.recoveryFailures.has(current.nodeId)) return;
-          candidates = cached ?? await this.enumerate(client, "inspect.children", { nodeId: current.nodeId });
-          if (stale()) return;
-          if (!cached) {
-            this.post({ type: "children", nodeId: current.nodeId, nodes: candidates, expanded: true });
-            this.trackNodes(client, candidates);
-          }
-        }
-        const segment = path[depth];
-        const indexed = segment.index === undefined ? undefined : candidates[segment.index];
-        const match = this.recovering && depth > start
-          ? (indexed?.info.controlType === segment.controlType ? indexed : undefined)
-          : bestMatch(segment, candidates);
-        if (this.recovering && depth === start && match && path[start].processId !== undefined && match.info.processId !== path[start].processId) {
-          this.rememberSelection(undefined);
-          return;
-        }
-        if (!match) {
-          if (this.recovering && current) {
-            this.rememberSelection(path.slice(0, depth));
-            await this.handle({ type: "select", nodeId: current.nodeId });
-            this.post({ type: "selectionRestored", nodeId: current.nodeId });
-            void vscode.window.showWarningMessage("The selected object no longer exists. Spy selected its closest surviving ancestor.");
-          } else { if (this.testPause && this.recovering) this.post({ type: "selectionCleared" }); this.selectionNotFound(path); }
-          return;
-        }
-        current = match;
-      }
-      if (!current || stale()) return;
+      const { nodeId } = found.node;
       const previousPick = this.pickedPoint;
-      if (previousPick) this.pickedPoint = { ...previousPick, nodeId: current.nodeId };
-      await this.handle({ type: "select", nodeId: current.nodeId }, !!previousPick, !!this.testPause && this.recovering && !!this.selectedNodeId);
-      this.post({ type: "selectionRestored", nodeId: current.nodeId });
+      if (previousPick) this.pickedPoint = { ...previousPick, nodeId };
+      const selecting = this.handle({ type: "select", nodeId }, !!previousPick, !!this.testPause && this.recovering && !!this.selectedNodeId);
+      // The row is scrolled to as the cover lifts, not when its details have been read.
+      this.post({ type: "selectionRestored", nodeId });
+      await selecting;
     } catch (error) {
       if (!stale()) {
         this.log.error("Could not restore the selection: " + String(error));
@@ -1684,10 +1670,48 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       }
     }
   }
+  /**
+   * Follows a remembered route from its top-level window, opening each level on the way. Answers the object, or how
+   * far the route still leads (`depth`, below `above`); nothing when another selection or reload took over.
+   */
+  private async walkSelection(
+    client: JsonRpcClient, candidates: NodeInfo[], path: PathSegment[], start: number,
+    loaded: Map<string, NodeInfo[]> | undefined, stale: () => boolean, phase: LoadingPhase,
+  ): Promise<{ node: NodeInfo } | { node?: undefined; depth: number; above?: NodeInfo } | undefined> {
+    let current: NodeInfo | undefined;
+    for (let depth = start; depth < path.length; depth++) {
+      if (current) {
+        const { nodeId } = current;
+        const cached = loaded?.get(nodeId);
+        if (this.recovering && this.recoveryFailures.has(nodeId)) return;
+        candidates = await phase("Opening " + describeSegment(path[depth - 1]), async () =>
+          cached ?? this.enumerate(client, "inspect.children", { nodeId }));
+        if (stale()) return;
+        if (!cached) {
+          this.post({ type: "children", nodeId, nodes: candidates, expanded: true });
+          this.trackNodes(client, candidates);
+        }
+      }
+      const segment = path[depth];
+      const indexed = segment.index === undefined ? undefined : candidates[segment.index];
+      const match = this.recovering && depth > start
+        ? (indexed?.info.controlType === segment.controlType ? indexed : undefined)
+        : bestMatch(segment, candidates);
+      if (this.recovering && depth === start && match && segment.processId !== undefined && match.info.processId !== segment.processId) {
+        this.rememberSelection(undefined);
+        return;
+      }
+      if (!match) return { depth, above: current };
+      current = match;
+    }
+    return current && !stale() ? { node: current } : undefined;
+  }
   private async restoreExpanded(client: JsonRpcClient, roots: NodeInfo[], revision: number, loaded: Map<string, NodeInfo[]>): Promise<void> {
     const paths = this.expandedPaths.slice(0, 200).sort((a, b) => a.length - b.length);
+    if (!paths.length) return;
     let count = 0;
-    for (const path of paths) {
+    /** Opens the rows on one route; false once there is no point in opening the rest. */
+    const open = async (path: PathSegment[]): Promise<boolean> => {
       let candidates = roots;
       let start = 0;
       if (path[0].controlType === "Process") {
@@ -1695,7 +1719,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         start = 1;
       }
       for (let depth = start; depth < path.length && depth < 64; depth++) {
-        if (this.disposed || client !== this.client || revision !== this.revision || count >= 200) return;
+        if (this.disposed || client !== this.client || revision !== this.revision || count >= 200) return false;
         const segment = path[depth];
         const current = depth === start ? bestMatch(segment, candidates) :
           (segment.index === undefined ? undefined : candidates[segment.index]);
@@ -1705,14 +1729,19 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         if (!children) {
           try { children = await this.enumerate(client, "inspect.children", { nodeId: current.nodeId }); }
           catch { this.recoveryFailures.add(current.nodeId); break; }
-          if (this.disposed || client !== this.client || revision !== this.revision) return;
+          if (this.disposed || client !== this.client || revision !== this.revision) return false;
           loaded.set(current.nodeId, children); count++;
           this.post({ type: "children", nodeId: current.nodeId, nodes: children, expanded: true });
           this.trackNodes(client, children);
         }
         candidates = children;
       }
-    }
+      return true;
+    };
+    await this.loading("Reopening the rows you had open", paths.length, async (phase) => {
+      for (const path of paths)
+        if (!(await phase("Opening " + describeSegment(path[path.length - 1]), () => open(path)))) return;
+    }, undefined, "tree", 300);
   }
   private selectionNotFound(path: PathSegment[]): void {
     const target = path[path.length - 1];
