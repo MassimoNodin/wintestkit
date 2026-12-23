@@ -463,6 +463,7 @@ describe("report layout", () => {
         const { document, window } = withActs([click], frames, "&s=1&tab=replay&at=2.20", { requestAnimationFrame, cancelAnimationFrame: () => {} });
         if (!slow) button(document, "rslow").click();
         const start = window.performance.now();
+        window.performance.now = () => start; // playback reads its own start time, which must match on a slow machine too
         const tick = (ms: number) => queued.splice(0).forEach((callback) => callback(start + ms));
         button(document, "rplay").click();
         tick(150); // passes the click at 2.3 s
