@@ -117,6 +117,16 @@ class Desktop:
         self.window.children_list[1:] = []
         self.window.add(without_handle(page))
 
+    def keep_page(self) -> list[tuple[FakeElement, Rect | None]]:
+        """The open page, which many applications show again instead of making a new one."""
+        page = self.window.children_list[1]
+        return [(element, element.rect) for element in [page, *page._descendants()]]
+
+    def bring_back(self, kept: list[tuple[FakeElement, Rect | None]]) -> None:
+        self._open(kept[0][0])
+        for element, rect in kept:
+            element.rect = rect
+
     def boxed(self) -> dict[str, dict[str, Rect]]:
         """The names and bounds on screen, by the title of the window."""
         titles = {window.native_window_handle: window.name for window in self.app.windows}
@@ -393,9 +403,10 @@ def test_bounds_that_cannot_be_read_now_leave_the_boxes_as_they_are(
     monkeypatch.setattr(FakeElement, "as_live", as_live)
     time.sleep(0.05)
     assert desktop.boxed() == {"Demo": LOGIN}
+    before = len(Boxed.opened[0].pictures)
     failing = False
-    wait_until(lambda: len(Boxed.opened[0].pictures) > 1)
-    assert "Login.user" not in Boxed.opened[0].pictures[1].boxes
+    wait_until(lambda: len(Boxed.opened[0].pictures) > before)
+    assert "Login.user" not in Boxed.opened[0].pictures[before].boxes
 
 
 def test_one_slow_read_does_not_delay_the_next_but_slow_reads_do(
@@ -619,7 +630,7 @@ def test_a_page_that_opens_while_another_is_looked_at_is_not_kept_waiting(
     wait_until(lambda: shown.states)
     assert shown.names() == [("Results", 3, 4), ("Shell", 1, 1)]
     assert "Results.rows[2]" in desktop.boxed()["Demo"]
-    assert [name for name in looked if name.startswith("Login")] == ["Login.home", "Login.root"]
+    assert [name for name in looked if name.startswith("Login")] == ["Login.root"]
 
 
 def test_a_search_that_ends_after_its_page_was_left_keeps_the_boxes_of_the_open_page(
@@ -628,17 +639,14 @@ def test_a_search_that_ends_after_its_page_was_left_keeps_the_boxes_of_the_open_
     looks = count_looks(monkeypatch)
     shown.show()
     wait_until(lambda: len(looks) == 2)
-    login = desktop.window.children_list[1]
-    places = [(element, element.rect) for element in [login, *login._descendants()]]
+    login = desktop.keep_page()
     drawn: list[int] = []
     elements = page_boxes._Watch._elements
 
     def go_back(self: Any, page: Any, name: str, extending: Any) -> Any:
         found = elements(self, page, name, extending)
         if name == "first" and not drawn:  # the last one of the page that is looked at
-            desktop._open(login)
-            for element, rect in places:
-                element.rect = rect
+            desktop.bring_back(login)
             self._hear()
             self._ask_from = time.monotonic() + 60  # the pages have only just been asked for
             drawn.append(len(Boxed.opened[0].pictures))
@@ -666,66 +674,316 @@ def test_a_search_starts_again_when_its_page_was_replaced_by_a_new_one(
     monkeypatch.setattr(page_boxes._Watch, "_elements", leave_and_return)
     shown.show()
     wait_until(lambda: shown.states)
-    assert looked[:6] == ["home", "root", "user", "missing", "home", "root"]
+    assert looked[:5] == ["root", "user", "missing", "address.root", "root"]
     assert desktop.boxed() == {"Demo": LOGIN}
 
 
-def test_what_was_missing_while_the_page_was_away_is_looked_for_again(
+def test_what_was_missing_and_has_appeared_since_is_looked_for_again(
     desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The user left the page while the open ones were asked for, and has come back since."""
     looks = count_looks(monkeypatch)
     looked: list[str] = []
     elements = page_boxes._Watch._elements
     login = desktop.window.children_list[1]
+    address = login.children_list.pop()
     monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)
     monkeypatch.setattr(page_boxes, "LOOK_AGAIN", 60)
 
-    def leave_and_return(self: Any, page: Any, name: str, extending: Any) -> Any:
+    def fill(self: Any, page: Any, name: str, extending: Any) -> Any:
         looked.append(name)
-        if name == "root" and looked.count("root") == 1:
-            desktop.window.children_list.remove(login)
+        if name == "home" and address not in login.children_list:
+            login.children_list.append(address)
             self._opening = False
-        elif name == "address.root" and login not in desktop.window.children_list:
-            desktop.window.children_list.append(login)
             self._hear()
-            try:
-                return elements(self, page, name, extending)  # its root is known to be missing
-            finally:
-                assert "user" in looked
         return elements(self, page, name, extending)
 
-    monkeypatch.setattr(page_boxes._Watch, "_elements", leave_and_return)
+    monkeypatch.setattr(page_boxes._Watch, "_elements", fill)
     shown.show()
     wait_until(lambda: looks)
     assert desktop.boxed() == {"Demo": LOGIN}
-    assert looked.count("root") == looked.count("user") == 2
+    assert looked.count("address.root") == looked.count("address.street") == 2
+    assert looked.count("root") == looked.count("user") == 1
     assert looks == [["Login", "Shell"]]
+
+
+def test_a_page_that_the_application_kept_has_its_boxes_back_before_they_are_found_again(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    elements = page_boxes._Watch._elements
+    held, back = threading.Event(), False
+    monkeypatch.setattr(page_boxes, "KEEP", 0)
+
+    def find(self: Any, page: Any, name: str, extending: Any) -> Any:
+        if back:
+            held.wait(5)
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", find)
+    shown.show()
+    wait_until(lambda: len(looks) == 2 and desktop.boxed() == {"Demo": LOGIN})
+    login = desktop.keep_page()
+    desktop.show_results()
+    wait_until(lambda: shown.names()[0][0] == "Results")
+    back = True
+    desktop.bring_back(login)
+    desktop.user.rect = moved = Rect(10, 130, 100, 20)  # not where it was before
+    try:
+        wait_until(lambda: "Login.user" in desktop.boxed().get("Demo", {}))
+        assert desktop.boxed() == {"Demo": {**LOGIN, "Login.user": moved}}
+    finally:
+        held.set()
+
+
+def test_what_only_the_page_declares_comes_first_and_what_was_missing_last(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looked: list[list[str]] = []
+    find, elements = page_boxes._Watch._find, page_boxes._Watch._elements
+
+    def start(self: Any, there: Any) -> Any:
+        looked.append([])
+        return find(self, there)
+
+    def look(self: Any, page: Any, name: str, extending: Any) -> Any:
+        looked[-1].append(f"{page.__name__}.{name}")
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_find", start)
+    monkeypatch.setattr(page_boxes._Watch, "_elements", look)
+    shown.show()
+    wait_until(lambda: len(looked) > 2 or (len(looked) == 2 and len(looked[1]) >= 7))
+    own = ["Login.root", "Login.user", "Login.missing", "Login.address.root"]
+    assert looked[0][:4] == own
+    assert looked[0][4:7] == ["Login.address.street", "Login.home", "Shell.home"]
+    assert looked[1][:3] == ["Login.root", "Login.user", "Login.address.root"]
+    assert set(looked[1][5:7]) == {"Login.missing", "Login.home"}
+
+
+def test_a_page_that_the_application_made_anew_is_not_held_up_by_what_it_had_before(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looked: list[str] = []
+    elements = page_boxes._Watch._elements
+    old: list[FakeElement] = []
+    read: list[FakeElement] = []
+    as_live = FakeElement.as_live
+
+    def look(self: Any, page: Any, name: str, extending: Any) -> Any:
+        looked.append(f"{page.__name__}.{name}")
+        return elements(self, page, name, extending)
+
+    def live(self: FakeElement) -> FakeElement:
+        if self in old:
+            read.append(self)
+        return as_live(self)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", look)
+    monkeypatch.setattr(FakeElement, "as_live", live)
+    shown.show()
+    wait_until(lambda: desktop.boxed() == {"Demo": LOGIN} and shown.states)
+    old += [element for element, _ in desktop.keep_page()]
+    desktop.show_results()
+    wait_until(lambda: shown.names()[0][0] == "Results")
+    time.sleep(0.1)
+    looked.clear()
+    read.clear()
+    desktop.show_login()
+    wait_until(lambda: "Login.home" in looked)
+    # What it extends waits, although what it declares itself was there before and that was not.
+    login = [name for name in looked if name.startswith("Login")]
+    assert set(login[:4]) >= {"Login.root", "Login.user", "Login.address.root"}
+    wait_until(lambda: desktop.boxed() == {"Demo": LOGIN})
+    assert len(read) <= len(old)  # once, to see whether they are back
+
+
+def test_what_left_the_screen_some_time_ago_is_no_longer_read(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read: list[FakeElement] = []
+    as_live = FakeElement.as_live
+
+    def live(self: FakeElement) -> FakeElement:
+        read.append(self)
+        return as_live(self)
+
+    monkeypatch.setattr(FakeElement, "as_live", live)
+    monkeypatch.setattr(page_boxes, "KEEP", 0.1)
+    shown.show()
+    wait_until(lambda: desktop.boxed() == {"Demo": LOGIN} and shown.states)
+    login = [element for element, _ in desktop.keep_page()]
+    slow = page_boxes._Watch._elements
+
+    def look(self: Any, page: Any, name: str, extending: Any) -> Any:
+        time.sleep(0.05)
+        if name == "first":  # by now it is long known that another page is open
+            read.clear()
+        return slow(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", look)
+    for each in login:
+        each.rect = None
+    time.sleep(0.2)
+    desktop.show_results()
+    desktop.home.rect = None  # so that the pages are asked for
+    wait_until(lambda: shown.names()[0][0] == "Results")
+    assert not set(map(id, login)) & set(map(id, read))
+
+
+@pytest.mark.parametrize("noticed", ["at once", "later"])
+@pytest.mark.parametrize("page", ["kept", "made anew"])
+def test_what_was_not_reached_before_the_page_was_left_comes_before_what_has_a_box(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch, noticed: str, page: str
+) -> None:
+    looked: list[str] = []
+    elements = page_boxes._Watch._elements
+    login = desktop.keep_page()
+    left = False
+
+    def leave(self: Any, page: Any, name: str, extending: Any) -> Any:
+        nonlocal left
+        looked.append(f"{page.__name__}.{name}")
+        if looked[-1] == "Login.missing" and not left:
+            left = True
+            desktop.show_results()
+            time.sleep(0.02)
+            if noticed == "later":  # so the rest is looked for on the page that opened meanwhile
+                self._ask_soon = self._ask_from = time.monotonic() + 60
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", leave)
+    shown.show()
+    wait_until(lambda: shown.names() and shown.names()[0][0] == "Results")
+    assert ("Login.address.root" in looked) == (noticed == "later")
+    looked.clear()
+    if page == "kept":
+        desktop.bring_back(login)
+        wait_until(lambda: "Login.user" in looked)
+        before = looked[: looked.index("Login.user")]
+        assert {"Login.root", "Login.address.root", "Login.address.street"} <= set(before)
+    else:  # then nothing has a box, and what only the page declares comes first
+        desktop.show_login()
+        wait_until(lambda: "Login.home" in looked)
+        before = looked[: looked.index("Login.home")]
+        assert {"Login.root", "Login.user", "Login.address.street"} <= set(before)
+
+
+def test_a_page_counts_as_closed_once_what_tells_that_it_is_open_has_left(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(page_boxes, "MANY", 2)  # however many boxes leave, there are more
+    monkeypatch.setattr(page_boxes, "QUIET", 60)
+    shown.show()
+    wait_until(lambda: desktop.boxed() == {"Demo": LOGIN})
+    time.sleep(0.1)
+    monkeypatch.setattr(page_boxes, "ASK_SHARE", 100_000)
+    monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)
+    desktop.user.rect = None  # one box of many
+    wait_until(lambda: "Login.user" not in desktop.boxed()["Demo"])
+    desktop.show_results()
+    wait_until(lambda: "Results.root" in desktop.boxed().get("Demo", {}), 2)
+
+
+def test_the_pages_are_asked_for_again_at_once_if_they_change_meanwhile(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    is_open, switched = targets.is_open, threading.Event()
+
+    def ask(app: Any, page: Any, anchor: Any) -> bool:
+        there = is_open(app, page, anchor)
+        if switch and not switched.is_set() and page.__name__ == "Results":
+            desktop.show_results()  # so what was said about it, and about the page before, is wrong
+            time.sleep(0.05)
+            switched.set()
+        return there
+
+    switch = False
+    looks = count_looks(monkeypatch)
+    monkeypatch.setattr(targets, "is_open", ask)
+    monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)
+    monkeypatch.setattr(page_boxes, "LOOK_GAP", 0.6)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)  # the page had just opened, so it is looked at twice
+    time.sleep(0.7)
+    switch = True
+    desktop.user.rect = None
+    wait_until(switched.is_set)
+    wait_until(lambda: "Results.root" in desktop.boxed().get("Demo", {}), 0.4)
+
+
+def test_a_page_that_went_away_as_the_search_began_is_soon_looked_at_again(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looked: list[str] = []
+    elements = page_boxes._Watch._elements
+
+    def away_at_first(self: Any, page: Any, name: str, extending: Any) -> Any:
+        looked.append(name)
+        if len(looked) == 1:
+            raise UIAError("not there now")
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", away_at_first)
+    shown.show()
+    wait_until(lambda: shown.states)
+    assert looked[:3] == ["root", "root", "user"]
+    assert desktop.boxed() == {"Demo": LOGIN}
+
+
+def test_the_first_change_after_a_while_is_answered_at_once(
+    desktop: Desktop,
+    shown: Shown,
+    changes: dict[str, threading.Event],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(page_boxes, "QUIET", 0.3)
+    desktop.window.children_list[1:] = []  # a page that nothing is defined for
+    shown.show()
+    wait_until(lambda: "Shell.home" in desktop.boxed().get("Demo", {}))
+    changes["app"].set()
+    monkeypatch.setattr(page_boxes, "ASK_SHARE", 100_000)
+    monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)
+    time.sleep(0.5)
+    desktop.show_results()
+    changes["app"].set()
+    wait_until(lambda: "Results.root" in desktop.boxed()["Demo"], 2)
 
 
 def test_going_back_to_a_page_is_noticed_before_every_other_page_was_asked_for(
     desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     asked: list[str] = []
-    is_open = targets.is_open
+    looked: list[str] = []
+    found_by_then: list[str] = []
+    is_open, elements = targets.is_open, page_boxes._Watch._elements
     looks = count_looks(monkeypatch)
 
     def ask(app: Any, page: Any, anchor: Any) -> bool:
+        if page.__name__ == "Settings" and "Settings" not in asked:
+            found_by_then[:] = looked
         asked.append(page.__name__)
         return is_open(app, page, anchor)
 
+    def look(self: Any, page: Any, name: str, extending: Any) -> Any:
+        looked.append(f"{page.__name__}.{name}")
+        time.sleep(0.02)
+        return elements(self, page, name, extending)
+
     monkeypatch.setattr(targets, "is_open", ask)
+    monkeypatch.setattr(page_boxes._Watch, "_elements", look)
     shown.show()
     wait_until(lambda: shown.names())
     desktop.show_results()
     wait_until(lambda: shown.names()[0][0] == "Results")
     asked.clear()
+    looked.clear()
     before = len(looks)
     desktop.show_login()
     wait_until(lambda: len(looks) > before and "Login" in looks[before])
     first = asked[: len(asked) if "Settings" not in asked else asked.index("Settings")]
     assert {"Login", "Shell", "Results"} == set(first)
-    wait_until(lambda: "Settings" in asked)  # it asks for the others soon after
+    wait_until(lambda: "Settings" in asked)  # it asks for the others once it has the elements
+    assert "Shell.home" in found_by_then
     wait_until(lambda: desktop.boxed() == {"Demo": LOGIN})
 
 
