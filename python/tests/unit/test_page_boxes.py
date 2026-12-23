@@ -10,7 +10,7 @@ from typing import Any, Self
 import pytest
 from fakes import FakeApp, FakeElement
 
-from wintestkit import page_boxes, runtime
+from wintestkit import page_boxes, runtime, targets
 from wintestkit.config import load_config
 from wintestkit.engine import overlay, query
 from wintestkit.engine.box_layout import Level
@@ -49,6 +49,14 @@ class Settings(Page):
 
 class Nothing(Page):
     window = Window("Name", "Demo")
+"""
+
+SIDE = """
+from wintestkit import Element, Page, Window
+
+class Side(Page):
+    window = Window("Name", "Side", process="NotRunningHere.exe")
+    start = Element("Name", "Start")
 """
 
 
@@ -430,6 +438,20 @@ def test_a_page_class_that_raises_does_not_take_the_others_with_it(
     assert desktop.boxed() == {"Demo": LOGIN}
 
 
+def test_a_page_of_another_program_that_is_not_running_does_not_take_the_others_with_it(
+    desktop: Desktop, shown: Shown, loader: ModuleLoader, tmp_path: Path
+) -> None:
+    (tmp_path / "side_pages.py").write_text(SIDE, encoding="utf-8")
+    shown.pages = page_boxes.load_pages(loader)
+    assert "Side" in [each.page.__name__ for each in shown.pages]
+    shown.show()
+    wait_until(lambda: shown.states)
+    assert shown.names()[0][0] == "Login"
+    assert desktop.boxed() == {"Demo": LOGIN}
+    desktop.running = False
+    wait_until(lambda: shown.states[-1].message == page_boxes.CLOSED)
+
+
 def test_an_unexpected_failure_takes_the_boxes_away_and_says_so(
     desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -648,6 +670,112 @@ def test_a_search_starts_again_when_its_page_was_replaced_by_a_new_one(
     assert desktop.boxed() == {"Demo": LOGIN}
 
 
+def test_what_was_missing_while_the_page_was_away_is_looked_for_again(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The user left the page while the open ones were asked for, and has come back since."""
+    looks = count_looks(monkeypatch)
+    looked: list[str] = []
+    elements = page_boxes._Watch._elements
+    login = desktop.window.children_list[1]
+    monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)
+    monkeypatch.setattr(page_boxes, "LOOK_AGAIN", 60)
+
+    def leave_and_return(self: Any, page: Any, name: str, extending: Any) -> Any:
+        looked.append(name)
+        if name == "root" and looked.count("root") == 1:
+            desktop.window.children_list.remove(login)
+            self._opening = False
+        elif name == "address.root" and login not in desktop.window.children_list:
+            desktop.window.children_list.append(login)
+            self._hear()
+            try:
+                return elements(self, page, name, extending)  # its root is known to be missing
+            finally:
+                assert "user" in looked
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", leave_and_return)
+    shown.show()
+    wait_until(lambda: looks)
+    assert desktop.boxed() == {"Demo": LOGIN}
+    assert looked.count("root") == looked.count("user") == 2
+    assert looks == [["Login", "Shell"]]
+
+
+def test_going_back_to_a_page_is_noticed_before_every_other_page_was_asked_for(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+    is_open = targets.is_open
+    looks = count_looks(monkeypatch)
+
+    def ask(app: Any, page: Any, anchor: Any) -> bool:
+        asked.append(page.__name__)
+        return is_open(app, page, anchor)
+
+    monkeypatch.setattr(targets, "is_open", ask)
+    shown.show()
+    wait_until(lambda: shown.names())
+    desktop.show_results()
+    wait_until(lambda: shown.names()[0][0] == "Results")
+    asked.clear()
+    before = len(looks)
+    desktop.show_login()
+    wait_until(lambda: len(looks) > before and "Login" in looks[before])
+    first = asked[: len(asked) if "Settings" not in asked else asked.index("Settings")]
+    assert {"Login", "Shell", "Results"} == set(first)
+    wait_until(lambda: "Settings" in asked)  # it asks for the others soon after
+    wait_until(lambda: desktop.boxed() == {"Demo": LOGIN})
+
+
+@pytest.mark.parametrize("attached", [True, False])
+def test_a_new_window_is_noticed_although_nothing_reports_it(
+    desktop: Desktop,
+    shown: Shown,
+    changes: dict[str, threading.Event],
+    monkeypatch: pytest.MonkeyPatch,
+    attached: bool,
+) -> None:
+    looks = count_looks(monkeypatch)
+    handles: list[int] = [1001]
+    monkeypatch.setattr(win32, "top_level_windows", lambda pids: list(handles))
+    monkeypatch.setattr(win32, "window_pid", lambda hwnd: 1 if hwnd == 1001 or attached else 3)
+    known = runtime.inspector_sessions().clients_for_pids
+    sessions = SimpleNamespace(clients_for_pids=lambda pids: known(set(pids) - {3}), close=int)
+    monkeypatch.setattr(runtime, "inspector_sessions", lambda: sessions)
+    monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    time.sleep(0.05)
+    save = without_handle(FakeElement("Button", "Save", rect=Rect(110, 110, 50, 20)))
+    settings = FakeElement("Window", "Settings", rect=Rect(100, 100, 200, 100), children=[save])
+    if attached:
+        desktop.app.windows.append(settings)
+    handles.append(1002)
+    if not attached:  # it is empty at first, and no inspector is in its process
+        time.sleep(0.2)
+        assert "Settings" not in desktop.boxed()
+        desktop.app.windows.append(settings)
+    wait_until(lambda: "Settings" in desktop.boxed(), 3)
+
+
+def test_the_boxes_are_soon_back_when_a_second_window_like_theirs_has_closed(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows = desktop.app.windows
+    monkeypatch.setattr(
+        win32, "top_level_windows", lambda pids: [each.native_window_handle for each in windows]
+    )
+    shown.show()
+    wait_until(lambda: desktop.boxed() == {"Demo": LOGIN})
+    windows.append(FakeElement("Window", "Demo", rect=Rect(0, 0, 800, 600)))
+    wait_until(lambda: desktop.boxed() == {})  # which of the two is meant is not known
+    time.sleep(0.2)
+    windows.pop()
+    wait_until(lambda: desktop.boxed() == {"Demo": LOGIN}, 2)
+
+
 def test_a_page_that_is_replaced_by_a_new_one_gets_its_boxes_back_at_once(
     desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -671,9 +799,9 @@ def test_the_open_pages_are_soon_asked_for_when_many_boxes_leave_the_screen_at_o
     looks, asked = count_looks(monkeypatch), []
     open_pages = page_boxes._Watch._open_pages
 
-    def ask(self: Any) -> Any:
+    def ask(self: Any, *args: Any) -> Any:
         asked.append(None)
-        return open_pages(self)
+        return open_pages(self, *args)
 
     monkeypatch.setattr(page_boxes._Watch, "_open_pages", ask)
     monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)

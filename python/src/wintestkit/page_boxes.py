@@ -6,11 +6,13 @@ with ``engine.overlay``. It only reads: the application is never clicked, scroll
 A box that the user Ctrl+Clicks is reported, so that the Spy can show its element.
 
 Finding every element again takes up to a few seconds, so that happens when something suggests
-that another page has opened: the inspector reports a change, or a boxed element leaves the screen.
-Which pages are open is asked first, which is quick; if others are, their elements are drawn as
-they are found. The change reports cover only the outer part of a large window, so it also happens
-now and then without a reason. In between only the bounds are read again, which follows scrolling.
-All of this gets rarer while nobody uses the application and nothing in it moves.
+that another page has opened: the inspector reports a change, a boxed element leaves the screen, or
+a window opens. Which pages are open is asked first, which is quicker; if others are, their elements
+are drawn as they are found. An answer takes up to a second and can be out of date by then, so it is
+asked again while changes go on, and what was missing before a page came back is looked for again.
+The change reports cover only the outer part of a large window, so it also happens now and then
+without a reason. In between only the bounds are read again, which follows scrolling. All of this
+gets rarer while nobody uses the application and nothing in it moves.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import inspect
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -50,11 +53,14 @@ LOOK_SHARE = 6
 #: The least time between two looks, however often the application changes; the factor as above.
 LOOK_GAP = 0.5
 LOOK_GAP_SHARE = 2
-#: How many times longer than asking for the open pages it is until that is done again. Once is
-#: enough when others have just opened, which may be left as soon, and after this share of the
+#: How many times longer than asking for the open pages it is until that is done again. ``LOOK_GAP``
+#: is enough when others have just opened, which may be left as soon, and after this share of the
 #: boxes has left the screen at once, which is seldom scrolling.
 ASK_SHARE = 4
 MANY = 0.25
+#: How long after a window opened the pages are asked for again and again if no inspector is in its
+#: process yet: nothing reports what happens in it.
+SETTLE = 20.0
 #: Seconds until an application that did not answer is asked again.
 RETRY = 1.0
 #: Seconds until the bounds are read after the first change that follows this many without any.
@@ -311,9 +317,17 @@ class _Watch:
     #: The pages are not asked for again before this, or before that if many boxes have left.
     _ask_from: float = 0.0
     _ask_soon: float = 0.0
+    #: How often the open pages have been asked for, and every page that was ever open.
+    _asked: int = 0
+    _known: list[PageElements] = field(default_factory=list[PageElements])
     #: Many boxes have left the screen at once since the pages were asked for: if the same are open,
     #: they were left and are back, perhaps with other elements.
     _gone: bool = False
+    #: While elements are looked for, those found so far. The others may be of a page that closed.
+    _own: list[_Found] | None = None
+    #: The windows that were open, and until when one of them may open pages without a report.
+    _windows: frozenset[int] | None = None
+    _settling: float = 0.0
     #: The pages to look at next, because they opened while the elements of others were looked for.
     _next: list[PageElements] | None = None
     #: Do not wait any longer. Also set by the overlay once its window has settled elsewhere.
@@ -379,12 +393,13 @@ class _Watch:
         """Find the elements of the open pages, and draw them; ``there``: the pages, if known."""
         from wintestkit.errors import AppNotRunningError, WtkError
 
-        self._unanswered = self._changed = self._ask = self._gone = False
+        self._unanswered = self._changed = self._gone = False
+        self._ask &= there is not None  # it may have changed again while they were asked for
         had = {element.key for element in self._found}
         try:
             with _looking():
                 there = self._open_pages() if there is None else there
-                found = None if there is None else self._find(there)
+            found = None if there is None else self._find(there)
         except AppNotRunningError:
             raise
         except WtkError as exc:
@@ -394,6 +409,8 @@ class _Watch:
             if not self._drawn:
                 self._tell(BoxesState(message=_BUSY if self._unanswered else str(exc)))
             return
+        finally:
+            self._own = None
         if there is None or found is None:
             if there is not None:
                 self._there, self._opening = there, True
@@ -425,19 +442,30 @@ class _Watch:
         self._found = list(chain(*left))
         return left
 
-    def _open_pages(self) -> list[PageElements] | None:
-        """The pages that are open now; ``None`` once another request has taken over."""
+    def _open_pages(self, there_before: Sequence[PageElements] = ()) -> list[PageElements] | None:
+        """The pages that are open now; ``None`` once another request has taken over.
+
+        Those that were open before come first. If one of them that is not in ``there_before`` is
+        open again, the user went back to it: that is the answer, and ``_ask`` is set for the rest.
+        """
         from wintestkit.targets import is_open, presence_anchor, undecided_presence
 
         there: list[PageElements] = []
-        for page in self.pages:
+        known = list(self._known)
+        for index, page in enumerate([*known, *(page for page in self.pages if page not in known)]):
             if not self._current():
                 return None
+            if index == len(known) and there_before and any(p not in there_before for p in there):
+                self._ask = True
+                break
+            if self._found and self._read_due():
+                self._read_again()
             anchor = presence_anchor(page.page)
             if anchor is None and undecided_presence(page.page) is not None:
                 continue
             if self._skipping_unreadable(partial(is_open, self.app, page.page, anchor)):
                 there.append(page)
+        self._known += [page for page in there if page not in known]
         self._listen()  # looking has attached to the processes that the pages are in
         # A page comes before the pages it extends. What it found is not looked for again for them:
         # only what it can't reach is left, such as a toolbar outside the page's own root.
@@ -450,43 +478,71 @@ class _Watch:
         """The elements of these pages; ``None`` once another request has taken over.
 
         What is found is drawn while it goes on, the pages that have just opened first. If others
-        open meanwhile, it stops: ``None``, and ``_next`` has them.
+        open meanwhile, it stops: ``None``, and ``_next`` has them. If something changed and the
+        same are open, what is missing may have been looked for while they were not.
         """
         before = self._found
         # The boxes of the request before this one stay until all of the new ones are there.
         gradually = self._told is not None or not self.boxes.windows()
         if there != self._there or self._opening:
             self._pause = SOON  # the first boxes of the page that opened show that it was noticed
-        found: list[tuple[PageElements, dict[_Declared, list[_Found]]]] = []
-        for page in sorted(there, key=lambda page: page in self._there):
-            extending = [each for other, each in found if issubclass(other.page, page.page)]
-            elements: dict[_Declared, list[_Found]] = {}
-            found.append((page, elements))
-            for name in page.names:
-                if not self._current():
-                    return None
-                look = partial(self._elements, page.page, name, extending)
-                declared, matches = self._skipping_unreadable(look) or (None, [])
-                if declared is not None and matches:
-                    elements[declared] = matches
-                if self._changes.wait(0):
-                    self._hear()
-                if gradually and time.monotonic() - self._read_at >= self._pause * self._calm():
-                    so_far = [list(chain(*each.values())) for _, each in found]
-                    self._arrange([*sorted(so_far, key=lambda each: -_visible(each)), before])
-                    gone, new = self._gone, list(chain(*so_far))
-                    boxes = _visible(new)
+        self._own = []
+        found: list[tuple[PageElements, dict[_Declared, list[_Found]]]] = [
+            (page, {}) for page in sorted(there, key=lambda page: page in self._there)
+        ]
+        todo = deque((page, elements, name) for page, elements in found for name in page.names)
+        again, last = True, False
+        while again:
+            again = False
+            missing: list[tuple[PageElements, dict[_Declared, list[_Found]], str]] = []
+            with _looking():  # it remembers what is missing, so each time a new one
+                while todo and not again:
+                    if not self._current():
+                        return None
+                    page, elements, name = todo.popleft()
+                    before_it = found[: next(i for i, each in enumerate(found) if each[0] is page)]
+                    extending = [each for p, each in before_it if issubclass(p.page, page.page)]
+                    look = partial(self._elements, page.page, name, extending)
+                    declared, matches = self._skipping_unreadable(look) or (None, [])
+                    if declared is not None and matches:
+                        elements[declared] = matches
+                    else:
+                        missing.append((page, elements, name))
+                    if self._changes.wait(0):
+                        self._hear()
+                    if gradually and self._read_due():
+                        self._arrange_so_far(found, before)
+                        self._read_again()
+                    asked = self._asked
+                    self._next = self._others(there)
+                    if self._next is not None:
+                        return None
+                    again = bool(missing) and self._asked != asked
+            if not again:
+                if gradually and self._ask:  # the answer takes a while
+                    self._arrange_so_far(found, before)
                     self._read_again()
-                    # Those of the page that was open before are expected to leave.
-                    self._gone = gone or _many(boxes - _visible(new), boxes)
-                self._next = self._others(there)
+                # This replaces the boxes that are there, so its pages must still be the open ones.
+                asked = self._asked
+                self._next = self._others(there, now=True)
                 if self._next is not None:
                     return None
-        # This replaces the boxes that are there, so its pages must still be the open ones.
-        self._next = self._others(there, now=True)
-        if self._next is not None:
-            return None
+                # Only once: some elements are never there, and some applications never rest.
+                again, last = bool(missing) and self._asked != asked and not last, True
+            if again:
+                todo.extendleft(reversed(missing))
+                self._pause = min(self._pause, SOON)
         return [(page, list(chain(*elements.values()))) for page, elements in found]
+
+    def _arrange_so_far(
+        self,
+        found: Sequence[tuple[PageElements, dict[_Declared, list[_Found]]]],
+        before: list[_Found],
+    ) -> None:
+        """Box what has been found, and what was there before for as long as it is on screen."""
+        so_far = [list(chain(*elements.values())) for _, elements in found]
+        self._own = list(chain(*so_far))
+        self._arrange([*sorted(so_far, key=lambda each: -_visible(each)), before])
 
     def _skipping_unreadable[T](self, read: Callable[[], T]) -> T | None:
         """``None`` for what is not there or cannot be read; other failures concern everything."""
@@ -495,7 +551,9 @@ class _Watch:
         try:
             return read()
         except AppNotRunningError:
-            raise
+            if not self.app.pids:
+                raise
+            return None  # its page belongs to another program, which is not running
         except Exception as exc:  # also whatever the project's own page classes raise
             if (isinstance(exc, InspectorUnavailableError) and not is_stale(exc)) or _is_busy(exc):
                 raise
@@ -549,6 +607,7 @@ class _Watch:
             if not self._current():
                 return None
             self._read_again()
+            self._look_for_windows()
             others = self._others(self._there)
             if others is not None:
                 return others
@@ -577,7 +636,8 @@ class _Watch:
         others = None
         try:
             with _looking():
-                others = self._open_pages()
+                others = self._open_pages(there)
+            self._asked += 1
         except AppNotRunningError:
             raise
         except WtkError as exc:
@@ -585,7 +645,7 @@ class _Watch:
             self._unanswered = _is_busy(exc)
         ended = time.monotonic()
         took = ended - started
-        self._ask_soon = ended + max(LOOK_GAP, took)
+        self._ask_soon = ended + LOOK_GAP
         if others is not None and (gone or others != there):
             self._ask_from = self._ask_soon
             return others
@@ -600,6 +660,8 @@ class _Watch:
         self._unanswered = self._mixed = False
         started = time.monotonic()
         boxes, left = _visible(self._found), 0
+        own = self._found if self._own is None else self._own
+        own_boxes = _visible(own)
         for found in self._found:
             if not self._current():
                 return
@@ -625,13 +687,17 @@ class _Watch:
         else:
             self._draw()
         if _many(left, boxes):
-            self._ask_from, self._gone = min(self._ask_from, self._ask_soon), True
+            self._ask_from = min(self._ask_from, self._ask_soon)
+        self._gone |= _many(own_boxes - _visible(own), own_boxes)
         self._read_at = time.monotonic()
         took = self._read_at - started
         # One slow read is an application that was busy for a moment, not a large page.
         share = FOLLOW_SHARE * min(self._read_took, took)
         self._pause = RETRY if self._unanswered else max(FOLLOW, share)
         self._read_took = 0.0 if self._unanswered else took
+
+    def _read_due(self) -> bool:
+        return time.monotonic() - self._read_at >= self._pause * self._calm()
 
     def _measure(self, found: _Found, element: TargetElement) -> None:
         """Read where an element is, and where its window is meanwhile."""
@@ -706,6 +772,32 @@ class _Watch:
                 self._hear()
         self._settled.clear()
 
+    def _look_for_windows(self) -> None:
+        """Notice a window that opened or closed: its process may not report anything.
+
+        A new one may have pages. One that closed may have been like another, so that which of
+        them a page is in was not known.
+        """
+        from wintestkit import runtime
+        from wintestkit.uia import win32
+
+        now = time.monotonic()
+        processes = {*self.app.pids, *self.app.companion_pids}
+        windows = frozenset(win32.top_level_windows(processes))
+        known, self._windows = self._windows, windows
+        if known is not None and windows != known:
+            self._changed, self._active = True, now
+            if not windows <= known:
+                self._ask, self._settling = True, now + SETTLE
+                self._ask_from = min(self._ask_from, self._ask_soon)
+        if now < self._settling:
+            attached = runtime.inspector_sessions().clients_for_pids
+            owners = {win32.window_pid(window) for window in windows}
+            if attached(owners) and not all(attached({owner}) for owner in owners):
+                self._ask = True
+            else:
+                self._settling = 0.0
+
     def _hear(self) -> None:
         self._heard = time.monotonic()
         self._changed = self._ask = True
@@ -715,7 +807,8 @@ class _Watch:
         from wintestkit.uia import win32
 
         now = time.monotonic()
-        if win32.seconds_since_input() < AWAKE and win32.has_attention(self._processes):
+        used = win32.seconds_since_input() < AWAKE and win32.has_attention(self._processes)
+        if used or now < self._settling:
             self._active = now
         return min(CALMEST, max(1.0, (now - self._active) / AWAKE))
 
