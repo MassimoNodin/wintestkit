@@ -569,6 +569,45 @@ it("toggles the parent boxes next to the template parts and follows the host's s
   expect(button.getAttribute("aria-pressed")).toBe("false");
 });
 
+it("toggles the page boxes next to the parent boxes and says which pages are open", () => {
+  const { doc, posts, send } = spyDom("spy-view");
+  const button = doc.querySelector<HTMLButtonElement>("#page-boxes")!;
+  const status = doc.querySelector<HTMLElement>("#open-pages")!;
+  expect(button.parentElement!.previousElementSibling?.id).toBe("parent-boxes");
+  expect([button.textContent!.trim(), button.getAttribute("aria-pressed"), status.hidden]).toEqual(["Page boxes", "false", true]);
+  button.click();
+  expect(posts).toContainEqual({ type: "showPageBoxes", enabled: true });
+  expect([button.getAttribute("aria-pressed"), status.hidden, status.textContent]).toEqual(["true", false, "Looking for the open page…"]);
+  const pages = [{ page: "LoginPage", elements: 14, onScreen: 12 }, { page: "TopBar", elements: 1, onScreen: 1 }];
+  send({ type: "pageBoxes", pageBoxes: { pages } });
+  expect(status.textContent).toBe("LoginPage: 12 of 14 elements on screen, TopBar: 1 of 1 element on screen");
+  send({ type: "pageBoxes", pageBoxes: { pages: [] } });
+  expect(status.textContent).toBe("None of your pages is open in the app.");
+  send({ type: "pageBoxes", pageBoxes: { pages: [], message: "The app isn't running." } });
+  expect(status.textContent).toBe("The app isn't running.");
+  // A new webview learns all of it from the state. While picking there are no boxes to describe.
+  send({ type: "state", showPageBoxes: true, pageBoxes: { pages: pages.slice(0, 1) } });
+  expect(status.textContent).toBe("LoginPage: 12 of 14 elements on screen");
+  send({ type: "state", showPageBoxes: true, picking: true });
+  expect(status.hidden).toBe(true);
+  send({ type: "state", showPageBoxes: false });
+  expect([button.getAttribute("aria-pressed"), status.hidden]).toEqual(["false", true]);
+});
+
+it("offers the color of the page boxes in their button while they are on", () => {
+  const { doc, posts, send } = spyDom("spy-view");
+  const color = doc.querySelector<HTMLInputElement>("#page-boxes-color")!;
+  expect([color.previousElementSibling?.id, color.hidden]).toEqual(["page-boxes", true]);
+  send({ type: "state", showPageBoxes: true, pageBoxesColor: "#00aaff" });
+  expect([color.hidden, color.value]).toEqual([false, "#00aaff"]);
+  color.value = "#123456";
+  color.dispatchEvent(new (doc.defaultView!.Event)("change"));
+  expect(posts.filter((message) => message.type !== "ready")).toContainEqual({ type: "pageBoxesColor", color: "#123456" });
+  expect(posts).not.toContainEqual(expect.objectContaining({ type: "showPageBoxes" }));
+  send({ type: "state", showPageBoxes: false });
+  expect(color.hidden).toBe(true);
+});
+
 it("dims the part of a label every row repeats and marks an object your pages define with a Python icon", () => {
   const { doc, send } = spyDom("spy-view");
   send({ type: "state", appPids: [42], appName: "Demo" });

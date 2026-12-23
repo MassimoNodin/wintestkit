@@ -61,6 +61,25 @@
                 <span class="codicon codicon-layers" aria-hidden="true"></span
                 ><span>Parent boxes</span>
             </button>
+            <span class="with-color">
+                <button
+                    id="page-boxes"
+                    class="secondary"
+                    aria-pressed="false"
+                    title="Outline every element of the open page that your page classes define. Point at a box to see its name, or Ctrl+Click it to select the element here."
+                >
+                    <span class="codicon codicon-symbol-class" aria-hidden="true"></span
+                    ><span>Page boxes</span>
+                </button>
+                <input
+                    id="page-boxes-color"
+                    type="color"
+                    value="#ff0000"
+                    aria-label="Color of the page boxes"
+                    title="Color of the page boxes"
+                    hidden
+                />
+            </span>
             <button
                 id="other-apps"
                 class="secondary"
@@ -73,6 +92,7 @@
             </button>
         </header>
         <p id="refresh-counts" class="muted" role="status" hidden></p>
+        <p id="open-pages" class="muted" role="status" hidden></p>
         <main id="workspace">
             <section id="tree-pane" class="pane" aria-label="Object browser">
                 <p id="enumeration-status" class="muted" role="status" hidden></p>

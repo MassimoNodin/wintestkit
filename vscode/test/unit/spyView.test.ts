@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => ({
   bringToFront: false,
   templateParts: false,
   updateConfig: vi.fn<(key: string, value: unknown, target?: number) => Promise<void>>(() => Promise.resolve()),
+  saveListeners: [] as Array<(document: { languageId: string }) => void>,
   configListeners: [] as Array<
     (event: { affectsConfiguration(key: string): boolean }) => void
   >,
@@ -90,7 +91,7 @@ vi.mock("vscode", () => ({
       mocks.configListeners.push(listener);
       return { dispose() {} };
     },
-    onDidSaveTextDocument: () => ({ dispose() {} }),
+    onDidSaveTextDocument: (listener: (document: { languageId: string }) => void) => { mocks.saveListeners.push(listener); return { dispose() {} }; },
     openTextDocument: mocks.openDocument,
   },
   Uri: {
@@ -177,6 +178,7 @@ describe("Spy view bridge", () => {
     });
     mocks.warning.mockClear();
     mocks.projectListeners.splice(0);
+    mocks.saveListeners.splice(0);
     mocks.previews.mockReset().mockResolvedValue(undefined);
   });
   it("keeps the Spy paused for overlapping runs and restores its selection after reattachment", async () => {
@@ -505,6 +507,7 @@ describe("Spy view bridge", () => {
     visible = true,
     spyScope = false,
     parentBoxes = false,
+    pageBoxes = false,
   ) => {
     // The tests' setup monitors only fake the checklist: no install is running.
     if (setup && !("installer" in setup))
@@ -540,7 +543,7 @@ describe("Spy view bridge", () => {
         },
       } as unknown as Projects,
       {
-        get: connect || (() => Promise.resolve({ client, initialized: { config: { app: { process: "Demo.exe" } }, capabilities: { managedInspector: managed, ...(spyScope ? { spyScope } : {}), ...(parentBoxes ? { parentBoxes } : {}) } } })),
+        get: connect || (() => Promise.resolve({ client, initialized: { config: { app: { process: "Demo.exe" } }, capabilities: { managedInspector: managed, ...(spyScope ? { spyScope } : {}), ...(parentBoxes ? { parentBoxes } : {}), ...(pageBoxes ? { pageBoxes } : {}) } } })),
         state: () => serverState,
         onDidChange: (callback: (value: typeof project) => void) => {
           serverChanged = () => callback(project);
@@ -552,7 +555,7 @@ describe("Spy view bridge", () => {
       setup,
       memory as never,
       {
-        get: (key: string) => key === "spy.basicProperties" ? normalizeBasicProperties(mocks.basicProperties) : key === "spy.bringWindowToFront" ? mocks.bringToFront : key === "spy.showTemplateParts" ? mocks.templateParts : key === "spy.markDefinedObjects" ? mocks.markers : key === "spy.traceFile" || key === "spy.lastTraceFile" ? (mocks.extraPreferences.get(key) ?? "") : (mocks.extraPreferences.get(key) ?? false),
+        get: (key: string) => key === "spy.basicProperties" ? normalizeBasicProperties(mocks.basicProperties) : key === "spy.bringWindowToFront" ? mocks.bringToFront : key === "spy.showTemplateParts" ? mocks.templateParts : key === "spy.markDefinedObjects" ? mocks.markers : key === "spy.traceFile" || key === "spy.lastTraceFile" ? (mocks.extraPreferences.get(key) ?? "") : key === "spy.pageBoxesColor" ? (mocks.extraPreferences.get(key) ?? "#ff0000") : (mocks.extraPreferences.get(key) ?? false),
         set: async (key: string, value: unknown) => {
           await mocks.updateConfig(key, value);
           mocks.extraPreferences.set(key, value);
@@ -562,7 +565,7 @@ describe("Spy view bridge", () => {
         },
         reset: async (key: string) => { await mocks.updateConfig(key, undefined); for (const listener of mocks.configListeners) listener({ affectsConfiguration: (name) => name === key }); },
         scopeOf: () => undefined,
-        onDidChange: (listener: (key: PreferenceKey) => void) => { const wrapped = (event: { affectsConfiguration(key: string): boolean }) => { for (const key of ["spy.bringWindowToFront", "spy.showTemplateParts", "spy.showParentBoxes", "spy.basicProperties", "spy.showRefreshCounts", "spy.markDefinedObjects", "spy.traceFile", "spy.readGettersWithoutAsking"] as PreferenceKey[]) if (event.affectsConfiguration(key)) listener(key); }; mocks.configListeners.push(wrapped); return { dispose() {} }; },
+        onDidChange: (listener: (key: PreferenceKey) => void) => { const wrapped = (event: { affectsConfiguration(key: string): boolean }) => { for (const key of ["spy.bringWindowToFront", "spy.showTemplateParts", "spy.showParentBoxes", "spy.showPageBoxes", "spy.pageBoxesColor", "spy.basicProperties", "spy.showRefreshCounts", "spy.markDefinedObjects", "spy.traceFile", "spy.readGettersWithoutAsking"] as PreferenceKey[]) if (event.affectsConfiguration(key)) listener(key); }; mocks.configListeners.push(wrapped); return { dispose() {} }; },
       } as unknown as Preferences,
     );
     let receive: (value: unknown) => void = () => {};
@@ -1578,7 +1581,7 @@ describe("Spy view bridge", () => {
     );
     expect(html).toMatch(/id="other-apps"[\s\S]*?\bhidden\b/);
     // One name for a switch: whether it is pressed says if it is on.
-    expect(html).toMatch(/id="parent-boxes"[\s\S]*?<\/button>\s*<button\s+id="other-apps"[\s\S]*?<span>Other apps<\/span>/);
+    expect(html).toMatch(/id="page-boxes-color"[\s\S]*?\/>\s*<\/span>\s*<button\s+id="other-apps"[\s\S]*?<span>Other apps<\/span>/);
     expect(html).not.toContain("Show Only Selected App");
     const css = readFileSync("media/spy/spy.css", "utf8");
     expect(css).not.toMatch(/#tree ul\s*\{[^}]*border-left/);
@@ -2906,10 +2909,217 @@ describe("Spy view bridge", () => {
       mocks.quickPick.mockResolvedValueOnce(undefined);
       await mocks.commands.get("wintestkit.spy.viewOptions")?.();
       const labels = (mocks.quickPick.mock.calls[0][0] as { label: string }[]).map((item) => item.label.replace(/^\$\(.*?\) /, ""));
-      expect(labels.slice(0, 7)).toEqual([
-        "Bring window to front when highlighting", "Show template parts", "Show parent boxes", "Mark objects defined in pages",
+      expect(labels.slice(0, 8)).toEqual([
+        "Bring window to front when highlighting", "Show template parts", "Show parent boxes", "Show page boxes", "Mark objects defined in pages",
         "Show refresh counts", "", "Read property values without asking",
       ]);
+      fixture.provider.dispose();
+    });
+  });
+  describe("page boxes", () => {
+    const running = (pids = [42]) => ({ nodes: [], status: { running: pids.length > 0, pids } });
+    const calls = () =>
+      mocks.request.mock.calls
+        .filter(([method]) => method === "inspect.showPageBoxes" || method === "inspect.hidePageBoxes")
+        .map(([method]) => method === "inspect.showPageBoxes" ? "show" : "hide");
+    const createBoxes = (pageBoxes = true) => create(undefined, undefined, undefined, false, true, false, false, pageBoxes);
+    type Fixture = Awaited<ReturnType<typeof create>>;
+    const reported = (fixture: Fixture) => fixture.sent.filter((message) => message.type === "pageBoxes").map((message) => message.pageBoxes);
+    const report = (value: unknown) => mocks.notifications.get("inspect.pageBoxes")?.(value);
+    const login = { pages: [{ page: "LoginPage", elements: 14, onScreen: 12 }] };
+    beforeEach(() => selectWith({ "inspect.refresh": running() }));
+
+    it("asks for them once the app is known, and passes on which pages are open", async () => {
+      const fixture = await createBoxes();
+      await fixture.provider.refresh();
+      expect(calls()).toEqual([]);
+      fixture.receive({ type: "showPageBoxes", enabled: true });
+      await vi.waitFor(() => expect(calls()).toEqual(["show"]));
+      expect(mocks.updateConfig).toHaveBeenCalledWith("spy.showPageBoxes", true);
+      report(login);
+      report({ ...login });
+      expect(reported(fixture)).toEqual([login]);
+      // Selecting something else has nothing to do with them.
+      fixture.receive({ type: "select", nodeId: "save" });
+      await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "selected", nodeId: "save" })));
+      expect(calls()).toEqual(["show"]);
+      fixture.receive({ type: "showPageBoxes", enabled: false });
+      await vi.waitFor(() => expect(calls()).toEqual(["show", "hide"]));
+      expect(reported(fixture)).toEqual([login, undefined]);
+      report(login); // sent before the server heard of it
+      expect(reported(fixture)).toHaveLength(2);
+      fixture.provider.dispose();
+    });
+    it("recolors the boxes that are on screen without looking for the page again", async () => {
+      const fixture = await createBoxes();
+      await fixture.provider.refresh();
+      fixture.receive({ type: "pageBoxesColor", color: "#00aaff" });
+      await vi.waitFor(() => expect(fixture.sent.filter((message) => message.type === "state").at(-1)).toMatchObject({ pageBoxesColor: "#00aaff" }));
+      expect(mocks.request).not.toHaveBeenCalledWith("inspect.colorPageBoxes", expect.anything());
+      fixture.receive({ type: "showPageBoxes", enabled: true });
+      await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("inspect.showPageBoxes", expect.objectContaining({ color: "#00aaff" })));
+      fixture.receive({ type: "pageBoxesColor", color: "#ffcc00" });
+      await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledWith("inspect.colorPageBoxes", { color: "#ffcc00" }));
+      expect(calls()).toEqual(["show"]);
+      fixture.provider.dispose();
+    });
+    describe("clicked with Ctrl", () => {
+      const root = { nodeId: "root", hasChildren: true, info: { name: "Main", controlType: "Window", processId: 42 } };
+      const save = { nodeId: "save", hasChildren: false, info: { name: "Save", controlType: "Button", processId: 42 } };
+      const open = (value: unknown) => mocks.notifications.get("inspect.pageBoxOpened")?.(value);
+      const selected = (fixture: Fixture) => fixture.sent.filter((message) => message.type === "selected").map((message) => message.nodeId);
+      const boxed = async () => {
+        const fixture = await createBoxes();
+        fixture.receive({ type: "ready" });
+        await vi.waitFor(() => expect(fixture.sent.map((message) => message.type)).toContain("roots"));
+        await vi.waitFor(() => expect(calls().at(-1)).toBe("show"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        mocks.command.mockClear(); // the Spy shows itself once when it opens
+        return fixture;
+      };
+      beforeEach(() => {
+        mocks.extraPreferences.set("spy.showPageBoxes", true);
+        selectWith({
+          "inspect.refresh": { nodes: [root], status: { running: true, pids: [42] } },
+          "inspect.roots": [root],
+          "inspect.children": [save],
+          "inspect.properties": { info: save.info, properties: {}, ancestors: [root] },
+          "inspect.definitions": { definitions: [], errors: [], pageCount: 0, pending: 0 },
+        });
+      });
+      it("selects the element in the tree and opens no file", async () => {
+        const fixture = await boxed();
+        // The server brings this window to the front, so it has to know which one it is.
+        expect(mocks.request).toHaveBeenCalledWith("inspect.showPageBoxes", { foregroundForProcessId: process.pid, tree: "objects", color: "#ff0000" });
+        const before = calls();
+        open({ name: "LoginPage.save", node: save });
+        await vi.waitFor(() => expect(selected(fixture)).toEqual(["save"]));
+        expect(mocks.command).toHaveBeenCalledWith("wintestkit.spy.focus");
+        await vi.waitFor(() => expect(mocks.request.mock.calls.map(([method]) => method as string)).toContain("inspect.definitions"));
+        expect(mocks.showDocument).not.toHaveBeenCalled();
+        expect(mocks.information).not.toHaveBeenCalled();
+        // The boxes stay, and nothing asks for them again.
+        expect(calls()).toEqual(before);
+        fixture.provider.dispose();
+      });
+      it("tells the server which tree a click is for", async () => {
+        const fixture = await boxed();
+        const before = calls().length;
+        fixture.receive({ type: "showTemplateParts", enabled: true });
+        await vi.waitFor(() => expect(mocks.request).toHaveBeenLastCalledWith("inspect.showPageBoxes", { foregroundForProcessId: process.pid, tree: "visual", color: "#ff0000" }));
+        expect(calls().slice(before)).not.toContain("hide");
+        fixture.provider.dispose();
+      });
+      it("waits for the tree when only the properties were open", async () => {
+        const fixture = await createBoxes();
+        await fixture.provider.refresh();
+        mocks.command.mockClear();
+        open({ name: "LoginPage.save", node: save });
+        await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("wintestkit.spy.focus"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(selected(fixture)).toEqual([]);
+        fixture.receive({ type: "ready" });
+        await vi.waitFor(() => expect(selected(fixture)).toEqual(["save"]));
+        fixture.provider.dispose();
+      });
+      it("selects the last one of several clicked in a row", async () => {
+        const fixture = await boxed();
+        open({ name: "LoginPage.window", node: root });
+        open({ name: "LoginPage.save", node: save });
+        await vi.waitFor(() => expect(selected(fixture).at(-1)).toBe("save"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(selected(fixture)).toEqual(["save"]);
+        fixture.provider.dispose();
+      });
+      it("says so when the element has gone, and ignores a click from before the boxes were hidden", async () => {
+        const fixture = await boxed();
+        open({ name: "LoginPage.save" });
+        await vi.waitFor(() => expect(mocks.warning).toHaveBeenCalledExactlyOnceWith("LoginPage.save isn't on screen any more."));
+        expect(mocks.command).not.toHaveBeenCalledWith("wintestkit.spy.focus");
+        fixture.receive({ type: "showPageBoxes", enabled: false });
+        await vi.waitFor(() => expect(calls().at(-1)).toBe("hide"));
+        open({ name: "LoginPage.save", node: save });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(selected(fixture)).toEqual([]);
+        fixture.provider.dispose();
+      });
+    });
+    it("asks again after a refresh and after a Python file was saved", async () => {
+      mocks.extraPreferences.set("spy.showPageBoxes", true);
+      const fixture = await createBoxes();
+      await fixture.provider.refresh();
+      const before = calls().length;
+      await fixture.provider.refresh();
+      expect(calls().length).toBe(before + 1);
+      for (const listener of mocks.saveListeners) listener({ languageId: "markdown" });
+      expect(calls().length).toBe(before + 1);
+      for (const listener of mocks.saveListeners) listener({ languageId: "python" });
+      expect(calls()).toHaveLength(before + 2);
+      expect(new Set(calls())).toEqual(new Set(["show"]));
+      fixture.provider.dispose();
+    });
+    it("hides them while the Spy is hidden, while picking and while tests run", async () => {
+      mocks.extraPreferences.set("spy.showPageBoxes", true);
+      const fixture = await createBoxes();
+      await fixture.provider.refresh();
+      expect(calls().at(-1)).toBe("show");
+      fixture.view.visible = false;
+      fixture.visibility();
+      expect(calls().at(-1)).toBe("hide");
+      fixture.view.visible = true;
+      fixture.visibility();
+      expect(calls().at(-1)).toBe("show");
+      fixture.receive({ type: "pick" });
+      await vi.waitFor(() => expect(calls().at(-1)).toBe("hide"));
+      fixture.receive({ type: "stopPick" });
+      await vi.waitFor(() => expect(calls().at(-1)).toBe("show"));
+      const host = fixture.provider as unknown as { project: never; managedPanel: { pauseForTests(): Promise<undefined> } };
+      vi.spyOn(host.managedPanel, "pauseForTests").mockResolvedValue(undefined);
+      vi.spyOn(fixture.provider, "refresh").mockResolvedValue();
+      const resume = await fixture.provider.pauseForTests(host.project);
+      expect(calls().at(-1)).toBe("hide");
+      const during = calls().length;
+      for (const listener of mocks.saveListeners) listener({ languageId: "python" });
+      fixture.visibility();
+      expect(calls()).toHaveLength(during);
+      await resume();
+      expect(calls().at(-1)).toBe("show");
+      fixture.provider.dispose();
+      expect(calls().at(-1)).toBe("hide");
+    });
+    it("leaves an app alone that it has not listed, and says when none is running", async () => {
+      mocks.extraPreferences.set("spy.showPageBoxes", true);
+      selectWith({ "inspect.refresh": () => Promise.resolve(running([])) });
+      const fixture = await createBoxes();
+      await fixture.provider.refresh();
+      expect(calls()).toEqual([]);
+      const closed = { pages: [], message: "The app isn't running." };
+      expect(reported(fixture).at(-1)).toEqual(closed);
+      // Repeating the state does not repeat the message.
+      const before = reported(fixture).length;
+      (fixture.provider as unknown as { state(): void }).state();
+      expect(reported(fixture)).toHaveLength(before);
+      expect(fixture.sent.filter((message) => message.type === "state").at(-1)).toMatchObject({ showPageBoxes: true, pageBoxes: closed });
+      selectWith({ "inspect.refresh": () => Promise.resolve(running([7])) });
+      await fixture.provider.refresh();
+      expect(calls().at(-1)).toBe("show");
+      fixture.provider.dispose();
+    });
+    it("shows why the request failed", async () => {
+      mocks.extraPreferences.set("spy.showPageBoxes", true);
+      selectWith({ "inspect.refresh": () => Promise.resolve(running()), "inspect.showPageBoxes": () => Promise.reject(new RpcError(-32603, "The project could not be read.")) });
+      const fixture = await createBoxes();
+      await fixture.provider.refresh();
+      await vi.waitFor(() => expect(reported(fixture).at(-1)).toEqual({ pages: [], message: "The project could not be read." }));
+      expect(fixture.sent.some((message) => message.type === "error")).toBe(false);
+      fixture.provider.dispose();
+    });
+    it("asks for a newer package instead of calling a server that cannot show them", async () => {
+      const fixture = await createBoxes(false);
+      await fixture.provider.refresh();
+      fixture.receive({ type: "showPageBoxes", enabled: true });
+      await vi.waitFor(() => expect(mocks.warning).toHaveBeenCalledWith("Show page boxes needs a newer wintestkit package in the project's Python environment."));
+      expect(calls()).toEqual([]);
       fixture.provider.dispose();
     });
   });
@@ -3515,7 +3725,7 @@ describe("Spy view bridge", () => {
     await Promise.resolve();
     expect(mocks.request).not.toHaveBeenCalledWith("spy.stop");
     fixture.provider.dispose();
-    expect(fixture.notificationDisposals).toHaveLength(5);
+    expect(fixture.notificationDisposals).toHaveLength(7);
   });
   it("reports stale node handles without reloading the tree on its own", async () => {
     mocks.request.mockImplementation((method: string) =>

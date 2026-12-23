@@ -334,6 +334,20 @@ def definition_examples() -> dict[str, dict[str, Any]]:
         "InspectEmphasizeParentResult": None,
         "InspectHideParentsParams": {},
         "InspectHideParentsResult": None,
+        "InspectShowPageBoxesParams": {
+            "foregroundForProcessId": 4711,
+            "tree": "objects",
+            "color": "#ff0000",
+        },
+        "InspectColorPageBoxesParams": {"color": "#00AAFF"},
+        "InspectColorPageBoxesResult": None,
+        "InspectPageBoxOpenedNotification": {"name": "LoginPage.sign_in", "node": node},
+        "InspectShowPageBoxesResult": None,
+        "InspectPageBoxesNotification": {
+            "pages": [{"page": "LoginPage", "elements": 14, "onScreen": 12}]
+        },
+        "InspectHidePageBoxesParams": {},
+        "InspectHidePageBoxesResult": None,
         "PreviewImage": {"data": "UklGRg==", "width": 4, "height": 2},
         "InspectPreviewParams": {"nodeId": node["nodeId"]},
         "InspectPreviewResult": {
@@ -607,6 +621,10 @@ def test_invalid_contract_values(validate: Validate) -> None:
         ("rpc.schema.json", "InspectHighlightResult", None),
         ("rpc.schema.json", "InspectShowParentsParams", {}),
         ("rpc.schema.json", "InspectShowParentsResult", {"boxes": 1}),
+        ("rpc.schema.json", "InspectColorPageBoxesParams", {"color": "blue"}),
+        ("rpc.schema.json", "InspectPageBoxesNotification", {}),
+        ("rpc.schema.json", "InspectPageBoxOpenedNotification", {}),
+        ("rpc.schema.json", "InspectPageBoxesNotification", {"pages": [{"page": "LoginPage"}]}),
         ("rpc.schema.json", "ParentBox", {"color": "red", "label": "Button", "nodeIds": ["3"]}),
         ("rpc.schema.json", "ParentBox", {"color": "#C62828", "label": "Button", "nodeIds": []}),
         ("rpc.schema.json", "InspectPropertiesParams", {"nodeId": "n", "include": "HelpText"}),

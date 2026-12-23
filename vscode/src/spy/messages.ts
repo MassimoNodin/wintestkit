@@ -2,6 +2,7 @@ import { ACTIONS, type ErrorAction } from "../errorActionIds";
 import type {
   DefinitionError,
   DefinitionMatch,
+  InspectPageBoxesNotification,
   InspectPropertiesResult,
   NodeCoverage,
   NodeInfo,
@@ -55,9 +56,11 @@ export type SpyRequest =
       showOtherApps?: boolean;
     }
   | {
-      type: "showOtherApps" | "showTemplateParts" | "showParentBoxes";
+      type: "showOtherApps" | "showTemplateParts" | "showParentBoxes" | "showPageBoxes";
       enabled: boolean;
     }
+  /** `color` is #rrggbb. */
+  | { type: "pageBoxesColor"; color: string }
   | {
       type: "expand" | "highlight";
       nodeId: string;
@@ -128,6 +131,11 @@ export type SpyResponse =
       showTemplateParts?: boolean;
       /** The selected object and its parents are outlined in the application while this is on. */
       showParentBoxes?: boolean;
+      /** The elements that the open page defines are outlined in the application while this is on. */
+      showPageBoxes?: boolean;
+      pageBoxesColor?: string;
+      /** What `pageBoxes` said last. */
+      pageBoxes?: InspectPageBoxesNotification;
       /** The rows of the Basic view, as group-qualified keys (a user setting), and the list Reset restores. */
       basicProperties?: string[];
       basicDefaults?: string[];
@@ -178,6 +186,8 @@ export type SpyResponse =
   | { type: "propertiesLoading"; nodeId: string; loading: boolean }
   /** The boxes on screen while Show parent boxes is on: the tree marks their objects. Empty when there are none. */
   | { type: "parentBoxes"; boxes: ParentBox[] }
+  /** The open pages that Show page boxes outlines. Absent while it is off, hidden or still looking. */
+  | { type: "pageBoxes"; pageBoxes?: InspectPageBoxesNotification }
   | { type: "hover"; node: NodeInfo }
   | {
       type: "picked";
@@ -215,9 +225,13 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
       : { type: "ready" };
   if (message.type === "hoverParentBox")
     return typeof message.nodeId === "string" ? { type: "hoverParentBox", nodeId: message.nodeId } : { type: "hoverParentBox" };
-  if (message.type === "showOtherApps" || message.type === "showTemplateParts" || message.type === "showParentBoxes")
+  if (message.type === "showOtherApps" || message.type === "showTemplateParts" || message.type === "showParentBoxes" || message.type === "showPageBoxes")
     return typeof message.enabled === "boolean"
       ? { type: message.type, enabled: message.enabled }
+      : undefined;
+  if (message.type === "pageBoxesColor")
+    return typeof message.color === "string" && /^#[0-9a-f]{6}$/i.test(message.color)
+      ? { type: "pageBoxesColor", color: message.color }
       : undefined;
   if (
     ["pick", "stopPick", "refresh", "chooseApp"].includes(String(message.type))

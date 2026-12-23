@@ -646,7 +646,7 @@ def _check_diagnostic(diagnostic: Any, bound: Any) -> str:
 _NOT_RESPONDING = (
     "The application is not responding (its UI thread is busy); try again when it responds."
 )
-_BUSY_CODES = frozenset({"timeout", "dispatcherUnavailable", "busy"})
+BUSY_CODES = frozenset({"timeout", "dispatcherUnavailable", "busy"})
 
 
 def _not_responding(app: Any) -> bool:
@@ -683,7 +683,7 @@ def _not_responding(app: Any) -> bool:
             try:
                 page = client.roots(page_size=1, deadline=time.monotonic() + 1)
             except InspectorError as error:
-                busy = error.code in _BUSY_CODES or getattr(error, "busy", False)
+                busy = error.code in BUSY_CODES or getattr(error, "busy", False)
             except Exception:
                 continue
             else:
@@ -982,7 +982,7 @@ def presence_anchor(page: type[Page]) -> str | None:
     return None
 
 
-def _undecided_presence(page: type[Page]) -> str | None:
+def undecided_presence(page: type[Page]) -> str | None:
     """Why finding the window of ``page`` would not say that it is open; ``None`` when it would.
 
     Only matters for a page without an anchor. Its window speaks for it when the page or a base
@@ -1002,6 +1002,23 @@ def _undecided_presence(page: type[Page]) -> str | None:
         "Can't tell if this page is open: it declares no root or single element to look for, and "
         f"its window belongs to {window.owner.__qualname__}."
     )
+
+
+def is_open(app: App, page_class: type[Page], anchor: str | None) -> bool:
+    """Whether the page's window, and its ``presence_anchor`` when it has one, are there now."""
+    from wintestkit.model import BoundElements
+
+    page = page_class(app)
+    try:
+        page.bound_at("window").resolve_once()
+        if anchor is not None:
+            bound = page.bound_at(anchor)
+            (bound.first() if isinstance(bound, BoundElements) else bound).resolve_once()
+    except AmbiguousElementError:
+        return True  # more than one match is still on screen
+    except LocatorError:
+        return False
+    return True
 
 
 def page_presence(
@@ -1028,8 +1045,6 @@ def page_presence(
 
 
 def _page_presence(app: App, loader: ModuleLoader, file: Path, name: str) -> PresenceResult:
-    from wintestkit.model import BoundElements
-
     started = time.perf_counter()
     anchor: str | None = None
     undecided: str | None = None
@@ -1038,33 +1053,23 @@ def _page_presence(app: App, loader: ModuleLoader, file: Path, name: str) -> Pre
         elapsed = (time.perf_counter() - started) * 1000
         return PresenceResult(file.as_posix(), name, status, elapsed, anchor, message)
 
-    def found() -> PresenceResult:
-        return result("present") if undecided is None else result("error", undecided)
-
     try:
         page_class = loader.pages_in(file).get(name)
         if page_class is None:
             return result("error", f"{file.name} has no page {name!r}.")
         anchor = presence_anchor(page_class)
         if anchor is None:
-            undecided = _undecided_presence(page_class)
-        page = page_class(app)
-        page.bound_at("window").resolve_once()
-        if anchor is not None:
-            bound = page.bound_at(anchor)
-            (bound.first() if isinstance(bound, BoundElements) else bound).resolve_once()
-    except AmbiguousElementError:
-        return found()  # more than one match is still on screen
-    except LocatorError:
-        if _not_responding(app):
-            return result("not_responding", _NOT_RESPONDING)
-        return result("absent")
+            undecided = undecided_presence(page_class)
+        if not is_open(app, page_class, anchor):
+            if _not_responding(app):
+                return result("not_responding", _NOT_RESPONDING)
+            return result("absent")
     except InspectorError as exc:
-        status = "not_responding" if exc.code in _BUSY_CODES else "error"
+        status = "not_responding" if exc.code in BUSY_CODES else "error"
         return result(status, str(exc))
     except WtkError as exc:  # also a page module that fails to import (TargetError)
         return result("error", str(exc))
-    return found()
+    return result("present") if undecided is None else result("error", undecided)
 
 
 class FlowArgumentError(TargetError):

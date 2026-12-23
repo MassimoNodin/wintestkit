@@ -60,6 +60,7 @@ from wintestkit.engine.wpf_resolve import (
     matches_root,
     merge_unreadable,
     route,
+    shared_routes,
     to_managed,
     winforms_form,
     with_unreadable,
@@ -98,9 +99,51 @@ class Scope:
     window: WindowLocator | None = None
 
 
-@query_budget()
+#: How old a window may be within ``shared_windows``.
+_WINDOW_SECONDS = 1.0
+#: By application and locator: when the window was looked for, and it or why it was not found.
+_found_windows: ContextVar[
+    dict[tuple[int, WindowLocator | None], tuple[float, UIAElement | LocatorError]] | None
+] = ContextVar("_found_windows", default=None)
+
+
+@contextlib.contextmanager
+def shared_windows() -> Generator[None]:
+    """Within the block, find each window once a second instead of again for every element.
+
+    For looking at many elements in a row without acting on the application. Finding a window and
+    its WPF object takes about 7 ms, as long as finding an element in it.
+    """
+    __tracebackhide__ = True
+    token = _found_windows.set({})
+    try:
+        with shared_routes():
+            yield
+    finally:
+        _found_windows.reset(token)
+
+
 def resolve_window(app: App, wl: WindowLocator | None) -> UIAElement:
     """Find the top-level window described by ``wl`` (``None``/empty → the main window)."""
+    __tracebackhide__ = True
+    shared = _found_windows.get()
+    if shared is None:
+        return _find_window(app, wl)
+    key = (id(app), wl)
+    known = shared.get(key)
+    if known is None or time.monotonic() - known[0] >= _WINDOW_SECONDS:
+        try:
+            known = (time.monotonic(), _find_window(app, wl))
+        except LocatorError as error:
+            known = (time.monotonic(), error)
+        shared[key] = known
+    if isinstance(known[1], LocatorError):
+        raise type(known[1])(known[1].diagnostic)
+    return known[1]
+
+
+@query_budget()
+def _find_window(app: App, wl: WindowLocator | None) -> UIAElement:
     __tracebackhide__ = True
     if wl is None or wl.is_empty():
         return app.main_window()

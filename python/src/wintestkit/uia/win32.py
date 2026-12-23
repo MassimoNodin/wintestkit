@@ -7,6 +7,7 @@ import ctypes
 import logging
 import os
 import time
+from collections.abc import Collection
 from ctypes import wintypes
 from typing import Any
 
@@ -20,6 +21,7 @@ gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+imm32 = ctypes.WinDLL("imm32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
 dwmapi.DwmGetWindowAttribute.argtypes = [
     wintypes.HWND,
@@ -145,6 +147,7 @@ MDT_EFFECTIVE_DPI = 0
 USER_DEFAULT_SCREEN_DPI = 96
 
 BKMODE_TRANSPARENT = 1
+FW_NORMAL = 400
 FW_SEMIBOLD = 600
 DEFAULT_CHARSET = 1
 CLEARTYPE_QUALITY = 5
@@ -268,6 +271,10 @@ class BITMAPINFOHEADER(ctypes.Structure):
     ]
 
 
+class LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
 class PROCESSENTRY32W(ctypes.Structure):
     _fields_ = [
         ("dwSize", wintypes.DWORD),
@@ -326,6 +333,7 @@ GetCursorPos = _declare(user32, "GetCursorPos", _B, ctypes.POINTER(POINT))
 SetCursorPos = _declare(user32, "SetCursorPos", _B, _I, _I)
 GetSystemMetrics = _declare(user32, "GetSystemMetrics", _I, _I)
 GetForegroundWindow = _declare(user32, "GetForegroundWindow", HWND)
+GetLastInputInfo = _declare(user32, "GetLastInputInfo", _B, ctypes.POINTER(LASTINPUTINFO))
 GetLastActivePopup = _declare(user32, "GetLastActivePopup", HWND, HWND)
 WindowFromPoint = _declare(user32, "WindowFromPoint", HWND, POINT)
 SetForegroundWindow = _declare(user32, "SetForegroundWindow", _B, HWND)
@@ -472,7 +480,11 @@ SetBkMode = _declare(gdi32, "SetBkMode", _I, wintypes.HDC, _I)
 SetTextColor = _declare(gdi32, "SetTextColor", wintypes.COLORREF, wintypes.HDC, wintypes.COLORREF)
 TextOutW = _declare(gdi32, "TextOutW", _B, wintypes.HDC, _I, _I, _S, _I)
 
+# imm32
+ImmDisableIME = _declare(imm32, "ImmDisableIME", _B, _D)
+
 # kernel32
+GetTickCount = _declare(kernel32, "GetTickCount", _D)
 GetCurrentThreadId = _declare(kernel32, "GetCurrentThreadId", _D)
 OpenProcess = _declare(kernel32, "OpenProcess", HANDLE, _D, _B, _D)
 GetProcessTimes = _declare(
@@ -610,12 +622,30 @@ def _read_processes() -> list[tuple[int, str]]:
 def foreground_window_for_process(process_id: int) -> int | None:
     """Return the foreground window only if its owner is this process or an ancestor."""
     hwnd = GetForegroundWindow()
-    if not hwnd:
-        return None
-    owner = window_pid(hwnd)
+    return int(hwnd) if hwnd and window_pid(hwnd) in _ancestry(process_id) else None
+
+
+def host_window(process_id: int) -> int | None:
+    """The main window of the program that this process belongs to.
+
+    That is the nearest ancestor with a window, or the process itself. Of several windows only the
+    foreground one is known to be the right one.
+    """
+    for owner in _ancestry(process_id):
+        windows = [hwnd for hwnd in top_level_windows({owner}) if window_text(hwnd)]
+        if windows:
+            foreground = int(GetForegroundWindow() or 0)
+            if foreground in windows:
+                return foreground
+            return windows[0] if len(windows) == 1 else None
+    return None
+
+
+def _ancestry(process_id: int) -> list[int]:
+    """The running process, its parent, and so on; empty when that cannot be read."""
     snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snapshot is None or snapshot == INVALID_HANDLE_VALUE:
-        return None
+        return []
     parents: dict[int, int] = {}
     try:
         entry = PROCESSENTRY32W()
@@ -626,13 +656,11 @@ def foreground_window_for_process(process_id: int) -> int | None:
             available = Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         CloseHandle(snapshot)
-    seen: set[int] = set()
-    while process_id in parents and process_id not in seen:
-        if process_id == owner:
-            return int(hwnd)
-        seen.add(process_id)
+    found: list[int] = []
+    while process_id in parents and process_id not in found:
+        found.append(process_id)
         process_id = parents[process_id]
-    return None
+    return found
 
 
 def pids_by_name(exe: str) -> list[int]:
@@ -721,6 +749,24 @@ def window_pid(hwnd: int) -> int:
     pid = wintypes.DWORD(0)
     GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     return int(pid.value)
+
+
+def seconds_since_input() -> float:
+    """How long ago the mouse or the keyboard was last used, in any program."""
+    info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
+    if not GetLastInputInfo(ctypes.byref(info)):
+        return 0.0
+    return float((GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
+
+
+def has_attention(processes: Collection[int]) -> bool:
+    """Whether the active window or the one under the mouse belongs to any of these processes."""
+    if window_pid(GetForegroundWindow()) in processes:
+        return True
+    point = POINT()
+    if not GetCursorPos(ctypes.byref(point)):
+        return False
+    return window_pid(WindowFromPoint(point)) in processes
 
 
 def is_hung_window(hwnd: int) -> bool:
@@ -1099,12 +1145,15 @@ def raise_window(hwnd: int) -> bool:
     return raised
 
 
-def place_above(hwnd: int, window: int) -> None:
+def place_above(hwnd: int, window: int, siblings: Collection[int] = ()) -> None:
     """Put ``hwnd`` directly above another process's ``window`` in the z-order.
 
-    Windows in front of ``window`` stay in front of both. Neither window is activated.
+    Windows in front of ``window`` stay in front of both. Neither window is activated. Several
+    ``siblings`` can belong above one window: they share the place instead of taking it in turns.
     """
     above = int(GetWindow(window, GW_HWNDPREV) or 0)
+    while above != int(hwnd) and above in siblings:
+        above = int(GetWindow(above, GW_HWNDPREV) or 0)
     if above == int(hwnd):
         return
     flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE

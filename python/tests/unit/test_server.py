@@ -13,7 +13,7 @@ from fakes import FakeApp
 from rpc_support import RpcElement, make_server, request
 
 from wintestkit.engine import actions, overlay
-from wintestkit.errors import AppNotRunningError, EnvironmentNotReadyError, WtkError
+from wintestkit.errors import AppNotRunningError, EnvironmentNotReadyError, UIAError, WtkError
 from wintestkit.targets import TargetError
 from wintestkit.uia.element import Rect
 
@@ -1376,6 +1376,164 @@ def test_gone_element_rpc_paths(tmp_path, monkeypatch, method):
         "nextStep": "Refresh the Spy tree or pick the element again.",
         "actions": ["refresh", "pickAgain"],
     }
+
+
+class ShownPages:
+    """Records the requests that reach ``PageBoxes``; a real one would watch the application."""
+
+    def __init__(self) -> None:
+        self.turn = 0
+        self.events: list[Any] = []
+        self.changed: Any = None
+        self.opened: Any = None
+
+    def take_turn(self) -> int:
+        self.turn += 1
+        return self.turn
+
+    def pages_of(self, loader: Any) -> list[str]:
+        return [loader.root.name]
+
+    def recolor(self, color: str) -> None:
+        self.events.append(color)
+
+    def show(self, turn: int, app: Any, cfg: Any, pages: Any, changed: Any, opened: Any) -> None:
+        self.events.append(("show", turn, app, pages))
+        self.changed, self.opened = changed, opened
+
+    def hide(self, turn: int | None = None) -> bool:
+        self.events.append("hide" if turn is None else f"hide {turn}")
+        return turn is None or turn == self.turn
+
+
+def test_show_page_boxes_answers_at_once_and_reports_the_open_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.page_boxes import BoxesState, PageState
+
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    capabilities = request(server, output, "initialize", {"root": str(tmp_path)})["result"]
+    assert capabilities["capabilities"]["pageBoxes"] is True
+    shown = ShownPages()
+    monkeypatch.setattr(server, "_page_boxes", shown)
+    assert request(server, output, "inspect.showPageBoxes")["result"] is None
+    assert shown.events == [("show", 1, server.app, [tmp_path.name])]
+    shown.changed(BoxesState((PageState("Main", 3, 2),)))
+    assert json.loads(output.getvalue().splitlines()[-1]) == {
+        "jsonrpc": "2.0",
+        "method": "inspect.pageBoxes",
+        "params": {"pages": [{"page": "Main", "elements": 3, "onScreen": 2}]},
+    }
+    color = {"color": "#00AAFF"}
+    assert request(server, output, "inspect.colorPageBoxes", color)["result"] is None
+    assert request(server, output, "inspect.hidePageBoxes")["result"] is None
+    assert request(server, output, "shutdown")["result"] is None
+    assert shown.events[1:] == ["#00AAFF", "hide", "hide"]
+
+
+def test_a_clicked_page_box_brings_the_editor_to_the_front_and_names_the_tree_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.uia import win32
+
+    server, output, button = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    shown = ShownPages()
+    monkeypatch.setattr(server, "_page_boxes", shown)
+    # The second time another program is in front, so the editor's window cannot be told.
+    windows = iter([77, None])
+    monkeypatch.setattr(win32, "host_window", lambda process_id: next(windows))
+    raised: list[int] = []
+    monkeypatch.setattr(win32, "bring_to_foreground", raised.append)
+    for _ in range(2):
+        params = {"foregroundForProcessId": 4, "tree": "objects", "color": "#00AAFF"}
+        assert request(server, output, "inspect.showPageBoxes", params)["result"] is None
+    assert shown.events[0] == "#00AAFF"  # before there are any boxes
+
+    def opened(element: Any) -> Any:
+        shown.opened("Main.ok", element)
+        message = json.loads(output.getvalue().splitlines()[-1])
+        assert message["method"] == "inspect.pageBoxOpened"
+        return message["params"]
+
+    first = opened(button)
+    assert (first["name"], first["node"]["nodeId"]) == ("Main.ok", button.runtime_id)
+    # The editor asks for the rows above it next; they have to come from the same tree.
+    assert server._spy_tree == "objects"
+    assert raised == [77]
+
+    def closed(hwnd: int) -> bool:
+        raise OSError("the window closed")
+
+    monkeypatch.setattr(win32, "bring_to_foreground", closed)
+    assert "node" in opened(button)
+
+    def gone(element: Any) -> Any:
+        raise UIAError("gone", element_gone=True)
+
+    monkeypatch.setattr(server, "_tree_node", gone)
+    assert opened(button) == {"name": "Main.ok"}
+
+
+def test_show_page_boxes_without_an_application_or_readable_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    shown = ShownPages()
+    monkeypatch.setattr(server, "_page_boxes", shown)
+    monkeypatch.setattr(server, "_app", lambda required=True: None)
+    server.handle({"jsonrpc": "2.0", "id": 1, "method": "inspect.showPageBoxes"})
+    state, answer = [json.loads(line) for line in output.getvalue().splitlines()][-2:]
+    assert state["params"] == {"pages": [], "message": "The app isn't running."}
+    assert answer["result"] is None
+    monkeypatch.undo()
+
+    def unreadable(loader: Any) -> Any:
+        raise OSError("disk")
+
+    monkeypatch.setattr(server, "_page_boxes", shown)
+    monkeypatch.setattr(shown, "pages_of", unreadable)
+    assert "error" in request(server, output, "inspect.showPageBoxes")
+    assert shown.events == ["hide 1", "hide 2"]
+
+
+def test_hiding_the_page_boxes_overtakes_a_request_that_is_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    shown = ShownPages()
+    monkeypatch.setattr(server, "_page_boxes", shown)
+    entered, release = threading.Event(), threading.Event()
+
+    def busy(node_id: str, turn: int | None) -> Any:
+        entered.set()
+        assert release.wait(5)
+        return {"boxes": []}
+
+    monkeypatch.setattr(server, "_show_parents", busy)
+
+    def line(request_id: int, method: str, params: dict[str, Any]) -> bytes:
+        message = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+        return json.dumps(message).encode() + b"\n"
+
+    class Input:
+        def __iter__(self) -> Any:
+            yield line(1, "inspect.showParents", {"nodeId": "first"})
+            assert entered.wait(5)
+            yield line(2, "inspect.showPageBoxes", {})
+            assert shown.turn == 1  # taken on arrival
+            yield line(3, "inspect.hidePageBoxes", {})
+            assert shown.events == ["hide"]
+            release.set()
+
+    assert server.serve(Input()) == 0
+    assert [each if isinstance(each, str) else each[:2] for each in shown.events] == [
+        "hide",
+        ("show", 1),
+        "hide",
+    ]
 
 
 def test_element_locate_names_the_tree_row_and_captures_nothing(tmp_path, monkeypatch):

@@ -390,9 +390,24 @@ export type InspectChildrenResult =
     };
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectColorPageBoxesResult".
+ */
+export type InspectColorPageBoxesResult = null;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectEmphasizeParentResult".
  */
 export type InspectEmphasizeParentResult = null;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectHidePageBoxesParams".
+ */
+export type InspectHidePageBoxesParams = Record<string, never>;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectHidePageBoxesResult".
+ */
+export type InspectHidePageBoxesResult = null;
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectHideParentsParams".
@@ -622,6 +637,11 @@ export type SpyInvokeArgument1 = {
  * via the `definition` "InspectRootsResult".
  */
 export type InspectRootsResult = NodeInfo[];
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectShowPageBoxesResult".
+ */
+export type InspectShowPageBoxesResult = null;
 /**
  * Depth-first pre-order; scoped roots are depth 0; combined visits visual before logical-only children and deduplicates identity.
  *
@@ -1139,12 +1159,16 @@ export interface ProtocolContracts {
   InitializeResult?: InitializeResult;
   InspectChildrenParams?: InspectChildrenParams;
   InspectChildrenResult?: InspectChildrenResult;
+  InspectColorPageBoxesParams?: InspectColorPageBoxesParams;
+  InspectColorPageBoxesResult?: InspectColorPageBoxesResult;
   InspectCoverageParams?: InspectCoverageParams;
   InspectCoverageResult?: InspectCoverageResult;
   InspectDefinitionsParams?: InspectDefinitionsParams;
   InspectDefinitionsResult?: InspectDefinitionsResult;
   InspectEmphasizeParentParams?: InspectEmphasizeParentParams;
   InspectEmphasizeParentResult?: InspectEmphasizeParentResult;
+  InspectHidePageBoxesParams?: InspectHidePageBoxesParams;
+  InspectHidePageBoxesResult?: InspectHidePageBoxesResult;
   InspectHideParentsParams?: InspectHideParentsParams;
   InspectHideParentsResult?: InspectHideParentsResult;
   InspectHighlightParams?: InspectHighlightParams;
@@ -1189,6 +1213,8 @@ export interface ProtocolContracts {
   InspectManagedStatusResult?: InspectManagedStatusResult;
   InspectManagedStylingParams?: InspectManagedStylingParams;
   InspectManagedStylingResult?: InspectManagedStylingResult;
+  InspectPageBoxOpenedNotification?: InspectPageBoxOpenedNotification;
+  InspectPageBoxesNotification?: InspectPageBoxesNotification;
   InspectParentBoxesNotification?: InspectParentBoxesNotification;
   InspectPartialErrorData?: InspectPartialErrorData;
   InspectPreviewParams?: InspectPreviewParams;
@@ -1199,6 +1225,8 @@ export interface ProtocolContracts {
   InspectRefreshResult?: InspectRefreshResult;
   InspectRootsParams?: InspectRootsParams;
   InspectRootsResult?: InspectRootsResult;
+  InspectShowPageBoxesParams?: InspectShowPageBoxesParams;
+  InspectShowPageBoxesResult?: InspectShowPageBoxesResult;
   InspectShowParentsParams?: InspectShowParentsParams;
   InspectShowParentsResult?: InspectShowParentsResult;
   InspectionProperty?: InspectionProperty;
@@ -2781,6 +2809,10 @@ export interface InitializeResult {
      * inspect.showParents, inspect.emphasizeParent and inspect.hideParents are available. Older backends omit it.
      */
     parentBoxes?: boolean;
+    /**
+     * inspect.showPageBoxes and inspect.hidePageBoxes are available. Older backends omit it.
+     */
+    pageBoxes?: boolean;
   };
   config: {
     found: boolean;
@@ -2823,6 +2855,15 @@ export interface InspectChildrenParams {
 export interface ManagedProcessIdentity {
   pid: number;
   creationTimeUtc: string;
+}
+/**
+ * Changes the colour of the boxes and names of inspect.showPageBoxes, also of those that are on screen.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectColorPageBoxesParams".
+ */
+export interface InspectColorPageBoxesParams {
+  color: string;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -3749,6 +3790,48 @@ export interface StylingMergedDictionary {
   count: number;
 }
 /**
+ * An element whose box inspect.showPageBoxes drew was Ctrl+Clicked. The application did not get the click. node is the Spy tree's row for the element; it is missing when the element has gone.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectPageBoxOpenedNotification".
+ */
+export interface InspectPageBoxOpenedNotification {
+  /**
+   * The element's name in its page, such as LoginPage.sign_in.
+   */
+  name: string;
+  node?: NodeInfo;
+}
+/**
+ * The open pages whose elements inspect.showPageBoxes outlines now. Sent whenever that changes.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectPageBoxesNotification".
+ */
+export interface InspectPageBoxesNotification {
+  /**
+   * The page with the most boxes first. Empty when no page of the project is open.
+   */
+  pages: {
+    /**
+     * The page's class name.
+     */
+    page: string;
+    /**
+     * How many elements it declares, with those of its components.
+     */
+    elements: number;
+    /**
+     * How many of them have a box.
+     */
+    onScreen: number;
+  }[];
+  /**
+   * Why there are no boxes, when it is not that no page is open.
+   */
+  message?: string;
+}
+/**
  * The boxes of inspect.showParents after they were read again, because the window moved or changed size. Empty when they could not be read and were taken away.
  *
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -3946,6 +4029,26 @@ export interface InspectRefreshResult {
 export interface InspectRootsParams {
   includeOtherApps?: boolean;
   foregroundForProcessId?: number;
+}
+/**
+ * Outlines every element that the project's pages declare and that is on screen, until inspect.hidePageBoxes. A name shows while the mouse is in its box. Answers at once; inspect.pageBoxes follows, and inspect.pageBoxOpened for each Ctrl+Click on a box.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectShowPageBoxesParams".
+ */
+export interface InspectShowPageBoxesParams {
+  /**
+   * Remember the window that this process or an ancestor has, and bring it to the front after a Ctrl+Click on a box.
+   */
+  foregroundForProcessId?: number;
+  /**
+   * The tree the Spy shows, for the row in inspect.pageBoxOpened.
+   */
+  tree?: "visual" | "logical" | "objects";
+  /**
+   * As inspect.colorPageBoxes; red until either says otherwise.
+   */
+  color?: string;
 }
 /**
  * Outlines an object and each of its parents, with labels, until inspect.hideParents or the next inspect.showParents.
