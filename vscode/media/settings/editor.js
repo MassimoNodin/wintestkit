@@ -987,7 +987,7 @@
     sub.append(badge);
     ids.push(sub.id);
     const note = (className, message, id) => {
-      sub.append(element("span", "dot", "·"));
+      if (className !== "warning") sub.append(element("span", "separator", "·")); // a warning has its own sign
       const span = element("span", className, message);
       span.id = field.key + "-" + id;
       sub.append(span);
