@@ -40,6 +40,7 @@ import { RelocationActions } from "./editor/relocationActions";
 import { computeInsertion } from "./spy/insertionModel";
 import { ConfigurationEditor, settingsEditorId } from "./settings/editor";
 import { TestAppView } from "./settings/testApp";
+import { showMcpPrompt } from "./mcpPrompt";
 import { chooseCompanions } from "./settings/runningApps";
 import type { AppStatusResult } from "./protocol/generated";
 import { readConfiguration } from "./settings/files";
@@ -462,6 +463,11 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     ),
     "wintestkit.enable": async () => {
       await enablement.set(true);
+    "wintestkit.mcpPrompt": async () => {
+      const folder = await setupFolder();
+      if (folder)
+        await showMcpPrompt(folder).catch((error) => plainFailure("Couldn't prepare the MCP prompt. Try again.", error, log));
+    },
       await setupMonitor.reveal();
     },
     "wintestkit.disable": () => enablement.set(false),

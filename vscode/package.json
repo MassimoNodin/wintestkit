@@ -249,6 +249,12 @@
         "icon": "$(gear)"
       },
       {
+        "command": "wintestkit.mcpPrompt",
+        "title": "Set Up MCP for a Coding Agent",
+        "category": "WinTestKit",
+        "icon": "$(mcp)"
+      },
+      {
         "command": "wintestkit.spy.viewOptions",
         "title": "Spy View Options",
         "category": "WinTestKit",
@@ -332,6 +338,11 @@
         },
         {
           "command": "wintestkit.openSettings",
+          "when": "view == wintestkit.sidebar && wintestkit.enabled && !wintestkit.setupBlocked",
+          "group": "navigation@4"
+        },
+        {
+          "command": "wintestkit.mcpPrompt",
           "when": "view == wintestkit.sidebar && wintestkit.enabled && !wintestkit.setupBlocked",
           "group": "navigation@3"
         },

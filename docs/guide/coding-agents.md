@@ -158,7 +158,12 @@ the token fails, the result warns that automatic invalidation failed; discard ea
 
 ## MCP for coding agents
 
-MCP is optional. Install with `pip install "wintestkit[mcp]"`; add `--pre` while installing a
+MCP is optional. In VS Code, the MCP button in the title of the WinTestKit sidebar (**WinTestKit: Set
+Up MCP for a Coding Agent**) shows a prompt for your agent. Copy it into the agent's chat: the agent
+installs the server if it is missing, asks which permissions it should have, and adds it to its own
+MCP list. The prompt holds the paths of this PC, so keep that entry out of Git.
+
+To set it up yourself, install with `pip install "wintestkit[mcp]"`; add `--pre` while installing a
 prerelease. From a project, start `wtk mcp --stdio`; `wtk mcp --stdio --root DIR` selects a
 project explicitly. A generic client configuration is:
 
