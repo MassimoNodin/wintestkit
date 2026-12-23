@@ -59,6 +59,21 @@ class Side(Page):
     start = Element("Name", "Start")
 """
 
+TABS = """
+from wintestkit import Element, Elements, Page, Window
+
+class Tabs(Page):
+    window = Window("Name", "Demo")
+    home = Element("Name", "Home")
+    tabs = Elements("Name", "Tab")
+
+class First(Tabs):
+    one = Element("Name", "One")
+
+class Second(Tabs):
+    two = Element("Name", "Two")
+"""
+
 
 class Boxed:
     """Stands in for ``BoxesOverlay``: the pictures that every opened one was given."""
@@ -794,7 +809,8 @@ def test_a_page_that_the_application_made_anew_is_not_held_up_by_what_it_had_bef
     login = [name for name in looked if name.startswith("Login")]
     assert set(login[:4]) >= {"Login.root", "Login.user", "Login.address.root"}
     wait_until(lambda: desktop.boxed() == {"Demo": LOGIN})
-    assert len(read) <= len(old)  # once, to see whether they are back
+    # Once, to see whether they are back. Its root tells whether the page is, so that is read more.
+    assert len([each for each in read if each is not old[0]]) < len(old)
 
 
 def test_what_left_the_screen_some_time_ago_is_no_longer_read(
@@ -947,6 +963,101 @@ def test_the_first_change_after_a_while_is_answered_at_once(
     desktop.show_results()
     changes["app"].set()
     wait_until(lambda: "Results.root" in desktop.boxed()["Demo"], 2)
+
+
+def test_what_two_pages_share_is_named_after_the_open_one_before_it_is_found_again(
+    desktop: Desktop,
+    shown: Shown,
+    loader: ModuleLoader,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "tab_pages.py").write_text(TABS, encoding="utf-8")
+    shown.pages = [
+        page for page in page_boxes.load_pages(loader) if page.page.__module__ == "tab_pages"
+    ]
+    tabs = [without_handle(FakeElement("Tab", "Tab", rect=Rect(60 * i, 0, 50, 20))) for i in (1, 2)]
+    for tab in tabs:
+        desktop.window.add(tab)
+    one, two = (FakeElement("Edit", name, rect=Rect(10, 100, 90, 20)) for name in ("One", "Two"))
+    desktop.window.children_list[1].name = "Other"
+    desktop.window.add(without_handle(one))
+    held, elements, hold = threading.Event(), page_boxes._Watch._elements, False
+
+    def find(self: Any, page: Any, name: str, extending: Any) -> Any:
+        if hold:
+            held.wait(5)
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", find)
+    shown.show()
+    wait_until(lambda: shown.names() == [("First", 3, 3)])
+    names = {"First.one", "First.home", "First.tabs[0]", "First.tabs[1]"}
+    assert set(desktop.boxed()["Demo"]) == names
+    hold = True
+    one.rect = None
+    desktop.window.children_list.remove(one)
+    desktop.window.add(without_handle(two))
+    try:
+        shared = {"Second.home", "Second.tabs[0]", "Second.tabs[1]"}
+        wait_until(lambda: set(desktop.boxed()["Demo"]) == shared, 3)
+    finally:
+        held.set()
+    wait_until(lambda: set(desktop.boxed()["Demo"]) == {"Second.two", *shared})
+
+
+@pytest.mark.parametrize(
+    ("there", "switches"),
+    # The first time, its root, that of the page it extends, and one more were read.
+    [(False, [4]), (True, [4]), (True, [4, 11, 18])],
+    ids=["it is back", "it has closed", "each time it is read"],
+)
+def test_a_page_that_opens_or_closes_during_a_read_is_never_drawn_in_part(
+    desktop: Desktop,
+    shown: Shown,
+    monkeypatch: pytest.MonkeyPatch,
+    there: bool,
+    switches: list[int],
+) -> None:
+    monkeypatch.setattr(page_boxes, "READ_AT_ONCE", 3)
+    looks = count_looks(monkeypatch)
+    shown.show()
+    wait_until(lambda: len(looks) == 2 and desktop.boxed() == {"Demo": LOGIN})
+    login = desktop.keep_page()
+    as_live, read, begun = FakeElement.as_live, list[FakeElement](), False
+    read_again, there_after = page_boxes._Watch._read_again, list[set[str]]()
+
+    def reading(self: Any) -> None:
+        read_again(self)
+        if begun:
+            there_after.append({each.name for each in self._found if each.rect is not None})
+
+    def switch() -> None:
+        away = login[0][0].rect is not None
+        for element, rect in login:
+            element.rect = None if away else rect
+
+    def live(self: FakeElement) -> FakeElement:
+        nonlocal begun
+        begun = begun or self is login[0][0]  # its root, which each read starts with
+        if begun:
+            read.append(self)
+            if len(read) in switches:
+                switch()
+        return as_live(self)
+
+    if not there:
+        switch()
+    before = len(Boxed.opened[0].pictures)
+    monkeypatch.setattr(page_boxes._Watch, "_read_again", reading)
+    monkeypatch.setattr(FakeElement, "as_live", live)
+    wait_until(lambda: len(read) > 40)
+    left = {"Shell.home": LOGIN["Shell.home"]}
+    pictures = [each.boxes for each in Boxed.opened[0].pictures[before:]]
+    assert all(each in (LOGIN, left) for each in pictures)
+    assert desktop.boxed() == {"Demo": left if there else LOGIN}
+    # It is right at once, or as it was before if the page did not stay long enough to be read.
+    assert there_after[0] == set(left if there and len(switches) == 1 else LOGIN)
 
 
 def test_going_back_to_a_page_is_noticed_before_every_other_page_was_asked_for(

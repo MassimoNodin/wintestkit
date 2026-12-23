@@ -27,7 +27,7 @@ from collections import deque
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
-from itertools import chain
+from itertools import batched, chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -48,6 +48,10 @@ log = logging.getLogger("wintestkit.page_boxes")
 #: Seconds between two reads of the bounds, and how many times longer than a read that is at least.
 FOLLOW = 0.4
 FOLLOW_SHARE = 4
+#: After how many elements a read checks that the same pages are still open, and how many times it
+#: starts at most if they are not.
+READ_AT_ONCE = 50
+READ_TIMES = 3
 #: Seconds until the open pages are looked for again without a reason; the factor as above.
 LOOK_AGAIN = 5.0
 LOOK_SHARE = 6
@@ -171,7 +175,9 @@ type OnOpen = Callable[[str, TargetElement], None]
 class _Found:
     """One element of an open page, and where it was when its bounds were last read."""
 
-    name: str
+    page: type[Page]
+    #: The dotted name in the page, and the place in a collection.
+    label: str
     element: TargetElement
     window: int
     #: The element and its definition: pages with a common base or component find it repeatedly.
@@ -183,6 +189,10 @@ class _Found:
     decides: bool = False
     #: When it was last seen to leave the screen.
     left: float = 0.0
+
+    @property
+    def name(self) -> str:
+        return f"{self.page.__qualname__}.{self.label}"
 
 
 #: A page and what was found of it, by what it declares.
@@ -544,12 +554,16 @@ class _Watch:
         gradually = self._told is not None or not self.boxes.windows()
         lately = time.monotonic() - KEEP
         before = [each for each in self._found if each.rect is not None or each.left > lately]
+        before = self._renamed(before, [page for page, _ in found])
         had = self._had_before(found, before)
         if gradually and had:
             self._arrange_so_far(found, [*had, *before])
             self._read_again()
             if _visible(had):  # otherwise the application has made the page anew
                 before = [*had, *before]
+        elif gradually:
+            self._arrange_so_far(found, before)
+            self._draw()  # with the new names
         todo = self._in_order(found)
         missing: list[tuple[int, _Search]] = []
         away = again = last = False
@@ -603,6 +617,23 @@ class _Watch:
         """Remember what was not there, now that its page is known to be still open."""
         for _, (page, _, name) in missing:
             self._lacked.setdefault(page, set()).add(name)
+
+    def _renamed(self, before: list[_Found], pages: Sequence[PageElements]) -> list[_Found]:
+        """Name what a page that has closed shares with one of these pages after that one."""
+
+        def rename(each: _Found) -> _Found:
+            name = each.label.partition("[")[0]
+            for page in pages:
+                if name in page.names:
+                    declared = self._skipping_unreadable(
+                        partial(page.page(self.app).bound_at, name)
+                    )
+                    if declared is not None and id(declared.definition) == each.key[-1]:
+                        return replace(each, page=page.page)
+            return each
+
+        there = {page.page for page in pages}
+        return [each if each.page in there else rename(each) for each in before]
 
     def _had_before(self, found: Sequence[_Elements], before: Sequence[_Found]) -> list[_Found]:
         """What these pages had when they were last open, without what has a box now."""
@@ -685,9 +716,9 @@ class _Watch:
                 handle, identity = element.native_window_handle, (element.runtime_id,)
             if not handle:
                 handle = resolve_window(self.app, window).native_window_handle
-            title = f"{page.__qualname__}.{name}" + (f"[{index}]" if many else "")
+            label = f"{name}[{index}]" if many else name
             key = (*identity, id(bound.definition))
-            one = _Found(title, element, win32.root_window(handle), key, decides=decides)
+            one = _Found(page, label, element, win32.root_window(handle), key, decides=decides)
             self._measure(one, element)
             found.append(one)
         return declared, found
@@ -754,36 +785,11 @@ class _Watch:
 
     def _read_again(self) -> None:
         """Move the boxes to where their elements are now."""
-        from wintestkit.errors import is_stale
-        from wintestkit.uia import win32
-
         self._unanswered = self._mixed = False
         started = time.monotonic()
         own = self._found if self._own is None else self._own
         boxed = [each for each in own if each.rect is not None]
-        for found in self._found:
-            if not self._current():
-                return
-            if win32.IsIconic(found.window):
-                continue  # it has no bounds now, and its boxes are hidden with it
-            had = found.rect
-            try:
-                if win32.IsWindow(found.window):
-                    self._measure(found, found.element.as_live())
-                else:
-                    found.rect = None
-            except Exception as exc:
-                if not is_stale(exc):
-                    log.debug("The bounds could not be read again: %s", exc)
-                    self._unanswered = True
-                    break
-                found.rect = None
-            if had != found.rect:
-                self._active = time.monotonic()
-                if found.rect is None:  # it has left the screen, and its page perhaps as well
-                    self._changed = self._ask = True
-                    found.left = self._active
-        else:
+        if self._read_everything():
             self._draw()
         closed = _seem_closed(boxed)
         self._hurry |= closed
@@ -796,6 +802,60 @@ class _Watch:
         if closed and not self._unanswered:
             self._pause = max(SOON, took)  # it may already be back
         self._read_took = 0.0 if self._unanswered else took
+
+    def _read_everything(self) -> bool:
+        """Read where everything is now; ``False`` when there is nothing new to draw.
+
+        That takes a while, and pages can open and close meanwhile. Then some bounds are from
+        before that and others from after, so it starts again.
+        """
+        deciding = [each for each in self._found if each.decides]
+        others = [each for each in self._found if not each.decides]
+        before = [(each, each.rect, each.anchor) for each in self._found]
+        for _ in range(READ_TIMES):
+            if not self._read(deciding):
+                return False
+            there = [each.rect is not None for each in deciding]
+            for some in batched(others, READ_AT_ONCE):
+                if not self._read(some) or not self._read(deciding):
+                    return False
+                if there != [each.rect is not None for each in deciding]:
+                    break
+            else:
+                return True
+        for each, rect, anchor in before:
+            each.rect, each.anchor = rect, anchor
+        return False
+
+    def _read(self, some: Sequence[_Found]) -> bool:
+        """Read where these are; ``False`` if the application does not answer, or another request
+        has taken over."""
+        from wintestkit.errors import is_stale
+        from wintestkit.uia import win32
+
+        for found in some:
+            if not self._current():
+                return False
+            if win32.IsIconic(found.window):
+                continue  # it has no bounds now, and its boxes are hidden with it
+            had = found.rect
+            try:
+                if win32.IsWindow(found.window):
+                    self._measure(found, found.element.as_live())
+                else:
+                    found.rect = None
+            except Exception as exc:
+                if not is_stale(exc):
+                    log.debug("The bounds could not be read again: %s", exc)
+                    self._unanswered = True
+                    return False
+                found.rect = None
+            if had != found.rect:
+                self._active = time.monotonic()
+                if found.rect is None:  # it has left the screen, and its page perhaps as well
+                    self._changed = self._ask = True
+                    found.left = self._active
+        return True
 
     def _read_due(self) -> bool:
         return time.monotonic() - self._read_at >= self._pause * self._calm()
