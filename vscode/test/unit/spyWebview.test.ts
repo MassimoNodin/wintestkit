@@ -794,6 +794,14 @@ it("covers the tree only for whole-tree loads, not one row's children", () => {
   send({ type: "progress", taskId: 2, title: "Loading objects", phase: "Reading root windows", completed: 1, total: 2, done: false, target: "tree" });
   expect(overlay().hidden).toBe(false);
   expect(dom.window.document.getElementById("tree-overlay-title")?.textContent).toBe("Reloading objects…");
+  // Reopening the last selection runs inside the load: the cover names it, with its own progress.
+  send({ type: "progress", taskId: 3, title: "Reopening your last selection", phase: 'Opening Pane "Orders"', completed: 2, total: 5, done: false, target: "tree" });
+  expect(dom.window.document.getElementById("tree-overlay-title")?.textContent).toBe("Reopening your last selection…");
+  expect(dom.window.document.getElementById("tree-overlay-detail")?.textContent).toBe('Opening Pane "Orders" · 2/5');
+  send({ type: "progress", taskId: 2, title: "Loading objects", done: true, target: "tree" });
+  expect(dom.window.document.getElementById("tree-stage")?.dataset.busy).toBe("true");
+  send({ type: "progress", taskId: 3, title: "Reopening your last selection", done: true, target: "tree" });
+  expect(overlay().hidden).toBe(true);
   dom.window.close();
 });
 
