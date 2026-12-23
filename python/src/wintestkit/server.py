@@ -3521,6 +3521,7 @@ class Server:
         if method == "inspect.coverage":
             from wintestkit.backends.element import WpfElement
             from wintestkit.backends.mapping import map_runtime_ids
+            from wintestkit.coverage import DEFAULT_BUDGET_SECONDS
 
             app = self._app(False)
             if app is None:
@@ -3540,12 +3541,20 @@ class Server:
             elements: dict[str, Any] = {node_id: selected_nodes[node_id] for node_id in aliases}
             groups: dict[int, list[tuple[int, ...]]] = {}
             unresolved: list[tuple[str, WpfElement, tuple[int, tuple[int, ...]]]] = []
+            peerless: list[tuple[str, WpfElement]] = []
+
+            def ask_about(node_id: str, element: WpfElement, info: ElementInfo) -> None:
+                infos[info.runtime_id] = info
+                elements[info.runtime_id] = element
+                aliases.setdefault(info.runtime_id, []).append(node_id)
+
             for node_id, selected_node in selected_nodes.items():
                 if not isinstance(selected_node, WpfElement):
                     continue
                 del infos[node_id]
                 state = selected_node.state()
-                if not state.window_handle or not state.uia_runtime_id:
+                if selected_node.unmapped or not state.window_handle or not state.uia_runtime_id:
+                    peerless.append((node_id, selected_node))
                     continue
                 key = (state.window_handle, state.uia_runtime_id)
                 peer = selected_node.cached_uia
@@ -3560,19 +3569,33 @@ class Server:
                     groups.setdefault(key[0], []).append(key[1])
                     unresolved.append((node_id, selected_node, key))
                     continue
-                info = peer.info()
-                infos[info.runtime_id] = info
-                elements[info.runtime_id] = selected_node
-                aliases.setdefault(info.runtime_id, []).append(node_id)
+                ask_about(node_id, selected_node, peer.info())
             mapped = map_runtime_ids(groups) if groups else {}
             for node_id, selected_node, key in unresolved:
                 peer = mapped.get(key)
-                if peer is not None:
-                    selected_node.cached_uia = peer
-                    info = peer.info()
-                    infos[info.runtime_id] = info
-                    elements[info.runtime_id] = selected_node
-                    aliases.setdefault(info.runtime_id, []).append(node_id)
+                if peer is None:
+                    # Searching the window again for each call costs more than all the rest. Should
+                    # a peer appear later, the answer is the same: it has the id asked about here.
+                    selected_node.unmapped = True
+                    peerless.append((node_id, selected_node))
+                    continue
+                selected_node.cached_uia = peer
+                ask_about(node_id, selected_node, peer.info())
+            # UI Automation has no element for these (a panel), or lists it under another id (a
+            # hosted control, a tab), so they are asked about as the inspector sees them. That is
+            # a request for each the first time: what is not read in time is left for the next call.
+            unread: list[str] = []
+            deadline = time.monotonic() + DEFAULT_BUDGET_SECONDS
+            for index, (node_id, selected_node) in enumerate(peerless):
+                if index and time.monotonic() >= deadline:
+                    unread = [node_id for node_id, _ in peerless[index:]]
+                    break
+                try:
+                    info = selected_node.info()
+                except (WtkError, OSError):
+                    log.debug("Unable to read %s for its definitions", node_id, exc_info=True)
+                    continue
+                ask_about(node_id, selected_node, info)
             result = self._coverage().covered_nodes(app, infos, elements=elements)
             result["covered"] = {
                 alias: value
@@ -3581,7 +3604,7 @@ class Server:
             }
             result["pending"] = [
                 alias for key in result["pending"] for alias in aliases.get(key, [key])
-            ]
+            ] + unread
             return result
         if method in ("inspect.roots", "inspect.refresh"):
             self._winforms_support.clear()
@@ -3958,8 +3981,10 @@ class Server:
             try:
                 peer = selected.as_live().as_uia()
             except NoUiaPeerError:
+                # Definitions are compared by the element's own id, not by the id of its tree row.
+                info = selected.info()
                 return self._coverage().definitions_of(
-                    self._app(False), params["nodeId"], selected.info(), node=selected
+                    self._app(False), info.runtime_id, info, node=selected
                 )
             if method == "inspect.definitions":
                 return self._coverage().definitions_of(
