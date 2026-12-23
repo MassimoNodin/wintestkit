@@ -26,7 +26,7 @@ describe("inspector connection counts", () => {
     expect(inspectorUse([12], counts)).toEqual({
       text: "1/4",
       label: "1 of 4 inspector connections in use",
-      tooltip: "1 of 4 inspector connections in use\nEach VS Code window, test run and MCP server inspecting this process uses one.\nChange the limit in User Settings, under Debugging.",
+      tooltip: "1 of 4 inspector connections in use\nEach VS Code window, test run and MCP server inspecting this process uses one.\nChange the limit in the project settings, under Debugging.",
     });
     expect(inspectorUse([12, 13, 40], counts)).toMatchObject({
       text: "3/8",
