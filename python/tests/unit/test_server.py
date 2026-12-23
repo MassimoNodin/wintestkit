@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -835,6 +836,11 @@ def test_element_highlight_does_not_activate_a_missing_target(
         ("inspect.highlight", {"nodeId": "x", "durationMs": -1}),
         ("inspect.highlight", {"nodeId": "x", "durationMs": True}),
         ("inspect.highlight", {"nodeId": "x", "durationMs": float("nan")}),
+        ("inspect.sessions", {}),
+        ("inspect.sessions", {"processIds": ["1"]}),
+        ("inspect.sessions", {"processIds": [0]}),
+        ("inspect.sessions", {"processIds": [True]}),
+        ("inspect.sessions", {"processIds": list(range(1, 502))}),
         ("app.status", {"extra": 1}),
         ("app.status", []),
     ],
@@ -1246,6 +1252,71 @@ def test_stop_bypasses_busy_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert server.serve(Input()) == 0
     assert release.is_set()
     assert {json.loads(line)["id"] for line in output.getvalue().splitlines()} == {1, 2}
+
+
+def test_inspector_sessions_lists_only_inspected_processes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.errors import InspectorUnavailableError
+    from wintestkit.inspector import probe
+
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    initialized = request(server, output, "initialize", {"root": str(tmp_path)})["result"]
+    assert initialized["capabilities"]["inspectorSessions"] is True
+    asked: list[int] = []
+
+    def sessions(pid: int) -> tuple[int, int]:
+        asked.append(pid)
+        if pid == 3:
+            raise InspectorUnavailableError("unreadable", code="probeFailed")
+        return {1: (2, 16), 4: (1, 1)}.get(pid, (0, 0))
+
+    monkeypatch.setattr(probe, "agent_sessions", sessions)
+    result = request(server, output, "inspect.sessions", {"processIds": [1, 2, 3, 4, 1]})["result"]
+    assert result == {
+        "sessions": [
+            {"processId": 1, "count": 2, "limit": 4},
+            {"processId": 4, "count": 1, "limit": 1},
+        ]
+    }
+    assert asked == [1, 2, 3, 4]
+    server.cfg = replace(server.cfg, inspector=replace(server.cfg.inspector, max_connections=6))
+    result = request(server, output, "inspect.sessions", {"processIds": [1, 4]})["result"]
+    assert [entry["limit"] for entry in result["sessions"]] == [6, 1]
+
+
+def test_inspector_sessions_answer_while_the_worker_is_busy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    entered, answered = threading.Event(), threading.Event()
+    original = server.dispatch
+
+    def dispatch(method: str, params: Any, epoch: Any = None) -> Any:
+        if method == "inspect.roots":
+            entered.set()
+            assert answered.wait(2)
+            return []
+        if method == "inspect.sessions":
+            answered.set()
+        return original(method, params, epoch)
+
+    monkeypatch.setattr(server, "dispatch", dispatch)
+
+    class Input:
+        def __iter__(self) -> Any:
+            yield b'{"jsonrpc":"2.0","id":1,"method":"inspect.roots"}\n'
+            assert entered.wait(2)
+            yield (
+                b'{"jsonrpc":"2.0","id":2,"method":"inspect.sessions",'
+                b'"params":{"processIds":[1]}}\n'
+            )
+            assert answered.wait(2)
+
+    assert server.serve(Input()) == 0
+    messages = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert {message["id"] for message in messages if "result" in message} == {1, 2}
 
 
 def test_config_errors_and_notifications(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

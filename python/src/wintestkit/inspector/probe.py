@@ -85,12 +85,6 @@ def _libraries() -> tuple[Any, Any]:
     kernel.OpenMutexW.restype = wintypes.HANDLE
     kernel.OpenSemaphoreW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
     kernel.OpenSemaphoreW.restype = wintypes.HANDLE
-    kernel.ReleaseSemaphore.argtypes = [
-        wintypes.HANDLE,
-        wintypes.LONG,
-        ctypes.POINTER(wintypes.LONG),
-    ]
-    kernel.ReleaseSemaphore.restype = wintypes.BOOL
     security.OpenProcessToken.argtypes = [
         wintypes.HANDLE,
         wintypes.DWORD,
@@ -499,14 +493,16 @@ def identify(pid: int) -> ProcessFacts:
         kernel.CloseHandle(handle)
 
 
-MAX_SESSIONS_PER_PROCESS = 4
-"""How many sessions one agent runs at once (``ProtocolLimits.MaxSessionsPerProcess``)."""
+MAX_SESSIONS_PER_PROCESS = 16
+"""How many sessions one agent can run at once (``ProtocolLimits.MaxSessionsPerProcess``).
+
+``inspector.max_connections`` sets how many WinTestKit lets in, up to this.
+"""
 
 AgentOccupancy = Literal["free", "shared", "full", "exclusive"]
 
 _SYNCHRONIZE = 0x00100000
-_SEMAPHORE_MODIFY_STATE = 0x0002
-_WAIT_OBJECT_0 = 0
+_SEMAPHORE_QUERY_STATE = 0x0001
 
 
 def agent_active(pid: int) -> bool:
@@ -528,33 +524,64 @@ def agent_active(pid: int) -> bool:
     raise _failure("check inspector session")
 
 
-def agent_occupancy(pid: int) -> AgentOccupancy:
-    """Whether the agent loaded in ``pid`` takes another session.
+def agent_occupancy(pid: int, limit: int) -> AgentOccupancy:
+    """Whether another session may start in ``pid``, where at most ``limit`` are wanted.
 
-    ``free``: no session is running. ``shared``: sessions are running and the agent takes more.
-    ``full``: it already runs :data:`MAX_SESSIONS_PER_PROCESS` sessions. ``exclusive``: an older
-    agent, which runs one session at a time, has one running.
+    ``free``: no session is running. ``shared``: sessions are running and there is room for more.
+    ``full``: ``limit`` sessions are running, or as many as the agent itself takes.
+    ``exclusive``: an older agent, which runs one session at a time, has one running.
 
-    The slot check takes a free slot and gives it straight back. Call it while holding the
-    process's attach lock: agents only start sessions during an attach, so nothing races it.
+    Call it while holding the process's attach lock: agents only start sessions during an attach, so
+    the answer still holds when this one starts.
+    """
+    count, maximum = agent_sessions(pid)
+    if not maximum:
+        return "free"
+    if maximum == 1:
+        return "exclusive"
+    return "full" if count >= min(limit, maximum) else "shared"
+
+
+class _SemaphoreCounts(ctypes.Structure):
+    _fields_ = [("current", wintypes.LONG), ("maximum", wintypes.LONG)]
+
+
+@lru_cache(maxsize=1)
+def _query_semaphore() -> Any:
+    query = ctypes.WinDLL("ntdll").NtQuerySemaphore
+    query.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.ULONG,
+        ctypes.POINTER(wintypes.ULONG),
+    ]
+    query.restype = wintypes.LONG
+    return query
+
+
+def agent_sessions(pid: int) -> tuple[int, int]:
+    """How many inspector sessions run in ``pid``, and how many its agent runs at most.
+
+    Each WinTestKit process inspecting ``pid`` (a VS Code window, a test run, an MCP server) holds
+    one session. ``(0, 0)`` when no agent has a session there. An older agent, which runs one
+    session at a time, and one whose slots can't be read count as ``(1, 1)``.
+
+    This only reads the slots, so it can be asked at any time.
     """
     kernel, _ = _libraries()
     handle = kernel.OpenSemaphoreW(
-        _SYNCHRONIZE | _SEMAPHORE_MODIFY_STATE,
-        False,
-        f"Local\\WinTestKit.Inspector.Sessions.{pid}",
+        _SEMAPHORE_QUERY_STATE, False, f"Local\\WinTestKit.Inspector.Sessions.{pid}"
     )
     if handle:
         try:
-            if kernel.WaitForSingleObject(handle, 0) != _WAIT_OBJECT_0:
-                return "full"
-            kernel.ReleaseSemaphore(handle, 1, None)
-            return "shared"
+            counts = _SemaphoreCounts()
+            size = ctypes.sizeof(counts)
+            if _query_semaphore()(handle, 0, ctypes.byref(counts), size, None) == 0:
+                return counts.maximum - counts.current, counts.maximum
         finally:
             kernel.CloseHandle(handle)
-    error = ctypes.get_last_error()
-    if error == 5:
-        return "exclusive"  # it exists, but its holder can't be read: treat it as taken
-    if error not in (2, 6):  # 6: the name belongs to an object that isn't a semaphore
+    # 5: it exists, but can't be read. 6: the name belongs to an object that isn't a semaphore.
+    elif ctypes.get_last_error() not in (2, 5, 6):
         raise _failure("check inspector sessions")
-    return "exclusive" if agent_active(pid) else "free"
+    return (1, 1) if agent_active(pid) else (0, 0)

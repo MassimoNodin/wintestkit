@@ -19,7 +19,7 @@ CATALOGUE: dict[str, tuple[str, str, tuple[str, ...]]] = {
     ),
     "sessionLimit": (
         "Too many WinTestKit windows and test runs are inspecting {app}.",
-        "Close one of them, then try again.",
+        "Close one of them, or raise the limit in User Settings, under Debugging.",
         ("retry", "details"),
     ),
     "timeout": (

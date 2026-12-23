@@ -445,6 +445,8 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             },
             "pending": ["1.2.3"],
         },
+        "InspectSessionsParams": {"processIds": [1234, 1240]},
+        "InspectSessionsResult": {"sessions": [{"processId": 1234, "count": 2, "limit": 4}]},
         "SpyRepickParams": {"x": 1, "y": 2},
         "SpyRepickResult": {"node": node, "point": {"x": 1, "y": 2}},
         "SpyStartParams": {},

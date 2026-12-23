@@ -586,6 +586,25 @@ p {
     color: var(--muted);
     font-size: 11px;
 }
+/* Beside a process id: how many WinTestKit windows, test runs and MCP servers inspect that process. */
+.session-count {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 2px;
+    color: var(--muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+.session-count .codicon {
+    font-size: 12px;
+}
+.tile-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
 .companion[data-running="false"] .companion-title {
     color: var(--muted);
 }
@@ -940,6 +959,12 @@ body.foldable:not(:has(#target-notices:empty)) .folded {
     flex-shrink: 0;
     color: var(--muted);
     font-size: 18px;
+}
+.folded-app .session-count .codicon {
+    font-size: 12px;
+}
+.folded-state:has(+ .session-count) {
+    flex: 0 1 auto;
 }
 .folded-app[data-tone="warn"] .codicon {
     color: var(--warn);

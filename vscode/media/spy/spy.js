@@ -2347,6 +2347,19 @@
     filter();
     if (open && entry.loaded) revealLabels([...entry.children.querySelectorAll(":scope > li > .node")]);
   };
+  // What is connected to the inspector in each process, by process id: the number left of its PID.
+  let inspectorUse = {};
+  const renderInspectorUse = (row, processId) => {
+    const count = row.querySelector(".session-count");
+    if (!count) return;
+    const use = inspectorUse[processId];
+    count.hidden = !use;
+    count.lastElementChild.textContent = use?.text ?? "";
+    count.title = use?.tooltip ?? "";
+    // The row has a name of its own, which would hide the number from a screen reader.
+    if (use) row.setAttribute("aria-description", use.label);
+    else row.removeAttribute("aria-description");
+  };
   const renderNodes = (parent, values, append = false) => {
     if (!append) {
       for (const row of parent.querySelectorAll(".node")) nodes.delete(row.dataset.nodeId);
@@ -2437,7 +2450,18 @@
       const metadata = document.createElement("span");
       metadata.className = "metadata";
       metadata.textContent = node.info.controlType === "Process" ? "PID " + node.info.processId : node.info.controlType;
-      row.append(toggle, label, metadata);
+      row.append(toggle, label);
+      if (node.info.controlType === "Process") {
+        const count = document.createElement("span");
+        count.className = "session-count";
+        const plug = document.createElement("span");
+        plug.className = "codicon codicon-plug";
+        plug.setAttribute("aria-hidden", "true");
+        count.append(plug, document.createElement("span"));
+        row.append(count);
+        renderInspectorUse(row, node.info.processId);
+      }
+      row.append(metadata);
 
       const children = document.createElement("ul");
       children.setAttribute("role", "group");
@@ -3031,6 +3055,9 @@
       element("pick").classList.toggle("tour-lit", message.tutorial ? message.tutorial.spyTarget === "pick" : !!message.spyLit);
       renderTutorial(message.tutorial);
       applyOwner();
+    } else if (message.type === "inspectorUse") {
+      inspectorUse = message.processes;
+      for (const entry of nodes.values()) if (entry.root) renderInspectorUse(entry.row, entry.node.info.processId);
     } else if (message.type === "rootIcons") {
       rootIcons = message.icons;
       for (const entry of nodes.values()) rootIcon(entry);

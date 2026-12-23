@@ -4,6 +4,7 @@ import { companionList } from "./companions";
 import type { IssueAction, SetupIssue, TourView } from "../setup/tour";
 import { configurationSetupProblem, type SetupProblem } from "../setup/problem";
 import { isStarterAppPath } from "../setup/health";
+import { inspectorUse, type InspectorUse } from "../inspectorUse";
 import type { ApplicationState } from "../statusBar";
 import type { ConfigurationProblem } from "./files";
 
@@ -43,6 +44,8 @@ export interface CompanionRow {
   /** Its process ids, or "Not running"; empty while the application itself is not running. */
   status: string;
   running: boolean;
+  /** What is connected to the inspector in its processes; missing when nothing is. */
+  sessions?: InspectorUse;
   /** Its program icon (a PNG data URI) while it runs and the icon can be read. */
   icon?: string;
   tooltip: string;
@@ -81,6 +84,8 @@ export interface Tile {
   subtitle?: string;
   /** Colours the subtitle: the passed green for a running app. */
   subtitleTone?: "ok";
+  /** Shown after the subtitle: what is connected to the inspector in the application's processes. */
+  sessions?: InspectorUse;
   /** The application's own icon (a PNG data URI), shown instead of the codicon when known. */
   icon?: string;
   codicon: string;
@@ -346,6 +351,7 @@ export function companionRows(
       title: path.win32.basename(name).replace(/\.exe$/i, ""),
       status,
       running: pids.length > 0,
+      sessions: inspectorUse(pids, state?.sessions),
       icon: pids.length ? icons[name] : undefined,
       tooltip:
         `${name} belongs to ${appTitle}: Spy shows and picks its windows along with ` +
@@ -502,6 +508,7 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
         id: "app",
         title: appTitle,
         subtitle: pids?.length ? processIds(pids) : undefined,
+        sessions: inspectorUse(pids ?? [], state?.sessions),
         ...(companionNames.length
           ? { companions: companionRows(companionNames, appTitle, state, input.companionIcons) }
           : {}),

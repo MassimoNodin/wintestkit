@@ -4464,6 +4464,33 @@ describe("Spy view bridge", () => {
       fixture.provider.dispose();
     });
 
+    it("counts what is connected to each process and says when that changes", async () => {
+      serve();
+      const answer = mocks.request.getMockImplementation()!;
+      let count = 1;
+      mocks.request.mockImplementation((method: string, params?: { processIds?: number[] }) =>
+        method === "inspect.sessions"
+          ? Promise.resolve({ sessions: count ? [{ processId: params!.processIds![0], count, limit: 4 }] : [] })
+          : method === "inspect.refresh"
+            ? Promise.resolve({ nodes: [{ ...root, info: { ...root.info, processId: 42 } }], status: { running: true, pids: [42] } })
+            : answer(method, params));
+      const client = { request: mocks.request, onNotification: () => ({ dispose() {} }) };
+      const fixture = await create(() => Promise.resolve({ client, initialized: { config: {}, capabilities: { managedInspector: false, inspectorSessions: true } } }));
+      const changed = vi.fn();
+      fixture.provider.onSessionsChanged = changed;
+      const counts = () => fixture.sent.filter((message) => message.type === "inspectorUse").map((message) => message.processes);
+      await fixture.provider.refresh();
+      await vi.waitFor(() => expect(counts()).toEqual([{ 42: expect.objectContaining({ text: "1/4" }) }]));
+      const host = fixture.provider as unknown as { countSessions(): Promise<void> };
+      await host.countSessions();
+      expect(counts()).toHaveLength(1); // the same number is not sent again
+      count = 0;
+      await host.countSessions();
+      expect(counts().at(-1)).toEqual({});
+      expect(changed).toHaveBeenCalledTimes(2);
+      fixture.provider.dispose();
+    });
+
     it("finds it under the new node ids after a server restart", async () => {
       let generation = 1;
       serve({ generation: () => generation });

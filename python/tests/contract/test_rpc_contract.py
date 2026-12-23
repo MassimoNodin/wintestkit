@@ -165,6 +165,7 @@ def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: 
         ("suggest.locator", {"nodeId": node["nodeId"]}, "SuggestLocatorResult"),
         ("inspect.definitions", {"nodeId": node["nodeId"]}, "InspectDefinitionsResult"),
         ("inspect.coverage", {"nodeIds": [node["nodeId"]]}, "InspectCoverageResult"),
+        ("inspect.sessions", {"processIds": [1]}, "InspectSessionsResult"),
         ("spy.stop", {}, "SpyStopResult"),
     ]
     for method, params, definition in methods:

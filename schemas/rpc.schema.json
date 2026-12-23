@@ -240,6 +240,10 @@
             "pageBoxes": {
               "type": "boolean",
               "description": "inspect.showPageBoxes and inspect.hidePageBoxes are available. Older backends omit it."
+            },
+            "inspectorSessions": {
+              "type": "boolean",
+              "description": "inspect.sessions is available. Older backends omit it."
             }
           },
           "required": ["managedInspector"],
@@ -1114,6 +1118,43 @@
         "pending": { "type": "array", "items": { "type": "string" } }
       },
       "required": ["covered", "pending"],
+      "additionalProperties": false
+    },
+    "InspectSessionsParams": {
+      "type": "object",
+      "properties": {
+        "processIds": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "maxItems": 500
+        }
+      },
+      "required": ["processIds"],
+      "additionalProperties": false
+    },
+    "InspectSessionsResult": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "description": "The processes among processIds that have the inspector running, with how many WinTestKit processes (VS Code windows, test runs, MCP servers) are connected to it. The others are left out.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "processId": { "type": "integer", "minimum": 1 },
+              "count": { "type": "integer", "minimum": 1 },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many the inspector in this process accepts at once."
+              }
+            },
+            "required": ["processId", "count", "limit"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["sessions"],
       "additionalProperties": false
     },
     "AppStartingNotification": {
