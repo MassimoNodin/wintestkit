@@ -585,7 +585,7 @@ describe("navigation view", () => {
       const state = { ...initial, ids: new Set(initial.ids ?? []) };
       return {
         state,
-        scan: vi.fn(() => Promise.resolve({ cancelled: false, capped: false, unavailable: 0 })),
+        scan: vi.fn(() => Promise.resolve({ cancelled: false, unavailable: 0 })),
         has: (_project: unknown, id: string) => state.ids.has(id),
         hasResult: () => state.scanned,
         get hasResults() { return state.scanned; },
@@ -1102,6 +1102,58 @@ describe("navigation view", () => {
     } finally {
       result.pages[0].elements.pop();
     }
+  });
+  describe("Find in Spy", () => {
+    const element = {
+      id: "pages/main.py::Main.save", name: "save", qualname: "Main.save", kind: "element" as const,
+      dynamic: false, locator: { automationId: "save" }, range, nameRange: range,
+    };
+    const checked: DiscoveryResult = { ...result, pages: [{ ...result.pages[0], elements: [element] }] };
+    const located = { project, page: checked.pages[0], element };
+    const setup = () => {
+      const { tree, checks } = createTree(hostFor(), { result: checked });
+      resolve(tree);
+      const [page] = tree.getChildren();
+      const row = (page.kind === "folder" ? page.children[0] : page).children[0];
+      const drawn = () => tree.initial().treeHtml;
+      for (let node: ElementNode | undefined = page; node && node.kind !== "element"; node = node.children[0])
+        mocks.listener?.({ type: "toggle", id: node.id });
+      mocks.execute.mockClear();
+      return { checks, row, drawn };
+    };
+    it.each(["not_found", "ambiguous", "error", "not_responding"] as const)("is not offered after a check that says %s", (status) => {
+      const { checks, row, drawn } = setup();
+      expect(drawn()).toContain('data-action="check"');
+      expect(drawn()).not.toContain("findInSpy");
+      checks.set({ ...located, result: { qualname: "Main.save", status, durationMs: 1 } });
+      expect(drawn()).not.toContain("findInSpy");
+      mocks.listener?.({ type: "action", action: "findInSpy", id: row.id });
+      expect(mocks.execute).not.toHaveBeenCalled();
+    });
+    it("comes after Highlight and Check once the element was found, and goes when the checks are cleared", () => {
+      const { checks, row, drawn } = setup();
+      checks.set({ ...located, result: { qualname: "Main.save", status: "found", durationMs: 1 } });
+      expect([...drawn().matchAll(/data-action="(\w+)"/g)].map((match) => match[1]).slice(-3)).toEqual(["highlight", "check", "findInSpy"]);
+      expect(drawn()).toContain("><span class=\"lead\">Find in </span>Spy</button>");
+      mocks.listener?.({ type: "action", action: "findInSpy", id: row.id });
+      expect(mocks.execute).toHaveBeenCalledExactlyOnceWith("wintestkit.spy.revealDefinition", { file: "/project/pages/main.py", qualname: "Main.save" });
+      checks.clear();
+      expect(drawn()).not.toContain("findInSpy");
+    });
+    it("looks for a mounted component's element under the page that was checked", () => {
+      const { checks, row } = setup();
+      const found = { qualname: "Main.save", status: "found" as const, durationMs: 1 };
+      const checkedAs = { file: "/project/pages/host.py", qualname: "Host.box.save" };
+      checks.setScopedResults(new Map([[row.id, found]]), new Map([[row.id, { ...located, result: found, checkedAs }]]));
+      mocks.listener?.({ type: "action", action: "findInSpy", id: row.id });
+      expect(mocks.execute).toHaveBeenCalledExactlyOnceWith("wintestkit.spy.revealDefinition", checkedAs);
+    });
+    it("sends the button's action from the sidebar page", () => {
+      const client = bootClient();
+      client.tree.innerHTML = '<div role="treeitem" data-id="row"><button data-action="findInSpy">Find in Spy</button></div>';
+      client.tree.querySelector<HTMLButtonElement>("button")!.click();
+      expect(client.posts).toContainEqual({ type: "action", action: "findInSpy", id: "row" });
+    });
   });
   it("moves the keyboard focus and opens the focused definition", () => {
     const { tree } = createTree(hostFor());

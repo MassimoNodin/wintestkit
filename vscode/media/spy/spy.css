@@ -704,19 +704,28 @@ summary {
   text-underline-offset: 3px;
 }
 
-/* What a row is, in words: the page element it is defined as, or the application under test. */
+/* What a row is, as an icon with the words in its tooltip: defined in a page, the app under test or a companion. */
 .defined-marker,
 .app-marker {
     flex-shrink: 0;
-    font-size: 12px;
-    font-weight: normal;
-    color: var(--muted);
+    color: var(--vscode-icon-foreground, var(--muted));
+}
+.defined-marker,
+.defined-marker svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+}
+.app-marker {
+    color: var(--vscode-textLink-foreground, #3794ff);
 }
 .label-common {
     color: var(--muted);
 }
 .node.selected :is(.defined-marker, .app-marker, .label-common) {
     color: inherit;
+}
+.node.selected .label-common {
     opacity: 0.7;
 }
 /* The ring keeps the dark box colours visible on dark themes and on the selected row. */

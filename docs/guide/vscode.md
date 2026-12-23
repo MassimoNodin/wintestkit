@@ -206,6 +206,10 @@ A **Page Tree | Flows** control switches the list, and the selected tab is remem
   application, shows a spinner while it runs and a pass or fail icon afterwards, and reports an
   exception as a failed run. Flows that need other arguments have no Run button.
 
+Once **Check**, **Check all** or **Highlight** has found an element, its row also has **Find in Spy** (**Spy** in a narrow sidebar). It opens the Spy
+with that element selected in the tree. The element is looked up again in the running app, so if it is no longer on
+screen a message says so. For a component's row under a page you checked, it is the one that page mounts.
+
 The search box below the buttons searches names in each tab separately. Matching rows keep their
 contents, and rows above a match open while searching. Press Escape to clear the search. Search
 works together with the Open and Unused filters.
@@ -224,7 +228,8 @@ even on **Flows**. Toggle it to show only open pages and flows that start on one
 stays on when you switch tabs. Results are a snapshot: choose **Recheck** after the app moves on. They are cleared when the app closes.
 
 On **Page Tree**, **Find unused definitions** adds an **Unused** filter with a count of possible
-matches. Use it with **Open** to see only those matches on open pages. Choose **Rescan** to
+matches. Every definition is checked, however large the project; cancel a long scan in its notification.
+Use the filter with **Open** to see only those matches on open pages. Choose **Rescan** to
 refresh the estimate. In a narrow sidebar, the refresh icons stand in for **Recheck** and **Rescan**.
 
 The **Clear checks** icon on the right clears which pages are open, the **Open** filter and saved **Check
@@ -365,7 +370,9 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   Turn it off to list (and pick from) only the current application's windows, followed by those of
   its [companion processes](running-tests.md#companion-processes). With it on, every other
   app's windows come after those. The application's own
-  process row says **app under test**, a companion's **companion app**.
+  process row carries a tick, a companion's a link icon; hover the icon to read what it means. An object
+  that one of your pages defines carries a small Python logo, and its tooltip names the
+  definition, such as `LoginPage.sign_in`.
 - The selected object has one home at a time. While the **Properties** view (in the right sidebar by default) is open, Spy shows only the tree, at full width, and Properties shows the object above its tabs: its name, type and path, **Highlight**, **Defined in pages** (one row per file; click a row to open the definition; in a very large project the first matches show while it still says "Checking your pages…"), the **Suggested locator** with **Copy locator** and **Add to page…**, and a folded **Preview**. When Properties is closed or hidden, Spy shows the same section beside the tree, without the preview and the property tables, and ends it with **Open Properties**; if the view cannot be opened, Spy says so. Switching between the two never reads the object again. A process row has no path, Highlight, definitions or locator; a window row has Highlight and its matching page windows, but no element locator. You can drag the view elsewhere; VS Code remembers its location. The **suggested locator** is
   made only when you press **Generate suggested locator**, because it searches the whole window
   for each candidate and can take 20 seconds or more in a large application. A spinner shows

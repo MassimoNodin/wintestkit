@@ -608,7 +608,7 @@ it("offers the color of the page boxes in their button while they are on", () =>
   expect(color.hidden).toBe(true);
 });
 
-it("dims the part of a label every row repeats and says in words where an object is defined", () => {
+it("dims the part of a label every row repeats and marks an object your pages define with a Python icon", () => {
   const { doc, send } = spyDom("spy-view");
   send({ type: "state", appPids: [42], appName: "Demo" });
   send({ type: "roots", nodes: [windowRow("w1", "MainView", "", "Main")] });
@@ -620,7 +620,17 @@ it("dims the part of a label every row repeats and says in words where an object
   expect(label("process:42").textContent).toMatch(/^Process\("/);
   expect(label("process:42").querySelector(".label-common")).toBeNull();
   send({ type: "coverage", nodeIds: ["save"], covered: { save: { count: 3, first: "MainPage.save" } } });
-  expect(doc.querySelector('[data-node-id="save"] .defined-marker')?.textContent).toBe("MainPage.save +2 more");
+  const marker = doc.querySelector<HTMLElement>('[data-node-id="save"] .defined-marker')!;
+  expect([marker.textContent, marker.querySelectorAll("svg path").length]).toEqual(["", 2]);
+  expect([...marker.querySelectorAll("stop")].map((stop) => stop.getAttribute("stop-color"))).toEqual(["#387eb8", "#366994", "#ffe052", "#ffc331"]);
+  expect(marker.getAttribute("aria-label")).toBe("Defined 3 times in your pages, for example MainPage.save");
+  expect(marker.title).toBe(marker.getAttribute("aria-label"));
+  expect(doc.querySelector('[data-node-id="cancel"] .defined-marker')).toBeNull();
+  send({ type: "coverage", nodeIds: ["save"], covered: { save: { count: 1, first: "MainPage.save" } } });
+  expect(doc.querySelectorAll('[data-node-id="save"] .defined-marker svg')).toHaveLength(1);
+  expect(marker.title).toBe("Defined in your pages: MainPage.save");
+  send({ type: "coverage", nodeIds: ["save"], covered: {} });
+  expect(doc.querySelector(".defined-marker")).toBeNull();
   expect(label("save").textContent).toBe('WPFObject("Button", "Save \\"as\\", now")');
 });
 

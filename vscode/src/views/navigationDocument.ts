@@ -100,6 +100,7 @@ function renderItem(
       return (
         `<button type="button" class="action" tabindex="-1" data-action="${action}" ` +
         `aria-label="${escapeAttribute(presentation.title)}" title="${escapeAttribute(presentation.title)}">` +
+        (presentation.lead ? `<span class="lead">${escapeText(presentation.lead)}</span>` : "") +
         `${escapeText(presentation.label)}</button>`
       );
     })
@@ -382,6 +383,8 @@ ${CAPTURE_PREVIEW_STYLE}
 }
 .action { width: auto; padding: 0 5px; border-radius: 3px; font: inherit; font-size: 12px; color: var(--vscode-textLink-foreground); }
 .item[aria-selected="true"] > .line .action { color: inherit; }
+.action .lead { white-space: pre; }
+@media (max-width: 349px) { .action .lead { display: none; } }
 .twist:hover, .action:hover {
   background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
 }
@@ -426,7 +429,7 @@ export const NAVIGATION_SCRIPT = `
 const vscodeApi = (window.vscodeApi ??= acquireVsCodeApi());
 const sections = ["pages", "flows"];
 const labels = { pages: "Page Tree", flows: "Flows" };
-const actions = ["highlight", "check", "checkPage", "run"];
+const actions = ${JSON.stringify(Object.keys(ACTION_PRESENTATION))};
 const named = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Enter", " "]);
 const segments = document.getElementById("segments");
 const tree = document.getElementById("tree");

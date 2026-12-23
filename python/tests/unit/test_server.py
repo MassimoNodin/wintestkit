@@ -1534,3 +1534,40 @@ def test_hiding_the_page_boxes_overtakes_a_request_that_is_waiting(
         ("show", 1),
         "hide",
     ]
+
+
+def test_element_locate_names_the_tree_row_and_captures_nothing(tmp_path, monkeypatch):
+    from wintestkit import object_previews
+
+    server, output, button = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    monkeypatch.setattr(object_previews, "capture_bound", lambda *args: pytest.fail("captured"))
+    monkeypatch.setattr(server, "_flash", lambda *args: pytest.fail("highlighted"))
+    params = {"file": "page.py", "qualname": "Main.ok", "tree": "objects"}
+    result = request(server, output, "element.locate", params)["result"]
+    assert result["status"] == "found"
+    assert result["node"]["nodeId"] == button.runtime_id
+    assert server._spy_tree == "objects"
+    # The row can be opened like any other the tree listed.
+    read = request(
+        server,
+        output,
+        "inspect.properties",
+        {"nodeId": result["node"]["nodeId"], "includeAncestors": True},
+    )["result"]
+    assert read["info"]["name"] == "OK"
+
+
+def test_element_locate_without_a_match_has_no_row(tmp_path, monkeypatch):
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    (tmp_path / "gone.py").write_text(
+        "from wintestkit import Page, Element\n"
+        "class Gone(Page):\n"
+        "    x = Element(['ControlType', 'Name'], ['Button', 'Nope'])\n",
+        encoding="utf-8",
+    )
+    params = {"file": "gone.py", "qualname": "Gone.x"}
+    result = request(server, output, "element.locate", params)["result"]
+    assert result["status"] == "not_found" and "node" not in result
+    assert "error" in request(server, output, "element.locate", {**params, "tree": "other"})

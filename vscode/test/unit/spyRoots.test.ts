@@ -126,7 +126,8 @@ describe("Spy root rows for the selected application", () => {
     const entry = render({ appName: "TeamViewer", appPids: [7] }, window);
     expect(entry.text.textContent).toBe('Window("MainWindowFull")');
     expect(entry.label.find("app-marker")?.title).toBe("Selected application: TeamViewer");
-    expect(entry.label.find("app-marker")?.textContent).toBe("app under test");
+    expect(entry.label.find("app-marker")?.className).toContain("codicon-pass");
+    expect(entry.label.find("app-marker")?.textContent).toBe("");
   });
 
   it("labels WPF identities and exposes their full type and source", () => {
@@ -154,7 +155,8 @@ describe("Spy root rows for the selected application", () => {
     const entry = render({ appName: "TeamViewer", appPids: [8], companionPids: [7] }, window);
     const marker = entry.label.find("app-marker");
     expect(marker?.title).toBe("Companion of the selected application: TeamViewer");
-    expect(marker?.textContent).toBe("companion app");
+    expect(marker?.className).toContain("codicon-link");
+    expect(marker?.textContent).toBe("");
     const own = render({ appName: "TeamViewer", appPids: [7], companionPids: [7] }, window);
     expect(own.label.find("app-marker")?.title).toBe("Selected application: TeamViewer");
   });

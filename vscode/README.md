@@ -62,7 +62,7 @@ timeouts do not stop them. Restart the target to unload the agent.
   start on one. **Recheck** looks again; the adjacent **Open** filter counts open pages and
   filters both tabs. **Clear checks** clears what is open, the Open filter and saved element checks
   and highlights without affecting the unused scan. Jump to definitions,
-  highlight/check page elements, or run flows that only need `app` inline. Use the beaker action in the view header to open VS Code's Testing view and run or debug tests.
+  highlight/check page elements, open a found element with **Find in Spy**, or run flows that only need `app` inline. Use the beaker action in the view header to open VS Code's Testing view and run or debug tests.
   Select an element in **Page Tree** to see its most recent Check exists capture in the bottom-pinned
   **Preview** section. Switch between **Element** and **In window**, or open the image to zoom
   and pan. Keyboard selection updates the preview too. Captures are not live; run Check exists again
@@ -225,4 +225,4 @@ against the Calculator example without launching an app; see the repository's
 
 ## Unused definition estimates
 
-The Page Tree offers **Find unused definitions** as an on-demand static estimate. It asks VS Code's Python reference provider for each discovered definition (up to 300 per project). A result with no references beyond its declaration is marked **possibly unused (static estimate)**. After a scan, **Rescan** refreshes the estimate and the adjacent **Unused** filter shows the count and narrows the Page Tree to possible matches. Dynamic access, reflection, inheritance, mounted definitions, and providers with incomplete knowledge can produce false positives; results are not coverage and must not drive automatic removal. If the reference provider is unavailable or errors for a definition, that definition remains unknown and is not marked unused. Editing Python, changing discovery, or changing projects invalidates results.
+The Page Tree offers **Find unused definitions** as an on-demand static estimate. It asks VS Code's Python reference provider for each discovered definition. A result with no references beyond its declaration is marked **possibly unused (static estimate)**. After a scan, **Rescan** refreshes the estimate and the adjacent **Unused** filter shows the count and narrows the Page Tree to possible matches. Dynamic access, reflection, inheritance, mounted definitions, and providers with incomplete knowledge can produce false positives; results are not coverage and must not drive automatic removal. If the reference provider is unavailable or errors for a definition, that definition remains unknown and is not marked unused. Editing Python, changing discovery, or changing projects invalidates results.

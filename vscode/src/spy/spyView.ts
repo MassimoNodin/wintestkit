@@ -5,6 +5,8 @@ import { ManagedPanel } from "./managedPanel";
 import type { Preferences, PreferenceKey } from "../preferences";
 import * as os from "node:os";
 import { SpyTrace } from "./trace";
+import { plainFailure } from "../plainFailure";
+import { recoverStoppedApp } from "../editor/appRecovery";
 import { isManagedNodeId, isManagedSource, ManagedInspector, managedFailure } from "./managedSession";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -15,6 +17,7 @@ import { JsonRpcClient, RpcError } from "../server/jsonrpc";
 import type {
   AppStatusResult,
   DefinitionMatch,
+  ElementLocateResult,
   InspectChildrenResult,
   ManagedProcessIdentity,
   InspectCoverageResult,
@@ -50,6 +53,9 @@ import { PreviewViewer } from "./previewViewer";
 import { bestMatch, matchManagedIdentity, describeSegment, parseSelectionPath, processSegment, segmentOf, type PathSegment } from "./selectionPath";
 import * as path from "node:path";
 class RevealSuperseded extends Error {}
+
+/** An element definition: its file, and its name from the page through any components. */
+interface DefinitionTarget { file: string; qualname: string }
 
 /** A node to select in the tree; one that was clicked in the app also has its point. */
 type RevealTarget = Omit<SpyPickedNotification, "suggestion" | "point"> & Partial<Pick<SpyPickedNotification, "suggestion" | "point">>;
@@ -274,6 +280,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         "wintestkit.spy.revealRelocation",
         (path: string) => this.safe(() => this.revealRelocation(path)),
       ),
+      vscode.commands.registerCommand("wintestkit.spy.revealDefinition", (target: DefinitionTarget) => this.findInSpy(target)),
       vscode.commands.registerCommand("wintestkit.spy.startTrace", () => this.startTrace()),
       vscode.commands.registerCommand("wintestkit.spy.stopTrace", () => this.stopTrace()),
       vscode.commands.registerCommand("wintestkit.spy.resetGetterConsent", () => this.resetGetterConsent()),
@@ -1800,6 +1807,60 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     }
     await this.handle({ type: "select", nodeId: target.node.nodeId });
     await vscode.commands.executeCommand("wintestkit.spy.focus");
+  }
+  /** Opens the Spy on the element a definition finds in the running app now, and says so when it can't. */
+  private async findInSpy(target: DefinitionTarget, retry = true): Promise<void> {
+    const project = this.projects.projectFor(vscode.Uri.file(target.file));
+    if (!project) return;
+    try {
+      await this.revealDefinition(target, project);
+    } catch (error) {
+      if (error instanceof RpcError && error.code === -32002) {
+        if (retry && await recoverStoppedApp(project, this.servers)) await this.findInSpy(target, false);
+        return;
+      }
+      await plainFailure(
+        error instanceof RpcError && error.code === -32601
+          ? "Couldn't find the element in the Spy. Update WinTestKit in this project's Python environment and try again."
+          : `Couldn't find ${target.qualname} in the Spy. Try again.`,
+        error, this.log,
+      );
+    }
+  }
+  private async revealDefinition(target: DefinitionTarget, project: Project): Promise<void> {
+    if (this.tutorialActive()) {
+      void vscode.window.showInformationMessage("Finish or skip the Spy tour first, then choose Find in Spy again.");
+      return;
+    }
+    // The Spy follows the file in the editor, so an element of another project brings its file along.
+    if (this.currentProject()?.root.toString() !== project.root.toString())
+      await vscode.window.showTextDocument(vscode.Uri.file(target.file), { preview: true });
+    await vscode.commands.executeCommand("wintestkit.spy.focus");
+    await this.treeAsked.wait();
+    await this.refreshing?.catch(() => undefined);
+    await this.refreshIfStale();
+    const { client } = await this.connect();
+    if (!client) throw new Error("The Spy has no connection to the project.");
+    // Takes over from the selection that a reloaded tree is still restoring.
+    const selection = ++this.selection;
+    const found = await this.loading("Finding " + target.qualname, 1, (phase) =>
+      phase("Looking in the app", () => client.request<ElementLocateResult>("element.locate", { ...target, tree: this.treeKind() })),
+    );
+    // Another object was selected, or the project changed, while the app was searched.
+    if (this.disposed || client !== this.client || selection !== this.selection) return;
+    if (found.status !== "found" || !found.node) {
+      this.log.info("Find in Spy: " + target.qualname + ": " + (found.message ?? found.status));
+      void vscode.window.showWarningMessage(
+        found.status === "not_found" ? `${target.qualname} isn't on screen now.`
+          : found.status === "ambiguous" ? `Found more than one match for ${target.qualname}.`
+          : found.status === "not_responding" ? "The app isn't responding. Try again when it does."
+          : `Couldn't find ${target.qualname} in the app. Check it again.`,
+      );
+      return;
+    }
+    await this.revealPicked(client, { node: found.node }, false);
+    if (client === this.client && this.selectedNodeId === found.node.nodeId)
+      this.loadSelectionDetails(client, found.node.nodeId, this.selection);
   }
   private sameScope(scopeRevision: number, revision: number): boolean {
     return scopeRevision === this.scopeRevision && revision === this.revision;

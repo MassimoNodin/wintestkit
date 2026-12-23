@@ -10,6 +10,8 @@ const END_OF_LINE = Number.MAX_SAFE_INTEGER;
 
 export interface CheckedElement extends LocatedElement {
   result: CheckResult;
+  /** How a page check named a mounted component's element: from the page, through its mounts. */
+  checkedAs?: { file: string; qualname: string };
 }
 export class CheckResultsStore implements vscode.Disposable {
   readonly results = new Map<string, CheckResult>();

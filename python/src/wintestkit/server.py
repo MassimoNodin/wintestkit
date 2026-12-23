@@ -65,6 +65,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "app.processes": (set(), {"background"}),
     "element.highlight": ({"file", "qualname"}, {"durationMs"}),
     "element.check": ({"file", "qualname"}, set()),
+    "element.locate": ({"file", "qualname"}, {"tree"}),
     "page.check": ({"file", "page"}, set()),
     "page.presence": ({"pages"}, set()),
     "flow.run": ({"file", "name"}, {"arguments"}),
@@ -3431,7 +3432,7 @@ class Server:
             if cancelled is not None and cancelled.is_set():
                 raise RpcError(-32800, "request cancelled")
             return {"results": [r.to_dict() for r in results]}
-        if method in ("element.highlight", "element.check", "page.check"):
+        if method in ("element.highlight", "element.check", "element.locate", "page.check"):
             app = self._app()
             assert app is not None
             file = Path(params["file"])
@@ -3464,6 +3465,11 @@ class Server:
                 ).to_dict()
             result = resolve_target(app, self.loader, Target(file, params["qualname"]), timeout=0)
             response = result.to_dict()
+            if method == "element.locate":
+                if result.status == "found" and result.uia is not None:
+                    self._spy_tree = params.get("tree", "visual")
+                    response["node"] = self._tree_node(result.uia)
+                return response
             if result.status == "found":
                 if result.uia is not None:
                     response.update(self._highlight(result.uia, params, raise_window=True))

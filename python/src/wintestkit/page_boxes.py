@@ -381,7 +381,7 @@ class _Watch:
                 before = 0.0
                 while self._current():
                     # Not the same application started again: whoever starts it may want to
-                    # inspect it, and only one process can.
+                    # inspect it, and this would take one of its few inspector sessions.
                     if processes.isdisjoint(self.app.pids):
                         raise AppNotRunningError(CLOSED)
                     started = time.monotonic()

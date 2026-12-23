@@ -201,6 +201,12 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             "qualname": "MainPage.sign_in",
         },
         "ElementCheckResult": element_result,
+        "ElementLocateParams": {
+            "file": "C:/wtk/pages/main.py",
+            "qualname": "MainPage.toolbar.sign_in",
+            "tree": "objects",
+        },
+        "ElementLocateResult": {**element_result, "node": node},
         "ElementHighlightParams": {
             "file": "C:/wtk/pages/main.py",
             "qualname": "MainPage.sign_in",

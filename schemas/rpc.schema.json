@@ -66,6 +66,9 @@
         "actions": { "type": "array", "items": { "type": "string" } },
         "outlinedAncestor": { "type": "string" },
         "outlinedTarget": { "type": "string" },
+        "node": {
+          "$ref": "rpc.schema.json#/$defs/NodeInfo"
+        },
         "durationMs": {
           "type": "number",
           "minimum": 0
@@ -431,6 +434,24 @@
       "additionalProperties": false
     },
     "ElementCheckResult": {
+      "$ref": "rpc.schema.json#/$defs/ElementResult"
+    },
+    "ElementLocateParams": {
+      "description": "Resolves a definition like element.check, without saving a picture, and adds node to the result: the Spy tree's row for the element, when it was found. tree is the tree the Spy shows.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "qualname": {
+          "type": "string"
+        },
+        "tree": {"enum": ["visual", "logical", "objects"]}
+      },
+      "required": ["file", "qualname"],
+      "additionalProperties": false
+    },
+    "ElementLocateResult": {
       "$ref": "rpc.schema.json#/$defs/ElementResult"
     },
     "ElementHighlightParams": {

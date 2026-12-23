@@ -8,6 +8,10 @@ Unreleased changes must be moved to a dated candidate section before a release c
 ## [Unreleased]
 
 - **Spy, page boxes:** **Page boxes**, next to **Parent boxes**, outlines every element of the open page that your page classes define. Move the mouse into a box to see its name, such as `LoginPage.sign_in`, or Ctrl+Click it to select the element in the Spy tree. While it is on, a small box in the button sets their color. They change by themselves when another page opens, also on dialogs and in companion programs, and a line under the toolbar says how many of the page's elements are on screen. Off by default.
+- **Find in Spy:** once a check has found an element, its row in the **Page Tree** has **Find in Spy** next to **Highlight** and **Check**. It opens the Spy with that element selected in the tree. It needs this version of the `wintestkit` package in the project's Python environment.
+- **Spy tree icons:** the app under test has its tick again and a companion app its link icon, in place of the words. An object that your pages define has a small Python logo; its tooltip names the definition.
+- **Unused definitions:** **Find unused definitions** checks every definition. Before, it stopped after the first 300 in each project.
+- **Several windows on one app:** up to four WinTestKit windows, test runs and MCP servers can inspect the same application at once, each with its own connection. Before, the first one to connect kept the application to itself: the others said "Another WinTestKit window or test run is already inspecting" it until that one disconnected or went five minutes without a request. A fifth one now says too many are inspecting the application. Their work takes turns on the application's UI thread, so a property getter that hangs blocks all of them alike. An application that loaded the inspector of an earlier WinTestKit version still allows one at a time until it restarts.
 
 ## [0.4.0rc5] - 2026-12-22
 

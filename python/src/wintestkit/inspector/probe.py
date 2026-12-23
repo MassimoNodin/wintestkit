@@ -83,6 +83,14 @@ def _libraries() -> tuple[Any, Any]:
     kernel.LocalFree.restype = wintypes.HANDLE
     kernel.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
     kernel.OpenMutexW.restype = wintypes.HANDLE
+    kernel.OpenSemaphoreW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.OpenSemaphoreW.restype = wintypes.HANDLE
+    kernel.ReleaseSemaphore.argtypes = [
+        wintypes.HANDLE,
+        wintypes.LONG,
+        ctypes.POINTER(wintypes.LONG),
+    ]
+    kernel.ReleaseSemaphore.restype = wintypes.BOOL
     security.OpenProcessToken.argtypes = [
         wintypes.HANDLE,
         wintypes.DWORD,
@@ -491,9 +499,24 @@ def identify(pid: int) -> ProcessFacts:
         kernel.CloseHandle(handle)
 
 
+MAX_SESSIONS_PER_PROCESS = 4
+"""How many sessions one agent runs at once (``ProtocolLimits.MaxSessionsPerProcess``)."""
+
+AgentOccupancy = Literal["free", "shared", "full", "exclusive"]
+
+_SYNCHRONIZE = 0x00100000
+_SEMAPHORE_MODIFY_STATE = 0x0002
+_WAIT_OBJECT_0 = 0
+
+
 def agent_active(pid: int) -> bool:
+    """Whether any inspector session is running in ``pid``.
+
+    Every agent keeps this name open while one of its sessions runs: older agents as the lock of
+    their only session, current ones as a marker beside their session slots.
+    """
     kernel, _ = _libraries()
-    handle = kernel.OpenMutexW(0x00100000, False, f"Local\\WinTestKit.Inspector.Agent.{pid}")
+    handle = kernel.OpenMutexW(_SYNCHRONIZE, False, f"Local\\WinTestKit.Inspector.Agent.{pid}")
     if handle:
         kernel.CloseHandle(handle)
         return True
@@ -503,3 +526,35 @@ def agent_active(pid: int) -> bool:
     if error == 5:
         return True
     raise _failure("check inspector session")
+
+
+def agent_occupancy(pid: int) -> AgentOccupancy:
+    """Whether the agent loaded in ``pid`` takes another session.
+
+    ``free``: no session is running. ``shared``: sessions are running and the agent takes more.
+    ``full``: it already runs :data:`MAX_SESSIONS_PER_PROCESS` sessions. ``exclusive``: an older
+    agent, which runs one session at a time, has one running.
+
+    The slot check takes a free slot and gives it straight back. Call it while holding the
+    process's attach lock: agents only start sessions during an attach, so nothing races it.
+    """
+    kernel, _ = _libraries()
+    handle = kernel.OpenSemaphoreW(
+        _SYNCHRONIZE | _SEMAPHORE_MODIFY_STATE,
+        False,
+        f"Local\\WinTestKit.Inspector.Sessions.{pid}",
+    )
+    if handle:
+        try:
+            if kernel.WaitForSingleObject(handle, 0) != _WAIT_OBJECT_0:
+                return "full"
+            kernel.ReleaseSemaphore(handle, 1, None)
+            return "shared"
+        finally:
+            kernel.CloseHandle(handle)
+    error = ctypes.get_last_error()
+    if error == 5:
+        return "exclusive"  # it exists, but its holder can't be read: treat it as taken
+    if error not in (2, 6):  # 6: the name belongs to an object that isn't a semaphore
+        raise _failure("check inspector sessions")
+    return "exclusive" if agent_active(pid) else "free"
