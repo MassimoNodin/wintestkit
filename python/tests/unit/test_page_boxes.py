@@ -184,6 +184,9 @@ def desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Desktop
     monkeypatch.setattr(page_boxes, "FOLLOW", 0.01)
     monkeypatch.setattr(page_boxes, "LOOK_GAP", 0.01)
     monkeypatch.setattr(page_boxes, "SOON", 0.0)
+    # Before Python 3.13 this clock ticks every 15 ms on Windows, so a look could seem to take no
+    # time, and a test that holds the next one back by a multiple of it would not.
+    monkeypatch.setattr(page_boxes, "time", SimpleNamespace(monotonic=time.perf_counter))
     yield desktop
     runtime.reset()
 
