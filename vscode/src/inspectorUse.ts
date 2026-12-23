@@ -45,7 +45,7 @@ export function inspectorUse(pids: readonly number[], counts: SessionCounts | un
     tooltip: [
       ...lines,
       "Each VS Code window, test run and MCP server inspecting this process uses one.",
-      "Change the limit in User Settings, under Debugging.",
+      "Change the limit in the project settings, under Debugging.",
     ].join("\n"),
   };
 }

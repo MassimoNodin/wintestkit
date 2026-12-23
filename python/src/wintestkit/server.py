@@ -1173,8 +1173,9 @@ class Server:
         title, step, actions = inspector_message(code, app)
         details: dict[str, Any] = failure.details if failure is not None else {}
         if failure is not None:
+            # One code can cover several situations; the failure words its own.
             failure.set_app(app)
-            title = failure.title
+            title, step, actions = failure.title, failure.next_step, failure.actions
         if details.get("reason"):
             step = inspector_error_hint(code, details, app=app)
         result: dict[str, Any] = {

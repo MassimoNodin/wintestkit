@@ -1449,6 +1449,30 @@ def test_attach_errors_include_code_and_hint(
     assert data["hint"] == inspector_error_hint("alreadyAttached", app=data["app"])
 
 
+def test_full_application_gets_its_own_advice(
+    managed_server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It shares its code with an older inspector's refusal, whose advice doesn't help here."""
+    server, output, _ = managed_server
+
+    def fail(*args: Any, **kwargs: Any) -> Any:
+        raise InspectorUnavailableError(
+            "no free connection", code="alreadyAttached", message_code="sessionLimit"
+        )
+
+    monkeypatch.setattr(runtime, "attach_managed", fail)
+    error = request(server, output, "inspect.managed.attach", {"process": IDENTITY.to_json()})[
+        "error"
+    ]
+    data = error["data"]
+    assert data["code"] == "alreadyAttached"
+    assert data["title"].startswith("Too many WinTestKit windows and test runs")
+    assert data["nextStep"] == data["hint"]
+    assert "raise the limit in the project settings" in data["nextStep"]
+    assert "openSettings" in data["actions"] and "closeApp" not in data["actions"]
+    assert error["message"] == f"{data['title']} {data['nextStep']}"
+
+
 def test_non_ready_attach_reports_reason(managed_server: Any) -> None:
     server, output, client = managed_server
     client.session = replace(SESSION, state="faulted", error="alreadyAttached")
