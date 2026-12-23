@@ -85,6 +85,8 @@ class WpfElement:
         self._identity: dict[str, str] | None = None
         self._state: ElementState | None = None
         self._uia: UIAElement | None = None
+        #: A search of its window found no UIA peer. Coverage does not repeat that search.
+        self.unmapped = False
 
     def release(self) -> None:
         """Queue this reference's hand-out for release now, instead of when it is collected."""

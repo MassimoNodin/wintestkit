@@ -8,6 +8,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 ## [Unreleased]
 
 - **Clicking something that moves:** a mouse click on a WPF element that kept moving for about 0.7 to 1 second, such as an entry of a list that slides open, no longer fails with "didn't respond in time". It waits up to a second for the element to stop, and says so if it doesn't. Choosing a combo box item with the mouse had the same error when the item showed late.
+- **Spy, defined elements:** an element that UI Automation doesn't list, or lists under another id, now has the Python logo and its definitions under **Defined in pages** when your pages define it. That is so for a WinForms control inside a WPF window, some tabs and custom controls, and plain panels. Before, the Spy said "Not defined in any page."
 
 ## [0.4.0rc6] - 2026-12-23
 
