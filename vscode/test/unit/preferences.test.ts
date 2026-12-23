@@ -20,6 +20,15 @@ describe("preferences", () => {
     expect(validatePreference("run.extraArgs", [1])).toContain("list of text values");
     expect(splitRunArgs(["--foo", "--report=x", "--ev", "file", "--", "--wtk-no-rep", "-x"])).toEqual({ allowed: ["--foo", "--", "-x"], blocked: ["--report=x", "--ev", "file", "--wtk-no-rep"] });
   });
+  it("keeps one kind of boxes on at a time", async () => {
+    const p = new Preferences(state(), state()), seen: string[] = []; p.onDidChange((key) => seen.push(key));
+    const on = () => [p.get("spy.showParentBoxes"), p.get("spy.showPageBoxes")];
+    await p.set("spy.showParentBoxes", true); expect(on()).toEqual([true, false]);
+    await p.set("spy.showPageBoxes", true, "workspace"); expect(on()).toEqual([false, true]);
+    await p.set("spy.showParentBoxes", true); expect(on()).toEqual([true, false]);
+    await p.set("spy.showParentBoxes", false); expect(on()).toEqual([false, false]);
+    expect(seen).toEqual(["spy.showParentBoxes", "spy.showPageBoxes", "spy.showParentBoxes", "spy.showParentBoxes", "spy.showPageBoxes", "spy.showParentBoxes"]);
+  });
   it("only emits when the effective value changes", async () => {
     const p = new Preferences(state(), state()), seen: string[] = []; p.onDidChange((key) => seen.push(key));
     await p.set("reports.keep", 20); await p.set("reports.keep", 3, "workspace"); await p.set("reports.keep", 4, "personal"); await p.reset("reports.keep");
