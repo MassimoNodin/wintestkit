@@ -7,6 +7,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Clicking something that moves:** a mouse click on a WPF element that kept moving for about 0.7 to 1 second, such as an entry of a list that slides open, no longer fails with "didn't respond in time". It waits up to a second for the element to stop, and says so if it doesn't. Choosing a combo box item with the mouse had the same error when the item showed late.
+
 ## [0.4.0rc6] - 2026-12-23
 
 Sixth 0.4 prerelease. Install the extension's pre-release channel together with `pip install --pre "wintestkit[inspector]==0.4.0rc6"`; add the `web` extra for WebView2 content and the `mcp` extra (`"wintestkit[inspector,mcp]==0.4.0rc6"`) for the MCP server.

@@ -386,6 +386,17 @@ def _await_reveal[T](el: TargetElement, poll: Callable[[], T | None], hidden: Ac
         ) from hidden
 
 
+def _polled_state(el: WpfElement) -> ElementState:
+    """Read the state of an element a wait is watching, with a time limit of the read's own.
+
+    The inspector client keeps 300 ms of a request's deadline for the answer. A read that shared
+    the wait's deadline would get 1 ms near the end of the wait, and its timeout would fail the
+    action although the application answers. The wait checks its own deadline between reads.
+    """
+    __tracebackhide__ = True
+    return el.client.state_get(el.ref, timeout_ms=2000, deadline=time.monotonic() + 2)
+
+
 def _hidden_error(el: TargetElement) -> ActionError:
     """Why a mouse action can't use an element that has no visible area."""
     __tracebackhide__ = True
@@ -782,7 +793,7 @@ def _wpf_mouse_target(
     def read() -> ElementState:
         __tracebackhide__ = True
         try:
-            return el.client.state_get(el.ref, timeout_ms=2000, deadline=operation_deadline(2))
+            return _polled_state(el)
         except InspectorError as exc:
             _translate_wpf_error(exc, "state.get")
             raise
@@ -1875,9 +1886,7 @@ def _wpf_select(el: WpfElement, item: Item, *, mode: InputMode, combo: bool) -> 
 
                 def ready() -> bool:
                     __tracebackhide__ = True
-                    state = chosen.client.state_get(
-                        chosen.ref, timeout_ms=2000, deadline=operation_deadline(2)
-                    )
+                    state = _polled_state(chosen)
                     return state.visible and not state.offscreen and state.click_point is not None
 
                 waits.wait_until(ready, _STABLE_TIMEOUT, description="combo item to become visible")
