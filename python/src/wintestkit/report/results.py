@@ -8,6 +8,8 @@ import math
 import os
 import platform
 import shutil
+import threading
+import uuid
 from pathlib import Path
 from typing import Any, cast
 
@@ -77,10 +79,18 @@ def environment() -> dict[str, Any]:
     }
 
 
+_DISCARDED = ".discarded-"
+
+
 def prepare_directory(directory: Path) -> None:
-    """Remove only owned outputs; never follow a linked artifact directory."""
+    """Remove only owned outputs; never follow a linked artifact directory.
+
+    The artifacts of a large suite are tens of thousands of files, so they are moved aside and
+    deleted while the tests run. The process does not end before that is done.
+    """
     directory.mkdir(parents=True, exist_ok=True)
-    for name in ("index.html", "results.json", "artifacts"):
+    discarded = [path for path in directory.glob(f"{_DISCARDED}*") if path.is_dir()]
+    for name in ("index.html", "results.json", "tests.json", "artifacts"):
         target = directory / name
         if target.is_symlink() or target.is_file():
             target.unlink()
@@ -88,7 +98,20 @@ def prepare_directory(directory: Path) -> None:
             if target.is_junction():
                 target.rmdir()
             else:
-                shutil.rmtree(target)
+                aside = directory / f"{_DISCARDED}{uuid.uuid4().hex[:8]}"
+                try:
+                    target.rename(aside)
+                except OSError:  # a file in it is open
+                    shutil.rmtree(target)
+                else:
+                    discarded.append(aside)
+    if discarded:
+        threading.Thread(target=_delete, args=(discarded,), name="wintestkit-cleanup").start()
+
+
+def _delete(directories: list[Path]) -> None:
+    for directory in directories:
+        shutil.rmtree(directory, ignore_errors=True)
 
 
 class RunRecorder:

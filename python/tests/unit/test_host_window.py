@@ -42,3 +42,26 @@ def test_foreground_window_lookup_rejects_missing_window_or_process_snapshot(
     monkeypatch.setattr(win32, "window_pid", lambda _hwnd: 10)
     monkeypatch.setattr(win32, "CreateToolhelp32Snapshot", lambda *_args: None)
     assert win32.foreground_window_for_process(12) is None
+
+
+@pytest.mark.parametrize(
+    ("windows", "foreground", "expected"),
+    [
+        ({12: [], 11: [5], 10: [1, 2]}, 9, 5),  # the nearest process with a window counts
+        ({12: [], 11: [5, 6]}, 6, 6),
+        ({12: [], 11: [5, 6]}, 9, None),  # it could be either
+        ({12: [], 11: [7]}, 9, None),  # a window without a title is not a main window
+        ({}, 5, None),
+    ],
+)
+def test_the_host_window_is_the_foreground_one_or_the_only_one(
+    monkeypatch: pytest.MonkeyPatch,
+    windows: dict[int, list[int]],
+    foreground: int,
+    expected: int | None,
+) -> None:
+    monkeypatch.setattr(win32, "_ancestry", lambda process_id: [process_id, 11, 10])
+    monkeypatch.setattr(win32, "top_level_windows", lambda pids: windows.get(*pids, []))
+    monkeypatch.setattr(win32, "window_text", lambda hwnd: "" if hwnd == 7 else "Editor")
+    monkeypatch.setattr(win32, "GetForegroundWindow", lambda: foreground)
+    assert win32.host_window(12) == expected

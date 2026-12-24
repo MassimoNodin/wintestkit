@@ -72,6 +72,10 @@ def test_configuration_layers_union_names_and_ignore_inspector_environment(
         ("attach_timeout", 0),
         ("request_timeout", 2.1),
         ("request_timeout", float("nan")),
+        ("max_connections", 0),
+        ("max_connections", 17),
+        ("max_connections", 2.0),
+        ("max_connections", True),
         ("redact_names", [""]),
         ("redact_names", [1]),
         ("unknown", True),
@@ -80,6 +84,32 @@ def test_configuration_layers_union_names_and_ignore_inspector_environment(
 def test_configuration_rejects_invalid_values(tmp_path: Path, key: str, value: Any) -> None:
     with pytest.raises(ConfigError):
         load_config(tmp_path, {f"inspector.{key}": value})
+
+
+def test_connection_limit_is_read_from_the_users_file_up_to_the_agents_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "wintestkit.yaml").write_text("{}\n", encoding="utf-8")
+    assert load_config(tmp_path).inspector.max_connections == 4
+    local = tmp_path / "wintestkit.local.yaml"
+    local.write_text(
+        f"inspector:\n  max_connections: {probe.MAX_SESSIONS_PER_PROCESS}\n", encoding="utf-8"
+    )
+    cfg = load_config(tmp_path)
+    assert cfg.inspector.max_connections == probe.MAX_SESSIONS_PER_PROCESS
+    FakeRegistry.instances.clear()
+    monkeypatch.setattr(sessions, "SessionRegistry", FakeRegistry)
+    try:
+        with runtime.config_scope(cfg):
+            assert runtime.inspector_sessions().max_connections == probe.MAX_SESSIONS_PER_PROCESS
+            assert runtime.inspector_sessions() is FakeRegistry.instances[0]
+        with runtime.config_scope(
+            replace(cfg, inspector=replace(cfg.inspector, max_connections=2))
+        ):
+            assert runtime.inspector_sessions().max_connections == 2
+        assert FakeRegistry.instances[0].closed
+    finally:
+        runtime.close_inspector_sessions()
 
 
 def test_defaults_and_disabled_mode_never_probe_or_create_registry(
@@ -139,10 +169,12 @@ class FakeRegistry:
         self,
         *,
         request_timeout: float,
+        max_connections: int = 4,
         redact_names: tuple[str, ...] = (),
         writes_allow: tuple[str, ...] = (),
     ) -> None:
         self.timeout = request_timeout
+        self.max_connections = max_connections
         self.redact_names = redact_names
         self.writes_allow = writes_allow
         self.attempts = 0

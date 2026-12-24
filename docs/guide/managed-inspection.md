@@ -77,7 +77,7 @@ A visible irregular region may have no safe click point; unrooted handles may go
 Install in the Python environment used by WinTestKit: `pip install 'wintestkit[inspector]'`
 or `uv pip install 'wintestkit[inspector]'`. Run `wtk doctor` to check prerequisites.
 
-Before attaching, the inspector copies the launcher and agent that the target needs (its architecture and .NET runtime) outside the installed package and checks their hashes; files for other architectures and runtimes are not read. WinTestKit processes take turns: only one copies files at a time, and only one attaches to a given process at a time, so a second one waits and then reports that the inspector is already attached. The VS Code installer checks both the installed package and these copies for applications holding older inspector files and offers to close them before upgrading. If they do not close, you can choose whether to force close them.
+Before attaching, the inspector copies the launcher and agent that the target needs (its architecture and .NET runtime) outside the installed package and checks their hashes; files for other architectures and runtimes are not read. WinTestKit processes take turns: only one copies files at a time, and only one attaches to a given process at a time. Once attached, up to four of them (VS Code windows, test runs, the MCP server) can inspect the same application together, each with its own session; a fifth reports that too many are inspecting it. The plug beside a process id in the Spy and the sidebar shows how many are connected and how many can be, for example `3/4`. To change the limit, use **Debugging > Inspector connections per process** on the Project settings page, or `inspector.max_connections` in `wintestkit.local.yaml`. Each WinTestKit process checks its own project's limit when it connects, so lowering it disconnects nothing. Their work takes turns on the application's UI thread, so a getter that hangs makes that thread unavailable to all of them. An application that loaded the inspector of an older WinTestKit version allows one session at a time until it restarts. The VS Code installer checks both the installed package and these copies for applications holding older inspector files and offers to close them before upgrading. If they do not close, you can choose whether to force close them.
 Configure shared defaults in `wintestkit.yaml` and machine-specific overrides in
 `wintestkit.local.yaml`:
 
@@ -96,6 +96,7 @@ inspector:
 | `inspector.attach` | `on-launch` | `manual`, `on-demand`, or `on-launch` |
 | `inspector.attach_timeout` | `10.0` | Positive seconds, at most 10 |
 | `inspector.request_timeout` | `2.0` | Positive seconds, at most 2 |
+| `inspector.max_connections` | `4` | Whole number from 1 to 16 |
 | `inspector.redact_names` | `[]` | At most 32 nonempty names, each at most 128 Unicode characters |
 
 Redaction names from configuration layers are additive. There are no inspector environment
@@ -110,7 +111,8 @@ Set `attach: on-demand` to attach on the first managed query, `enabled: false` t
 inspection, or `attach: manual` to require explicit attachment.
 Review that authorization with your team. Spy requires workspace trust. It attaches automatically
 when you expand a WPF window belonging to the configured app under test: an app launched by
-WinTestKit, or the executable identified by the workspace's attach settings. Other applications
+WinTestKit, the executable identified by the workspace's attach settings, or one of its
+[companion processes](running-tests.md#companion-processes). Other applications
 require consent once per process run; cancelling leaves the window waiting for attachment.
 
 Attaching loads a small inspector into the application so Spy can show WPF types, `x:Name`,
@@ -533,7 +535,7 @@ For help investigating an error, [save and review local diagnostics](diagnostics
 | `bootstrapRejected` | Retry the attachment; restart the application if it continues to fail. |
 | `agentNotStarted` | Restart the application and retry; run `wtk doctor --agent` if needed. |
 | `agentVersionMismatch` | Restart the target after upgrading, then attach again. |
-| `alreadyAttached` | Another WinTestKit session owns the agent; close that session or restart the application. |
+| `alreadyAttached` | As many WinTestKit sessions as `inspector.max_connections` allows are inspecting the application already, or it runs an older WinTestKit version's inspector, which takes one session at a time. Close another session, raise the limit, or restart the application if its inspector is older. |
 | `inspectorDisabled` | Set `inspector.enabled: true` in `wintestkit.yaml`. |
 | `notAttached` | Explicitly attach to the target. |
 | `attachFailed` | Check target compatibility, permissions and `wtk doctor`. |

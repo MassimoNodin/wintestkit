@@ -19,6 +19,8 @@ export interface PreferenceValues {
   "spy.readGettersWithoutAsking": boolean;
   "spy.showTemplateParts": boolean;
   "spy.showParentBoxes": boolean;
+  "spy.showPageBoxes": boolean;
+  "spy.pageBoxesColor": string;
   "spy.showRefreshCounts": boolean;
   "spy.bringWindowToFront": boolean;
   "spy.markDefinedObjects": boolean;
@@ -41,6 +43,8 @@ export const PREFERENCE_DEFAULTS: Readonly<PreferenceValues> = {
   "spy.readGettersWithoutAsking": false,
   "spy.showTemplateParts": false,
   "spy.showParentBoxes": false,
+  "spy.showPageBoxes": false,
+  "spy.pageBoxesColor": "#ff0000",
   "spy.showRefreshCounts": false,
   "spy.bringWindowToFront": false,
   "spy.markDefinedObjects": true,
@@ -101,14 +105,17 @@ export function splitRunArgs(args: readonly string[]): {
 }
 const labels: Partial<Record<PreferenceKey, string>> = {
   "reports.openOnFailure": "Open reports on failure",
-  "spy.readGettersWithoutAsking": "Reading getters without asking",
+  "spy.readGettersWithoutAsking": "Reading property values without asking",
   "spy.showTemplateParts": "Show template parts",
   "spy.showParentBoxes": "Show parent boxes",
+  "spy.showPageBoxes": "Show page boxes",
   "spy.showRefreshCounts": "Show refresh counts",
   "spy.bringWindowToFront": "Bring window to front",
   "spy.markDefinedObjects": "Mark defined objects",
   "pytestPrompt.dontAsk": "Don't ask again",
 };
+/** Only one kind of boxes is on at a time: turning one on turns the other off. */
+const BOXES = ["spy.showParentBoxes", "spy.showPageBoxes"] as const;
 /** Return a validation error for an invalid preference value. */
 export function validatePreference(
   key: PreferenceKey,
@@ -149,6 +156,10 @@ export function validatePreference(
       (!value || path.isAbsolute(value) || path.win32.isAbsolute(value))
       ? undefined
       : "Trace file must be an absolute path or empty.";
+  if (key === "spy.pageBoxesColor")
+    return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
+      ? undefined
+      : "The color of the page boxes must look like #ff0000.";
   return typeof value === "boolean"
     ? undefined
     : `${labels[key] ?? key} must be on or off.`;
@@ -216,6 +227,9 @@ export class Preferences implements vscode.Disposable {
         Array.isArray(value) ? [...value] : value,
       ),
     );
+    if (value === true && BOXES.some((boxes) => boxes === key))
+      for (const other of BOXES)
+        if (other !== key && this.get(other)) await this.set(other, false);
   }
   async reset(key: PreferenceKey): Promise<void> {
     const scope = this.scopeOf(key);

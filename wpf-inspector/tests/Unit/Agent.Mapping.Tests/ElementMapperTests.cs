@@ -336,6 +336,33 @@ namespace WinTestKit.Inspector.Agent.Mapping.Tests
         }
 
         [Fact]
+        public async Task PeersBelowAWindowAreFoundWithoutWalkingItsVisuals()
+        {
+            using (var fixture = new MappingWindow(8))
+            {
+                await fixture.Thread.Dispatcher.InvokeAsync(() =>
+                {
+                    for (int index = 0; index < 60; index++) fixture.Panel.Children.Add(new Border { Child = new Border() });
+                }).Task;
+                var ids = await MappingWindow.ReadUia(fixture.Handle);
+                var walker = new TreeWalker(fixture.Executor, 60);
+                var mapper = new ElementMapper(fixture.Executor, new PeerRuntimeIdAdapter(), fixture.Registry, walker);
+                Assert.Same(fixture.Buttons[5], fixture.Target(await mapper.Resolve(ids["selection-5"], null)));
+                var batch = await mapper.ResolveBatch(new[]
+                {
+                    new CandidateRequest(ids["selection-7"], null),
+                    new CandidateRequest(ids["window"], fixture.Handle.ToInt64())
+                });
+                Assert.Same(fixture.Buttons[7], fixture.Target(batch[0]));
+                Assert.Same(fixture.Window, fixture.Target(batch[1]));
+                Assert.Equal(0, walker.TraversalCount);
+                // An ID that no window peer has is still searched for in the whole tree.
+                Assert.Equal(MappingStatus.LimitExceeded, (await mapper.Resolve(new[] { int.MinValue }, null)).Status);
+                Assert.Equal(1, walker.TraversalCount);
+            }
+        }
+
+        [Fact]
         public async Task RuntimeIdUnavailableOrAdapterFailureIsUnsupported()
         {
             var adapter = new TestAdapter { Read = peer => null };

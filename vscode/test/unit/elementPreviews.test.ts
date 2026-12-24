@@ -147,7 +147,7 @@ describe("element capture hovers", () => {
     expect(result.value).toContain("**Saved** \u00b7 25 min ago");
     expect(result.value.indexOf("**Saved**")).toBeLessThan(result.value.indexOf("<img"));
     expect(result.value).toContain("Open full image");
-    expect(result.value).toContain("Show app context");
+    expect(result.value).toContain("Show in window");
     expect(result.isTrusted).toEqual({ enabledCommands: ["wintestkit.openElementCapture"] });
     expect(mocks.read).toHaveBeenCalledWith("C:/project", located.element.id);
     expect(mocks.definitions).not.toHaveBeenCalled();
@@ -211,7 +211,7 @@ describe("element capture hovers", () => {
     const value = content(await hover()).value;
     expect(value).toContain(preview.cropDataUrl);
     expect(openLinks(value)).toEqual([{ label: "Open full image", view: "element" }]);
-    expect(value).not.toContain("Show app context");
+    expect(value).not.toContain("Show in window");
     expect(await provider.treeCapture(file, "Login.submit")).toEqual({
       qualname: "Login.submit", image: preview.cropDataUrl, width: 640, height: 200,
       contextImage: undefined, age: "25 min ago",

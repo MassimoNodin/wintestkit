@@ -31,10 +31,13 @@ from wintestkit.discovery import (
     Source,
     Workspace,
     assigned_name,
+    collector_paused,
     element_entries,
     flow_entries,
     load_workspace,
     scanned_files,
+    source_text,
+    walk,
 )
 from wintestkit.envelope import Diagnostic, Severity, Truncation
 from wintestkit.inventory.model import (
@@ -55,7 +58,12 @@ from wintestkit.inventory.model import (
 
 __all__ = ["DEFAULT_PATH_BUDGET", "build_inventory", "source_revision"]
 
+#: The most paths listed for one page. It stops composition that multiplies (components that mount
+#: components), so it is counted per page: a project may have any number of ordinary pages.
 DEFAULT_PATH_BUDGET = 10_000
+#: The most paths of a whole project, as a multiple of the page budget: one for every this many
+#: pages. It bounds a project in which every page multiplies.
+_PAGES_PER_BUDGET = 10
 
 _PROPERTY_DECORATORS = ("property", "cached_property", "functools.cached_property")
 _CONFIG_FILES = (
@@ -174,16 +182,15 @@ def source_revision(root: Path, overrides: Mapping[Path, str] | None = None) -> 
     root = root.resolve()
     digest = hashlib.sha1(usedforsecurity=False)
     contents = {path.resolve(): text for path, text in (overrides or {}).items()}
-    for path in scanned_files(root):
-        resolved = path.resolve()
-        if resolved in contents:
+    skip = len(str(root))
+    for path in scanned_files(root):  # resolved paths below the root
+        if contents and path in contents:
             continue
         try:
             stat = path.stat()
         except OSError:
             continue
-        rel = resolved.relative_to(root).as_posix()
-        digest.update(f"{rel}\0{stat.st_mtime_ns}\0{stat.st_size}\n".encode())
+        digest.update(f"{str(path)[skip:]}\0{stat.st_mtime_ns}\0{stat.st_size}\n".encode())
     for name in _CONFIG_FILES:
         try:
             stat = (root / name).stat()
@@ -267,7 +274,7 @@ def first_line(text: str | None) -> str | None:
 
 
 def _decorator_names(function: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, ...]:
-    return tuple(ast.unparse(decorator) for decorator in function.decorator_list)
+    return tuple(source_text(decorator) for decorator in function.decorator_list)
 
 
 def _is_property_like(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
@@ -288,7 +295,7 @@ def parameters_of(
     found: list[Parameter] = []
 
     def annotation(argument: ast.arg) -> str | None:
-        return ast.unparse(argument.annotation) if argument.annotation is not None else None
+        return source_text(argument.annotation) if argument.annotation is not None else None
 
     for position, (argument, default) in enumerate(zip(positional, defaults, strict=True)):
         if skip_first and position == 0:
@@ -301,7 +308,7 @@ def parameters_of(
                 argument.arg,
                 kind,
                 annotation(argument),
-                ast.unparse(default) if default is not None else None,
+                source_text(default) if default is not None else None,
                 default is None,
             )
         )
@@ -315,7 +322,7 @@ def parameters_of(
                 argument.arg,
                 "keyword-only",
                 annotation(argument),
-                ast.unparse(default) if default is not None else None,
+                source_text(default) if default is not None else None,
                 default is None,
             )
         )
@@ -350,6 +357,10 @@ class Builder:
         self.complete = True
         self.truncated: Truncation | None = None
         self.paths_used = 0
+        #: Paths this page may still add (``path_budget`` again for each page).
+        self.page_left = path_budget
+        self.page_stopped = False
+        self.total_budget = path_budget
         self.classes: dict[int, Cls] = {}
         self.live: dict[str, Cls] = {}
         self.definitions: dict[str, Definition] = {}
@@ -444,7 +455,7 @@ class Builder:
         def conditional(statement: ast.stmt) -> None:
             names: list[str] = []
             has_call = False
-            for node in ast.walk(statement):
+            for node in walk(statement):
                 if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
                     names.append(node.id)
                 elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
@@ -477,7 +488,7 @@ class Builder:
                 if name is None or value is None:
                     if isinstance(statement, ast.Assign):
                         for target in statement.targets:
-                            for node in ast.walk(target):
+                            for node in walk(target):
                                 if isinstance(node, ast.Name):
                                     other(node.id)
                         if cls.is_page and isinstance(statement.value, ast.Call):
@@ -759,23 +770,37 @@ class Builder:
 
     # -- walking --------------------------------------------------------------------------------
 
-    def _spend(self) -> bool:
-        """Count one produced path; ``False`` once the budget is used up."""
-        if self.paths_used >= self.path_budget:
-            if self.truncated is None:
-                self.truncated = Truncation("path-budget", self.path_budget)
-                self.diagnose(
-                    "path-budget",
-                    f"Stopped after {self.path_budget} paths; the inventory lists only what was "
-                    "reached before that.",
-                    incomplete=True,
-                )
-            return False
-        self.paths_used += 1
-        return True
+    def _spend(self, page: Cls) -> bool:
+        """Count one produced path; ``False`` once the page's or the project's budget is used up."""
+        if self.page_left > 0 and self.paths_used < self.total_budget:
+            self.page_left -= 1
+            self.paths_used += 1
+            return True
+        self.page_stopped = True
+        if self.paths_used >= self.total_budget:
+            self.truncated = Truncation("path-budget", self.total_budget)
+            self.diagnose(
+                "path-budget",
+                f"Stopped after {self.total_budget} paths in the project; the inventory lists "
+                "only what was reached before that.",
+                incomplete=True,
+            )
+        else:
+            self.truncated = self.truncated or Truncation("path-budget", self.path_budget)
+            self.diagnose(
+                "path-budget",
+                f"{page.info.qualname} has more than {self.path_budget} paths; the rest of them "
+                "are not listed.",
+                source=page.info.source,
+                node=page.info.node,
+                incomplete=True,
+            )
+        return False
 
     def walk(self, root: Cls, bindings: list[Binding], intents: list[IntentBinding]) -> None:
         """Every accessible path from ``root`` to an element, window or public method."""
+        self.page_left = self.path_budget
+        self.page_stopped = False
         frame = _Frame(root, "", None, None, (root.id,))
         self._expand(frame, root, (root,), bindings, intents)
 
@@ -794,7 +819,7 @@ class Builder:
         if override is not None and (class_root is None or class_root.kind != "element"):
             self._emit_mount_root(frame, page, bindings)
         for name, member in members.items():
-            if self.truncated is not None:
+            if self.page_stopped:
                 return
             if member.kind in _ELEMENT_KINDS and member.entry is not None:
                 self._emit_element(frame, page, prefix + name, member, bindings)
@@ -826,7 +851,7 @@ class Builder:
 
     def _emit_mount_root(self, frame: _Frame, page: Cls, bindings: list[Binding]) -> None:
         assert frame.mount is not None
-        if not self._spend():
+        if not self._spend(page):
             return
         definition_id = self.define_mount_root(frame.mount)
         definition = self.definitions[definition_id]
@@ -870,7 +895,7 @@ class Builder:
     ) -> None:
         entry = member.entry
         assert entry is not None
-        if not self._spend():
+        if not self._spend(page):
             return
         mount = frame.mount.mount if frame.mount else None
         is_root = member.name == "root" and member.kind == "element"
@@ -976,7 +1001,7 @@ class Builder:
             owner_id=member.owner.id,
             name=member.name,
             parameters=parameters_of(function, skip_first="staticmethod" not in decorators),
-            returns=ast.unparse(function.returns) if function.returns is not None else None,
+            returns=source_text(function.returns) if function.returns is not None else None,
             summary=first_line(ast.get_docstring(function)),
             source=self.source_ref(source, source.range_of(function), source.name_range(function)),
             is_async=isinstance(function, ast.AsyncFunctionDef),
@@ -990,7 +1015,7 @@ class Builder:
         self, frame: _Frame, page: Cls, path: str, member: Member, intents: list[IntentBinding]
     ) -> None:
         intent = self.intent_for(member)
-        if intent is None or not self._spend():
+        if intent is None or not self._spend(page):
             return
         origin: Literal["declared", "inherited", "mounted", "overridden"]
         if frame.path:
@@ -1065,6 +1090,7 @@ def _sorted_diagnostics(items: list[Diagnostic]) -> tuple[Diagnostic, ...]:
     return tuple(sorted(items, key=key))
 
 
+@collector_paused()
 def build_inventory(
     root: Path,
     *,
@@ -1076,8 +1102,9 @@ def build_inventory(
     Pure ``ast`` analysis: no project module is imported and no decorator, default value,
     computed property or factory is executed, so it is safe on untrusted code and needs no
     application. ``overrides`` maps absolute paths to unsaved editor contents. ``path_budget``
-    caps how many (page, path) pairs are produced; when it is hit the result is incomplete and
-    says so in ``truncated`` and the diagnostics.
+    caps how many paths one page lists (and, times a tenth of the pages, how many the project
+    does); when it is hit the result is incomplete and says so in ``truncated`` and the
+    diagnostics.
 
     The result never claims what it did not see: a file that does not parse, a base class that
     is not in the project or a budget leaves ``complete`` false and adds a diagnostic, while
@@ -1113,6 +1140,7 @@ def build_inventory(
             if member.kind == "mount" and member.mount is not None:
                 mounted.add(id(member.mount.child))
     pages_by_id = sorted(top_pages, key=lambda c: (c.info.source.rel, c.info.qualname))
+    builder.total_budget = path_budget * max(1, len(pages_by_id) // _PAGES_PER_BUDGET)
 
     relevant: dict[int, Cls] = {}
     for cls in pages_by_id:

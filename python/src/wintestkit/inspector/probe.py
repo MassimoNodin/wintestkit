@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import os
 import re
+import time
 from ctypes import wintypes
 from functools import lru_cache
 from pathlib import PureWindowsPath
@@ -82,6 +83,8 @@ def _libraries() -> tuple[Any, Any]:
     kernel.LocalFree.restype = wintypes.HANDLE
     kernel.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
     kernel.OpenMutexW.restype = wintypes.HANDLE
+    kernel.OpenSemaphoreW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.OpenSemaphoreW.restype = wintypes.HANDLE
     security.OpenProcessToken.argtypes = [
         wintypes.HANDLE,
         wintypes.DWORD,
@@ -220,17 +223,21 @@ def controller_supported() -> bool:
         kernel.CloseHandle(handle)
 
 
+#: Windows can't list the modules of an application while it loads one, which it still does for a
+#: while after its first window shows: ERROR_BAD_LENGTH and ERROR_PARTIAL_COPY.
+_LOADING_MODULES = (24, 299)
+_MODULES_SECONDS = 2.0
+
+
 def _modules(pid: int) -> tuple[str, ...]:
     kernel, _ = _libraries()
-    snapshot: Any = None
-    for _ in range(3):
-        snapshot = kernel.CreateToolhelp32Snapshot(0x18, pid)
-        if snapshot != _INVALID:
-            break
-        if ctypes.get_last_error() != 24:
-            raise _failure("enumerate target modules", exited=True)
-    if snapshot == _INVALID:
-        raise _failure("enumerate target modules", exited=True)
+    deadline = time.monotonic() + _MODULES_SECONDS
+    while (snapshot := kernel.CreateToolhelp32Snapshot(0x18, pid)) == _INVALID:
+        failure = _failure("enumerate target modules", exited=True)
+        if ctypes.get_last_error() not in _LOADING_MODULES or time.monotonic() >= deadline:
+            raise failure
+        current_identity(pid)  # says so when the application closed in the meantime
+        time.sleep(0.005)
     try:
         entry = _ModuleEntry()
         entry.size = ctypes.sizeof(entry)
@@ -486,9 +493,26 @@ def identify(pid: int) -> ProcessFacts:
         kernel.CloseHandle(handle)
 
 
+MAX_SESSIONS_PER_PROCESS = 16
+"""How many sessions one agent can run at once (``ProtocolLimits.MaxSessionsPerProcess``).
+
+``inspector.max_connections`` sets how many WinTestKit lets in, up to this.
+"""
+
+AgentOccupancy = Literal["free", "shared", "full", "exclusive"]
+
+_SYNCHRONIZE = 0x00100000
+_SEMAPHORE_QUERY_STATE = 0x0001
+
+
 def agent_active(pid: int) -> bool:
+    """Whether any inspector session is running in ``pid``.
+
+    Every agent keeps this name open while one of its sessions runs: older agents as the lock of
+    their only session, current ones as a marker beside their session slots.
+    """
     kernel, _ = _libraries()
-    handle = kernel.OpenMutexW(0x00100000, False, f"Local\\WinTestKit.Inspector.Agent.{pid}")
+    handle = kernel.OpenMutexW(_SYNCHRONIZE, False, f"Local\\WinTestKit.Inspector.Agent.{pid}")
     if handle:
         kernel.CloseHandle(handle)
         return True
@@ -498,3 +522,66 @@ def agent_active(pid: int) -> bool:
     if error == 5:
         return True
     raise _failure("check inspector session")
+
+
+def agent_occupancy(pid: int, limit: int) -> AgentOccupancy:
+    """Whether another session may start in ``pid``, where at most ``limit`` are wanted.
+
+    ``free``: no session is running. ``shared``: sessions are running and there is room for more.
+    ``full``: ``limit`` sessions are running, or as many as the agent itself takes.
+    ``exclusive``: an older agent, which runs one session at a time, has one running.
+
+    Call it while holding the process's attach lock: agents only start sessions during an attach, so
+    the answer still holds when this one starts.
+    """
+    count, maximum = agent_sessions(pid)
+    if not maximum:
+        return "free"
+    if maximum == 1:
+        return "exclusive"
+    return "full" if count >= min(limit, maximum) else "shared"
+
+
+class _SemaphoreCounts(ctypes.Structure):
+    _fields_ = [("current", wintypes.LONG), ("maximum", wintypes.LONG)]
+
+
+@lru_cache(maxsize=1)
+def _query_semaphore() -> Any:
+    query = ctypes.WinDLL("ntdll").NtQuerySemaphore
+    query.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.ULONG,
+        ctypes.POINTER(wintypes.ULONG),
+    ]
+    query.restype = wintypes.LONG
+    return query
+
+
+def agent_sessions(pid: int) -> tuple[int, int]:
+    """How many inspector sessions run in ``pid``, and how many its agent runs at most.
+
+    Each WinTestKit process inspecting ``pid`` (a VS Code window, a test run, an MCP server) holds
+    one session. ``(0, 0)`` when no agent has a session there. An older agent, which runs one
+    session at a time, and one whose slots can't be read count as ``(1, 1)``.
+
+    This only reads the slots, so it can be asked at any time.
+    """
+    kernel, _ = _libraries()
+    handle = kernel.OpenSemaphoreW(
+        _SEMAPHORE_QUERY_STATE, False, f"Local\\WinTestKit.Inspector.Sessions.{pid}"
+    )
+    if handle:
+        try:
+            counts = _SemaphoreCounts()
+            size = ctypes.sizeof(counts)
+            if _query_semaphore()(handle, 0, ctypes.byref(counts), size, None) == 0:
+                return counts.maximum - counts.current, counts.maximum
+        finally:
+            kernel.CloseHandle(handle)
+    # 5: it exists, but can't be read. 6: the name belongs to an object that isn't a semaphore.
+    elif ctypes.get_last_error() not in (2, 5, 6):
+        raise _failure("check inspector sessions")
+    return (1, 1) if agent_active(pid) else (0, 0)

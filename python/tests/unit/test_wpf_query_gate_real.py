@@ -1640,7 +1640,7 @@ def test_busy_dispatcher_state_and_wait(owned, backend):
 @pytest.mark.parametrize("mode", ["pattern", "mouse"])
 @pytest.mark.parametrize("backend", ["uia", "auto"])
 def test_ensure_visible_scrolled(owned, backend, mode):
-    from wintestkit.engine.actions import ensure_visible
+    from wintestkit.engine.actions import _in_view, ensure_visible
 
     scope, path = owned
     with runtime.config_scope(replace(config(path, "agent"), backend=backend, input_mode=mode)):
@@ -1649,6 +1649,8 @@ def test_ensure_visible_scrolled(owned, backend, mode):
         assert target.as_live().is_offscreen == (backend == "auto")
         ensure_visible(target)
         assert not target.as_live().is_offscreen
+        if backend == "uia":
+            assert _in_view(target.as_live())
 
 
 @pytest.mark.parametrize("mode", ["pattern", "mouse"])
@@ -1938,3 +1940,64 @@ def test_live_getter_error_message(owned):
         assert value.status == "exception"
         assert value.error_message == "fixture exception"
         print("Live getter message:", value.error_message)
+
+
+def test_every_wheel_click_scrolls_large_content_one_step(owned):
+    """WPF scrolls one step for a wheel event, however many clicks the event stands for."""
+    from wintestkit.engine import actions, waits
+    from wintestkit.uia import patterns
+    from wintestkit.uia.constants import TreeScope
+
+    scope, path = owned
+    with runtime.config_scope(replace(config(path, "agent"), backend="uia")):
+        window = waits.wait_until(
+            lambda: next((w for w in scope.app.top_level_windows() if w.name == "Large"), None),
+            10,
+            description="the large window",
+        ).as_live()
+        viewer = next(
+            child
+            for child in window.find_all(TreeScope.Children)
+            if patterns.has_pattern(child, "Scroll")
+        )
+
+        def scrolled(clicks: int) -> float:
+            """How far these clicks scroll, once the content stands still."""
+            before = patterns.scroll_percent(viewer)[1]
+            actions.scroll(viewer, clicks)
+            readings = [before]
+
+            def rest() -> bool | None:
+                readings.append(patterns.scroll_percent(viewer)[1])
+                return True if readings[-1] != before and readings[-1] == readings[-2] else None
+
+            waits.wait_until(rest, 5, description="the scroll")
+            return readings[-1] - before
+
+        step = scrolled(-1)
+        assert step > 0
+        assert scrolled(-4) == pytest.approx(4 * step)
+        assert scrolled(2) == pytest.approx(-2 * step)
+
+
+def test_a_scrolled_out_button_is_clicked_over_ui_automation(owned):
+    """WPF reports the button as on screen, so the click used to land on what is there."""
+    from wintestkit.engine import actions
+    from wintestkit.expect import expect
+    from wintestkit.model import Element, Page
+
+    scope, path = owned
+
+    class FixturePage(Page):
+        button = Element("AutomationId", "FancyAutomationId")
+        effect = Element("AutomationId", "ActionEffect")
+        last = Element("AutomationId", "RichText")
+
+    page = FixturePage(scope.app)
+    with runtime.config_scope(replace(config(path, "agent"), backend="uia")):
+        page.last.scroll_into_view()
+        button = page.button.resolve()
+        assert not button.is_offscreen and not actions._in_view(button)
+        page.button.click(mode="mouse")
+        assert actions._in_view(button)
+        expect(page.effect, timeout=5).to_have_text("Clicked 1")

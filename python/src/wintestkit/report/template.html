@@ -231,7 +231,8 @@ h1,h2,h3,p{margin:0}
 
 .detail{container-type:inline-size}
 .detail .tabs{flex:none;padding:8px 12px;border-bottom:1px solid var(--border)}
-@container (max-width:430px){.detail .tabs .seg button:not([aria-selected="true"]) .lbl{display:none}.detail .tabs .seg button{flex:1 1 auto}}
+/* Too narrow for icons and names: the names stay, on two lines if they must. */
+@container (max-width:430px){.detail .tabs .seg .ci,.detail .tabs .seg .wide{display:none}.detail .tabs .seg{flex-wrap:wrap}.detail .tabs .seg button{flex:1 1 auto;min-width:max-content;padding:4px 5px;font-size:12px}}
 .dbody{flex:1;min-height:0;overflow:auto;padding:12px}
 .dbody>*+*{margin-top:12px}
 .dbody.fill{display:flex;flex-direction:column;gap:8px}
@@ -288,7 +289,10 @@ h1,h2,h3,p{margin:0}
 details.full summary{cursor:pointer;color:var(--muted);font-size:12px}
 details.full pre{margin:6px 0 0;padding:8px 10px;border-radius:4px;background:var(--code);font-family:var(--mono);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
 
-/* matches tab */
+/* candidates tab, or matches after an ambiguous lookup */
+.none-close b{font-weight:600}
+.none-close p{margin:3px 0 0;font-size:12px;color:var(--muted)}
+.cand .aid{margin-left:auto;padding-left:8px;color:var(--muted);font-size:12px;white-space:nowrap}
 .cands{display:flex;flex-direction:column;gap:8px}
 .cand{border:1px solid var(--border);border-radius:4px;overflow:hidden}
 .cand.on{border-color:var(--focus);box-shadow:0 0 0 1px var(--focus)}
@@ -478,7 +482,7 @@ function tablistKeys(event){if(event.defaultPrevented)return;const tabs=[...even
   const next={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:tabs.length-1}[event.key];if(next==null)return;event.preventDefault();const tab=tabs[(next+tabs.length)%tabs.length];tab.focus();tab.click()}
 function tablist(label,items,cls='seg'){
   return el('div',{class:cls,role:'tablist','aria-label':label,onkeydown:tablistKeys},...items.map(item=>el('button',{type:'button',role:'tab','aria-selected':String(!!item.on),tabindex:item.on?'0':'-1',
-    'aria-disabled':item.why?'true':null,title:item.why||item.title||null,'data-k':item.k,onclick:item.onclick},item.icon?ic(item.icon):null,el('span',{class:'lbl',text:item.label}),item.count!=null?el('span',{class:'ct',text:item.count}):null)))}
+    'aria-disabled':item.why?'true':null,title:item.why||item.title||null,'data-k':item.k,onclick:item.onclick},item.icon?ic(item.icon):null,el('span',{class:'lbl'},item.wide?el('span',{class:'wide',text:item.wide}):null,item.label),item.count!=null?el('span',{class:'ct',text:item.count}):null)))}
 
 /* ---------- run data ---------- */
 const DATA=JSON.parse(document.getElementById('wtk-data').textContent);
@@ -749,7 +753,7 @@ const AUDITS=TESTS.flatMap(test=>test.audits.map(item=>({...item,test})));
 const hasOutput=test=>Object.values(test.out).some(lines=>lines.length);
 
 /* ---------- state and the address bar ---------- */
-const st={view:'overview',sel:null,step:0,tab:'summary',listTest:true,listOverview:false,narrow:false,collapsed:new Set(),q:'',folded:new Set(),cand:0,
+const st={view:'overview',sel:null,step:0,tab:'summary',listTest:true,listOverview:false,narrow:false,collapsed:new Set(),q:'',folded:new Set(),cand:null,
   treeKind:null,treeSel:null,treeQ:'',treeOpen:new Map(),revealTree:false,treeReveal:null,outKind:null,at:0,pos:0,playing:null,speed:1,spacing:'time',showActs:true,slowActs:true,stepsW:null,stepsH:null};
 const byId=id=>TEST_BY_ID.get(id);
 const cur=()=>byId(st.sel);
@@ -774,13 +778,13 @@ function writeHash(){const p=new URLSearchParams();
 const listOpen=()=>st.view==='overview'?st.listOverview:st.listTest;
 function unfoldTo(test,index){let changed=false;for(let up=test.steps[index]?.up,guard=0;up!=null&&guard<64;up=test.steps[up].up,guard++)if(st.folded.delete(up))changed=true;return changed}
 function openTest(id,{step,tab}={}){const test=byId(id);if(!test)return;stopPlay();
-  if(!(st.view==='test'&&st.sel===id)){st.cand=0;st.treeSel=null;st.treeQ='';st.treeKind=null;st.outKind=null;st.folded=new Set()}
+  if(!(st.view==='test'&&st.sel===id)){st.cand=null;st.treeSel=null;st.treeQ='';st.treeKind=null;st.outKind=null;st.folded=new Set()}
   st.view='test';st.sel=id;st.step=step??defaultStep(test);st.tab=tab||'summary';unfoldTo(test,st.step);st.at=replayTimeFor(test,st.step);
   if(st.narrow)st.listTest=false;
   render({focus:'step-'+st.step,resetScroll:true})}
 function goOverview(){stopPlay();st.view='overview';if(st.narrow)st.listOverview=false;render({focus:'l-ov'})}
 function selectStep(index,{focus=true}={}){const test=cur();if(!test?.steps[index])return;stopPlay();
-  st.step=index;st.cand=0;if(st.tab==='replay')st.at=replayTimeFor(test,index);
+  st.step=index;st.cand=null;if(st.tab==='replay')st.at=replayTimeFor(test,index);
   if(unfoldTo(test,index))return render({focus:focus?'step-'+index:null,resetScroll:st.tab!=='replay'});
   markSteps();refreshDetail({focus:focus?'step-'+index:null,resetScroll:st.tab!=='replay'})}
 function setTab(key){if(st.tab===key)return;const test=cur();stopPlay();st.tab=key;if(key==='replay')st.at=replayTimeFor(test,st.step);refreshDetail({focus:'tab-'+key,resetScroll:true})}
@@ -928,17 +932,22 @@ function dragSplit(event){const split=$('#split'),rect=split.getBoundingClientRe
   bar.addEventListener('pointermove',move);bar.addEventListener('pointerup',up)}
 
 /* ---------- step detail ---------- */
-const TABS=[['summary','Summary','info'],['matches','Matches','target'],['tree','UI Tree','list-tree'],['output','Output','output'],['replay','Replay','play']];
+/* Key, name, icon and the start of the name that a narrow view leaves out. */
+const TABS=[['summary','Summary','info'],['matches','Candidates','target'],['tree','Tree','list-tree','UI '],['output','Output','output'],['replay','Replay','play']];
 const hasMatches=test=>!!(test.diagnostic&&(test.diagnostic.candidates?.length||test.diagnostic.relocations?.length));
+/* Several elements matched an ambiguous lookup; after any other failed one these are only candidates, and none may be close. */
+const isAmbiguous=test=>test.diagnostic?.kind==='ambiguous';
+const noneClose=test=>{const candidates=test.diagnostic?.candidates||[];return !isAmbiguous(test)&&candidates.length>0&&candidates.every(candidate=>!matchPercent(candidate))};
+const tabLabel=(test,key,label)=>key==='matches'&&isAmbiguous(test)?'Matches':label;
 const hasWpfTree=test=>!!test.objectsTree?.processes?.some(process=>process.roots?.length);
 const treeKinds=test=>[hasWpfTree(test)?'wpf':null,test.treeText?'uia':null].filter(Boolean);
 const failingLabel=test=>test.steps[test.failIdx]?.synthetic?'the test':'step '+(test.failIdx+1);
 /* Why a tab has nothing for this step, as [title, explanation], or null when it has something. */
 function tabReason(test,step,key){const failing=step.i===test.failIdx;
   if(key==='matches'){
-    if(test.failIdx<0)return ['No matches','Matches come from an element lookup that failed, and nothing failed in this test.'];
-    if(!failing)return ['Only the step that failed has matches',`Matches come from the element lookup that failed in ${failingLabel(test)}.`];
-    if(!hasMatches(test))return ['No element matches here',test.diagnostic?'The lookup found nothing close to your locator.':'expected' in test.error||test.error.kind==='assertion'?'A check failed here, not an element lookup.':'This failure was not an element lookup.']}
+    if(test.failIdx<0)return ['No candidates','Candidates come from an element lookup that failed, and nothing failed in this test.'];
+    if(!failing)return [isAmbiguous(test)?'Only the step that failed has matches':'Only the step that failed has candidates',`${isAmbiguous(test)?'Matches':'Candidates'} come from the element lookup that failed in ${failingLabel(test)}.`];
+    if(!hasMatches(test))return ['No candidates here',test.diagnostic?'The lookup found nothing close to your locator.':'expected' in test.error||test.error.kind==='assertion'?'A check failed here, not an element lookup.':'This failure was not an element lookup.']}
   if(key==='tree'){
     if(!treeKinds(test).length)return test.status==='failed'?['No UI tree was saved','Nothing was captured when this test failed.']:['No UI tree for a passing test','The UI tree is saved when a test fails.'];
     if(!failing&&test.failIdx>=0)return ['The UI tree belongs to the failing step',`It was saved when ${failingLabel(test)} failed.`]}
@@ -947,12 +956,12 @@ function tabReason(test,step,key){const failing=step.i===test.failIdx;
   return null}
 function detailHeading(step){return [sIcon(step.status),el('h2',{title:step.name,text:step.synthetic?'Outside any step':`Step ${step.i+1} · ${step.name}`})]}
 function detailTabs(test,step){
-  return tablist('Step detail',TABS.map(([key,label,icon])=>{const why=tabReason(test,step,key);
+  return tablist('Step detail',TABS.map(([key,label,icon,wide])=>{const why=tabReason(test,step,key);
     const count=key==='matches'&&!why?(test.diagnostic.candidates||[]).length||null:key==='output'&&step.log.length?step.log.length:null;
-    return {k:'tab-'+key,label,icon,on:st.tab===key,why:why?.[0],count,onclick:()=>setTab(key)}}))}
+    return {k:'tab-'+key,label:tabLabel(test,key,label),wide,icon,on:st.tab===key,why:why?.[0],count,onclick:()=>setTab(key)}}))}
 function renderDetail(test){const step=test.steps[st.step]||test.steps[0];
   const why=tabReason(test,step,st.tab);
-  const body=el('div',{class:'dbody'+(st.tab==='replay'&&!why?' fill':''),id:'dbody',role:'tabpanel','aria-label':TABS.find(tab=>tab[0]===st.tab)[1]});
+  const body=el('div',{class:'dbody'+(st.tab==='replay'&&!why?' fill':''),id:'dbody',role:'tabpanel','aria-label':tabLabel(test,st.tab,(TABS.find(tab=>tab[0]===st.tab)[3]||'')+TABS.find(tab=>tab[0]===st.tab)[1])});
   if(why)body.append(el('div',{class:'unavailable'},ic('info'),el('div',{},el('b',{text:why[0]}),why[1])));
   else ({summary:summaryTab,matches:matchesTab,tree:treeTab,output:outputTab,replay:replayTab})[st.tab](test,step,body);
   return el('section',{class:'pane detail',id:'detail','aria-label':'Step detail'},el('div',{class:'pane-heading',id:'dhead'},detailHeading(step)),el('div',{class:'tabs',id:'dtabs'},detailTabs(test,step)),body)}
@@ -982,8 +991,10 @@ function summaryTab(test,step,body){
     for(const[label,value]of summary.facts){
       if(label==='Hint'&&matches)continue;
       if(label==='Closest'){const best=value,tied=candidates.filter(c=>matchPercent(c)===matchPercent(best)).length,node=treeNodeFor(test,best);
+        if(noneClose(test)){rows.push(el('dt',{text:label}),el('dd',{class:'closest-line'},el('span',{text:'None is close to your locator'}),
+          el('span',{class:'links'},el('button',{class:'link',type:'button',onclick:()=>setTab('matches')},candidates.length>1?`See all ${candidates.length} candidates`:'See the candidate'))));continue}
         rows.push(el('dt',{text:label}),el('dd',{class:'closest-line'},el('span',{},el('span',{class:'mono closest',text:describeCandidate(best)}),differsText(best),tied>1?el('span',{class:'tie',text:` · tied with ${tied-1} more`}):null),
-          el('span',{class:'links'},matches?el('button',{class:'link',type:'button',onclick:()=>setTab('matches')},candidates.length>1?`Compare all ${candidates.length} matches`:'Compare with your locator'):null,
+          el('span',{class:'links'},matches?el('button',{class:'link',type:'button',onclick:()=>setTab('matches')},candidates.length>1?`Compare all ${candidates.length} candidates`:'Compare with your locator'):null,
             node?el('button',{class:'link',type:'button',onclick:()=>showInTree(test,node)},'Show in UI tree'):null)));continue}
       if(label==='Matched'){const count=test.diagnostic.matchCount||value.length,named=value.slice(0,5).map(c=>c.info?.automationId?'#'+c.info.automationId:describeCandidate(c));
         rows.push(el('dt',{text:label}),el('dd',{class:'closest-line'},el('span',{},`${plural(count,'element')}: `,el('span',{class:'mono',text:named.join(', ')+(count>named.length?', …':'')})),
@@ -1012,25 +1023,34 @@ function summaryTab(test,step,body){
 
 /* ---------- matches ---------- */
 const matchPercent=candidate=>{const score=Number(candidate?.score)||0,misses=(candidate?.mismatches||[]).length;return Math.max(0,Math.min(100,Math.round(score/Math.max(1,score+misses)*100)))};
+/* What no searched element had, when not one of them met any part of the locator; only that nothing matches when a value could not be read or the search stopped at its 200-element limit. */
+const PROPERTY_NAMES={id:'AutomationId',name:'Name',class:'ClassName',type:'control type'};
+function nothingHas(test,searched){const mismatches=test.diagnostic.candidates[0].mismatches||[];
+  if(!mismatches.length||parseInt(searched)>=200||test.diagnostic.candidates.some(candidate=>(candidate.mismatches||[]).some(mismatch=>mismatch.actual===NOT_READ)))return 'Nothing matches your locator.';
+  return 'Nothing has the '+mismatches.map(mismatch=>`${PROPERTY_NAMES[mismatch.property]||mismatch.property} ${mismatch.expected}`).join(' or the ')+'.'}
+/* Whether every candidate is of the type the locator names: `Button[...]`. */
+function sameType(test){const wanted=/^(\w+)\[/.exec(locatorLines(test.diagnostic.locator)[0]||'')?.[1];
+  return !!wanted&&test.diagnostic.candidates.every(candidate=>candidate.info?.controlType===wanted||shortType(candidate.info?.className)===wanted)}
 function matchesTab(test,step,body){const diagnostic=test.diagnostic,error=test.error,ambiguous=diagnostic.kind==='ambiguous',candidates=diagnostic.candidates||[];
   const suggestion=diagnostic.suggestion||error.suggestion,code=typeof suggestion==='string'?suggestion:suggestion?.code;
   if(diagnostic.hint||code)body.append(el('div',{class:'hint'},diagnostic.hint?el('div',{text:text(diagnostic.hint)}):null,code?el('code',{text:code}):null,
     code?el('div',{class:'acts'},el('button',{class:'btn secondary sm',type:'button',onclick:event=>copy(code,event.currentTarget)},ic('copy'),'Copy suggested locator')):null));
   if(candidates.length){const searched=test.summary.facts.find(([label])=>label==='Searched')?.[1];
-    body.append(el('p',{class:'sec',text:ambiguous?plural(diagnostic.matchCount||candidates.length,'element')+' matched':`Closest of ${searched||'the elements searched'}`}));
+    if(noneClose(test))body.append(el('div',{class:'none-close'},el('b',{text:nothingHas(test,searched)}),el('p',{text:`${searched?`${searched.replace(/\s*\(first .*\)$/,'')} searched. `:''}${sameType(test)?'These are the same type:':'These were there:'}`})));
+    else body.append(el('p',{class:'sec',text:ambiguous?plural(diagnostic.matchCount||candidates.length,'element')+' matched':`Closest of ${searched||'the elements searched'}`}));
     body.append(el('div',{class:'cands'},...candidates.map((candidate,index)=>candidateCard(test,candidate,index,ambiguous,candidates))))}
   for(const relocation of diagnostic.relocations||[])body.append(el('div',{class:'hint'},el('b',{text:'Found elsewhere'}),
     el('dl',{class:'props'},...[['Found',relocation.kind==='component_root'?'The root of its component':'The element'],['Target',relocation.target],['Window',relocation.window],['Path',relocation.path]]
       .filter(([,value])=>value).flatMap(([label,value])=>[el('dt',{text:label}),el('dd',{class:label==='Path'?'mono':null,text:text(value)})]))));
   if(error.diagnostic&&error.diagnostic!==diagnostic)body.append(el('details',{class:'full'},el('summary',{text:'The lookup it was part of'}),el('pre',{text:text(error.diagnostic.message||error.diagnostic)})))}
 function candidateCard(test,candidate,index,ambiguous,candidates){
-  const info=candidate.info||{},mismatches=candidate.mismatches||[],percent=matchPercent(candidate),on=index===st.cand;
+  const info=candidate.info||{},mismatches=candidate.mismatches||[],percent=matchPercent(candidate),plain=noneClose(test),on=index===(st.cand??(plain?-1:0));
   const norm=value=>String(value).toLowerCase().replace(/[_\s]/g,'');
   const bad=key=>mismatches.some(mismatch=>mismatch.property===key||norm(mismatch.property)===norm(key));
   const tied=!ambiguous&&candidates.filter(other=>matchPercent(other)===percent).length>1;
   const card=el('div',{class:'cand'+(on?' on':'')},el('button',{class:'mh',type:'button','aria-expanded':String(on),'data-k':'cand-'+index,onclick:()=>{st.cand=on?-1:index;refreshDetail({focus:'cand-'+index})}},
-    el('span',{class:'rank',text:index+1}),el('span',{class:'mono',text:describeCandidate(candidate)}),
-    ambiguous?null:[el('span',{class:'bar'},el('i',{style:{width:percent+'%'}})),el('span',{class:'pct',text:percent+'%'}),tied?el('span',{class:'tie',text:'tied'}):null]));
+    plain?null:el('span',{class:'rank',text:index+1}),el('span',{class:'mono',text:describeCandidate(plain?{info:{...info,automationId:''}}:candidate)}),
+    plain?el('span',{class:'aid',text:info.automationId||''}):ambiguous?null:[el('span',{class:'bar'},el('i',{style:{width:percent+'%'}})),el('span',{class:'pct',text:percent+'%'}),tied?el('span',{class:'tie',text:'tied'}):null]));
   if(!on)return card;
   /* Elements that all matched differ only where the locator did not look: their AutomationIds, when those differ. */
   const ids=candidates.map(other=>other.info?.automationId),idsDiffer=ambiguous&&ids.every(Boolean)&&new Set(ids).size===ids.length;
@@ -1063,7 +1083,7 @@ function wpfModel(test){
     else (process.roots||[]).forEach((root,index)=>add(root,0,'p'+p+'/'+index,null))});
   const visibleKey=columns.includes('Standard/Visible')?'Standard/Visible':null;
   list.forEach(node=>{node.dim=!!visibleKey&&node.values[visibleKey]===false});
-  /* Where the failed lookup searched (its #x:Name) and the closest match it reported. */
+  /* Where the failed lookup searched (its #x:Name) and the closest element it reported. */
   const diagnostic=test.diagnostic,marks=new Map(),scope=(diagnostic?.searchedIn||'').match(/#([\w.]+)/)?.[1];
   if(scope)for(const node of list)if(node.name===scope)marks.set(node.key,{kind:'scope',label:'searched here',title:'Where the failed lookup searched'});
   markCandidates(test,list,marks,wpfMatches);
@@ -1084,9 +1104,9 @@ function uiaModel(test){const list=[],byKey=new Map(),stack=[];
   const marks=new Map();markCandidates(test,list,marks,uiaMatches);
   return {kind:'uia',list,byKey,columns:[],marks,matches:uiaMatches,note:'',notCaptured:[]}}
 function markCandidates(test,list,marks,matches){const diagnostic=test.diagnostic,ambiguous=diagnostic?.kind==='ambiguous';
-  (diagnostic?.candidates||[]).forEach((candidate,index)=>{const info=candidate?.info;if(!info)return;const closest=!ambiguous&&index===0;
-    for(const node of list)if(!marks.has(node.key)&&matches(node,info))marks.set(node.key,{kind:'hit',label:closest?'closest match':'match '+(index+1),
-      title:ambiguous?'Matched your locator':closest?'Closest match to your locator':'A close match to your locator'})})}
+  (diagnostic?.candidates||[]).forEach((candidate,index)=>{const info=candidate?.info;if(!info)return;const closest=!ambiguous&&index===0&&!noneClose(test);
+    for(const node of list)if(!marks.has(node.key)&&matches(node,info))marks.set(node.key,{kind:'hit',label:ambiguous?'match '+(index+1):closest?'closest':'candidate '+(index+1),
+      title:ambiguous?'Matched your locator':closest?'Closest to your locator':'Listed on the Candidates tab'})})}
 function treeSubtitle(kind){
   return kind==='wpf'?'The app\u2019s WPF object tree when the test failed. WPFObject steps and object-tree locators search this tree.'
     :'The main window\u2019s UI Automation tree when the test failed. WPF-only objects are not in it.'}

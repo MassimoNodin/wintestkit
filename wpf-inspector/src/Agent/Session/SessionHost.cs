@@ -28,14 +28,28 @@ namespace WinTestKit.Inspector.Agent.Session
             this.settings = BootstrapSettings.FromJson(settings.ToJson()); this.factory = factory; this.verifier = verifier ?? new ClientIdentityVerifier();
         }
 
+        /// <summary>
+        /// The per-process semaphore whose slots live sessions hold. While it exists the loaded agent
+        /// accepts more sessions, up to <see cref="ProtocolLimits.MaxSessionsPerProcess"/>. Controllers
+        /// read the count from it and stop earlier, at the limit their user has set.
+        /// </summary>
+        public static string SessionSlotsName(int pid) => @"Local\WinTestKit.Inspector.Sessions." + pid;
+
+        /// <summary>
+        /// The name single-session agents held. It stays open while any session runs, so an older
+        /// WinTestKit version still reports the application as being inspected instead of loading its
+        /// own agent next to this one. It is never acquired: only its existence is the signal.
+        /// </summary>
+        public static string LegacyAgentName(int pid) => @"Local\WinTestKit.Inspector.Agent." + pid;
+
         public void Run()
         {
-            using (var mutex = new Mutex(false, @"Local\WinTestKit.Inspector.Agent." + settings.Process.Pid))
+            int pid = settings.Process.Pid;
+            int limit = ProtocolLimits.MaxSessionsPerProcess;
+            using (var slots = new Semaphore(limit, limit, SessionSlotsName(pid)))
+            using (new Mutex(false, LegacyAgentName(pid)))
             {
-                bool acquired;
-                try { acquired = mutex.WaitOne(0); }
-                catch (AbandonedMutexException) { acquired = true; }
-                if (!acquired) { Trace.TraceWarning("Inspector agent already attached."); State = SessionState.Faulted; return; }
+                if (!slots.WaitOne(0)) { Trace.TraceWarning("Inspector session limit reached."); State = SessionState.Faulted; return; }
                 try
                 {
                     State = SessionState.Attaching;
@@ -65,7 +79,7 @@ namespace WinTestKit.Inspector.Agent.Session
                 {
                     if (State != SessionState.Faulted) State = SessionState.Detaching;
                     Dispose();
-                    mutex.ReleaseMutex();
+                    slots.Release();
                     if (State != SessionState.Faulted) State = SessionState.Detached;
                 }
             }

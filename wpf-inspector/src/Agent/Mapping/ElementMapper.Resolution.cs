@@ -88,9 +88,7 @@ namespace WinTestKit.Inspector.Agent.Mapping
                     lock (cacheGate) cache.Remove(key);
                 }
                 ScanBudget budget = walker.NewBudget();
-                var indexes = new List<PeerIndex>();
-                foreach (Dispatcher dispatcher in dispatchers)
-                    indexes.Add(await BuildIndexAsync(dispatcher, budget, false, ct).ConfigureAwait(false));
+                List<PeerIndex> indexes = await BuildIndexesAsync(dispatchers, budget, new[] { runtimeId }, ct).ConfigureAwait(false);
                 if (!indexes.Any(index => index.LimitExceeded || index.Find(runtimeId).Count != 0 || index.UnsupportedPeer))
                 {
                     indexes.Clear();
@@ -122,15 +120,14 @@ namespace WinTestKit.Inspector.Agent.Mapping
                 IReadOnlyList<Dispatcher> dispatchers = await ObserveSourcesAsync(ct).ConfigureAwait(false);
                 long scanGeneration = TreeGeneration;
                 ScanBudget budget = walker.NewBudget();
-                var indexes = new List<PeerIndex>();
-                foreach (Dispatcher dispatcher in dispatchers)
-                    indexes.Add(await BuildIndexAsync(dispatcher, budget, false, ct).ConfigureAwait(false));
-                var results = new List<MappingDto>();
+                var windows = new List<MappingDto?>();
                 foreach (CandidateRequest candidate in requests)
-                {
-                    MappingDto? window = await ResolveWindowAsync(candidate.RuntimeId, candidate.NativeWindowHandle, dispatchers, ct).ConfigureAwait(false);
-                    results.Add(window ?? await ResolveIndexedAsync(candidate.RuntimeId, indexes, scanGeneration, ct).ConfigureAwait(false));
-                }
+                    windows.Add(await ResolveWindowAsync(candidate.RuntimeId, candidate.NativeWindowHandle, dispatchers, ct).ConfigureAwait(false));
+                int[][] wanted = requests.Where((_, position) => windows[position] == null).Select(candidate => candidate.RuntimeId).ToArray();
+                List<PeerIndex> indexes = await BuildIndexesAsync(dispatchers, budget, wanted, ct).ConfigureAwait(false);
+                var results = new List<MappingDto>();
+                for (int position = 0; position < requests.Count; position++)
+                    results.Add(windows[position] ?? await ResolveIndexedAsync(requests[position].RuntimeId, indexes, scanGeneration, ct).ConfigureAwait(false));
                 return results.AsReadOnly();
             }
             finally { resolutionGate.Release(); }

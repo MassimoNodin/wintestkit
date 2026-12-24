@@ -7,6 +7,9 @@ and act on WPF objects in the WPF tree, including objects without UI Automation 
 Non-WPF windows use UI Automation; `backend: uia` explicitly opts out of the WPF backend.
 No application source changes or image matching are required.
 
+This guide has every option and limit. For a shorter introduction to one feature, with its advantages and the steps
+to use it, see the [feature pages](../features/README.md).
+
 | Page | What it covers |
 |---|---|
 | [Getting started](getting-started.md) | Install, create a project, write and run the first test |

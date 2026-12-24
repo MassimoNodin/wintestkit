@@ -271,8 +271,8 @@ describe("the Spy tour", () => {
       expect(view?.title).toBe(title);
       expect(view?.spyTarget).toBe(spyTarget);
     }
-    expect(planTour({ ...base, extra: "spyPick" })?.text).toContain("The three adjacent buttons");
-    expect(planTour({ ...base, extra: "spyPick" })?.text).toContain("bring the selected object's window to the front when highlighting.");
+    expect(planTour({ ...base, extra: "spyPick" })?.text).toContain("The two adjacent buttons");
+    expect(planTour({ ...base, extra: "spyPick" })?.text).toContain("collapse all branches");
     expect(planTour({ ...base, extra: "spyBrowse" })?.text).toContain("then select an object to inspect");
   });
 

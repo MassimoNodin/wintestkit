@@ -41,7 +41,15 @@ export class ServerManager implements vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<Project>();
   readonly onDidChange = this.changed.event;
   private disposed = false;
-  constructor(private readonly log: vscode.LogOutputChannel) {}
+  /**
+   * `listed` says whether a project still exists. Work that began before a project was removed (a
+   * restart, a status check) must not start a server for it: that server would read no configuration
+   * and be reused if the project came back.
+   */
+  constructor(
+    private readonly log: vscode.LogOutputChannel,
+    private readonly listed: (project: Project) => boolean = () => true,
+  ) {}
   state(project: Project): ServerState {
     return this.entries.get(project.root.toString())?.state ?? "stopped";
   }
@@ -84,6 +92,8 @@ export class ServerManager implements vscode.Disposable {
       return Promise.reject(
         new Error("Trust the workspace before running WinTestKit."),
       );
+    if (!this.listed(project))
+      return Promise.reject(new Error("The project was removed"));
     const key = project.root.toString();
     let entry = this.entries.get(key);
     if (!entry) {
@@ -326,7 +336,8 @@ export class ServerManager implements vscode.Disposable {
   /** Restarts a server that was started, so it picks up new settings; one never started is left alone. */
   async restartIfStarted(project: Project, progress?: (step: RestartStep) => void): Promise<ServerConnection | undefined> {
     const entry = this.entries.get(project.root.toString());
-    if (!entry || entry.state === "stopped") return undefined;
+    // A server on its first start may already have read the old settings.
+    if (!entry || (entry.state === "stopped" && !entry.promise)) return undefined;
     return this.restart(project, progress);
   }
   async restartUsingInterpreter(python: string): Promise<void> {

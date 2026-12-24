@@ -12,7 +12,7 @@ from fakes import FakeApp, FakeElement
 
 from wintestkit import model, object_previews, targets
 from wintestkit.config import load_config
-from wintestkit.engine.diagnose import Diagnostic
+from wintestkit.engine.diagnose import Diagnostic, diagnostics_are_quiet
 from wintestkit.errors import AmbiguousElementError, ElementNotFoundError, UIAError
 from wintestkit.targets import ModuleLoader, Target, TargetError, parse_target
 
@@ -627,6 +627,25 @@ def test_page_presence_looks_for_the_window_then_the_anchor(
     assert result["file"] == file.as_posix()
 
 
+def test_page_presence_does_not_explain_what_is_missing(
+    project: tuple[ModuleLoader, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loader, file = project
+    quiet: list[bool] = []
+
+    def missing(self: Any) -> FakeElement:
+        quiet.append(diagnostics_are_quiet())
+        raise ElementNotFoundError(Diagnostic("not_found", "missing", "Button", "Demo", 0))
+
+    monkeypatch.setattr(model.BoundControl, "resolve_once", missing)
+    monkeypatch.setattr(
+        model.BoundWindow, "resolve_once", lambda self: FakeElement("Window", "Demo")
+    )
+    app: Any = SimpleNamespace()
+    assert [r.status for r in targets.page_presence(app, loader, [(file, "Main")])] == ["absent"]
+    assert quiet == [True]
+
+
 SHARED_WINDOW_SOURCE = (
     "from wintestkit import Page, Window, Element, Elements\n"
     "class Windows:\n"
@@ -714,3 +733,33 @@ def test_page_presence_reports_a_busy_app(
     monkeypatch.setattr(model.BoundWindow, "resolve_once", busy)
     result = targets.page_presence(SimpleNamespace(), loader, [(file, "Main")])[0]
     assert result.status == "not_responding" and result.message
+
+
+def test_a_page_is_open_when_its_window_and_anchor_are_there(
+    project: tuple[ModuleLoader, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loader, file = project
+    outcome: dict[str, Any] = {}
+
+    def answer(kind: str) -> Any:
+        def resolve_once(self: Any) -> FakeElement:
+            if kind in outcome:
+                raise outcome[kind]
+            return FakeElement("Window")
+
+        return resolve_once
+
+    monkeypatch.setattr(model.BoundWindow, "resolve_once", answer("window"))
+    monkeypatch.setattr(model.BoundControl, "resolve_once", answer("element"))
+    page = loader.pages_in(file)["Main"]
+    app: Any = SimpleNamespace()
+    missing = ElementNotFoundError(Diagnostic("not_found", "missing", "Button", "Demo", 0))
+    assert targets.is_open(app, page, "ok")
+    assert targets.is_open(app, page, "many")
+    outcome["element"] = missing
+    assert not targets.is_open(app, page, "ok")
+    assert targets.is_open(app, page, None)
+    outcome["element"] = AmbiguousElementError(Diagnostic("ambiguous", "two", "Button", "", 2))
+    assert targets.is_open(app, page, "ok")
+    outcome["window"] = missing
+    assert not targets.is_open(app, page, None)

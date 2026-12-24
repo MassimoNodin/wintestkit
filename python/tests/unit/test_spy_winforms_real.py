@@ -25,7 +25,7 @@ from wintestkit.config import load_config
 from wintestkit.errors import InspectorUnavailableError
 from wintestkit.inspector.probe import identify
 from wintestkit.server import Server
-from wintestkit.uia import win32
+from wintestkit.uia import patterns, win32
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = ROOT / "wpf-inspector/tests/Fixtures/WinFormsFixture/bin/cells/net10.0-windows-x64"
@@ -334,3 +334,46 @@ def test_unnamed_siblings_are_told_apart_by_type_text_and_place(duplicates: Any)
     buttons = children(rpc, window)
     assert [item["info"]["name"] for item in buttons] == ["Same", "Same", "Other"]
     assert all("xName" not in item["identity"] for item in buttons)
+
+
+def test_the_actions_of_a_test_run_on_inspected_controls(fixture: Any) -> None:
+    rpc, pid = fixture
+    window = window_named(rpc, pid, "WinForms Fixture")
+    attach(rpc, window)
+    text, box, items, tabs, menu = (
+        named(rpc, window, name)
+        for name in ("textBox1", "checkBox1", "listBox1", "tabControl1", "menuStrip1")
+    )
+
+    def listed(node: dict[str, Any]) -> tuple[str, list[str]]:
+        described = rpc.result("inspect.actions", {"nodeId": node["nodeId"]})
+        return described["type"], [
+            name for group in described["groups"] for name in group["actions"]
+        ]
+
+    def act(node: dict[str, Any], action: str, **arguments: Any) -> None:
+        params = {"nodeId": node["nodeId"], "action": action, "arguments": arguments}
+        outcome = rpc.result("inspect.act", params)
+        assert outcome["status"] == "passed", (action, outcome)
+
+    def peer(node: dict[str, Any]) -> Any:
+        return rpc.server.nodes[node["nodeId"]].as_live().as_uia()
+
+    kinds = [listed(node)[0] for node in (window, text, box, items, tabs, menu)]
+    assert kinds == ["Window", "TextBox", "CheckBox", "ListBox", "TabControl", "Menu"]
+    act(text, "type", text="typed")
+    assert patterns.get_value(peer(text)) == "typed"
+    act(box, "check")
+    assert patterns.toggle_state(peer(box)) == 1
+    act(box, "click", mode="mouse")
+    assert patterns.toggle_state(peer(box)) == 0
+    act(items, "select", items="two")
+    assert [item.name for item in patterns.selection(peer(items))] == ["two"]
+
+    # A control on a tab that isn't selected has nothing to act on until it is.
+    on_page = named(rpc, named(rpc, tabs, "tabPage2"), "secondPageButton")
+    refused = rpc.call("inspect.actions", {"nodeId": on_page["nodeId"]})
+    assert "isn't shown in the application now" in refused["error"]["message"], refused
+    act(tabs, "select", items="Second")
+    assert "click" in listed(on_page)[1]
+    act(on_page, "click")

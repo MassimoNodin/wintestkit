@@ -48,8 +48,8 @@ describe("Spy message contract", () => {
     expect(parseSpyRequest({ type: "ready", showOtherApps: "yes" })).toEqual({
       type: "ready",
     });
-    expect(parseSpyRequest({ type: "bringToFront", enabled: true })).toEqual({
-      type: "bringToFront",
+    expect(parseSpyRequest({ type: "showTemplateParts", enabled: true })).toEqual({
+      type: "showTemplateParts",
       enabled: true,
     });
     expect(parseSpyRequest({ type: "showTemplateParts", enabled: true })).toEqual({
@@ -62,6 +62,10 @@ describe("Spy message contract", () => {
       enabled: true,
     });
     expect(parseSpyRequest({ type: "showParentBoxes" })).toBeUndefined();
+    expect(parseSpyRequest({ type: "showPageBoxes", enabled: true })).toEqual({ type: "showPageBoxes", enabled: true });
+    expect(parseSpyRequest({ type: "showPageBoxes", enabled: 1 })).toBeUndefined();
+    expect(parseSpyRequest({ type: "pageBoxesColor", color: "#00aaFF" })).toEqual({ type: "pageBoxesColor", color: "#00aaFF" });
+    expect(parseSpyRequest({ type: "pageBoxesColor", color: "blue" })).toBeUndefined();
     expect(parseSpyRequest({ type: "hoverParentBox", nodeId: "save" })).toEqual({ type: "hoverParentBox", nodeId: "save" });
     expect(parseSpyRequest({ type: "hoverParentBox", nodeId: 7 })).toEqual({ type: "hoverParentBox" });
     expect(parseSpyRequest({ type: "showOtherApps", enabled: false })).toEqual({
@@ -76,8 +80,8 @@ describe("Spy message contract", () => {
       { type: "launchApp" },
       { type: "showOtherApps" },
       { type: "showOtherApps", enabled: "yes" },
-      { type: "bringToFront" },
-      { type: "bringToFront", enabled: "yes" },
+      { type: "showTemplateParts" },
+      { type: "showTemplateParts", enabled: "yes" },
       { type: "select", nodeId: 1 },
       { type: "loadProperties", nodeId: 1 },
       { type: "select", nodeId: "x".repeat(513) },

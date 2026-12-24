@@ -175,6 +175,8 @@ namespace WinTestKit.Inspector.Agent.Query.Tests
                     panel.Children.Add(new PasswordBox());
                     panel.Children.Add(new PeerlessElement());
                     var window = new Window { Content = panel };
+                    // The first window of a process queues work of its own; the search would wait behind it.
+                    window.Dispatcher.Invoke(DispatcherPriority.ContextIdle, new Action(() => { }));
                     var handle = registry.Register(window, window.Dispatcher, TypeInfoBuilder.Build(window.GetType()));
                     var locator = new Locator { Scope = new Scope { Kind = "window", Handle = handle }, Tree = "logical", DepthMode = "tree", Depth = 10, Limit = 20, Predicates = new[] { Equal("IsVisible", new JsonBoolNode(false)) } };
                     var task = new QueryEngine(executor, registry).FindAllAsync(locator, DateTime.UtcNow.AddSeconds(60), CancellationToken.None);

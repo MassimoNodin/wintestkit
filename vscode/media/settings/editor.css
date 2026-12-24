@@ -235,14 +235,13 @@ h3 {
     opacity: 0.5;
     cursor: default;
 }
-/* What a setting does: on hover over its name, and read out with its control. */
+/* What a setting does. */
 .description {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 /* Where the value in use comes from. */
 .sub {
@@ -255,7 +254,7 @@ h3 {
     font-size: 12px;
     line-height: 1.5;
 }
-.sub .dot {
+.sub .separator {
     opacity: 0.7;
 }
 .badge {
@@ -578,14 +577,17 @@ button:disabled {
 }
 /* Which file the control edits: a red edge for Git, blue for the User Setting. */
 .controls.edits-git input[type="text"],
+.controls.edits-git textarea,
 .controls.edits-git input[type="number"] {
     border-color: color-mix(in srgb, var(--git) 55%, var(--line));
 }
 .controls.edits-user input[type="text"],
+.controls.edits-user textarea,
 .controls.edits-user input[type="number"] {
     border-color: color-mix(in srgb, var(--me) 55%, var(--line));
 }
 .controls.is-default input[type="text"],
+.controls.is-default textarea,
 .controls.is-default input[type="number"] {
     border-color: var(--vscode-input-border, var(--line));
 }
@@ -655,6 +657,7 @@ button.link:hover {
 }
 
 /* Controls */
+textarea,
 input[type="text"],
 input[type="number"] {
     flex: 1;
@@ -666,9 +669,14 @@ input[type="number"] {
     color: var(--vscode-input-foreground);
     font: inherit;
 }
+textarea,
 input[type="text"] {
     font-family: var(--mono);
     font-size: 12px;
+}
+textarea {
+    resize: none;
+    line-height: 1.5;
 }
 .number {
     display: flex;
@@ -1118,6 +1126,8 @@ input[type="color"] {
 }
 
 /* A text box whose value was not saved stays red until a change to it is saved. */
+textarea.invalid,
+textarea.invalid:focus,
 input.invalid,
 input.invalid:focus {
     border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground));

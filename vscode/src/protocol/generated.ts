@@ -362,6 +362,49 @@ export type FocusResult = null | {
   withinScope: boolean;
 };
 /**
+ * An action the user can perform on the object selected in the Spy, named as in the WinTestKit API.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "LiveActionName".
+ */
+export type LiveActionName =
+  | "activate"
+  | "check"
+  | "clear"
+  | "clear_selection"
+  | "click"
+  | "click_button"
+  | "click_path"
+  | "close"
+  | "collapse"
+  | "decrease"
+  | "deselect"
+  | "double_click"
+  | "drag"
+  | "drag_by"
+  | "drag_to"
+  | "expand"
+  | "focus"
+  | "hover"
+  | "increase"
+  | "maximize"
+  | "middle_click"
+  | "minimize"
+  | "move"
+  | "open_context_menu"
+  | "press"
+  | "resize"
+  | "restore"
+  | "right_click"
+  | "scroll"
+  | "scroll_into_view"
+  | "select"
+  | "set_date"
+  | "set_value"
+  | "toggle"
+  | "type"
+  | "uncheck";
+/**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectChildrenResult".
  */
@@ -390,9 +433,24 @@ export type InspectChildrenResult =
     };
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectColorPageBoxesResult".
+ */
+export type InspectColorPageBoxesResult = null;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectEmphasizeParentResult".
  */
 export type InspectEmphasizeParentResult = null;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectHidePageBoxesParams".
+ */
+export type InspectHidePageBoxesParams = Record<string, never>;
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectHidePageBoxesResult".
+ */
+export type InspectHidePageBoxesResult = null;
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectHideParentsParams".
@@ -622,6 +680,11 @@ export type SpyInvokeArgument1 = {
  * via the `definition` "InspectRootsResult".
  */
 export type InspectRootsResult = NodeInfo[];
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectShowPageBoxesResult".
+ */
+export type InspectShowPageBoxesResult = null;
 /**
  * Depth-first pre-order; scoped roots are depth 0; combined visits visual before logical-only children and deduplicates identity.
  *
@@ -1110,6 +1173,8 @@ export interface ProtocolContracts {
   ElementHighlightParams?: ElementHighlightParams;
   ElementHighlightResult?: ElementHighlightResult;
   ElementInfo?: ElementInfo;
+  ElementLocateParams?: ElementLocateParams;
+  ElementLocateResult?: ElementLocateResult;
   ElementResult?: ElementResult;
   ElementState?: ElementState;
   ErrorInfo?: ErrorInfo;
@@ -1135,14 +1200,22 @@ export interface ProtocolContracts {
   Identifier?: Identifier;
   InitializeParams?: InitializeParams;
   InitializeResult?: InitializeResult;
+  InspectActParams?: InspectActParams;
+  InspectActResult?: InspectActResult;
+  InspectActionsParams?: InspectActionsParams;
+  InspectActionsResult?: InspectActionsResult;
   InspectChildrenParams?: InspectChildrenParams;
   InspectChildrenResult?: InspectChildrenResult;
+  InspectColorPageBoxesParams?: InspectColorPageBoxesParams;
+  InspectColorPageBoxesResult?: InspectColorPageBoxesResult;
   InspectCoverageParams?: InspectCoverageParams;
   InspectCoverageResult?: InspectCoverageResult;
   InspectDefinitionsParams?: InspectDefinitionsParams;
   InspectDefinitionsResult?: InspectDefinitionsResult;
   InspectEmphasizeParentParams?: InspectEmphasizeParentParams;
   InspectEmphasizeParentResult?: InspectEmphasizeParentResult;
+  InspectHidePageBoxesParams?: InspectHidePageBoxesParams;
+  InspectHidePageBoxesResult?: InspectHidePageBoxesResult;
   InspectHideParentsParams?: InspectHideParentsParams;
   InspectHideParentsResult?: InspectHideParentsResult;
   InspectHighlightParams?: InspectHighlightParams;
@@ -1187,6 +1260,8 @@ export interface ProtocolContracts {
   InspectManagedStatusResult?: InspectManagedStatusResult;
   InspectManagedStylingParams?: InspectManagedStylingParams;
   InspectManagedStylingResult?: InspectManagedStylingResult;
+  InspectPageBoxOpenedNotification?: InspectPageBoxOpenedNotification;
+  InspectPageBoxesNotification?: InspectPageBoxesNotification;
   InspectParentBoxesNotification?: InspectParentBoxesNotification;
   InspectPartialErrorData?: InspectPartialErrorData;
   InspectPreviewParams?: InspectPreviewParams;
@@ -1197,6 +1272,10 @@ export interface ProtocolContracts {
   InspectRefreshResult?: InspectRefreshResult;
   InspectRootsParams?: InspectRootsParams;
   InspectRootsResult?: InspectRootsResult;
+  InspectSessionsParams?: InspectSessionsParams;
+  InspectSessionsResult?: InspectSessionsResult;
+  InspectShowPageBoxesParams?: InspectShowPageBoxesParams;
+  InspectShowPageBoxesResult?: InspectShowPageBoxesResult;
   InspectShowParentsParams?: InspectShowParentsParams;
   InspectShowParentsResult?: InspectShowParentsResult;
   InspectionProperty?: InspectionProperty;
@@ -1208,6 +1287,8 @@ export interface ProtocolContracts {
   ItemsParams?: ItemsParams;
   ItemsResult?: ItemsResult;
   Key?: Key;
+  LiveActionGroup?: LiveActionGroup;
+  LiveActionName?: LiveActionName;
   Locator?: Locator;
   LocatorData?: LocatorData;
   LogEntry?: LogEntry;
@@ -2403,7 +2484,44 @@ export interface ElementCheckResult {
   actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
+  node?: NodeInfo;
   durationMs: number;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "NodeInfo".
+ */
+export interface NodeInfo {
+  nodeId: string;
+  info: ElementInfo;
+  hasChildren: boolean;
+  source?: "wpf" | "winforms" | "uia";
+  identity?: {
+    type: string;
+    xName?: string;
+    automationId?: string;
+    siblingIndex?: number;
+  };
+  /**
+   * Hosted adapter position among same-class sibling windows.
+   */
+  adapterIndex?: number;
+  /**
+   * WPF label text excluding values rendered with ToString.
+   */
+  wpfNameText?: string;
+  /**
+   * The wpf:Text of a WPF object, the text a label step selects by; absent when it cannot be read. For a window node it is the window title.
+   */
+  wpfText?: string;
+  /**
+   * The wpf:Ordinal of a WPF object: its 1-based place among the object-tree siblings of the same type.
+   */
+  wpfOrdinal?: number;
+  /**
+   * A WPF window row: a window node whose only child is the root visual. identity describes that root visual (its type and x:Name), wpfText is the window title.
+   */
+  windowNode?: true;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2424,6 +2542,31 @@ export interface ElementHighlightResult {
   actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
+  node?: NodeInfo;
+  durationMs: number;
+}
+/**
+ * Resolves a definition like element.check, without saving a picture, and adds node to the result: the Spy tree's row for the element, when it was found. tree is the tree the Spy shows.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "ElementLocateParams".
+ */
+export interface ElementLocateParams {
+  file: string;
+  qualname: string;
+  tree?: "visual" | "logical" | "objects";
+}
+export interface ElementLocateResult {
+  status: "found" | "not_found" | "ambiguous" | "error" | "not_responding";
+  element?: ElementInfo;
+  diagnostic?: Diagnostic;
+  message?: string;
+  code?: string;
+  hint?: string;
+  actions?: string[];
+  outlinedAncestor?: string;
+  outlinedTarget?: string;
+  node?: NodeInfo;
   durationMs: number;
 }
 /**
@@ -2440,6 +2583,7 @@ export interface ElementResult {
   actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
+  node?: NodeInfo;
   durationMs: number;
 }
 /**
@@ -2716,6 +2860,18 @@ export interface InitializeResult {
      * inspect.showParents, inspect.emphasizeParent and inspect.hideParents are available. Older backends omit it.
      */
     parentBoxes?: boolean;
+    /**
+     * inspect.showPageBoxes and inspect.hidePageBoxes are available. Older backends omit it.
+     */
+    pageBoxes?: boolean;
+    /**
+     * inspect.sessions is available. Older backends omit it.
+     */
+    inspectorSessions?: boolean;
+    /**
+     * inspect.actions and inspect.act are available. Older backends omit it.
+     */
+    liveActions?: boolean;
   };
   config: {
     found: boolean;
@@ -2737,6 +2893,75 @@ export interface InitializeResult {
   };
 }
 /**
+ * Performs one action on an object of the running application, with real input or through UI Automation, as a test would. Nothing is sent when the object is disabled or can't be reached.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectActParams".
+ */
+export interface InspectActParams {
+  nodeId: string;
+  action: LiveActionName;
+  /**
+   * The arguments of the action by name. An argument that is left out has its default.
+   */
+  arguments: {
+    [k: string]: string | number | boolean;
+  };
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectActResult".
+ */
+export interface InspectActResult {
+  status: "passed" | "failed";
+  /**
+   * Seconds.
+   */
+  duration: number;
+  /**
+   * Why the action failed.
+   */
+  message?: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectActionsParams".
+ */
+export interface InspectActionsParams {
+  nodeId: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectActionsResult".
+ */
+export interface InspectActionsResult {
+  /**
+   * The WinTestKit type a test would declare for the object, or Process, which has no actions.
+   */
+  type: string;
+  groups: LiveActionGroup[];
+  /**
+   * The limits and the value of a slider or scroll bar, when it reports them.
+   */
+  range?: {
+    minimum: number;
+    maximum: number;
+    value: number;
+    step?: number;
+  };
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "LiveActionGroup".
+ */
+export interface LiveActionGroup {
+  /**
+   * The heading: the object's WinTestKit type, or what the actions are about.
+   */
+  name: string;
+  actions: LiveActionName[];
+}
+/**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectChildrenParams".
  */
@@ -2755,45 +2980,18 @@ export interface InspectChildrenParams {
    */
   pageToken?: string;
 }
-/**
- * This interface was referenced by `ProtocolContracts`'s JSON-Schema
- * via the `definition` "NodeInfo".
- */
-export interface NodeInfo {
-  nodeId: string;
-  info: ElementInfo;
-  hasChildren: boolean;
-  source?: "wpf" | "winforms" | "uia";
-  identity?: {
-    type: string;
-    xName?: string;
-    automationId?: string;
-    siblingIndex?: number;
-  };
-  /**
-   * Hosted adapter position among same-class sibling windows.
-   */
-  adapterIndex?: number;
-  /**
-   * WPF label text excluding values rendered with ToString.
-   */
-  wpfNameText?: string;
-  /**
-   * The wpf:Text of a WPF object, the text a label step selects by; absent when it cannot be read. For a window node it is the window title.
-   */
-  wpfText?: string;
-  /**
-   * The wpf:Ordinal of a WPF object: its 1-based place among the object-tree siblings of the same type.
-   */
-  wpfOrdinal?: number;
-  /**
-   * A WPF window row: a window node whose only child is the root visual. identity describes that root visual (its type and x:Name), wpfText is the window title.
-   */
-  windowNode?: true;
-}
 export interface ManagedProcessIdentity {
   pid: number;
   creationTimeUtc: string;
+}
+/**
+ * Changes the colour of the boxes and names of inspect.showPageBoxes, also of those that are on screen.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectColorPageBoxesParams".
+ */
+export interface InspectColorPageBoxesParams {
+  color: string;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2840,6 +3038,10 @@ export interface InspectDefinitionsResult {
   errors: DefinitionError[];
   pageCount: number;
   appRunning?: boolean;
+  /**
+   * Definitions not checked before the time ran out. Asking again for the same node goes on from there.
+   */
+  pending: number;
 }
 /**
  * Draws the box of one outlined object heavier than the others, or of none without nodeId. inspect.hideParents ends it.
@@ -3716,6 +3918,61 @@ export interface StylingMergedDictionary {
   count: number;
 }
 /**
+ * An element whose box inspect.showPageBoxes drew was Ctrl+Clicked. The application did not get the click. node is the Spy tree's row for the element; it is missing when the element has gone.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectPageBoxOpenedNotification".
+ */
+export interface InspectPageBoxOpenedNotification {
+  /**
+   * The element's name in its page, such as LoginPage.sign_in.
+   */
+  name: string;
+  node?: NodeInfo;
+}
+/**
+ * The open pages whose elements inspect.showPageBoxes outlines now. Sent whenever that changes.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectPageBoxesNotification".
+ */
+export interface InspectPageBoxesNotification {
+  /**
+   * The page with the most boxes first. Empty when no page of the project is open.
+   */
+  pages: {
+    /**
+     * The page's class name.
+     */
+    page: string;
+    /**
+     * How many elements it declares, with those of its components.
+     */
+    elements: number;
+    /**
+     * How many of them have a box.
+     */
+    onScreen: number;
+  }[];
+  /**
+   * Why there are no boxes, when it is not that no page is open.
+   */
+  message?: string;
+  /**
+   * How far loading the boxes is, when that takes a while. pages is empty until it is done.
+   */
+  progress?: {
+    done: number;
+    total: number;
+    /**
+     * The class names of the pages that have opened, whose elements are being looked for. Missing while the open pages are, when done and total count pages.
+     *
+     * @minItems 1
+     */
+    pages?: [string, ...string[]];
+  };
+}
+/**
  * The boxes of inspect.showParents after they were read again, because the window moved or changed size. Empty when they could not be read and were taken away.
  *
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -3913,6 +4170,53 @@ export interface InspectRefreshResult {
 export interface InspectRootsParams {
   includeOtherApps?: boolean;
   foregroundForProcessId?: number;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectSessionsParams".
+ */
+export interface InspectSessionsParams {
+  /**
+   * @maxItems 500
+   */
+  processIds: number[];
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectSessionsResult".
+ */
+export interface InspectSessionsResult {
+  /**
+   * The processes among processIds that have the inspector running, with how many WinTestKit processes (VS Code windows, test runs, MCP servers) are connected to it. The others are left out.
+   */
+  sessions: {
+    processId: number;
+    count: number;
+    /**
+     * How many the inspector in this process accepts at once.
+     */
+    limit: number;
+  }[];
+}
+/**
+ * Outlines every element that the project's pages declare and that is on screen, until inspect.hidePageBoxes. A name shows while the mouse is in its box. Answers at once; inspect.pageBoxes follows, and inspect.pageBoxOpened for each Ctrl+Click on a box.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectShowPageBoxesParams".
+ */
+export interface InspectShowPageBoxesParams {
+  /**
+   * Remember the window that this process or an ancestor has, and bring it to the front after a Ctrl+Click on a box.
+   */
+  foregroundForProcessId?: number;
+  /**
+   * The tree the Spy shows, for the row in inspect.pageBoxOpened.
+   */
+  tree?: "visual" | "logical" | "objects";
+  /**
+   * As inspect.colorPageBoxes; red until either says otherwise.
+   */
+  color?: string;
 }
 /**
  * Outlines an object and each of its parents, with labels, until inspect.hideParents or the next inspect.showParents.
@@ -5299,6 +5603,7 @@ export interface ElementResult1 {
   actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
+  node?: NodeInfo;
   durationMs: number;
 }
 /**
@@ -5315,6 +5620,24 @@ export interface ElementResult2 {
   actions?: string[];
   outlinedAncestor?: string;
   outlinedTarget?: string;
+  node?: NodeInfo;
+  durationMs: number;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "ElementLocateResult".
+ */
+export interface ElementResult3 {
+  status: "found" | "not_found" | "ambiguous" | "error" | "not_responding";
+  element?: ElementInfo;
+  diagnostic?: Diagnostic;
+  message?: string;
+  code?: string;
+  hint?: string;
+  actions?: string[];
+  outlinedAncestor?: string;
+  outlinedTarget?: string;
+  node?: NodeInfo;
   durationMs: number;
 }
 /**

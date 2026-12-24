@@ -70,7 +70,7 @@ export function describeSegment(segment: PathSegment): string {
     ? ' "' + (segment.name.length > 60 ? segment.name.slice(0, 57) + "..." : segment.name) + '"'
     : segment.automationId
       ? " #" + segment.automationId
-      : segment.className
+      : segment.className && segment.className.split(".").at(-1) !== segment.controlType
         ? " [" + segment.className + "]"
         : "";
   return segment.controlType + label;

@@ -155,7 +155,7 @@ describe("YAML configuration editing", () => {
   it("accepts only whole numbers where Python reads an integer", () => {
     expect(() => updateSetting("{}", "local", "highlight_thickness", 2.5, false)).toThrow("whole number");
     expect(parseSettings(updateSetting("{}", "local", "highlight_thickness", 4, false)).toJS()).toEqual({ highlight_thickness: 4 });
-    expect(settingFields.filter((field) => field.integer && !field.preference).map((field) => field.key).sort()).toEqual(["highlight_thickness", "slow_mo_ms"]);
+    expect(settingFields.filter((field) => field.integer && !field.preference).map((field) => field.key).sort()).toEqual(["highlight_thickness", "inspector.max_connections", "slow_mo_ms"]);
   });
   it("edits an empty YAML document as an ordinary mapping", () => {
     const source = updateSetting("", "local", "app.path", "C:/App.exe", false);

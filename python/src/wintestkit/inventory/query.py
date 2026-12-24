@@ -692,7 +692,12 @@ def _match(needle: _Needle, value: str, *, regex: bool = False) -> tuple[int, st
         return EXACT, "exact"
     if regex and _pattern_matches(value, needle.raw):
         return TOKEN, "pattern"
-    if needle.tokens and needle.tokens <= _tokens(value):
+    # A text that has a word contains it, which is quick to ask of the many values that do not.
+    if (
+        needle.tokens
+        and all(word in folded for word in needle.tokens)
+        and needle.tokens <= _tokens(value)
+    ):
         return TOKEN, "token"
     if needle.folded in folded:
         return SUBSTRING, "substring"
@@ -757,16 +762,21 @@ def _partial_words(needle: _Needle, fields: Sequence[_Field]) -> list[Why]:
     if len(words) < 2 or len(needle.raw.split()) < 2:
         return []
     matched: set[str] = set()
+    primary = 0
+    best: _Field | None = None
     for item in fields:
-        matched.update(words & _tokens(item.value))
-    if not matched:
+        folded = item.value.casefold()
+        if not any(word in folded for word in words):
+            continue
+        shared = words & _tokens(item.value)
+        if not shared:
+            continue
+        matched |= shared
+        best = best or item
+        if item.field == "name" or item.field.startswith("locator."):
+            primary += len(shared)
+    if best is None:
         return []
-    primary = sum(
-        len(words & _tokens(item.value))
-        for item in fields
-        if item.field == "name" or item.field.startswith("locator.")
-    )
-    best = next(item for item in fields if words & _tokens(item.value))
     return [
         Why(
             PARTIAL_WORDS,

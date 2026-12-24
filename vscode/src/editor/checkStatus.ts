@@ -10,6 +10,14 @@ export function summarizeChecks(results: readonly CheckResult[], page: string): 
   return `Checked ${results.length} ${results.length === 1 ? "element" : "elements"} in ${page.split(".").pop()}: ${parts.join(", ")}.`;
 }
 
+/** The result of a whole-page check in a few words for the page's row, such as "12 found" or "2 of 9 not found". */
+export function pageCheckWords(statuses: readonly CheckResult["status"][]): { text: string; failed: boolean } {
+  const failed = statuses.filter((status) => status !== "found");
+  if (!failed.length) return { text: `${statuses.length} found`, failed: false };
+  const label = failed.every((status) => status === "not_found") ? "not found" : "failed";
+  return { text: `${failed.length} of ${statuses.length} ${label}`, failed: true };
+}
+
 /**
  * A `page.checkProgress` notification from the server, if it belongs to this page's check: how far
  * it has got (`done` of `total`) and the line the progress notification shows, such as "3 of 12 · Submit".

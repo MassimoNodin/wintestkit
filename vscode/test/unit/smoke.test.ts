@@ -415,7 +415,7 @@ describe("extension scaffold", () => {
       "--root",
       mocks.folder.uri.fsPath,
       "doctor",
-    ]);
+    ], "Check Environment");
   });
 
   it.each([
@@ -541,7 +541,7 @@ describe("extension scaffold", () => {
       "--root",
       "C:/other",
       "doctor",
-    ]);
+    ], "Check Environment");
   });
   it("preserves classified environment failures for the Test Target recovery action", async () => {
     mocks.request.mockRejectedValueOnce(

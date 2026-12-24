@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   decorate: vi.fn(),
@@ -35,6 +35,9 @@ vi.mock("vscode", () => ({
 }));
 import { CheckDecorations } from "../../src/editor/decorations";
 
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
 const entry = (status: string, extra: object = {}) => ({
   page: { file: "C:/demo/pages/main.py" },
   element: { range: { start: { line: 4 } }, nameRange: { start: { line: 4, character: 0 }, end: { line: 4, character: 6 } } },
@@ -44,9 +47,11 @@ const create = (...entries: ReturnType<typeof entry>[]) => {
   let refresh = () => {};
   const decorations = new CheckDecorations({
     entries: new Map(entries.map((item, index) => [String(index), item])),
+    scopedEntries: new Map(),
     onDidChange: (listener: () => void) => { refresh = listener; return { dispose: vi.fn() }; },
   } as never);
   refresh();
+  vi.runAllTimers();
   return decorations;
 };
 
@@ -148,6 +153,29 @@ describe("relocated elements", () => {
     expect(option.hoverMessage.value).not.toContain("page describes");
     decorations.dispose();
   });
+  it("marks the line of an element that was checked itself, though its mount is what has to move", () => {
+    mocks.decorate.mockClear(); mocks.problems.mockClear();
+    const item = moved(); item.page.file = "C:/demo/pages/main.py";
+    const { file } = move;
+    Object.assign(move, { file: "C:/demo/pages/other.py" });
+    const decorations = create(item);
+    Object.assign(move, { file });
+    const options = mocks.decorate.mock.calls.flatMap(([, list]) => list);
+    expect(options.map((option) => option.range.startLine)).toEqual([4]);
+    expect(mocks.problems.mock.calls.map(([uri]) => uri.fsPath)).toEqual(["C:/demo/pages/other.py"]);
+    decorations.dispose();
+  });
+  it("draws the results of a whole page once", () => {
+    mocks.decorate.mockClear(); mocks.problems.mockClear(); mocks.styles.length = 0;
+    const entries = new Map<string, unknown>(); let changed = () => {};
+    const decorations = new CheckDecorations({ entries, scopedEntries: new Map(), onDidChange: (listener: () => void) => { changed = listener; return { dispose() {} }; } } as never);
+    for (let index = 0; index < 50; index++) { entries.set(String(index), entry("not_found")); changed(); }
+    vi.runAllTimers();
+    expect(mocks.decorate).toHaveBeenCalledTimes(mocks.styles.length);
+    expect(mocks.problems).toHaveBeenCalledOnce();
+    expect(mocks.problems.mock.calls[0][1]).toHaveLength(50);
+    decorations.dispose();
+  });
   it("keeps scoped results on the mount, not the shared component", () => {
     mocks.decorate.mockClear(); mocks.problems.mockClear();
     mocks.line = "    address = AddressBox()";
@@ -158,6 +186,7 @@ describe("relocated elements", () => {
     let refresh = () => {};
     const decorations = new CheckDecorations({ entries: new Map(), scopedEntries: new Map([["a", item], ["b", second]]), onDidChange: (listener: () => void) => { refresh = listener; return { dispose() {} }; } } as never);
     refresh();
+    vi.runAllTimers();
     const options = mocks.decorate.mock.calls.flatMap(([, list]) => list);
     expect(options).toHaveLength(1);
     expect(options[0].range.startLine).toBe(2);
@@ -168,6 +197,7 @@ describe("relocated elements", () => {
     mocks.decorate.mockClear(); mocks.problems.mockClear();
     mocks.file = "C:/demo/components/address.py";
     refresh();
+    vi.runAllTimers();
     expect(mocks.decorate.mock.calls.flatMap(([, list]) => list)).toHaveLength(0);
     expect(mocks.problems.mock.calls.every(([uri]) => uri.fsPath !== mocks.file)).toBe(true);
     decorations.dispose(); mocks.line = "short"; mocks.file = "c:\\demo\\pages\\main.py";

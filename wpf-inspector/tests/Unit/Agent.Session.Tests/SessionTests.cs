@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
@@ -250,17 +251,59 @@ public class SessionTests
 
     [Trait("Category", "Unit")]
     [Fact]
-    public async Task MutexRejectsConcurrentHost()
+    public async Task ConcurrentHostsShareTheProcessUpToTheLimit()
     {
-        using var first = new SessionHost(Settings(), new FakeFactory());
-        var running = Task.Run(first.Run);
-        for (int attempt = 0; attempt < 100 && first.State != SessionState.Ready; attempt++) await Task.Delay(10);
-        Assert.Equal(SessionState.Ready, first.State);
-        using var second = new SessionHost(Settings(), new FakeFactory());
-        await Task.Run(second.Run).WaitAsync(TimeSpan.FromSeconds(60));
-        Assert.Equal(SessionState.Faulted, second.State);
-        first.Dispose(); await running.WaitAsync(TimeSpan.FromSeconds(60));
+        int pid = Process.GetCurrentProcess().Id;
+        var hosts = new List<SessionHost>();
+        var running = new List<Task>();
+        try
+        {
+            Assert.False(NamedObjectExists(SessionHost.LegacyAgentName(pid)));
+            for (int index = 0; index < ProtocolLimits.MaxSessionsPerProcess; index++)
+            {
+                var host = new SessionHost(Settings(), new FakeFactory());
+                hosts.Add(host); running.Add(Task.Run(host.Run));
+                await WaitForState(host, SessionState.Ready);
+            }
+            // Older WinTestKit versions look for this name and report the application as taken.
+            Assert.True(NamedObjectExists(SessionHost.LegacyAgentName(pid)));
+            using (var extra = new SessionHost(Settings(), new FakeFactory()))
+            {
+                await Task.Run(extra.Run).WaitAsync(TimeSpan.FromSeconds(60));
+                Assert.Equal(SessionState.Faulted, extra.State);
+            }
+            Assert.All(hosts, host => Assert.Equal(SessionState.Ready, host.State));
+            // Ending one session frees its slot for the next.
+            hosts[0].Dispose(); await running[0].WaitAsync(TimeSpan.FromSeconds(60));
+            var next = new SessionHost(Settings(), new FakeFactory());
+            hosts.Add(next); running.Add(Task.Run(next.Run));
+            await WaitForState(next, SessionState.Ready);
+        }
+        finally
+        {
+            foreach (var host in hosts) host.Dispose();
+            await Task.WhenAll(running).WaitAsync(TimeSpan.FromSeconds(60));
+        }
+        Assert.False(NamedObjectExists(SessionHost.LegacyAgentName(pid)));
+        Assert.False(NamedObjectExists(SessionHost.SessionSlotsName(pid)));
     }
+
+    private static async Task WaitForState(SessionHost host, string state)
+    {
+        for (int attempt = 0; attempt < 500 && host.State != state; attempt++) await Task.Delay(10);
+        Assert.Equal(state, host.State);
+    }
+
+    private static bool NamedObjectExists(string name)
+    {
+        // OpenEvent fails with ERROR_INVALID_HANDLE when the name belongs to a mutex or semaphore,
+        // and with ERROR_FILE_NOT_FOUND only when nothing has that name.
+        using var handle = OpenEvent(0x00100000, false, name);
+        return !handle.IsInvalid || Marshal.GetLastWin32Error() != 2;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeWaitHandle OpenEvent(uint access, bool inherit, string name);
 
     [Trait("Category", "Unit")]
     [Theory]

@@ -86,7 +86,7 @@ class Node {
   }
 }
 
-function client(file: "setup" | "spy", viewport: { width?: number; propertiesView?: boolean } = {}) {
+function client(file: "setup" | "spy", viewport: { width?: number; propertiesView?: boolean; state?: unknown } = {}) {
   const nodes = new Map<string, Node>();
   const element = (id: string) => {
     if (!nodes.has(id)) nodes.set(id, new Node());
@@ -100,7 +100,12 @@ function client(file: "setup" | "spy", viewport: { width?: number; propertiesVie
   };
   const posts: unknown[] = [];
   const captures = new Map<string, ((event: unknown) => void)[]>();
-  const api = { postMessage(message: unknown) { posts.push(message); } };
+  const api = {
+    state: viewport.state,
+    getState() { return this.state; },
+    setState(value: unknown) { this.state = value; },
+    postMessage(message: unknown) { posts.push(message); },
+  };
   vm.runInNewContext(
     readFileSync("media/" + file + "/" + file + ".js", "utf8"),
     {
@@ -141,7 +146,7 @@ function client(file: "setup" | "spy", viewport: { width?: number; propertiesVie
     if (!stopped) element(id).listeners[type]?.();
     return { prevented, stopped };
   };
-  return { body, element, posts, dispatch, send: (data: unknown) => receive({ data }) };
+  return { api, body, element, posts, dispatch, send: (data: unknown) => receive({ data }) };
 }
 
 const tour = {
@@ -257,17 +262,17 @@ describe("introduction clients", () => {
     expect(spy.element("extra-tutorial").hidden).toBe(true);
   });
 
-  it("keeps all four pick controls sharp and restores them on the next step", () => {
+  it("keeps all three pick controls sharp and restores them on the next step", () => {
     const spy = client("spy");
     const tutorial = { ...tour, phase: "extras", step: "spyPick", spyTarget: "pick" };
     spy.send({ type: "tour", dim: false, spyLit: true, tutorial });
-    for (const id of ["pick", "refresh", "collapse", "bring-front"]) {
+    for (const id of ["pick", "refresh", "collapse"]) {
       expect(spy.element(id).classList.contains("tutorial-spotlight")).toBe(true);
       expect(spy.dispatch("click", id)).toEqual({ prevented: true, stopped: true });
     }
     expect(spy.element("other-apps").classList.contains("tutorial-spotlight")).toBe(false);
     spy.send({ type: "tour", dim: false, spyLit: true, tutorial: { ...tutorial, step: "spyBrowse", spyTarget: "tree-pane" } });
-    for (const id of ["pick", "refresh", "collapse", "bring-front"])
+    for (const id of ["pick", "refresh", "collapse"])
       expect(spy.element(id).classList.contains("tutorial-spotlight")).toBe(false);
   });
 
@@ -653,7 +658,7 @@ describe("introduction clients", () => {
     group.children[0].listeners.click();
     expect(page.posts.at(-1)).toEqual({ type: "tile", id: "app" });
   });
-  it("shows the app that is not running with Refresh as the main button and Start as the other", () => {
+  it("shows the app that is not running with Start as the main button and Refresh as the other", () => {
     const page = client("setup");
     const waiting = buildTestAppModel({
       project: { name: "demo" }, trusted: true,
@@ -665,14 +670,105 @@ describe("introduction clients", () => {
     expect(find(page.element("card"), "tile-menu")).toHaveLength(1);
     expect(find(page.element("card"), "tile-subtitle").find((node) => node.textContent === "Not running")?.dataset.tone).toBeUndefined();
     const notices = page.element("target-notices");
-    expect(find(notices, "hint-text")[0].textContent).toBe("Tests will wait for calc. Start it yourself, then refresh.");
+    expect(find(notices, "hint-text")[0].textContent).toBe("calc isn't running. Start it to run tests.");
     const buttons = find(notices, "hint-actions")[0].children;
     expect(buttons.map((button) => [button.className, button.textContent])).toEqual([
-      ["primary", "Refresh"],
-      ["secondary", "Start calc"],
+      ["primary", "Start calc"],
+      ["secondary", "Refresh"],
     ]);
-    buttons[1].listeners.click();
+    buttons[0].listeners.click();
     expect(page.posts.at(-1)).toEqual({ type: "tile", id: "launch" });
+  });
+  describe("folded Test Target", () => {
+    const folded = { state: { targetFolded: true } };
+    const build = (extra: Record<string, unknown> = {}, config: Record<string, unknown> = {}, strip: Record<string, unknown> = { state: "ok", text: "wintestkit 0.4.0" }) =>
+      buildTestAppModel({
+        project: { name: "demo" }, trusted: true,
+        interpreter: { name: "Python314", version: "3.14.2", path: "C:/python.exe", strip: strip as never },
+        config: { "app.path": "C:/Apps/calc.exe", "app.companions": ["One.exe", "Two.exe"], launch: "per-test", ...config },
+        state: { running: true, pids: [5], companions: [{ process: "One.exe", pids: [6] }] },
+        ...extra,
+      });
+    const areas = (page: ReturnType<typeof client>) =>
+      page.element("card").querySelectorAll("[data-area]").map((node) => node.dataset.area);
+    const texts = (page: ReturnType<typeof client>, name: string) =>
+      find(page.element("card"), name).map((node) => node.textContent);
+
+    it("folds and unfolds with the button on the divider, and remembers it beside the page's other state", () => {
+      const page = client("setup", { state: { capturePreviewOpen: true } });
+      page.send({ type: "model", model: build() });
+      expect(page.element("target-fold").hidden).toBe(false);
+      expect(find(page.element("card"), "folded")).toHaveLength(0);
+      page.element("target-fold").listeners.click();
+      expect(find(page.element("card"), "folded")).toHaveLength(1);
+      expect(page.element("target-fold").title).toBe("Unfold Test Target");
+      expect(page.api.state).toEqual({ capturePreviewOpen: true, targetFolded: true });
+      page.element("target-fold").listeners.click();
+      expect(find(page.element("card"), "tile")).toHaveLength(5);
+      expect(page.api.state).toEqual({ capturePreviewOpen: true, targetFolded: false });
+    });
+    it("still shows every part, and each does what its tile does", () => {
+      const page = client("setup", folded);
+      page.send({ type: "model", model: build() });
+      expect(areas(page)).toEqual(["app", "restart", "close", "interpreter", "companions", "mode"]);
+      expect(texts(page, "folded-name")).toEqual(["calc"]);
+      expect(texts(page, "folded-state")).toEqual(["PID 5"]);
+      expect(texts(page, "folded-text")).toEqual(["3.14.2", "1 of 2 running", "Fresh copy"]);
+      for (const node of page.element("card").querySelectorAll("[data-area]")) {
+        node.listeners.click();
+        expect(page.posts.at(-1)).toEqual({ type: "tile", id: node.dataset.area });
+      }
+    });
+    it("shows the inspector connections beside each process id, folded or not", () => {
+      const state = {
+        running: true, pids: [5], companions: [{ process: "One.exe", pids: [6] }],
+        sessions: { 5: { count: 3, limit: 4 }, 6: { count: 1, limit: 4 } },
+      };
+      // The number is the last child, after its icon.
+      const numbers = (page: ReturnType<typeof client>) =>
+        find(page.element("card"), "session-count").map((node) => node.children.at(-1)?.textContent);
+      const page = client("setup");
+      page.send({ type: "model", model: build({ state }) });
+      expect(numbers(page)).toEqual(["3/4", "1/4"]);
+      expect(find(find(page.element("card"), "tile-status")[0], "tile-subtitle")[0].textContent).toBe("PID 5");
+      const small = client("setup", folded);
+      small.send({ type: "model", model: build({ state }) });
+      expect(numbers(small)).toEqual(["3/4"]);
+    });
+    it("offers Launch while the app is stopped, and spins the action that runs", () => {
+      const page = client("setup", folded);
+      page.send({ type: "model", model: build({ state: { running: false } }) });
+      expect(areas(page).slice(0, 2)).toEqual(["app", "launch"]);
+      expect(texts(page, "folded-state")).toEqual(["Not running"]);
+      page.send({ type: "model", model: build({ state: { running: false, transition: { action: "launch", kind: "starting" } } }) });
+      expect(texts(page, "folded-state")).toEqual(["Starting\u2026"]);
+      const [action] = find(page.element("card"), "folded-action");
+      expect(action.disabled).toBe(true);
+      expect(find(action, "codicon-loading")).toHaveLength(1);
+    });
+    it("keeps the app's menu as a button when tests use the running app", () => {
+      const page = client("setup", folded);
+      page.send({ type: "model", model: build({}, { launch: "attach" }) });
+      const [menu] = find(page.element("card"), "folded-action");
+      expect(menu.title).toBe("App actions");
+      menu.listeners.click();
+      expect(page.posts.at(-1)).toEqual({ type: "tile", id: "appMenu" });
+      expect(texts(page, "folded-text").at(-1)).toBe("Running app");
+    });
+    it("never folds away a package problem or its button", () => {
+      const page = client("setup", folded);
+      page.send({ type: "model", model: build({}, {}, { state: "missing", text: "WinTestKit isn't installed", action: { id: "installPackage", label: "Install WinTestKit" } }) });
+      expect(texts(page, "strip-text")).toEqual(["WinTestKit isn't installed"]);
+      find(page.element("card"), "strip-action")[0].listeners.click();
+      expect(page.posts.at(-1)).toEqual({ type: "tile", id: "installPackage" });
+    });
+    it("leaves the tiles whole while the setup checklist is shown", () => {
+      const page = client("setup", folded);
+      page.send({ type: "model", model: { ...build(), tour: checklistTour } });
+      expect(page.element("target-fold").hidden).toBe(true);
+      expect(find(page.element("card"), "folded")).toHaveLength(0);
+      expect(find(page.element("card"), "tile")).toHaveLength(5);
+    });
   });
   it("keeps the package strip interactive and installs through its button", () => {
     const page = client("setup");
@@ -1102,14 +1198,13 @@ describe("introduction clients", () => {
       select(page);
       page.send({ type: "objectPreview", nodeId: "control", reason: "The window cannot be captured." });
       expect(page.element("object-preview-image").hidden).toBe(true);
-      expect(page.element("object-preview-status").textContent).toBe("No preview available.");
-      expect(page.element("object-preview-status").title).toBe("The window cannot be captured.");
+      expect(page.element("object-preview-status").textContent).toBe("The window cannot be captured.");
+      expect(page.element("object-preview-status").title).toBe("");
       page.send({ type: "objectPreview", nodeId: "control", preview: {
         elementDataUrl: "https://example.test/a.png", windowDataUrl: context,
       }, reason: "Unsafe image." });
       expect(page.element("object-preview-image").hidden).toBe(true);
-      expect(page.element("object-preview-status").textContent).toBe("No preview available.");
-      expect(page.element("object-preview-status").title).toBe("Unsafe image.");
+      expect(page.element("object-preview-status").textContent).toBe("Unsafe image.");
     });
   });
 

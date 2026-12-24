@@ -38,7 +38,7 @@ it("loads method pages lazily, retries, and rejects stale selection results", as
 });
 
 it("automatically reads every page of an expanded object only once", async () => {
-  mocks.warning.mockResolvedValue("Read automatically");
+  mocks.warning.mockResolvedValue("Read values");
   const member = (name: string) => ({ memberKey: name, name, category: "clrProperty", declaringType: "T", declaredType: "T", visibility: "public", readable: true, attributes: [], pathSegment: { kind: "property", name } });
   const root = { objectId: "root", generation: 1 }, child = { objectId: "child", generation: 1 };
   const page = (items: unknown[], nextToken?: string) => ({ items, nextToken, complete: !nextToken, diagnostics: [], snapshotId: "s" });
@@ -54,7 +54,7 @@ it("automatically reads every page of an expanded object only once", async () =>
 });
 
 it("cancels a nested read on selection change and retries nested timeouts", async () => {
-  mocks.warning.mockReset().mockResolvedValue("Read automatically");
+  mocks.warning.mockReset().mockResolvedValue("Read values");
   const member = (name: string) => ({ memberKey: name, name, category: "clrProperty", declaringType: "T", declaredType: "T", visibility: "public", readable: true, attributes: [], pathSegment: { kind: "property", name } });
   const child = { objectId: "child", generation: 1 }; let finish!: (value: unknown) => void; let childCalls = 0;
   const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async (node: string) => ({ object: { objectId: node, generation: 1 } })), members: vi.fn(async (p: { objectId: string }) => ({ items: p.objectId === "child" ? [member("Leaf")] : [member("Parent")], complete: true })), bindings: vi.fn(), spyRead: vi.fn(async (p: { objectId: string }) => {
@@ -190,7 +190,7 @@ describe("managed panel scoped operations", () => {
     expect(items).toHaveBeenCalledTimes(1);
   });
   it("requires the warning before reading visible members", async () => {
-    const { panel, inspector } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); mocks.warning.mockResolvedValueOnce(undefined).mockResolvedValueOnce("Read"); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); expect(inspector.read).not.toHaveBeenCalled(); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); expect(inspector.read).toHaveBeenCalledTimes(2);
+    const { panel, inspector } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); mocks.warning.mockResolvedValueOnce(undefined).mockResolvedValueOnce("Read values"); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); expect(inspector.read).not.toHaveBeenCalled(); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); await panel.handle({ type: "managedReadVisible", memberKeys: ["Parent"] }); expect(inspector.read).toHaveBeenCalledTimes(2);
   });
   it("exports only metadata and refuses redacted values", async () => {
     const { panel, inspector, send } = fixture(); await vi.waitFor(() => expect(inspector.members).toHaveBeenCalled()); await panel.handle({ type: "managedExpand", memberKey: "Parent" }); const row = send.mock.calls.at(-1)?.[0].rows[0]; await panel.handle({ type: "managedRead", memberKey: "Child", scope: row.id }); mocks.clipboard.mockClear(); await panel.handle({ type: "managedCopy", kind: "value", memberKey: "Child", scope: row.id }); expect(mocks.clipboard).not.toHaveBeenCalled(); mocks.save.mockResolvedValue("file"); await panel.handle({ type: "managedCopy", kind: "export" }); const output = JSON.parse(mocks.write.mock.calls.at(-1)![1].toString()); expect(output).toMatchObject({ protocolVersion: { major: 1, minor: 0 }, process: { pid: 4 }, complete: true }); expect(output.timestamp).toBeTruthy(); expect(JSON.stringify(output)).not.toContain("secret");
@@ -200,23 +200,23 @@ describe("managed panel scoped operations", () => {
 
 describe("automatic getter selection", () => {
   it("asks before reads, paginates and continues after a timeout", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const member = (name: string) => ({ memberKey: name, name, category: "clrProperty", declaringType: "T", declaredType: "T", visibility: "public", readable: true, attributes: [], pathSegment: { kind: "property", name } });
     const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async () => ({ object: { objectId: "root", generation: 1 } })), members: vi.fn(async (p: { pageToken?: string }) => p.pageToken ? { items: [member("Slow"), member("Later")], complete: true } : { items: [member("Null"), member("Throw")], nextToken: "next", complete: false }), bindings: vi.fn(), spyRead: vi.fn(async (p: { paths: { name: string }[][] }) => ({ result: { values: p.paths.map(([{ name }]) => ({ value: name === "Null" ? { status: "ok", kind: "null" } : name === "Throw" ? { status: "exception", kind: "unavailable" } : name === "Slow" ? { status: "timeout", kind: "unavailable" } : { status: "ok", kind: "string", scalar: "later" } })) } })) };
     const send = vi.fn(); const panel = new ManagedPanel(withSpy(inspector), send); panel.select("node");
     await vi.waitFor(() => expect(inspector.spyRead).toHaveBeenCalledTimes(2));
     expect(mocks.warning).toHaveBeenCalledTimes(1); expect(inspector.members).toHaveBeenCalledTimes(2);
     const [message, options, ...buttons] = mocks.warning.mock.calls[0] as [string, { modal: boolean; detail: string }, ...string[]];
-    expect(message).toBe("Automatically read public WPF getters in Spy?");
-    expect(options.modal).toBe(true); expect(options.detail).toContain("side effects");
-    expect(buttons).toEqual(["Read automatically", "Read automatically and don't ask again"]);
+    expect(message).toBe("Let Spy read this app's property values?");
+    expect(options.modal).toBe(true); expect(options.detail).toContain("Spy still shows the tree and property names");
+    expect(buttons).toEqual(["Read values", "Always read values"]);
     const rows = send.mock.calls.at(-1)![0].rows;
     expect(rows.map((r: { value?: { status: string; kind: string }; autoStatus?: string }) => r.value?.kind === "null" ? "null" : r.value?.status || r.autoStatus)).toEqual(["null", "exception", "timeout", "ok"]);
   });
 });
 
 it("reads exact shadowed private fields through the Spy route", async () => {
-  mocks.warning.mockReset().mockResolvedValue("Read automatically");
+  mocks.warning.mockReset().mockResolvedValue("Read values");
   const field = (type: string) => ({ memberKey: `clrField|A|${type}|same`, name: "same", category: "clrField", declaringType: type, declaredType: "System.Int32", visibility: "private", readable: false, reason: "nonPublic", attributes: [], pathSegment: { kind: "field", name: "same", memberKey: `clrField|A|${type}|same`, declaringType: type } });
   const spyRead = vi.fn<(params: Parameters<ManagedInspector["spyRead"]>[0]) => Promise<unknown>>()
     .mockImplementation(async (p) => ({ result: { values: p.paths.map(() => ({ value: { status: "ok", kind: "integer", scalar: 1 } })) } }));
@@ -241,7 +241,7 @@ describe("automatic reading reaches every public value", () => {
   const ok = (p: { paths: { name: string }[][] }) => ({ result: { values: p.paths.map(([{ name }]) => ({ value: { status: "ok", kind: "string", scalar: name } })) } });
 
   it("reads CLR, dependency and attached properties and type facts without a click, and nothing that is not public or readable", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make([row("Clr", "clrProperty"), row("Static", "staticProperty"), row("StaticField", "staticField", { visibility: "private", readable: false, reason: "nonPublic", pathSegment: { kind: "field", name: "StaticField", memberKey: "staticField:StaticField", declaringType: "T" } }), row("Dep", "dependencyProperty"), row("Attached", "attachedProperty"), row("Hidden", "clrProperty", { visibility: "internal", readable: false }), row("Type", "typeMetadata")], async (p) => ok(p));
     panel.select("node");
     await vi.waitFor(() => expect(inspector.spyRead).toHaveBeenCalledTimes(1));
@@ -254,7 +254,7 @@ describe("automatic reading reaches every public value", () => {
   });
 
   it("reads a merged row once through the CLR key, including retries", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     let calls = 0;
     const clr = row("Shared", "clrProperty", { pathSegment: { kind: "property", name: "Shared", memberKey: "clr:Shared" } });
     const dp = row("Shared", "dependencyProperty", { pathSegment: { kind: "dependency", name: "Shared", memberKey: "dp:Shared", ownerType: "T", ownerAssembly: "A" } });
@@ -268,7 +268,7 @@ describe("automatic reading reaches every public value", () => {
   });
 
   it("reads and retries the public dependency half of a non-public wrapper", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     let calls = 0;
     const clr = row("Shared", "clrProperty", { visibility: "private", readable: false });
     const dp = row("Shared", "dependencyProperty");
@@ -282,7 +282,7 @@ describe("automatic reading reaches every public value", () => {
   });
 
   it("requests all binding keys in batches of 32", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const items = Array.from({ length: 70 }, (_, index) => row(`Dep${index}`, "dependencyProperty"));
     const { inspector, panel } = make(items, async (params) => ok(params));
     panel.select("node");
@@ -293,7 +293,7 @@ describe("automatic reading reaches every public value", () => {
   it("reads remaining rows after the automatic budget expires", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
-      mocks.warning.mockReset().mockResolvedValue("Read automatically");
+      mocks.warning.mockReset().mockResolvedValue("Read values");
       let calls = 0;
       const { send, panel } = make([row("Stuck", "clrProperty")], async (params) => ++calls === 1 ? new Promise(() => {}) : ok(params));
       panel.select("node"); await vi.advanceTimersByTimeAsync(8100);
@@ -307,7 +307,7 @@ describe("automatic reading reaches every public value", () => {
   it("marks every row it could not read in the whole-object budget as timed out, never leaving it unread", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
-      mocks.warning.mockReset().mockResolvedValue("Read automatically");
+      mocks.warning.mockReset().mockResolvedValue("Read values");
       const { send, panel } = make([row("Stuck", "clrProperty"), row("After", "dependencyProperty"), row("Last", "attachedProperty")], () => new Promise(() => {}));
       panel.select("node");
       await vi.advanceTimersByTimeAsync(8100);
@@ -325,7 +325,7 @@ describe("automatic reading reaches every public value", () => {
   });
 
   it("shows a getter the server timed out in that row only and carries on", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { send, panel } = make([row("Slow", "dependencyProperty"), row("Fast", "clrProperty")], async (p) => ({ result: { values: p.paths.map(([{ name }]) => ({ value: name === "Slow" ? { status: "timeout", kind: "unavailable" } : { status: "ok", kind: "string", scalar: "fast" } })) } }));
     panel.select("node");
     await vi.waitFor(() => expect(send.mock.calls.at(-1)![0].rows.map((r: { value?: { status: string } }) => r.value?.status)).toEqual(["timeout", "ok"]));
@@ -334,7 +334,7 @@ describe("automatic reading reaches every public value", () => {
   });
 
   it("reads timed-out values again when Spy retries a busy selection", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     let busy = true;
     const { send, panel } = make([row("Fast", "clrProperty"), row("Type", "typeMetadata")], async (p) => busy ? { status: "timed out", busy: true } : ok(p));
     panel.select("node");
@@ -351,7 +351,7 @@ describe("automatic reading reaches every public value", () => {
   });
 
   it("marks a whole batch the request failed for as timed out and carries on with the next", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const items = Array.from({ length: 30 }, (_, index) => row("P" + index, "clrProperty"));
     const { inspector, send, panel } = make(items, async (p) => p.paths[0][0].name === "P0" ? { status: "timed out" } : ok(p));
     panel.select("node");
@@ -381,7 +381,7 @@ describe("binding objects", () => {
   const last = (send: ReturnType<typeof vi.fn>) => send.mock.calls.at(-1)![0] as { bindings: unknown[]; bindingObjects: { id: string; item: boolean; binding: { memberKey: string; path: number[]; field: string }; member: { memberKey: string; name: string }; children?: { member: { name: string } }[] }[] };
 
   it("publishes an object row for every object a binding holds, nested children included", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await vi.waitFor(() => expect(inspector.bindings).toHaveBeenCalled());
@@ -402,7 +402,7 @@ describe("binding objects", () => {
   });
 
   it("expands a binding object through the member and item flow in the binding scope", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await vi.waitFor(() => expect(last(send).bindingObjects).toHaveLength(3));
@@ -416,7 +416,7 @@ describe("binding objects", () => {
   });
 
   it("drops the binding objects when the selection or the refresh clears the bindings", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await vi.waitFor(() => expect(last(send).bindingObjects).toHaveLength(3));
@@ -428,7 +428,7 @@ describe("binding objects", () => {
   });
 
   it("ignores an expand request for an unknown binding object", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await vi.waitFor(() => expect(last(send).bindingObjects).toHaveLength(3));
@@ -461,7 +461,7 @@ describe("styling rows", () => {
   };
 
   it("loads the styling of the selected object after its members and publishes a slot row for every object in it", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await vi.waitFor(() => expect(last(send).stylingObjects.length).toBeGreaterThan(0));
@@ -476,7 +476,7 @@ describe("styling rows", () => {
   });
 
   it("does not wait for the styling, and it does not spend the getter budget", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     inspector.styling.mockImplementation(() => new Promise(() => {}));
     panel.select("node");
@@ -486,7 +486,7 @@ describe("styling rows", () => {
   });
 
   it("shows nothing for an object without styling, or when the request fails", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const plain = make({ applicable: false });
     plain.panel.select("node");
     await vi.waitFor(() => expect(plain.inspector.styling).toHaveBeenCalled());
@@ -502,7 +502,7 @@ describe("styling rows", () => {
   });
 
   it("expands a styling object through the member and item flow in the styling scope", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await vi.waitFor(() => expect(last(send).stylingObjects).toHaveLength(9));
@@ -519,7 +519,7 @@ describe("styling rows", () => {
   });
 
   it("drops the styling when the selection changes or the panel refreshes, and ignores a late answer", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await vi.waitFor(() => expect(last(send).stylingObjects).toHaveLength(9));
@@ -561,7 +561,7 @@ describe("resource rows", () => {
   const loaded = async (send: ReturnType<typeof vi.fn>) => { await vi.waitFor(() => expect(last(send).stylingObjects.length).toBe(3)); };
 
   it("lists every resource without a value and never asks for one while listing", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await loaded(send);
@@ -577,7 +577,7 @@ describe("resource rows", () => {
   });
 
   it("reads a scalar resource when its row is expanded, and only that one", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await loaded(send);
@@ -596,7 +596,7 @@ describe("resource rows", () => {
   });
 
   it("reads an object resource and then shows its members through the member flow", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await loaded(send);
@@ -610,7 +610,7 @@ describe("resource rows", () => {
   });
 
   it("reads an application resource with the application scope", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await loaded(send);
@@ -619,7 +619,7 @@ describe("resource rows", () => {
   });
 
   it("says why a resource has no value, and reads it again on the next expansion", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await loaded(send);
@@ -636,7 +636,7 @@ describe("resource rows", () => {
   });
 
   it("ignores a resource that arrives after the selection changed, and one that is already being read", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await loaded(send);
@@ -669,7 +669,7 @@ describe("event rows", () => {
   };
 
   it("loads the events of the selected object after its members and publishes them in the agent's order", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     panel.select("node");
     await vi.waitFor(() => expect(last(send).events.length).toBe(2));
@@ -679,7 +679,7 @@ describe("event rows", () => {
   });
 
   it("follows the pages to the end, and no further than the page limit", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     inspector.events.mockResolvedValueOnce(page([routed], "t1")).mockResolvedValueOnce(page([clr]));
     panel.select("node");
@@ -694,7 +694,7 @@ describe("event rows", () => {
   });
 
   it("does not wait for the events, and does not spend the getter budget on them", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     inspector.events.mockImplementation(() => new Promise(() => {}));
     panel.select("node");
@@ -704,7 +704,7 @@ describe("event rows", () => {
   });
 
   it("shows no events when the request fails, and drops them with the selection and the refresh", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const failed = make();
     failed.inspector.events.mockRejectedValue(new Error("boom"));
     failed.panel.select("node");
@@ -723,7 +723,7 @@ describe("event rows", () => {
   });
 
   it("ignores events that arrive after the selection changed", async () => {
-    mocks.warning.mockReset().mockResolvedValue("Read automatically");
+    mocks.warning.mockReset().mockResolvedValue("Read values");
     const { inspector, send, panel } = make();
     let finish!: (value: unknown) => void;
     inspector.events.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
@@ -752,7 +752,7 @@ it("drops the old selection while a bindings batch is running", async () => {
 
 
 it("drops an automatic read waiting for foreground work when a pick begins", async () => {
-  mocks.warning.mockResolvedValue("Read automatically");
+  mocks.warning.mockResolvedValue("Read values");
   let resume!: (value: number) => void;
   const member = { memberKey: "value", category: "clrProperty", visibility: "public", readable: true, pathSegment: { kind: "property", name: "value" } };
   const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async () => ({ object: { objectId: "old", generation: 1 } })), members: vi.fn(async () => ({ items: [member], complete: true })), bindings: vi.fn(), styling: vi.fn(), events: vi.fn(), spyRead: vi.fn(), yieldToUser: vi.fn(() => new Promise<number>((resolve) => { resume = resolve; })) };
@@ -787,7 +787,7 @@ it("shows a real attach failure after a pick selection settles", async () => {
 });
 
 it("leaves indexers out of automatic reads and reads them only with arguments", async () => {
-  mocks.warning.mockReset().mockResolvedValue("Read automatically");
+  mocks.warning.mockReset().mockResolvedValue("Read values");
   const member = { memberKey: "idx", name: "Item", category: "clrProperty", visibility: "public", readable: true, pathSegment: { kind: "property", name: "Item" }, parameters: [{ name: "index", type: "System.Int32" }] };
   const inspector = { visible: true, state: "ready", sessionInfo: { sessionId: "s" }, select: vi.fn(), resolve: vi.fn(async () => ({ object: { objectId: "root", generation: 1 } })), members: vi.fn(async () => ({ items: [member], complete: true })), bindings: vi.fn(), spyRead: vi.fn(async () => ({ result: { values: [{ value: { status: "ok", kind: "string", scalar: "found" } }] } })) };
   const send = vi.fn(), panel = new ManagedPanel(withSpy(inspector), send);

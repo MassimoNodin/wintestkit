@@ -10,16 +10,18 @@ export const SECTION_LABEL: Record<NavigationSection, string> = {
 export const navigationSectionKey = "wintestkit.navigation.section";
 export const navigationExpandedKey = "wintestkit.navigation.expanded";
 
-export type NavigationAction = "highlight" | "check" | "checkPage" | "run";
+export type NavigationAction = "highlight" | "check" | "findInSpy" | "checkPage" | "run";
 
 export const ACTION_PRESENTATION: Record<
   NavigationAction,
-  { icon: string; title: string }
+  /** `lead` is the start of the label that a narrow sidebar leaves out. */
+  { label: string; title: string; lead?: string }
 > = {
-  highlight: { icon: "eye", title: "Highlight Element" },
-  check: { icon: "check", title: "Check exists" },
-  checkPage: { icon: "check-all", title: "Check all elements in this class exist" },
-  run: { icon: "play", title: "Run Flow" },
+  highlight: { label: "Highlight", title: "Highlight Element" },
+  check: { label: "Check", title: "Check exists" },
+  findInSpy: { lead: "Find in ", label: "Spy", title: "Select this element in the Spy" },
+  checkPage: { label: "Check all", title: "Check all elements in this class exist" },
+  run: { label: "Run", title: "Run Flow" },
 };
 
 const ACTIONS = new Set<string>(Object.keys(ACTION_PRESENTATION));
@@ -55,7 +57,8 @@ export function nodeContext(node: ElementNode): string {
   return node.kind;
 }
 
-export function actionsFor(node: ElementNode): NavigationAction[] {
+/** The buttons of a row; one whose last check found the element also leads to it in the Spy. */
+export function actionsFor(node: ElementNode, status?: CheckResult["status"]): NavigationAction[] {
   const context = nodeContext(node);
   const actions: NavigationAction[] = [];
   if (
@@ -63,7 +66,7 @@ export function actionsFor(node: ElementNode): NavigationAction[] {
     node.file &&
     node.qualname
   )
-    actions.push("highlight", "check");
+    actions.push("highlight", "check", ...(status === "found" ? ["findInSpy" as const] : []));
   if (context === "page" && node.file && node.page) actions.push("checkPage");
   if (context === "flow" && node.runnable && node.file) actions.push("run");
   return actions;
@@ -274,6 +277,8 @@ export class NavigationSession {
   private readonly collapsed: Record<NavigationSection, Set<string>> = { pages: new Set(), flows: new Set() };
   private typed = "";
   private typedAt = 0;
+  /** The ids in the tree `prune` was last given. */
+  private known?: { nodes: readonly TreeSource[]; ids: ReadonlySet<string> };
   constructor(
     public section: NavigationSection,
     expanded?: Partial<Record<NavigationSection, string[]>>,
@@ -343,14 +348,18 @@ export class NavigationSession {
     };
   }
   prune(nodes: readonly TreeSource[]): void {
-    const ids = new Set<string>();
-    const visit = (list: readonly TreeSource[]) => {
-      for (const node of list) {
-        ids.add(node.id);
-        visit(node.children);
-      }
-    };
-    visit(nodes);
+    if (this.known?.nodes !== nodes) {
+      const all = new Set<string>();
+      const visit = (list: readonly TreeSource[]) => {
+        for (const node of list) {
+          all.add(node.id);
+          visit(node.children);
+        }
+      };
+      visit(nodes);
+      this.known = { nodes, ids: all };
+    }
+    const { ids } = this.known;
     const open = this.expanded[this.section];
     for (const id of open) if (!ids.has(id)) open.delete(id);
     const focused = this.focus[this.section];
@@ -479,12 +488,16 @@ export interface NavNode extends TreeSource {
   description: string;
   tooltip: string;
   icon: string;
-  /** A tick beside the icon: the page is open, or the flow's start page is. Holds its tooltip. */
-  badge?: string;
+  /** Whether the page was open at the last check, in words at the right; a flow says when its start page was. */
+  presence?: { text: string; open: boolean };
+  /** What the last check of every element on the page found, in words before `presence`. */
+  checked?: RowCheck;
   color?: NonNullable<ReturnType<typeof checkPresentation>>["color"];
   context: Record<string, string | boolean>;
   actions: NavigationAction[];
   children: NavNode[];
+  /** It has rows, but is closed, so `children` leaves them out. */
+  closed?: boolean;
 }
 
 export function flowPresentation(
@@ -496,44 +509,66 @@ export function flowPresentation(
     : { icon: "error", color: "testing.iconFailed" };
 }
 
-/** What the last Check open pages said about a row: a tick when open, and a line for its tooltip. */
+/** What the last Check open pages said about a row: open, not open or (undefined) not known, and a line for its tooltip. */
 export interface RowPresence {
-  open: boolean;
+  open?: boolean;
   note: string;
 }
 
+/** The result of checking a whole page: `failed` marks it as an error while the app it was read from still runs. */
+export interface RowCheck {
+  text: string;
+  failed: boolean;
+}
+
+/** The words at the right of a row. A flow whose start page is closed says nothing: it can still be run. */
+function presenceText(node: ElementNode, open: boolean | undefined): NavNode["presence"] {
+  if (open === undefined) return undefined;
+  if (node.kind === "flow") return open ? { text: "Ready", open } : undefined;
+  return { text: open ? "Open now" : "Not open", open };
+}
+
+/**
+ * The rows to draw. Only rows that can be seen are made: those inside a row that isn't in `expanded`
+ * are left out, so a redraw costs what is on screen rather than every page of the project.
+ */
 export function toNavNodes(
   nodes: readonly ElementNode[],
-  statusFor: (node: ElementNode) => CheckResult["status"] | undefined,
+  expanded: ReadonlySet<string>,
+  resultFor: (node: ElementNode) => CheckResult | undefined,
   flowStateFor: (
     node: ElementNode,
   ) => "running" | "passed" | "failed" | undefined = () => undefined,
   presenceFor: (node: ElementNode) => RowPresence | undefined = () => undefined,
+  checkFor: (node: ElementNode) => RowCheck | undefined = () => undefined,
 ): NavNode[] {
   return nodes.map((node) => {
+    const result = resultFor(node);
     const flowState = flowStateFor(node);
     const presentation = flowState
       ? flowPresentation(flowState)
-      : checkPresentation(statusFor(node));
+      : checkPresentation(result?.status);
     const presence = presenceFor(node);
-    const tooltip = node.tooltip ?? node.description;
-    const children = toNavNodes(node.children, statusFor, flowStateFor, presenceFor);
-    // A folder says how many of its rows have a tick, so a collapsed one still shows where they are.
-    const ticked = node.kind === "folder" ? children.filter((child) => child.badge).length : 0;
+    const words = presenceText(node, presence?.open);
+    const checked = checkFor(node);
+    const tooltip = result?.message ?? node.tooltip ?? node.description;
+    const closed = node.children.length > 0 && !expanded.has(node.id);
+    // A folder counts its open rows, so a collapsed one still shows where they are.
+    const opened = node.kind === "folder" ? node.children.filter((child) => presenceFor(child)?.open).length : 0;
     const word = node.children[0]?.kind === "flow" ? " ready" : " open";
     return {
       id: node.id,
       label: node.label,
-      description: ticked ? node.description + " · " + ticked + word : node.description,
+      description: opened ? node.description + " · " + opened + word : node.description,
       tooltip: presence ? [tooltip, presence.note].filter(Boolean).join("\n") : tooltip,
       icon: presentation?.icon ?? node.icon,
-      ...(presence?.open
-        ? { badge: node.kind === "flow" ? "Its start page is open" : "Open on screen" }
-        : {}),
+      ...(words ? { presence: words } : {}),
+      ...(checked ? { checked } : {}),
       color: presentation?.color,
       context: menuContext(node),
-      actions: actionsFor(node),
-      children,
+      actions: actionsFor(node, result?.status),
+      children: closed ? [] : toNavNodes(node.children, expanded, resultFor, flowStateFor, presenceFor, checkFor),
+      ...(closed ? { closed } : {}),
     };
   });
 }

@@ -12,9 +12,15 @@ CATALOGUE: dict[str, tuple[str, str, tuple[str, ...]]] = {
         ("closeApp", "restartApp", "details"),
     ),
     "alreadyAttached": (
+        # Current agents run several sessions; this one is an older agent still loaded in the app.
         "Another WinTestKit window or test run is already inspecting {app}.",
-        "Close the other one, or close {app} and start it again.",
+        "Close the other one, or restart {app} so both can inspect it.",
         ("closeApp", "retry", "details"),
+    ),
+    "sessionLimit": (
+        "Too many WinTestKit windows and test runs are inspecting {app}.",
+        "Close one, or raise the limit in the project settings, under Debugging.",
+        ("retry", "openSettings", "details"),
     ),
     "timeout": (
         "{app} didn't respond in time.",

@@ -65,6 +65,48 @@ def test_mounted_component_definitions_and_coverage_contract(
         runtime.reset()
 
 
+def test_live_actions_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: Any
+) -> None:
+    from wintestkit.engine import actions
+    from wintestkit.errors import ActionError
+    from wintestkit.uia import patterns
+
+    server, output, button = make_server(tmp_path, monkeypatch)
+    button.control_type, button.native_window_handle = "Slider", 0
+    limits = patterns.RangeInfo(
+        value=3, minimum=1, maximum=9, small_change=0.5, large_change=2, read_only=False
+    )
+    monkeypatch.setattr(patterns, "range_info", lambda el: limits)
+    monkeypatch.setattr(actions, "window_is_minimized", lambda el: False)
+    monkeypatch.setattr(actions, "hover", lambda el: None)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    node_id = server._register(button)["nodeId"]
+    listed = request(server, output, "inspect.actions", {"nodeId": node_id})["result"]
+    validate("rpc.schema.json", "InspectActionsResult", listed)
+    assert listed["range"] == {"minimum": 1, "maximum": 9, "value": 3, "step": 0.5}
+    action = {"nodeId": node_id, "action": "hover", "arguments": {}}
+    validate("rpc.schema.json", "InspectActParams", action)
+    passed = request(server, output, "inspect.act", action)["result"]
+    validate("rpc.schema.json", "InspectActResult", passed)
+
+    def refuse(el: Any) -> None:
+        raise ActionError("Couldn't move the mouse.")
+
+    monkeypatch.setattr(actions, "hover", refuse)
+    failed = request(server, output, "inspect.act", action)["result"]
+    validate("rpc.schema.json", "InspectActResult", failed)
+    assert (failed["status"], failed["message"]) == ("failed", "Couldn't move the mouse.")
+
+
+def test_the_schema_names_every_live_action(schema_documents: dict[str, dict[str, Any]]) -> None:
+    from wintestkit.live_actions import ACTIONS
+
+    names = {name for groups in ACTIONS.values() for group in groups.values() for name in group}
+    defined = schema_documents["rpc.schema.json"]["$defs"]["LiveActionName"]["enum"]
+    assert defined == sorted(names)
+
+
 def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: Any) -> None:
     from wintestkit.engine import spy
     from wintestkit.engine.box_layout import Level, Name, combine
@@ -132,6 +174,11 @@ def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: 
             {"file": "page.py", "qualname": "Main.ok"},
             "ElementCheckResult",
         ),
+        (
+            "element.locate",
+            {"file": "page.py", "qualname": "Main.ok", "tree": "objects"},
+            "ElementLocateResult",
+        ),
         ("inspect.roots", {}, "InspectRootsResult"),
         ("inspect.refresh", {}, "InspectRefreshResult"),
         ("inspect.children", {"nodeId": node["nodeId"]}, "InspectChildrenResult"),
@@ -154,10 +201,13 @@ def test_rpc_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, validate: 
             "InspectEmphasizeParentResult",
         ),
         ("inspect.hideParents", {}, "InspectHideParentsResult"),
+        ("inspect.colorPageBoxes", {"color": "#00aaff"}, "InspectColorPageBoxesResult"),
+        ("inspect.hidePageBoxes", {}, "InspectHidePageBoxesResult"),
         ("inspect.preview", {"nodeId": node["nodeId"]}, "InspectPreviewResult"),
         ("suggest.locator", {"nodeId": node["nodeId"]}, "SuggestLocatorResult"),
         ("inspect.definitions", {"nodeId": node["nodeId"]}, "InspectDefinitionsResult"),
         ("inspect.coverage", {"nodeIds": [node["nodeId"]]}, "InspectCoverageResult"),
+        ("inspect.sessions", {"processIds": [1]}, "InspectSessionsResult"),
         ("spy.stop", {}, "SpyStopResult"),
     ]
     for method, params, definition in methods:

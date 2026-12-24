@@ -9,27 +9,83 @@ without automation peers. Other windows, such as Win32 dialogs and message boxes
 Automation. Tests are plain pytest, each control is described once in a page class, and the
 application under test needs no changes.
 
-> **Pre-release (0.3):** WinTestKit is in active development, and APIs can change between
+> **Pre-release (0.4):** WinTestKit is in active development, and APIs can change between
 > versions. See the [changelog](vscode/CHANGELOG.md).
 
 ![VS Code with the WinTestKit Spy: a custom-drawn control picked in the app, its .NET Stage property, and a page class whose elements were all checked against the running app](docs/images/vscode-spy.png)
 
 *Ctrl+Click a control in your app, and the Spy shows where it sits in the WPF object tree, its
-.NET properties and a live capture. Here it picked `OrderProgress`, a custom-drawn control with
-no UI Automation peer, and read its `Stage`. Above it, **Check** has looked up every element of
-the page class in the running app and flagged the one locator that no longer matches.*
+.NET properties and a live picture. Here it picked `OrderProgress`, a custom-drawn control with
+no UI Automation peer, and read its `Stage`. Above it, every element of the page class was looked
+up in the running app, and the one locator that finds nothing is marked.*
 
-## What you can do with it
+[Features](#features) · [See it working](#see-it-working) · [How it works](#how-it-works) ·
+[Get started](#get-started) · [User guide](docs/guide/index.md)
 
-| | |
-|---|---|
-| **Reach what UI Automation can't** | Custom controls, templated items and grid cells without automation peers are ordinary objects in the WPF tree. Find them by .NET type (`ClrFullClassName`), `x:Name` or a property path such as `clr:DataContext.Status`, and assert on their properties. |
-| **Write tests in plain pytest** | Describe windows and controls once in page classes. Tests call `click()`, `type()` and `select()` and check results with `expect(...)`. Actions wait until a control is ready, so tests need no sleeps. |
-| **Find controls visually** | In VS Code, the Spy picks a control with Ctrl+Click, suggests a locator and inserts it into your page; `wtk spy` does the same in a terminal. CodeLens checks or highlights any element in the running app. |
-| **See why a test failed** | The HTML report leads with what broke and the line of your test that failed, then what was looked for and the closest matches, with a screenshot and the UI trees at the moment of failure. |
-| **Cover the whole application** | File Open dialogs and message boxes, applications made of several programs, WinForms controls and web pages hosted in WebView2 can all be used in the same test. |
-| **Run it locally or in CI** | Run tests with `wtk run`, from the VS Code Testing view, or in CI on a Windows machine with a desktop session, with JUnit XML for your build server. |
-| **Move an existing suite** | Coming from a record-and-replay tool? Name mappings, key strings, property checks, `FindChild` and object labels such as `WPFObject(...)` have direct equivalents. See [migrating an existing suite](docs/guide/migrating-existing-suites.md). |
+## Features
+
+Each feature has its own page with its advantages, step-by-step instructions and limits.
+
+### Look at your application
+
+- **[Spy](docs/features/spy.md)**: hold **Ctrl** and click a control to see its place in the app, its
+  properties and a locator that was tried. Add it to a page with one button.
+- **[Page boxes and parent boxes](docs/features/boxes.md)**: draw a box on the app around every control
+  your pages define, with its name when you point at it. Or show everything the selected control
+  sits in.
+- **[Inside WPF and WinForms](docs/features/inside-your-app.md)**: find custom-drawn controls and grid
+  cells that UI Automation can't see, by .NET type or a property such as `DataContext.Status`, and
+  check values that never appear on the screen.
+
+![The sample app with a red box around every control its open pages define](docs/images/page-boxes.png)
+
+*Page boxes: every box is an element of the pages that are open now. **Cancel** has none, so no page
+defines it yet.*
+
+### Write tests
+
+- **[Page classes](docs/features/page-classes.md)**: describe each window and control once. When the app
+  changes, you change one line.
+- **[Actions and checks](docs/features/actions-and-checks.md)**: `click()`, `type()`, `select()` and
+  `expect(...)` wait until the app is ready, so tests need no sleeps. Grids, trees, menus and dialogs
+  included.
+- **[Checks in the editor](docs/features/editor-checks.md)**: check or highlight an element from the line
+  it is written on, and hover over its name to see its picture.
+- **[Page Tree and flows](docs/features/page-tree-and-flows.md)**: see all pages, which of them are open
+  now, and run a flow to bring the app to the page you need.
+- **[Web pages in your app](docs/features/web-pages.md)**: use WebView2 content in the same test as the
+  windows around it.
+
+### Run them
+
+- **[Set up a project](docs/features/setup.md)**: a checklist goes from an empty folder to a running app,
+  and keeps an eye on it afterwards.
+- **[Testing view and debugging](docs/features/testing-view.md)**: run tests in VS Code, read failures
+  beside the line that failed, and stop at breakpoints.
+- **[Command line and CI](docs/features/command-line-and-ci.md)**: do the same with `wtk` in a terminal or
+  on a build server, with JUnit XML and clear exit codes.
+- **[Project settings](docs/features/project-settings.md)**: one page for every setting, showing what comes
+  from Git and what is only yours.
+
+### Find out what went wrong
+
+- **[Failure report](docs/features/failure-report.md)**: what broke, the line of your test, the closest
+  matches, a picture and the full tree of controls at that moment.
+- **[Test replay](docs/features/test-replay.md)**: watch the run again, with each click and key press marked
+  on the control it used.
+
+![A test replay paused just before a step types into the quantity box, with the box outlined](docs/images/test-replay.png)
+
+*Test replay: the outline shows the control that the selected step is about to use.*
+
+### Look after a suite
+
+- **[Keep a suite healthy](docs/features/suite-upkeep.md)**: find controls that moved to another window,
+  definitions nobody uses, duplicates, and every test a change will touch.
+- **[Coding agents](docs/features/coding-agents.md)**: give an agent access to your pages, and to the
+  running app if you allow it, so it reuses what your suite has.
+- **[Move an existing suite](docs/features/moving-a-suite.md)**: bring name mappings, `WPFObject(...)`
+  labels, `FindChild` and key strings along from a record-and-replay tool.
 
 ## See it working
 
@@ -55,11 +111,11 @@ def test_saving_an_order(app):
     page.customer.type("Contoso Pharmacy")
     page.save.click()
     expect(page.message).to_have_text("Order 1042 saved")
-    expect(page.progress).to_have_property("clr:Stage", "Packing")
+    expect(page.progress).to_have_property("Stage", "Packing")
 ```
 
 The `app` fixture comes from WinTestKit's pytest plugin. It launches the application (or attaches
-to a running copy) and closes it after the test.
+to a running copy) and closes it after the test if it started it.
 
 **Highlight** (from the Spy, CodeLens or `wtk highlight`) outlines an element in the running app,
 so you can confirm a locator before a test uses it:
@@ -67,15 +123,10 @@ so you can confirm a locator before a test uses it:
 <img src="docs/images/app-highlight.png" width="720" alt="The sample app with WinTestKit's red highlight around its custom-drawn order progress control">
 
 When a test fails, the report explains it. This test looks for a **Discard** button that the app
-doesn't have. The report opens on the failing step with the closest button, and its **Matches** tab
+doesn't have. The report opens on the failing step with the closest button, and its **Candidates** tab
 compares each nearby button with what the test looked for:
 
 ![The WinTestKit HTML report for a failed test: the steps with the failing one selected, what broke, the failing line, the locator, and the closest matching button](docs/images/report-failure.png)
-
-Each failure also saves the WPF object tree as it was at that moment, so you can see what was on
-screen without running the test again:
-
-![The report's UI Tree tab showing the app's WPF object tree, including the custom OrderProgress control](docs/images/report-wpf-tree.png)
 
 ## How it works
 
@@ -232,8 +283,8 @@ app:
   path: C:/Program Files/Contoso/Orders.exe
 ```
 
-In VS Code, use the **Test Target** gear above the Explorer to edit these files with the custom
-YAML configuration editor. `pyproject.toml` retains pytest configuration, and legacy
+In VS Code, the gear in the title of the WinTestKit sidebar opens both files as one
+[Project settings](docs/features/project-settings.md) page. `pyproject.toml` retains pytest configuration, and legacy
 `[tool.wintestkit]` settings remain supported. Use your real executable path; relative paths
 resolve from the project directory.
 `per-test` starts a fresh app for every test and closes it afterwards, but it never closes or
@@ -256,8 +307,8 @@ Launch your application manually, or run **WinTestKit: Launch App** in VS Code.
 
 In the **Spy** view, browse the object tree or use the picker to select a control in your
 application. Inspect its properties and suggested locator, then insert or copy that locator
-into your page class. Selecting an object highlights it and attempts to bring its owning
-window to the foreground.
+into your page class. Choose **Highlight** to outline the selected object in your application.
+See [Spy](docs/features/spy.md) for the steps.
 
 You can also inspect from the terminal:
 
@@ -400,6 +451,7 @@ discovery for this workspace or accept WinTestKit's prompt to do so.
 
 ## Next steps
 
+- [Features](docs/features/README.md): one page per feature, with its advantages and how to use it.
 - [User guide](docs/guide/index.md): actions, assertions, timeouts and advanced configuration,
   with a list of common tasks.
 - [VS Code guide](docs/guide/vscode.md): Spy, CodeLens, settings and test debugging.

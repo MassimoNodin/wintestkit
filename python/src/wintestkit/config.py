@@ -117,6 +117,7 @@ _INSPECTOR_KEYS = {
     "attach",
     "attach_timeout",
     "request_timeout",
+    "max_connections",
     "redact_names",
 }
 
@@ -179,6 +180,7 @@ class InspectorConfig:
     attach: Literal["manual", "on-demand", "on-launch"] = "on-launch"
     attach_timeout: float = 10.0
     request_timeout: float = 2.0
+    max_connections: int = 4
     redact_names: tuple[str, ...] = ()
     writes_allow: tuple[str, ...] = ()
 
@@ -317,6 +319,13 @@ def _highlight_thickness(value: Any) -> int:
     number = _positive_int("highlight_thickness", value)
     if number > 20:
         raise _fail("highlight_thickness", f"must be at most 20, got {value!r}")
+    return number
+
+
+def _max_connections(value: Any) -> int:
+    number = _positive_int("inspector.max_connections", value)
+    if number > 16:  # the inspector's own limit, probe.MAX_SESSIONS_PER_PROCESS
+        raise _fail("inspector.max_connections", f"must be at most 16, got {value!r}")
     return number
 
 
@@ -618,6 +627,7 @@ def _build_inspector(values: Mapping[str, Any]) -> InspectorConfig:
         ),
         attach_timeout=timeout("attach_timeout", 10.0),
         request_timeout=timeout("request_timeout", 2.0),
+        max_connections=_max_connections(values.get("inspector.max_connections", 4)),
         redact_names=tuple(dict.fromkeys(names)),
         writes_allow=_write_allow(values.get("inspector.writes.allow", [])),
     )

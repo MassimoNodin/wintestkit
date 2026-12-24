@@ -7,6 +7,7 @@ import ctypes
 import logging
 import os
 import time
+from collections.abc import Collection
 from ctypes import wintypes
 from typing import Any
 
@@ -20,6 +21,7 @@ gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+imm32 = ctypes.WinDLL("imm32", use_last_error=True)
 dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
 dwmapi.DwmGetWindowAttribute.argtypes = [
     wintypes.HWND,
@@ -82,6 +84,7 @@ GA_ROOT = 2
 GWL_STYLE = -16
 WM_GETTEXT = 0x000D
 SMTO_ABORTIFHUNG = 0x0002
+WM_NULL = 0x0000
 DWMWA_CLOAKED = 14
 SW_RESTORE = 9
 SW_SHOWNOACTIVATE = 4
@@ -124,6 +127,8 @@ WS_EX_LAYERED = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
 LWA_COLORKEY = 0x1
 ULW_COLORKEY = 0x1
+ULW_ALPHA = 0x2
+AC_SRC_ALPHA = 0x1
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
@@ -145,6 +150,7 @@ MDT_EFFECTIVE_DPI = 0
 USER_DEFAULT_SCREEN_DPI = 96
 
 BKMODE_TRANSPARENT = 1
+FW_NORMAL = 400
 FW_SEMIBOLD = 600
 DEFAULT_CHARSET = 1
 CLEARTYPE_QUALITY = 5
@@ -268,6 +274,19 @@ class BITMAPINFOHEADER(ctypes.Structure):
     ]
 
 
+class BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [
+        ("BlendOp", wintypes.BYTE),
+        ("BlendFlags", wintypes.BYTE),
+        ("SourceConstantAlpha", ctypes.c_ubyte),
+        ("AlphaFormat", wintypes.BYTE),
+    ]
+
+
+class LASTINPUTINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
 class PROCESSENTRY32W(ctypes.Structure):
     _fields_ = [
         ("dwSize", wintypes.DWORD),
@@ -326,6 +345,7 @@ GetCursorPos = _declare(user32, "GetCursorPos", _B, ctypes.POINTER(POINT))
 SetCursorPos = _declare(user32, "SetCursorPos", _B, _I, _I)
 GetSystemMetrics = _declare(user32, "GetSystemMetrics", _I, _I)
 GetForegroundWindow = _declare(user32, "GetForegroundWindow", HWND)
+GetLastInputInfo = _declare(user32, "GetLastInputInfo", _B, ctypes.POINTER(LASTINPUTINFO))
 GetLastActivePopup = _declare(user32, "GetLastActivePopup", HWND, HWND)
 WindowFromPoint = _declare(user32, "WindowFromPoint", HWND, POINT)
 SetForegroundWindow = _declare(user32, "SetForegroundWindow", _B, HWND)
@@ -354,6 +374,8 @@ GetUserObjectInformationW = _declare(
     user32, "GetUserObjectInformationW", _B, HANDLE, _I, _P, _D, ctypes.POINTER(_D)
 )
 SetProcessDpiAwarenessContext = _declare(user32, "SetProcessDpiAwarenessContext", _B, _P)
+SetThreadDpiAwarenessContext = _declare(user32, "SetThreadDpiAwarenessContext", _P, _P)
+GetWindowDpiAwarenessContext = _declare(user32, "GetWindowDpiAwarenessContext", _P, HWND)
 GetDpiForWindow = _declare(user32, "GetDpiForWindow", _U, HWND)
 GetDpiForSystem = _declare(user32, "GetDpiForSystem", _U)
 SetWindowsHookExW = _declare(
@@ -459,6 +481,18 @@ GetDIBits = _declare(
     ctypes.POINTER(BITMAPINFOHEADER),
     _U,
 )
+CreateDIBSection = _declare(
+    gdi32,
+    "CreateDIBSection",
+    wintypes.HBITMAP,
+    wintypes.HDC,
+    ctypes.POINTER(BITMAPINFOHEADER),
+    _U,
+    ctypes.POINTER(ctypes.c_void_p),
+    HANDLE,
+    _D,
+)
+GdiFlush = _declare(gdi32, "GdiFlush", _B)
 DeleteDC = _declare(gdi32, "DeleteDC", _B, wintypes.HDC)
 CreateFontW = _declare(
     gdi32, "CreateFontW", wintypes.HFONT, _I, _I, _I, _I, _I, *([_D] * 8), wintypes.LPCWSTR
@@ -470,7 +504,11 @@ SetBkMode = _declare(gdi32, "SetBkMode", _I, wintypes.HDC, _I)
 SetTextColor = _declare(gdi32, "SetTextColor", wintypes.COLORREF, wintypes.HDC, wintypes.COLORREF)
 TextOutW = _declare(gdi32, "TextOutW", _B, wintypes.HDC, _I, _I, _S, _I)
 
+# imm32
+ImmDisableIME = _declare(imm32, "ImmDisableIME", _B, _D)
+
 # kernel32
+GetTickCount = _declare(kernel32, "GetTickCount", _D)
 GetCurrentThreadId = _declare(kernel32, "GetCurrentThreadId", _D)
 OpenProcess = _declare(kernel32, "OpenProcess", HANDLE, _D, _B, _D)
 GetProcessTimes = _declare(
@@ -483,6 +521,9 @@ TerminateProcess = _declare(kernel32, "TerminateProcess", _B, HANDLE, _U)
 CreateToolhelp32Snapshot = _declare(kernel32, "CreateToolhelp32Snapshot", HANDLE, _D, _D)
 Process32FirstW = _declare(kernel32, "Process32FirstW", _B, HANDLE, ctypes.POINTER(PROCESSENTRY32W))
 Process32NextW = _declare(kernel32, "Process32NextW", _B, HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+K32EnumProcesses = _declare(
+    kernel32, "K32EnumProcesses", _B, ctypes.POINTER(_D), _D, ctypes.POINTER(_D)
+)
 QueryFullProcessImageNameW = _declare(
     kernel32, "QueryFullProcessImageNameW", _B, HANDLE, _D, wintypes.LPWSTR, ctypes.POINTER(_D)
 )
@@ -520,8 +561,72 @@ def process_image_name(pid: int) -> str | None:
         CloseHandle(handle)
 
 
+#: How long the names of running processes are used again, and when they were read.
+_PROCESS_NAMES_SECONDS = 1.0
+#: Up to this many new processes are cheaper to name one by one (0.03 ms each).
+_PROCESSES_READ_ALONE = 32
+_processes_read: tuple[float, list[tuple[int, str]]] = (float("-inf"), [])
+
+
 def list_processes() -> list[tuple[int, str]]:
-    """Return ``(pid, exe name)`` for every running process."""
+    """Return ``(pid, exe name)`` for every running process.
+
+    Every lookup of a control asks for this, and reading the names is slow (10 ms) where reading
+    the ids is not (0.3 ms). So the names are kept for a second, and only the names of the few
+    processes that started since are read. Windows lists processes in the order they started, so
+    one that got the id of another that ended is noticed too: it is not in the same place.
+    """
+    global _processes_read
+    now = time.monotonic()
+    read, known = _processes_read
+    if now - read < _PROCESS_NAMES_SECONDS:
+        running = _still_running(known, _process_ids())
+        if running:
+            _processes_read = (read, running)
+            return list(running)
+    found = _read_processes()
+    _processes_read = (now, found)
+    return list(found)
+
+
+def _still_running(known: list[tuple[int, str]], pids: list[int]) -> list[tuple[int, str]] | None:
+    """The processes ``pids`` with their names, those in ``known`` as they were read before.
+
+    ``None`` when so many are new, or one of them is so protected, that they must all be read.
+    """
+    places = {pid: place for place, (pid, _) in enumerate(known)}
+    found: list[tuple[int, str]] = []
+    last = -1
+    started = 0
+    for pid in pids:
+        place = places.get(pid, -1)
+        if place > last:
+            found.append(known[place])
+            last = place
+            continue
+        started += 1
+        name = process_image_name(pid) if started <= _PROCESSES_READ_ALONE else None
+        if name is None:
+            return None
+        found.append((pid, name))
+    return found
+
+
+def _process_ids() -> list[int]:
+    """The ids of the running processes, in the order they started."""
+    size = 1024
+    while True:
+        ids = (wintypes.DWORD * size)()
+        used = wintypes.DWORD()
+        if not K32EnumProcesses(ids, ctypes.sizeof(ids), ctypes.byref(used)):
+            return []
+        count = used.value // ctypes.sizeof(wintypes.DWORD)
+        if count < size:
+            return ids[:count]
+        size *= 2
+
+
+def _read_processes() -> list[tuple[int, str]]:
     snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snapshot is None or snapshot == INVALID_HANDLE_VALUE:
         return []
@@ -541,12 +646,30 @@ def list_processes() -> list[tuple[int, str]]:
 def foreground_window_for_process(process_id: int) -> int | None:
     """Return the foreground window only if its owner is this process or an ancestor."""
     hwnd = GetForegroundWindow()
-    if not hwnd:
-        return None
-    owner = window_pid(hwnd)
+    return int(hwnd) if hwnd and window_pid(hwnd) in _ancestry(process_id) else None
+
+
+def host_window(process_id: int) -> int | None:
+    """The main window of the program that this process belongs to.
+
+    That is the nearest ancestor with a window, or the process itself. Of several windows only the
+    foreground one is known to be the right one.
+    """
+    for owner in _ancestry(process_id):
+        windows = [hwnd for hwnd in top_level_windows({owner}) if window_text(hwnd)]
+        if windows:
+            foreground = int(GetForegroundWindow() or 0)
+            if foreground in windows:
+                return foreground
+            return windows[0] if len(windows) == 1 else None
+    return None
+
+
+def _ancestry(process_id: int) -> list[int]:
+    """The running process, its parent, and so on; empty when that cannot be read."""
     snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snapshot is None or snapshot == INVALID_HANDLE_VALUE:
-        return None
+        return []
     parents: dict[int, int] = {}
     try:
         entry = PROCESSENTRY32W()
@@ -557,13 +680,11 @@ def foreground_window_for_process(process_id: int) -> int | None:
             available = Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         CloseHandle(snapshot)
-    seen: set[int] = set()
-    while process_id in parents and process_id not in seen:
-        if process_id == owner:
-            return int(hwnd)
-        seen.add(process_id)
+    found: list[int] = []
+    while process_id in parents and process_id not in found:
+        found.append(process_id)
         process_id = parents[process_id]
-    return None
+    return found
 
 
 def pids_by_name(exe: str) -> list[int]:
@@ -652,6 +773,24 @@ def window_pid(hwnd: int) -> int:
     pid = wintypes.DWORD(0)
     GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     return int(pid.value)
+
+
+def seconds_since_input() -> float:
+    """How long ago the mouse or the keyboard was last used, in any program."""
+    info = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
+    if not GetLastInputInfo(ctypes.byref(info)):
+        return 0.0
+    return float((GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
+
+
+def has_attention(processes: Collection[int]) -> bool:
+    """Whether the active window or the one under the mouse belongs to any of these processes."""
+    if window_pid(GetForegroundWindow()) in processes:
+        return True
+    point = POINT()
+    if not GetCursorPos(ctypes.byref(point)):
+        return False
+    return window_pid(WindowFromPoint(point)) in processes
 
 
 def is_hung_window(hwnd: int) -> bool:
@@ -833,6 +972,16 @@ def window_text_with_fallback(hwnd: int, *, timeout_ms: int = TEXT_TIMEOUT_MS) -
     return buffer.value if answered else None
 
 
+def await_answer(hwnd: int, timeout_ms: int) -> bool:
+    """Wait until the window's thread takes messages again; ``False`` when it takes too long."""
+    result = ctypes.c_size_t(0)
+    return bool(
+        SendMessageTimeoutW(
+            hwnd, WM_NULL, 0, None, SMTO_ABORTIFHUNG, timeout_ms, ctypes.byref(result)
+        )
+    )
+
+
 class Win32WindowBackend:
     """Reads one HWND with the real API; every field degrades to its default on failure."""
 
@@ -950,6 +1099,22 @@ def window_rect(hwnd: int) -> Rect | None:
     return Rect(box.left, box.top, box.right - box.left, box.bottom - box.top)
 
 
+def drawn_window_size(hwnd: int) -> tuple[int, int] | None:
+    """The size the application itself draws the window at; ``None`` when it cannot be read.
+
+    It differs from :func:`window_rect` when Windows stretches the window on screen: the
+    application is not DPI aware, or only for another monitor's scaling.
+    """
+    previous = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(hwnd))
+    if not previous:
+        return None
+    try:
+        rect = window_rect(hwnd)
+    finally:
+        SetThreadDpiAwarenessContext(previous)
+    return None if rect is None else (rect.width, rect.height)
+
+
 def monitor_rect(hwnd: int) -> Rect:
     """The bounds of the monitor that shows most of the window."""
     info = MONITORINFO()
@@ -1014,12 +1179,15 @@ def raise_window(hwnd: int) -> bool:
     return raised
 
 
-def place_above(hwnd: int, window: int) -> None:
+def place_above(hwnd: int, window: int, siblings: Collection[int] = ()) -> None:
     """Put ``hwnd`` directly above another process's ``window`` in the z-order.
 
-    Windows in front of ``window`` stay in front of both. Neither window is activated.
+    Windows in front of ``window`` stay in front of both. Neither window is activated. Several
+    ``siblings`` can belong above one window: they share the place instead of taking it in turns.
     """
     above = int(GetWindow(window, GW_HWNDPREV) or 0)
+    while above != int(hwnd) and above in siblings:
+        above = int(GetWindow(above, GW_HWNDPREV) or 0)
     if above == int(hwnd):
         return
     flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE

@@ -85,6 +85,8 @@ export class TestController implements vscode.Disposable {
   private readonly active = new Set<vscode.CancellationTokenSource>();
   private readonly activeRunNames = new Set<string>();
   private reportContextVersion = 0;
+  /** The test rows VS Code was last told have a report. */
+  private reportItems?: readonly string[];
   private readonly subscriptions: vscode.Disposable[];
   private readonly profile: vscode.TestRunProfile;
   private readonly debugProfile: vscode.TestRunProfile;
@@ -212,20 +214,21 @@ export class TestController implements vscode.Disposable {
   private async refreshReportContexts(): Promise<void> {
     const version = ++this.reportContextVersion;
     const projects = await Promise.all(this.projects.all.map(async (project) =>
-      [project.root.toString(), await this.reports.reportedTestIds(project)] as const));
+      [project.root.toString(), await this.reports.reportedTests(project)] as const));
     if (this.disposed || version !== this.reportContextVersion) return;
     const available = new Map(projects);
     const reportItems: string[] = [];
     for (const item of this.items.values()) {
       const data = this.metadata.get(item);
-      const nodeid = data?.nodeid;
-      const ids = data && available.get(data.project.root.toString());
-      if (nodeid && ids && [...ids].some((id) =>
-        id === nodeid || id.startsWith(nodeid + "::") || id.startsWith(nodeid + "[")))
+      if (data?.nodeid && available.get(data.project.root.toString())?.has(data.nodeid))
         reportItems.push(item.id);
     }
-    await vscode.commands.executeCommand("setContext", "wintestkit.reportTestIds", reportItems);
-    if (this.disposed || version !== this.reportContextVersion) return;
+    const told = this.reportItems;
+    if (told?.length !== reportItems.length || reportItems.some((id, index) => id !== told[index])) {
+      await vscode.commands.executeCommand("setContext", "wintestkit.reportTestIds", reportItems);
+      if (this.disposed || version !== this.reportContextVersion) return;
+      this.reportItems = reportItems;
+    }
     const reported = new Set(reportItems);
     for (const item of this.items.values()) {
       const hasReport = reported.has(item.id);

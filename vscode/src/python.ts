@@ -90,18 +90,23 @@ export function checkWintestkit(
 export async function runTerminal(
   folder: vscode.Uri,
   args: string[],
+  name: string,
 ): Promise<void> {
   if (!vscode.workspace.isTrusted)
     throw new Error("Trust the workspace before running WinTestKit.");
   const python = await getInterpreter(folder);
   if (!python) throw new Error("Select a Python interpreter first.");
-  const terminal = vscode.window.createTerminal({
-    name: "WinTestKit",
-    cwd: folder.fsPath,
-    shellPath: python,
-    shellArgs: args,
-  });
-  terminal.show();
+  // A task's terminal stays open when its command ends, so the result can be read.
+  const task = new vscode.Task(
+    { type: "wintestkit" },
+    vscode.workspace.getWorkspaceFolder(folder) ?? vscode.TaskScope.Workspace,
+    name,
+    "WinTestKit",
+    new vscode.ProcessExecution(python, args, { cwd: folder.fsPath }),
+    [],
+  );
+  task.presentationOptions = { reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Dedicated, clear: true, echo: false };
+  await vscode.tasks.executeTask(task);
 }
 
 export async function installArguments(): Promise<string[]> {

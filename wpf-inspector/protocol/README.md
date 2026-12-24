@@ -20,9 +20,29 @@ privileges or alters either process token.
 **Session states:** `detached -> probing -> attaching -> ready -> detaching -> detached`. Failures
 become `faulted`, target exit becomes `exited`, and only an explicit attach leaves those states.
 Python keeps one registry entry per process identity and concurrent callers share one attempt. A
-process-wide named mutex (`Local\WinTestKit.Inspector.Agent.<pid>`) prevents a second listener;
-a live incumbent gives `alreadyAttached`. A re-attach reuses the loaded agent assembly with a
-fresh session and empty registries, and only the same agent version may do so.
+new session reuses the loaded agent assembly with a fresh session and empty registries, and only
+the same agent version may do so.
+
+**Concurrent sessions.** Several controllers (WinTestKit processes) can each hold a session in the
+same target, up to 16. Each session has its own pipe, token, object registry, snapshots,
+subscriptions and write rate, and holds one slot of the named semaphore
+`Local\WinTestKit.Inspector.Sessions.<pid>`; an agent with no free slot exits without a pipe.
+While any session runs, the agent also keeps `Local\WinTestKit.Inspector.Agent.<pid>` open
+without acquiring it. Older agents held that name as a mutex for their only session, so older
+controllers keep reporting `alreadyAttached` instead of loading a second agent.
+
+Controllers take turns to attach (`Local\WinTestKit.Attach.<pid>.<hash of creation time>`). Holding
+that lock, Python counts the target's sessions from the semaphore (`NtQuerySemaphore`, which takes no
+slot) before injecting. It attaches while there are fewer than the user's limit
+(`inspector.max_connections`, 4 by default). At the limit, or with the old name but no semaphore (an
+older agent with a live session), it gives `alreadyAttached` after a 1 s grace for a session that is
+still closing. The user's limit is kept by the controller because a semaphore's size is fixed while
+it exists; nothing races the count because sessions only start under the lock.
+
+Sessions share each Dispatcher's scheduling: a UI thread runs one item from any session at a time,
+and work that overran its deadline makes that Dispatcher `dispatcherUnavailable` to every session
+until it finishes. Actions and writes from different sessions therefore never overlap on a UI
+thread, but nothing stops one controller acting between another's requests.
 
 **Launcher.** Python runs the Snoop launcher matching the target architecture, hidden, with an
 argument array (no shell), the launcher's own directory as working directory, and no inherited
@@ -83,7 +103,7 @@ a resource ceiling.
 | Attach readiness | 10 s; no automatic retry |
 | Normal request | 2 s, bounded by the caller's remaining deadline; `timeoutMs` is 1–2000 |
 | Dispatcher queue wait | 500 ms; cancelled if not yet running |
-| Traversal slice | 200 objects or 10 ms, then yield |
+| Traversal slice | 10 ms or 10,000 objects, then yield |
 | Tree, mapping or query scan | 10,000 objects and 2 s |
 | Result page | default 100, maximum 200 |
 | Explicit read batch | 32 paths and 32 UIA candidates |
@@ -92,7 +112,8 @@ a resource ceiling.
 | Weak object registry | 10,000 entries, dead entries pruned first |
 | Graph path | 8 segments, 1,024 UTF-8 bytes |
 | Page snapshots | 16 per session, 30 s token expiry |
-| Queued / active work | 16 queued (`busy` beyond); 1 per Dispatcher, 4 per session |
+| Sessions per process | 16, and by default 4 (`inspector.max_connections`); another one gives `alreadyAttached` |
+| Queued / active work | 16 queued (`busy` beyond); 1 per Dispatcher across all sessions, 4 per session |
 | Response size | 1 MiB; a partial page is returned before exceeding it |
 | Regex match | 50 ms each (`regexTimeout`), within the request deadline |
 | Item enumeration | 10,000 items per request |

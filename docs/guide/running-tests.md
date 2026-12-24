@@ -144,7 +144,7 @@ the app but belongs to another .exe. List those programs in `app.companions`, by
 (`OrdersViewer.exe`; `OrdersViewer` means the same, paths are refused). They then belong to the
 application under test:
 
-- The Spy's **Show Only Selected App** lists their windows after the app's own and picks from them.
+- With **Other apps** off, the Spy lists their windows after the app's own and picks from them.
 - The Test Target view lists them under the application tile with their process IDs.
 - Closing the app (the fixture's teardown in `per-test` mode, **Close** in the Test Target view,
   `app.close()`) asks the companions that are still running to close too. Only the companions of
@@ -270,7 +270,7 @@ list, menu or dialog, as window replays do; where one reaches past the main wind
 grows to include it, and the part no window covers is transparent. Failure and step
 screenshots, like replay frames, use lossless WebP with unchanged pixels and dimensions.
 Older PNG reports remain readable. Results are also saved
-as `wtk-report/results.json`.
+as `wtk-report/results.json`; `tests.json` beside it lists only the ids of the tests.
 
 For a WPF application with an inspector session, a failure also saves `objects.json`: the WPF
 object tree (the tree `WPFObject` steps and `tree="objects"` locators search) with the rows of your
@@ -292,7 +292,7 @@ With reports enabled, failure capture can include the whole desktop, including
 when a failing test has no `app` fixture; keep reports private and review them.
 
 WinTestKit clears only the files it created in the report directory (`index.html`,
-`results.json`, `artifacts/`) at the start of a run. To regenerate `index.html` from
+`results.json`, `tests.json`, `artifacts/`) at the start of a run. To regenerate `index.html` from
 `results.json`, or open it:
 
 ```powershell
@@ -424,14 +424,14 @@ two images after a successful lookup: a clean crop and its owning application wi
 object outlined in red. Only that object is checked and captured. Test runs, flows,
 discovery, Spy inspection, **Highlight**, and whole-page checks do not update these images.
 Hover over the name in Python to see the saved crop and its age, with links to open the full
-crop or app context. After a failed check or highlight, the hover folds the picture and offers
+crop or the element in its window. After a failed check or highlight, the hover folds the picture and offers
 **Show saved picture** instead. In the Page Tree, select an element and open **Preview** to
 see its saved crop; the panel starts folded and remembers your choice. Viewing an image never
 takes another capture. When nothing was saved, the hover and the Page Tree panel say why
 (`Preview not saved: ...`).
 
 - **Windows:** the crop is the whole window and the context is the same window without an
-  outline, so the app context link is not offered. Password and sensitive controls are blacked
+  outline, so **Show in window** is not offered. Password and sensitive controls are blacked
   out in both images (a window is never saved when its controls cannot all be checked).
 - **Collections** (`Elements`): the first match is captured, with its window context outlined.
   The manifest records the match count (`matchCount`) and the editor says the image is the
@@ -497,8 +497,9 @@ Enable with `pytest --wtk-ui-tree-diff`. On successful tests, WinTestKit capture
 window tree and keeps one baseline per test ID and configured app target. Later failures for that
 same pair write a text diff to `tree-diff.txt` in the test's artifacts and record it as `treeDiff`
 in `results.json`; the HTML report does not display it. Baselines are capped at 512 KiB each, and
-the baseline directory keeps at most 500 files, pruning oldest entries. Screen coordinates are
-removed before comparison; names, AutomationIds, classes, and hierarchy remain.
+after each run those that no passing test renewed for 30 days are removed, except the newest 500.
+Screen coordinates are removed before comparison; names, AutomationIds, classes, and hierarchy
+remain.
 
 Capture is disabled with `--wtk-no-report` or `--wtk-screenshots=off`, and is opt-in by default.
 Baseline capture and writes are best-effort, so they do not fail a passing test. Keep the local

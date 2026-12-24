@@ -43,10 +43,10 @@ it("rebuilds expanded branches and clears old selections when roots are replaced
   // The side panel mirrors the tree; it never reports expansion or asks for children itself.
   expect(posts.map((post) => (post as { type: string }).type)).toEqual(["propertiesReady"]);
   send({ type: "selected", nodeId: "old-child", properties: { source: "wpf", info: child("old-child").info, properties: {} } });
-  send({ type: "objectPreview", nodeId: "old-child", reason: "Inspector session ended. Reconnecting" });
-  // The status says it plainly; the host's technical reason stays in the tooltip.
-  expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toBe("No preview available.");
-  expect(dom.window.document.querySelector("#object-preview-status")?.getAttribute("title")).toContain("Reconnecting");
+  send({ type: "objectPreview", nodeId: "old-child", reason: "No preview: the window couldn't be captured. Try again.\nDetails: device lost" });
+  // The status says why in plain words; what is technical stays in the tooltip.
+  expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toBe("No preview: the window couldn't be captured. Try again.");
+  expect(dom.window.document.querySelector("#object-preview-status")?.getAttribute("title")).toBe("device lost");
   send({ type: "roots", nodes: [root("new")] });
   expect(dom.window.document.querySelector('[data-node-id="old-child"]')).toBeNull();
   send({ type: "children", nodeId: "new", nodes: [child("new-child")], expanded: true });
@@ -55,7 +55,7 @@ it("rebuilds expanded branches and clears old selections when roots are replaced
   send({ type: "objectPreview", nodeId: "new-child", reason: "Capture unavailable. Retry." });
   expect(dom.window.document.querySelector('[data-node-id="new-child"]')).not.toBeNull();
   expect(dom.window.document.querySelector("#selection-name")?.textContent).toBe("Save");
-  expect(dom.window.document.querySelector("#object-preview-status")?.getAttribute("title")).toContain("Retry");
+  expect(dom.window.document.querySelector("#object-preview-status")?.textContent).toBe("Capture unavailable. Retry.");
   dom.window.close();
 });
 
@@ -397,9 +397,9 @@ it("keeps the preview in Properties and gives Spy the tree alone while Propertie
 
 it("renders searchable sidebar tabs and remembers the property mode", () => {
   const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "properties-view"), { runScripts: "outside-only" });
-  const posts: unknown[] = []; let state: Record<string, unknown> = { sidebarShowAll: false };
+  const posts: unknown[] = []; let state: Record<string, unknown> = { sidebarShowAll: false, methodsList: "net" };
   Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posts.push(message), getState: () => state, setState: (next: Record<string, unknown>) => { state = next; } }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
-  dom.window.eval(readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8"));
+  dom.window.eval(["treeLabels", "actions", "spy"].map((name) => readFileSync(`media/spy/${name}.js`, "utf8")).join("\n"));
   const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
   const doc = dom.window.document;
   const win = { nodeId: "win", source: "wpf", hasChildren: true, info: { controlType: "Window", name: "Fixture", processId: 1 } };
@@ -448,7 +448,7 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   send({ type: "managedPanel", sequence: 3, visible: true, state: "ready", object: { objectId: "o", type: { fullName: "Example", assemblyName: "A", baseTypes: [] } }, rows: [], methods: { status: "ready", items: [method, { ...method, parameters: [{ name: "text", type: "System.String" }] }], page: { complete: false, nextToken: true } } });
   search.value = ""; search.dispatchEvent(new dom.window.Event("input"));
   expect(names()).toEqual(["<Run>(System.Int32 count)", "<Run>(System.String text)"]);
-  expect(doc.querySelector('[data-name="<Run>(System.Int32 count)"] td')?.textContent).toBe("System.Void public static");
+  expect(doc.querySelector('[data-name="<Run>(System.Int32 count)"] td')?.textContent).toBe("Void");
   expect(doc.querySelector("#sidebar-rows")?.textContent).not.toContain("generic");
   expect(doc.querySelector("#sidebar-rows img")).toBeNull();
   expect(doc.querySelector("#sidebar-rows")?.textContent).toContain("Partial list");
@@ -458,14 +458,13 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   search.value = ""; search.dispatchEvent(new dom.window.Event("input"));
   const supported = { ...method, key: "safe-key", unsupportedReason: undefined, parameters: [{ name: "count", type: "System.Int64" }] };
   send({ type: "managedPanel", sequence: 4, visible: true, state: "ready", object: { objectId: "o", type: { fullName: "Example", assemblyName: "A", baseTypes: [] } }, rows: [], methods: { status: "ready", canInvoke: true, items: [supported, method] } });
-  // The form is not drawn until the row menu asks for it; the unsupported method offers the item disabled.
+  // The options are not drawn until the method runs without them; the unsupported method cannot run.
   expect(doc.querySelector("#sidebar-rows input")).toBeNull();
-  const play = (name: string) => doc.querySelector<HTMLButtonElement>(`[data-name="${name}"] [aria-label="Invoke\u2026"]`)!;
+  const play = (name: string) => doc.querySelector<HTMLButtonElement>(`[data-name="${name}"] [data-part="run"]`)!;
   expect(play("<Run>(System.Int32 count)").disabled).toBe(true);
   const item = play("<Run>(System.Int64 count)"); expect(item.disabled).toBe(false); item.click();
   const input = doc.querySelector<HTMLInputElement>("#sidebar-rows input")!; input.value = "9223372036854775807"; input.dispatchEvent(new dom.window.Event("input"));
-  const invoke = doc.getElementById("invoke-submit") as HTMLButtonElement;
-  invoke.click(); expect(posts).toContainEqual({ type: "managedInvoke", memberKey: "safe-key", arguments: [{ kind: "value", text: "9223372036854775807" }] });
+  play("<Run>(System.Int64 count)").click(); expect(posts).toContainEqual({ type: "managedInvoke", memberKey: "safe-key", arguments: [{ kind: "value", text: "9223372036854775807" }] });
   expect(doc.querySelectorAll("#sidebar-rows details")).toHaveLength(0);
   send({ type: "managedPanel", sequence: 5, visible: true, state: "ready", object: { objectId: "o", type: { fullName: "Example", assemblyName: "A", baseTypes: [] } }, rows: [], methods: { status: "error", items: [], page: { complete: false, nextToken: true } } });
   [...doc.querySelectorAll<HTMLButtonElement>("#sidebar-rows button")].find((button) => button.textContent === "Try again")!.click();
@@ -561,12 +560,107 @@ it("toggles the parent boxes next to the template parts and follows the host's s
   const { doc, posts, send } = spyDom("spy-view");
   const button = doc.querySelector<HTMLButtonElement>("#parent-boxes")!;
   expect(button.previousElementSibling?.id).toBe("template-parts");
-  expect([button.title, button.getAttribute("aria-pressed")]).toEqual(["Show parent boxes: off", "false"]);
+  expect([button.textContent!.trim(), button.getAttribute("aria-pressed")]).toEqual(["Parent boxes", "false"]);
   button.click();
   expect(posts).toContainEqual({ type: "showParentBoxes", enabled: true });
-  expect([button.title, button.getAttribute("aria-label"), button.getAttribute("aria-pressed")]).toEqual(["Show parent boxes: on", "Show parent boxes: on", "true"]);
+  expect(button.getAttribute("aria-pressed")).toBe("true");
   send({ type: "state", showParentBoxes: false });
   expect(button.getAttribute("aria-pressed")).toBe("false");
+});
+
+it("toggles the page boxes next to the parent boxes and says which pages are open", () => {
+  const { doc, posts, send } = spyDom("spy-view");
+  const button = doc.querySelector<HTMLButtonElement>("#page-boxes")!;
+  const status = doc.querySelector<HTMLElement>("#open-pages")!;
+  expect(button.parentElement!.previousElementSibling?.id).toBe("parent-boxes");
+  expect([button.textContent!.trim(), button.getAttribute("aria-pressed"), status.hidden]).toEqual(["Page boxes", "false", true]);
+  button.click();
+  expect(posts).toContainEqual({ type: "showPageBoxes", enabled: true });
+  expect([button.getAttribute("aria-pressed"), status.hidden, status.textContent]).toEqual(["true", false, "Looking for the open page…"]);
+  const pages = [{ page: "LoginPage", elements: 14, onScreen: 12 }, { page: "TopBar", elements: 1, onScreen: 1 }];
+  send({ type: "pageBoxes", pageBoxes: { pages } });
+  expect(status.textContent).toBe("LoginPage: 12 of 14 elements on screen, TopBar: 1 of 1 element on screen");
+  send({ type: "pageBoxes", pageBoxes: { pages: [] } });
+  expect(status.textContent).toBe("None of your pages is open in the app.");
+  send({ type: "pageBoxes", pageBoxes: { pages: [], message: "The app isn't running." } });
+  expect(status.textContent).toBe("The app isn't running.");
+  // A new webview learns all of it from the state. While picking there are no boxes to describe.
+  send({ type: "state", showPageBoxes: true, pageBoxes: { pages: pages.slice(0, 1) } });
+  expect(status.textContent).toBe("LoginPage: 12 of 14 elements on screen");
+  send({ type: "state", showPageBoxes: true, picking: true });
+  expect(status.hidden).toBe(true);
+  send({ type: "state", showPageBoxes: false });
+  expect([button.getAttribute("aria-pressed"), status.hidden]).toEqual(["false", true]);
+});
+
+it("shows how far loading the page boxes is, in words and as a bar", () => {
+  const { doc, send } = spyDom("spy-view");
+  const status = doc.querySelector<HTMLElement>("#open-pages")!;
+  const bar = doc.querySelector<HTMLProgressElement>("#page-boxes-progress")!;
+  const shown = () => [status.textContent, bar.hidden, bar.value, bar.max, status.getAttribute("aria-live")];
+  send({ type: "state", showPageBoxes: true });
+  expect(bar.hidden).toBe(true);
+  send({ type: "pageBoxes", pageBoxes: { pages: [], progress: { done: 31, total: 77 } } });
+  expect(shown()).toEqual(["Looking for the open page\u2026 31 of 77 checked", false, 31, 77, "off"]);
+  send({ type: "pageBoxes", pageBoxes: { pages: [], progress: { done: 23, total: 42, pages: ["OrdersPage"] } } });
+  expect(shown()).toEqual(["OrdersPage: 23 of 42 elements checked", false, 23, 42, "off"]);
+  send({ type: "pageBoxes", pageBoxes: { pages: [], progress: { done: 5, total: 51, pages: ["OrdersPage", "FiltersPage"] } } });
+  expect(shown()).toEqual(["2 open pages: 5 of 51 elements checked", false, 5, 51, "off"]);
+  send({ type: "state", showPageBoxes: true, picking: true });
+  expect([status.hidden, bar.hidden]).toEqual([true, true]);
+  send({ type: "state", showPageBoxes: true, picking: false, pageBoxes: { pages: [{ page: "OrdersPage", elements: 42, onScreen: 36 }] } });
+  expect([status.textContent, bar.hidden, status.getAttribute("aria-live")]).toEqual(["OrdersPage: 36 of 42 elements on screen", true, "polite"]);
+});
+
+it("offers the color of the page boxes in their button while they are on", () => {
+  const { doc, posts, send } = spyDom("spy-view");
+  const color = doc.querySelector<HTMLInputElement>("#page-boxes-color")!;
+  expect([color.previousElementSibling?.id, color.hidden]).toEqual(["page-boxes", true]);
+  send({ type: "state", showPageBoxes: true, pageBoxesColor: "#00aaff" });
+  expect([color.hidden, color.value]).toEqual([false, "#00aaff"]);
+  color.value = "#123456";
+  color.dispatchEvent(new (doc.defaultView!.Event)("change"));
+  expect(posts.filter((message) => message.type !== "ready")).toContainEqual({ type: "pageBoxesColor", color: "#123456" });
+  expect(posts).not.toContainEqual(expect.objectContaining({ type: "showPageBoxes" }));
+  send({ type: "state", showPageBoxes: false });
+  expect(color.hidden).toBe(true);
+});
+
+it("dims the part of a label every row repeats and marks an object your pages define with a Python icon", () => {
+  const { doc, send } = spyDom("spy-view");
+  send({ type: "state", appPids: [42], appName: "Demo" });
+  send({ type: "roots", nodes: [windowRow("w1", "MainView", "", "Main")] });
+  send({ type: "children", nodeId: "w1", nodes: [wpfNode("root", "MainView", "Main", 1)], expanded: true });
+  send({ type: "children", nodeId: "root", nodes: [wpfNode("save", "Button", 'Save "as", now', 1), wpfNode("cancel", "Button", "Cancel", 2)], expanded: true });
+  const label = (id: string) => doc.querySelector(`[data-node-id="${id}"] .tree-name`)!;
+  expect(label("save").textContent).toBe('WPFObject("Button", "Save \\"as\\", now")');
+  expect(label("save").querySelector(".label-name")?.textContent).toBe('"Save \\"as\\", now"');
+  expect(label("process:42").textContent).toMatch(/^Process\("/);
+  expect(label("process:42").querySelector(".label-common")).toBeNull();
+  send({ type: "coverage", nodeIds: ["save"], covered: { save: { count: 3, first: "MainPage.save" } } });
+  const marker = doc.querySelector<HTMLElement>('[data-node-id="save"] .defined-marker')!;
+  expect([marker.textContent, marker.querySelectorAll("svg path").length]).toEqual(["", 2]);
+  expect([...marker.querySelectorAll("stop")].map((stop) => stop.getAttribute("stop-color"))).toEqual(["#387eb8", "#366994", "#ffe052", "#ffc331"]);
+  expect(marker.getAttribute("aria-label")).toBe("Defined 3 times in your pages, for example MainPage.save");
+  expect(marker.title).toBe(marker.getAttribute("aria-label"));
+  expect(doc.querySelector('[data-node-id="cancel"] .defined-marker')).toBeNull();
+  send({ type: "coverage", nodeIds: ["save"], covered: { save: { count: 1, first: "MainPage.save" } } });
+  expect(doc.querySelectorAll('[data-node-id="save"] .defined-marker svg')).toHaveLength(1);
+  expect(marker.title).toBe("Defined in your pages: MainPage.save");
+  send({ type: "coverage", nodeIds: ["save"], covered: {} });
+  expect(doc.querySelector(".defined-marker")).toBeNull();
+  expect(label("save").textContent).toBe('WPFObject("Button", "Save \\"as\\", now")');
+});
+
+it("counts what the filter matches, without the parents shown around it", () => {
+  const { doc, dom, send } = spyDom("spy-view");
+  send({ type: "roots", nodes: [windowRow("w1", "MainView", "", "Main")] });
+  send({ type: "children", nodeId: "w1", nodes: [wpfNode("save", "Button", "Save", 1), wpfNode("cancel", "Button", "Cancel", 2)], expanded: true });
+  const search = doc.querySelector<HTMLInputElement>("#search")!;
+  expect(doc.querySelector("#object-count")?.textContent).toBe("4 loaded");
+  search.value = "cancel";
+  search.dispatchEvent(new dom.window.Event("input"));
+  expect(doc.querySelector("#object-count")?.textContent).toBe("1 of 4");
 });
 
 it("marks the rows of outlined objects with the colour of their box", () => {
@@ -666,7 +760,7 @@ it.each(["spy-view", "properties-view"])("shows gone element actions in %s", (su
   const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
   send({ type: "selectionPending", nodeId: "gone" });
   send({ type: "progress", taskId: 1, target: "details", nodeId: "gone", done: true, failed: true });
-  send({ type: "objectPreview", nodeId: "gone", reason: "No preview: the element is gone." });
+  send({ type: "objectPreview", nodeId: "gone", reason: "No preview: this element is gone. Refresh Spy or pick it again." });
   send({ type: "error", message: "This element is gone (its window may have closed).", failure: { title: "This element is gone (its window may have closed).", nextStep: "Refresh the Spy tree or pick the element again.", actions: ["refresh", "pickAgain"], actionLabels: { refresh: "Refresh", pickAgain: "Pick again" }, failureId: "gone" } });
   // Said once, in the section that shows the selected object, in plain words with the host's recovery actions.
   const target = dom.window.document.querySelector("#details-empty")!;
@@ -718,6 +812,37 @@ it("covers the tree only for whole-tree loads, not one row's children", () => {
   send({ type: "progress", taskId: 2, title: "Loading objects", phase: "Reading root windows", completed: 1, total: 2, done: false, target: "tree" });
   expect(overlay().hidden).toBe(false);
   expect(dom.window.document.getElementById("tree-overlay-title")?.textContent).toBe("Reloading objects…");
+  // Reopening the last selection runs inside the load: the cover names it, with its own progress.
+  send({ type: "progress", taskId: 3, title: "Reopening your last selection", phase: 'Opening Pane "Orders"', completed: 2, total: 5, done: false, target: "tree" });
+  expect(dom.window.document.getElementById("tree-overlay-title")?.textContent).toBe("Reopening your last selection…");
+  expect(dom.window.document.getElementById("tree-overlay-detail")?.textContent).toBe('Opening Pane "Orders" · 2/5');
+  send({ type: "progress", taskId: 2, title: "Loading objects", done: true, target: "tree" });
+  expect(dom.window.document.getElementById("tree-stage")?.dataset.busy).toBe("true");
+  send({ type: "progress", taskId: 3, title: "Reopening your last selection", done: true, target: "tree" });
+  expect(overlay().hidden).toBe(true);
+  dom.window.close();
+});
+
+it("shows what is connected to a process left of its PID", () => {
+  const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "spy-view"), { runScripts: "outside-only" });
+  Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage() {} }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
+  dom.window.eval((readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8")));
+  const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
+  const window = (nodeId: string, processId: number) => ({ nodeId, source: "wpf", hasChildren: true, info: { controlType: "Window", name: nodeId, processName: nodeId + ".exe", processId } });
+  const row = (pid: number) => dom.window.document.querySelector(`[data-node-id="process:${pid}"]`) as HTMLElement;
+  const count = (pid: number) => row(pid).querySelector(".session-count") as HTMLElement;
+  send({ type: "inspectorUse", processes: { 42: { text: "2/4", label: "2 of 4 inspector connections in use", tooltip: "2 of 4" } } });
+  send({ type: "roots", nodes: [window("one", 42), window("two", 43)] });
+  expect(count(42).hidden).toBe(false);
+  expect(count(42).textContent).toBe("2/4");
+  expect(count(42).title).toBe("2 of 4");
+  expect(count(42).nextElementSibling?.textContent).toBe("PID 42");
+  expect(row(42).getAttribute("aria-description")).toBe("2 of 4 inspector connections in use");
+  expect(count(43).hidden).toBe(true);
+  send({ type: "inspectorUse", processes: { 43: { text: "1/4", label: "1 of 4 inspector connections in use", tooltip: "1 of 4" } } });
+  expect([count(42).hidden, count(43).hidden, count(43).textContent]).toEqual([true, false, "1/4"]);
+  expect(row(42).hasAttribute("aria-description")).toBe(false);
+  expect(dom.window.document.querySelector('[data-node-id="one"] .session-count')).toBeNull();
   dom.window.close();
 });
 

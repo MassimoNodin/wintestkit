@@ -17,7 +17,7 @@ unlocked, especially on unattended runners. See [CI](ci.md).
 
 ## Start with `wtk doctor`
 
-With the defaults `backend: auto`, `inspector.enabled: true`, and `inspector.attach: on-launch`, doctor checks the WPF agent on a running configured application using an authenticated hello, without reading application values. It reports the agent version, target framework, architecture and advertised features, or the error and a suggested fix. If another WinTestKit session already owns the agent on a running application, doctor reports a pass with the PID, runtime and architecture it can identify; it does not connect to or detach that session. To attach a separate session, close the existing session or restart the application. If the application is stopped, the check is skipped; `wtk doctor --agent` starts the configured application, checks it, and closes only that launched process. An already attached agent on that newly launched application or a missing WPF window fails the check. UIA-only and disabled-inspector configurations skip it. Quick pre-run checks never attach or launch.
+With the defaults `backend: auto`, `inspector.enabled: true`, and `inspector.attach: on-launch`, doctor checks the WPF agent on a running configured application using an authenticated hello, without reading application values. It reports the agent version, target framework, architecture and advertised features, or the error and a suggested fix. Doctor opens its own session next to any that other WinTestKit windows or test runs hold, and never detaches theirs. If the application has no room for it (as many sessions as `inspector.max_connections` allows, or an older WinTestKit version's inspector with a session of its own), doctor reports a pass with the PID, runtime and architecture it can identify. If the application is stopped, the check is skipped; `wtk doctor --agent` starts the configured application, checks it, and closes only that launched process. An already attached agent on that newly launched application or a missing WPF window fails the check. UIA-only and disabled-inspector configurations skip it. Quick pre-run checks never attach or launch.
 
 ```powershell
 wtk doctor
@@ -107,9 +107,10 @@ No element matches Edit#Street in Window "Customer" (waited 5.0s)
 - In VS Code, a checked element that was found in another window shows `→ in EditCustomer` after
   its line, and the Problems list says where it was found. When the whole box moved, that mark and
   the problem sit on the mount line instead. The quick fix **Move address to EditCustomer** moves
-  the line into that page's class, adds any import it needs, and shows both files for you to
-  confirm first. It is offered only when exactly one page describes the window. Afterwards it
-  tells you how many places still use the old name, with **Show uses**; it never edits them.
+  the line into that page's class, adds any import it needs, and opens it there. Both files stay
+  unsaved, and **Ctrl+Z** undoes the move. It is offered only when exactly one page describes the
+  window, and it stops if that page already has the name. Afterwards it tells you how many places
+  still use the old name, with **Show uses**; it never edits them.
   **Show where it was found in the Spy** and **Check again** are offered too.
 
 ## Reading `wtk check` results

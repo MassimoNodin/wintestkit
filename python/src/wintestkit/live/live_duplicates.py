@@ -14,6 +14,7 @@ from wintestkit import runtime
 from wintestkit.backends.element import WpfElement
 from wintestkit.coverage import DEFAULT_EVALUATE_SECONDS, _failure, _SnapshotApp, resolve_binding
 from wintestkit.engine.managed import query_budget
+from wintestkit.engine.resolve import shared_missing_scopes
 from wintestkit.envelope import Diagnostic, Truncation, document
 from wintestkit.errors import AppNotRunningError, WtkError
 from wintestkit.live.coverage_report import _binding, _definition_id
@@ -187,7 +188,7 @@ def find_live_duplicates(
         raise AppNotRunningError("The application is not running.")
     stopped = stop or (lambda: False)
     root = coverage.cfg.root.resolve()
-    with runtime.config_scope(coverage.cfg):
+    with runtime.config_scope(coverage.cfg), shared_missing_scopes():
         windows = select_windows(app, window)
         inspection = inspect_windows(
             app,

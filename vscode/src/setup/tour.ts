@@ -405,7 +405,7 @@ function extraView(extra: ExtraStep): TourView {
     },
     spyPick: {
       title: "Pick a control",
-      text: "Click Pick element, then Ctrl+Click an element in the application. Spy reveals and selects it in Objects. Press Esc to stop picking.\n\nThe three adjacent buttons refresh Objects, collapse all branches below, and bring the selected object's window to the front when highlighting.",
+      text: "Click Pick element, then Ctrl+Click an element in the application. Spy reveals and selects it in Objects. Press Esc to stop picking.\n\nThe two adjacent buttons refresh Objects and collapse all branches below.",
       spyTarget: "pick",
     },
     spyBrowse: {
@@ -425,7 +425,7 @@ function extraView(extra: ExtraStep): TourView {
     },
     spyDefinitions: {
       title: "Find existing definitions",
-      text: "Avoid defining the same control twice. Defined in pages shows matching definitions. A green tick in the object tree marks a control already defined in your pages.",
+      text: "Avoid defining the same control twice. Defined in pages shows matching definitions. In the object tree, a control your pages already define has its page name beside it, such as LoginPage.sign_in.",
       spyTarget: "definitions-group",
     },
     spyLocators: {

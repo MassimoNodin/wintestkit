@@ -5,6 +5,8 @@
     --raised: var(--vscode-sideBar-background, #f5f7fa);
     --muted: var(--vscode-descriptionForeground, #637083);
     --accent: var(--vscode-focusBorder, #0078d4);
+    --spring: cubic-bezier(0.34, 1.32, 0.64, 1);
+    --ease: cubic-bezier(0.32, 0.72, 0, 1);
 }
 * {
     box-sizing: border-box;
@@ -179,7 +181,8 @@ summary:focus-visible {
     outline-offset: -2px;
     box-shadow: none;
 }
-#refresh-counts { padding: 6px 10px 0; font-size: 12px; color: var(--vscode-descriptionForeground); }
+#refresh-counts,
+#open-pages { padding: 6px 10px 0; font-size: 12px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
 .toolbar {
     display: flex;
     align-items: center;
@@ -187,20 +190,73 @@ summary:focus-visible {
     gap: 6px;
     padding: 9px 10px;
     border-bottom: 1px solid var(--border);
+    position: relative;
+}
+/* On the line below the toolbar, so that nothing moves when it comes and goes. */
+#page-boxes-progress {
+    position: absolute;
+    inset: auto 0 -1px;
+    width: 100%;
+    height: 2px;
+    border: 0;
+    appearance: none;
+    background: color-mix(in srgb, var(--vscode-foreground, #888888) 16%, transparent);
+}
+#page-boxes-progress::-webkit-progress-bar {
+    background: transparent;
+}
+#page-boxes-progress::-webkit-progress-value {
+    background: var(--accent);
 }
 .icon-button {
     width: 29px;
     padding: 5px;
 }
-#bring-front[aria-pressed="true"],
-#parent-boxes[aria-pressed="true"] {
-    background: var(
-        --vscode-toolbar-activeBackground,
-        var(--vscode-toolbar-hoverBackground)
-    );
+#template-parts[aria-pressed="true"],
+#parent-boxes[aria-pressed="true"],
+#page-boxes[aria-pressed="true"],
+#other-apps[aria-pressed="true"] {
+    border-color: color-mix(in srgb, var(--vscode-foreground) 45%, transparent);
+    background: color-mix(in srgb, var(--vscode-foreground) 16%, transparent);
 }
-#other-apps {
-    margin-left: auto;
+/* Looks like a part of the button, but is a control beside it: a button can't contain one. */
+.with-color {
+    position: relative;
+    display: inline-flex;
+}
+.with-color > button[aria-pressed="true"] {
+    padding-right: 30px;
+}
+.with-color > input {
+    position: absolute;
+    top: 50%;
+    right: 9px;
+    width: 14px;
+    height: 14px;
+    padding: 0;
+    border: 1px solid color-mix(in srgb, var(--vscode-foreground) 45%, transparent);
+    border-radius: 2px;
+    background: none;
+    transform: translateY(-50%);
+    cursor: pointer;
+    appearance: none;
+}
+.with-color > input::-webkit-color-swatch-wrapper {
+    padding: 0;
+}
+.with-color > input::-webkit-color-swatch {
+    border: 0;
+    border-radius: 1px;
+}
+.toolbar-separator {
+    width: 1px;
+    height: 18px;
+    margin: 0 4px;
+    background: var(--border);
+}
+.toolbar-label {
+    color: var(--muted);
+    font-size: 12px;
 }
 #hint {
     margin: 0;
@@ -478,6 +534,24 @@ ul {
     box-shadow: inset 2px 0 var(--accent);
     outline: 1px solid var(--vscode-contrastActiveBorder, transparent);
 }
+/* Left of a process id: how many WinTestKit windows, test runs and MCP servers inspect that process. */
+.session-count {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 2px;
+    margin-right: 8px;
+    color: var(--muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+.session-count[hidden] {
+    display: none;
+}
+.session-count .codicon {
+    font-size: 12px;
+}
+.node.selected .session-count,
 .node.selected .metadata,
 .node.selected .control-icon {
     color: inherit;
@@ -661,17 +735,35 @@ summary {
     opacity: 0.7;
 }
 /* A label read in the full visual tree (template parts shown): it names an object but cannot be pasted into code. */
-.node.unpasteable .label > span:not(.technology-badge):not(.control-icon) {
+.node.unpasteable .tree-name {
   font-style: italic;
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
 
-.defined-marker {
+/* What a row is, as an icon with the words in its tooltip: defined in a page, the app under test or a companion. */
+.defined-marker,
+.app-marker {
     flex-shrink: 0;
-    margin-left: 6px;
-    font-size: 13px;
-    color: var(--vscode-testing-iconPassed, #73c991);
+    color: var(--vscode-icon-foreground, var(--muted));
+}
+.defined-marker,
+.defined-marker svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+}
+.app-marker {
+    color: var(--vscode-textLink-foreground, #3794ff);
+}
+.label-common {
+    color: var(--muted);
+}
+.node.selected :is(.defined-marker, .app-marker, .label-common) {
+    color: inherit;
+}
+.node.selected .label-common {
+    opacity: 0.7;
 }
 /* The ring keeps the dark box colours visible on dark themes and on the selected row. */
 .box-marker {
@@ -681,12 +773,6 @@ summary {
     border-radius: 2px;
     box-shadow: 0 0 0 1px color-mix(in srgb, currentColor 60%, transparent);
     forced-color-adjust: none;
-}
-.app-marker {
-    flex-shrink: 0;
-    margin-left: 6px;
-    font-size: 13px;
-    color: var(--vscode-textLink-foreground, #3794ff);
 }
 table {
     border-collapse: collapse;
@@ -1029,8 +1115,9 @@ body.properties-view #property-groups > section:not(#managed-panel), body.proper
   cursor: pointer;
 }
 .sidebar-toggle[hidden] { display: none; }
-.sidebar-toggle input {
+.sidebar-toggle input, .option-switch {
   appearance: none;
+  display: block;
   position: relative;
   flex: 0 0 auto;
   width: 28px;
@@ -1041,7 +1128,7 @@ body.properties-view #property-groups > section:not(#managed-panel), body.proper
   background: color-mix(in srgb, var(--vscode-foreground) 20%, var(--vscode-sideBar-background, transparent));
   cursor: pointer;
 }
-.sidebar-toggle input::before {
+.sidebar-toggle input::before, .option-switch::before {
   content: "";
   position: absolute;
   top: 2px;
@@ -1051,16 +1138,18 @@ body.properties-view #property-groups > section:not(#managed-panel), body.proper
   border-radius: 50%;
   background: var(--vscode-checkbox-foreground, var(--vscode-foreground));
 }
-.sidebar-toggle input:checked { background: var(--vscode-button-background); }
-.sidebar-toggle input:checked::before { left: 14px; background: var(--vscode-button-foreground); }
-.sidebar-toggle:hover input { border-color: var(--vscode-focusBorder); }
-.sidebar-toggle:hover input:checked { background: var(--vscode-button-hoverBackground); }
-.sidebar-toggle input:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.option-switch { transition: background-color 0.2s var(--ease); }
+.option-switch::before { transition: left 0.3s var(--spring); }
+:is(.sidebar-toggle input, .option-switch):checked { background: var(--vscode-button-background); }
+:is(.sidebar-toggle input, .option-switch):checked::before { left: 14px; background: var(--vscode-button-foreground); }
+.sidebar-toggle:hover input, .option-switch:hover { border-color: var(--vscode-focusBorder); }
+.sidebar-toggle:hover input:checked, .option-switch:hover:checked { background: var(--vscode-button-hoverBackground); }
+:is(.sidebar-toggle input, .option-switch):focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 @media (forced-colors: active) {
-  .sidebar-toggle input { forced-color-adjust: none; border-color: CanvasText; background: Canvas; }
-  .sidebar-toggle input::before { background: CanvasText; }
-  .sidebar-toggle input:checked { background: Highlight; border-color: Highlight; }
-  .sidebar-toggle input:checked::before { background: HighlightText; }
+  .sidebar-toggle input, .option-switch { forced-color-adjust: none; border-color: CanvasText; background: Canvas; }
+  .sidebar-toggle input::before, .option-switch::before { background: CanvasText; }
+  :is(.sidebar-toggle input, .option-switch):checked { background: Highlight; border-color: Highlight; }
+  :is(.sidebar-toggle input, .option-switch):checked::before { background: HighlightText; }
 }
 .sidebar-table .sidebar-group th { text-align: left; padding: 4px 8px; font-weight: 600; font-size: 12px; background: color-mix(in srgb, var(--vscode-foreground) 8%, var(--vscode-sideBar-background, #252526)); border-top: 1px solid color-mix(in srgb, var(--vscode-foreground) 22%, transparent); }
 .sidebar-table tr.sidebar-gap td { height: 14px; padding: 0; border: 0; background: transparent; }
@@ -1150,17 +1239,105 @@ body.vscode-high-contrast-light .copy-toast { border-color: var(--vscode-contras
 #sidebar-actions > summary:focus-visible { outline: 1px solid var(--vscode-focusBorder, var(--accent)); outline-offset: -1px; }
 .sidebar-actions-menu { position: absolute; right: 0; top: calc(100% + 2px); z-index: 5; min-width: 160px; padding: 4px; border: 1px solid var(--vscode-menu-border, var(--border)); border-radius: 4px; color: var(--vscode-menu-foreground, inherit); background: var(--vscode-menu-background, var(--surface)); box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, .3)); }
 #sidebar-actions summary { cursor: pointer; list-style: none; }
-#sidebar-actions[open] { z-index: 2; }
+/* Above the sticky group headings (12), below the sticky tabs (15). */
+#sidebar-actions[open] { z-index: 14; }
 #sidebar-actions .sidebar-actions-menu button { display: block; white-space: nowrap; width: 100%; padding: 4px 10px; border: 0; border-radius: 3px; text-align: left; color: var(--vscode-menu-foreground, inherit); background: transparent; }
 #sidebar-actions .sidebar-actions-menu button:hover, #sidebar-actions .sidebar-actions-menu button:focus { color: var(--vscode-menu-selectionForeground, inherit); background: var(--vscode-menu-selectionBackground, var(--vscode-list-hoverBackground)); outline: none; }
-/* A method's argument form and its result sit in their own rows under the method. */
-.invoke-form { display: flex; flex-direction: column; gap: 6px; padding: 6px 4px 8px 12px; border-left: 2px solid var(--vscode-focusBorder); }
-.invoke-field { display: flex; flex-direction: column; gap: 2px; }
-.invoke-field label { overflow-wrap: anywhere; }
-.invoke-field input[type="text"], .invoke-field select { width: 100%; }
-.invoke-null { display: flex; align-items: center; gap: 4px; }
-.invoke-actions { display: flex; gap: 6px; }
-.invoke-result td { padding: 2px 4px 6px 12px; overflow-wrap: anywhere; }
+/* Methods: which list shows, then rows whose options open under them. The controls look like those of the settings page. */
+.sidebar-methods-row { margin: 0 12px 8px; }
+.sidebar-methods-row[hidden] { display: none; }
+.segmented { --side: var(--vscode-button-background, #0078d4); --side-text: var(--vscode-button-foreground, #fff); --line: color-mix(in srgb, var(--vscode-foreground) 12%, transparent); display: flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 7px; background: color-mix(in srgb, var(--vscode-foreground) 5%, var(--surface)); }
+.segmented button { position: relative; isolation: isolate; flex: 1 1 auto; min-width: 0; padding: 2px 6px; border: 0; border-radius: 5px; color: var(--muted); background: transparent; font-size: 12px; line-height: 18px; white-space: nowrap; transition: color 0.2s var(--ease); }
+.segmented button:hover { color: var(--vscode-foreground); background: transparent; }
+/* The highlight is drawn behind the label, so it can slide from the option chosen before. */
+.segmented button::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; transition: background-color 0.2s var(--ease); }
+.segmented button:hover::before { background: var(--line); }
+.segmented button[aria-checked="true"] { color: var(--side-text); }
+.segmented button[aria-checked="true"]::before { background: var(--side); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); transform-origin: left center; }
+.segmented button.slide::before { animation: slide-choice 0.45s var(--spring) both; }
+@keyframes slide-choice { from { transform: translateX(var(--from-x, 0)) scaleX(var(--from-scale, 1)); } }
+.sidebar-methods-row .segmented { --side: color-mix(in srgb, var(--vscode-foreground) 20%, transparent); --side-text: var(--vscode-foreground); }
+.sidebar-methods-row .segmented button { padding: 3px 8px; }
+.sidebar-methods-row .segmented button[aria-checked="true"] { font-weight: 600; }
+/* Nothing here can be pinned: names start at the chevron, and what they do is quieter than they are. */
+.sidebar-table[data-list="actions"] .sidebar-row-head, .sidebar-table[data-list="net"] .sidebar-row-head { gap: 4px; }
+.sidebar-table[data-list="actions"] .sidebar-own-name, .sidebar-table[data-list="net"] .sidebar-own-name { color: var(--vscode-foreground, inherit); white-space: nowrap; }
+.sidebar-table[data-list="actions"] tr.sidebar-row > td, .sidebar-table[data-list="net"] tr.sidebar-row > td { color: var(--muted); }
+.sidebar-table[data-list="actions"] tr.sidebar-row > td:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar-table .run-button { display: inline-flex; width: 24px; padding: 0; border: 1px solid var(--vscode-input-border, var(--border)); border-radius: 4px; color: var(--vscode-foreground, inherit); background: transparent; }
+.sidebar-table .run-button .row-icon { width: 12px; height: 12px; }
+.sidebar-table .run-button:hover { background: var(--vscode-toolbar-hoverBackground, #e6ebf2); }
+.sidebar-table .options-open .run-button { color: var(--vscode-button-foreground, #fff); background: var(--vscode-button-background, #0078d4); border-color: var(--vscode-contrastBorder, var(--vscode-button-background, #0078d4)); }
+.sidebar-table .options-open .run-button:hover { background: var(--vscode-button-hoverBackground, #026ec1); }
+.sidebar-table .run-button:is(:disabled, [aria-disabled="true"]) { opacity: 0.45; cursor: default; }
+/* The options of a row line up with its name: past the padding and the chevron, and past the pin where there is one. */
+.sidebar-table tr.sidebar-row.has-options > * { border-bottom-color: transparent; }
+.sidebar-table tbody tr.option-row { --option-indent: 26px; }
+.sidebar-table[data-pins="true"] tbody tr.option-row { --option-indent: calc(42px + var(--option-depth, 0) * 24px); }
+.sidebar-table tbody tr.option-row > * { height: 32px; padding: 3px 6px; vertical-align: middle; border: 0; background: var(--vscode-sideBar-background, var(--raised)); }
+.sidebar-table tbody tr.option-row > th[scope="row"] { padding: 3px 6px 3px var(--option-indent); color: var(--muted); font-size: 13px; }
+.sidebar-table tbody tr.option-row.option-result > td { padding-left: var(--option-indent); }
+.sidebar-table tbody tr.option-row.first > * { padding-top: 1px; }
+.sidebar-table tbody tr.option-row.last > * { height: 36px; padding-bottom: 7px; border-bottom: 1px solid var(--vscode-panel-border, var(--border)); }
+.sidebar-table tbody tr.option-row.opened > * { animation: option-in 0.18s var(--ease); }
+@keyframes option-in { from { opacity: 0; transform: translateY(-4px); } }
+.option-box { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--vscode-input-border, var(--border)); border-radius: 6px; color: var(--vscode-input-foreground, inherit); background: var(--vscode-input-background, var(--surface)); }
+.option-box:focus-within { border-color: var(--vscode-focusBorder, var(--accent)); outline: 1px solid var(--vscode-focusBorder, var(--accent)); outline-offset: -1px; }
+.option-box.invalid { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground, #f14c4c)); outline: 1px solid var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground, #f14c4c)); outline-offset: -1px; }
+.option-box:has(input:disabled) { opacity: 0.5; }
+.option-box input { flex: 1; width: 0; min-width: 0; padding: 0; border: 0; outline: 0; color: inherit; background: none; font-size: 12.5px; }
+.option-box input::placeholder { color: var(--vscode-input-placeholderForeground, var(--muted)); opacity: 1; }
+.option-prefix { flex: none; color: var(--muted); font-size: 11px; }
+.option-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.option-keys { display: flex; gap: 5px; }
+.option-keys .option-box { flex: 1; }
+.option-key { flex: 1; height: 24px; padding: 0 6px; border: 1px solid var(--vscode-input-border, var(--border)); border-bottom-width: 2px; border-radius: 5px; color: var(--muted); background: color-mix(in srgb, var(--vscode-foreground) 5%, var(--surface)); font-size: 12px; }
+.option-box + .option-key { flex: none; height: 26px; }
+.option-key:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground, #e6ebf2); }
+.option-key[aria-pressed="true"] { color: var(--vscode-foreground); background: color-mix(in srgb, var(--vscode-button-background, #0078d4) 28%, var(--surface)); border-color: var(--vscode-button-background, #0078d4); }
+.option-count { display: flex; width: 104px; height: 26px; border: 1px solid var(--vscode-input-border, var(--border)); border-radius: 6px; background: var(--vscode-input-background, var(--surface)); overflow: hidden; }
+.option-count:focus-within { border-color: var(--vscode-focusBorder, var(--accent)); }
+.option-count button { width: 28px; padding: 0; border: 0; border-radius: 0; color: var(--muted); background: none; font-size: 15px; line-height: 1; }
+.option-count button:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground, #e6ebf2); }
+.option-count button:focus-visible { outline-offset: -1px; }
+.option-count input { flex: 1; width: 0; min-width: 0; padding: 0; border: 0; border-inline: 1px solid var(--vscode-input-border, var(--border)); outline: 0; color: var(--vscode-input-foreground, inherit); background: none; font-size: 12.5px; text-align: center; }
+.option-range { display: flex; align-items: center; gap: 10px; }
+.option-range .option-box { flex: none; width: 60px; }
+.option-range .option-box input { text-align: right; }
+.option-range input[type="range"] { --side: var(--vscode-button-background, #0078d4); --line: color-mix(in srgb, var(--vscode-foreground) 12%, transparent); flex: 1; min-width: 0; height: 22px; margin: 0; background: transparent; appearance: none; cursor: pointer; }
+.option-range input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--side) var(--fill, 0%), var(--line) var(--fill, 0%)); }
+.option-range input[type="range"]::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.25); appearance: none; }
+.option-range input[type="range"]:focus-visible { outline: none; }
+.option-range input[type="range"]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent), 0 1px 3px rgba(0, 0, 0, 0.45); }
+.option-pick { width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--vscode-input-border, var(--border)); border-radius: 6px; color: var(--vscode-foreground, inherit); background: transparent; }
+.option-pick:hover { background: var(--vscode-toolbar-hoverBackground, #e6ebf2); }
+.option-pick[aria-pressed="true"] { border-color: var(--vscode-focusBorder, var(--accent)); }
+.option-pick.invalid { border-color: var(--vscode-inputValidation-errorBorder, var(--vscode-errorForeground, #f14c4c)); }
+.option-pick .codicon { font-size: 14px; }
+.option-pick-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* In a narrow side bar the controls need the room more than their padding does. */
+@container (max-width: 299px) {
+  .option-row .segmented button { padding: 2px 3px; }
+  .option-pair, .option-keys { gap: 4px; }
+  .option-box { gap: 4px; padding: 0 5px; }
+}
+/* How it went: what happened, or why it did not, and how long it took. */
+.option-status { display: flex; align-items: flex-start; gap: 6px; line-height: 1.35; }
+.option-status .row-icon { flex: none; margin-top: 2px; }
+.option-status.ok .row-icon { color: var(--vscode-testing-iconPassed, #388a34); }
+.option-status.failed .row-icon { color: var(--vscode-errorForeground, #f14c4c); }
+.option-status.busy, .option-status-time { color: var(--muted); }
+.option-status-text { min-width: 0; overflow-wrap: anywhere; }
+.option-status-text small { display: block; color: var(--muted); font-size: 11px; }
+.option-status-time { flex: none; margin-left: auto; font-size: 12px; }
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.segmented button[aria-checked="true"], .option-key[aria-pressed="true"]) { outline: 1px solid var(--vscode-contrastActiveBorder, var(--vscode-focusBorder)); outline-offset: -1px; }
+@media (forced-colors: active) {
+  .segmented button[aria-checked="true"], .option-key[aria-pressed="true"] { forced-color-adjust: none; color: HighlightText; background: Highlight; }
+  .segmented button[aria-checked="true"]::before { background: Highlight; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .segmented button, .segmented button::before, .option-switch, .option-switch::before, .sidebar-table tbody tr.option-row.opened > * { transition: none; animation: none; }
+}
 
 .sidebar-table .sidebar-row.nested th, .sidebar-table .sidebar-row.managed-open th { border-left: 0; }
 .sidebar-table .sidebar-row.managed-open > * { border-top: 1px solid color-mix(in srgb, var(--vscode-foreground, #cccccc) 18%, var(--vscode-sideBar-background, #181818)); position: sticky; top: var(--sticky-top, 24px); z-index: calc(10 - var(--depth, 0)); background: var(--vscode-sideBar-background, var(--raised)); }
@@ -1576,6 +1753,7 @@ body.properties-view {
 }
 body.properties-view .toolbar,
 body.properties-view #refresh-counts,
+body.properties-view #open-pages,
 body.properties-view #tree-pane,
 body.properties-view #splitter,
 body.properties-view #details-footer,

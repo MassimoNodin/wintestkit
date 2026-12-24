@@ -28,6 +28,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[list[Any]]:
 
     monkeypatch.setattr(input, "_send", lambda events: batches.append([decode(e) for e in events]))
     monkeypatch.setattr(input.time, "sleep", lambda _: None)
+    monkeypatch.setattr(win32, "await_answer", lambda hwnd, timeout: True)
     monkeypatch.setattr(win32, "MapVirtualKeyW", lambda vk, kind: 0)
     monkeypatch.setattr(win32, "virtual_screen_rect", lambda: Rect(0, 0, 1920, 1080))
     monkeypatch.setattr(win32, "GetSystemMetrics", lambda index: 4)
@@ -95,16 +96,29 @@ def test_button_flags(sent: list[list[Any]]) -> None:
 
 
 def test_wheel_events(sent: list[list[Any]]) -> None:
+    forward, back = 120, (-120) & 0xFFFFFFFF
     cases = [
-        (3, False, win32.MOUSEEVENTF_WHEEL, 360),
-        (-2, False, win32.MOUSEEVENTF_WHEEL, (-240) & 0xFFFFFFFF),
-        (1, True, win32.MOUSEEVENTF_HWHEEL, 120),
-        (-1, True, win32.MOUSEEVENTF_HWHEEL, (-120) & 0xFFFFFFFF),
+        (3, False, win32.MOUSEEVENTF_WHEEL, forward),
+        (-2, False, win32.MOUSEEVENTF_WHEEL, back),
+        (1, True, win32.MOUSEEVENTF_HWHEEL, forward),
+        (-1, True, win32.MOUSEEVENTF_HWHEEL, back),
     ]
     for clicks, horizontal, flag, data in cases:
         sent.clear()
         input.scroll_wheel(10, 10, clicks, horizontal=horizontal)
-        assert flat(sent) == [("move",), ("mouse", flag, data)], clicks
+        # WPF scrolls one step for each event, so every click is one.
+        assert flat(sent) == [("move",), *([("mouse", flag, data)] * abs(clicks))], clicks
+
+
+def test_the_window_can_scroll_between_two_wheel_clicks(
+    sent: list[list[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order: list[str] = []
+    monkeypatch.setattr(input, "_send", lambda events: order.append("send"))
+    monkeypatch.setattr(input.time, "sleep", lambda seconds: order.append("pause"))
+    monkeypatch.setattr(win32, "await_answer", lambda hwnd, timeout: order.append("answer"))
+    input.scroll_wheel(10, 10, -3)
+    assert order == ["send", "pause", "answer", "send", "pause", "answer", "send", "pause"]
 
 
 def test_drag_sequence(sent: list[list[Any]]) -> None:

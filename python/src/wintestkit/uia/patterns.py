@@ -342,6 +342,21 @@ def scroll_percent(el: TargetElement) -> tuple[float, float]:
         )
 
 
+def scroll_axes(el: TargetElement) -> tuple[tuple[float, float], tuple[float, float]]:
+    """``(position, part shown)`` in percent, horizontally and vertically; position -1: fixed."""
+    __tracebackhide__ = True
+    el = uia_of(el)
+    pattern = _pattern(el, "Scroll")
+    with com.wrap_com_errors:
+        return (
+            (
+                float(pattern.CurrentHorizontalScrollPercent),
+                float(pattern.CurrentHorizontalViewSize),
+            ),
+            (float(pattern.CurrentVerticalScrollPercent), float(pattern.CurrentVerticalViewSize)),
+        )
+
+
 @effect
 def set_scroll_percent(el: TargetElement, h: float, v: float) -> None:
     __tracebackhide__ = True

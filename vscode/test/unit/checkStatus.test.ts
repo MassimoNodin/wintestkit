@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { pageCheckProgress, summarizeChecks } from "../../src/editor/checkStatus";
+import { pageCheckProgress, pageCheckWords, summarizeChecks } from "../../src/editor/checkStatus";
 import type { CheckResult } from "../../src/protocol/generated";
 const result = (status: CheckResult["status"]): CheckResult => ({ status, qualname: "Main.ok", durationMs: 1 });
+describe("pageCheckWords", () => {
+  it("counts what was found, or what was not", () => {
+    expect(pageCheckWords(["found", "found"])).toEqual({ text: "2 found", failed: false });
+    expect(pageCheckWords(["found", "not_found", "not_found"])).toEqual({ text: "2 of 3 not found", failed: true });
+    expect(pageCheckWords(["found", "not_found", "ambiguous"])).toEqual({ text: "2 of 3 failed", failed: true });
+  });
+});
 describe("summarizeChecks", () => {
   it("includes each outcome separately", () => {
     expect(summarizeChecks([result("found"), result("not_found"), result("ambiguous"), result("not_responding"), result("error")], "module.Main"))

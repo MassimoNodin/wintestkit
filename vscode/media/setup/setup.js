@@ -6,6 +6,9 @@
   const pages = document.getElementById("pages");
   const guide = document.getElementById("setup-guide");
   const notices = document.getElementById("target-notices");
+  const folder = document.getElementById("target-fold");
+  /** Test Target folded to two rows. The page's state is shared with the Preview's fold, so it is merged. */
+  let folded = vscode.getState?.()?.targetFolded === true;
   let model;
   let shownModel;
   let shownStep;
@@ -22,6 +25,13 @@
     const icon = el("span", "codicon codicon-" + name);
     icon.setAttribute("aria-hidden", "true");
     return icon;
+  };
+  /** How many WinTestKit windows, test runs and MCP servers are connected to a program's inspector. */
+  const sessionCount = (use) => {
+    const node = el("span", "session-count");
+    node.title = use.tooltip;
+    node.append(codicon("plug"), el("span", "", use.text));
+    return node;
   };
   const press = (id) => vscode.postMessage({ type: "tile", id });
   const tour = (action) => vscode.postMessage({ type: "tour", action });
@@ -43,7 +53,8 @@
     }
     node.setAttribute(
       "aria-label",
-      (spec.overline ? spec.overline + ", " : "") + spec.title + (spec.subtitle ? ", " + spec.subtitle : ""),
+      (spec.overline ? spec.overline + ", " : "") + spec.title + (spec.subtitle ? ", " + spec.subtitle : "") +
+        (spec.sessions ? ", " + spec.sessions.label : ""),
     );
 
     const icon = el("span", "tile-icon");
@@ -71,7 +82,11 @@
     if (spec.subtitle) {
       const subtitle = el("span", "tile-subtitle", spec.subtitle);
       if (spec.subtitleTone) subtitle.dataset.tone = spec.subtitleTone;
-      text.append(subtitle);
+      if (spec.sessions) {
+        const line = el("span", "tile-status");
+        line.append(subtitle, sessionCount(spec.sessions));
+        text.append(line);
+      } else text.append(subtitle);
     }
     node.append(icon, text);
     // A tile with a menu shows the menu button at its edge instead of the decorative icon.
@@ -193,7 +208,10 @@
       item.setAttribute("role", "listitem");
       item.dataset.running = String(row.running);
       item.title = row.tooltip;
-      item.setAttribute("aria-label", row.title + (row.status ? ", " + row.status : ""));
+      item.setAttribute(
+        "aria-label",
+        row.title + (row.status ? ", " + row.status : "") + (row.sessions ? ", " + row.sessions.label : ""),
+      );
       const icon = el("span", "companion-icon");
       if (row.icon && IMAGE_ICON.test(row.icon)) {
         const image = el("img");
@@ -202,6 +220,7 @@
         icon.append(image);
       } else icon.append(codicon("window"));
       item.append(codicon("indent companion-branch"), icon, el("span", "companion-title", row.title));
+      if (row.sessions) item.append(sessionCount(row.sessions));
       if (row.status) item.append(el("span", "companion-status", row.status));
       item.addEventListener("click", () => press("companions"));
       list.append(item);
@@ -230,6 +249,126 @@
     if (spec.strip) group.append(strip(spec.strip));
     if (spec.companions?.length) group.append(companions(spec.companions));
     return group;
+  };
+
+  const tileIcon = (spec) => {
+    if (!spec.icon || !IMAGE_ICON.test(spec.icon))
+      return codicon(spec.codicon + (spec.codicon === "loading" ? " codicon-modifier-spin" : ""));
+    const image = el("img");
+    image.alt = "";
+    image.src = spec.icon;
+    return image;
+  };
+  const RUN_ACTIONS = ["launch", "restart", "close", "refresh"];
+  /** A button of the folded view. It does what `spec`'s tile does, and a right click opens the tile's menu. */
+  const foldedButton = (className, spec, area, label, tooltip) => {
+    const button = el("button", className);
+    button.dataset.area = area;
+    button.title = tooltip;
+    button.setAttribute("aria-label", label);
+    button.addEventListener("click", () => {
+      if (!button.disabled && !spec.locked) press(area);
+    });
+    if (spec.menu)
+      button.addEventListener("contextmenu", (event) => {
+        event?.preventDefault();
+        press(spec.menu.open);
+      });
+    return button;
+  };
+  /**
+   * The tiles folded to two rows: the application with its actions, and under it Python, the companion
+   * processes and what the Testing tab does. A package that needs attention keeps a line of its own.
+   */
+  const foldedTarget = (tiles, status) => {
+    const box = el("div", "folded");
+    const card = el("div", "folded-card");
+    const byId = (id) => tiles.find((spec) => spec.id === id);
+    const app = byId("app");
+    const actions = tiles.filter((spec) => RUN_ACTIONS.includes(spec.id));
+    const busy = actions.find((spec) => spec.busy);
+
+    const head = el("div", "folded-head");
+    const state = busy?.title ?? app.subtitle ?? (app.tone === "warn" ? "" : status);
+    const sessions = busy ? undefined : app.sessions;
+    const name = foldedButton(
+      "folded-app", app, "app", [app.title, state, sessions?.label].filter(Boolean).join(", "),
+      [app.title + (state ? " (" + state + ")" : ""), app.tooltip].filter(Boolean).join("\n"));
+    if (app.tone) name.dataset.tone = app.tone;
+    name.append(tileIcon(app), el("span", "folded-name", app.title));
+    if (state) {
+      const note = el("span", "folded-state", state);
+      if (!busy && app.subtitleTone) note.dataset.tone = app.subtitleTone;
+      name.append(note);
+    }
+    if (sessions) name.append(sessionCount(sessions));
+    head.append(name);
+    if (app.menu) {
+      const menu = el("button", "folded-action");
+      menu.title = app.menu.tooltip;
+      menu.setAttribute("aria-label", app.menu.tooltip);
+      menu.setAttribute("aria-haspopup", "menu");
+      menu.append(codicon("menu"));
+      menu.addEventListener("click", () => press(app.menu.open));
+      head.append(menu);
+    }
+    for (const spec of actions) {
+      const label = spec.title + (spec.subtitle ? ", " + spec.subtitle : "");
+      const action = foldedButton("folded-action", spec, spec.id, label, label);
+      if (spec.tone) action.dataset.tone = spec.tone;
+      action.disabled = !!spec.disabled;
+      if (spec.busy) {
+        action.classList.add("busy");
+        action.setAttribute("aria-busy", "true");
+      }
+      action.append(tileIcon(spec));
+      head.append(action);
+    }
+
+    const parts = el("div", "folded-parts");
+    const part = (spec, area, text, icon, label, tooltip) => {
+      const button = foldedButton("folded-part", spec, area, label, tooltip);
+      button.append(icon, el("span", "folded-text", text));
+      parts.append(button);
+      return button;
+    };
+    const python = byId("interpreter");
+    if (python) {
+      const pack = python.strip;
+      const button = part(
+        python, "interpreter", python.short ?? python.title, tileIcon(python),
+        [python.title, python.subtitle, pack?.text].filter(Boolean).join(", "),
+        [python.title, pack?.text, python.tooltip].filter(Boolean).join("\n"));
+      if (pack) {
+        const mark = codicon(STRIP_ICONS[pack.state] ?? "info");
+        mark.classList.add("folded-mark");
+        mark.dataset.state = pack.state;
+        button.append(mark);
+      }
+    }
+    if (app.companions?.length) {
+      const running = app.companions.filter((row) => row.running).length;
+      const text = running + " of " + app.companions.length + " running";
+      part(
+        {}, "companions", text, codicon("link"), "Companion processes, " + text,
+        ["Companion processes", ...app.companions.map((row) => row.title + (row.status ? ": " + row.status : ""))].join("\n"));
+    }
+    const mode = byId("mode");
+    if (mode) {
+      const button = part(
+        mode, "mode", mode.short ?? mode.title, codicon(mode.codicon),
+        [mode.overline, mode.title, mode.subtitle].filter(Boolean).join(", "),
+        [(mode.overline ? mode.overline + ": " : "") + mode.title, mode.tooltip].filter(Boolean).join("\n"));
+      if (mode.alert) button.classList.add("alert");
+    }
+    card.append(head, parts);
+    box.append(card);
+    if (python?.strip && python.strip.state !== "ok") {
+      const line = strip(python.strip);
+      line.classList.remove("stacked");
+      box.append(line);
+    }
+    return box;
   };
 
   /** The Spy tour has moved to the bottom panel; the sidebar only points the way. */
@@ -327,6 +466,20 @@
     return box;
   };
 
+  const drawFolder = () => {
+    const label = folded ? "Unfold Test Target" : "Fold Test Target";
+    folder.title = label;
+    folder.setAttribute("aria-label", label);
+    folder.setAttribute("aria-expanded", String(!folded));
+    folder.replaceChildren();
+    folder.append(codicon(folded ? "chevron-down" : "chevron-up"));
+  };
+  folder.addEventListener("click", () => {
+    folded = !folded;
+    vscode.setState?.({ ...(vscode.getState?.() || {}), targetFolded: folded });
+    render();
+  });
+
   const render = () => {
     const scrollTop = target.scrollTop;
     const guideScroll = guide.children[0]?.scrollTop ?? 0;
@@ -340,8 +493,15 @@
     const solo = model.kind === "disabled" || model.kind === "blocked";
     document.body.classList.toggle("solo", solo);
     pages.hidden = solo;
+    // The checklist points at the tiles, so they stay whole while it is on screen.
+    const foldable = model.kind === "app" && !model.tour?.checklist && model.tiles.some((spec) => spec.id === "app");
+    folder.hidden = !foldable;
+    document.body.classList.toggle("foldable", foldable);
+    document.body.classList.toggle("target-folded", foldable && folded);
+    drawFolder();
     let grid;
-    if (model.tiles.length) {
+    if (foldable && folded) root.append(foldedTarget(model.tiles, model.status?.label === "Stopped" ? "Not running" : model.status?.label));
+    else if (model.tiles.length) {
       grid = el("div");
       grid.id = "tiles";
       if (solo) grid.classList.add("solo");

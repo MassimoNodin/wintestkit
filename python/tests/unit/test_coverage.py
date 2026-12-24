@@ -1,6 +1,7 @@
 """Which page definitions resolve to a UI Automation node: exactness, soundness and cost."""
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -307,6 +308,39 @@ def test_an_exhausted_budget_reports_the_unfinished_nodes_as_pending(
     assert nodes["ok"]["nodeId"] in done["covered"]
 
 
+def test_a_long_definitions_lookup_stops_in_time_and_goes_on_when_asked_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, nodes = _project(tmp_path, monkeypatch)
+    whole = _definitions(server, output, nodes["ok"])
+    assert whole
+    engine = server._coverage()
+    engine.invalidate()
+    now = [100.0]
+    looked_up: list[Any] = []
+    ids = engine._ids
+
+    def slow(app: Any, binding: Any, **options: Any) -> Any:
+        looked_up.append(binding.resolution_key)
+        now[0] += 1.0  # each lookup takes a second
+        return ids(app, binding, **options)
+
+    monkeypatch.setattr(engine, "_ids", slow)
+    clock = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0])
+    monkeypatch.setattr(coverage_module, "time", clock)
+    node_id = nodes["ok"]["nodeId"]
+    pending: list[int] = []
+    while not pending or pending[-1]:
+        assert len(pending) < 20
+        result = engine.definitions_of(
+            server._app(), node_id, server.node_infos[node_id], max_seconds=1.0
+        )
+        pending.append(result["pending"])
+    assert pending == list(range(len(looked_up) - 1, -1, -1))
+    assert len(set(looked_up)) == len(looked_up) > 1
+    assert result["definitions"] == whole
+
+
 def test_editing_a_page_file_rebuilds_the_catalogue(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -358,6 +392,7 @@ def test_stopped_app_preserves_catalogue_without_resolving(
         "errors": [],
         "pageCount": running["pageCount"],
         "appRunning": False,
+        "pending": 0,
     }
     assert stopped["pageCount"] > 0
     monkeypatch.setattr(server._coverage(), "_resolve", resolve)

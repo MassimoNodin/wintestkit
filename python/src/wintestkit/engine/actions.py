@@ -8,6 +8,7 @@ synthetic mouse and keyboard input.
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import re
 import time
@@ -385,6 +386,17 @@ def _await_reveal[T](el: TargetElement, poll: Callable[[], T | None], hidden: Ac
         ) from hidden
 
 
+def _polled_state(el: WpfElement) -> ElementState:
+    """Read the state of an element a wait is watching, with a time limit of the read's own.
+
+    The inspector client keeps 300 ms of a request's deadline for the answer. A read that shared
+    the wait's deadline would get 1 ms near the end of the wait, and its timeout would fail the
+    action although the application answers. The wait checks its own deadline between reads.
+    """
+    __tracebackhide__ = True
+    return el.client.state_get(el.ref, timeout_ms=2000, deadline=time.monotonic() + 2)
+
+
 def _hidden_error(el: TargetElement) -> ActionError:
     """Why a mouse action can't use an element that has no visible area."""
     __tracebackhide__ = True
@@ -392,6 +404,101 @@ def _hidden_error(el: TargetElement) -> ActionError:
         f"Couldn't click {_short(el)} because it has no visible area. Wait with "
         "expect(...).to_be_visible(), or set actionability: strict to wait for it."
     )
+
+
+#: What a scroll bar covers at the edge of a scrolling control. The control doesn't say.
+_SCROLL_BAR_SIZE = 18
+
+
+def _within(rect: Rect, areas: Sequence[Rect]) -> Rect | None:
+    """The part of ``rect`` inside every one of ``areas``; ``None`` when there is none."""
+    __tracebackhide__ = True
+    part: Rect | None = rect
+    for area in areas:
+        part = part and part.intersection(area)
+    return part
+
+
+def _scroll_areas(el: UIAElement, rect: Rect) -> tuple[list[Rect], list[Rect]]:
+    """Where the scrolling controls around ``el`` show their content, and that without scroll bars.
+
+    WPF reports an element that is scrolled out of view as on screen, at the place it would have,
+    so its rectangle alone says neither whether it shows nor what a click there hits. Other
+    frameworks report it as off screen.
+    """
+    __tracebackhide__ = True
+    if el.framework_id != "WPF":
+        return [], []
+    containers, window = el.scroll_containers()
+    whole = [container.rect for container in containers]
+    if _within(rect, whole) != rect:
+        # A drop-down is a window of its own, outside the control its items belong to.
+        hit = win32.WindowFromPoint(win32.POINT(*rect.center))
+        if hit and win32.root_window(hit) != window and win32.window_pid(hit) == el.process_id:
+            return [], []
+    clear = [
+        Rect(
+            container.rect.left,
+            container.rect.top,
+            container.rect.width - (_SCROLL_BAR_SIZE if container.vertical else 0),
+            container.rect.height - (_SCROLL_BAR_SIZE if container.horizontal else 0),
+        )
+        for container in containers
+    ]
+    return whole, clear
+
+
+def _in_view(el: UIAElement) -> bool:
+    """Whether ``el`` is on screen and not scrolled out of the control that holds it."""
+    __tracebackhide__ = True
+    if el.is_offscreen:
+        return False
+    rect = el.rect
+    return rect is None or _within(rect, _scroll_areas(el, rect)[0]) is not None
+
+
+#: How often a scrolling control is moved towards an element: one that scrolls by whole items
+#: gives its position in items, so the first move can miss.
+_SCROLL_ATTEMPTS = 4
+
+
+def _scroll_position(
+    position: float, shown: float, view: tuple[int, int], aim: tuple[int, int]
+) -> float:
+    """The position in percent that shows ``aim`` in ``view`` (starts and sizes); -1 to stay."""
+    __tracebackhide__ = True
+    (view_start, view_size), (start, size) = view, aim
+    if position < 0 or not 0 < shown < 100:
+        return -1
+    after, below = start - view_start, (view_start + view_size) - (start + size)
+    if (after >= 0 and below >= 0) or (after <= 0 and below <= 0):
+        return -1  # it is inside the view, or fills it
+    offset = (start + size / 2) - (view_start + view_size / 2)
+    hidden = view_size * 100 / shown - view_size
+    return min(100.0, max(0.0, position + offset * 100 / hidden))
+
+
+def _scroll_containers_to(el: UIAElement, aim: Callable[[Rect], Rect]) -> None:
+    """Scroll the controls around ``el`` until the part ``aim`` takes of its rectangle shows."""
+    __tracebackhide__ = True
+    if el.framework_id != "WPF":
+        return
+    for container in el.scroll_containers()[0]:
+        for _ in range(_SCROLL_ATTEMPTS):
+            before, view = el.rect, container.element.rect
+            if before is None or view is None:
+                return
+            part = aim(before)
+            across, down = patterns.scroll_axes(container.element)
+            horizontal = _scroll_position(*across, (view.left, view.width), (part.left, part.width))
+            vertical = _scroll_position(*down, (view.top, view.height), (part.top, part.height))
+            if (horizontal in (-1, across[0])) and (vertical in (-1, down[0])):
+                break
+            patterns.set_scroll_percent(container.element, horizontal, vertical)
+            for _ in range(_SETTLE_ATTEMPTS):
+                if el.rect != before:
+                    break
+                time.sleep(0.05)
 
 
 def ensure_visible(el: TargetElement) -> None:
@@ -430,12 +537,14 @@ def ensure_visible(el: TargetElement) -> None:
             _translate_wpf_error(exc, "checking visibility")
             raise
     el = uia_of(el)
-    if not el.is_offscreen:
+    if _in_view(el):
         return
     if patterns.has_pattern(el, "VirtualizedItem"):
         patterns.realize(el)
     _scroll_realized_item(el)
-    if el.is_offscreen:
+    if not _in_view(el):
+        _scroll_containers_to(el, lambda rect: rect)
+    if not _in_view(el):
         raise ActionError(
             f"Couldn't bring {_short(el)} into view. Check that it can be scrolled into view."
         )
@@ -464,10 +573,10 @@ def scrolls_through_agent(el: TargetElement) -> bool:
 
 
 def _settled_visible(el: UIAElement) -> bool:
-    """Whether the element is on screen, allowing the layout a moment to follow a scroll."""
+    """Whether the element is in view, allowing the layout a moment to follow a scroll."""
     __tracebackhide__ = True
     for attempt in range(_SETTLE_ATTEMPTS):
-        if not el.is_offscreen:
+        if _in_view(el):
             return True
         if attempt + 1 < _SETTLE_ATTEMPTS:
             time.sleep(0.05)
@@ -781,7 +890,7 @@ def _wpf_mouse_target(
     def read() -> ElementState:
         __tracebackhide__ = True
         try:
-            return el.client.state_get(el.ref, timeout_ms=2000, deadline=operation_deadline(2))
+            return _polled_state(el)
         except InspectorError as exc:
             _translate_wpf_error(exc, "state.get")
             raise
@@ -871,6 +980,17 @@ def _wpf_mouse_target(
     bounds = state.bounds
     if offset is not None and bounds is not None:
         x, y = _offset_point(_short(el), bounds.x, bounds.y, bounds.width, bounds.height, offset)
+        shown = state.visible_bounds
+        # The point is rounded to a whole pixel, which can be just outside.
+        if (
+            state.clipped
+            and shown is not None
+            and not (
+                shown.x - 1 < x < shown.x + shown.width + 1
+                and shown.y - 1 < y < shown.y + shown.height + 1
+            )
+        ):
+            raise _hidden_point_error(el)
     if bounds is None or not (
         bounds.x <= x < bounds.x + bounds.width and bounds.y <= y < bounds.y + bounds.height
     ):
@@ -953,14 +1073,17 @@ def _mouse_target(
         def revealed() -> bool | None:
             __tracebackhide__ = True
             rect = el.rect
-            return (
-                True if not el.is_offscreen and rect is not None and not rect.is_empty() else None
-            )
+            return True if rect is not None and not rect.is_empty() and _in_view(el) else None
 
         _await_reveal(el, revealed, hidden)
     if guard:
         _foreground(el)
     waits.wait_for_state(lambda: el, "stable", _STABLE_TIMEOUT, f"{_short(el)} to stop moving")
+    return _shown_centre(el) if offset is None else _shown_offset(el, offset)
+
+
+def _clickable_rect(el: UIAElement) -> Rect:
+    __tracebackhide__ = True
     rect = el.rect
     if rect is None:
         raise ActionError(
@@ -968,9 +1091,45 @@ def _mouse_target(
             f"visible area. Make it visible and retry."
         )
     _note_target(rect)
-    if offset is not None:
+    return rect
+
+
+def _shown_centre(el: UIAElement) -> tuple[int, int]:
+    """The centre of ``el``, or of the part that shows when its centre is scrolled out of view."""
+    __tracebackhide__ = True
+    rect = _clickable_rect(el)
+    for areas in reversed(_scroll_areas(el, rect)):
+        part = _within(rect, areas)
+        if part is not None:
+            return rect.center if part.contains(*rect.center) else part.center
+    raise _hidden_error(el)
+
+
+def _shown_offset(el: UIAElement, offset: Offset) -> tuple[int, int]:
+    """The point at ``offset`` in ``el``, scrolled into view when only other parts of it show."""
+    __tracebackhide__ = True
+
+    def point(rect: Rect) -> tuple[int, int]:
+        __tracebackhide__ = True
         return _offset_point(_short(el), rect.left, rect.top, rect.width, rect.height, offset)
-    return rect.center
+
+    for scrolled in (False, True):
+        if scrolled:
+            _scroll_containers_to(el, lambda rect: Rect(*point(rect), 1, 1))
+        rect = _clickable_rect(el)
+        part = _within(rect, _scroll_areas(el, rect)[0])
+        if part is not None and part.contains(*point(rect)):
+            return point(rect)
+    raise _hidden_point_error(el)
+
+
+def _hidden_point_error(el: TargetElement) -> ActionError:
+    """Why a mouse action can't use a position that is scrolled out of view."""
+    __tracebackhide__ = True
+    return ActionError(
+        f"Couldn't click {_short(el)} at this position because that part of it is out of view. "
+        "Choose a position that shows."
+    )
 
 
 def _mouse_click(
@@ -1566,15 +1725,23 @@ def _grid_selection(
 ) -> dict[str, list[TargetElement]]:
     """Group selected rows and cells by row identity without reading every cell."""
     __tracebackhide__ = True
-    row_elements = {
-        row.element.runtime_id: row.element
-        for row in (rows if rows is not None else grid_data_rows(el))
-    }
+    row_elements: dict[str, UIAElement] = {}
+    known = rows is None and _data_range(el, patterns.grid_size(el)[0]) is not None
+    if not known:
+        for row in rows if rows is not None else grid_data_rows(el):
+            row_elements[row.element.runtime_id] = row.element
     selected: dict[str, list[TargetElement]] = {}
     for item in patterns.selection(el):
         try:
             row_id = item.runtime_id
-            if row_id not in row_elements:
+            if known:
+                # Every row but the placeholder holds data, so the selection says which they are.
+                row = item if item.control_type == "DataItem" else item.parent()
+                if row is None or row.name in _PLACEHOLDERS:
+                    continue
+                row_id = row.runtime_id
+                row_elements[row_id] = row
+            elif row_id not in row_elements:
                 parent = item.parent()
                 row_id = parent.runtime_id if parent is not None else ""
             if row_id in row_elements:
@@ -1866,9 +2033,7 @@ def _wpf_select(el: WpfElement, item: Item, *, mode: InputMode, combo: bool) -> 
 
                 def ready() -> bool:
                     __tracebackhide__ = True
-                    state = chosen.client.state_get(
-                        chosen.ref, timeout_ms=2000, deadline=operation_deadline(2)
-                    )
+                    state = _polled_state(chosen)
                     return state.visible and not state.offscreen and state.click_point is not None
 
                 waits.wait_until(ready, _STABLE_TIMEOUT, description="combo item to become visible")
@@ -1902,7 +2067,7 @@ def select(el: TargetElement, item: Item, *, mode: InputMode = "pattern") -> Non
         _wpf_select(el, item, mode=mode, combo=kind == "ComboBox")
         return
     if _is_grid(el):
-        chosen = _resolve_grid_item(el, item, single=True)
+        chosen = _row_element(_resolve_grid_row(el, item, single=True))
         if mode == "mouse":
             _click_item(el, chosen, ())
         else:
@@ -1969,7 +2134,7 @@ def _resolve_item(el: TargetElement, item: Item, mode: InputMode) -> TargetEleme
     """
     __tracebackhide__ = True
     if _is_grid(el):
-        return _resolve_grid_item(el, item)
+        return _row_element(_resolve_grid_row(el, item))
     if isinstance(el, WpfElement) and mode == "mouse":
         return _wpf_realize(el, item)
     uia = uia_of(el)
@@ -1978,6 +2143,19 @@ def _resolve_item(el: TargetElement, item: Item, mode: InputMode) -> TargetEleme
         available = [c for t in _ITEM_TYPES for c in query_all(uia, Locator(control_type=t))]
         raise _item_not_found(uia, item, available)
     return chosen
+
+
+def _resolve_named_item(
+    el: TargetElement, item: Item, mode: InputMode
+) -> tuple[TargetElement, str]:
+    """The element of one item and its name in the selection (the text of a grid row)."""
+    __tracebackhide__ = True
+    if _is_grid(el):
+        found = _resolve_grid_row(el, item)
+        element = _row_element(found)
+        return element, found.text if isinstance(found, GridRow) else _grid_row_text(el, element)
+    chosen = _resolve_item(el, item, mode)
+    return chosen, chosen.name
 
 
 def _scroll_item(chosen: TargetElement) -> None:
@@ -2038,17 +2216,27 @@ def _toggle_off(container: TargetElement, chosen: TargetElement, mode: InputMode
     patterns.remove_from_selection(chosen)
 
 
+def _selected_names(el: TargetElement) -> list[str]:
+    """The selected items by the names that ``_resolve_named_item`` gives them.
+
+    That is the text of the cells for a grid row. The object tree names a selected row after its
+    data object instead, so a grid is read through UI Automation, where its rows are found too.
+    """
+    __tracebackhide__ = True
+    return selected_items(uia_of(el) if isinstance(el, WpfElement) and _is_grid(el) else el)
+
+
 def _verify_selection(el: TargetElement, expected: Counter[str], timeout: float) -> None:
     """Wait for the selection to equal ``expected``; ``ActionError`` naming both otherwise."""
     __tracebackhide__ = True
     try:
         waits.wait_until(
-            lambda: Counter(selected_items(el)) == expected or None,
+            lambda: Counter(_selected_names(el)) == expected or None,
             timeout,
             description=f"the selection of {_short(el)}",
         )
     except waits.WaitTimeoutError:
-        actual = selected_items(el)
+        actual = _selected_names(el)
         raise ActionError(
             f"Couldn't set the selection in {_short(el)}. Check the available items and retry.\n"
             f"Details: selected {actual}, expected {list(expected.elements())}."
@@ -2073,10 +2261,9 @@ def select_items(
     if not unique:
         raise ActionError("Give select() at least one item. Use clear_selection() to select none.")
     _multi_container(el, len(unique))
-    expected = Counter(selected_items(el)) if add else Counter[str]()
+    expected = Counter(_selected_names(el)) if add else Counter[str]()
     for position, item in enumerate(unique):
-        chosen = _resolve_item(el, item, mode)
-        name = _grid_row_text(el, chosen) if _is_grid(el) else chosen.name
+        chosen, name = _resolve_named_item(el, item, mode)
         if position == 0 and not add:
             _select_only(el, chosen, mode)
             expected = Counter({name: 1})
@@ -2133,12 +2320,11 @@ def deselect_items(
             "Give deselect() at least one item. Use clear_selection() to clear the selection."
         )
     _multi_container(el, 1)
-    expected = Counter(selected_items(el))
+    expected = Counter(_selected_names(el))
     grid = _is_grid(el)
     selected = _grid_selection(el, for_removal=True) if grid and mode != "mouse" else {}
     for item in unique:
-        chosen = _resolve_item(el, item, mode)
-        name = _grid_row_text(el, chosen) if grid else chosen.name
+        chosen, name = _resolve_named_item(el, item, mode)
         if grid and mode == "mouse":
             removed = False
             previous: tuple[str, ...] | None = None
@@ -2341,107 +2527,187 @@ def _is_grid(el: TargetElement) -> bool:
     return el.control_type == "DataGrid"
 
 
-class GridRow:
-    """A data row whose cells and display text are fetched on demand."""
+class _Grid:
+    """What the rows of one grid share."""
 
-    def __init__(
-        self,
-        raw_index: int,
-        element: UIAElement | None,
-        grid: UIAElement,
-        first: UIAElement | None,
-        first_column: int,
-        columns: int,
-        hidden: set[int],
-        headers: list[str],
-    ) -> None:
+    def __init__(self, el: TargetElement, columns: int) -> None:
+        __tracebackhide__ = True
+        self._el = el
+        self.uia = uia_of(el)
+        self.columns = columns
+        #: The columns without readable cells.
+        self.hidden: set[int] = set()
+
+    @functools.cached_property
+    def headers(self) -> list[str]:
+        """The header name of each column; the names alone when the grid does not say which."""
+        __tracebackhide__ = True
+        names = grid_headers(self._el)
+        visible = [column for column in range(self.columns) if column not in self.hidden]
+        if not self.hidden or len(names) != len(visible):
+            return names
+        by_column = dict(zip(visible, names, strict=True))
+        return [by_column.get(column, "") for column in range(self.columns)]
+
+
+class GridRow:
+    """A data row whose element, cells and display text are fetched on demand."""
+
+    def __init__(self, raw_index: int, grid: _Grid) -> None:
         __tracebackhide__ = True
         self.raw_index = raw_index
-        self._element = element
         self._grid = grid
-        self._cells: list[UIAElement | None] = [None] * columns
-        self._cells[first_column] = first
+        self._element: UIAElement | None = None
+        self._looked = False
+        self._cells: dict[int, UIAElement] = {}
         self._texts: list[str] | None = None
-        self.hidden = hidden
-        self.headers = headers
+
+    def found(self, element: UIAElement | None, cells: dict[int, UIAElement]) -> GridRow:
+        """The same row with what was read to find it; ``None`` when its element is gone."""
+        __tracebackhide__ = True
+        self._element, self._cells, self._looked = element, cells, True
+        return self
+
+    @property
+    def hidden(self) -> set[int]:
+        __tracebackhide__ = True
+        return self._grid.hidden
 
     @property
     def element(self) -> UIAElement:
         __tracebackhide__ = True
+        if not self._looked:
+            self._element = self._find_element()
+            self._looked = True
         if self._element is None:
             raise ActionError(
                 f"Couldn't read row {self.raw_index} in "
-                f"{_short(self._grid)}. Check that the row is available."
+                f"{_short(self._grid.uia)}. Check that the row is available."
             )
         return self._element
+
+    def _find_element(self) -> UIAElement | None:
+        __tracebackhide__ = True
+        column = next((c for c in range(self._grid.columns) if c not in self.hidden), 0)
+        for _ in range(2):
+            try:
+                return self.cell(column).parent()
+            except ActionError:
+                pass
+            except UIAError as exc:
+                if not exc.element_gone:
+                    raise
+            self._cells.pop(column, None)
+        return None
 
     @property
     def column_count(self) -> int:
         __tracebackhide__ = True
-        return len(self._cells)
+        return self._grid.columns
 
     def cell(self, column: int) -> UIAElement:
         """One cell, fetched on first use (the other cells are not touched)."""
         __tracebackhide__ = True
-        found = self._cells[column]
+        found = self._cells.get(column)
         if found is None:
             try:
-                found = self._cells[column] = patterns.grid_item(self._grid, self.raw_index, column)
+                found = patterns.grid_item(self._grid.uia, self.raw_index, column)
             except UIAError as exc:
                 if not exc.element_gone:
                     raise
                 raise ActionError(
                     f"Couldn't read row {self.raw_index}, column "
-                    f"{column} in {_short(self._grid)}. Check that the cell is available."
+                    f"{column} in {_short(self._grid.uia)}. Check that the cell is available."
                 ) from exc
-        if found is None:
-            raise ActionError(
-                f"Couldn't read column {column} in {_short(self._grid)}. "
-                f"Check that the cell is available."
-            )
+            if found is None:
+                raise ActionError(
+                    f"Couldn't read column {column} in {_short(self._grid.uia)}. "
+                    f"Check that the cell is available."
+                )
+            self._cells[column] = found
         return found
-
-    @property
-    def cells(self) -> list[UIAElement]:
-        __tracebackhide__ = True
-        return [self.cell(column) for column in range(len(self._cells))]
 
     @property
     def texts(self) -> list[str]:
         __tracebackhide__ = True
         if self._texts is None:
-            self._texts = [self.cell_text(i) for i in range(len(self._cells))]
+            self._texts = [self.cell_text(i) for i in range(self._grid.columns)]
         return self._texts
 
     def cell_text(self, column: int) -> str:
+        """The text of a cell, empty for one that cannot be read; fails when the row is gone."""
         __tracebackhide__ = True
-        if self._element is None:
-            raise ActionError(
-                f"Couldn't read row {self.raw_index}, column "
-                f"{column} in {_short(self._grid)}. Check that the cell is available."
-            )
+        if self._looked:
+            _ = self.element
         if column in self.hidden:
             return ""
+        text = self._read(column)
+        if not text:
+            _ = self.element
+        return text
+
+    def _read(self, column: int) -> str:
+        __tracebackhide__ = True
         try:
             cell = self.cell(column)
-            if column >= len(self.headers) or not self.headers[column]:
+            headers = self._grid.headers
+            unnamed = column >= len(headers) or not headers[column]
+            if unnamed:
                 cell.get_property("IsPassword")
-            value = get_text(cell).strip()
+            return get_text(cell).strip()
         except ActionError:
             self.hidden.add(column)
             return ""
         except UIAError as exc:
             if not exc.element_gone:
                 raise
-            if column >= len(self.headers) or not self.headers[column]:
+            headers = self._grid.headers
+            if column >= len(headers) or not headers[column]:
                 self.hidden.add(column)
             return ""
-        return value
 
     @property
     def text(self) -> str:
         __tracebackhide__ = True
         return " ".join(text for i, text in enumerate(self.texts) if i not in self.hidden)
+
+
+_PLACEHOLDERS = ("{NewItemPlaceholder}", "NewItemPlaceholder")
+
+
+def _data_range(el: TargetElement, count: int) -> range | None:
+    """The indexes of the data rows of a WPF grid with ``count`` rows, asked in one request.
+
+    ``None`` when the application cannot tell; each row has to be looked at then.
+    """
+    __tracebackhide__ = True
+    if not (isinstance(el, WpfElement) or wpf_capable(el)):
+        return None
+    try:
+        managed = el if isinstance(el, WpfElement) else to_managed(uia_of(el))
+        values, _ = managed.client.read(
+            managed.ref.object_id,
+            managed.ref.generation,
+            [
+                (PathSegment("uia", "data_row_count"),),
+                (
+                    PathSegment("property", "Items"),
+                    PathSegment("property", "NewItemPlaceholderPosition"),
+                ),
+            ],
+            deadline=operation_deadline(2),
+        )
+        rows, placeholder = (item.value for item in values)
+        if rows.status != "ok":
+            return None
+        data = int(str(rows.scalar))
+    except (InspectorError, UIAError, ActionError, ValueError, TypeError):
+        return None
+    if data == count:
+        return range(count)
+    if data == count - 1 and placeholder.status == "ok":
+        return {"AtEnd": range(data), "AtBeginning": range(1, count)}.get(str(placeholder.scalar))
+    return None
 
 
 def _managed_group_row(grid: WpfElement, row: UIAElement) -> bool | None:
@@ -2474,24 +2740,30 @@ def _managed_group_row(grid: WpfElement, row: UIAElement) -> bool | None:
 def _iter_grid_data_rows(el: TargetElement, limit: int | None = None) -> Iterator[GridRow]:
     """Data rows (no group headers or placeholders), stopping after ``limit`` when it is given.
 
-    Named rows are checked lazily until a readable nonempty cell is found. Without a limit,
-    the whole grid is walked and refused beyond ``MAX_TABLE_ROWS`` rows.
+    A WPF grid says which rows these are. In others each row is looked at, and named rows are
+    checked until a readable nonempty cell is found. Without a limit, a grid beyond
+    ``MAX_TABLE_ROWS`` rows is refused.
     """
     __tracebackhide__ = True
     from wintestkit.engine.table import MAX_TABLE_ROWS
 
-    grid = uia_of(el)
-    count, columns = patterns.grid_size(grid)
+    uia = uia_of(el)
+    count, columns = patterns.grid_size(uia)
     if limit is None and count > MAX_TABLE_ROWS:
         raise ActionError(
             f"Couldn't read {_short(el)} because it has too "
             f"many rows. Read fewer rows.\nDetails: {count} rows; limit {MAX_TABLE_ROWS}."
         )
-    found = 0
-    headers = grid_headers(el)
-    hidden: set[int] = set()
     if not columns or limit == 0:
         return
+    grid = _Grid(el, columns)
+    known = _data_range(el, count)
+    if known is not None:
+        grid.hidden.update(set(range(columns)).difference(grid_visible_columns(el)))
+        for index in known[:limit]:
+            yield GridRow(index, grid)
+        return
+    found = 0
     for index in range(count):
         for attempt in range(2):
             try:
@@ -2499,7 +2771,7 @@ def _iter_grid_data_rows(el: TargetElement, limit: int | None = None) -> Iterato
                     (
                         c
                         for c in range(columns)
-                        if (first := patterns.grid_item(grid, index, c)) is not None
+                        if (first := patterns.grid_item(uia, index, c)) is not None
                     ),
                     None,
                 )
@@ -2512,9 +2784,9 @@ def _iter_grid_data_rows(el: TargetElement, limit: int | None = None) -> Iterato
                     break
                 if row.framework_id == "WPF" and row.class_name and row.class_name != "DataGridRow":
                     break
-                if row.name in ("{NewItemPlaceholder}", "NewItemPlaceholder"):
+                if row.name in _PLACEHOLDERS:
                     break
-                candidate = GridRow(index, row, grid, first, first_column, columns, hidden, headers)
+                candidate = GridRow(index, grid).found(row, {first_column: first})
                 managed_group = _managed_group_row(el, row) if isinstance(el, WpfElement) else None
                 if managed_group is True or (
                     managed_group is None
@@ -2531,7 +2803,7 @@ def _iter_grid_data_rows(el: TargetElement, limit: int | None = None) -> Iterato
                     raise
                 if attempt == 1:
                     if isinstance(el, WpfElement):
-                        yield GridRow(index, None, grid, None, 0, columns, hidden, headers)
+                        yield GridRow(index, grid).found(None, {})
                         found += 1
                     break
         if limit is not None and found >= limit:
@@ -2544,7 +2816,10 @@ def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]
     return list(_iter_grid_data_rows(el, limit))
 
 
-def _resolve_grid_item(el: TargetElement, item: Item, *, single: bool = False) -> UIAElement:
+def _resolve_grid_row(
+    el: TargetElement, item: Item, *, single: bool = False
+) -> GridRow | UIAElement:
+    """The row of one item, or only its element when a long grid was searched by name."""
     __tracebackhide__ = True
     grid = uia_of(el)
     count = patterns.grid_size(grid)[0]
@@ -2571,24 +2846,28 @@ def _resolve_grid_item(el: TargetElement, item: Item, *, single: bool = False) -
                 _item_matches(item, text) for text in row.texts
             )
         if matched:
-            return row.element
+            return row
     if single:
         available = [c for t in _ITEM_TYPES for c in query_all(grid, Locator(control_type=t))]
         raise _item_not_found(grid, item, available)
-    names = [row.text for row in rows]
-    shown = ", ".join(quote(name[:120]) for name in names[:10]) or "none"
-    if len(names) > 10:
-        shown += f", ... {len(names) - 10} more"
+    shown = ", ".join(quote(row.text[:120]) for row in rows[:10]) or "none"
+    if len(rows) > 10:
+        shown += f", ... {len(rows) - 10} more"
     raise ActionError(
         f"Couldn't find row {_describe_item(item)} in "
         f"{_short(el)}. Check the row name or number.\nDetails: available: {shown}"
     )
 
 
-def _grid_row_text(el: TargetElement, chosen: TargetElement) -> str:
+def _row_element(found: GridRow | UIAElement) -> UIAElement:
+    __tracebackhide__ = True
+    return found.element if isinstance(found, GridRow) else found
+
+
+def _grid_row_text(el: TargetElement, chosen: UIAElement) -> str:
     __tracebackhide__ = True
     for row in grid_data_rows(el):
-        if row.element.same_as(uia_of(chosen)):
+        if row.element.same_as(chosen):
             return row.text
     raise ActionError(
         f"Couldn't read the selected row in {_short(el)} "

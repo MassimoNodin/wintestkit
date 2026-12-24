@@ -99,7 +99,7 @@
   function showError(message, key) {
     errorKey = key;
     const box = key ? document.getElementById(key) : undefined;
-    if (box && box.tagName === "INPUT" && !box.disabled) {
+    if (box && ["INPUT", "TEXTAREA"].includes(box.tagName) && !box.disabled) {
       invalid.set(key, key === lastKey && lastValue !== undefined ? lastValue : box.value);
       markInvalid(box, key);
     }
@@ -271,7 +271,7 @@
         if (field.integer && !Number.isInteger(value)) throw new Error("Enter a whole number.");
       }
       if (!remove && field.kind === "boolean") value = raw === "true";
-      if (!remove && field.kind === "list") value = JSON.parse(raw);
+      if (!remove && field.kind === "list") value = raw.split("\n").map((line) => line.trim()).filter(Boolean);
       const input = document.getElementById(field.key);
       if (input && renderedValues.has(input)) renderedValues.set(input, raw);
       // Shown at once; the setting is held until the save is confirmed.
@@ -291,6 +291,12 @@
   }
   function display(value) {
     return typeof value === "object" ? JSON.stringify(value) : String(value);
+  }
+  // A value in the words the page uses for it, for tooltips and messages.
+  function words(field, value) {
+    if (Array.isArray(value)) return value.length ? value.join(", ") : "none";
+    if (typeof value === "boolean") return value ? "on" : "off";
+    return field.choiceLabels?.[value] ?? display(value);
   }
   // Drive, UNC and rooted paths only make sense where the file is in the same place.
   function isMachinePath(value) {
@@ -470,6 +476,29 @@
     };
     return [input, input];
   }
+  // A list is typed one item to a line, and the box grows with it.
+  function listControl(field, view) {
+    const input = document.createElement("textarea");
+    input.id = field.key;
+    input.spellcheck = false;
+    input.disabled = view.locked;
+    input.value = view.blank ? "" : (view.value ?? []).join("\n");
+    if (field.placeholder) input.placeholder = field.placeholder[view.side === "git" ? "repository" : "user"];
+    if (invalid.has(field.key) && !view.locked) markInvalid(input, field.key);
+    renderedValues.set(input, input.value);
+    fitList(input);
+    input.oninput = () => fitList(input);
+    input.onchange = () => {
+      // An emptied box that would only repeat the default takes your value away; else it is an empty list.
+      const mine = view.side === "user" && !gitValue(field) && [USER_FILE, "VS Code"].includes(userValue(field)?.file);
+      const remove = !input.value.trim() && mine && !field.default?.length;
+      change(field, input.value, remove, view.side);
+    };
+    return [input, input];
+  }
+  function fitList(input) {
+    input.rows = Math.min(8, input.value.split("\n").length);
+  }
   function numberControl(field, view) {
     const wrap = element("div", "number");
     const config = sliders[field.key];
@@ -628,6 +657,7 @@
     if (field.kind === "number") return numberControl(field, view);
     if (field.kind === "select") return choiceControl(field, view);
     if (field.kind === "boolean") return switchControl(field, view);
+    if (field.kind === "list") return listControl(field, view);
     return textControl(field, view);
   }
 
@@ -672,13 +702,14 @@
     const below = has(state.pyproject, field.key);
     const text = document.getElementById("confirm-text");
     text.replaceChildren(
+      document.createTextNode("The Git value of "),
       element("strong", "", field.label),
       document.createTextNode(
         " will be deleted from wintestkit.yaml for everyone. " +
           (below
             ? "The value in pyproject.toml will be used."
             : field.default !== undefined
-              ? "The default (" + display(field.default) + ") will be used."
+              ? "The default (" + words(field, field.default) + ") will be used."
               : "The default will be used."),
       ),
     );
@@ -792,7 +823,7 @@
   }
   function returnToDefault(field) {
     if (!gitValue(field)) switchSide(field, "clear", "user");
-    else change(field, field.kind === "list" ? JSON.stringify(field.default) : String(field.default), false, "user");
+    else change(field, field.kind === "list" ? field.default.join("\n") : String(field.default), false, "user");
   }
   // The two slots, Git then yours: flaps on the card edge beside each setting.
   function slot(field, side) {
@@ -821,10 +852,10 @@
     button.id = field.key + "-" + side;
     button.setAttribute("aria-pressed", String(inUse || drafting));
     button.append(icon(isGit ? "git" : "person", "mark"));
-    const shown = value ? ": " + display(value.value) : parked ? ": " + display(state.parked[field.key]) : "";
+    const shown = value ? ": " + words(field, value.value) : parked ? ": " + words(field, state.parked[field.key]) : "";
     if (atDefault) {
       button.className += " on";
-      const tip = "User Setting: the default, " + display(current(field.key));
+      const tip = "User Setting: the default, " + words(field, current(field.key));
       button.title = tip;
       button.setAttribute("aria-label", field.label + ", " + tip);
       button.onclick = () => document.getElementById(field.key)?.focus();
@@ -860,7 +891,7 @@
     button.className += drafting ? " draft" : value || parked || !isGit ? " stored" : " unset";
     const action = isGit ? "use the Git value" : parked ? "use it again" : "use it instead of Git";
     const fallback = !isGit && !value && !parked
-      ? field.default !== undefined ? ": the default, " + display(field.default) : ""
+      ? field.default !== undefined ? ": the default, " + words(field, field.default) : ""
       : shown;
     button.title = who + fallback + " · " + (drafting ? "enter a value" : action);
     button.setAttribute("aria-label", field.label + ", " + who + shown + ", " + (drafting ? "waiting for a value" : action));
@@ -884,12 +915,13 @@
     const git = gitValue(field);
     const mine = userValue(field);
     // Three states: Follows Git, User Setting (Overriding Git) and User Setting. Where Git sets
-    // nothing the value is yours, at the default until you change it. Only a setting decided for
+    // nothing the value is yours, and says so while it is still the default. Only a setting decided for
     // the whole repository can be unset, and then it is dulled.
     if (field.repositoryOnly) return git ? ["git", "Follows Git"] : ["", "Not set in Git"];
     if (mine && git) return ["user", "User Setting (Overriding Git)"];
     if (mine?.scope === "workspace") return ["user", "User Setting · this workspace"];
-    if (mine || !git) return ["user", "User Setting"];
+    if (mine) return ["user", "User Setting"];
+    if (!git) return ["user", "User Setting · default"];
     return ["git", "Follows Git"];
   }
   // Plays the switch between Git and the User Setting: the chosen tab grows out and fills, the
@@ -943,14 +975,7 @@
       reset.onclick = () => returnToDefault(field);
       title.append(reset);
     }
-    const text = field.description?.[side === "git" ? "repository" : "user"];
-    if (text) {
-      label.title = text;
-      const description = element("p", "description", text);
-      description.id = field.key + "-description";
-      ids.push(description.id);
-      info.append(title, description);
-    } else info.append(title);
+    info.append(title);
     const [tone, words] = statusLabel(field);
     const wash = drafting ? side : tone;
     if (wash) row.className += " tone-" + wash;
@@ -962,7 +987,7 @@
     sub.append(badge);
     ids.push(sub.id);
     const note = (className, message, id) => {
-      sub.append(element("span", "dot", "·"));
+      if (className !== "warning") sub.append(element("span", "separator", "·")); // a warning has its own sign
       const span = element("span", className, message);
       span.id = field.key + "-" + id;
       sub.append(span);
@@ -971,6 +996,13 @@
     if (field.key === "app.path" && gitValue(field)?.file === GIT_FILE && isMachinePath(gitValue(field).value))
       note("warning", "⚠ An absolute path in Git only works where the .exe is in the same place on every machine.", "machine-warning");
     info.append(sub);
+    const text = field.description?.[side === "git" ? "repository" : "user"];
+    if (text) {
+      const description = element("p", "description", text);
+      description.id = field.key + "-description";
+      ids.push(description.id);
+      info.append(description);
+    }
     const [node, primary] = control(field, view);
     const problem = state.problem;
     const problemNotes = [];
@@ -979,7 +1011,7 @@
       primary.className += (primary.className ? " " : "") + "configuration-invalid";
       primary.setAttribute("aria-invalid", "true");
       const rule = problem.rule || {};
-      let guidance = field.kind === "number" ? "Enter a number" : field.kind === "select" ? "Choose one of: " + (rule.choices || []).join(", ") + "." : field.kind === "boolean" ? "Choose on or off." : field.kind === "list" ? "Enter a list of text values." : "Enter text.";
+      let guidance = field.kind === "number" ? "Enter a number" : field.kind === "select" ? "Choose one of: " + (rule.choices || []).map((choice) => words(field, choice)).join(", ") + "." : field.kind === "boolean" ? "Choose on or off." : field.kind === "list" ? "Enter one item per line." : "Enter text.";
       if (field.kind === "number") {
         if (rule.minimum !== undefined && rule.maximum !== undefined) guidance += " from " + rule.minimum + " to " + rule.maximum;
         else if (rule.minimum !== undefined) guidance += " of at least " + rule.minimum;
@@ -995,7 +1027,7 @@
       problemNotes.push(guide);
     }
     primary.setAttribute("aria-describedby", ids.join(" "));
-    if (node === primary && primary.tagName !== "INPUT")
+    if (node === primary && !["INPUT", "TEXTAREA"].includes(primary.tagName))
       primary.setAttribute("aria-labelledby", label.id);
     const slots = element("div", "slots");
     slots.setAttribute("role", "group");
@@ -1027,7 +1059,7 @@
     // disabled, so focus stays where it is).
     if (held) {
       controls.classList.add("held");
-      for (const box of controls.querySelectorAll("input")) box.readOnly = true;
+      for (const box of controls.querySelectorAll("input, textarea")) box.readOnly = true;
     }
     controls.append(node);
     if (field.key === "app.path") {
@@ -1115,7 +1147,7 @@
     const active = document.activeElement;
     const focused = active?.id;
     const pending = renderedValues.has(active) && active.value !== renderedValues.get(active);
-    const selection = active?.type === "text"
+    const selection = ["text", "textarea"].includes(active?.type)
       ? [active.selectionStart, active.selectionEnd, active.selectionDirection]
       : undefined;
     const broken = state.problem?.kind === "parseError" && (state.problem.file === GIT_FILE || state.problem.file === USER_FILE);
@@ -1125,6 +1157,7 @@
     if (target && !target.disabled) {
       if (pending && renderedValues.has(target)) {
         target.value = active.value;
+        if (target.tagName === "TEXTAREA") fitList(target);
         const slider = document.getElementById(focused + "-slider");
         if (slider) {
           slider.value = active.value;

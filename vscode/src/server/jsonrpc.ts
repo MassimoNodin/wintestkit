@@ -44,27 +44,32 @@ export class RpcError extends Error {
 
 export class LineSplitter {
   private readonly decoder = new StringDecoder("utf8");
-  private buffered = "";
+  /** The pieces of the line read so far. Only new text is searched, so a long line costs its length once. */
+  private pieces: string[] = [];
   constructor(private readonly onLine: (line: string) => void) {}
   push(chunk: Buffer | string): void {
-    this.buffered +=
-      typeof chunk === "string" ? chunk : this.decoder.write(chunk);
-    let newline: number;
-    while ((newline = this.buffered.indexOf("\n")) >= 0) {
-      const line = this.buffered.slice(0, newline).replace(/\r$/, "");
-      this.buffered = this.buffered.slice(newline + 1);
-      if (line.trim()) this.onLine(line);
+    const text = typeof chunk === "string" ? chunk : this.decoder.write(chunk);
+    let start = 0;
+    for (let newline = text.indexOf("\n"); newline >= 0; newline = text.indexOf("\n", start)) {
+      this.pieces.push(text.slice(start, newline));
+      start = newline + 1;
+      this.deliver();
     }
+    if (start < text.length) this.pieces.push(text.slice(start));
   }
   end(): void {
     this.push(this.decoder.end());
-    if (this.buffered.trim()) this.onLine(this.buffered.replace(/\r$/, ""));
-    this.buffered = "";
+    this.deliver();
   }
   /** Forgets the line read so far, without delivering it. */
   discard(): void {
     this.decoder.end();
-    this.buffered = "";
+    this.pieces = [];
+  }
+  private deliver(): void {
+    const line = this.pieces.join("").replace(/\r$/, "");
+    this.pieces = [];
+    if (line.trim()) this.onLine(line);
   }
 }
 

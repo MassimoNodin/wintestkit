@@ -271,6 +271,16 @@ describe("Test Target tiles", () => {
         "Helper.exe belongs to Demo: Spy shows and picks its windows along with Demo, and closing Demo closes it too.\nClick to change the companion processes.",
       );
     });
+    it("counts the inspector connections of the app and of each companion", () => {
+      const sessions = { 12: { count: 2, limit: 4 }, 40: { count: 1, limit: 4 } };
+      const state = { running: true, pids: [12], companions: [{ process: "Helper.exe", pids: [40] }, { process: "Viewer.exe", pids: [] }], sessions };
+      for (const launch of ["per-test", "attach"]) {
+        const tile = build({ ...withCompanions, launch }, state).tiles[1];
+        expect(tile.sessions?.text).toBe("2/4");
+        expect(tile.companions?.map((row) => row.sessions?.text)).toEqual(["1/4", undefined]);
+      }
+      expect(build(withCompanions, { ...state, running: false }).tiles[1].sessions).toBeUndefined();
+    });
     it("shows the companions without a status while the app is stopped", () => {
       const rows = build(withCompanions, { running: false }).tiles[1].companions;
       expect(rows?.map((row) => [row.title, row.status, row.running])).toEqual([
@@ -463,14 +473,15 @@ describe("Test Target tiles", () => {
       ]);
       expect(model.message).toMatchObject({
         tone: "warn",
-        text: "Tests will wait for calc. Start it yourself, then refresh.",
-        actions: [{ id: "refresh", label: "Refresh" }, { id: "launch", label: "Start calc" }],
+        text: "calc isn't running. Start it to run tests.",
+        actions: [{ id: "launch", label: "Start calc" }, { id: "refresh", label: "Refresh" }],
       });
       expect(model.status.label).toBe("Waiting for the app");
     });
     it("offers Start only when an executable is configured", () => {
       expect(build(calc, { running: false }).message?.actions).toEqual([{ id: "refresh", label: "Refresh" }]);
-      expect(build(calcWithExe, { running: false }).message?.actions?.map((action) => action.label)).toEqual(["Refresh", "Start calc"]);
+      expect(build(calcWithExe, { running: false }).message?.actions?.map((action) => action.label)).toEqual(["Start calc", "Refresh"]);
+      expect(build(calc, { running: false }).message?.text).toBe("calc isn't running. Start it yourself to run tests.");
     });
     it("says nothing about an app that is not chosen yet", () => {
       const model = build({ launch: "attach" }, { running: false });
@@ -613,6 +624,15 @@ describe("Test Target tiles", () => {
       expect(model.message).toBeUndefined();
     });
   });
+  it("says a failed launch once and folds its technical line away", () => {
+    const fail = (message: string) => build(launchable, { running: false, failure: { action: "launch", message, at: 1 } }).message;
+    expect(fail("Demo closed without showing a window. Check that it opens on its own.\nDetails: waited 30s; new windows: none.")).toMatchObject({
+      text: "Demo closed without showing a window. Check that it opens on its own.",
+      details: ["Waited 30s; new windows: none."],
+    });
+    expect(fail("access denied")).toMatchObject({ text: "Demo did not start: access denied" });
+    expect(fail("access denied")?.details).toBeUndefined();
+  });
   it("shows a failed launch with the reason, a way to retry and the output", () => {
     const model = build(launchable, {
       running: false,
@@ -623,7 +643,7 @@ describe("Test Target tiles", () => {
       },
     });
     expect(model.status).toEqual({ label: "Failed", tone: "error" });
-    expect(model.message?.text).toContain("did not show a window within 30s");
+    expect(model.message?.text).toBe("Demo.exe did not show a window within 30s");
     expect(model.message?.action).toEqual({
       id: "output",
       label: "Show output",
@@ -729,14 +749,14 @@ describe("Test Target messages and manifest", () => {
     });
     const fine = await gatherHealth({
       interpreter: async () => "C:/py/other.exe", interpreterExists: () => true,
-      packageInfo: async () => ({ installed: true, version: "0.4.0rc4" }),
+      packageInfo: async () => ({ installed: true, version: "0.4.0rc6" }),
       doctor: async () => [], project: async () => undefined, appRunning: () => false,
     });
     (setup as { health: unknown }).health = fine;
-    expect((view as unknown as { packageStatus(): unknown }).packageStatus()).toEqual({ state: "ok", text: "wintestkit 0.4.0rc4" });
+    expect((view as unknown as { packageStatus(): unknown }).packageStatus()).toEqual({ state: "ok", text: "wintestkit 0.4.0rc6" });
     // A version only the server tells apart is fixed from the strip too.
     projects.push({ root: { fsPath: "C:/demo" } });
-    server.problem = compatibilityProblem({ kind: "protocol", version: "0.4.0rc4", reportedProtocol: 1 } as never, { python: "venv", path: "C:/py/other.exe" });
+    server.problem = compatibilityProblem({ kind: "protocol", version: "0.4.0rc6", reportedProtocol: 1 } as never, { python: "venv", path: "C:/py/other.exe" });
     expect((view as unknown as { packageStatus(): unknown }).packageStatus()).toMatchObject({
       state: "error", text: "WinTestKit doesn't match this extension", action: { id: "installPackage", label: "Reinstall WinTestKit" },
     });
@@ -918,6 +938,17 @@ describe("Application status transitions", () => {
     expect(mocks.statusItem.tooltip).toBe(problem.message);
     expect(status.applicationState(key)?.error).toBe(problem.message);
     status.setSetupProblem(undefined);
+  });
+  it("reads the inspector connections of the app and its companions while it runs", async () => {
+    vi.mocked(configurationFiles.readConfigurationState).mockResolvedValue({ state: "missing" });
+    const request = vi.fn(async (method: string) => method === "app.status"
+      ? { running: true, owned: false, pids: [12], companions: [{ process: "Helper.exe", pids: [40] }] }
+      : { sessions: [{ processId: 12, count: 2, limit: 4 }] });
+    mocks.getServer.mockResolvedValue({ client: { request }, initialized: { capabilities: { managedInspector: true, inspectorSessions: true } } });
+    const status = make();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(request).toHaveBeenCalledWith("inspect.sessions", { processIds: [12, 40] });
+    expect(status.applicationState(key)?.sessions).toEqual({ 12: { count: 2, limit: 4 } });
   });
   it("tracks a launch from starting through its stages to done", async () => {
     const status = make();

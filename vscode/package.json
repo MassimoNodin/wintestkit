@@ -3,7 +3,7 @@
   "publisher": "wintestkit",
   "displayName": "WinTestKit",
   "description": "UI tests for Windows desktop apps in Python: pick controls with the Spy, check page locators, run and debug tests.",
-  "version": "0.4.4",
+  "version": "0.4.6",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -249,6 +249,12 @@
         "icon": "$(gear)"
       },
       {
+        "command": "wintestkit.mcpPrompt",
+        "title": "Set Up MCP for a Coding Agent",
+        "category": "WinTestKit",
+        "icon": "$(mcp)"
+      },
+      {
         "command": "wintestkit.spy.viewOptions",
         "title": "Spy View Options",
         "category": "WinTestKit",
@@ -266,7 +272,7 @@
       },
       {
         "command": "wintestkit.spy.resetGetterConsent",
-        "title": "Ask Before Spy Reads WPF Getters",
+        "title": "Ask Before Spy Reads Property Values",
         "category": "WinTestKit"
       },
       {
@@ -332,6 +338,11 @@
         },
         {
           "command": "wintestkit.openSettings",
+          "when": "view == wintestkit.sidebar && wintestkit.enabled && !wintestkit.setupBlocked",
+          "group": "navigation@4"
+        },
+        {
+          "command": "wintestkit.mcpPrompt",
           "when": "view == wintestkit.sidebar && wintestkit.enabled && !wintestkit.setupBlocked",
           "group": "navigation@3"
         },
@@ -451,6 +462,7 @@
       "properties": {
         "wintestkit.pythonPath": {
           "type": "string",
+          "scope": "resource",
           "default": "",
           "description": "Python interpreter to use. Empty = the Python extension's selected interpreter."
         },

@@ -22,11 +22,12 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
 from wintestkit import __version__
-from wintestkit.config import load_config, sync_object_previews_ignore
+from wintestkit.config import exe_name, load_config, sync_object_previews_ignore
 from wintestkit.engine.parent_boxes import Member, ParentBoxes
 from wintestkit.errors import (
     AppError,
@@ -35,11 +36,12 @@ from wintestkit.errors import (
     EnvironmentNotReadyError,
     WtkError,
 )
+from wintestkit.page_boxes import PageBoxes
 from wintestkit.protocol import PROTOCOL_VERSION
 
 if TYPE_CHECKING:
     from wintestkit.app import App
-    from wintestkit.backends.element import TargetElement
+    from wintestkit.backends.element import TargetElement, WpfElement
     from wintestkit.config import WtkConfig
     from wintestkit.coverage import Coverage
     from wintestkit.engine.box_layout import Box
@@ -63,6 +65,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "app.processes": (set(), {"background"}),
     "element.highlight": ({"file", "qualname"}, {"durationMs"}),
     "element.check": ({"file", "qualname"}, set()),
+    "element.locate": ({"file", "qualname"}, {"tree"}),
     "page.check": ({"file", "page"}, set()),
     "page.presence": ({"pages"}, set()),
     "flow.run": ({"file", "name"}, {"arguments"}),
@@ -108,18 +111,28 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "inspect.showParents": ({"nodeId"}, set()),
     "inspect.hideParents": (set(), set()),
     "inspect.emphasizeParent": (set(), {"nodeId"}),
+    "inspect.showPageBoxes": (set(), {"foregroundForProcessId", "tree", "color"}),
+    "inspect.colorPageBoxes": ({"color"}, set()),
+    "inspect.hidePageBoxes": (set(), set()),
     "inspect.preview": ({"nodeId"}, set()),
+    "inspect.actions": ({"nodeId"}, set()),
+    "inspect.act": ({"nodeId", "action", "arguments"}, set()),
     "suggest.locator": ({"nodeId"}, set()),
     "inspect.definitions": ({"nodeId"}, set()),
     "inspect.coverage": ({"nodeIds"}, set()),
+    "inspect.sessions": ({"processIds"}, set()),
     "spy.start": (set(), {"sessionId", "foregroundForProcessId", "tree", "includeOtherApps"}),
     "spy.repick": ({"x", "y"}, {"tree"}),
     "spy.stop": (set(), set()),
 }
 
 
+#: They take a turn when they arrive, so that hiding in the meantime counts.
+_BOXES_METHODS = frozenset({"inspect.showParents", "inspect.showPageBoxes"})
+
 MAX_COVERAGE_NODES = 500
 MAX_PRESENCE_PAGES = 50
+MAX_SESSION_PROCESSES = 500
 MAX_INCLUDED_PROPERTIES = 64
 
 # The automatic Properties read: each getter gets 250 ms, one request gets 2 s.
@@ -311,6 +324,9 @@ _APPLICATION_SLOW = frozenset({"timeout", "dispatcherUnavailable", "busy"})
 _MANAGED_LIFECYCLE = frozenset(
     {"inspect.managed.attach", "inspect.managed.status", "inspect.managed.detach"}
 )
+
+#: Reads of process state that never wait for the application or for other requests.
+_STATUS_READS = frozenset({"app.status", "inspect.sessions"})
 
 # Windows that XAML apps (UWP, WinUI) create to show a popup: they turn visible while a tooltip,
 # menu or flyout is open and hidden again afterwards, so they come and go in the roots list.
@@ -567,6 +583,9 @@ class Server:
         self.window_reader: NativeWindowReader | None = None
         self.spy: SpySession | None = None
         self._parent_boxes = ParentBoxes()
+        self._page_boxes = PageBoxes()
+        #: The editor's window, which a Ctrl+Click on a page box brings to the front.
+        self._host_window: int | None = None
         self._write_lock = threading.Lock()
         self._node_lock = threading.Lock()
         self._spy_lock = threading.RLock()
@@ -695,6 +714,16 @@ class Server:
                     raise RpcError(
                         -32602, f"nodeIds must list at most {MAX_COVERAGE_NODES} nonempty strings"
                     )
+            elif key == "processIds":
+                if (
+                    not isinstance(value, list)
+                    or len(cast("list[Any]", value)) > MAX_SESSION_PROCESSES
+                    or any(type(item) is not int or item < 1 for item in cast("list[Any]", value))
+                ):
+                    raise RpcError(
+                        -32602,
+                        f"processIds must list at most {MAX_SESSION_PROCESSES} positive integers",
+                    )
             elif key == "pages":
                 if (
                     not isinstance(value, list)
@@ -734,7 +763,8 @@ class Server:
                         raise RpcError(-32602, "invalid params")
                     continue
                 if not isinstance(value, dict):
-                    raise RpcError(-32602, "flow arguments must be an object")
+                    of = "action" if method == "inspect.act" else "flow"
+                    raise RpcError(-32602, f"{of} arguments must be an object")
             elif key == "overrides":
                 if not isinstance(value, dict):
                     raise RpcError(-32602, "overrides must map paths to source strings")
@@ -855,7 +885,7 @@ class Server:
                 from wintestkit.uia.com import ensure_com_initialized
 
                 ensure_com_initialized()
-            arrived = "_boxesTurn" if method == "inspect.showParents" else "_spyEpoch"
+            arrived = "_boxesTurn" if method in _BOXES_METHODS else "_spyEpoch"
             result = self.dispatch(method, params, request.get(arrived))
             if not notification and (not self._stopping.is_set() or method == "shutdown"):
                 for response_id in ids:
@@ -874,6 +904,8 @@ class Server:
                 "inspect.highlight",
                 "inspect.showParents",
                 "inspect.preview",
+                "inspect.actions",
+                "inspect.act",
                 "spy.repick",
             } and is_stale(exc):
                 title = "This element is gone (its window may have closed)."
@@ -993,6 +1025,54 @@ class Server:
             self._parent_boxes.hide(turn)
             raise
 
+    def _show_page_boxes(self, turn: int | None, params: dict[str, Any]) -> None:
+        """Box the elements of the open page until hidden; ``inspect.pageBoxes`` says which."""
+        from wintestkit import page_boxes
+        from wintestkit.uia import win32
+
+        assert self.cfg is not None and self.loader is not None
+        if turn is None:
+            turn = self._page_boxes.take_turn()
+
+        if "foregroundForProcessId" in params:
+            # Known for certain only while the editor is in front, so an earlier answer counts too.
+            host = win32.host_window(params["foregroundForProcessId"])
+            self._host_window = host or self._host_window
+        if "color" in params:
+            self._page_boxes.recolor(params["color"])
+
+        def changed(state: page_boxes.BoxesState) -> None:
+            self.notify("inspect.pageBoxes", state.to_dict())
+
+        try:
+            app = self._app(required=False)
+            pages = self._page_boxes.pages_of(self.loader) if app is not None else []
+        except Exception:
+            self._page_boxes.hide(turn)
+            raise
+        if app is not None:
+            opened = partial(self._open_page_box, params.get("tree", "visual"))
+            self._page_boxes.show(turn, app, self.cfg, pages, changed, opened)
+        elif self._page_boxes.hide(turn):
+            changed(page_boxes.BoxesState(message=page_boxes.CLOSED))
+
+    def _open_page_box(self, tree: str, name: str, element: TargetElement) -> None:
+        """Bring the editor to the front and tell it which object's box was Ctrl+Clicked."""
+        from wintestkit.uia import win32
+
+        if self._host_window is not None:
+            try:
+                win32.bring_to_foreground(self._host_window)
+            except Exception:
+                log.exception("Could not bring the editor to the front")
+        self._spy_tree = tree  # also for the objects above it, which the editor asks for next
+        opened: dict[str, Any] = {"name": name}
+        try:
+            opened["node"] = self._tree_node(element)
+        except Exception:  # it can have left the application since it was boxed
+            log.info("The clicked element could not be described", exc_info=True)
+        self.notify("inspect.pageBoxOpened", opened)
+
     def _parent_members(self, node_id: str) -> tuple[list[Member], int]:
         """The object and its parents as the Spy tree shows them, window first, and their HWND."""
         from wintestkit.backends.element import WpfElement
@@ -1098,8 +1178,9 @@ class Server:
         title, step, actions = inspector_message(code, app)
         details: dict[str, Any] = failure.details if failure is not None else {}
         if failure is not None:
+            # One code can cover several situations; the failure words its own.
             failure.set_app(app)
-            title = failure.title
+            title, step, actions = failure.title, failure.next_step, failure.actions
         if details.get("reason"):
             step = inspector_error_hint(code, details, app=app)
         result: dict[str, Any] = {
@@ -1136,6 +1217,13 @@ class Server:
             if executable != configured:
                 return False
         return True
+
+    def _is_companion(self, facts: ProcessFacts) -> bool:
+        """Match the exe names in ``app.companions``: they belong to the application under test."""
+        if self.cfg is None or self.cfg.app is None:
+            return False
+        name = exe_name(ntpath.basename(facts.executable)).casefold()
+        return any(exe_name(item).casefold() == name for item in self.cfg.app.companions)
 
     def _coverage(self) -> Coverage:
         from wintestkit.coverage import Coverage
@@ -1300,6 +1388,51 @@ class Server:
         if node is None or not node.is_alive():
             raise RpcError(-32005, "unknown node id")
         return cast("UIAElement", node.as_live())
+
+    def _live_node(self, node_id: str) -> TargetElement | None:
+        """The object behind a node id, read afresh; ``None`` when it is gone."""
+        with self._node_lock:
+            node = self.nodes.get(node_id)
+            if node is not None:
+                self.nodes.move_to_end(node_id)
+        return node.as_live() if node is not None and node.is_alive() else None
+
+    def _live_actions(self, node_id: str) -> dict[str, Any]:
+        """What the user can do with an object, for ``inspect.actions``."""
+        from wintestkit import live_actions, runtime
+
+        if node_id.startswith("process:"):
+            return {"type": "Process", "groups": []}
+        element = self._live_node(node_id)
+        if element is None:
+            raise RpcError(-32005, "unknown node id")
+        assert self.cfg is not None
+        with runtime.config_scope(self.cfg):
+            return live_actions.describe(element)
+
+    def _perform_action(self, node_id: str, action: str, arguments: Any) -> dict[str, Any]:
+        """Perform an action on an object as a test would, for ``inspect.act``."""
+        from wintestkit import live_actions, runtime
+        from wintestkit.live import generations
+
+        element = self._live_node(node_id)
+        if element is None:
+            raise RpcError(-32005, "unknown node id")
+        assert self.cfg is not None
+        try:
+            with runtime.config_scope(self.cfg):
+                outcome = live_actions.perform(
+                    element, action, cast("dict[str, Any]", arguments), self._live_node
+                )
+        except live_actions.InvalidArguments as error:
+            # Something the user entered: the Spy shows why, like any other failed action.
+            outcome = live_actions.Outcome(0, str(error), acted=False)
+        if outcome.acted:
+            app = self._app(False)
+            if app is not None:
+                # The action drove the app: references made before it must not resolve any more.
+                generations.record_app_navigation(app)
+        return outcome.to_dict()
 
     def _release_tree_node(self, node: TargetElement) -> None:
         from wintestkit.backends.element import WpfElement
@@ -2105,6 +2238,79 @@ class Server:
             fallback.extra = {"source": "uia"}
             return fallback
 
+    def _tree_node(self, element: TargetElement) -> dict[str, Any]:
+        """The Spy tree's row for an element a page definition resolved to.
+
+        The definition can resolve through UI Automation while the tree lists the window's own
+        objects, or the other way round, so the element is described the way its tree lists it.
+        ``inspect.properties`` with ``includeAncestors`` finds the rows above it.
+        """
+        from wintestkit.backends.element import WpfElement
+        from wintestkit.uia import element as uia_element
+        from wintestkit.uia import win32
+
+        if isinstance(element, WpfElement):
+            hwnd = element.managed_window_handle
+            if element.ref.is_winforms and hwnd and win32.root_window(hwnd) == hwnd:
+                # A form is represented by the window row itself.
+                return self._tree_node(uia_element.from_handle(hwnd))
+            return self._managed_tree_node(element)
+        peer = cast("UIAElement", element).as_live()
+        hwnd = peer.native_window_handle
+        if hwnd and win32.root_window(hwnd) == hwnd:
+            return self._register(peer)
+        if self._wpf_enabled(peer):
+            try:
+                managed = self._managed_object(peer)
+            except Exception:
+                log.debug("No managed object for the located element", exc_info=True)
+            else:
+                if managed is not None:
+                    return self._managed_tree_node(managed)
+        # Content of a hosted native window is listed below the object that hosts it.
+        hosted = self._registered_hosted_hit(peer, peer.process_id)
+        if hosted is not None and hosted.node is not None:
+            return hosted.node
+        return self._register(peer)
+
+    def _managed_object(self, peer: UIAElement) -> WpfElement | None:
+        """The object behind a UI Automation element, when the inspector is attached to its app."""
+        from wintestkit import runtime
+        from wintestkit.backends.element import WpfElement
+        from wintestkit.inspector.probe import current_identity
+
+        assert self.cfg is not None
+        with runtime.config_scope(self.cfg):
+            client = runtime.inspector_sessions().get(current_identity(peer.process_id))
+            if client is None:
+                return None
+            rid, hwnd = runtime.managed_element_identity(peer)
+            deadline = time.monotonic() + self.cfg.inspector.request_timeout
+            mapping = client.resolve(rid, hwnd, deadline=deadline)
+        if mapping.status != "exact" or mapping.object_ref is None:
+            return None
+        return WpfElement(client, mapping.object_ref, peer.process_id)
+
+    def _managed_tree_node(self, element: WpfElement) -> dict[str, Any]:
+        """Describe an object that was not listed from its parent; its parent is left unknown."""
+        assert self.cfg is not None
+        client, ref = element.client, element.ref
+        with self._managed_lock:
+            self._managed_clients[client.session.session_id] = client
+        node = self._wpf_describe(
+            client,
+            ref,
+            self._wpf_root_identity(client, ref),
+            True,
+            self._spy_tree,
+            element.process_id,
+            "",
+            time.monotonic() + self.cfg.inspector.request_timeout,
+        )
+        with self._node_lock:
+            self._wpf_parents.pop(node["nodeId"], None)
+        return node
+
     @staticmethod
     def _with_process_name(item: dict[str, Any]) -> dict[str, Any]:
         """The executable name of a window row: a label chain starts with Process(...)."""
@@ -2584,7 +2790,7 @@ class Server:
                     "architecture": facts.architecture,
                     "wpfLoaded": facts.wpf_loaded,
                     "winformsLoaded": facts.winforms_loaded,
-                    "appUnderTest": self._is_app_under_test(facts),
+                    "appUnderTest": self._is_app_under_test(facts) or self._is_companion(facts),
                 }
             runtime.require_managed()
             if method in {"inspect.managed.attach", "inspect.managed.status"}:
@@ -3070,9 +3276,29 @@ class Server:
                         continue
         return status
 
+    @staticmethod
+    def _inspector_sessions(pids: list[int], allowed: int) -> dict[str, Any]:
+        """The processes among ``pids`` that WinTestKit is inspecting, with their session counts.
+
+        ``allowed`` is ``inspector.max_connections``. An agent that takes fewer sessions than that
+        reports its own limit.
+        """
+        from wintestkit.errors import InspectorError
+        from wintestkit.inspector import probe
+
+        sessions: list[dict[str, int]] = []
+        for pid in dict.fromkeys(pids):
+            try:
+                count, limit = probe.agent_sessions(pid)
+            except InspectorError:
+                continue  # the count is a detail: a process that can't be read shows none
+            if count:
+                sessions.append({"processId": pid, "count": count, "limit": min(limit, allowed)})
+        return {"sessions": sessions}
+
     def dispatch(self, method: str, params: dict[str, Any], arrived: int | None = None) -> Any:
-        """Answer one request. ``arrived`` is the picker's epoch, or the parent boxes' turn, at the
-        time the request was received.
+        """Answer one request. ``arrived`` is the picker's epoch, or the boxes' turn, at the time
+        the request was received.
         """
         from wintestkit.targets import ModuleLoader, Target, check_page, resolve_target
 
@@ -3087,6 +3313,7 @@ class Server:
                 self._managed_holds.clear()
             self.stop_spy()
             self._parent_boxes.hide()
+            self._page_boxes.hide()
             self._stopping.set()
             return None
         if method == "initialize":
@@ -3127,10 +3354,17 @@ class Server:
                 "config": settings,
                 # spyScope: spy.start takes includeOtherApps and reports spy.outOfScope.
                 # parentBoxes: inspect.showParents, inspect.emphasizeParent, inspect.hideParents.
+                # pageBoxes: inspect.showPageBoxes, inspect.colorPageBoxes, inspect.hidePageBoxes,
+                # inspect.pageBoxOpened.
+                # inspectorSessions: inspect.sessions.
+                # liveActions: inspect.actions, inspect.act.
                 "capabilities": {
                     "managedInspector": managed_available,
                     "spyScope": True,
                     "parentBoxes": True,
+                    "pageBoxes": True,
+                    "inspectorSessions": True,
+                    "liveActions": True,
                 },
             }
         if self.cfg is None or self.loader is None:
@@ -3153,6 +3387,19 @@ class Server:
             return None
         if method == "inspect.showParents":
             return self._show_parents(params["nodeId"], arrived)
+        if method == "inspect.hidePageBoxes":
+            self._page_boxes.hide()
+            return None
+        if method == "inspect.showPageBoxes":
+            self._show_page_boxes(arrived, params)
+            return None
+        if method == "inspect.colorPageBoxes":
+            self._page_boxes.recolor(params["color"])
+            return None
+        if method == "inspect.sessions":
+            return self._inspector_sessions(
+                params["processIds"], self.cfg.inspector.max_connections
+            )
         if method == "discover":
             from wintestkit.discovery import discover
 
@@ -3279,7 +3526,7 @@ class Server:
             if cancelled is not None and cancelled.is_set():
                 raise RpcError(-32800, "request cancelled")
             return {"results": [r.to_dict() for r in results]}
-        if method in ("element.highlight", "element.check", "page.check"):
+        if method in ("element.highlight", "element.check", "element.locate", "page.check"):
             app = self._app()
             assert app is not None
             file = Path(params["file"])
@@ -3312,6 +3559,11 @@ class Server:
                 ).to_dict()
             result = resolve_target(app, self.loader, Target(file, params["qualname"]), timeout=0)
             response = result.to_dict()
+            if method == "element.locate":
+                if result.status == "found" and result.uia is not None:
+                    self._spy_tree = params.get("tree", "visual")
+                    response["node"] = self._tree_node(result.uia)
+                return response
             if result.status == "found":
                 if result.uia is not None:
                     response.update(self._highlight(result.uia, params, raise_window=True))
@@ -3321,6 +3573,7 @@ class Server:
         if method == "inspect.coverage":
             from wintestkit.backends.element import WpfElement
             from wintestkit.backends.mapping import map_runtime_ids
+            from wintestkit.coverage import DEFAULT_BUDGET_SECONDS
 
             app = self._app(False)
             if app is None:
@@ -3337,14 +3590,23 @@ class Server:
                 for node_id, selected_node in selected_nodes.items()
                 if not isinstance(selected_node, WpfElement)
             }
+            elements: dict[str, Any] = {node_id: selected_nodes[node_id] for node_id in aliases}
             groups: dict[int, list[tuple[int, ...]]] = {}
             unresolved: list[tuple[str, WpfElement, tuple[int, tuple[int, ...]]]] = []
+            peerless: list[tuple[str, WpfElement]] = []
+
+            def ask_about(node_id: str, element: WpfElement, info: ElementInfo) -> None:
+                infos[info.runtime_id] = info
+                elements[info.runtime_id] = element
+                aliases.setdefault(info.runtime_id, []).append(node_id)
+
             for node_id, selected_node in selected_nodes.items():
                 if not isinstance(selected_node, WpfElement):
                     continue
                 del infos[node_id]
                 state = selected_node.state()
-                if not state.window_handle or not state.uia_runtime_id:
+                if selected_node.unmapped or not state.window_handle or not state.uia_runtime_id:
+                    peerless.append((node_id, selected_node))
                     continue
                 key = (state.window_handle, state.uia_runtime_id)
                 peer = selected_node.cached_uia
@@ -3359,18 +3621,34 @@ class Server:
                     groups.setdefault(key[0], []).append(key[1])
                     unresolved.append((node_id, selected_node, key))
                     continue
-                info = peer.info()
-                infos[info.runtime_id] = info
-                aliases.setdefault(info.runtime_id, []).append(node_id)
+                ask_about(node_id, selected_node, peer.info())
             mapped = map_runtime_ids(groups) if groups else {}
             for node_id, selected_node, key in unresolved:
                 peer = mapped.get(key)
-                if peer is not None:
-                    selected_node.cached_uia = peer
-                    info = peer.info()
-                    infos[info.runtime_id] = info
-                    aliases.setdefault(info.runtime_id, []).append(node_id)
-            result = self._coverage().covered_nodes(app, infos)
+                if peer is None:
+                    # Searching the window again for each call costs more than all the rest. Should
+                    # a peer appear later, the answer is the same: it has the id asked about here.
+                    selected_node.unmapped = True
+                    peerless.append((node_id, selected_node))
+                    continue
+                selected_node.cached_uia = peer
+                ask_about(node_id, selected_node, peer.info())
+            # UI Automation has no element for these (a panel), or lists it under another id (a
+            # hosted control, a tab), so they are asked about as the inspector sees them. That is
+            # a request for each the first time: what is not read in time is left for the next call.
+            unread: list[str] = []
+            deadline = time.monotonic() + DEFAULT_BUDGET_SECONDS
+            for index, (node_id, selected_node) in enumerate(peerless):
+                if index and time.monotonic() >= deadline:
+                    unread = [node_id for node_id, _ in peerless[index:]]
+                    break
+                try:
+                    info = selected_node.info()
+                except (WtkError, OSError):
+                    log.debug("Unable to read %s for its definitions", node_id, exc_info=True)
+                    continue
+                ask_about(node_id, selected_node, info)
+            result = self._coverage().covered_nodes(app, infos, elements=elements)
             result["covered"] = {
                 alias: value
                 for key, value in result["covered"].items()
@@ -3378,7 +3656,7 @@ class Server:
             }
             result["pending"] = [
                 alias for key in result["pending"] for alias in aliases.get(key, [key])
-            ]
+            ] + unread
             return result
         if method in ("inspect.roots", "inspect.refresh"):
             self._winforms_support.clear()
@@ -3655,6 +3933,10 @@ class Server:
                     params.get("pageToken"),
                     params["nodeId"],
                 )
+        if method == "inspect.actions":
+            return self._live_actions(params["nodeId"])
+        if method == "inspect.act":
+            return self._perform_action(params["nodeId"], params["action"], params["arguments"])
         from wintestkit.backends.element import WpfElement
 
         with self._node_lock:
@@ -3755,12 +4037,14 @@ class Server:
             try:
                 peer = selected.as_live().as_uia()
             except NoUiaPeerError:
+                # Definitions are compared by the element's own id, not by the id of its tree row.
+                info = selected.info()
                 return self._coverage().definitions_of(
-                    self._app(False), params["nodeId"], selected.info()
+                    self._app(False), info.runtime_id, info, node=selected
                 )
             if method == "inspect.definitions":
                 return self._coverage().definitions_of(
-                    self._app(False), peer.runtime_id, peer.info()
+                    self._app(False), peer.runtime_id, peer.info(), node=selected
                 )
         if method == "inspect.helper":
             if selected is None:
@@ -3812,12 +4096,12 @@ class Server:
             try:
                 pid = int(params["nodeId"].removeprefix("process:"))
             except ValueError:
-                return {"reason": "The process identity is invalid."}
+                return {"reason": "No preview: this app is no longer running. Refresh Spy."}
             return capture_process_preview(pid)
         node = self._node(params["nodeId"])
         if method == "inspect.definitions":
             app = self._app(False)
-            return self._coverage().definitions_of(app, params["nodeId"], node.info())
+            return self._coverage().definitions_of(app, params["nodeId"], node.info(), node=node)
         if method == "inspect.children":
             from wintestkit.uia.constants import TreeScope
             from wintestkit.uia.element import ElementEnumerationError
@@ -4012,6 +4296,7 @@ class Server:
                     "shutdown",
                     "inspect.hideParents",
                     "inspect.emphasizeParent",
+                    "inspect.hidePageBoxes",
                 ):
                     self.handle(request)
                     if self._stopping.is_set():
@@ -4040,7 +4325,7 @@ class Server:
                                     running_cancelled.set()
                 elif (
                     message is not None
-                    and message.get("method") == "app.status"
+                    and message.get("method") in _STATUS_READS
                     and self.cfg is not None
                 ):
                     statuses.submit(self.handle, request)
@@ -4053,9 +4338,11 @@ class Server:
                     method = message.get("method") if message is not None else None
                     if message is not None:
                         message["_spyEpoch"] = self._spy_epoch
-                        if method == "inspect.showParents":
+                        if method in _BOXES_METHODS:
                             # Taken on arrival: it overtakes the ones waiting or still reading.
-                            message["_boxesTurn"] = self._parent_boxes.take_turn()
+                            parents = method == "inspect.showParents"
+                            boxes = self._parent_boxes if parents else self._page_boxes
+                            message["_boxesTurn"] = boxes.take_turn()
                     request_id = message.get("id") if message is not None else None
                     valid_id = isinstance(request_id, str | int) and not isinstance(
                         request_id, bool
@@ -4109,6 +4396,7 @@ class Server:
             self._stopping.set()
             self.stop_spy()
             self._parent_boxes.hide()
+            self._page_boxes.hide()
             requests.put(finished)
             picker.shutdown(wait=True)
             reads.shutdown(wait=False, cancel_futures=True)

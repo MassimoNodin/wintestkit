@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import ctypes
+import math
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 
@@ -211,6 +213,44 @@ def _visible_frame(hwnd: int, window: Rect) -> Rect | None:
     return Rect(visible.left - window.left, visible.top - window.top, visible.width, visible.height)
 
 
+def window_frame(hwnd: int) -> Rect | None:
+    """Where a window is seen on screen, without the invisible resize borders; ``None``: gone."""
+    window = win32.window_rect(hwnd)
+    visible = None if window is None else _visible_frame(hwnd, window)
+    if window is None or visible is None:
+        return window
+    return replace(visible, left=window.left + visible.left, top=window.top + visible.top)
+
+
+def _render_window(hwnd: int, rect: Rect, visible: Rect | None) -> Pixels:
+    """Render a window in physical pixels, cropped to its visible frame.
+
+    ``PrintWindow`` draws at the application's own size. When Windows stretches the window on
+    screen, that is not the size of ``rect``, so the picture is stretched the same way: element
+    rectangles are physical pixels and must land on what they name.
+    """
+    drawn = win32.drawn_window_size(hwnd)
+    if drawn is None or drawn == (rect.width, rect.height) or 0 in drawn:
+        return _capture_pixels(rect, hwnd, visible)
+    width, height, rgb = _capture_pixels(Rect(rect.left, rect.top, *drawn), hwnd)
+    area = visible or Rect(0, 0, rect.width, rect.height)
+    across, down = width / rect.width, height / rect.height
+    # Only whole pixels inside the frame: the invisible borders are black and stretching would
+    # blend them into its edges.
+    inside = (
+        math.ceil(area.left * across),
+        math.ceil(area.top * down),
+        math.floor(area.right * across),
+        math.floor(area.bottom * down),
+    )
+    with (
+        Image.frombytes("RGB", (width, height), rgb) as image,
+        image.crop(inside) as frame,
+        frame.resize((area.width, area.height), Image.Resampling.BILINEAR) as shown,
+    ):
+        return shown.width, shown.height, shown.tobytes()
+
+
 def capture_window(hwnd: int, expected_pid: int | None = None) -> bytes | None:
     """Render only the target HWND; never fall back to overlapping desktop pixels."""
     pixels = capture_window_pixels(hwnd, expected_pid)
@@ -247,7 +287,7 @@ def capture_window_frame(
     if rect.is_empty():
         return None
     visible = _visible_frame(hwnd, rect)
-    width, height, rgb = _capture_pixels(rect, hwnd, visible)
+    width, height, rgb = _render_window(hwnd, rect, visible)
     if not get_rect(hwnd, ctypes.byref(bounds)):
         return None
     if rect != Rect(

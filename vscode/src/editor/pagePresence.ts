@@ -6,10 +6,11 @@ import type { DiscoveryStore } from "../discovery/store";
 import type { AppStatusResult, PagePresence, PagePresenceResult } from "../protocol/generated";
 import { RpcError } from "../server/jsonrpc";
 import type { Project, ServerManager } from "../server/serverManager";
+import type { StatusBar } from "../statusBar";
 import { recoverStoppedApp } from "./appRecovery";
 import { pageCheckTimeoutMs } from "./checkTimeout";
 
-/** Pages per request: small, so the ticks fill in as it goes and Stop takes effect quickly. */
+/** Pages per request: small, so the answers fill in as it goes and Stop takes effect quickly. */
 export const PRESENCE_BATCH = 5;
 
 /** How a check of one project's pages ended. */
@@ -22,6 +23,8 @@ export interface PresenceEntry {
   anchor?: string;
   message?: string;
   checkedAt: number;
+  /** The root of the project the page belongs to. */
+  project?: string;
 }
 
 /** Where the check is: shown on the Check open pages button. */
@@ -35,9 +38,13 @@ export function presenceKey(file: string, page: string): string {
   return normalizedPath(file) + "::" + page;
 }
 
-/** The time of day a result was read, for tooltips. */
+const times = new WeakMap<PresenceEntry, string>();
+
+/** The time of day a result was read, for tooltips. Every redraw asks for it, so it is formatted once. */
 export function presenceTime(entry: PresenceEntry): string {
-  return new Date(entry.checkedAt).toLocaleTimeString();
+  let time = times.get(entry);
+  if (time === undefined) times.set(entry, (time = new Date(entry.checkedAt).toLocaleTimeString()));
+  return time;
 }
 
 /** One line about a page's last check, for its row tooltip. */
@@ -68,8 +75,16 @@ export class PagePresenceStore implements vscode.Disposable {
     private readonly discovery: DiscoveryStore,
     private readonly servers: ServerManager,
     private readonly log?: vscode.LogOutputChannel,
+    status?: Pick<StatusBar, "applicationState" | "onDidChangeApplication">,
   ) {
+    const running = new Set<string>();
     this.subscriptions = [
+      ...(status ? [status.onDidChangeApplication((project) => {
+        const key = project.root.toString();
+        const state = status.applicationState(project);
+        if (state?.running) running.add(key);
+        else if (state && !state.error && running.delete(key)) this.forget(key);
+      })] : []),
       vscode.commands.registerCommand("wintestkit.checkOpenPages", () => this.toggle()),
     ];
   }
@@ -95,6 +110,13 @@ export class PagePresenceStore implements vscode.Disposable {
     if (!this.entries.size) return;
     this.entries.clear();
     this.changed.fire();
+  }
+  /** Nothing is open in an app that has closed, so its answers go with it. */
+  private forget(project: string): void {
+    let changed = false;
+    for (const [key, entry] of this.entries)
+      if (entry.project === project) changed = this.entries.delete(key) || changed;
+    if (changed) this.changed.fire();
   }
   dispose(): void {
     this.cancellation?.cancel();
@@ -168,7 +190,7 @@ export class PagePresenceStore implements vscode.Disposable {
     const total = work.reduce((sum, item) => sum + item.pages.length, 0);
     const cancellation = new vscode.CancellationTokenSource();
     this.cancellation = cancellation;
-    // A recheck replaces each answer as it arrives, so ticks and the Show only open filter hold steady.
+    // A recheck replaces each answer as it arrives, so the rows and the Show only open filter hold steady.
     const startedAt = Date.now();
     let outcome: CheckOutcome = { kind: "done" };
     let last: Project | undefined;
@@ -252,8 +274,8 @@ export class PagePresenceStore implements vscode.Disposable {
         batch.forEach((page, index) => {
           const found = result.results[index];
           this.entries.set(presenceKey(page.file, page.page), found
-            ? { status: found.status, anchor: found.anchor, message: found.message, checkedAt }
-            : { status: "error", message: "The server returned no result for this page.", checkedAt });
+            ? { status: found.status, anchor: found.anchor, message: found.message, checkedAt, project: project.root.toString() }
+            : { status: "error", message: "The server returned no result for this page.", checkedAt, project: project.root.toString() });
         });
         advanced(batch.length);
       }

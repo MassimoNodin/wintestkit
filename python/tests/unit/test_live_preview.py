@@ -360,5 +360,5 @@ def test_gone_element_preview(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(live_preview, "_capture", gone)
     assert live_preview.capture_live_preview(Node(None)) == {
-        "reason": "No preview: the element is gone."
+        "reason": "No preview: this element is gone. Refresh Spy or pick it again."
     }  # type: ignore[arg-type]

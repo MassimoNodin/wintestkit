@@ -32,7 +32,7 @@ function imports(document: vscode.TextDocument): ImportedName[] {
   return result;
 }
 
-function addImports(edit: vscode.WorkspaceEdit, source: vscode.TextDocument, destination: vscode.TextDocument, movedText: string, metadata: { label: string; needsConfirmation: boolean }, eol: string): void {
+function addImports(edit: vscode.WorkspaceEdit, source: vscode.TextDocument, destination: vscode.TextDocument, movedText: string, eol: string): void {
   if (normalizedPath(source.uri.fsPath) === normalizedPath(destination.uri.fsPath)) return;
   const identifiers = new Set(movedText.match(/[A-Za-z_]\w*/g) ?? []);
   const existing = imports(destination);
@@ -68,7 +68,7 @@ function addImports(edit: vscode.WorkspaceEdit, source: vscode.TextDocument, des
     const text = destination.lineAt(line).text;
     const comment = text.indexOf("#");
     const column = (comment < 0 ? text : text.slice(0, comment)).trimEnd().length;
-    edit.insert(destination.uri, new vscode.Position(line, column), `, ${items.join(", ")}`, metadata);
+    edit.insert(destination.uri, new vscode.Position(line, column), `, ${items.join(", ")}`);
   }
   if (!newLines.length) return;
   let after = 0;
@@ -96,10 +96,32 @@ function addImports(edit: vscode.WorkspaceEdit, source: vscode.TextDocument, des
     }
   }
   const position = after < destination.lineCount ? new vscode.Position(after, 0) : destination.lineAt(destination.lineCount - 1).range.end;
-  edit.insert(destination.uri, position, (after === destination.lineCount ? eol : "") + newLines.join(eol) + eol, metadata);
+  edit.insert(destination.uri, position, (after === destination.lineCount ? eol : "") + newLines.join(eol) + eol);
 }
 
-async function prepareMove({ move, page }: MoveRequest): Promise<{ edit: vscode.WorkspaceEdit; source: vscode.TextDocument } | undefined> {
+/** The line of `attribute` in the class at `classLine`; undefined when the class does not define it. */
+function attributeLine(document: vscode.TextDocument, classLine: number, attribute: string): number | undefined {
+  const classIndent = /^\s*/.exec(document.lineAt(classLine).text)![0].length;
+  const definition = new RegExp(`^\\s*${attribute}\\s*(?::[^=]+)?=`);
+  let bodyIndent: number | undefined;
+  for (let line = classLine + 1; line < document.lineCount; line++) {
+    const text = document.lineAt(line).text;
+    if (!text.trim() || text.trimStart().startsWith("#")) continue;
+    const indent = /^\s*/.exec(text)![0].length;
+    if (indent <= classIndent) return undefined;
+    bodyIndent ??= indent;
+    if (indent === bodyIndent && definition.test(text)) return line;
+  }
+  return undefined;
+}
+
+/** Opens a file with the cursor at the start of the text on a line. */
+async function showLine(uri: vscode.Uri, document: vscode.TextDocument, line: number): Promise<void> {
+  const position = new vscode.Position(line, /^\s*/.exec(document.lineAt(line).text)![0].length);
+  await vscode.window.showTextDocument(uri, { selection: new vscode.Range(position, position) });
+}
+
+async function prepareMove({ move, page }: MoveRequest): Promise<{ edit: vscode.WorkspaceEdit; source: vscode.TextDocument; destination: vscode.TextDocument } | undefined> {
   let source: vscode.TextDocument;
   let destination: vscode.TextDocument;
   try {
@@ -132,14 +154,13 @@ async function prepareMove({ move, page }: MoveRequest): Promise<{ edit: vscode.
   const text = lines.map((line) => line.trim() ? bodyIndent + (line.startsWith(originalIndent) ? line.slice(originalIndent.length) : line.trimStart()) : "").join(destination.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n");
   const eol = destination.eol === vscode.EndOfLine.CRLF ? "\r\n" : "\n";
   const edit = new vscode.WorkspaceEdit();
-  const metadata = { label: `Move ${move.attribute} to ${page.name}`, needsConfirmation: true };
   const deleteEnd = end + 1 < source.lineCount ? new vscode.Position(end + 1, 0) : source.lineAt(end).range.end;
-  edit.delete(source.uri, new vscode.Range(new vscode.Position(start, 0), deleteEnd), metadata);
+  edit.delete(source.uri, new vscode.Range(new vscode.Position(start, 0), deleteEnd));
   const position = insert < destination.lineCount ? new vscode.Position(insert, 0) : destination.lineAt(destination.lineCount - 1).range.end;
   const prefix = insert === destination.lineCount ? eol : "";
-  edit.insert(destination.uri, position, prefix + text + eol, metadata);
-  addImports(edit, source, destination, lines.join("\n"), metadata, eol);
-  return { edit, source };
+  edit.insert(destination.uri, position, prefix + text + eol);
+  addImports(edit, source, destination, lines.join("\n"), eol);
+  return { edit, source, destination };
 }
 
 export class RelocationActions implements vscode.Disposable {
@@ -150,15 +171,41 @@ export class RelocationActions implements vscode.Disposable {
     this.command = vscode.commands.registerCommand(MOVE_RELOCATION_COMMAND, (request: MoveRequest) => this.move(request));
   }
   async move(request: MoveRequest): Promise<void> {
-    const prepared = await prepareMove(request);
-    if (!prepared) return;
     const { move, page } = request;
-    const originalPosition = new vscode.Position(move.line - 1, prepared.source.lineAt(move.line - 1).text.indexOf(move.attribute));
-    if (!await vscode.workspace.applyEdit(prepared.edit)) return;
-    const references = await vscode.commands.executeCommand<vscode.Location[]>("vscode.executeReferenceProvider", prepared.source.uri, originalPosition) ?? [];
-    const remaining = references.filter((location) => ![move.file, page.file].some((file) => normalizedPath(file) === normalizedPath(location.uri.fsPath)));
-    if (!remaining.length) return;
-    const choice = await vscode.window.showInformationMessage(`${remaining.length} ${remaining.length === 1 ? "place still uses" : "places still use"} ${move.owner}.${move.attribute}.`, "Show uses");
+    const prepared = await prepareMove(request);
+    if (!prepared) {
+      void vscode.window.showWarningMessage(`Couldn't move ${move.attribute}. The code changed since the check. Check it again.`);
+      return;
+    }
+    const { source, destination } = prepared;
+    const existing = attributeLine(destination, page.line - 1, move.attribute);
+    if (existing !== undefined) {
+      const choice = await vscode.window.showWarningMessage(`${page.name} already has ${move.attribute}. Rename one of them, then move it.`, "Show it");
+      if (choice === "Show it") await showLine(destination.uri, destination, existing);
+      return;
+    }
+    // Looked up before the edit: afterwards the old place holds other code.
+    const position = new vscode.Position(move.line - 1, source.lineAt(move.line - 1).text.indexOf(move.attribute));
+    const references = await vscode.commands.executeCommand<vscode.Location[]>("vscode.executeReferenceProvider", source.uri, position) ?? [];
+    if (!await vscode.workspace.applyEdit(prepared.edit)) {
+      void vscode.window.showWarningMessage(`Couldn't move ${move.attribute}. Try again.`);
+      return;
+    }
+    const file = vscode.workspace.asRelativePath(page.file);
+    // New imports can push the class down, so it is found again by name.
+    const header = new RegExp(`^\\s*class\\s+${page.name}\\b`);
+    for (let line = 0; line < destination.lineCount; line++) {
+      if (!header.test(destination.lineAt(line).text)) continue;
+      const moved = attributeLine(destination, line, move.attribute);
+      if (moved !== undefined) { await showLine(destination.uri, destination, moved); break; }
+    }
+    const remaining = references.filter((location) => ![move.file, page.file].some((name) => normalizedPath(name) === normalizedPath(location.uri.fsPath)));
+    const done = `Moved ${move.attribute} to ${page.name} in ${file}. Save to keep it, or press Ctrl+Z to undo.`;
+    if (!remaining.length) {
+      void vscode.window.showInformationMessage(done);
+      return;
+    }
+    const choice = await vscode.window.showInformationMessage(`${done} ${remaining.length} ${remaining.length === 1 ? "place still uses" : "places still use"} ${move.owner}.${move.attribute}.`, "Show uses");
     if (choice === "Show uses") {
       const selected = await vscode.window.showQuickPick(remaining.map((location) => ({ label: vscode.workspace.asRelativePath(location.uri), description: `Line ${location.range.start.line + 1}`, location })));
       if (selected) { const editor = await vscode.window.showTextDocument(selected.location.uri); editor.selection = new vscode.Selection(selected.location.range.start, selected.location.range.end); editor.revealRange(selected.location.range); }

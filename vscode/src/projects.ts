@@ -1,21 +1,11 @@
 import * as path from "node:path";
 import * as vscode from "vscode";
 import type { Enablement } from "./enablement";
+import { normalizedPath } from "./paths";
 import type { Project } from "./server/serverManager";
 
-export function normalizedPath(
-  file: string,
-  insensitive = process.platform === "win32",
-): string {
-  const normalized = (
-    /^[a-z]:[\\/]|^\\\\/i.test(file)
-      ? path.win32.resolve(file)
-      : path.resolve(file)
-  )
-    .replaceAll("\\", "/")
-    .replace(/\/$/, "");
-  return insensitive ? normalized.toLowerCase() : normalized;
-}
+export { normalizedPath };
+
 export function pickProject(
   roots: string[],
   file: string,

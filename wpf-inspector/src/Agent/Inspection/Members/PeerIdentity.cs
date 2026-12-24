@@ -99,10 +99,10 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             return null;
         }
 
-        private static ItemAutomationPeer? SelectedItemPeer(ItemsControlAutomationPeer peer, object item)
+        private static ItemAutomationPeer? SelectedItemPeer(ItemsControlAutomationPeer peer, object item, ObjectTreeCache? cache = null)
         {
             SelectionNameRoute = "ItemsControl.GetChildren";
-            var child = FindChildItemPeer(peer, item);
+            var child = cache == null ? FindChildItemPeer(peer, item) : cache.ItemPeers(peer).Find(item);
             if (child != null) return child;
             // This WPF method looks up or creates an item peer without realizing a container.
             SelectionNameRoute = "ItemsControl.FindOrCreateItemAutomationPeer";
@@ -115,7 +115,8 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
             catch (Exception) { return null; }
         }
 
-        internal static AutomationPeer? GetPeer(DependencyObject target)
+        /// <summary>The peer UI Automation shows for an element. A traversal passes its cache; without one, each item of a list costs a search of them all.</summary>
+        internal static AutomationPeer? GetPeer(DependencyObject target, ObjectTreeCache? cache = null)
         {
             if (target is UIElement element)
             {
@@ -126,13 +127,40 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     if (item != DependencyProperty.UnsetValue &&
                         (UIElementAutomationPeer.FromElement(owner) ?? UIElementAutomationPeer.CreatePeerForElement(owner)) is ItemsControlAutomationPeer ownerPeer)
                     {
-                        var itemPeer = SelectedItemPeer(ownerPeer, item);
+                        var itemPeer = SelectedItemPeer(ownerPeer, item, cache);
                         if (itemPeer != null) return itemPeer;
                     }
                 }
                 return UIElementAutomationPeer.FromElement(element) ?? UIElementAutomationPeer.CreatePeerForElement(element);
             }
             return target is ContentElement content ? ContentElementAutomationPeer.FromElement(content) ?? ContentElementAutomationPeer.CreatePeerForElement(content) : null;
+        }
+
+        private static readonly Dictionary<AutomationControlType, string> ControlTypeNames = Enum.GetValues(typeof(AutomationControlType))
+            .Cast<AutomationControlType>().Distinct().ToDictionary(type => type, type => Enum.GetName(typeof(AutomationControlType), type)!);
+
+        internal static bool IsIdentity(string name) => name == "automation_id" || name == "name" || name == "class_name" || name == "control_type";
+
+        /// <summary>
+        /// One of the four identity values as plain text, or null when the element has none: what <see cref="Read"/> gives, without the
+        /// envelope that a query would throw away for every element it passes.
+        /// </summary>
+        internal static string? Identity(DependencyObject target, string name, ObjectTreeCache cache)
+        {
+            AutomationPeer? peer = cache.Peer(target);
+            if (peer == null)
+            {
+                string? attached = name == "automation_id" ? System.Windows.Automation.AutomationProperties.GetAutomationId(target) : null;
+                return string.IsNullOrEmpty(attached) ? null : attached;
+            }
+            switch (name)
+            {
+                case "automation_id": return peer.GetAutomationId();
+                case "name": return peer.GetName();
+                case "class_name": return peer.GetClassName();
+                case "control_type": return ControlTypeNames.TryGetValue(peer.GetAutomationControlType(), out string? type) ? type : null;
+                default: throw new ArgumentOutOfRangeException(nameof(name));
+            }
         }
 
         internal static ValueDto Read(object target, string name, IObjectRegistry registry, Dispatcher dispatcher)
@@ -183,7 +211,7 @@ namespace WinTestKit.Inspector.Agent.Inspection.Members
                     {
                         int count = 0;
                         foreach (object item in itemControl.Items)
-                            if (!ReferenceEquals(item, System.Windows.Data.CollectionView.NewItemPlaceholder)) count++;
+                            if (!ReferenceEquals(item, System.Windows.Data.CollectionView.NewItemPlaceholder) && !(item is System.Windows.Data.CollectionViewGroup)) count++;
                         result = count;
                     }
                     else if (name == "item_count") result = itemControl.Items.Count;

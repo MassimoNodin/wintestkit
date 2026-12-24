@@ -2,12 +2,15 @@ import { ACTIONS, type ErrorAction } from "../errorActionIds";
 import type {
   DefinitionError,
   DefinitionMatch,
+  InspectActionsResult,
+  InspectPageBoxesNotification,
   InspectPropertiesResult,
   NodeCoverage,
   NodeInfo,
   ParentBox,
   Suggestion,
 } from "../protocol/generated";
+import type { InspectorUse } from "../inspectorUse";
 import type { TourView } from "../setup/tour";
 import { isBasicKey } from "./basicProperties";
 import { MAX_PREVIEW_DATA_URL, type PreviewImages } from "./objectPreviews";
@@ -32,12 +35,20 @@ export type ManagedRequest =
 export const DISCLOSURES = ["definitions", "locator"] as const;
 export type Disclosure = (typeof DISCLOSURES)[number];
 
+export type LiveActArguments = Record<string, string | number | boolean>;
+
 export type SpyRequest =
   | { type: "errorAction"; action: ErrorAction; failureId: string }
   /** The user opened or folded a group of the selected object `nodeId`. */
   | { type: "disclosure"; nodeId: string; name: Disclosure; open: boolean }
   | ManagedRequest
   | { type: "helperRead"; name: string; arguments: number[] }
+  /** The Methods tab wants to list what the user can do with the selected object `nodeId`. */
+  | { type: "liveActions"; nodeId: string }
+  /** Performs an action on the selected object `nodeId`; the answer carries the same `id`. */
+  | { type: "liveAct"; id: number; nodeId: string; action: string; arguments: LiveActArguments }
+  /** Picks the object that the selected object `nodeId` is dragged onto; the selection stays. */
+  | { type: "pickDropTarget"; nodeId: string }
   | { type: "showProperties" | "propertiesReady" | "upgradePackage" | "selectionRemoved" | "retryPreview" | "resetBasicProperties" | "openInspectorSettings" }
   | { type: "expandedPaths"; paths: PathSegment[][] }
   | { type: "refreshChildren"; nodeId: string; revision: number }
@@ -55,9 +66,11 @@ export type SpyRequest =
       showOtherApps?: boolean;
     }
   | {
-      type: "showOtherApps" | "bringToFront" | "showTemplateParts" | "showParentBoxes";
+      type: "showOtherApps" | "showTemplateParts" | "showParentBoxes" | "showPageBoxes";
       enabled: boolean;
     }
+  /** `color` is #rrggbb. */
+  | { type: "pageBoxesColor"; color: string }
   | {
       type: "expand" | "highlight";
       nodeId: string;
@@ -82,6 +95,12 @@ export type SpyResponse =
   /** A group the user opened or folded in the other view, for the selected object `nodeId`. */
   | { type: "disclosure"; nodeId: string; name: Disclosure; open: boolean }
   | { type: "helperReadResult"; nodeId: string; name: string; value?: string | boolean | null; error?: string }
+  /** What the user can do with the selected object, or the reason nothing is listed. */
+  | { type: "liveActions"; nodeId: string; actions?: InspectActionsResult; reason?: string }
+  /** How the action asked for with `id` went; `duration` is in seconds. */
+  | { type: "liveActResult"; id: number; status: "passed" | "failed"; duration?: number; message?: string }
+  /** The pick of an object to drop `nodeId` on started or ended: with the object, or the reason it can't be used. */
+  | { type: "dropTarget"; nodeId: string; picking: boolean; node?: NodeInfo; reason?: string }
   /** WinTestKit is too old for Spy: why, and the button that upgrades it (busy while an install runs). */
   | { type: "compatibilityBlocked"; message: string; label: string; busy: boolean }
   /** An install of WinTestKit started or ended, so the upgrade button shows "Installing…" only while one runs. */
@@ -124,11 +143,15 @@ export type SpyResponse =
       companionPids?: number[];
       hasProject: boolean;
       showOtherApps: boolean;
-      bringToFront: boolean;
       /** The full visual tree is shown, template parts included; labels read in it cannot be pasted into code. */
       showTemplateParts?: boolean;
       /** The selected object and its parents are outlined in the application while this is on. */
       showParentBoxes?: boolean;
+      /** The elements that the open page defines are outlined in the application while this is on. */
+      showPageBoxes?: boolean;
+      pageBoxesColor?: string;
+      /** What `pageBoxes` said last. */
+      pageBoxes?: InspectPageBoxesNotification;
       /** The rows of the Basic view, as group-qualified keys (a user setting), and the list Reset restores. */
       basicProperties?: string[];
       basicDefaults?: string[];
@@ -136,6 +159,8 @@ export type SpyResponse =
       treeWidth?: number;
       showRefreshCounts?: boolean;
     }
+  /** By process id: how many WinTestKit windows, test runs and MCP servers are inspecting it. Processes without any are left out. */
+  | { type: "inspectorUse"; processes: Record<string, InspectorUse> }
   | { type: "roots"; nodes: NodeInfo[]; keep?: boolean }
   | { type: "rootsDiff"; nodes: NodeInfo[]; revision: number; refresh?: boolean }
   | { type: "childrenDiff"; nodeId: string; nodes: NodeInfo[]; revision: number; nextPageToken?: string; blocked?: { code: string; hint: string; actions?: string[]; actionLabels?: Record<string, string>; failureId?: string } }
@@ -159,6 +184,10 @@ export type SpyResponse =
       errors?: DefinitionError[];
       pageCount?: number;
       appRunning?: boolean;
+      /** Definitions the server hasn't checked yet. */
+      pending?: number;
+      /** The rest are still being checked; another message follows. */
+      checking?: boolean;
       reason?: string;
     }
   | {
@@ -175,6 +204,8 @@ export type SpyResponse =
   | { type: "propertiesLoading"; nodeId: string; loading: boolean }
   /** The boxes on screen while Show parent boxes is on: the tree marks their objects. Empty when there are none. */
   | { type: "parentBoxes"; boxes: ParentBox[] }
+  /** The open pages that Show page boxes outlines. Absent while it is off, hidden or still looking. */
+  | { type: "pageBoxes"; pageBoxes?: InspectPageBoxesNotification }
   | { type: "hover"; node: NodeInfo }
   | {
       type: "picked";
@@ -200,6 +231,7 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
     if (typeof message.pageToken === "string" && message.pageToken.length > 0 && message.pageToken.length <= 128) return { type: "treeMore", nodeId: message.nodeId, pageToken: message.pageToken };
   }
   if (message.type === "helperRead" && Object.keys(message).length === 3 && typeof message.name === "string" && /^[A-Za-z][A-Za-z0-9]*$/.test(message.name) && message.name.length <= 128 && Array.isArray(message.arguments) && message.arguments.length <= 16 && message.arguments.every((n) => Number.isSafeInteger(n) && n >= -2147483648 && n <= 2147483647)) return { type: "helperRead", name: message.name, arguments: message.arguments as number[] };
+  if (message.type === "liveActions" || message.type === "liveAct" || message.type === "pickDropTarget") return parseLiveRequest(message);
   if (typeof message.type === "string" && message.type.startsWith("managed")) return parseManagedRequest(message);
   if (message.type === "tour")
     return SPY_TOUR_ACTIONS.includes(message.action as (typeof SPY_TOUR_ACTIONS)[number])
@@ -212,9 +244,13 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
       : { type: "ready" };
   if (message.type === "hoverParentBox")
     return typeof message.nodeId === "string" ? { type: "hoverParentBox", nodeId: message.nodeId } : { type: "hoverParentBox" };
-  if (message.type === "showOtherApps" || message.type === "bringToFront" || message.type === "showTemplateParts" || message.type === "showParentBoxes")
+  if (message.type === "showOtherApps" || message.type === "showTemplateParts" || message.type === "showParentBoxes" || message.type === "showPageBoxes")
     return typeof message.enabled === "boolean"
       ? { type: message.type, enabled: message.enabled }
+      : undefined;
+  if (message.type === "pageBoxesColor")
+    return typeof message.color === "string" && /^#[0-9a-f]{6}$/i.test(message.color)
+      ? { type: "pageBoxesColor", color: message.color }
       : undefined;
   if (
     ["pick", "stopPick", "refresh", "chooseApp"].includes(String(message.type))
@@ -284,6 +320,18 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
       ...(message.index === undefined ? {} : { index: message.index as number }),
       ...(message.target === undefined ? {} : { target: message.target }),
     };
+}
+
+function parseLiveRequest(message: Record<string, unknown>): SpyRequest | undefined {
+  const { nodeId, id, action } = message, keys = Object.keys(message).length;
+  if (typeof nodeId !== "string" || !nodeId || nodeId.length > 512) return;
+  if (message.type !== "liveAct") return keys === 2 ? { type: message.type as "liveActions" | "pickDropTarget", nodeId } : undefined;
+  if (keys !== 5 || !Number.isSafeInteger(id) || typeof action !== "string" || !/^[a-z_]{1,64}$/.test(action)) return;
+  if (!message.arguments || typeof message.arguments !== "object" || Array.isArray(message.arguments)) return;
+  const entries = Object.entries(message.arguments);
+  const valid = (value: unknown) => typeof value === "boolean" || (typeof value === "number" && Number.isFinite(value)) || (typeof value === "string" && value.length <= 4096);
+  if (entries.length > 16 || !entries.every(([name, value]) => /^[A-Za-z]{1,64}$/.test(name) && valid(value))) return;
+  return { type: "liveAct", id: id as number, nodeId, action, arguments: Object.fromEntries(entries) as LiveActArguments };
 }
 
 /** Managed messages have a closed shape; identities always come from the host. */

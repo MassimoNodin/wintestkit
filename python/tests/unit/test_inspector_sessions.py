@@ -167,7 +167,7 @@ def test_attach_cleanup_failure_closes_authenticated_client(
     )
     monkeypatch.setattr(probe, "identify", lambda pid: FACTS)
     monkeypatch.setattr(probe, "current_identity", lambda pid: IDENTITY)
-    monkeypatch.setattr(probe, "agent_active", lambda pid: False)
+    monkeypatch.setattr(probe, "agent_occupancy", lambda pid, limit: "free")
     monkeypatch.setattr(sessions, "_validate_facts", lambda *args: None)
     staged = SimpleNamespace(
         verify=lambda *args: None,
@@ -202,11 +202,10 @@ def test_attach_cleanup_failure_closes_authenticated_client(
         registry.close_all()
 
 
-@pytest.mark.parametrize("taken", [True, False])
-def test_pipe_timeout_reports_agent_taken_by_another_session(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, taken: bool
-) -> None:
-    """The agent exits without a pipe when another session won the race for it."""
+def _attach_without_pipe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, occupancy: Any
+) -> tuple[sessions.SessionRegistry, list[object]]:
+    """A registry whose attach reaches the injection, but whose agent never opens its pipe."""
     payload = SimpleNamespace(
         verify=lambda *args: None,
         inspector_version="1",
@@ -220,34 +219,95 @@ def test_pipe_timeout_reports_agent_taken_by_another_session(
         token="token",
         cleanup=lambda: None,
     )
-    checks: list[int] = []
+    launched: list[object] = []
 
-    def agent_active(pid: int) -> bool:
-        checks.append(pid)
-        # Free at the pre-attach check; held by the other session afterwards.
-        return taken and len(checks) > 1
+    def launch(*args: Any) -> object:
+        launched.append(args)
+        return SimpleNamespace(poll=lambda: 0)
 
     def connect(*args: Any, **kwargs: Any) -> Any:
         raise InspectorUnavailableError("Inspector readiness deadline expired", code="timeout")
 
     monkeypatch.setattr(probe, "identify", lambda pid: FACTS)
     monkeypatch.setattr(probe, "current_identity", lambda pid: IDENTITY)
-    monkeypatch.setattr(probe, "agent_active", agent_active)
+    monkeypatch.setattr(probe, "agent_occupancy", occupancy)
     monkeypatch.setattr(sessions, "_validate_facts", lambda *args: None)
     monkeypatch.setattr("wintestkit.inspector.payload.cell_files", lambda *args: set())
     monkeypatch.setattr(sessions, "_stage_payload", lambda payload, *args: payload)
     monkeypatch.setattr(sessions, "_payload_path", lambda payload, path: path)
     monkeypatch.setattr(sessions.bootstrap, "create_bootstrap", lambda *args, **kwargs: settings)
-    monkeypatch.setattr(sessions.launcher, "launch", lambda *args: SimpleNamespace(poll=lambda: 0))
+    monkeypatch.setattr(sessions.launcher, "launch", launch)
     monkeypatch.setattr(sessions.launcher, "close_launcher", lambda process: None)
     monkeypatch.setattr(sessions.launcher, "policy_failure", lambda *args: None)
     monkeypatch.setattr(sessions.WindowsPipe, "connect", connect)
-    registry = sessions.SessionRegistry(payload_loader=lambda: payload)
+    return sessions.SessionRegistry(payload_loader=lambda: payload), launched
+
+
+@pytest.mark.parametrize(
+    ("after", "code", "title"),
+    [
+        ("exclusive", "alreadyAttached", "Another WinTestKit window or test run"),
+        ("full", "alreadyAttached", "Too many WinTestKit windows and test runs"),
+        ("shared", "agentNotStarted", None),
+        ("free", "agentNotStarted", None),
+    ],
+)
+def test_pipe_timeout_reports_agent_without_room(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, after: str, code: str, title: str | None
+) -> None:
+    """The agent exits without a pipe when it has no room for the session; other agents taking
+    sessions alongside this one are no reason for the timeout."""
+    checks: list[int] = []
+
+    def occupancy(pid: int, limit: int) -> str:
+        checks.append(pid)
+        # Room at the pre-attach check; the state under test afterwards.
+        return "free" if len(checks) == 1 else after
+
+    registry, launched = _attach_without_pipe(monkeypatch, tmp_path, occupancy)
     try:
         with pytest.raises(InspectorUnavailableError) as error:
             registry.attach(IDENTITY, target_hwnd=None, deadline=time.monotonic() + 1)
-        assert error.value.code == ("alreadyAttached" if taken else "agentNotStarted")
-        assert len(checks) == 2
+        assert error.value.code == code
+        assert title is None or error.value.title.startswith(title)
+        assert len(checks) == 2 and len(launched) == 1
+    finally:
+        registry.close_all()
+
+
+@pytest.mark.parametrize(
+    ("occupancy", "title"),
+    [
+        ("exclusive", "Another WinTestKit window or test run is already inspecting"),
+        ("full", "Too many WinTestKit windows and test runs are inspecting"),
+    ],
+)
+def test_attach_stops_before_injecting_when_the_agent_has_no_room(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, occupancy: str, title: str
+) -> None:
+    registry, launched = _attach_without_pipe(monkeypatch, tmp_path, lambda pid, limit: occupancy)
+    try:
+        with pytest.raises(InspectorUnavailableError) as error:
+            registry.attach(IDENTITY, target_hwnd=None, deadline=time.monotonic() + 3)
+        assert error.value.code == "alreadyAttached"
+        assert error.value.title.startswith(title)
+        assert not launched
+    finally:
+        registry.close_all()
+
+
+def test_attach_joins_an_agent_that_other_processes_are_using(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Sessions of other WinTestKit processes don't stop this one: it injects at once."""
+    registry, launched = _attach_without_pipe(monkeypatch, tmp_path, lambda pid, limit: "shared")
+    try:
+        started = time.monotonic()
+        with pytest.raises(InspectorUnavailableError) as error:
+            registry.attach(IDENTITY, target_hwnd=None, deadline=time.monotonic() + 1)
+        assert error.value.code == "agentNotStarted"  # this fake agent never opens its pipe
+        assert len(launched) == 1
+        assert time.monotonic() - started < 2
     finally:
         registry.close_all()
 
@@ -394,7 +454,7 @@ def test_launcher_outcomes(
     process = SimpleNamespace(poll=lambda: exit_code, returncode=exit_code)
     monkeypatch.setattr(probe, "identify", lambda pid: FACTS)
     monkeypatch.setattr(probe, "current_identity", lambda pid: IDENTITY)
-    monkeypatch.setattr(probe, "agent_active", lambda pid: False)
+    monkeypatch.setattr(probe, "agent_occupancy", lambda pid, limit: "free")
     monkeypatch.setattr(sessions, "_loaded_agent_mismatch", lambda *args: False)
     monkeypatch.setattr(sessions, "_validate_facts", lambda *args: None)
     monkeypatch.setattr("wintestkit.inspector.payload.cell_files", lambda *args: set())
@@ -609,7 +669,7 @@ def test_slow_injector_start_budget(
     client = InspectorClient(transport, session())
     monkeypatch.setattr(probe, "identify", lambda pid: FACTS)
     monkeypatch.setattr(probe, "current_identity", lambda pid: IDENTITY)
-    monkeypatch.setattr(probe, "agent_active", lambda pid: False)
+    monkeypatch.setattr(probe, "agent_occupancy", lambda pid, limit: "free")
     monkeypatch.setattr(sessions, "_loaded_agent_mismatch", lambda *args: False)
     monkeypatch.setattr(sessions, "_validate_facts", lambda *args: None)
     monkeypatch.setattr("wintestkit.inspector.payload.cell_files", lambda *args: set())

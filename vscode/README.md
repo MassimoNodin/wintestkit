@@ -58,13 +58,13 @@ timeouts do not stop them. Restart the target to unload the agent.
   separate **WinTestKit Spy** bottom panel. A **Page Tree | Flows** control remembers the
   selected tab. Browse pages with their child pages and elements nested by `within`
   containers, and reusable flow functions grouped by file; both are grouped by folder when they
-  live in more than one. **Check open pages** ticks the pages open in the running app and the flows
-  that start on one. **Recheck** looks again; the adjacent **Open** filter counts open pages and
-  filters both tabs. **Clear checks** clears the ticks, the Open filter and saved element checks
+  live in more than one. **Check open pages** says which pages are open in the running app and which flows
+  start on one. **Recheck** looks again; the adjacent **Open** filter counts open pages and
+  filters both tabs. **Clear checks** clears what is open, the Open filter and saved element checks
   and highlights without affecting the unused scan. Jump to definitions,
-  highlight/check page elements, or run flows that only need `app` inline. Use the beaker action in the view header to open VS Code's Testing view and run or debug tests.
+  highlight/check page elements, open a found element with **Find in Spy**, or run flows that only need `app` inline. Use the beaker action in the view header to open VS Code's Testing view and run or debug tests.
   Select an element in **Page Tree** to see its most recent Check exists capture in the bottom-pinned
-  **Preview** section. Switch between **Element** and **In App context**, or open the image to zoom
+  **Preview** section. Switch between **Element** and **In window**, or open the image to zoom
   and pan. Keyboard selection updates the preview too. Captures are not live; run Check exists again
   to refresh them. Empty states distinguish no selection from an element without a saved check image.
 - **Spy.** Explore the live WPF or UI Automation tree. **Pick element** and **Refresh objects** stay in
@@ -80,7 +80,7 @@ timeouts do not stop them. Restart the target to unload the agent.
 
 The Spy displays the WPF visual tree for WPF windows and UI Automation for other windows. Use
 **WPF tree** to switch between visual and logical trees; the choice is remembered per workspace.
-WPF nodes show their type and `x:Name` (or AutomationId), with WPF/UIA source badges. Large trees
+WPF nodes show their type and `x:Name` (or AutomationId). Large trees
 load in pages via **Load more**. When required, select **Attach** and confirm instrumentation; the
 confirmation is remembered for that process run. A blocked inspector shows its error and guidance;
 run `wtk doctor --agent` for diagnostics rather than falling back to UI Automation. The picker
@@ -101,9 +101,9 @@ arrow keys, to resize the panes. Colours follow your VS Code theme.
 Use **Filter loaded objects** to search names, control types, classes and automation
 IDs. Filtering retains matching ancestors but only searches controls already loaded;
 expand branches to load more. **Collapse all** clears the filter and closes branches.
-A button at the right end of the toolbar switches between **Show Other Apps** (append other
-desktop windows, the default) and **Show Only Selected App** (the current application's windows
-only). **Pick element** picks from the same scope: a Ctrl+Click in an app the tree does not show
+After **Show**, the **Other apps** switch lists every app's windows after the current
+application's own (on, the default) or only the current application's windows (off). **Pick
+element** picks from the same scope: a Ctrl+Click in an app the tree does not show
 picks nothing and offers to show other apps. **Pick element** and **Refresh objects** stay in this toolbar.
 
 The inspector groups properties into Identity, State, Geometry and Automation, with
@@ -196,11 +196,11 @@ these example locators before using the starter tests with a different applicati
 | `wintestkit.pythonPath` | `""` | Python interpreter to use. Empty uses the Python extension's selection. |
 | `wintestkit.server.logLevel` | `"info"` | Log level of the Python server (shown in **Show Output**). |
 
-**Personal preferences:** On the WinTestKit Project settings page, these settings are yours only and saved in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** is a JSON array (default `[]`) used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
+**Personal preferences:** On the WinTestKit Project settings page, these settings are yours only and saved in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** takes one argument per line (none by default) and is used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
 
 Use **Flash elements during test runs** on the Project settings page (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
 
-The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, parent boxes, objects defined in pages, refresh counts, and reading WPF getters without asking. Turning on getter reads without asking first asks for consent; turn it off there or with **WinTestKit: Ask Before Spy Reads WPF Getters**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
+The Spy view title bar's **Spy View Options** controls bringing the window to the front when highlighting, template parts, parent boxes, page boxes, objects defined in pages, refresh counts, and reading property values without asking. Turning that on asks you to confirm first; turn it off there or with **WinTestKit: Ask Before Spy Reads Property Values**. The menu also resets Basic view and starts or stops Spy tracing. Existing toolbar toggles still work. Use **WinTestKit: Start Spy Trace…** to choose a file and **WinTestKit: Stop Spy Trace** to stop; tracing stays on across restarts until stopped. Spy keeps your Basic view pins for you, outside VS Code settings and project files.
 
 Choose **Don't Ask Again** on the Python test discovery prompt to remember that choice; **WinTestKit: Ask Again About Python Test Discovery** restores the prompt.
 
@@ -225,4 +225,4 @@ against the Calculator example without launching an app; see the repository's
 
 ## Unused definition estimates
 
-The Page Tree offers **Find unused definitions** as an on-demand static estimate. It asks VS Code's Python reference provider for each discovered definition (up to 300 per project). A result with no references beyond its declaration is marked **possibly unused (static estimate)**. After a scan, **Rescan** refreshes the estimate and the adjacent **Unused** filter shows the count and narrows the Page Tree to possible matches. Dynamic access, reflection, inheritance, mounted definitions, and providers with incomplete knowledge can produce false positives; results are not coverage and must not drive automatic removal. If the reference provider is unavailable or errors for a definition, that definition remains unknown and is not marked unused. Editing Python, changing discovery, or changing projects invalidates results.
+The Page Tree offers **Find unused definitions** as an on-demand static estimate. It asks VS Code's Python reference provider for each discovered definition. A result with no references beyond its declaration is marked **possibly unused (static estimate)**. After a scan, **Rescan** refreshes the estimate and the adjacent **Unused** filter shows the count and narrows the Page Tree to possible matches. Dynamic access, reflection, inheritance, mounted definitions, and providers with incomplete knowledge can produce false positives; results are not coverage and must not drive automatic removal. If the reference provider is unavailable or errors for a definition, that definition remains unknown and is not marked unused. Editing Python, changing discovery, or changing projects invalidates results.

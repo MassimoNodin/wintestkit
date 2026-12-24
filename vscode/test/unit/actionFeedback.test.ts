@@ -205,6 +205,42 @@ describe("inline action feedback", () => {
     expect(store.results.size).toBe(0);
     expect(changed).toHaveBeenCalledOnce();
   });
+  it("ages results every minute and marks those from before the app closed", () => {
+    vi.useFakeTimers();
+    let running = true;
+    let applicationChanged: ((project: unknown) => void) | undefined;
+    const lenses = new CodeLenses(
+      { projectFor: () => project } as unknown as Projects, discoveryStore, store,
+      { states: new Map(), onDidChange: () => ({ dispose() {} }) } as unknown as FlowRuns,
+      { get: () => "all", onDidChange: () => ({ dispose() {} }) } as never,
+      { applicationState: () => ({ running }), onDidChangeApplication: (listener: never) => { applicationChanged = listener; return { dispose() {} }; } } as never,
+    );
+    try {
+      const changed = vi.fn();
+      lenses.onDidChangeCodeLenses(changed);
+      const document = { uri: { fsPath: located.page.file } } as vscode.TextDocument;
+      const shown = () => lenses.provideCodeLenses(document).map((lens) => lens.command!.title).find((title) => title.includes("Found"));
+      vi.advanceTimersByTime(60_000);
+      expect(changed).not.toHaveBeenCalled();
+      store.setFeedback(located, "check", { status: "found", durationMs: 1 });
+      expect(shown()).toContain("Found just now");
+      vi.advanceTimersByTime(12 * 60_000);
+      expect(changed.mock.calls.length).toBeGreaterThan(12);
+      expect(shown()).toMatch(/Found 12 min ago$/);
+      running = false;
+      applicationChanged?.(project);
+      expect(shown()).toContain("Found 12 min ago, app closed");
+      // A result read later is not from the closed app, even if the state has not caught up.
+      vi.advanceTimersByTime(1000);
+      store.setFeedback(located, "check", { status: "found", durationMs: 1 });
+      expect(shown()).toMatch(/Found just now$/);
+      store.clear();
+      expect(shown()).toBeUndefined();
+    } finally {
+      lenses.dispose();
+      vi.useRealTimers();
+    }
+  });
   it("refreshes CodeLens when action feedback changes", () => {
     const lenses = new CodeLenses(
       { projectFor: () => project } as unknown as Projects,

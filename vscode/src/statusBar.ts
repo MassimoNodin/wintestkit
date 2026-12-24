@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { readSessionCounts, type SessionCounts } from "./inspectorUse";
 import { configurationSetupProblem, type SetupProblem } from "./setup/problem";
 import type { AppStatusResult } from "./protocol/generated";
 import { ServerManager, type Project } from "./server/serverManager";
@@ -18,6 +19,8 @@ export interface ApplicationState {
   /** While the app runs: each of its companion processes (`app.companions`) with its process ids. */
   companions?: { process: string; pids: number[] }[];
   mainWindowTitle?: string;
+  /** While the app runs: what is connected to the inspector in each of its processes and its companions'. */
+  sessions?: SessionCounts;
   /** An app action in progress: the server is busy, so this is tracked here, not polled. */
   transition?: {
     /** The action the user asked for; a restart passes through stopping, then starting. */
@@ -123,6 +126,12 @@ export class StatusBar implements vscode.Disposable {
       const status =
         await connection.client.request<AppStatusResult>("app.status");
       running = status.running;
+      const sessions = running
+        ? await readSessionCounts(connection.client, connection.initialized?.capabilities, [
+            ...status.pids,
+            ...(status.companions ?? []).flatMap((entry) => entry.pids),
+          ])
+        : {};
       const previous = this.applications.get(project.root.toString());
       this.applications.set(project.root.toString(), {
         running,
@@ -130,6 +139,7 @@ export class StatusBar implements vscode.Disposable {
         pids: status.pids,
         companions: status.companions,
         mainWindowTitle: status.mainWindowTitle,
+        sessions,
         transition: previous?.transition,
         failure: running ? undefined : previous?.failure,
         attachFailure: running ? undefined : previous?.attachFailure,

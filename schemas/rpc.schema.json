@@ -66,6 +66,9 @@
         "actions": { "type": "array", "items": { "type": "string" } },
         "outlinedAncestor": { "type": "string" },
         "outlinedTarget": { "type": "string" },
+        "node": {
+          "$ref": "rpc.schema.json#/$defs/NodeInfo"
+        },
         "durationMs": {
           "type": "number",
           "minimum": 0
@@ -233,6 +236,18 @@
             "parentBoxes": {
               "type": "boolean",
               "description": "inspect.showParents, inspect.emphasizeParent and inspect.hideParents are available. Older backends omit it."
+            },
+            "pageBoxes": {
+              "type": "boolean",
+              "description": "inspect.showPageBoxes and inspect.hidePageBoxes are available. Older backends omit it."
+            },
+            "inspectorSessions": {
+              "type": "boolean",
+              "description": "inspect.sessions is available. Older backends omit it."
+            },
+            "liveActions": {
+              "type": "boolean",
+              "description": "inspect.actions and inspect.act are available. Older backends omit it."
             }
           },
           "required": ["managedInspector"],
@@ -427,6 +442,24 @@
       "additionalProperties": false
     },
     "ElementCheckResult": {
+      "$ref": "rpc.schema.json#/$defs/ElementResult"
+    },
+    "ElementLocateParams": {
+      "description": "Resolves a definition like element.check, without saving a picture, and adds node to the result: the Spy tree's row for the element, when it was found. tree is the tree the Spy shows.",
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "qualname": {
+          "type": "string"
+        },
+        "tree": {"enum": ["visual", "logical", "objects"]}
+      },
+      "required": ["file", "qualname"],
+      "additionalProperties": false
+    },
+    "ElementLocateResult": {
       "$ref": "rpc.schema.json#/$defs/ElementResult"
     },
     "ElementHighlightParams": {
@@ -839,6 +872,89 @@
     "InspectHideParentsResult": {
       "type": "null"
     },
+    "InspectShowPageBoxesParams": {
+      "type": "object",
+      "description": "Outlines every element that the project's pages declare and that is on screen, until inspect.hidePageBoxes. A name shows while the mouse is in its box. Answers at once; inspect.pageBoxes follows, and inspect.pageBoxOpened for each Ctrl+Click on a box.",
+      "properties": {
+        "foregroundForProcessId": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Remember the window that this process or an ancestor has, and bring it to the front after a Ctrl+Click on a box."
+        },
+        "tree": {"enum": ["visual", "logical", "objects"], "description": "The tree the Spy shows, for the row in inspect.pageBoxOpened."},
+        "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "As inspect.colorPageBoxes; red until either says otherwise."}
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "InspectShowPageBoxesResult": {
+      "type": "null"
+    },
+    "InspectColorPageBoxesParams": {
+      "type": "object",
+      "description": "Changes the colour of the boxes and names of inspect.showPageBoxes, also of those that are on screen.",
+      "properties": {
+        "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
+      },
+      "required": ["color"],
+      "additionalProperties": false
+    },
+    "InspectColorPageBoxesResult": {
+      "type": "null"
+    },
+    "InspectPageBoxesNotification": {
+      "type": "object",
+      "description": "The open pages whose elements inspect.showPageBoxes outlines now. Sent whenever that changes.",
+      "properties": {
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "page": {"type": "string", "description": "The page's class name."},
+              "elements": {"type": "integer", "minimum": 0, "description": "How many elements it declares, with those of its components."},
+              "onScreen": {"type": "integer", "minimum": 0, "description": "How many of them have a box."}
+            },
+            "required": ["page", "elements", "onScreen"],
+            "additionalProperties": false
+          },
+          "description": "The page with the most boxes first. Empty when no page of the project is open."
+        },
+        "message": {"type": "string", "description": "Why there are no boxes, when it is not that no page is open."},
+        "progress": {
+          "type": "object",
+          "properties": {
+            "done": {"type": "integer", "minimum": 0},
+            "total": {"type": "integer", "minimum": 1},
+            "pages": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The class names of the pages that have opened, whose elements are being looked for. Missing while the open pages are, when done and total count pages."}
+          },
+          "required": ["done", "total"],
+          "additionalProperties": false,
+          "description": "How far loading the boxes is, when that takes a while. pages is empty until it is done."
+        }
+      },
+      "required": ["pages"],
+      "additionalProperties": false
+    },
+    "InspectPageBoxOpenedNotification": {
+      "type": "object",
+      "description": "An element whose box inspect.showPageBoxes drew was Ctrl+Clicked. The application did not get the click. node is the Spy tree's row for the element; it is missing when the element has gone.",
+      "properties": {
+        "name": {"type": "string", "description": "The element's name in its page, such as LoginPage.sign_in."},
+        "node": {
+          "$ref": "rpc.schema.json#/$defs/NodeInfo"
+        }
+      },
+      "required": ["name"],
+      "additionalProperties": false
+    },
+    "InspectHidePageBoxesParams": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "InspectHidePageBoxesResult": {
+      "type": "null"
+    },
     "PreviewImage": {
       "type": "object",
       "properties": {
@@ -866,6 +982,80 @@
         "window": { "$ref": "rpc.schema.json#/$defs/PreviewImage" },
         "reason": { "type": "string" }
       },
+      "additionalProperties": false
+    },
+    "LiveActionName": {
+      "description": "An action the user can perform on the object selected in the Spy, named as in the WinTestKit API.",
+      "enum": [
+        "activate", "check", "clear", "clear_selection", "click", "click_button",
+        "click_path", "close", "collapse", "decrease", "deselect", "double_click",
+        "drag", "drag_by", "drag_to", "expand", "focus", "hover",
+        "increase", "maximize", "middle_click", "minimize", "move", "open_context_menu",
+        "press", "resize", "restore", "right_click", "scroll", "scroll_into_view",
+        "select", "set_date", "set_value", "toggle", "type", "uncheck"
+      ]
+    },
+    "LiveActionGroup": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "The heading: the object's WinTestKit type, or what the actions are about." },
+        "actions": { "type": "array", "items": { "$ref": "rpc.schema.json#/$defs/LiveActionName" } }
+      },
+      "required": ["name", "actions"],
+      "additionalProperties": false
+    },
+    "InspectActionsParams": {
+      "type": "object",
+      "properties": {
+        "nodeId": { "type": "string" }
+      },
+      "required": ["nodeId"],
+      "additionalProperties": false
+    },
+    "InspectActionsResult": {
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "description": "The WinTestKit type a test would declare for the object, or Process, which has no actions." },
+        "groups": { "type": "array", "items": { "$ref": "rpc.schema.json#/$defs/LiveActionGroup" } },
+        "range": {
+          "type": "object",
+          "description": "The limits and the value of a slider or scroll bar, when it reports them.",
+          "properties": {
+            "minimum": { "type": "number" },
+            "maximum": { "type": "number" },
+            "value": { "type": "number" },
+            "step": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "required": ["minimum", "maximum", "value"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["type", "groups"],
+      "additionalProperties": false
+    },
+    "InspectActParams": {
+      "type": "object",
+      "description": "Performs one action on an object of the running application, with real input or through UI Automation, as a test would. Nothing is sent when the object is disabled or can't be reached.",
+      "properties": {
+        "nodeId": { "type": "string" },
+        "action": { "$ref": "rpc.schema.json#/$defs/LiveActionName" },
+        "arguments": {
+          "type": "object",
+          "description": "The arguments of the action by name. An argument that is left out has its default.",
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
+        }
+      },
+      "required": ["nodeId", "action", "arguments"],
+      "additionalProperties": false
+    },
+    "InspectActResult": {
+      "type": "object",
+      "properties": {
+        "status": { "enum": ["passed", "failed"] },
+        "duration": { "type": "number", "minimum": 0, "description": "Seconds." },
+        "message": { "type": "string", "description": "Why the action failed." }
+      },
+      "required": ["status", "duration"],
       "additionalProperties": false
     },
     "SuggestLocatorParams": {
@@ -975,9 +1165,14 @@
           "items": { "$ref": "rpc.schema.json#/$defs/DefinitionError" }
         },
         "pageCount": { "type": "integer", "minimum": 0 },
-        "appRunning": { "type": "boolean" }
+        "appRunning": { "type": "boolean" },
+        "pending": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Definitions not checked before the time ran out. Asking again for the same node goes on from there."
+        }
       },
-      "required": ["definitions", "errors", "pageCount"],
+      "required": ["definitions", "errors", "pageCount", "pending"],
       "additionalProperties": false
     },
     "NodeCoverage": {
@@ -1012,6 +1207,43 @@
         "pending": { "type": "array", "items": { "type": "string" } }
       },
       "required": ["covered", "pending"],
+      "additionalProperties": false
+    },
+    "InspectSessionsParams": {
+      "type": "object",
+      "properties": {
+        "processIds": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "maxItems": 500
+        }
+      },
+      "required": ["processIds"],
+      "additionalProperties": false
+    },
+    "InspectSessionsResult": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "description": "The processes among processIds that have the inspector running, with how many WinTestKit processes (VS Code windows, test runs, MCP servers) are connected to it. The others are left out.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "processId": { "type": "integer", "minimum": 1 },
+              "count": { "type": "integer", "minimum": 1 },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many the inspector in this process accepts at once."
+              }
+            },
+            "required": ["processId", "count", "limit"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["sessions"],
       "additionalProperties": false
     },
     "AppStartingNotification": {

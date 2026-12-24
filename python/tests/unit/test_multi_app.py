@@ -14,6 +14,7 @@ from object_tree_fake import FakeApp as WpfApp
 from object_tree_fake import Node
 from test_inspector_client import ScriptedTransport
 
+from wintestkit import app as app_module
 from wintestkit import finders, keyboard, runtime
 from wintestkit.app import App, Apps
 from wintestkit.config import load_config
@@ -534,3 +535,29 @@ def test_exited_stub_reports_ambiguous_new_processes(
     monkeypatch.setattr("wintestkit.app.subprocess.Popen", launch)
     with pytest.raises(AppError, match=r"One.exe.*Window 11.*Two.exe.*Window 12"):
         App.launch(stub_launch.exe, startup_timeout=1)
+
+
+def test_one_list_of_windows_serves_the_lookups_of_a_moment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [100.0]
+    listed: list[App] = []
+
+    def list_windows(self: App) -> list[Any]:
+        listed.append(self)
+        return [f"window {len(listed)}"]
+
+    monkeypatch.setattr(App, "_list_windows", list_windows)
+    monkeypatch.setattr(app_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    first, second = object.__new__(App), object.__new__(App)
+    # On its own every lookup sees the windows as they are.
+    assert [first.top_level_windows(), first.top_level_windows()] == [["window 1"], ["window 2"]]
+    with app_module.shared_window_lists():
+        first.top_level_windows().clear()
+        assert first.top_level_windows() == ["window 3"]
+        assert second.top_level_windows() == ["window 4"]
+        now[0] += 0.2
+        assert first.top_level_windows() == ["window 3"]
+        now[0] += 0.1
+        assert first.top_level_windows() == ["window 5"]
+    assert first.top_level_windows() == ["window 6"]

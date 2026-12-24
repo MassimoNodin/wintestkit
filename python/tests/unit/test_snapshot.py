@@ -229,6 +229,38 @@ def test_the_object_cap_and_time_budget_truncate_and_hand_back_every_object() ->
     assert 1 <= timed["objects"] < 7
 
 
+@pytest.mark.parametrize("late", [True, False])
+def test_children_that_could_not_be_listed_are_never_reported_as_none(late: bool) -> None:
+    clock = [0.0]
+    client = FakeClient(app_tree(), clock=clock)
+    listed = client.children
+
+    def children(object_id: str, *args: Any, **kwargs: Any) -> Any:
+        if client.objects[object_id].type_name == "Grid":
+            clock[0] += 10.0 if late else 0.0  # the request ran into the budget, or just failed
+            raise RuntimeError("no answer")
+        return listed(object_id, *args, **kwargs)
+
+    client.children = children  # type: ignore[method-assign]
+    result = snapshot.snapshot(
+        [(client, 7, "Demo.exe")],  # type: ignore[list-item]
+        ["Standard/Label", "Standard/ChildCount"],
+        budget=5.0,
+        clock=lambda: clock[0],
+    )
+    grid = result["processes"][0]["roots"][0]["c"][0]
+    assert grid["more"] is True and "c" not in grid
+    assert by_label(result)['WPFObject("Grid", "")']["Standard/ChildCount"] is None
+    assert result["truncated"] is late
+    assert result.get("errors", 0) == (0 if late else 1)
+
+
+def test_an_object_without_children_is_complete_even_at_the_cap() -> None:
+    result = snapshot.snapshot([(FakeClient(Obj("Window")), 7, "Demo.exe")], max_objects=1)  # type: ignore[list-item]
+    window = result["processes"][0]["roots"][0]
+    assert not result["truncated"] and "more" not in window
+
+
 def test_only_the_rows_asked_for_are_read() -> None:
     client = FakeClient(app_tree())
     result = snapshot.snapshot(

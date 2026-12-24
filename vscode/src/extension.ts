@@ -11,6 +11,7 @@ import { ServerManager, type Project } from "./server/serverManager";
 import { StatusBar } from "./statusBar";
 import { Projects } from "./projects";
 import { ConfigChanges } from "./configChanges";
+import { ConfigReload } from "./configReload";
 import { DiscoveryStore } from "./discovery/store";
 import { CodeLenses } from "./editor/codeLens";
 import { ElementPreviews } from "./editor/elementPreviews";
@@ -39,6 +40,7 @@ import { RelocationActions } from "./editor/relocationActions";
 import { computeInsertion } from "./spy/insertionModel";
 import { ConfigurationEditor, settingsEditorId } from "./settings/editor";
 import { TestAppView } from "./settings/testApp";
+import { showMcpPrompt } from "./mcpPrompt";
 import { chooseCompanions } from "./settings/runningApps";
 import type { AppStatusResult } from "./protocol/generated";
 import { readConfiguration } from "./settings/files";
@@ -93,11 +95,12 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   context.subscriptions.push(log, preferences);
   void migrateSettings(preferences, legacySettings, context.globalState, context.workspaceState, log).catch((error) => log.error(String(error)));
   log.info("WinTestKit activated");
-  const servers = new ServerManager(log);
-  activeServers = servers;
   const enablement = new Enablement(context.workspaceState);
   context.subscriptions.push(enablement);
   const projects = new Projects(log, enablement);
+  const servers = new ServerManager(log, (project) =>
+    projects.all.some((candidate) => candidate.root.toString() === project.root.toString()));
+  activeServers = servers;
   let highlightMigration = Promise.resolve();
   const migrateHighlights = () => {
     highlightMigration = highlightMigration.then(() => migrateHighlightActions(
@@ -203,63 +206,38 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const configWatcher = vscode.workspace.createFileSystemWatcher(
     "**/{pyproject.toml,wintestkit.yaml,wintestkit.local.yaml,wintestkit.local.toml}",
   );
-  const configTimers = new Map<string, ReturnType<typeof setTimeout>>();
   // A watcher event is not an edit: indexers, scanners and sync clients touch files without
   // changing them, which must not restart the server. Only different content does.
   const configChanges = new ConfigChanges();
-  const primeConfig = () => {
-    for (const project of projects.all)
-      void configChanges.prime(project.root.fsPath).catch((error) => log.error(String(error)));
-  };
-  primeConfig();
-  context.subscriptions.push(projects.onDidChange(primeConfig));
-  const reloadConfig = (uri: vscode.Uri) => {
-    const project = projects.projectFor(uri);
-    if (!project) return;
-    const key = project.root.toString();
-    const previous = configTimers.get(key);
-    if (previous) clearTimeout(previous);
-    configTimers.set(
-      key,
-      setTimeout(() => {
-        configTimers.delete(key);
-        // The settings page restarts the server itself once its save is done.
-        if (savingSettings.has(key)) return;
-        void configChanges
-          .changed(uri.fsPath)
-          .then((changed) => {
-            if (!changed) return;
-            setup.refresh();
-            if (vscode.workspace.isTrusted && enablement.enabled)
-              return servers.restart(project);
-          })
-          .catch((error) =>
-            log.error("Configuration reload failed: " + String(error)),
-          );
-      }, 350),
-    );
-  };
+  const configReload = new ConfigReload({
+    projects,
+    servers,
+    changes: configChanges,
+    // The settings page restarts the server itself once its save is done.
+    saving: (key) => savingSettings.has(key),
+    enabled: () => vscode.workspace.isTrusted && enablement.enabled,
+    onChanged: () => setup.refresh(),
+    onError: (error) => log.error("Configuration reload failed: " + String(error)),
+  });
+  configReload.projectsChanged();
+  const reloadConfig = (uri: vscode.Uri) => configReload.fileChanged(uri);
   context.subscriptions.push(
+    projects.onDidChange(() => configReload.projectsChanged()),
     configWatcher,
     configWatcher.onDidCreate(reloadConfig),
     configWatcher.onDidChange(reloadConfig),
     configWatcher.onDidDelete(reloadConfig),
-    {
-      dispose: () => {
-        for (const timer of configTimers.values()) clearTimeout(timer);
-        configTimers.clear();
-      },
-    },
+    configReload,
   );
   const discovery = new DiscoveryStore(projects, servers, log);
   const checks = new CheckResultsStore(discovery);
   const checkAfterFlow = new CheckAfterFlow(projects, discovery, context.workspaceState);
   const projectSweep = new ProjectSweep(projects, discovery, servers, context.workspaceState);
   const flows = new FlowRuns(projects, discovery, servers, log, (file, name) => checkAfterFlow.afterFlow(file, name));
-  const lenses = new CodeLenses(projects, discovery, checks, flows, preferences);
+  const lenses = new CodeLenses(projects, discovery, checks, flows, preferences, status);
   const unused = new UnusedDefinitions(projects, discovery);
   const elementPreviews = new ElementPreviews(discovery, log, () => enablement.enabled, checks);
-  const presence = new PagePresenceStore(projects, discovery, servers, log);
+  const presence = new PagePresenceStore(projects, discovery, servers, log, status);
   const elements = new ElementsTree(
     projects,
     discovery,
@@ -271,6 +249,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     setupMonitor,
     elementPreviews,
     presence,
+    status,
   );
   context.subscriptions.push(
     presence,
@@ -283,6 +262,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   );
   const spy = new SpyView(projects, servers, context.extensionUri, log, setupMonitor, context.workspaceState, preferences);
   context.subscriptions.push(spy);
+  // Test Target shows the same numbers: read them again when the Spy sees one change.
+  spy.onSessionsChanged = () => void status.refresh();
   context.subscriptions.push(
     registerInsertElement(projects, discovery, log),
   );
@@ -482,6 +463,11 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     "wintestkit.updateExtension": () => vscode.commands.executeCommand(
       "workbench.extensions.action.showExtensionsWithIds", ["wintestkit.wintestkit"],
     ),
+    "wintestkit.mcpPrompt": async () => {
+      const folder = await setupFolder();
+      if (folder)
+        await showMcpPrompt(folder).catch((error) => plainFailure("Couldn't prepare the MCP prompt. Try again.", error, log));
+    },
     "wintestkit.enable": async () => {
       await enablement.set(true);
       await setupMonitor.reveal();
@@ -522,7 +508,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     "wintestkit.runDoctor": async (target) => {
       const folder = await setupFolder(target);
       if (folder)
-        await runTerminal(folder, ["-m", "wintestkit", "--root", folder.fsPath, "doctor"]).catch(
+        await runTerminal(folder, ["-m", "wintestkit", "--root", folder.fsPath, "doctor"], "Check Environment").catch(
           (error) => plainFailure("Couldn't check the setup. Try again.", error, log),
         );
     },

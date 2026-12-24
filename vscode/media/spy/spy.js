@@ -3,7 +3,7 @@
   const element = (id) => document.getElementById(id);
   const propertiesView = document.body.classList.contains("properties-view");
   // The side panel only mirrors the tree the host sends; it never drives it, so its messages stay on this list.
-  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "highlight", "openDefinition", "upgradePackage", "errorAction", "disclosure", "openInspectorSettings"]);
+  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "highlight", "openDefinition", "upgradePackage", "errorAction", "disclosure", "openInspectorSettings", "liveActions", "liveAct", "pickDropTarget", "stopPick"]);
   const post = (type, values = {}) => {
     if (propertiesView && !type.startsWith("managed") && !propertiesMessages.has(type)) return;
     if (tutorialView && type !== "tour" && type !== "ready") return;
@@ -31,7 +31,7 @@
     "attach failed": "Try connecting again.",
     "mapping unavailable": "Could not find this element. Pick it again.",
     "detached (idle)": "The inspector disconnected. Attach again to continue.",
-    "ready": "Attached. Public getters can be read automatically after confirmation. Name-based redaction cannot identify every secret.",
+    "ready": "Attached. Spy asks before it reads property values. It hides values whose names look secret, but it can miss some.",
     "not attached to this process": "This element belongs to another app. Attach to inspect it.",
   };
   // What the Properties view says, as a notice of its own, while .NET values can't be read for a reason the user can fix.
@@ -105,7 +105,7 @@
   element("managed-read-visible").addEventListener("click", () => { const checks = [...document.querySelectorAll("#managed-groups .managed-check:checked")].filter((check) => !check.disabled).slice(0, 32); if (checks.length) post("managedReadVisible", { memberKeys: checks.map((check) => check.dataset.key), scopes: checks.map((check) => check.dataset.scope) }); });
   window["addEventListener"]("message", (event) => {
     const data = event.data;
-    if (data?.type === "managedReadComplete") { renderSidebar(); pendingReadPlace = undefined; return; }
+    if (data?.type === "managedReadComplete") { renderSidebar(true); pendingReadPlace = undefined; return; }
     if (data?.type !== "managedPanel" || data.sequence < managedSequence) return;
     managedSequence = data.sequence;
     if (data.pausedForTests && !testRecoveryPlace && selectedProperties) {
@@ -128,7 +128,7 @@
     renderManaged();
     const recovering = !!testRecoveryPlace;
     if (recovering) finishTestRecovery(data);
-    if (!recovering || testRecoveryPlace) renderSidebar();
+    if (!recovering || testRecoveryPlace) renderSidebar(true);
   });
 
   let tutorialView;
@@ -259,7 +259,7 @@
   const refreshTutorial = () => {
     const subject = tutorialView ? tutorialSubject(tutorialView) : undefined;
     const extraTargets = tutorialView?.spyTarget === "pick"
-      ? ["refresh", "collapse", "bring-front"]
+      ? ["refresh", "collapse"]
       : tutorialView?.spyTarget === "selection-summary" && subject === element("selection-summary")
         ? ["highlight"] : [];
     const spotlights = [subject, ...extraTargets.map(element)].filter(Boolean);
@@ -327,10 +327,12 @@
   const nodes = new Map();
   const tasks = new Map();
   let appState;
-  let bringToFront = false;
   // The full visual tree is shown (template parts and items panels included): its labels are not pasteable.
   let templateParts = false;
   let parentBoxes = false;
+  let pageBoxes = false;
+  // The open pages and how many of their elements have a box; undefined until the application has answered.
+  let openPages;
   // The box in the application of each outlined object, by node id.
   let boxOf = new Map();
   // The row under the mouse, and the box that is drawn heavier because of it.
@@ -385,6 +387,11 @@
     entry.label.prepend(image);
     image.src = source;
   };
+  // The two halves of the Python logo.
+  const PYTHON_LOGO = [
+    "M15.885,2.1c-7.1,0-6.651,3.07-6.651,3.07V8.36h6.752v1H6.545S2,8.8,2,16.005s4.013,6.912,4.013,6.912H8.33V19.556s-.13-4.013,3.9-4.013h6.762s3.772.06,3.772-3.652V5.8s.572-3.712-6.842-3.712h0ZM12.153,4.237a1.214,1.214,0,1,1-1.183,1.244v-.02a1.214,1.214,0,0,1,1.214-1.214h0Z",
+    "M16.085,29.91c7.1,0,6.651-3.08,6.651-3.08V23.65H15.985v-1h9.47S30,23.158,30,15.995s-4.013-6.912-4.013-6.912H23.64V12.4s.13,4.013-3.9,4.013H12.975S9.2,16.356,9.2,20.068V26.2s-.572,3.712,6.842,3.712h.04Zm3.732-2.147A1.214,1.214,0,1,1,21,26.519v.03a1.214,1.214,0,0,1-1.214,1.214h.03Z",
+  ];
   const markerText = (info) =>
     info.count === 1
       ? "Defined in your pages: " + info.first
@@ -392,12 +399,20 @@
         info.count +
         " times in your pages, for example " +
         info.first;
+  /** Writes a tree label with the part every row repeats dimmed, so that the name stands out: the first argument is the type or class unless it is the only one. */
+  const renderLabel = (target, name) => {
+    const match = /^(\w+\()("(?:[^"\\]|\\.)*")(?:(, )(.*))?\)$/s.exec(name);
+    if (!match || match[1] === "Process(") { target.textContent = name; return; }
+    const [, call, first, comma, rest] = match;
+    const part = (className, text) => { const span = document.createElement("span"); span.className = className; span.textContent = text; return span; };
+    target.replaceChildren(part("label-common", comma ? call + first + comma : call), part("label-name", comma ? rest : first), part("label-common", ")"));
+  };
   const applyMarker = (entry) => {
     if (!entry) return;
     const info = coverage.get(entry.node.nodeId);
     const existing = entry.label.querySelector(".defined-marker");
     // Keep the object label visible while exposing definitions in the tooltip.
-    entry.text.textContent = entry.name;
+    renderLabel(entry.text, entry.name);
     entry.row.title = info
       ? "Defined as " +
         info.first +
@@ -411,10 +426,11 @@
       return;
     }
     const marker = existing || document.createElement("span");
-    marker.className = "defined-marker codicon codicon-pass";
+    marker.className = "defined-marker";
     marker.setAttribute("role", "img");
     marker.title = markerText(info);
     marker.setAttribute("aria-label", marker.title);
+    if (!existing) marker.innerHTML = pythonIcon();
     if (!existing) entry.label.append(marker);
   };
   /** Marks a row with the colour of its box in the application, while Show parent boxes is on. */
@@ -479,10 +495,10 @@
       id +
       'b" x1="-133.575" y1="-203.203" x2="-133.495" y2="-203.133" gradientTransform="translate(25309.061 38583.42) scale(189.38 189.81)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#ffe052"/><stop offset="1" stop-color="#ffc331"/></linearGradient>' +
       "</defs>" +
-      '<path d="M15.885,2.1c-7.1,0-6.651,3.07-6.651,3.07V8.36h6.752v1H6.545S2,8.8,2,16.005s4.013,6.912,4.013,6.912H8.33V19.556s-.13-4.013,3.9-4.013h6.762s3.772.06,3.772-3.652V5.8s.572-3.712-6.842-3.712h0ZM12.153,4.237a1.214,1.214,0,1,1-1.183,1.244v-.02a1.214,1.214,0,0,1,1.214-1.214h0Z" fill="url(#' +
+      '<path d="' + PYTHON_LOGO[0] + '" fill="url(#' +
       id +
       'a)"/>' +
-      '<path d="M16.085,29.91c7.1,0,6.651-3.08,6.651-3.08V23.65H15.985v-1h9.47S30,23.158,30,15.995s-4.013-6.912-4.013-6.912H23.64V12.4s.13,4.013-3.9,4.013H12.975S9.2,16.356,9.2,20.068V26.2s-.572,3.712,6.842,3.712h.04Zm3.732-2.147A1.214,1.214,0,1,1,21,26.519v.03a1.214,1.214,0,0,1-1.214,1.214h.03Z" fill="url(#' +
+      '<path d="' + PYTHON_LOGO[1] + '" fill="url(#' +
       id +
       'b)"/>' +
       "</svg>"
@@ -607,13 +623,16 @@
     const none = !(message.definitions || []).length;
     const stopped = none && (message.appRunning ?? appState?.appRunning) === false;
     const noPages = none && !stopped && message.pageCount === 0 && !errors.length;
-    if (none)
+    const unchecked = !stopped && message.pending > 0;
+    if (message.checking) parts.push("Checking your pages\u2026");
+    else if (unchecked) parts.push("Some pages couldn't be checked in time.");
+    else if (none)
       parts.push(stopped ? "Page definitions are only checked for " + configuredApp() + " and its companion processes. Start " + configuredApp() + " to check them." : noPages ? "This project has no pages." : "Not defined in any page.");
     if (errors.length) parts.push("Couldn't read " + errors.length + " page file" + (errors.length === 1 ? "" : "s") + ".");
     definitionsStatus(parts.join(" "), errors.map((error) => error.message).join("\n"));
     // Distinct files, not references; or what the group would say when opened.
-    note.textContent = files.size ? String(files.size) : stopped ? "" : noPages ? "No pages" : "Not defined";
-    settleDisclosure("definitions", (files.size > 0 && wideSheet()) || errors.length > 0 || stopped);
+    note.textContent = files.size ? String(files.size) : stopped ? "" : message.checking ? "Checking\u2026" : unchecked ? "Not checked" : noPages ? "No pages" : "Not defined";
+    settleDisclosure("definitions", (files.size > 0 && wideSheet()) || errors.length > 0 || stopped || (unchecked && !message.checking));
   };
   const progress = (message) => {
     if (message.done) {
@@ -649,45 +668,46 @@
     element(target + "-empty").dataset.loading = String(loading);
     element(target + "-empty").dataset.tone = icon === "warning" ? "error" : "";
   };
-  const renderBringToFront = () => {
-    const button = element("bring-front");
-    const text =
-      "Bring window to front when highlighting: " + (bringToFront ? "on" : "off");
-    button.setAttribute("aria-pressed", String(bringToFront));
-    button.title = text;
-    button.setAttribute("aria-label", text);
-    element("bring-front-icon").className =
-      "codicon codicon-" + (bringToFront ? "pinned" : "pin");
+  const renderTemplateParts = () => element("template-parts").setAttribute("aria-pressed", String(templateParts));
+  const renderParentBoxes = () => element("parent-boxes").setAttribute("aria-pressed", String(parentBoxes));
+  const openPagesText = () => {
+    if (!openPages) return "Looking for the open page…";
+    if (openPages.message) return openPages.message;
+    const loading = openPages.progress;
+    if (loading) {
+      const count = loading.done + " of " + loading.total;
+      const names = loading.pages;
+      if (names) return (names.length === 1 ? names[0] : names.length + " open pages") + ": " + count + " elements checked";
+      return "Looking for the open page\u2026 " + count + " checked";
+    }
+    if (!openPages.pages.length) return "None of your pages is open in the app.";
+    return openPages.pages.map((page) => page.page + ": " + page.onScreen + " of " + page.elements + (page.elements === 1 ? " element" : " elements") + " on screen").join(", ");
   };
-  const renderTemplateParts = () => {
-    const button = element("template-parts");
-    const text = "Show template parts: " + (templateParts ? "on (labels cannot be pasted into code)" : "off");
-    button.setAttribute("aria-pressed", String(templateParts));
-    button.title = text;
-    button.setAttribute("aria-label", text);
-    element("template-parts-icon").className = "codicon codicon-" + (templateParts ? "layers" : "type-hierarchy");
-  };
-  const renderParentBoxes = () => {
-    const button = element("parent-boxes");
-    const text = "Show parent boxes: " + (parentBoxes ? "on" : "off");
-    button.setAttribute("aria-pressed", String(parentBoxes));
-    button.title = text;
-    button.setAttribute("aria-label", text);
+  const renderPageBoxes = () => {
+    element("page-boxes").setAttribute("aria-pressed", String(pageBoxes));
+    element("page-boxes-color").hidden = !pageBoxes;
+    const status = element("open-pages");
+    status.hidden = !pageBoxes || picking;
+    const text = status.hidden ? "" : openPagesText();
+    const loading = status.hidden ? undefined : openPages?.progress;
+    // A screen reader hears the result, not every step of the count.
+    status.setAttribute("aria-live", loading ? "off" : "polite");
+    if (status.textContent !== text) status.textContent = text;
+    const bar = element("page-boxes-progress");
+    bar.hidden = !loading;
+    if (loading) {
+      bar.max = loading.total;
+      bar.value = loading.done;
+    }
   };
   const renderStatus = () => {
-    renderBringToFront();
     renderTemplateParts();
     renderParentBoxes();
+    renderPageBoxes();
     const otherApps = element("other-apps");
     otherApps.hidden = false;
     otherApps.disabled = false;
     otherApps.setAttribute("aria-pressed", String(showOtherApps));
-    const otherAppsText = showOtherApps
-      ? "Show Only Selected App"
-      : "Show Other Apps";
-    otherApps.title = otherAppsText;
-    otherApps.setAttribute("aria-label", otherAppsText);
-    element("other-apps-label").textContent = otherAppsText;
     const active = [...tasks.values()];
     const detailScope = active.filter((task) => task.target === "details");
     element("tree-region").setAttribute("aria-busy", String(active.some((task) => (task.target || "tree") === "tree")));
@@ -723,15 +743,15 @@
     element("tree-stage").dataset.busy = String(reloading);
     element("tree-overlay").hidden = !reloading;
     if (reloading) {
-      const current = overlayTasks.at(-1);
-      const completed = overlayTasks.reduce((sum, task) => sum + task.completed, 0);
-      const total = overlayTasks.reduce((sum, task) => sum + task.total, 0);
-      element("tree-overlay-title").textContent = nodes.size
-        ? "Reloading objects…"
-        : "Loading objects…";
-      element("tree-overlay-detail").textContent =
-        (current.phase || current.title || "Connecting to your application.") +
-        (total ? " · " + completed + "/" + total : "");
+      // The newest one: a reload that reopens rows starts a task of its own inside the first.
+      const { title, phase, completed, total } = overlayTasks.at(-1);
+      element("tree-overlay-title").textContent = title && title !== "Loading objects"
+        ? title + "…"
+        : nodes.size
+          ? "Reloading objects…"
+          : "Loading objects…";
+      element("tree-overlay-detail").textContent = [phase, total ? completed + "/" + total : ""].filter(Boolean).join(" · ") ||
+        "Connecting to your application.";
     }
     element("clear-filter").hidden = !query;
     // Only the selected app is shown and it isn't running: the way forward is the other apps.
@@ -823,6 +843,7 @@
   };
   const filter = () => {
     const query = element("search").value.trim().toLowerCase();
+    let matches = 0;
     const visit = (parent) => {
       let any = false;
       let lastVisible;
@@ -830,10 +851,9 @@
         const entry = nodes.get(item.firstElementChild?.dataset.nodeId);
         if (!entry) { item.hidden = !!query; continue; }
         const childMatch = visit(entry.children);
-        item.hidden =
-          !!query &&
-          !entry.row.title.toLowerCase().includes(query) &&
-          !childMatch;
+        const ownMatch = entry.row.title.toLowerCase().includes(query);
+        if (ownMatch) matches++;
+        item.hidden = !!query && !ownMatch && !childMatch;
         item.classList.remove("last-branch");
         const open = entry.open || (!!query && childMatch);
         entry.children.hidden = !open;
@@ -853,7 +873,7 @@
       return any;
     };
     treeHasMatches = visit(element("tree"));
-    element("object-count").textContent = nodes.size + " loaded";
+    element("object-count").textContent = query ? matches + " of " + nodes.size : nodes.size + " loaded";
     renderStatus();
   };
   let picking = false;
@@ -908,7 +928,7 @@
     const exe = entry?.node.info.processName || entry?.node.info.name || ancestors?.find((node) => node?.info?.processName)?.info.processName || "";
     return String(exe).replace(/\.exe$/i, "");
   };
-  const ancestorLabel = (node) => node?.info?.name || node?.identity?.xName || (isManaged(node?.source) && node?.info?.className) || node?.info?.controlType || node?.info?.automationId || "";
+  const ancestorLabel = (node) => node?.info?.name || node?.identity?.xName || (isManaged(node?.source) && node?.info?.className?.split(/[.+]/).pop()) || node?.info?.controlType || node?.info?.automationId || "";
   /** The objects between the top-level window and the selection, from the host's list or the loaded tree. */
   const routeOf = (nodeId, ancestors) => {
     const treeRoute = [];
@@ -1027,9 +1047,10 @@
     if (!source) {
       image.src = "";
       previewReason = reason || "";
-      // The host's reason is technical: the tooltip keeps it.
-      status.textContent = reason === "Capturing preview\u2026" ? reason : "No preview available.";
-      status.title = reason && reason !== "Capturing preview\u2026" ? reason : "";
+      // Why there is no picture and what to do; anything technical after "Details:" is for the tooltip.
+      const [text, ...details] = (reason || "No preview available.").split("\nDetails: ");
+      status.textContent = text;
+      status.title = details.join("\n");
       return;
     }
     if (image.src !== source) image.src = source;
@@ -1261,6 +1282,9 @@
     pencil: rowIcon(`<path d="M11.3 2.2l2.5 2.5-7.6 7.6-3.2.7.7-3.2zM9.8 3.7l2.5 2.5" ${ROW_ICON_STROKE}/>`),
     chevronRight: rowIcon(`<path d="M6 3.5L10.5 8 6 12.5" ${ROW_ICON_STROKE}/>`),
     chevronDown: rowIcon(`<path d="M3.5 6L8 10.5 12.5 6" ${ROW_ICON_STROKE}/>`),
+    play: rowIcon('<path d="M4.5 2.8v10.4L13 8z" fill="currentColor" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>'),
+    ok: rowIcon(`<path d="M3 8.5L6.5 12 13 4.5" ${ROW_ICON_STROKE}/>`),
+    failed: rowIcon(`<path d="M8 2.2a5.8 5.8 0 1 0 0 11.6A5.8 5.8 0 0 0 8 2.2M8 5v3.6M8 11v.1" ${ROW_ICON_STROKE}/>`),
     refresh: rowIcon(`<path d="M13 8a5 5 0 1 1-1.6-3.7" ${ROW_ICON_STROKE}/><path d="M11.8 1.8v2.8H9" ${ROW_ICON_STROKE}/>`),
   };
   const basicPin = (name, key, pinned) => {
@@ -1415,7 +1439,7 @@
     const row = rowOf(event), item = row && rowItems.get(row.dataset.key);
     if (!item) return;
     if (event.target.closest("button, a, input, select, textarea")) return;
-    if (item.input && item.invoke?.enabled) { item.invoke.open(); return; }
+    if (item.press) { item.press(); return; }
     const cell = event.target.closest("th, td"), anchor = { x: event.clientX, y: event.clientY };
     if (cell === row.cells[0]) copyCell(item, cell, true, anchor);
     else if (cell === row.cells[1]) copyCell(item, cell, false, anchor);
@@ -1425,6 +1449,11 @@
     if (!row || event.target !== row) return;
     const item = rowItems.get(row.dataset.key);
     if (!item) return;
+    if (item.live) {
+      if (event.key === "Enter") { event.preventDefault(); item.press(); }
+      else if (event.ctrlKey && event.key.toLowerCase() === "c") { event.preventDefault(); copyCell(item, row.cells[0], true); }
+      return;
+    }
     if (event.key === "Enter" || (event.ctrlKey && event.key.toLowerCase() === "c")) { event.preventDefault(); copyCell(item, row.cells[1]); }
   });
   const sidebarActions = element("sidebar-actions");
@@ -1465,27 +1494,144 @@
   const fieldGroups = [[false, "Instance fields"], [true, "Static fields"]];
   const sidebarSearch = element("sidebar-search");
   const sidebarTabs = ["properties", "fields", "methods"].map((name) => element("sidebar-tab-" + name));
-  // The method whose argument form is open, with what was typed; it survives the redraws that follow every snapshot.
-  let invokeForm;
+  // What the Methods tab lists: what the user can do with the object, or the methods of its .NET type.
+  let methodsList = vscode.getState?.()?.methodsList === "net" ? "net" : "actions";
   let inputSelection;
-  const inputDrafts = new Map(), inputResults = new Map();
-  const INVOKE_NUMBERS = ["System.Int32", "System.Int64", "System.Single", "System.Double", "System.Decimal"];
-  const invokeKind = (type) => type === "int" ? "int" : type === "System.String" ? "string" : type === "System.Boolean" ? "boolean" : INVOKE_NUMBERS.includes(type) ? "number" : "enum";
-  const invokeDefaults = (method) => (method.parameters || []).map((parameter) => ({ kind: invokeKind(parameter.type) === "enum" ? "enum" : "value", text: invokeKind(parameter.type) === "boolean" ? "false" : "" }));
-  const methodLabel = (method) => method.name + "(" + (method.parameters || []).map((parameter) => (parameter.isOut ? "out " : "") + parameter.type + " " + parameter.name).join(", ") + ")";
-  function inputRow(method, label, helper, reason) {
-    const key = (helper ? "helper:" + method.name : "index:" + method.memberKey);
-    method = { ...method, key };
-    const result = inputResults.get(key), enabled = !reason;
-    const open = () => {
-      let draft = inputDrafts.get(key);
-      if (!draft) { draft = invokeDefaults(method); inputDrafts.set(key, draft); }
-      invokeForm = { key, rowKey: (helper ? "Standard/" : ".NET/") + label, draft, read: true };
+  const inputResults = new Map();
+  // The options under a row by key: whether they show, and what was entered. They survive the redraws that follow every snapshot.
+  const optionForms = new Map();
+  // The options that were just opened: they fade in once.
+  let openedOptions;
+  // What the host listed for `nodeId`: `actions`, or the `reason` there are none. Neither while it is asked.
+  let liveActions;
+  // The action that is running in the app, and how the last one went.
+  let liveRun, liveOutcome;
+  let liveRunId = Date.now();
+  // The options that wait for a drop target, and the .NET method that waits for its confirmation.
+  let dropPick, invokedMethod;
+  const resetOptions = () => { optionForms.clear(); inputResults.clear(); openedOptions = liveActions = liveRun = liveOutcome = dropPick = invokedMethod = undefined; };
+  const optionForm = (key) => { let form = optionForms.get(key); if (!form) optionForms.set(key, form = { open: false, values: {} }); return form; };
+  const optionPart = (key, part) => [...sidebarBody.querySelectorAll("tr.option-row [data-part]")].find((node) => node.dataset.part === part && node.closest("tr").dataset.for === key);
+  function showOptions(key, open) {
+    const form = optionForm(key);
+    form.open = open; form.problem = undefined; openedOptions = open ? key : undefined;
+    renderSidebar();
+  }
+  function closeOptions(key) {
+    showOptions(key, false);
+    [...sidebarBody.querySelectorAll("tr.sidebar-row")].find((row) => row.dataset.options === key)?.querySelector('[data-part="toggle"]')?.focus();
+  }
+  /** Runs a row with what its options say. A value that is still missing opens them, and pressing again marks it. */
+  function runOptions({ key, fields }, read, run) {
+    const form = optionForm(key), { problem, args } = read(fields, form.values, form.open);
+    if (problem) {
+      form.problem = problem.missing && !form.open ? undefined : problem;
+      if (!form.open) { form.open = true; openedOptions = key; }
+      renderSidebar();
+      optionPart(key, problem.part)?.focus();
+      return;
+    }
+    form.problem = undefined;
+    run(args, form.values);
+  }
+  /** The chevron of a row with options. */
+  const optionToggle = ({ key, fields }, name) => {
+    if (!fields.length) return undefined;
+    const open = !!optionForms.get(key)?.open;
+    return { expanded: open, label: (open ? "Hide" : "Show") + " the options of " + name, run: () => showOptions(key, !open) };
+  };
+  /** The rows under a row: its options, lined up with its name, and how it went. */
+  function optionRows({ key, fields, run, status }) {
+    const form = optionForm(key), rows = [];
+    const add = (className) => { const row = document.createElement("tr"); row.className = className; row.dataset.for = key; rows.push(row); return row; };
+    if (form.open) for (const field of fields) {
+      const row = add("option-row"), name = document.createElement("th"), value = document.createElement("td");
+      name.scope = "row"; name.textContent = field.label; name.title = field.hint || field.label; value.colSpan = 2;
+      value.append(WtkActions.control(field, form.values, { run, problem: form.problem, picking: dropPick === key, pick: () => post(dropPick === key ? "stopPick" : "pickDropTarget", dropPick === key ? {} : { nodeId: propertiesNodeId }) }));
+      row.append(name, value);
+    }
+    const shown = form.problem ? { ok: false, text: form.problem.text } : status;
+    if (shown) {
+      const row = add("option-row option-result"), cell = document.createElement("td"), line = document.createElement("div"), text = managedNode("span", shown.text);
+      cell.colSpan = 3; line.className = "option-status " + (shown.busy ? "busy" : shown.ok ? "ok" : "failed"); line.setAttribute("role", "status");
+      line.innerHTML = shown.busy ? ROW_ICONS.refresh : shown.ok ? ROW_ICONS.ok : ROW_ICONS.failed; text.className = "option-status-text";
+      if (shown.details) { const details = managedNode("small", shown.details); text.append(details); }
+      line.append(text);
+      if (shown.duration !== undefined) { const time = managedNode("span", shown.duration < 0.1 ? "< 0.1 s" : shown.duration.toFixed(1) + " s"); time.className = "option-status-time"; line.append(time); }
+      cell.append(line); row.append(cell);
+    }
+    rows[0]?.classList.add("first"); rows.at(-1)?.classList.add("last");
+    for (const row of rows) {
+      if (openedOptions === key) row.classList.add("opened");
+      row.addEventListener("keydown", (event) => { if (event.key === "Escape" && form.open) { event.preventDefault(); event.stopPropagation(); closeOptions(key); } });
+    }
+    return rows;
+  }
+  /** One action: what it does as its value, and a button that performs it in the app. */
+  function actionItem({ type, range }, name) {
+    const action = WtkActions.describe(type, name, range);
+    if (!action) return undefined;
+    const key = "act:" + name, options = { key, fields: action.fields, run: () => { if (!liveRun) runOptions(options, WtkActions.read, perform); },
+      status: liveRun?.key === key ? { busy: true, text: "Running\u2026" } : liveOutcome?.key === key ? liveOutcome : undefined };
+    const perform = (args, values) => {
+      liveOutcome = undefined; liveRun = { id: ++liveRunId, key, sentence: action.done(args, values) };
+      post("liveAct", { id: liveRun.id, nodeId: propertiesNodeId, action: name, arguments: args });
       renderSidebar();
     };
-    return { name: label, input: true, value: result?.reading ? "reading…" : result?.error || result?.value,
-      error: !!result?.error, tooltip: reason, invoke: { enabled, reason, open },
-      after: () => invokeForm?.key === key ? [invokeFormRow(method, {}, { helper, label })] : [] };
+    return { name, display: action.label, value: action.what, tooltip: action.what, live: true, options, toggle: optionToggle(options, name),
+      press: () => { if (action.fields.length) showOptions(key, !optionForm(key).open); },
+      invoke: { enabled: true, busy: !!liveRun, title: "Run", label: "Run " + name } };
+  }
+  /** Asks what the user can do with the selected object, unless that was asked for this selection. */
+  function requestActions() {
+    if (tutorialView || !selectedProperties || selectedProperties.process || !propertiesNodeId) return;
+    if (liveActions && liveActions.nodeId === propertiesNodeId && !liveActions.stale) return;
+    // The list on screen stays until the new one is here.
+    liveActions = { nodeId: propertiesNodeId, actions: liveActions?.nodeId === propertiesNodeId ? liveActions.actions : undefined };
+    post("liveActions", { nodeId: propertiesNodeId });
+  }
+  function finishAction(message) {
+    if (liveRun?.id !== message.id) return;
+    const [reason, details] = String(message.message || "It didn't work.").split("\nDetails: "), ok = message.status === "passed";
+    liveOutcome = { key: liveRun.key, ok, text: ok ? liveRun.sentence : reason, details: ok ? undefined : details, duration: message.duration };
+    liveRun = undefined;
+    copyAnnouncer.textContent = liveOutcome.text;
+    // A slider has another value now.
+    if (ok && liveActions?.actions?.range) liveActions.stale = true;
+    renderSidebar();
+  }
+  function finishDropPick(message) {
+    const key = "act:drag_to", form = optionForm(key);
+    dropPick = message.picking ? key : undefined;
+    if (message.nodeId !== propertiesNodeId) return;
+    if (message.node) { form.values.target = { nodeId: message.node.nodeId, label: nodes.get(message.node.nodeId)?.name || WtkTreeLabels.labelsFor([message.node])[0] }; form.problem = undefined; }
+    else if (message.reason) form.problem = { part: "target", text: message.reason };
+    renderSidebar();
+  }
+  const netMethodsShown = () => sidebarTab === "methods" && methodsList === "net";
+  /** Changes the tab or the list. The host reads the .NET methods only while they show. */
+  function changeList(change) {
+    const before = netMethodsShown();
+    change();
+    if (netMethodsShown() !== before) post("managedMethods", { action: before ? "deactivate" : "activate" });
+    renderSidebar();
+  }
+  const INVOKE_CONFIRM = "Waiting for confirmation or the result\u2026";
+  /** Type names without their namespaces, also inside generic arguments and arrays. */
+  const shortTypes = (text) => String(text || "").replace(/[\w`]+(?:[.+][\w`]+)+/g, (name) => name.split(/[.+]/).pop()).replace(/`\d+/g, "");
+  const methodLabel = (method) => method.name + "(" + (method.parameters || []).map((parameter) => (parameter.isOut ? "out " : "") + parameter.type + " " + parameter.name).join(", ") + ")";
+  /** A property or helper that takes an index: its value shows once the index is entered. */
+  function inputRow(method, label, helper, reason) {
+    const key = (helper ? "helper:" + method.name : "index:" + method.memberKey), result = inputResults.get(key);
+    const options = { key, fields: WtkActions.parameterFields(method.parameters), run: () => runOptions(options, WtkActions.readParameters, (args) => {
+      inputResults.set(key, { reading: true });
+      if (helper) post("helperRead", { name: method.name, arguments: args.map((arg) => Number(arg.text)) });
+      else post("managedIndexRead", { memberKey: method.memberKey, arguments: args });
+      renderSidebar();
+    }) };
+    return { name: label, value: result?.reading ? "reading\u2026" : result?.error || result?.value, error: !!result?.error, tooltip: reason, options,
+      toggle: reason ? undefined : optionToggle(options, label), press: reason ? undefined : () => showOptions(key, !optionForm(key).open),
+      invoke: { enabled: !reason, reason, title: "Read", label: "Read " + label } };
   }
   /** Whether a method can be called, or the reason it cannot. */
   function invokeAvailability(method, methods) {
@@ -1493,86 +1639,22 @@
     const reason = method.unsupportedReason || (parameters.length > 16 ? "more than 16 parameters" : parameters.some((parameter) => parameter.isOut) ? "out parameters are not supported" : methods.status !== "ready" ? "the method list is not loaded" : !methods.canInvoke ? "method calls are off; detach and attach again" : "");
     return reason ? { enabled: false, reason: `This method cannot be called: ${reason.replace(/[.]+$/, "")}.` } : { enabled: true };
   }
-  function closeInvokeForm() {
-    const rowKey = invokeForm?.rowKey;
-    invokeForm = undefined;
-    renderSidebar();
-    if (rowKey) rowByKey(rowKey)?.focus();
-  }
-  /** The typed argument inputs of one method, in a row of their own under it. */
-  function invokeFormRow(method, methods, read) {
-    const form = invokeForm, row = document.createElement("tr"), cell = document.createElement("td"), box = document.createElement("div");
-    row.className = "invoke-row"; row.dataset.for = method.key; cell.colSpan = 3;
-    box.className = "invoke-form"; box.setAttribute("role", "group"); box.setAttribute("aria-label", (read ? "Enter " + read.label : "Invoke " + methodLabel(method)));
-    (method.parameters || []).forEach((parameter, index) => {
-      const kind = invokeKind(parameter.type), draft = form.draft[index], field = document.createElement("div"), label = document.createElement("label");
-      field.className = "invoke-field"; label.htmlFor = "invoke-arg-" + index; label.textContent = `${parameter.name || "argument"} (${parameter.type})`;
-      let input;
-      if (kind === "boolean") {
-        input = document.createElement("select");
-        for (const choice of ["false", "true"]) { const option = document.createElement("option"); option.value = choice; option.textContent = choice; input.append(option); }
-        input.value = draft.text; input.addEventListener("change", () => { draft.text = input.value; });
-      } else {
-        input = document.createElement("input"); input.type = "text"; input.maxLength = 4096; input.autocomplete = "off"; input.spellcheck = false; input.value = draft.text;
-        if (kind === "number") input.inputMode = "decimal";
-        if (kind === "int") { input.type = "number"; input.step = "1"; input.inputMode = "numeric"; }
-        if (kind === "enum") input.placeholder = "Enum name or flags";
-        input.disabled = draft.kind === "null";
-        input.addEventListener("input", () => { draft.text = input.value; });
-      }
-      input.id = "invoke-arg-" + index;
-      field.append(label, input);
-      if (kind === "string") {
-        const nullLabel = document.createElement("label"), nullBox = document.createElement("input");
-        nullLabel.className = "invoke-null"; nullBox.type = "checkbox"; nullBox.id = "invoke-null-" + index; nullBox.checked = draft.kind === "null";
-        nullBox.addEventListener("change", () => { draft.kind = nullBox.checked ? "null" : "value"; input.disabled = nullBox.checked; });
-        nullLabel.append(nullBox, document.createTextNode("Null"));
-        field.append(nullLabel);
-      }
-      box.append(field);
-    });
-    const actions = document.createElement("div"), submit = document.createElement("button");
-    actions.className = "invoke-actions";
-    submit.id = "invoke-submit"; submit.type = "button"; submit.textContent = read ? "Read" : "Invoke"; submit.disabled = !!methods.invoking;
-    submit.addEventListener("click", () => {
-      const args = form.draft.map((item) => ({ kind: item.kind, text: item.kind === "null" ? "" : item.text }));
-      if (!read) { post("managedInvoke", { memberKey: method.key, arguments: args }); return; }
-      if (read.helper && args.some((arg) => !/^-?\d+$/.test(arg.text) || !Number.isSafeInteger(Number(arg.text)) || Number(arg.text) < -2147483648 || Number(arg.text) > 2147483647)) { inputResults.set(method.key, { error: "Enter a valid integer." }); renderSidebar(); return; }
-      inputResults.set(method.key, { reading: true });
-      post(read.helper ? "helperRead" : "managedIndexRead", read.helper ? { name: method.name, arguments: args.map((arg) => Number(arg.text)) } : { memberKey: method.memberKey, arguments: args }); renderSidebar();
-    });
-    const cancel = managedButton("Cancel", closeInvokeForm); cancel.id = "invoke-cancel";
-    actions.append(submit, cancel);
-    box.append(actions);
-    if (methods.invoking) { const status = managedNode("div", "Waiting for confirmation or the result\u2026"); status.className = "muted"; box.append(status); }
-    row.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeInvokeForm(); }
-      else if (event.key === "Enter" && event.target.tagName === "INPUT" && event.target.type === "text") { event.preventDefault(); submit.click(); }
-    });
-    cell.append(box); row.append(cell);
-    return row;
-  }
-  function invokeResultRow(text) {
-    const row = document.createElement("tr"), cell = managedNode("td", text);
-    row.className = "invoke-result"; cell.colSpan = 3; cell.setAttribute("role", "status");
-    row.append(cell);
-    return row;
-  }
   /** One Methods row: the return type and flags as its value, everything else in the description and the row menu. */
   function methodItem(method, methods) {
     const label = methodLabel(method), availability = invokeAvailability(method, methods), invocation = methods.invocation && methods.invocation.key === method.key ? methods.invocation.text : "";
-    const flags = [String(method.visibility || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase(), method.isStatic ? "static" : "instance"].filter(Boolean).join(" ");
+    const access = String(method.visibility || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+    const flags = [access, method.isStatic ? "static" : "instance"].filter(Boolean).join(" ");
+    const display = method.name + shortTypes(label.slice(method.name.length)), returned = invocation.startsWith("Result: ");
+    const options = { key: "net:" + method.key, fields: availability.enabled ? WtkActions.parameterFields(method.parameters) : [],
+      run: () => { if (!methods.invoking) runOptions(options, WtkActions.readParameters, (args) => { invokedMethod = method.key; post("managedInvoke", { memberKey: method.key, arguments: args }); }); },
+      status: methods.invoking && invokedMethod === method.key ? { busy: true, text: INVOKE_CONFIRM } : invocation ? { ok: returned, text: returned && method.returnType === "System.Void" ? "Completed" : invocation } : undefined };
     return {
-      name: label, method,
-      value: [method.returnType, flags].filter(Boolean).join(" "),
+      name: label, method, display, options, toggle: optionToggle(options, display),
+      value: shortTypes(method.returnType),
+      countLabel: method.visibility === "public" ? "" : access,
       tooltip: [method.declaringType, method.unsupportedReason].filter(Boolean).join("\n"),
-      description: [["Name", method.name], ["Signature", `${method.returnType} ${method.declaringType}.${label}`], ["Returns", method.returnType], ["Declaring type", method.declaringType], ["Access", flags], ["Why this method cannot be called", method.unsupportedReason], ["Invocation", availability.enabled ? "available" : availability.reason], invocation.startsWith("Result: ") ? ["Result", invocation.slice(8)] : ["Outcome", invocation]],
-      invoke: { ...availability, open: () => {
-        if (!invokeForm || invokeForm.key !== method.key) invokeForm = { key: method.key, rowKey: (method.isStatic ? "Static methods/" : "Instance methods/") + label, draft: invokeDefaults(method) };
-        renderSidebar();
-        (element("invoke-arg-0") || element("invoke-submit"))?.focus();
-      } },
-      after: () => [...(invokeForm && invokeForm.key === method.key ? [invokeFormRow(method, methods)] : []), ...(invocation ? [invokeResultRow(invocation)] : [])],
+      description: [["Name", method.name], ["Signature", `${method.returnType} ${method.declaringType}.${label}`], ["Returns", method.returnType], ["Declaring type", method.declaringType], ["Access", flags], ["Why this method cannot be called", method.unsupportedReason], ["Invocation", availability.enabled ? "available" : availability.reason], returned ? ["Result", invocation.slice(8)] : ["Outcome", invocation]],
+      invoke: { ...availability, busy: !!methods.invoking, title: "Invoke\u2026", label: "Invoke " + display },
     };
   }
   // -- Bindings: one row per bound property, expandable to the details of the binding ---------
@@ -1778,7 +1860,9 @@
   function fitNameColumn() {
     const table = element("sidebar-table"), head = table.querySelector("thead th");
     if (!head || !table.clientWidth) return;
-    head.style.width = "48%";
+    // Action names are short, and what they do is a sentence.
+    const actions = table.dataset.list === "actions", least = actions ? 42 : 48, most = actions && table.clientWidth < 300 ? least : 50;
+    head.style.width = least + "%";
     const key = selected + "|" + sidebarTab;
     // Names are flex rows whose path prefix may shrink, so measure each row's head at its natural width.
     table.classList.add("measure-names");
@@ -1786,7 +1870,7 @@
     table.classList.remove("measure-names");
     const widest = Math.max(measured, nameWidth.key === key ? nameWidth.widest : 0);
     nameWidth = { key, widest };
-    if (widest) head.style.width = Math.max(48, Math.min(50, (widest + 2) / table.clientWidth * 100)).toFixed(1) + "%";
+    if (widest) head.style.width = Math.max(least, Math.min(most, (widest + 2) / table.clientWidth * 100)).toFixed(1) + "%";
   }
   if (typeof ResizeObserver !== "undefined") {
     let framePending = false;
@@ -1872,7 +1956,19 @@
     }
     keepReaderPlace(saved.place); pendingReadPlace = undefined;
   }
-  function renderSidebar() {
+  // A mouse button held down on a row. The rows stay until it is released: a click counts only when it ends on the
+  // button it started on, and dragging a slider or marking text needs the same field all the way.
+  let rowPress;
+  function endRowPress() {
+    const press = rowPress;
+    rowPress = undefined;
+    if (press?.waiting) setTimeout(() => renderSidebar(!press.full)); // after the click that follows the release
+  }
+  sidebarBody.addEventListener("pointerdown", () => { rowPress = { selected }; });
+  for (const type of ["pointerup", "pointercancel", "blur"]) window.addEventListener(type, endRowPress);
+  window.addEventListener("pointermove", (event) => { if (rowPress && !event.buttons) endRowPress(); });
+  /** Draws the table again. `valuesOnly`: only values of the .NET object are new, which the list of actions doesn't show. */
+  function renderSidebar(valuesOnly = false) {
     if (testRecoveryPlace) {
       element("sidebar-attach-status").textContent = managedSnapshot?.pausedForTests ? "Paused while tests run." : "";
       element("wpf-details-note").hidden = !managedSnapshot?.pausedForTests;
@@ -1881,25 +1977,30 @@
       sidebarActions.hidden = true;
       return;
     }
+    if (rowPress && rowPress.selected === selected) { rowPress.waiting = true; rowPress.full ||= !valuesOnly; return; }
     const body = element("sidebar-rows"), empty = element("sidebar-empty");
     const place = pendingReadPlace || readerPlace();
     const focusedKey = document.activeElement?.closest?.("tr.sidebar-row")?.dataset?.key;
-    const formField = document.activeElement?.closest?.("tr.invoke-row") ? document.activeElement : undefined;
-    const formFocus = formField && { id: formField.id, caret: typeof formField.selectionStart === "number" ? [formField.selectionStart, formField.selectionEnd] : undefined };
-    rowItems.clear();
-    body.replaceChildren();
-    labelCopy = { chain: "", code: "" };
+    const focusedPart = document.activeElement?.dataset?.part, optionField = document.activeElement?.closest?.("tr.option-row") ? document.activeElement : undefined;
+    const optionFocus = optionField && { key: optionField.closest("tr").dataset.for, caret: typeof optionField.selectionStart === "number" ? [optionField.selectionStart, optionField.selectionEnd] : undefined };
     sidebarTabs.forEach((button) => button.setAttribute("aria-selected", String(button.dataset.sidebarTab === sidebarTab)));
     element("sidebar-mode-toggle").hidden = sidebarTab !== "properties"; element("sidebar-mode").checked = sidebarShowAll;
     element("sidebar-mode-row").hidden = sidebarTab !== "properties";
     element("sidebar-table").dataset.pins = String(sidebarTab === "properties");
+    element("sidebar-table").dataset.list = sidebarTab === "methods" ? methodsList : "";
+    const actionsShown = sidebarTab === "methods" && methodsList === "actions", methodsRow = element("sidebar-methods-row");
+    methodsRow.hidden = sidebarTab !== "methods";
+    if (!methodsRow.hidden && !methodsRow.firstChild) methodsRow.append(WtkActions.segmented("Methods shown", [["actions", "WinTestKit actions"], ["net", ".NET methods"]], methodsList, "list", (list) => changeList(() => { methodsList = list; vscode.setState?.({ ...(vscode.getState?.() || {}), methodsList }); })));
+    element("sidebar-name-heading").textContent = actionsShown ? "Action" : "Name";
+    element("sidebar-value-heading").textContent = actionsShown ? "What it does" : sidebarTab === "methods" ? "Returns" : "Value";
     element("sidebar-reset-basic").disabled = !basicProperties || sameKeys(basicProperties, basicDefaults);
     const entry = nodes.get(selected);
     const status = element("wpf-details-note");
     // Values that timed out one by one mean the UI thread is busy even when the request itself answered.
     const busyRead = selectedWpf && !!managedSnapshot?.busyRead && !entry?.wpfBlocked && !managedSnapshot?.failure;
     const sidebarFailure = entry?.wpfBlocked || managedSnapshot?.failure;
-    status.hidden = !!managedSnapshot?.loading || !selectedWpf || (!sidebarFailure && !busyRead && !managedSnapshot?.pausedForTests && !(entry?.wpfMissing || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
+    // The actions work without the inspector, so what it has to say does not concern them.
+    status.hidden = (actionsShown && !managedSnapshot?.pausedForTests) || !!managedSnapshot?.loading || !selectedWpf || (!sidebarFailure && !busyRead && !managedSnapshot?.pausedForTests && !(entry?.wpfMissing || (managedSnapshot?.visible && managedSnapshot.state !== "ready")));
     element("sidebar-attach-status").textContent = managedSnapshot?.pausedForTests ? "Paused while tests run." : busyRead ? BUSY_READ_NOTE : entry?.wpfBlocked ? attachHeader(entry.wpfBlocked) : managedSnapshot?.failure ? attachHeader(managedSnapshot.failure) : (managedMessages[managedSnapshot?.state] || "Details are not loaded. Select an element to try again.");
     if (sidebarFailure?.actions?.length) element("sidebar-attach-status").append(" ", failureButtons(sidebarFailure));
     // Inspection off, or on with nothing attached: a notice with its one way forward. Attaching can't work while
@@ -1925,6 +2026,10 @@
     element("wpf-details-attach").hidden = !!managedSnapshot?.pausedForTests || busyRead || !!sidebarFailure || inspectionOff;
     sidebarActions.hidden = !selectedWpf || !!managedSnapshot?.pausedForTests || managedSnapshot?.state !== "ready";
     if (sidebarActions.hidden) sidebarActions.open = false;
+    if (valuesOnly && actionsShown) return;
+    rowItems.clear();
+    body.replaceChildren();
+    labelCopy = { chain: "", code: "" };
     const query = sidebarSearch.value.trim().toLowerCase();
     let count = 0;
     const matches = (...parts) => !query || parts.some((part) => String(part ?? "").toLowerCase().includes(query));
@@ -1986,12 +2091,12 @@
             prefix.textContent = item.path.slice(0, item.path.length - item.path.split(/\.(?![^[]*\])|(?=\[)/).pop().length);
             label.append(prefix);
           }
-          const own = document.createElement("span"); own.className = "sidebar-own-name"; own.textContent = item.name; label.append(own);
+          const own = document.createElement("span"); own.className = "sidebar-own-name"; own.textContent = item.display ?? item.name; label.append(own);
         }
         if (item.managedProperty && item.writable) { const marker = document.createElement("span"); marker.className = "settable-marker"; marker.innerHTML = ROW_ICONS.pencil; marker.title = "Settable"; marker.setAttribute("aria-label", "Settable"); label.append(marker); }
         // The pin stays at the left edge; each nesting level moves the chevron and name 24px right.
         if (depth > 1) toggleSlot.style.marginLeft = `${(depth - 1) * 24 + 2}px`;
-        head.append(pinSlot, toggleSlot, label); th.append(head);
+        head.append(...(sidebarTab === "methods" ? [] : [pinSlot]), toggleSlot, label); th.append(head); // nothing on the Methods tab can be pinned
         const value = document.createElement("td");
         if (item.select) { const button = managedButton(String(item.value), () => nodes.has(item.select) ? choose(item.select) : post("select", { nodeId: item.select })); value.append(button); }
         else if (!item.link) value.textContent = displayValue(item);
@@ -2002,27 +2107,46 @@
         if (item.context) { const tag = document.createElement("span"); tag.className = "managed-context"; tag.textContent = item.context; tag.title = item.context === "property" ? "Property: shown here because it is open" : "Field: shown here because it is open"; label.append(tag); }
         const actions = document.createElement("td"); actions.className = "property-actions";
         const toggle = item.toggle || (item.menu?.expand ? { expanded: false, label: "Expand " + item.name, run: () => post("managedExpand", item.menu.address) } : undefined);
-        if (toggle) { const button = document.createElement("button"); button.type = "button"; button.className = "property-toggle"; button.innerHTML = toggle.expanded ? ROW_ICONS.chevronDown : ROW_ICONS.chevronRight; button.setAttribute("aria-expanded", String(toggle.expanded)); button.setAttribute("aria-label", toggle.label); button.title = toggle.label; button.addEventListener("click", (event) => { event.stopPropagation(); toggle.run(); }); toggleSlot.append(button); }
+        if (toggle) { const button = document.createElement("button"); button.type = "button"; button.className = "property-toggle"; if (item.options) button.dataset.part = "toggle"; button.innerHTML = toggle.expanded ? ROW_ICONS.chevronDown : ROW_ICONS.chevronRight; button.setAttribute("aria-expanded", String(toggle.expanded)); button.setAttribute("aria-label", toggle.label); button.title = toggle.label; button.addEventListener("click", (event) => { event.stopPropagation(); toggle.run(); }); toggleSlot.append(button); }
         if (pinnable(name, item)) { const pinned = basicSet.has(key); pinSlot.append(basicPin(item.name, key, pinned)); row.classList.toggle("in-basic", pinned); }
         if (item.action) actions.append(item.action());
-        else if (item.invoke || item.menu?.read) {
-          const button = document.createElement("button"), icon = document.createElement("span");
-          const invoke = item.invoke, label = invoke ? (item.input ? "Enter\u2026" : "Invoke\u2026") : "Read again";
-          button.type = "button"; button.className = invoke ? "icon-button secondary row-action-button" : "row-action-button read-again"; button.setAttribute("aria-label", label); button.title = invoke && !invoke.enabled ? invoke.reason : label;
-          button.disabled = !!invoke && !invoke.enabled;
-          if (invoke) { icon.className = "codicon codicon-play"; icon.setAttribute("aria-hidden", "true"); button.append(icon); } else button.innerHTML = ROW_ICONS.refresh;
+        else if (item.invoke) {
+          const button = document.createElement("button"), { enabled, busy, reason, title, label } = item.invoke;
+          button.type = "button"; button.className = "row-action-button run-button"; button.dataset.part = "run"; button.innerHTML = ROW_ICONS.play;
+          button.setAttribute("aria-label", label); button.title = enabled ? title : reason; button.disabled = !enabled;
+          // Not disabled while something runs: the button would lose the focus.
+          if (busy) button.setAttribute("aria-disabled", "true");
+          button.addEventListener("click", (event) => { event.stopPropagation(); if (!busy) item.options.run(); });
+          actions.append(button);
+        } else if (item.menu?.read) {
+          const button = document.createElement("button");
+          button.type = "button"; button.className = "row-action-button read-again"; button.setAttribute("aria-label", "Read again"); button.title = "Read again"; button.innerHTML = ROW_ICONS.refresh;
           let pointerPlace;
-          if (!invoke) button.addEventListener("pointerdown", (event) => { pointerPlace = readerPlace(); event.preventDefault(); });
-          button.addEventListener("click", (event) => { event.stopPropagation(); if (invoke) invoke.open(); else { pendingReadPlace = pointerPlace || readerPlace(); keepReaderPlace(pendingReadPlace); pointerPlace = undefined; post("managedRead", item.menu.address); } }); actions.append(button);
+          button.addEventListener("pointerdown", (event) => { pointerPlace = readerPlace(); event.preventDefault(); });
+          button.addEventListener("click", (event) => { event.stopPropagation(); pendingReadPlace = pointerPlace || readerPlace(); keepReaderPlace(pendingReadPlace); pointerPlace = undefined; post("managedRead", item.menu.address); }); actions.append(button);
         }
         row.tabIndex = 0;
         if (item.link) { th.colSpan = 2; row.append(th, value); } else row.append(th, value, actions); body.append(row); count++;
-        for (const extra of item.after?.() || []) body.append(extra);
+        if (item.options) {
+          const extras = optionRows(item.options);
+          row.dataset.options = item.options.key; row.classList.toggle("has-options", extras.length > 0); row.classList.toggle("options-open", !!optionForms.get(item.options.key)?.open);
+          for (const extra of extras) { extra.style.setProperty("--option-depth", depth - 1); body.append(extra); }
+        }
       }
     };
-    if (sidebarTab === "methods") {
+    if (actionsShown) {
+      requestActions();
+      const listed = liveActions?.actions;
+      for (const { name, actions } of listed?.groups || []) group(name, actions.map((action) => actionItem(listed, action)).filter(Boolean));
+      empty.textContent = tutorialView ? "Actions aren't available in the guided tour."
+        : !selectedProperties ? "Select an element to see what you can do with it."
+        : selectedProperties.process ? "Select an object in a window to see what you can do with it."
+        : liveActions?.reason ? liveActions.reason
+        : !listed ? "Loading actions\u2026"
+        : query ? "No matching actions." : "Nothing can be done with this object.";
+    }
+    else if (sidebarTab === "methods") {
       const methods = managedSnapshot?.methods;
-      if (invokeForm && !invokeForm.read && !(methods?.items || []).some((method) => method.key === invokeForm.key)) invokeForm = undefined;
       const items = (methods?.items || []).map((method) => methodItem(method, methods));
       for (const [isStatic, heading] of [[false, "Instance methods"], [true, "Static methods"]]) group(heading, items.filter((_, index) => !!methods.items[index].isStatic === isStatic));
       if (!managedSnapshot?.object) empty.textContent = "Select an element to see its methods.";
@@ -2153,9 +2277,10 @@
     layoutStickyParents();
     keepReaderPlace(place);
     layoutStickyParents();
-    if (focusedKey !== undefined) rowByKey(focusedKey)?.focus({ preventScroll: true });
-    const refocused = formFocus?.id ? element(formFocus.id) : undefined;
-    if (refocused) { refocused.focus({ preventScroll: true }); if (formFocus.caret) try { refocused.setSelectionRange(...formFocus.caret); } catch { /* not a text field */ } }
+    openedOptions = undefined;
+    if (focusedKey !== undefined) { const row = rowByKey(focusedKey); ((focusedPart && row?.querySelector(`[data-part="${focusedPart}"]`)) || row)?.focus({ preventScroll: true }); }
+    const refocused = optionFocus && optionPart(optionFocus.key, focusedPart);
+    if (refocused) { refocused.focus({ preventScroll: true }); if (optionFocus.caret) try { refocused.setSelectionRange(...optionFocus.caret); } catch { /* not a text field */ } }
     if (sidebarTab !== "methods" && managedSnapshot?.page && !managedSnapshot.page.complete && managedSnapshot.page.nextToken) {
       const more = document.createElement("tr"), cell = document.createElement("td"); cell.colSpan = 3;
       cell.append(managedButton("Load more managed members", () => post("managedLoadMore", { group: sidebarTab === "fields" ? "CLR fields" : "CLR properties" }))); more.append(cell); body.append(more);
@@ -2213,8 +2338,8 @@
     });
     return flatten(root ? root.rows : managedSnapshot?.rows, root?.scope);
   }
-  sidebarTabs.forEach((button) => button.addEventListener("click", () => { const previous = sidebarTab; sidebarTab = button.dataset.sidebarTab; if (sidebarTab === "methods" && previous !== "methods") post("managedMethods", { action: "activate" }); else if (previous === "methods" && sidebarTab !== "methods") post("managedMethods", { action: "deactivate" }); renderSidebar(); requestStandardLocator(); }));
-  sidebarSearch.addEventListener("input", renderSidebar);
+  sidebarTabs.forEach((button) => button.addEventListener("click", () => { changeList(() => { sidebarTab = button.dataset.sidebarTab; }); requestStandardLocator(); }));
+  sidebarSearch.addEventListener("input", () => renderSidebar());
   element("sidebar-reset-basic").addEventListener("click", () => {
     basicProperties = [...basicDefaults];
     renderSidebar();
@@ -2230,7 +2355,7 @@
   const clearProperties = () => {
     currentProperties = undefined;
     selectedProperties = undefined;
-    invokeForm = undefined; inputSelection = undefined; inputDrafts.clear(); inputResults.clear();
+    inputSelection = undefined; resetOptions();
     standardLocatorRequested = undefined;
     propertiesNodeId = undefined;
     expandedProperties.clear(); expandedManaged.clear(); requestedManaged.clear(); expandedBindings.clear(); expandedStyling.clear();
@@ -2336,6 +2461,19 @@
     filter();
     if (open && entry.loaded) revealLabels([...entry.children.querySelectorAll(":scope > li > .node")]);
   };
+  // What is connected to the inspector in each process, by process id: the number left of its PID.
+  let inspectorUse = {};
+  const renderInspectorUse = (row, processId) => {
+    const count = row.querySelector(".session-count");
+    if (!count) return;
+    const use = inspectorUse[processId];
+    count.hidden = !use;
+    count.lastElementChild.textContent = use?.text ?? "";
+    count.title = use?.tooltip ?? "";
+    // The row has a name of its own, which would hide the number from a screen reader.
+    if (use) row.setAttribute("aria-description", use.label);
+    else row.removeAttribute("aria-description");
+  };
   const renderNodes = (parent, values, append = false) => {
     if (!append) {
       for (const row of parent.querySelectorAll(".node")) nodes.delete(row.dataset.nodeId);
@@ -2399,6 +2537,7 @@
       const icon = document.createElement("span");
       setIcon(icon, node.info.controlType, node.identity?.type?.split(/[.+]/).pop());
       const text = document.createElement("span");
+      text.className = "tree-name";
       text.textContent = name;
       label.append(icon, text);
       const badge = document.createElement("span");
@@ -2406,7 +2545,9 @@
       badge.textContent = WtkTreeLabels.badgeFor(node, parent.id === "tree");
       badge.title = badge.textContent + " object";
       badge.setAttribute("aria-label", badge.title);
-      if (node.info.controlType !== "Process") label.append(badge);
+      // The label already names the technology of an object: WPFObject, WinFormsObject, UIAObject.
+      const named = { WPFObject: "WPF", WindowNode: "WPF", WinFormsObject: "WinForms", UIAObject: "UIA" }[WtkTreeLabels.kind(node)];
+      if (node.info.controlType !== "Process" && badge.textContent !== named) label.append(badge);
       if (selectedApp || companionApp) {
         const marker = document.createElement("span");
         marker.className = "app-marker codicon codicon-" + (selectedApp ? "pass" : "link");
@@ -2423,7 +2564,18 @@
       const metadata = document.createElement("span");
       metadata.className = "metadata";
       metadata.textContent = node.info.controlType === "Process" ? "PID " + node.info.processId : node.info.controlType;
-      row.append(toggle, label, metadata);
+      row.append(toggle, label);
+      if (node.info.controlType === "Process") {
+        const count = document.createElement("span");
+        count.className = "session-count";
+        const plug = document.createElement("span");
+        plug.className = "codicon codicon-plug";
+        plug.setAttribute("aria-hidden", "true");
+        count.append(plug, document.createElement("span"));
+        row.append(count);
+        renderInspectorUse(row, node.info.processId);
+      }
+      row.append(metadata);
 
       const children = document.createElement("ul");
       children.setAttribute("role", "group");
@@ -2698,11 +2850,6 @@
     for (const entry of nodes.values()) entry.open = false;
     filter();
   });
-  element("bring-front").addEventListener("click", () => {
-    bringToFront = !bringToFront;
-    renderBringToFront();
-    post("bringToFront", { enabled: bringToFront });
-  });
   element("template-parts").addEventListener("click", () => {
     templateParts = !templateParts;
     renderTemplateParts();
@@ -2722,6 +2869,12 @@
     renderParentBoxes();
     post("showParentBoxes", { enabled: parentBoxes });
   });
+  element("page-boxes").addEventListener("click", () => {
+    pageBoxes = !pageBoxes;
+    renderPageBoxes();
+    post("showPageBoxes", { enabled: pageBoxes });
+  });
+  element("page-boxes-color").addEventListener("change", (event) => post("pageBoxesColor", { color: event.target.value }));
   element("other-apps").addEventListener("click", () => {
     showOtherApps = !showOtherApps;
     vscode.setState({ ...(vscode.getState() || {}), showOtherApps });
@@ -2994,7 +3147,13 @@
       renderStatus();
       return;
     }
-    if (message.type === "selectionPending") { if (message.keep && selected && (message.previousNodeId || message.nodeId) === selected) { propertiesNodeId = message.nodeId; inputSelection = message.nodeId; focusSelected(message.nodeId); return; } heldManaged = undefined; testRecoveryPlace = undefined; if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true; clearProperties(); suggestion = undefined; detailsError = ""; detailsFailure = undefined; detailsGone = false; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderProvisional(message.nodeId); locatorState("idle"); renderHighlight(); renderStatus(); return; }
+    if (message.type === "selectionPending") { if (message.keep && selected && (message.previousNodeId || message.nodeId) === selected) { if (liveActions) Object.assign(liveActions, { nodeId: message.nodeId, stale: true }); propertiesNodeId = message.nodeId; inputSelection = message.nodeId; focusSelected(message.nodeId); return; } heldManaged = undefined; testRecoveryPlace = undefined; if (propertiesView && !tutorialView) loadingPreview(); else element("object-preview").hidden = true; element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true; clearProperties(); suggestion = undefined; detailsError = ""; detailsFailure = undefined; detailsGone = false; focusSelected(message.nodeId); hasDetails = false; selecting = true; renderProvisional(message.nodeId); locatorState("idle"); renderHighlight(); renderStatus(); return; }
+    if (message.type === "liveActions") {
+      if (message.nodeId === propertiesNodeId) { liveActions = message; renderSidebar(); }
+      return;
+    }
+    if (message.type === "liveActResult") { finishAction(message); return; }
+    if (message.type === "dropTarget") { finishDropPick(message); return; }
     if (message.type === "progress") {
       if (!message.done && message.completed === 0 && message.target === "tree")
         element("enumeration-status").hidden = true;
@@ -3003,6 +3162,7 @@
       if (message.tutorial) element("object-preview").hidden = true;
       if (!!message.tutorial !== !!tutorialView) {
         tasks.clear();
+        liveRun = undefined; // its result does not come through the tour
         selecting = false;
         treeError = "";
         detailsError = "";
@@ -3016,12 +3176,18 @@
       element("pick").classList.toggle("tour-lit", message.tutorial ? message.tutorial.spyTarget === "pick" : !!message.spyLit);
       renderTutorial(message.tutorial);
       applyOwner();
+    } else if (message.type === "inspectorUse") {
+      inspectorUse = message.processes;
+      for (const entry of nodes.values()) if (entry.root) renderInspectorUse(entry.row, entry.node.info.processId);
     } else if (message.type === "rootIcons") {
       rootIcons = message.icons;
       for (const entry of nodes.values()) rootIcon(entry);
       selectionIcon(selected);
     } else if (message.type === "parentBoxes") {
       showBoxColors(message.boxes);
+    } else if (message.type === "pageBoxes") {
+      openPages = message.pageBoxes;
+      renderPageBoxes();
     } else if (message.type === "state") {
       appState = message;
       updateCounts();
@@ -3029,14 +3195,16 @@
       if (typeof message.treeWidth === "number") restoreTreeWidth(message.treeWidth);
       if (typeof message.showOtherApps === "boolean")
         showOtherApps = message.showOtherApps;
-      if (typeof message.bringToFront === "boolean")
-        bringToFront = message.bringToFront;
       if (typeof message.showTemplateParts === "boolean" && message.showTemplateParts !== templateParts) {
         templateParts = message.showTemplateParts;
         relabelAll();
       }
       if (typeof message.showParentBoxes === "boolean")
         parentBoxes = message.showParentBoxes;
+      if (typeof message.showPageBoxes === "boolean")
+        pageBoxes = message.showPageBoxes;
+      if (message.pageBoxesColor) element("page-boxes-color").value = message.pageBoxesColor;
+      openPages = message.pageBoxes;
       picking = message.picking;
       element("pick-label").textContent = picking
         ? "Stop picking"
@@ -3247,7 +3415,8 @@
       if (message.nodeId !== selected) return;
       // The list below is already usable; this only says the rest is still being read.
       const status = element("properties-view-status");
-      if (message.loading) { status.dataset.tone = ""; status.textContent = LOADING_ALL; status.hidden = false; }
+      // The actions don't wait for this, and a line that comes and goes would move their buttons under the pointer.
+      if (message.loading) { if (sidebarTab === "methods" && methodsList === "actions") return; status.dataset.tone = ""; status.textContent = LOADING_ALL; status.hidden = false; }
       else if (status.textContent === LOADING_ALL) { status.textContent = ""; status.hidden = true; }
       renderStatus();
     } else if (message.type === "allProperties") {
@@ -3277,7 +3446,9 @@
       else loadingPreview();
       // What was open belongs to the object it was opened on; picking another starts closed.
       if (message.nodeId !== propertiesNodeId) { expandedProperties.clear(); expandedManaged.clear(); requestedManaged.clear(); expandedBindings.clear(); expandedStyling.clear(); }
-      if (inputSelection !== message.nodeId) { inputSelection = message.nodeId; inputDrafts.clear(); inputResults.clear(); invokeForm = undefined; }
+      if (inputSelection !== message.nodeId) { inputSelection = message.nodeId; resetOptions(); }
+      // Read afresh: the tree may have been reloaded, or the package upgraded.
+      if (liveActions) liveActions.stale = true;
       if (message.nodeId !== propertiesNodeId) renderDefinitions({ state: "loading" });
       propertiesNodeId = message.nodeId;
       revealNote = message.revealNote || "";
