@@ -142,6 +142,18 @@ def _unmet(message: str, element: TargetElement) -> ActionError:
     return error
 
 
+def can_reach_view(element: TargetElement) -> bool:
+    """Whether an action can scroll ``element``, which is off screen, into view by itself."""
+    __tracebackhide__ = True
+    return (
+        patterns.has_pattern(element, "ScrollItem")
+        or (
+            not isinstance(element, WpfElement) and patterns.has_pattern(element, "VirtualizedItem")
+        )
+        or actions.scrolls_through_agent(element)
+    )
+
+
 def reveal_unmet(
     record: runtime.StepRecord,
     secret: bool,
@@ -1417,14 +1429,7 @@ class BoundControl(_BoundBase):
                         "strict",
                         element,
                     )
-                if element.is_offscreen and not (
-                    patterns.has_pattern(element, "ScrollItem")
-                    or (
-                        not isinstance(element, WpfElement)
-                        and patterns.has_pattern(element, "VirtualizedItem")
-                    )
-                    or actions.scrolls_through_agent(element)
-                ):
+                if element.is_offscreen and not can_reach_view(element):
                     if strict:
                         unmet[0] = "to be visible"
                         return None

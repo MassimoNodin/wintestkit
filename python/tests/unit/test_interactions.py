@@ -29,6 +29,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     batches: list[int] = []
     monkeypatch.setattr(input, "_send", lambda events: batches.append(len(events)))
     monkeypatch.setattr(input.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(input.win32, "await_answer", lambda hwnd, timeout: True)
     return batches
 
 

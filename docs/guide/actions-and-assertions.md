@@ -17,7 +17,7 @@ generic actions; a
 | `middle_click(x=None, y=None, modifiers=None)` | Middle mouse click | every element |
 | `drag_to(target, source_offset=None, target_offset=None, button="left", modifiers=None)` / `drag_by(dx, dy, source_offset=None, button="left", modifiers=None)` | Drag to an element or window / by pixels | every element |
 | `drag(x, y, dx, dy, button="left", modifiers=None)` | Drag from the point `x`, `y` of the element by `dx`, `dy` pixels | every element |
-| `scroll(clicks, x=None, y=None, horizontal=False)` | Turn the mouse wheel | every element |
+| `scroll(clicks, x=None, y=None, horizontal=False)` | Turn the mouse wheel, one click at a time | every element |
 | `open_context_menu(mode=None)` | Open and return a context menu | every element |
 | `hover()` | Move the mouse over the element | every element |
 | `type(text, clear=True, keys=False)` | Enter text: set through the Value pattern when possible, otherwise typed on the keyboard. `clear=False` appends; `keys=True` always types key by key | `TextBox` |
@@ -33,7 +33,7 @@ generic actions; a
 | `set_date(value, mode=None)` | Set a `datetime.date` | `DatePicker` |
 | `click_button(name, mode=None)` | Click a toolbar button by name or automation ID, or regex | `ToolBar` |
 | `focus()` | Give the element keyboard focus | every element |
-| `scroll_into_view()` | Scroll a list or grid item into view | every element |
+| `scroll_into_view()` | Scroll a list or grid item, or any WPF control in a scrolling container, into view | every element |
 | `activate()` / `close()` | Bring the window that holds the element to the foreground / ask it to close | every element (windows have their own) |
 | `refresh()` | Look the element up again and return it | every element and window |
 | `width` / `height` / `rect` | The current size and bounds in physical pixels, to compute offsets | every element and window |
@@ -54,6 +54,9 @@ as `"Ctrl+Shift"`. `click` accepts `left`, `right` or `middle`; a position, modi
 button forces mouse input even in pattern mode. Double, right and middle clicks always use mouse input.
 Drag offsets are `(x, y)` pairs; drags move in steps across the system drag threshold and release
 the button and modifiers even on failure. Wheel clicks are positive for up, or right when horizontal.
+Each one scrolls as far as one click of a real wheel: `scroll(-3)` scrolls a WPF list three steps.
+When a scrolling container hides part of an element, the click without an offset goes to the middle of
+the part that shows. An offset in the hidden part is scrolled to, or fails when that isn't possible.
 Mouse input may target the app's owned popups as well as its window, but rejects unrelated windows.
 
 ### Windows
@@ -169,7 +172,9 @@ On WPF, supported waits use agent-side events to recheck conditions; other cases
 
 With the default `actionability: strict`, every action waits, up to its timeout, until the element
 exists, is enabled and is visible, and a mouse action also waits for it to stop moving. Off-screen
-items in a scrolling container are scrolled into view first. An element that is still hidden after
+items in a scrolling container are scrolled into view first. Without the inspector, a mouse action
+does that for every WPF control: UI Automation reports a WPF control that is scrolled out of view as on
+screen, so WinTestKit compares its place with the container's. An element that is still hidden after
 that is waited for too: a drop-down entry while its popup slides open, or an item the layout
 hasn't caught up with. All of this happens before any input is sent, so the action itself runs once
 and a failure means the condition never held:

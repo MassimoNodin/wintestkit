@@ -115,6 +115,8 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "inspect.colorPageBoxes": ({"color"}, set()),
     "inspect.hidePageBoxes": (set(), set()),
     "inspect.preview": ({"nodeId"}, set()),
+    "inspect.actions": ({"nodeId"}, set()),
+    "inspect.act": ({"nodeId", "action", "arguments"}, set()),
     "suggest.locator": ({"nodeId"}, set()),
     "inspect.definitions": ({"nodeId"}, set()),
     "inspect.coverage": ({"nodeIds"}, set()),
@@ -761,7 +763,8 @@ class Server:
                         raise RpcError(-32602, "invalid params")
                     continue
                 if not isinstance(value, dict):
-                    raise RpcError(-32602, "flow arguments must be an object")
+                    of = "action" if method == "inspect.act" else "flow"
+                    raise RpcError(-32602, f"{of} arguments must be an object")
             elif key == "overrides":
                 if not isinstance(value, dict):
                     raise RpcError(-32602, "overrides must map paths to source strings")
@@ -901,6 +904,8 @@ class Server:
                 "inspect.highlight",
                 "inspect.showParents",
                 "inspect.preview",
+                "inspect.actions",
+                "inspect.act",
                 "spy.repick",
             } and is_stale(exc):
                 title = "This element is gone (its window may have closed)."
@@ -1383,6 +1388,51 @@ class Server:
         if node is None or not node.is_alive():
             raise RpcError(-32005, "unknown node id")
         return cast("UIAElement", node.as_live())
+
+    def _live_node(self, node_id: str) -> TargetElement | None:
+        """The object behind a node id, read afresh; ``None`` when it is gone."""
+        with self._node_lock:
+            node = self.nodes.get(node_id)
+            if node is not None:
+                self.nodes.move_to_end(node_id)
+        return node.as_live() if node is not None and node.is_alive() else None
+
+    def _live_actions(self, node_id: str) -> dict[str, Any]:
+        """What the user can do with an object, for ``inspect.actions``."""
+        from wintestkit import live_actions, runtime
+
+        if node_id.startswith("process:"):
+            return {"type": "Process", "groups": []}
+        element = self._live_node(node_id)
+        if element is None:
+            raise RpcError(-32005, "unknown node id")
+        assert self.cfg is not None
+        with runtime.config_scope(self.cfg):
+            return live_actions.describe(element)
+
+    def _perform_action(self, node_id: str, action: str, arguments: Any) -> dict[str, Any]:
+        """Perform an action on an object as a test would, for ``inspect.act``."""
+        from wintestkit import live_actions, runtime
+        from wintestkit.live import generations
+
+        element = self._live_node(node_id)
+        if element is None:
+            raise RpcError(-32005, "unknown node id")
+        assert self.cfg is not None
+        try:
+            with runtime.config_scope(self.cfg):
+                outcome = live_actions.perform(
+                    element, action, cast("dict[str, Any]", arguments), self._live_node
+                )
+        except live_actions.InvalidArguments as error:
+            # Something the user entered: the Spy shows why, like any other failed action.
+            outcome = live_actions.Outcome(0, str(error), acted=False)
+        if outcome.acted:
+            app = self._app(False)
+            if app is not None:
+                # The action drove the app: references made before it must not resolve any more.
+                generations.record_app_navigation(app)
+        return outcome.to_dict()
 
     def _release_tree_node(self, node: TargetElement) -> None:
         from wintestkit.backends.element import WpfElement
@@ -3307,12 +3357,14 @@ class Server:
                 # pageBoxes: inspect.showPageBoxes, inspect.colorPageBoxes, inspect.hidePageBoxes,
                 # inspect.pageBoxOpened.
                 # inspectorSessions: inspect.sessions.
+                # liveActions: inspect.actions, inspect.act.
                 "capabilities": {
                     "managedInspector": managed_available,
                     "spyScope": True,
                     "parentBoxes": True,
                     "pageBoxes": True,
                     "inspectorSessions": True,
+                    "liveActions": True,
                 },
             }
         if self.cfg is None or self.loader is None:
@@ -3881,6 +3933,10 @@ class Server:
                     params.get("pageToken"),
                     params["nodeId"],
                 )
+        if method == "inspect.actions":
+            return self._live_actions(params["nodeId"])
+        if method == "inspect.act":
+            return self._perform_action(params["nodeId"], params["action"], params["arguments"])
         from wintestkit.backends.element import WpfElement
 
         with self._node_lock:

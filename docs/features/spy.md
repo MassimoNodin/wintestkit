@@ -17,6 +17,8 @@ custom-drawn control, its live picture, and the value of its `Stage`.*
 - **Reuse what you have.** An object that your pages already define carries a small Python logo. Hover over it to see
   the name, such as `OrdersPage.progress`.
 - **Read the real values.** Properties, fields and methods of the .NET object, its bindings, and a live picture.
+- **Try an action before you write it.** Click, type into or drag the selected control from Properties, the way a test
+  would.
 
 ## How to pick a control and add it to a page
 
@@ -41,6 +43,17 @@ expect(page.progress).to_have_property("Stage", "Packing")
 
 Rows you need often can be pinned: point at a row and click the pin to its left. **Show all properties** switches
 between your pinned rows and everything.
+
+## How to try an action on a control
+
+1. Select the control and open **Methods** in **WinTestKit Properties**. It lists the actions a test can use on that
+   kind of control, such as `click`, `type` or `select`.
+2. Click the play button of an action. It happens in your application at once.
+3. To aim a click, hold keys or enter a value, open the arrow to the left of the action first. An action that can't
+   run without a value, such as `type…`, opens its options by itself.
+
+The line under the action says what happened, or why nothing was sent, for example because the control is disabled.
+**.NET methods**, above the list, shows the methods of the control's own .NET type instead.
 
 ## How to see where a control is already defined
 
@@ -70,6 +83,7 @@ Hold **Ctrl** and click a control to print a declaration you can paste into a pa
 
 - Finding a locator that is unique can take 20 seconds or more in a large application, so it only starts when you ask.
 - Reading properties runs your application's own code. The Spy asks before it does that.
+- Actions are real: they move your mouse, and `close` closes the window. The Spy does not ask first.
 - Several VS Code windows and test runs can look at the same application at once. The plug beside the process shows how
   many are connected, such as `1/4`.
 

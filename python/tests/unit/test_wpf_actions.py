@@ -167,6 +167,26 @@ def test_selection_names_are_individual_reads(target):
     assert actions.selected_items(el) == ["a,b", "c\nd"]
 
 
+def test_selected_grid_rows_are_checked_by_their_cells(target, monkeypatch):
+    client, el = target
+    # The object tree names the row after its data object, such as a record or an anonymous type.
+    client.values.update(
+        supported_patterns="Selection", selection_count=1, selection_name_0="{ Name = First }"
+    )
+    client.values["control_type"] = "DataGrid"
+    peer = SimpleNamespace(control_type="DataGrid", name="grid")
+    row = SimpleNamespace(element=SimpleNamespace(runtime_id="1"), text="First One")
+    monkeypatch.setattr(actions, "uia_of", lambda element: peer)
+    monkeypatch.setattr(actions.patterns, "grid_size", lambda element: (1, 2))
+    monkeypatch.setattr(actions, "grid_data_rows", lambda element: [row])
+    monkeypatch.setattr(actions, "_grid_selection", lambda element, rows: {"1": [row.element]})
+    actions._verify_selection(el, actions.Counter(["First One"]), 0)
+    with pytest.raises(ActionError, match="selected \\['First One'\\], expected \\['Other'\\]"):
+        actions._verify_selection(el, actions.Counter(["Other"]), 0)
+    client.values.update(control_type="List", selection_name_0="Red")
+    actions._verify_selection(el, actions.Counter(["Red"]), 0)
+
+
 @pytest.mark.parametrize("code", ["timeout", "objectStale"])
 @pytest.mark.parametrize("read", [False, True])
 def test_action_errors_map_consistently(target, code, read):
@@ -470,6 +490,25 @@ def test_mouse_uses_agent_point_for_clipped_element(mouse):
     )
     actions.click(el, mode="mouse")
     assert events[0][:2] == (25, 35)
+
+
+@pytest.mark.parametrize(("offset", "sent"), [((5, 30), True), ((5, 5), False)])
+def test_a_position_in_the_clipped_part_is_refused(mouse, offset, sent):
+    from dataclasses import replace
+
+    from wintestkit.inspector.models import Rect
+
+    client, el, state, events = mouse
+    client.state_get = lambda *args, **kwargs: replace(
+        state, clipped=True, visible_bounds=Rect(10, 40, 100, 20)
+    )
+    if sent:
+        actions.click(el, mode="mouse", offset=offset)
+        assert events[0][:2] == (15, 50)
+        return
+    with pytest.raises(ActionError, match="that part of it is out of view"):
+        actions.click(el, mode="mouse", offset=offset)
+    assert events == []
 
 
 def test_mouse_scrolls_offscreen_before_click(mouse):

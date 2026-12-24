@@ -268,10 +268,10 @@ def test_a_ctrl_click_in_a_box_opens_it_and_other_clicks_reach_the_application(
     drawn = overlay.draw_boxes(levels, target, anchor, 2, page_color="#FF0000")
     opened: list[tuple[str, ...]] = []
 
-    def send(message: int, x: int = mouse[0], y: int = mouse[1]) -> bool:
+    def send(message: int, x: int = mouse[0], y: int = mouse[1], injected: bool = False) -> bool:
         """Whether the hook kept the event from the application."""
         event = win32.MSLLHOOKSTRUCT()
-        event.pt.x, event.pt.y = x, y
+        event.pt.x, event.pt.y, event.flags = x, y, int(injected)
         return boxes._mouse_event(0, message, ctypes.addressof(event)) == 1
 
     press, release, move = 0x0201, 0x0202, 0x0200
@@ -282,6 +282,9 @@ def test_a_ctrl_click_in_a_box_opens_it_and_other_clicks_reach_the_application(
         down.add(win32.VK_CONTROL)
         wait_until(lambda: installed == [1])
         assert not send(move) and not send(release)
+        assert not send(
+            press, injected=True
+        )  # a test or an action of the Spy clicks the application
         assert send(press)
         assert opened == [("Login.ok",)]
         down.clear()
@@ -323,7 +326,8 @@ def test_boxes_are_above_a_window_that_is_always_on_top(window: int) -> None:
         win32.SetWindowPos(window, win32.HWND_NOTOPMOST, 0, 0, 0, 0, keep_place)
         style = lambda: int(win32.GetWindowLongW(boxes.hwnd, win32.GWL_EXSTYLE))  # noqa: E731
         wait_until(lambda: not style() & win32.WS_EX_TOPMOST)
-        assert int(win32.GetWindow(window, win32.GW_HWNDPREV) or 0) == boxes.hwnd
+        # They leave the topmost windows first and then go to their place.
+        wait_until(lambda: int(win32.GetWindow(window, win32.GW_HWNDPREV) or 0) == boxes.hwnd)
 
 
 def test_every_settled_move_is_reported_until_the_boxes_are_drawn_again(window: int) -> None:

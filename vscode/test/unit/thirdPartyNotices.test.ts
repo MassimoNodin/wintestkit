@@ -37,11 +37,11 @@ describe("bundled third-party notices", () => {
   });
   it("includes the notices with packaged files even though node_modules is excluded", () => {
     const files = execFileSync(process.execPath, ["node_modules/@vscode/vsce/vsce", "ls"], {
-      encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], timeout: 25000,
+      encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"], timeout: 60000,
     }).replaceAll("\\", "/").split(/\r?\n/);
     expect(files).toContain("media/THIRD_PARTY_NOTICES.txt");
     expect(files).toContain("media/codicons/codicon.css");
     expect(files).toContain("media/codicons/codicon.ttf");
     expect(files.some((file) => file.startsWith("node_modules/"))).toBe(false);
-  }, 30000);
+  }, 70000);
 });

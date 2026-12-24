@@ -331,7 +331,7 @@ after an error. Each has a counterpart; the ones that read like the old call are
 | `ClickItem(name)` on a combo box | `combo.select("name")` (a name, a 0-based index or a regex) |
 | `SetText(text)` | `textbox.type(text)`: replaces the text, through the Value pattern when possible |
 | `Drag(x, y, dx, dy, Shift)` | `el.drag(x, y, dx, dy, modifiers="Shift")`: from the point by the delta; `-1` is the centre. `drag_to(target)` drags to another element |
-| `MouseWheel(n)` | `el.scroll(n)` (`x=`, `y=` to choose the point; positive is up). Check the sign of the migrated calls once against the application |
+| `MouseWheel(n)` | `el.scroll(n)` (`x=`, `y=` to choose the point; positive is up; `n` clicks scroll `n` steps). Check the sign of the migrated calls once against the application |
 | `Activate()` | `el.activate()` for the window that holds the element (a window node, a control) and `window.activate()` |
 | `Close()` | `el.close()` / `window.close()`; the request is posted and the call returns, so wait for the window to go with `expect(win).not_.to_exist()` |
 | `Refresh()` | `el.refresh()`: looks the element up again and returns it. Bound elements never cache, so this is rarely needed |
