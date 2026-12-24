@@ -16,7 +16,7 @@ from referencing import Registry, Resource
 from wintestkit import runtime
 from wintestkit.backends.element import WpfElement
 from wintestkit.config import load_config
-from wintestkit.errors import InspectorUnavailableError, NoUiaPeerError
+from wintestkit.errors import InspectorError, InspectorUnavailableError, NoUiaPeerError
 from wintestkit.inspector import payload, probe
 from wintestkit.inspector.client import HitTestResult
 from wintestkit.inspector.handouts import attach, object_refs, owner_of
@@ -1170,12 +1170,212 @@ def test_wpf_coverage_definitions_and_suggestion(
         lambda element, app, **kwargs: SimpleNamespace(to_dict=lambda: {"code": "ok"}),
     )
     coverage = request(server, output, "inspect.coverage", {"nodeIds": ["wpf-node"]})["result"]
-    assert ("wpf-node" in coverage["covered"]) is mapped
+    assert "wpf-node" in coverage["covered"]
     definitions = request(server, output, "inspect.definitions", {"nodeId": "wpf-node"})["result"]
-    assert bool(definitions["definitions"]) is mapped
+    assert definitions["definitions"] == ["1.2"]
     suggestion = request(server, output, "suggest.locator", {"nodeId": "wpf-node"})
     assert suggestion["result"]["code"] == "ok"
     node.forget_release()
+
+
+class ObjectsClient(FakeClient):
+    """Inspected objects by id: the UI Automation id the inspector has for each, and its x:Name."""
+
+    def __init__(self, objects: dict[str, tuple[tuple[int, ...] | None, str]]) -> None:
+        super().__init__()
+        self.objects = objects
+
+    def state_get(self, ref: ObjectRef, **kwargs: Any) -> Any:
+        return SimpleNamespace(
+            bounds=None,
+            window_handle=7,
+            uia_runtime_id=self.objects[ref.object_id][0],
+            enabled=True,
+            offscreen=False,
+            focused=False,
+        )
+
+    def read(self, object_id: str, generation: int, paths: Any, **kwargs: Any) -> Any:
+        self.calls.append(("read", (object_id, generation, paths)))
+        if object_id not in self.objects:
+            raise InspectorError("The object is gone", code="objectStale")
+        name = self.objects[object_id][1]
+        return (
+            tuple(
+                PathValue(
+                    path,
+                    Value(
+                        "ok", "string", "String", "String", name if path[0].name == "Name" else ""
+                    ),
+                )
+                for path in paths
+            ),
+            "read",
+        )
+
+    def identity_reads(self) -> list[str]:
+        """The objects whose UI Automation properties were asked for, in order."""
+        return [
+            what[0] for call, what in self.calls if call == "read" and what[2][0][0].kind == "uia"
+        ]
+
+
+def _object_rows(server: Any, client: ObjectsClient, *object_ids: str) -> list[str]:
+    """Rows of the Spy tree for these objects, with the ids that the tree gives them."""
+    from wintestkit.uia.element import ElementInfo
+
+    rows = []
+    for object_id in object_ids:
+        ref = ObjectRef("session", object_id, 1, TYPE, "dispatcher")
+        node_id = _managed_node_id(ref)
+        server.nodes[node_id] = WpfElement(client, ref, 42)
+        server.node_infos[node_id] = ElementInfo(
+            "", "", "Row", "Test.Row", "WPF", 42, None, True, False, False, node_id
+        )
+        rows.append(node_id)
+    return rows
+
+
+@pytest.fixture
+def unmapped_objects(managed_server: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A server with a page that defines ``target``, in an app where UI Automation finds nothing.
+
+    The definitions are looked up for real; only the search in the application is replaced.
+    """
+    from wintestkit import coverage
+
+    server, output, _ = managed_server
+    (tmp_path / "page.py").write_text(
+        "from wintestkit import Element, Page, Window\n\n\n"
+        "class MainPage(Page):\n"
+        '    window = Window("Name", "Demo")\n'
+        '    target = Element("WPFControlName", "Target")\n',
+        encoding="utf-8",
+    )
+    client = ObjectsClient({"target": (None, "Target"), "other": (None, "Other")})
+    monkeypatch.setattr(runtime, "managed_client_for", lambda *args, **kwargs: client)
+    monkeypatch.setattr(server, "_app", lambda *args: SimpleNamespace(pids=[42]))
+    monkeypatch.setattr(coverage.Coverage, "_ui_epoch", staticmethod(lambda app: ()))
+    monkeypatch.setattr("wintestkit.backends.mapping.map_runtime_ids", lambda groups: {})
+    monkeypatch.setattr("wintestkit.backends.element.map_runtime_ids", lambda groups: {})
+
+    def resolve_binding(app: Any, binding: Any) -> tuple[Any, ...]:
+        assert binding.page_path == "MainPage.target"
+        # Another wrapper than the row's, as every search returns.
+        return (WpfElement(client, ObjectRef("session", "target", 1, TYPE, "dispatcher"), 42),)
+
+    monkeypatch.setattr(coverage, "resolve_binding", resolve_binding)
+    return server, output, client
+
+
+@pytest.mark.parametrize(
+    "runtime_id",
+    [
+        pytest.param((7, 42, 1), id="listed-under-another-id"),  # a hosted control, a tab
+        pytest.param(None, id="no-peer"),  # a panel
+    ],
+)
+def test_definitions_of_an_object_that_ui_automation_does_not_find(
+    unmapped_objects: Any, runtime_id: tuple[int, ...] | None
+) -> None:
+    server, output, client = unmapped_objects
+    other_id = None if runtime_id is None else (7, 42, 2)
+    client.objects = {"target": (runtime_id, "Target"), "other": (other_id, "Other")}
+    target, other = _object_rows(server, client, "target", "other")
+    found = [
+        request(server, output, "inspect.definitions", {"nodeId": row})["result"]
+        for row in (target, other)
+    ]
+    assert [[each["qualname"] for each in one["definitions"]] for one in found] == [
+        ["MainPage.target"],
+        [],
+    ]
+    coverage = request(server, output, "inspect.coverage", {"nodeIds": [target, other]})["result"]
+    assert coverage == {
+        "covered": {target: {"count": 1, "bindingCount": 1, "first": "MainPage.target"}},
+        "pending": [],
+    }
+
+
+def test_coverage_answers_for_mapped_and_unmapped_objects_together(
+    unmapped_objects: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.uia.element import ElementInfo
+
+    server, output, client = unmapped_objects
+    client.objects = {"target": (None, "Target"), "mapped": ((7, 42, 3), "Mapped")}
+    # "gone" is no longer in the application when its values are read.
+    target, mapped, gone = _object_rows(server, client, "target", "mapped", "gone")
+    server.nodes[gone]._state = SimpleNamespace(window_handle=7, uia_runtime_id=None)
+    again = "another-row-of-the-target"
+    server.nodes[again], server.node_infos[again] = server.nodes[target], server.node_infos[target]
+    info = ElementInfo("", "", "Pane", "", "WPF", 42, None, True, False, False, "7.42.3")
+    monkeypatch.setattr(
+        "wintestkit.backends.mapping.map_runtime_ids",
+        lambda groups: {(7, (7, 42, 3)): SimpleNamespace(info=lambda: info)},
+    )
+    asked: list[Any] = []
+
+    def covered_nodes(app: Any, infos: Any, *, elements: Any) -> Any:
+        asked.append((infos, elements))
+        return {"covered": {key: {"count": 1} for key in infos}, "pending": []}
+
+    monkeypatch.setattr(server, "_coverage", lambda: SimpleNamespace(covered_nodes=covered_nodes))
+    rows = [gone, target, mapped, again]
+    result = request(server, output, "inspect.coverage", {"nodeIds": rows})["result"]
+    assert set(result["covered"]) == {target, mapped, again}
+    assert result["pending"] == []
+    ((infos, elements),) = asked
+    assert set(infos) == set(elements) == {"wpf:session:target:1", "7.42.3"}
+    assert infos["7.42.3"] is info
+    assert client.identity_reads() == ["gone", "target"]  # nothing is read for the mapped one
+
+
+def test_coverage_leaves_objects_it_has_no_time_to_read_for_the_next_call(
+    unmapped_objects: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, client = unmapped_objects
+    names = [f"other{index}" for index in range(4)] + ["target"]
+    client.objects = {name: (None, name.capitalize()) for name in names}
+    rows = _object_rows(server, client, *names)
+    # No time at all: a call still reads one object, so that asking again gets to the end.
+    monkeypatch.setattr("wintestkit.coverage.DEFAULT_BUDGET_SECONDS", 0.0)
+    covered: dict[str, Any] = {}
+    pending, calls = rows, 0
+    while pending:
+        result = request(server, output, "inspect.coverage", {"nodeIds": pending})["result"]
+        assert result["pending"] == pending[1:]
+        covered |= result["covered"]
+        pending = result["pending"]
+        calls += 1
+    assert calls == len(names)
+    assert client.identity_reads() == names
+    assert list(covered) == [rows[-1]]
+
+
+def test_coverage_searches_a_window_once_for_objects_it_does_not_find(
+    unmapped_objects: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server, output, client = unmapped_objects
+    names = ["other0", "other1", "target"]
+    client.objects = {name: ((7, 42, i), name.capitalize()) for i, name in enumerate(names)}
+    rows = _object_rows(server, client, *names)
+    searches: list[Any] = []
+
+    def search(groups: Any) -> dict[Any, Any]:
+        searches.append(groups)
+        return {}
+
+    monkeypatch.setattr("wintestkit.backends.mapping.map_runtime_ids", search)
+    monkeypatch.setattr("wintestkit.coverage.DEFAULT_BUDGET_SECONDS", 0.0)
+    pending = rows
+    while pending:
+        result = request(server, output, "inspect.coverage", {"nodeIds": pending})["result"]
+        pending = result["pending"]
+    assert list(result["covered"]) == [rows[-1]]
+    again = request(server, output, "inspect.coverage", {"nodeIds": [rows[-1]]})["result"]
+    assert again["covered"] == result["covered"]
+    assert searches == [{7: [(7, 42, 0), (7, 42, 1), (7, 42, 2)]}]
 
 
 def test_wpf_ancestors_use_walked_nodes(

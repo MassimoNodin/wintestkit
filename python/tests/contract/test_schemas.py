@@ -344,7 +344,8 @@ def definition_examples() -> dict[str, dict[str, Any]]:
         "InspectPageBoxOpenedNotification": {"name": "LoginPage.sign_in", "node": node},
         "InspectShowPageBoxesResult": None,
         "InspectPageBoxesNotification": {
-            "pages": [{"page": "LoginPage", "elements": 14, "onScreen": 12}]
+            "pages": [{"page": "LoginPage", "elements": 14, "onScreen": 12}],
+            "progress": {"done": 3, "total": 14, "pages": ["LoginPage"]},
         },
         "InspectHidePageBoxesParams": {},
         "InspectHidePageBoxesResult": None,
@@ -354,6 +355,20 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             "element": {"data": "UklGRg==", "width": 4, "height": 2},
             "window": {"data": "UklGRg==", "width": 40, "height": 20},
         },
+        "LiveActionName": "click",
+        "LiveActionGroup": {"name": "Mouse", "actions": ["click", "hover"]},
+        "InspectActionsParams": {"nodeId": node["nodeId"]},
+        "InspectActionsResult": {
+            "type": "Slider",
+            "groups": [{"name": "Slider", "actions": ["set_value"]}],
+            "range": {"minimum": 0, "maximum": 10, "value": 2.5, "step": 0.5},
+        },
+        "InspectActParams": {
+            "nodeId": node["nodeId"],
+            "action": "click",
+            "arguments": {"button": "right", "x": 4, "y": 5},
+        },
+        "InspectActResult": {"status": "failed", "duration": 0.2, "message": "It is disabled."},
         "SuggestLocatorParams": {"nodeId": node["nodeId"]},
         "SuggestLocatorResult": fixture_data("suggestion.json"),
         "DefinitionMatch": {
@@ -625,6 +640,7 @@ def test_invalid_contract_values(validate: Validate) -> None:
         ("rpc.schema.json", "InspectShowParentsResult", {"boxes": 1}),
         ("rpc.schema.json", "InspectColorPageBoxesParams", {"color": "blue"}),
         ("rpc.schema.json", "InspectPageBoxesNotification", {}),
+        ("rpc.schema.json", "InspectPageBoxesNotification", {"pages": [], "progress": {"done": 1}}),
         ("rpc.schema.json", "InspectPageBoxOpenedNotification", {}),
         ("rpc.schema.json", "InspectPageBoxesNotification", {"pages": [{"page": "LoginPage"}]}),
         ("rpc.schema.json", "ParentBox", {"color": "red", "label": "Button", "nodeIds": ["3"]}),
@@ -642,6 +658,14 @@ def test_invalid_contract_values(validate: Validate) -> None:
             "InspectPreviewResult",
             {"window": {"data": "AAAA", "width": 0, "height": 1}},
         ),
+        ("rpc.schema.json", "LiveActionName", "highlight"),
+        ("rpc.schema.json", "InspectActParams", {"nodeId": "n", "action": "click"}),
+        (
+            "rpc.schema.json",
+            "InspectActParams",
+            {"nodeId": "n", "action": "click", "arguments": {"x": [1]}},
+        ),
+        ("rpc.schema.json", "InspectActResult", {"status": "skipped", "duration": 0}),
         ("rpc.schema.json", "LogNotification", {"level": "trace", "message": "test"}),
     ]
     for schema_file, def_name, data in rows:

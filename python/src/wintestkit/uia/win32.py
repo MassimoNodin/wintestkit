@@ -84,6 +84,7 @@ GA_ROOT = 2
 GWL_STYLE = -16
 WM_GETTEXT = 0x000D
 SMTO_ABORTIFHUNG = 0x0002
+WM_NULL = 0x0000
 DWMWA_CLOAKED = 14
 SW_RESTORE = 9
 SW_SHOWNOACTIVATE = 4
@@ -126,6 +127,8 @@ WS_EX_LAYERED = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
 LWA_COLORKEY = 0x1
 ULW_COLORKEY = 0x1
+ULW_ALPHA = 0x2
+AC_SRC_ALPHA = 0x1
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
@@ -268,6 +271,15 @@ class BITMAPINFOHEADER(ctypes.Structure):
         ("biYPelsPerMeter", wintypes.LONG),
         ("biClrUsed", wintypes.DWORD),
         ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [
+        ("BlendOp", wintypes.BYTE),
+        ("BlendFlags", wintypes.BYTE),
+        ("SourceConstantAlpha", ctypes.c_ubyte),
+        ("AlphaFormat", wintypes.BYTE),
     ]
 
 
@@ -469,6 +481,18 @@ GetDIBits = _declare(
     ctypes.POINTER(BITMAPINFOHEADER),
     _U,
 )
+CreateDIBSection = _declare(
+    gdi32,
+    "CreateDIBSection",
+    wintypes.HBITMAP,
+    wintypes.HDC,
+    ctypes.POINTER(BITMAPINFOHEADER),
+    _U,
+    ctypes.POINTER(ctypes.c_void_p),
+    HANDLE,
+    _D,
+)
+GdiFlush = _declare(gdi32, "GdiFlush", _B)
 DeleteDC = _declare(gdi32, "DeleteDC", _B, wintypes.HDC)
 CreateFontW = _declare(
     gdi32, "CreateFontW", wintypes.HFONT, _I, _I, _I, _I, _I, *([_D] * 8), wintypes.LPCWSTR
@@ -946,6 +970,16 @@ def window_text_with_fallback(hwnd: int, *, timeout_ms: int = TEXT_TIMEOUT_MS) -
         ctypes.byref(result),
     )
     return buffer.value if answered else None
+
+
+def await_answer(hwnd: int, timeout_ms: int) -> bool:
+    """Wait until the window's thread takes messages again; ``False`` when it takes too long."""
+    result = ctypes.c_size_t(0)
+    return bool(
+        SendMessageTimeoutW(
+            hwnd, WM_NULL, 0, None, SMTO_ABORTIFHUNG, timeout_ms, ctypes.byref(result)
+        )
+    )
 
 
 class Win32WindowBackend:

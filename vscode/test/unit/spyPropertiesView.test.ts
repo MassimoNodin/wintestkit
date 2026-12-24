@@ -15,6 +15,7 @@ type Message = Record<string, unknown>;
 const html = readFileSync("media/spy/spy.html", "utf8");
 const css = readFileSync("media/spy/spy.css", "utf8");
 const labels = readFileSync("media/spy/treeLabels.js", "utf8");
+const actions = readFileSync("media/spy/actions.js", "utf8");
 const script = readFileSync("media/spy/spy.js", "utf8");
 
 describe("Properties empty and status spacing", () => {
@@ -46,7 +47,7 @@ function open(surface: Surface, state: Record<string, unknown> = {}, options: { 
     requestAnimationFrame: (fn: () => void) => fn(),
   });
   dom.window.addEventListener("error", (event) => errors.push(`error event: ${event.message}`));
-  dom.window.eval(`${labels}\n${script}`);
+  dom.window.eval(`${labels}\n${actions}\n${script}`);
   const doc = dom.window.document;
   const send = (...messages: Message[]) => {
     for (const data of messages) dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
@@ -201,7 +202,7 @@ describe("Properties sidebar controls", () => {
   });
 
   it("labels the search input and keeps the tab selection in sync", () => {
-    const view = open("properties-view");
+    const view = open("properties-view", { methodsList: "net" });
     view.send(...hostSession());
     const search = view.doc.querySelector<HTMLInputElement>("#sidebar-search")!;
     expect(search.getAttribute("aria-label")).toBe("Search");
@@ -784,8 +785,8 @@ describe("Properties sidebar acceptance", () => {
     expect(view.errors).toEqual([]);
   });
 
-  it("3.8 lists methods with their signatures on the Methods tab", () => {
-    const view = open("properties-view");
+  it("3.8 lists the .NET methods with their signatures on the Methods tab", () => {
+    const view = open("properties-view", { methodsList: "net" });
     view.send(...hostSession());
     (view.doc.querySelector('[data-sidebar-tab="methods"]') as HTMLButtonElement).click();
     expect(view.posts).toContainEqual({ type: "managedMethods", action: "activate" });
@@ -1164,28 +1165,26 @@ describe("Methods tab invocation", () => {
   });
   const snapshot = (items: unknown[], extra: Record<string, unknown> = {}, sequence = 2) => managed({ sequence, methods: { status: "ready", canInvoke: true, items, ...extra } });
   const methodsView = (items: unknown[] = [method()], extra: Record<string, unknown> = {}) => {
-    const view = open("properties-view");
+    const view = open("properties-view", { methodsList: "net" });
     view.send(...hostSession());
     (view.doc.querySelector('[data-sidebar-tab="methods"]') as HTMLButtonElement).click();
     view.send(snapshot(items, extra));
     return view;
   };
   const rowFor = (view: ReturnType<typeof open>, label = RECORD) => view.doc.querySelector(`#sidebar-rows tr.sidebar-row[data-name="${label}"]`) as HTMLTableRowElement;
-  const invokeItem = (view: ReturnType<typeof open>, label = RECORD) => {
-    return rowFor(view, label).querySelector('[aria-label="Invoke\u2026"]') as HTMLButtonElement;
-  };
-  const field = (view: ReturnType<typeof open>, index: number) => view.doc.getElementById(`invoke-arg-${index}`) as HTMLInputElement;
+  const run = (view: ReturnType<typeof open>, label = RECORD) => rowFor(view, label).querySelector('[data-part="run"]') as HTMLButtonElement;
+  const toggle = (view: ReturnType<typeof open>, label = RECORD) => rowFor(view, label).querySelector('[data-part="toggle"]') as HTMLButtonElement;
+  const field = (view: ReturnType<typeof open>, part: number | string) => view.doc.querySelector(`#sidebar-rows tr.option-row [data-part="${part}"]`) as HTMLInputElement;
   const typeInto = (view: ReturnType<typeof open>, index: number, text: string) => view.type(field(view, index), text);
-  const submit = (view: ReturnType<typeof open>) => view.doc.getElementById("invoke-submit") as HTMLButtonElement;
-  const forms = (view: ReturnType<typeof open>) => view.doc.querySelectorAll("#sidebar-rows tr.invoke-row");
+  const options = (view: ReturnType<typeof open>) => [...view.doc.querySelectorAll<HTMLElement>("#sidebar-rows tr.option-row:not(.option-result)")];
+  const result = (view: ReturnType<typeof open>) => view.doc.querySelector("#sidebar-rows tr.option-result") as HTMLElement | null;
   const invocations = (view: ReturnType<typeof open>) => view.posts.filter((post) => post.type === "managedInvoke");
 
-  it("offers Invoke\u2026 first in the row menu, enabled when the session can call, the list is ready and the method is supported", () => {
+  it("offers a run button on every method, enabled when the session can call, the list is ready and the method is supported", () => {
     const view = methodsView();
-    const item = invokeItem(view);
-    expect(item.disabled).toBe(false);
-    expect(item.title).toBe("Invoke\u2026");
-    expect(item.querySelector(".codicon-play")).not.toBeNull();
+    expect(run(view).disabled).toBe(false);
+    expect(run(view).title).toBe("Invoke\u2026");
+    expect(run(view).getAttribute("aria-label")).toBe("Invoke RecordWrite(String value, Int64 number)");
     expect(view.doc.querySelector("#sidebar-rows details")).toBeNull();
     expect(view.errors).toEqual([]);
   });
@@ -1201,8 +1200,9 @@ describe("Methods tab invocation", () => {
     for (const [name, items, extra, tooltip] of cases) {
       const view = methodsView(items, extra);
       const row = view.doc.querySelector("#sidebar-rows tr.sidebar-row") as HTMLTableRowElement;
-      const item = row.querySelector('[aria-label="Invoke\u2026"]') as HTMLButtonElement;
+      const item = row.querySelector('[data-part="run"]') as HTMLButtonElement;
       expect(item.disabled, name).toBe(true);
+      expect(row.querySelector('[data-part="toggle"]'), name).toBeNull();
       expect(item.title, name).toBe(tooltip);
       expect(view.errors).toEqual([]);
     }
@@ -1221,127 +1221,150 @@ describe("Methods tab invocation", () => {
     expect(view.errors).toEqual([]);
   });
 
-  it("opens an inline form under the method, one labelled input per parameter, and closes it on Cancel", () => {
+  it("opens a row per parameter under the method when it runs without its arguments, and closes them with the chevron", () => {
     const view = methodsView();
-    expect(forms(view)).toHaveLength(0);
-    invokeItem(view).click();
-    expect(view.doc.getElementById("sidebar-row-menu")).toBeNull();
-    expect(forms(view)).toHaveLength(1);
-    expect(rowFor(view).nextElementSibling).toBe(forms(view)[0]);
-    const labels = [...view.doc.querySelectorAll("#sidebar-rows .invoke-field > label[for]")].map((label) => label.textContent);
-    expect(labels).toEqual(["value (System.String)", "number (System.Int64)"]);
-    expect(view.doc.querySelectorAll("#sidebar-rows .invoke-field input[type=text]")).toHaveLength(2);
-    expect(view.doc.querySelector('#sidebar-rows [role="group"]')?.getAttribute("aria-label")).toBe(`Invoke ${RECORD}`);
+    expect(options(view)).toHaveLength(0);
+    expect(toggle(view).getAttribute("aria-expanded")).toBe("false");
+    run(view).click();
+    expect(rowFor(view).nextElementSibling).toBe(options(view)[0]);
+    expect(options(view).map((row) => row.querySelector("th")?.textContent)).toEqual(["value", "number"]);
+    expect([field(view, 0).placeholder, field(view, 1).placeholder]).toEqual(["String", "Int64"]);
+    expect(options(view)[1].querySelector("th")?.title).toBe("number (System.Int64)");
     expect(view.doc.activeElement).toBe(field(view, 0));
-    expect(view.doc.querySelector("#sidebar-rows details")).toBeNull();
-    expect([...view.doc.querySelectorAll("#sidebar-rows .invoke-actions button")].map((button) => button.textContent)).toEqual(["Invoke", "Cancel"]);
-    (view.doc.getElementById("invoke-cancel") as HTMLButtonElement).click();
-    expect(forms(view)).toHaveLength(0);
-    expect(view.doc.activeElement).toBe(rowFor(view));
+    // Nothing is wrong yet: the user has only just seen what the method takes.
+    expect(result(view)).toBeNull();
+    expect(toggle(view).getAttribute("aria-expanded")).toBe("true");
+    toggle(view).focus();
+    toggle(view).click();
+    expect(options(view)).toHaveLength(0);
+    expect(view.doc.activeElement).toBe(toggle(view));
     expect(invocations(view)).toEqual([]);
     expect(view.errors).toEqual([]);
   });
 
-  it("Esc cancels the form from an input and returns focus to the method row", () => {
+  it("Esc closes the options from an input and returns focus to the chevron", () => {
     const view = methodsView();
-    invokeItem(view).click();
-    expect(forms(view)).toHaveLength(1);
+    run(view).click();
     expect(key(view, field(view, 0), { key: "Escape" }).defaultPrevented).toBe(true);
-    expect(forms(view)).toHaveLength(0);
-    expect(view.doc.activeElement).toBe(rowFor(view));
+    expect(options(view)).toHaveLength(0);
+    expect(view.doc.activeElement).toBe(toggle(view));
     expect(invocations(view)).toEqual([]);
+  });
+
+  it("marks what is still missing when the method is run again", () => {
+    const view = methodsView();
+    run(view).click();
+    run(view).click();
+    // An empty string is a value; a number is not left empty.
+    expect(result(view)?.textContent).toBe("Enter a value for number.");
+    expect(field(view, 1).getAttribute("aria-invalid")).toBe("true");
+    expect(view.doc.activeElement).toBe(field(view, 1));
+    expect(invocations(view)).toEqual([]);
+    typeInto(view, 1, "7");
+    run(view).click();
+    expect(invocations(view)).toEqual([{ type: "managedInvoke", memberKey: "k1", arguments: [{ kind: "value", text: "" }, { kind: "value", text: "7" }] }]);
   });
 
   it("posts managedInvoke with the typed arguments, as the host expects them", () => {
     const view = methodsView();
-    invokeItem(view).click();
+    run(view).click();
     typeInto(view, 0, "hello");
     typeInto(view, 1, "42");
-    submit(view).click();
+    run(view).click();
     expect(invocations(view)).toEqual([{ type: "managedInvoke", memberKey: "k1", arguments: [{ kind: "value", text: "hello" }, { kind: "value", text: "42" }] }]);
     // A null string, a boolean, an enum and a floating point number are each their own kind of input.
+    const MIX = "Mix(System.String text, System.Boolean flag, App.Mode mode, System.Double ratio)";
     const typed = methodsView([method({ key: "k3", name: "Mix", parameters: [{ name: "text", type: "System.String" }, { name: "flag", type: "System.Boolean" }, { name: "mode", type: "App.Mode" }, { name: "ratio", type: "System.Double" }] })]);
-    invokeItem(typed, "Mix(System.String text, System.Boolean flag, App.Mode mode, System.Double ratio)").click();
-    expect(field(typed, 1).tagName).toBe("SELECT");
+    toggle(typed, MIX).click();
+    expect(field(typed, 1).getAttribute("role")).toBe("switch");
     expect(field(typed, 3).inputMode).toBe("decimal");
-    expect(field(typed, 2).placeholder).toBe("Enum name or flags");
+    expect(field(typed, 2).placeholder).toBe("Mode name or flags");
     typeInto(typed, 0, "ignored");
-    const nullBox = typed.doc.getElementById("invoke-null-0") as HTMLInputElement;
-    nullBox.checked = true;
-    nullBox.dispatchEvent(new typed.dom.window.Event("change", { bubbles: true }));
+    field(typed, "0:null").click();
     expect(field(typed, 0).disabled).toBe(true);
-    field(typed, 1).value = "true";
-    field(typed, 1).dispatchEvent(new typed.dom.window.Event("change", { bubbles: true }));
+    field(typed, 1).click();
     typeInto(typed, 2, "First, Second");
     typeInto(typed, 3, "1.5");
-    submit(typed).click();
+    run(typed, MIX).click();
     expect(invocations(typed)).toEqual([{ type: "managedInvoke", memberKey: "k3", arguments: [{ kind: "null", text: "" }, { kind: "value", text: "true" }, { kind: "enum", text: "First, Second" }, { kind: "value", text: "1.5" }] }]);
     expect(view.errors.concat(typed.errors)).toEqual([]);
   });
 
-  it("submits with Enter in an input, and not while an invocation is in flight", () => {
+  it("runs a method without parameters at once", () => {
+    const view = methodsView([method({ key: "k4", name: "Clear", returnType: "System.Void", parameters: [] })]);
+    expect(toggle(view, "Clear()")).toBeNull();
+    run(view, "Clear()").click();
+    expect(invocations(view)).toEqual([{ type: "managedInvoke", memberKey: "k4", arguments: [] }]);
+    view.send(snapshot([method({ key: "k4", name: "Clear", returnType: "System.Void", parameters: [] })], { invocation: { key: "k4", text: "Result: null" } }, 3));
+    expect(result(view)?.textContent).toBe("Completed");
+  });
+
+  it("runs with Enter in an input, and not while an invocation is in flight", () => {
     const view = methodsView();
-    invokeItem(view).click();
+    run(view).click();
     typeInto(view, 0, "x");
     typeInto(view, 1, "1");
     key(view, field(view, 1), { key: "Enter" });
     expect(invocations(view)).toHaveLength(1);
     view.send(snapshot([method()], { invoking: true }, 3));
-    expect(submit(view).disabled).toBe(true);
-    expect(view.text(".invoke-form")).toContain("Waiting for confirmation or the result\u2026");
+    expect(run(view).getAttribute("aria-disabled")).toBe("true");
+    expect(result(view)?.textContent).toBe("Waiting for confirmation or the result\u2026");
     expect(field(view, 0).value).toBe("x");
     key(view, field(view, 1), { key: "Enter" });
+    run(view).click();
     expect(invocations(view)).toHaveLength(1);
-    // The host finished (or the user declined the confirmation): the form is still there, ready for another go.
+    // The host finished (or the user declined the confirmation): the options are still there, ready for another go.
     view.send(snapshot([method()], { invoking: false }, 4));
-    expect(submit(view).disabled).toBe(false);
+    expect(run(view).getAttribute("aria-disabled")).toBeNull();
+    expect(result(view)).toBeNull();
   });
 
   it("keeps what was typed, and the focus, across the redraws that follow every snapshot", () => {
     const view = methodsView();
-    invokeItem(view).click();
+    run(view).click();
     typeInto(view, 0, "abc");
     field(view, 0).setSelectionRange(1, 2);
     view.send(snapshot([method()], {}, 3));
     expect(field(view, 0).value).toBe("abc");
     expect(view.doc.activeElement).toBe(field(view, 0));
     expect([field(view, 0).selectionStart, field(view, 0).selectionEnd]).toEqual([1, 2]);
-    expect(forms(view)).toHaveLength(1);
+    run(view).focus();
+    view.send(snapshot([method()], {}, 4));
+    expect(view.doc.activeElement).toBe(run(view));
   });
 
-  it("shows the result inline under the row, and in the tooltip of the method", () => {
+  it("shows the result under the options, and in the tooltip of the method", () => {
     const view = methodsView();
-    invokeItem(view).click();
+    run(view).click();
     view.send(snapshot([method()], { invocation: { key: "k1", text: "Result: written-1" } }, 3));
-    const result = view.doc.querySelector("#sidebar-rows tr.invoke-result") as HTMLElement;
-    expect(result.textContent).toBe("Result: written-1");
-    expect(result.previousElementSibling).toBe(forms(view)[0]);
-    expect(view.doc.querySelector("#sidebar-rows details")).toBeNull();
+    expect(result(view)?.textContent).toBe("Result: written-1");
+    expect(result(view)?.previousElementSibling).toBe(options(view)[1]);
+    expect(result(view)?.querySelector(".option-status")?.classList.contains("ok")).toBe(true);
     // The tooltip of the method's name carries it too.
     expect((rowFor(view).children[0] as HTMLElement).title).toContain("Result: written-1");
-    // With the form closed, the result stays directly under the method row.
+    // With the options closed, the result stays directly under the method row.
     key(view, field(view, 0), { key: "Escape" });
     expect(rowFor(view).nextElementSibling?.textContent).toBe("Result: written-1");
     // A failure is shown the same way, and only under the method it belongs to.
     view.send(snapshot([method(), method({ key: "k9", name: "Other", parameters: [] })], { invocation: { key: "k1", text: "Invocation failed or timed out. The method may still have had an effect." } }, 4));
-    expect(view.doc.querySelectorAll("#sidebar-rows tr.invoke-result")).toHaveLength(1);
+    expect(view.doc.querySelectorAll("#sidebar-rows tr.option-result")).toHaveLength(1);
+    expect(result(view)?.querySelector(".option-status")?.classList.contains("failed")).toBe(true);
     expect((rowFor(view).children[0] as HTMLElement).title).toContain("Outcome: Invocation failed or timed out.");
     expect(view.errors).toEqual([]);
   });
 
-  it("drops the form when the selection changes or the method disappears", () => {
+  it("drops the options when the selection changes or the method disappears", () => {
     const view = methodsView();
-    invokeItem(view).click();
-    expect(forms(view)).toHaveLength(1);
+    run(view).click();
+    typeInto(view, 0, "old");
     view.send(snapshot([method({ key: "other", name: "Another", parameters: [] })], {}, 3));
-    expect(forms(view)).toHaveLength(0);
-    view.send(snapshot([method()], {}, 4));
-    expect(forms(view)).toHaveLength(0);
-    invokeItem(view).click();
+    expect(options(view)).toHaveLength(0);
     view.send({ type: "selectionPending", nodeId: "border" });
     view.send({ type: "selected", nodeId: "border", properties: { ...presenterProperties, info: borderNode.info, ancestors: [windowNode] } });
     view.send(snapshot([method()], {}, 5));
-    expect(forms(view)).toHaveLength(0);
+    expect(options(view)).toHaveLength(0);
+    toggle(view).click();
+    expect(field(view, 0).value).toBe("");
   });
 
 });
@@ -1583,7 +1606,7 @@ describe("Properties sidebar for a WinForms object", () => {
   });
 
   it("shows the Name row as the control name and the managed rows on the Properties, Fields and Methods tabs", () => {
-    const view = open("properties-view");
+    const view = open("properties-view", { methodsList: "net" });
     view.send(...session());
     for (const selector of ["#sidebar-tab-properties", "#sidebar-tab-fields", "#sidebar-tab-methods", "#sidebar-search", "#sidebar-mode"]) expect(view.hiddenReason(selector), selector).toBeUndefined();
     expect(view.value("Label")).toBe('WinFormsObject("button1")');

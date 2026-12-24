@@ -7,7 +7,27 @@ import { ConfigChanges } from "../../src/configChanges";
 import { CONFIG_RELOAD_DELAY_MS, ConfigReload } from "../../src/configReload";
 import type { Project } from "../../src/server/serverManager";
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, CONFIG_RELOAD_DELAY_MS + 100));
+/** Reads real files, so the tests wait for these reads and not for a time they might take. */
+class TrackedChanges extends ConfigChanges {
+  private readonly reading = new Set<Promise<unknown>>();
+
+  private track<T>(work: Promise<T>): Promise<T> {
+    this.reading.add(work);
+    const done = () => { this.reading.delete(work); };
+    void work.then(done, done);
+    return work;
+  }
+  override prime(root: string): Promise<void> { return this.track(super.prime(root)); }
+  override changed(file: string): Promise<boolean> { return this.track(super.changed(file)); }
+
+  /** Until nothing is read any more and what follows from the last read is done. */
+  async idle(): Promise<void> {
+    do {
+      await Promise.allSettled(this.reading);
+      await new Promise((resolve) => setImmediate(resolve));
+    } while (this.reading.size);
+  }
+}
 
 describe("config reload", () => {
   let root: string;
@@ -18,10 +38,18 @@ describe("config reload", () => {
   const onChanged = vi.fn();
   const onError = vi.fn();
   let reload: ConfigReload;
+  let changes: TrackedChanges;
+  /** Lets the delay pass and the files be looked at. */
+  const settle = async () => {
+    await vi.advanceTimersByTimeAsync(CONFIG_RELOAD_DELAY_MS);
+    await changes.idle();
+  };
   const uri = (name: string) => ({ fsPath: path.join(root, name) }) as vscode.Uri;
   const list = (projects: Project[]) => { all = projects; reload.projectsChanged(); };
   beforeEach(async () => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    changes = new TrackedChanges();
     saving.clear();
     root = await mkdtemp(path.join(tmpdir(), "wintestkit-reload-"));
     await writeFile(path.join(root, "wintestkit.yaml"), "app:\n  path: demo.exe\n");
@@ -30,17 +58,18 @@ describe("config reload", () => {
     reload = new ConfigReload({
       projects: { get all() { return all; }, projectFor: () => all[0] },
       servers,
-      changes: new ConfigChanges(),
+      changes,
       saving: (key) => saving.has(key),
       enabled: () => true,
       onChanged,
       onError,
     });
     reload.projectsChanged();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await changes.idle();
   });
   afterEach(async () => {
     reload.dispose();
+    vi.useRealTimers();
     await rm(root, { recursive: true, force: true });
   });
 
@@ -78,7 +107,7 @@ describe("config reload", () => {
     list([]);
     await unlink(local);
     list([project]);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await changes.idle();
     servers.restartIfStarted.mockClear();
     await writeFile(local, "launch: attach\n");
     reload.fileChanged(uri("wintestkit.local.yaml"));

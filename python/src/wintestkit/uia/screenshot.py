@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 
@@ -210,6 +211,15 @@ def _visible_frame(hwnd: int, window: Rect) -> Rect | None:
     if visible is None:
         return None
     return Rect(visible.left - window.left, visible.top - window.top, visible.width, visible.height)
+
+
+def window_frame(hwnd: int) -> Rect | None:
+    """Where a window is seen on screen, without the invisible resize borders; ``None``: gone."""
+    window = win32.window_rect(hwnd)
+    visible = None if window is None else _visible_frame(hwnd, window)
+    if window is None or visible is None:
+        return window
+    return replace(visible, left=window.left + visible.left, top=window.top + visible.top)
 
 
 def _render_window(hwnd: int, rect: Rect, visible: Rect | None) -> Pixels:

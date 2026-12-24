@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from wintestkit.config import WtkConfig
     from wintestkit.engine.box_layout import Level
     from wintestkit.engine.locator import WindowLocator
-    from wintestkit.engine.overlay import BoxesOverlay, Picture
+    from wintestkit.engine.overlay import BoxesOverlay, Picture, ProgressLabel
     from wintestkit.inspector.change_listener import ChangeListener
     from wintestkit.model import Page
     from wintestkit.targets import ModuleLoader
@@ -82,6 +82,10 @@ AWAKE = 3.0
 CALMEST = 6.0
 #: How often to look whether something has happened.
 _TICK = 0.05
+#: How long loading goes on before its progress is shown, so that a quick one does not flash, and
+#: the least time between two reports of it.
+PROGRESS_AFTER = 0.3
+PROGRESS_GAP = 0.1
 #: Boxes of one ``Elements`` collection.
 MAX_ITEMS = 100
 #: Thinner than a highlight: there are many boxes, and the one under the mouse is twice as thick.
@@ -112,14 +116,42 @@ class PageState:
 
 
 @dataclass(frozen=True, slots=True)
+class Progress:
+    """How far loading is: how many pages were asked for, or how many elements looked for."""
+
+    done: int
+    total: int
+    #: The pages whose elements are looked for; none while the open page is.
+    pages: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"done": self.done, "total": self.total}
+        if self.pages:
+            data["pages"] = list(self.pages)
+        return data
+
+    @property
+    def label(self) -> str:
+        if not self.pages:
+            return "Looking for the open page\N{HORIZONTAL ELLIPSIS}"
+        return f"Finding boxes {self.done} of {self.total}"
+
+
+@dataclass(frozen=True, slots=True)
 class BoxesState:
-    """What is on screen now; ``message`` says why nothing is, when there is a reason."""
+    """What is on screen now; ``message`` says why nothing is, when there is a reason.
+
+    With ``progress`` the boxes are still loading, and ``pages`` is not known yet.
+    """
 
     pages: tuple[PageState, ...] = ()
     message: str | None = None
+    progress: Progress | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"pages": [page.to_dict() for page in self.pages]}
+        if self.progress is not None:
+            data["progress"] = self.progress.to_dict()
         if self.message is not None:
             data["message"] = self.message
         return data
@@ -214,6 +246,10 @@ class PageBoxes:
         self._overlays: dict[int, BoxesOverlay] = {}
         self._pages: tuple[ModuleLoader, int, list[PageElements]] | None = None
         self._watch: _Watch | None = None
+        self._label: ProgressLabel | None = None
+        #: The boxes of the open page are not all there yet. A request that replaces another one
+        #: before that goes on showing the progress.
+        self.loading = True
         self.color = "#FF0000"
 
     def pages_of(self, loader: ModuleLoader) -> list[PageElements]:
@@ -265,7 +301,39 @@ class PageBoxes:
                 return False
             self._turn += 1
             self._close(set(self._overlays))
+            self._close_label()
+            self.loading = True
             return True
+
+    def show_progress(self, turn: int, window: int | None, progress: Progress) -> None:
+        """Show in a corner of ``window`` how far loading is; ``None``: show it nowhere."""
+        from wintestkit.engine.overlay import ProgressLabel
+        from wintestkit.errors import EnvironmentNotReadyError
+
+        with self._lock:
+            if not self.is_current(turn):
+                return
+            if window is None:
+                self._close_label()
+                return
+            try:
+                self._label = self._label or ProgressLabel()
+            except EnvironmentNotReadyError as exc:  # the boxes matter more
+                log.warning("The progress could not be shown: %s", exc)
+                return
+            self._label.show(window, progress.label, progress.done / progress.total)
+
+    def loaded(self, turn: int) -> None:
+        """The boxes are there, or won't come: take the progress away."""
+        with self._lock:
+            if self.is_current(turn):
+                self._close_label()
+                self.loading = False
+
+    def _close_label(self) -> None:
+        label, self._label = self._label, None
+        if label is not None:
+            label.close()
 
     def draw(
         self,
@@ -325,6 +393,21 @@ class _Watch:
     #: What each window shows: its place, and the levels and the colour its picture was made of.
     _drawn: dict[int, tuple[Rect, list[Level], str]] = field(default_factory=dict[int, Any])
     _told: BoxesState | None = None
+    #: The progress that was reported since, and when.
+    _progress: Progress | None = None
+    _progress_at: float = 0.0
+    _loading_from: float = field(default_factory=time.monotonic)
+    #: The window that shows the progress, and whether there are boxes to wait for in it.
+    _label_at: int | None = None
+    _waiting: bool = True
+    #: The elements of each page that had a box when they had last all been looked for.
+    _boxed_last: dict[PageElements, set[tuple[Any, ...]]] = field(default_factory=dict[Any, Any])
+    #: What tells that a page is open has left the screen since the pages were asked for.
+    _left: bool = False
+    #: The open pages that have all their boxes, and what was found of them.
+    _ready: dict[PageElements, list[_Found]] = field(default_factory=dict[Any, Any])
+    #: Which definition is behind each name of a page.
+    _definitions: dict[PageElements, dict[str, int]] = field(default_factory=dict[Any, Any])
     #: The application did not answer the last look or read: how long that took means nothing.
     _unanswered: bool = False
     #: Seconds until the next read of the bounds, and how long the last one took.
@@ -408,9 +491,84 @@ class _Watch:
         self._settled.set()
 
     def _tell(self, state: BoxesState) -> None:
-        if state != self._told and self._current():
-            self._told = state
+        if not self._current():
+            return
+        self.boxes.loaded(self.turn)
+        if state != self._told or self._progress is not None:
+            self._told, self._progress = state, None
             self.on_changed(state)
+
+    # -- how far it is --------------------------------------------------------------------------
+
+    def _load(self) -> None:
+        """Show the progress from now on, until ``_tell``."""
+        if not self.boxes.loading:
+            self.boxes.loading = True
+            self._loading_from = time.monotonic()
+            self._label_at, self._waiting = None, True
+
+    def _report(self, done: int, total: int, pages: tuple[str, ...] = ()) -> None:
+        """Show how far it is, if the boxes are loading and that takes a while."""
+        now, last = time.monotonic(), self._progress
+        if not self.boxes.loading or not total or now < self._loading_from + PROGRESS_AFTER:
+            return
+        same = last is not None and (last.pages, last.total) == (pages, total)
+        # Some elements are looked for twice, but the count never goes back.
+        if last and same and (done <= last.done or now < self._progress_at + PROGRESS_GAP):
+            return
+        if not self._current():
+            return
+        self._progress, self._progress_at = Progress(done, total, pages), now
+        if self._waiting and self._label_at is None:
+            self._label_at = self._window_in_use()
+        self.boxes.show_progress(
+            self.turn, self._label_at if self._waiting else None, self._progress
+        )
+        self.on_changed(BoxesState(progress=self._progress))
+
+    def _ready_states(self) -> tuple[PageState, ...]:
+        """The open pages, and what is on screen of them now, the one with most first."""
+        on_screen = self._on_screen()
+        ready = [
+            (page, [each for each in elements if each.key in on_screen])
+            for page, elements in self._ready.items()
+        ]
+        ready.sort(key=lambda each: (-len(each[1]), -len(each[0].page.__mro__)))
+        states: list[PageState] = []
+        seen: set[tuple[Any, ...]] = set()
+        for page, elements in ready:
+            keys = {each.key for each in elements}
+            if keys - seen:  # otherwise the pages before it have all of it
+                names = {each.name.split("[")[0] for each in elements}
+                states.append(PageState(page.page.__qualname__, len(page.names), len(names)))
+            seen |= keys
+        return tuple(states)
+
+    def _note_ready(self, page: PageElements, elements: list[_Found]) -> None:
+        """Everything of the page was looked for, and what is on screen has its box."""
+        self._ready[page] = elements
+        self._boxed_last[page] = {each.key for each in elements} & self._on_screen()
+
+    def _on_screen(self) -> set[tuple[Any, ...]]:
+        return {each.key for each in self._found if each.rect is not None}
+
+    def _window_in_use(self) -> int | None:
+        """The active window of the application, or else the uppermost one with room for the label.
+
+        No other window of the application covers that one.
+        """
+        from wintestkit.engine.overlay import ProgressLabel
+        from wintestkit.uia import win32
+
+        windows = [
+            window
+            for window in win32.top_level_windows({*self.app.pids, *self.app.companion_pids})
+            if not win32.IsIconic(window) and not win32.is_cloaked(window)
+        ]
+        active = int(win32.GetForegroundWindow() or 0)
+        if active in windows:
+            return active
+        return next((window for window in windows if ProgressLabel.fits(window)), None)
 
     def _clear(self, message: str) -> None:
         self._found, self._drawn = [], {}
@@ -425,9 +583,14 @@ class _Watch:
 
         self._unanswered = self._changed = self._gone = False
         self._ask &= there is not None  # it may have changed again while they were asked for
+        if there is None and self._left:
+            self._load()
+        self._left = False
         had = {element.key for element in self._found}
         try:
             there = self._open_pages() if there is None else there
+            if self._told is not None and any(page not in self._there for page in there or ()):
+                self._load()  # another page has opened
             found = None if there is None else self._find(there)
         except AppNotRunningError:
             raise
@@ -437,6 +600,8 @@ class _Watch:
             log.info("The open page could not be looked for: %s", exc)
             if not self._drawn:
                 self._tell(BoxesState(message=_BUSY if self._unanswered else str(exc)))
+            elif not self._unanswered:
+                self._tell(self._told or BoxesState(message=str(exc)))
             return
         finally:
             self._own = None
@@ -445,48 +610,47 @@ class _Watch:
                 self._there, self._opening = there, True
             return
         found.sort(key=lambda each: -_visible(each[1]))
-        groups = self._arrange([elements for _, elements in found])
+        self._arrange([elements for _, elements in found])
         if self._draw():
-            states: list[PageState] = []
-            for (page, elements), new in zip(found, groups, strict=True):
-                if _visible(new):
-                    shown = {each.name.split("[")[0] for each in elements if each.rect is not None}
-                    states.append(PageState(page.page.__qualname__, len(page.names), len(shown)))
-            self._tell(BoxesState(tuple(states)))
+            self._ready.clear()
+            for page, elements in found:
+                self._note_ready(page, elements)
+            self._tell(BoxesState(self._ready_states()))
         other, more = there != self._there, not had.issuperset(each.key for each in self._found)
         if other or more:
             self._active = time.monotonic()
         self._there, self._opening = there, other or (self._opening and more)
 
-    def _arrange(self, groups: Sequence[list[_Found]]) -> list[list[_Found]]:
-        """Box these elements, each once: in the first group that has it. Returns what is left.
+    def _arrange(self, groups: Sequence[list[_Found]]) -> None:
+        """Box these elements, each once: in the first group that has it.
 
         An element that several pages share is named after the page of that group.
         """
         seen: set[tuple[Any, ...]] = set()
-        left: list[list[_Found]] = []
+        self._found = []
         for elements in groups:
-            left.append([element for element in elements if element.key not in seen])
+            self._found += [element for element in elements if element.key not in seen]
             seen.update(element.key for element in elements)
-        self._found = list(chain(*left))
-        return left
 
-    def _open_pages(self, there_before: Sequence[PageElements] = ()) -> list[PageElements] | None:
+    def _open_pages(
+        self, there_before: Sequence[PageElements] = (), *, count: bool = True
+    ) -> list[PageElements] | None:
         """The pages that are open now; ``None`` once another request has taken over.
 
-        Asking takes a while. If they change meanwhile, it starts again, but only once.
+        Asking takes a while. If they change meanwhile, it starts again, but only once. ``count``:
+        this is the progress to show, not that of the elements.
         """
         self._hurry = False
         with _looking():
-            there = self._ask_for_each(there_before)
+            there = self._ask_for_each(there_before, count=count)
         if self._hurry:
             self._hurry = False
             with _looking():
-                there = self._ask_for_each(there_before, whatever=True)
+                there = self._ask_for_each(there_before, count=count, whatever=True)
         return there
 
     def _ask_for_each(
-        self, there_before: Sequence[PageElements], *, whatever: bool = False
+        self, there_before: Sequence[PageElements], *, count: bool, whatever: bool = False
     ) -> list[PageElements] | None:
         """Ask for one page after the other, until they seem to have changed or ``whatever``.
 
@@ -503,6 +667,8 @@ class _Watch:
             if index == len(known) and there_before and any(p not in there_before for p in there):
                 self._ask = True
                 break
+            if count:
+                self._report(index, len(self.pages))
             if self._found and self._read_due():
                 self._read_again()
                 if self._hurry and not whatever:
@@ -530,9 +696,12 @@ class _Watch:
         """
         if there != self._there or self._opening:
             self._pause = SOON  # the first boxes of the page that opened show that it was noticed
-        found: list[_Elements] = [
-            (page, {}) for page in sorted(there, key=lambda page: page in self._there)
-        ]
+        self._ready = {page: had for page, had in self._ready.items() if page in there}
+
+        def noticed(page: PageElements) -> tuple[bool, bool]:
+            return page in self._ready, page in self._there
+
+        found: list[_Elements] = [(page, {}) for page in sorted(there, key=noticed)]
         self._own = []
         complete = self._search(there, found)
         for page, elements in found:
@@ -564,6 +733,22 @@ class _Watch:
         elif gradually:
             self._arrange_so_far(found, before)
             self._draw()  # with the new names
+        # Only the pages that have opened are counted. The others are looked at again as well, but
+        # have their boxes.
+        opened = [page for page, _ in found if page not in self._ready]
+        on_screen = self._on_screen()
+        awaited = {
+            (page, name)
+            for page in opened
+            if page not in self._boxed_last or not self._boxed_last[page] <= on_screen
+            for name in page.names
+            if not self._lacks(page, name) and not self._has_box(page, name)
+        }
+        self._waiting = bool(awaited)
+        extended = {base for page in there for base in page.page.__mro__[1:]}
+        counted = [page for page in opened if page.page not in extended] or opened
+        names = tuple(page.page.__qualname__ for page in counted)
+        total = sum(len(page.names) for page in counted)
         todo = self._in_order(found)
         missing: list[tuple[int, _Search]] = []
         away = again = last = False
@@ -573,7 +758,19 @@ class _Watch:
                 while todo and self._asked == asked:
                     if not self._current():
                         return False
+                    if self.boxes.loading and not self._left:
+                        left = [page for page, _, name in todo if not self._lacks(page, name)]
+                        if any(page in opened for page in left):
+                            done = total - sum(page in counted for page in left)
+                            if self._waiting and gradually and not awaited:
+                                self._arrange_so_far(found, before)
+                                self._read_again()
+                                self._waiting = False  # the rest has its boxes already
+                            self._report(done, total, names)
+                        elif gradually:
+                            self._show_opened(found, before, opened)
                     page, elements, name = search = todo.popleft()
+                    awaited.discard((page, name))
                     before_it = found[: [each for each, _ in found].index(page)]
                     extending = [each for p, each in before_it if issubclass(p.page, page.page)]
                     look = partial(self._elements, page.page, name, extending)
@@ -583,13 +780,16 @@ class _Watch:
                         self._lacked.get(page, set[str]()).discard(name)
                     else:
                         missing.append((asked, search))
-                        if name == presence_anchor(page.page) and not again:
-                            away = self._ask = self._hurry = True
+                    gone = not matches or (page in opened and not _visible(matches))
+                    if name == presence_anchor(page.page) and gone and not again:
+                        away = self._ask = self._hurry = self._left = True
                     if self._changes.wait(0):
                         self._hear()
                     if gradually and (self._read_due() or self._ask_due()):
                         self._arrange_so_far(found, before)
                         self._read_again()
+                    if self._left:  # its elements are no longer what is waited for
+                        self._report(0, len(self.pages))
                     self._next = self._others(there)
                     if self._next is not None:
                         return False
@@ -612,6 +812,33 @@ class _Watch:
                     todo.extend(search for when, search in missing if when != self._asked)
                     last = True
         return True
+
+    def _show_opened(
+        self, found: Sequence[_Elements], before: list[_Found], opened: Sequence[PageElements]
+    ) -> None:
+        """Everything of the pages that have opened was looked for: draw that, and say so."""
+        so_far = self._arrange_so_far(found, before)
+        ready = len(self._ready)
+        if not self._read_again() or self._left or len(self._ready) < ready:
+            return  # a page has just closed, so it is asked first which ones are open
+        for page, elements in so_far:
+            if page in opened:
+                self._note_ready(page, elements)
+        self._tell(BoxesState(self._ready_states()))
+
+    def _has_box(self, page: PageElements, name: str) -> bool:
+        """Whether a page that was open before has a box for the same element."""
+        if page not in self._definitions:
+            bound = page.page(self.app).bound_at
+            found = {each: self._skipping_unreadable(partial(bound, each)) for each in page.names}
+            definitions = {each: id(it.definition) for each, it in found.items() if it is not None}
+            self._definitions[page] = definitions
+        definition = self._definitions[page].get(name)
+        return any(each.key[-1] == definition and each.rect is not None for each in self._found)
+
+    def _lacks(self, page: PageElements, name: str) -> bool:
+        """Whether this was not there last time: nobody waits for it, and it is looked for last."""
+        return name in self._lacked.get(page, ())
 
     def _note(self, missing: Sequence[tuple[int, _Search]]) -> None:
         """Remember what was not there, now that its page is known to be still open."""
@@ -653,7 +880,7 @@ class _Watch:
         on_screen = {each.key for each in self._found if each.rect is not None}
 
         def rank(page: PageElements, name: str) -> tuple[bool, bool, bool, bool]:
-            missing = name in self._lacked.get(page, ())
+            missing = self._lacks(page, name)
             had = chain(*(each for (it, *_), each in self._had.get(page, {}).items() if it == name))
             boxed = any(each.key in on_screen for each in had)
             inherited = name.partition(".")[0] not in vars(page.page)
@@ -665,11 +892,18 @@ class _Watch:
             todo += [(page, elements, name) for name in names]
         return deque(sorted(todo, key=lambda search: rank(search[0], search[2])[0]))
 
-    def _arrange_so_far(self, found: Sequence[_Elements], before: list[_Found]) -> None:
-        """Box what has been found, and what was there before for as long as it is on screen."""
-        so_far = [list(chain(*elements.values())) for _, elements in found]
-        self._own = list(chain(*so_far))
-        self._arrange([*sorted(so_far, key=lambda each: -_visible(each)), before])
+    def _arrange_so_far(
+        self, found: Sequence[_Elements], before: list[_Found]
+    ) -> list[tuple[PageElements, list[_Found]]]:
+        """Box what has been found, and what was there before for as long as it is on screen.
+
+        Returns what was found of each page.
+        """
+        so_far = [(page, list(chain(*elements.values()))) for page, elements in found]
+        self._own = list(chain(*(elements for _, elements in so_far)))
+        so_far.sort(key=lambda each: -_visible(each[1]))
+        self._arrange([*(elements for _, elements in so_far), before])
+        return so_far
 
     def _skipping_unreadable[T](self, read: Callable[[], T]) -> T | None:
         """``None`` for what is not there or cannot be read; other failures concern everything."""
@@ -764,9 +998,13 @@ class _Watch:
         if not self._ask or not (now or self._ask_due()):
             return None
         gone, self._ask, self._gone = self._gone, False, False
+        looking = self._own is not None
+        left, self._left = self._left, False
+        if left and not looking:
+            self._load()  # what is open now is all there is to wait for
         others = None
         try:
-            others = self._open_pages(there)
+            others = self._open_pages(there, count=left or not looking)
             self._asked += 1
         except AppNotRunningError:
             raise
@@ -778,22 +1016,44 @@ class _Watch:
         # If the rest is still to be asked for, that would hold up the page that is open again.
         gap = LOOK_AGAIN if self._ask else max(LOOK_GAP, ASK_SHARE * took) * self._calm()
         self._ask_soon, self._ask_from = ended + LOOK_GAP, ended + gap
-        return others if others is not None and (gone or others != there) else None
+        if others is not None and (gone or others != there):
+            return others
+        if left and not looking and self._told is not None:
+            self._tell(self._told)  # the same pages are still open
+        return None
 
     def _ask_due(self) -> bool:
         return self._ask and time.monotonic() >= (self._ask_soon if self._hurry else self._ask_from)
 
-    def _read_again(self) -> None:
-        """Move the boxes to where their elements are now."""
+    def _read_again(self) -> bool:
+        """Move the boxes to where their elements are now; ``False``: that is not known."""
         self._unanswered = self._mixed = False
         started = time.monotonic()
         own = self._found if self._own is None else self._own
         boxed = [each for each in own if each.rect is not None]
-        if self._read_everything():
+        known = [each for each in self._found if each.decides and each.rect is not None]
+        read = self._read_everything()
+        if read:
             self._draw()
-        closed = _seem_closed(boxed)
+        gone = {each.key for each in known if each.rect is None}
+        ready = {
+            page: had
+            for page, had in self._ready.items()
+            if not any(each.decides and each.key in gone for each in had)
+        }
+        closed = _seem_closed(boxed) or len(ready) < len(self._ready)
         self._hurry |= closed
         self._gone |= closed
+        self._left |= any(each.decides and each.rect is None for each in boxed)
+        if len(ready) < len(self._ready):
+            self._ready = ready
+            if self._told is not None and not self.boxes.loading:
+                # Only what was listed. A page that the closed one extends is likely extended by the
+                # next one as well, and with nothing left another page has likely opened.
+                listed = {page.name for page in self._told.pages}
+                states = tuple(page for page in self._ready_states() if page.name in listed)
+                if states:
+                    self._tell(BoxesState(states))
         self._read_at = time.monotonic()
         took = self._read_at - started
         # One slow read is an application that was busy for a moment, not a large page.
@@ -802,6 +1062,7 @@ class _Watch:
         if closed and not self._unanswered:
             self._pause = max(SOON, took)  # it may already be back
         self._read_took = 0.0 if self._unanswered else took
+        return read
 
     def _read_everything(self) -> bool:
         """Read where everything is now; ``False`` when there is nothing new to draw.

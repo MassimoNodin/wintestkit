@@ -115,6 +115,8 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "inspect.colorPageBoxes": ({"color"}, set()),
     "inspect.hidePageBoxes": (set(), set()),
     "inspect.preview": ({"nodeId"}, set()),
+    "inspect.actions": ({"nodeId"}, set()),
+    "inspect.act": ({"nodeId", "action", "arguments"}, set()),
     "suggest.locator": ({"nodeId"}, set()),
     "inspect.definitions": ({"nodeId"}, set()),
     "inspect.coverage": ({"nodeIds"}, set()),
@@ -761,7 +763,8 @@ class Server:
                         raise RpcError(-32602, "invalid params")
                     continue
                 if not isinstance(value, dict):
-                    raise RpcError(-32602, "flow arguments must be an object")
+                    of = "action" if method == "inspect.act" else "flow"
+                    raise RpcError(-32602, f"{of} arguments must be an object")
             elif key == "overrides":
                 if not isinstance(value, dict):
                     raise RpcError(-32602, "overrides must map paths to source strings")
@@ -901,6 +904,8 @@ class Server:
                 "inspect.highlight",
                 "inspect.showParents",
                 "inspect.preview",
+                "inspect.actions",
+                "inspect.act",
                 "spy.repick",
             } and is_stale(exc):
                 title = "This element is gone (its window may have closed)."
@@ -1383,6 +1388,51 @@ class Server:
         if node is None or not node.is_alive():
             raise RpcError(-32005, "unknown node id")
         return cast("UIAElement", node.as_live())
+
+    def _live_node(self, node_id: str) -> TargetElement | None:
+        """The object behind a node id, read afresh; ``None`` when it is gone."""
+        with self._node_lock:
+            node = self.nodes.get(node_id)
+            if node is not None:
+                self.nodes.move_to_end(node_id)
+        return node.as_live() if node is not None and node.is_alive() else None
+
+    def _live_actions(self, node_id: str) -> dict[str, Any]:
+        """What the user can do with an object, for ``inspect.actions``."""
+        from wintestkit import live_actions, runtime
+
+        if node_id.startswith("process:"):
+            return {"type": "Process", "groups": []}
+        element = self._live_node(node_id)
+        if element is None:
+            raise RpcError(-32005, "unknown node id")
+        assert self.cfg is not None
+        with runtime.config_scope(self.cfg):
+            return live_actions.describe(element)
+
+    def _perform_action(self, node_id: str, action: str, arguments: Any) -> dict[str, Any]:
+        """Perform an action on an object as a test would, for ``inspect.act``."""
+        from wintestkit import live_actions, runtime
+        from wintestkit.live import generations
+
+        element = self._live_node(node_id)
+        if element is None:
+            raise RpcError(-32005, "unknown node id")
+        assert self.cfg is not None
+        try:
+            with runtime.config_scope(self.cfg):
+                outcome = live_actions.perform(
+                    element, action, cast("dict[str, Any]", arguments), self._live_node
+                )
+        except live_actions.InvalidArguments as error:
+            # Something the user entered: the Spy shows why, like any other failed action.
+            outcome = live_actions.Outcome(0, str(error), acted=False)
+        if outcome.acted:
+            app = self._app(False)
+            if app is not None:
+                # The action drove the app: references made before it must not resolve any more.
+                generations.record_app_navigation(app)
+        return outcome.to_dict()
 
     def _release_tree_node(self, node: TargetElement) -> None:
         from wintestkit.backends.element import WpfElement
@@ -3307,12 +3357,14 @@ class Server:
                 # pageBoxes: inspect.showPageBoxes, inspect.colorPageBoxes, inspect.hidePageBoxes,
                 # inspect.pageBoxOpened.
                 # inspectorSessions: inspect.sessions.
+                # liveActions: inspect.actions, inspect.act.
                 "capabilities": {
                     "managedInspector": managed_available,
                     "spyScope": True,
                     "parentBoxes": True,
                     "pageBoxes": True,
                     "inspectorSessions": True,
+                    "liveActions": True,
                 },
             }
         if self.cfg is None or self.loader is None:
@@ -3521,6 +3573,7 @@ class Server:
         if method == "inspect.coverage":
             from wintestkit.backends.element import WpfElement
             from wintestkit.backends.mapping import map_runtime_ids
+            from wintestkit.coverage import DEFAULT_BUDGET_SECONDS
 
             app = self._app(False)
             if app is None:
@@ -3540,12 +3593,20 @@ class Server:
             elements: dict[str, Any] = {node_id: selected_nodes[node_id] for node_id in aliases}
             groups: dict[int, list[tuple[int, ...]]] = {}
             unresolved: list[tuple[str, WpfElement, tuple[int, tuple[int, ...]]]] = []
+            peerless: list[tuple[str, WpfElement]] = []
+
+            def ask_about(node_id: str, element: WpfElement, info: ElementInfo) -> None:
+                infos[info.runtime_id] = info
+                elements[info.runtime_id] = element
+                aliases.setdefault(info.runtime_id, []).append(node_id)
+
             for node_id, selected_node in selected_nodes.items():
                 if not isinstance(selected_node, WpfElement):
                     continue
                 del infos[node_id]
                 state = selected_node.state()
-                if not state.window_handle or not state.uia_runtime_id:
+                if selected_node.unmapped or not state.window_handle or not state.uia_runtime_id:
+                    peerless.append((node_id, selected_node))
                     continue
                 key = (state.window_handle, state.uia_runtime_id)
                 peer = selected_node.cached_uia
@@ -3560,19 +3621,33 @@ class Server:
                     groups.setdefault(key[0], []).append(key[1])
                     unresolved.append((node_id, selected_node, key))
                     continue
-                info = peer.info()
-                infos[info.runtime_id] = info
-                elements[info.runtime_id] = selected_node
-                aliases.setdefault(info.runtime_id, []).append(node_id)
+                ask_about(node_id, selected_node, peer.info())
             mapped = map_runtime_ids(groups) if groups else {}
             for node_id, selected_node, key in unresolved:
                 peer = mapped.get(key)
-                if peer is not None:
-                    selected_node.cached_uia = peer
-                    info = peer.info()
-                    infos[info.runtime_id] = info
-                    elements[info.runtime_id] = selected_node
-                    aliases.setdefault(info.runtime_id, []).append(node_id)
+                if peer is None:
+                    # Searching the window again for each call costs more than all the rest. Should
+                    # a peer appear later, the answer is the same: it has the id asked about here.
+                    selected_node.unmapped = True
+                    peerless.append((node_id, selected_node))
+                    continue
+                selected_node.cached_uia = peer
+                ask_about(node_id, selected_node, peer.info())
+            # UI Automation has no element for these (a panel), or lists it under another id (a
+            # hosted control, a tab), so they are asked about as the inspector sees them. That is
+            # a request for each the first time: what is not read in time is left for the next call.
+            unread: list[str] = []
+            deadline = time.monotonic() + DEFAULT_BUDGET_SECONDS
+            for index, (node_id, selected_node) in enumerate(peerless):
+                if index and time.monotonic() >= deadline:
+                    unread = [node_id for node_id, _ in peerless[index:]]
+                    break
+                try:
+                    info = selected_node.info()
+                except (WtkError, OSError):
+                    log.debug("Unable to read %s for its definitions", node_id, exc_info=True)
+                    continue
+                ask_about(node_id, selected_node, info)
             result = self._coverage().covered_nodes(app, infos, elements=elements)
             result["covered"] = {
                 alias: value
@@ -3581,7 +3656,7 @@ class Server:
             }
             result["pending"] = [
                 alias for key in result["pending"] for alias in aliases.get(key, [key])
-            ]
+            ] + unread
             return result
         if method in ("inspect.roots", "inspect.refresh"):
             self._winforms_support.clear()
@@ -3858,6 +3933,10 @@ class Server:
                     params.get("pageToken"),
                     params["nodeId"],
                 )
+        if method == "inspect.actions":
+            return self._live_actions(params["nodeId"])
+        if method == "inspect.act":
+            return self._perform_action(params["nodeId"], params["action"], params["arguments"])
         from wintestkit.backends.element import WpfElement
 
         with self._node_lock:
@@ -3958,8 +4037,10 @@ class Server:
             try:
                 peer = selected.as_live().as_uia()
             except NoUiaPeerError:
+                # Definitions are compared by the element's own id, not by the id of its tree row.
+                info = selected.info()
                 return self._coverage().definitions_of(
-                    self._app(False), params["nodeId"], selected.info(), node=selected
+                    self._app(False), info.runtime_id, info, node=selected
                 )
             if method == "inspect.definitions":
                 return self._coverage().definitions_of(

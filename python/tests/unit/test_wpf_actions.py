@@ -167,6 +167,26 @@ def test_selection_names_are_individual_reads(target):
     assert actions.selected_items(el) == ["a,b", "c\nd"]
 
 
+def test_selected_grid_rows_are_checked_by_their_cells(target, monkeypatch):
+    client, el = target
+    # The object tree names the row after its data object, such as a record or an anonymous type.
+    client.values.update(
+        supported_patterns="Selection", selection_count=1, selection_name_0="{ Name = First }"
+    )
+    client.values["control_type"] = "DataGrid"
+    peer = SimpleNamespace(control_type="DataGrid", name="grid")
+    row = SimpleNamespace(element=SimpleNamespace(runtime_id="1"), text="First One")
+    monkeypatch.setattr(actions, "uia_of", lambda element: peer)
+    monkeypatch.setattr(actions.patterns, "grid_size", lambda element: (1, 2))
+    monkeypatch.setattr(actions, "grid_data_rows", lambda element: [row])
+    monkeypatch.setattr(actions, "_grid_selection", lambda element, rows: {"1": [row.element]})
+    actions._verify_selection(el, actions.Counter(["First One"]), 0)
+    with pytest.raises(ActionError, match="selected \\['First One'\\], expected \\['Other'\\]"):
+        actions._verify_selection(el, actions.Counter(["Other"]), 0)
+    client.values.update(control_type="List", selection_name_0="Red")
+    actions._verify_selection(el, actions.Counter(["Red"]), 0)
+
+
 @pytest.mark.parametrize("code", ["timeout", "objectStale"])
 @pytest.mark.parametrize("read", [False, True])
 def test_action_errors_map_consistently(target, code, read):
@@ -472,6 +492,25 @@ def test_mouse_uses_agent_point_for_clipped_element(mouse):
     assert events[0][:2] == (25, 35)
 
 
+@pytest.mark.parametrize(("offset", "sent"), [((5, 30), True), ((5, 5), False)])
+def test_a_position_in_the_clipped_part_is_refused(mouse, offset, sent):
+    from dataclasses import replace
+
+    from wintestkit.inspector.models import Rect
+
+    client, el, state, events = mouse
+    client.state_get = lambda *args, **kwargs: replace(
+        state, clipped=True, visible_bounds=Rect(10, 40, 100, 20)
+    )
+    if sent:
+        actions.click(el, mode="mouse", offset=offset)
+        assert events[0][:2] == (15, 50)
+        return
+    with pytest.raises(ActionError, match="that part of it is out of view"):
+        actions.click(el, mode="mouse", offset=offset)
+    assert events == []
+
+
 def test_mouse_scrolls_offscreen_before_click(mouse):
     from dataclasses import replace
 
@@ -603,6 +642,78 @@ def test_mouse_rejects_unstable_click_point(mouse, monkeypatch):
 
     monkeypatch.setattr(actions.waits, "wait_until", fail_wait)
     with pytest.raises(ActionError, match="unstable"):
+        actions.click(el, mode="mouse")
+    assert not events
+
+
+@pytest.fixture
+def timed(monkeypatch):
+    """A clock that only the waits and the application's answers move on.
+
+    Its ``limit`` stands in for the inspector client, which keeps 300 ms of a request's deadline
+    for the answer: with less time left than that, the request ends in a timeout.
+    """
+    from wintestkit.errors import InspectorDeadlineError
+
+    now = [1000.0]
+
+    def advance(seconds):
+        now[0] += seconds
+
+    def limit(deadline):
+        if deadline - now[0] <= 0.3:
+            raise InspectorDeadlineError("Inspector request failed: timeout", code="timeout")
+        advance(0.004)
+        return now[0] - 1000.0
+
+    monkeypatch.setattr(actions.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(actions.time, "sleep", advance)
+    monkeypatch.setattr(actions.waits, "_clock", lambda: now[0])
+    monkeypatch.setattr(actions.waits, "_sleep", advance)
+    return limit
+
+
+def _moving(state, limit, seconds):
+    """Reads of an element that moves down for the first ``seconds``."""
+    from dataclasses import replace
+
+    from wintestkit.inspector.models import Point, Rect
+
+    def read(*args, deadline, **kwargs):
+        y = round(min(limit(deadline), seconds) * 100)
+        return replace(state, bounds=Rect(10, y, 100, 40), click_point=Point(60, y + 20))
+
+    return read
+
+
+@pytest.mark.parametrize("seconds", [0.3, 0.65, 0.7, 0.8, 0.9])
+def test_mouse_clicks_an_element_that_stops_moving_late_in_the_wait(mouse, timed, seconds):
+    client, el, state, events = mouse
+    client.state_get = _moving(state, timed, seconds)
+    actions.click(el, mode="mouse")
+    assert events == [(60, round(seconds * 100) + 20, {"button": "left", "count": 1})]
+
+
+def test_mouse_says_so_when_an_element_never_stops_moving(mouse, timed):
+    client, el, state, events = mouse
+    client.state_get = _moving(state, timed, 60)
+    with pytest.raises(ActionError, match="to stop moving"):
+        actions.click(el, mode="mouse")
+    assert not events
+
+
+def test_mouse_reveal_wait_reports_the_hidden_element_when_its_time_runs_out(mouse, timed):
+    client, el, state, events = mouse
+
+    def read(*args, deadline, **kwargs):
+        timed(deadline)
+        return _hidden(state)
+
+    client.state_get = read
+    with (
+        pytest.raises(ActionError, match=r"stayed hidden for \d+\.\d s"),
+        actions.revealing(actions.time.monotonic() + 2),
+    ):
         actions.click(el, mode="mouse")
     assert not events
 
@@ -746,6 +857,26 @@ def test_wpf_combo_mouse_waits_for_item_geometry(item_target, monkeypatch):
         ]
     )
     client.state_get = lambda *args, **kwargs: next(states)
+
+    def expand_mouse(el, *, expanded):
+        client.values["expand_state"] = "Expanded" if expanded else "Collapsed"
+
+    monkeypatch.setattr(actions, "_wpf_expand_collapse_mouse", expand_mouse)
+    actions.select(el, "Alpha", mode="mouse")
+    assert ("click", None) in client.calls
+
+
+def test_wpf_combo_mouse_waits_for_an_item_that_shows_late(item_target, monkeypatch, timed):
+    client, el = item_target
+    client.values["control_type"] = "ComboBox"
+
+    def read(*args, deadline, **kwargs):
+        shown = timed(deadline) >= 0.8
+        return SimpleNamespace(
+            visible=shown, offscreen=not shown, click_point=object() if shown else None
+        )
+
+    client.state_get = read
 
     def expand_mouse(el, *, expanded):
         client.values["expand_state"] = "Expanded" if expanded else "Collapsed"

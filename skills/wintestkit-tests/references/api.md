@@ -7,7 +7,7 @@ button="left", modifiers=None)`, `double_click(x=None, y=None, modifiers=None)` 
 `right_click(x=None, y=None, modifiers=None)`. All elements support `middle_click` with the same
 offset and modifier options, `drag_to(target, source_offset=None, target_offset=None, button="left",
 modifiers=None)`, `drag_by(dx, dy, source_offset=None, button="left", modifiers=None)` and
-`scroll(clicks, x=None, y=None, horizontal=False)`. Offsets are physical pixels from the top-left;
+`scroll(clicks, x=None, y=None, horizontal=False)` (each click is one step). Offsets are physical pixels from the top-left;
 both coordinates are required, otherwise the center is used, and `-1` on an axis is the centre of
 that axis (`click(x=-1, y=-1, modifiers="Shift")`; compute offsets from `el.width`, `el.height`, `el.rect`).
 `drag(x, y, dx, dy, button="left", modifiers=None)` drags from a point by a delta. `activate()` and `close()` act on the

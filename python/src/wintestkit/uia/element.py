@@ -186,6 +186,18 @@ class Rect:
         __tracebackhide__ = True
         return self.width <= 0 or self.height <= 0
 
+    def contains(self, x: int, y: int) -> bool:
+        __tracebackhide__ = True
+        return self.left <= x < self.right and self.top <= y < self.bottom
+
+    def intersection(self, other: Rect) -> Rect | None:
+        """The part both rectangles cover; ``None`` when they don't overlap."""
+        __tracebackhide__ = True
+        left, top = max(self.left, other.left), max(self.top, other.top)
+        width = min(self.right, other.right) - left
+        height = min(self.bottom, other.bottom) - top
+        return Rect(left, top, width, height) if width > 0 and height > 0 else None
+
     def inflate(self, d: int) -> Rect:
         __tracebackhide__ = True
         return Rect(self.left - d, self.top - d, self.width + 2 * d, self.height + 2 * d)
@@ -304,6 +316,42 @@ def _get_cache_request() -> Any:
                 request.TreeScope = int(TreeScope.Element)
             _cache_request = request
     return _cache_request
+
+
+_SCROLL_PROPERTIES = (
+    "BoundingRectangle",
+    "ControlType",
+    "NativeWindowHandle",
+    "IsScrollPatternAvailable",
+    "ScrollHorizontallyScrollable",
+    "ScrollVerticallyScrollable",
+)
+
+_scroll_request: Any = None
+
+
+def _get_scroll_request() -> Any:
+    __tracebackhide__ = True
+    global _scroll_request
+    with _cache_lock:
+        if _scroll_request is None:
+            with com.wrap_com_errors:
+                request = com.get_uia().CreateCacheRequest()
+                for name in _SCROLL_PROPERTIES:
+                    request.AddProperty(PROPERTY_IDS[name])
+                request.TreeScope = int(TreeScope.Element)
+            _scroll_request = request
+        return _scroll_request
+
+
+@dataclass(frozen=True, slots=True)
+class ScrollContainer:
+    """A scrolling control around an element, with where it was when it was found."""
+
+    element: UIAElement
+    rect: Rect
+    horizontal: bool
+    vertical: bool
 
 
 def _control_view_condition(condition: Any | None) -> Any:
@@ -499,6 +547,39 @@ class UIAElement:
         with com.wrap_com_errors:
             parent = uia.ControlViewWalker.GetParentElement(self.raw)
         return UIAElement(parent) if parent else None
+
+    def scroll_containers(self) -> tuple[list[ScrollContainer], int]:
+        """The scrolling controls around the element, innermost first, and its window's handle.
+
+        The raw view is walked: a scroll viewer inside a control's template isn't in the control
+        view. What is above a combo box doesn't scroll the items of its drop-down.
+        """
+        __tracebackhide__ = True
+        from wintestkit.uia import win32
+
+        containers: list[ScrollContainer] = []
+        request = _get_scroll_request()
+        with com.wrap_com_errors:
+            walker = com.get_uia().RawViewWalker
+            raw = walker.GetParentElementBuildCache(self.raw, request)
+        while raw:
+            node = UIAElement(raw, cached=True)
+            if node.control_type == "ComboBox":
+                break
+            with com.wrap_com_errors:
+                scrolls, horizontal, vertical = (
+                    bool(raw.GetCachedPropertyValue(PROPERTY_IDS[name]))
+                    for name in _SCROLL_PROPERTIES[3:]
+                )
+            rect = node.rect
+            if scrolls and rect is not None:
+                containers.append(ScrollContainer(node.as_live(), rect, horizontal, vertical))
+            handle = node.native_window_handle
+            if handle and win32.root_window(handle) == handle:
+                return containers, handle
+            with com.wrap_com_errors:
+                raw = walker.GetParentElementBuildCache(raw, request)
+        return containers, 0
 
     def children(self) -> list[UIAElement]:
         __tracebackhide__ = True

@@ -8,6 +8,7 @@ import ctypes
 import ctypes.wintypes
 import itertools
 import logging
+import math
 import queue
 import threading
 import time
@@ -29,7 +30,7 @@ from wintestkit.engine.box_layout import (
 from wintestkit.errors import EnvironmentNotReadyError
 from wintestkit.uia import win32
 from wintestkit.uia.element import Rect
-from wintestkit.uia.screenshot import clip
+from wintestkit.uia.screenshot import clip, window_frame
 
 log = logging.getLogger("wintestkit.overlay")
 
@@ -89,6 +90,7 @@ class _OverlayWindow:
         self._class_name = f"WtkOverlay{next(_class_counter)}"
         self._wndproc = win32.WNDPROC(self._window_proc)  # keep a reference alive
         self._brushes: dict[int, Any] = {}
+        self._visible = False
         self._thread = threading.Thread(target=self._run, name=self._thread_name, daemon=True)
         self._thread.start()
         if not self._ready.wait(5.0):
@@ -155,6 +157,11 @@ class _OverlayWindow:
             self._brushes[color] = win32.CreateSolidBrush(color)
         box = win32.RECT(rect.left, rect.top, rect.right, rect.bottom)
         win32.FillRect(hdc, ctypes.byref(box), self._brushes[color])
+
+    def _set_visible(self, hwnd: Any, visible: bool) -> None:
+        if visible != self._visible:
+            self._visible = visible
+            win32.ShowWindow(hwnd, win32.SW_SHOWNOACTIVATE if visible else win32.SW_HIDE)
 
     # -- cross-thread requests ------------------------------------------------------------------
 
@@ -311,6 +318,7 @@ _BLACK = 0x00000000
 #: White text needs at least this contrast (WCAG), which every colour of the parents' boxes has.
 _READABLE = 3.0
 _WH_MOUSE_LL = 14
+_LLMHF_INJECTED = 0x1
 _WM_LBUTTONDOWN = 0x0201
 _WM_LBUTTONUP = 0x0202
 _FONT_PIXELS = 12
@@ -473,7 +481,6 @@ class BoxesOverlay(_OverlayWindow):
         self._mouse_proc = win32.HOOKPROC(self._mouse_event)  # keep a reference alive
         self._mouse_hook: Any = None
         self._swallow_up = False
-        self._visible = False
         self._position: Rect | None = None
         self._position_since = 0.0
         self._asked = False
@@ -660,11 +667,6 @@ class BoxesOverlay(_OverlayWindow):
             self._asked = True
             self._on_moved()
 
-    def _set_visible(self, hwnd: Any, visible: bool) -> None:
-        if visible != self._visible:
-            self._visible = visible
-            win32.ShowWindow(hwnd, win32.SW_SHOWNOACTIVATE if visible else win32.SW_HIDE)
-
     # -- opening what a box stands for ----------------------------------------------------------
 
     def _watch_clicks(self) -> None:
@@ -691,7 +693,9 @@ class BoxesOverlay(_OverlayWindow):
     def _mouse_event(self, code: int, message: int, address: int) -> int:
         if code >= 0 and message == _WM_LBUTTONDOWN:
             event = ctypes.cast(address, ctypes.POINTER(win32.MSLLHOOKSTRUCT)).contents
-            self._swallow_up = self._open_at(event.pt)
+            # A click that a program sends (an action of the Spy, a test) is for the application.
+            injected = bool(event.flags & _LLMHF_INJECTED)
+            self._swallow_up = not injected and self._open_at(event.pt)
             if self._swallow_up:
                 return 1
         elif code >= 0 and message == _WM_LBUTTONUP and self._swallow_up:
@@ -712,6 +716,184 @@ class BoxesOverlay(_OverlayWindow):
         except Exception:
             log.exception("The clicked box could not be opened")
         return True
+
+
+# -- how far loading the boxes is ------------------------------------------------------------------
+
+#: All in pixels at 100 % scaling: the size of the label, the space inside it, where the text and
+#: the bar begin, the height of the bar, and the space to the window's right and bottom edge.
+_PROGRESS_SIZE = (224, 42)
+_PROGRESS_PADDING = 12
+_PROGRESS_TEXT_TOP = 5
+_PROGRESS_BAR = (30, 4)
+_PROGRESS_MARGIN = (12, 10)
+_PROGRESS_BACK = 0x00222222
+_PROGRESS_TRACK = 0x00555555
+_PROGRESS_FILL = 0x00FF9A4C  # COLORREF is 0x00BBGGRR
+
+
+class ProgressLabel(_OverlayWindow):
+    """A line of text and a bar in the bottom right corner of an application window.
+
+    Like :class:`BoxesOverlay` it moves with the window, windows in front of the application cover
+    it, and it hides with the window. It is above the boxes. Clicks go to the application.
+    """
+
+    _thread_name = "wtk-progress"
+
+    def __init__(self) -> None:
+        self._window = 0
+        self._scale = 1.0
+        self._text = ""
+        self._share = 0.0
+        self._size = (0, 0)
+        super().__init__()
+
+    def _created(self, hwnd: Any) -> None:
+        BoxesOverlay._open.add(self._hwnd)
+
+    def close(self) -> None:
+        BoxesOverlay._open.discard(self._hwnd)
+        super().close()
+
+    def show(self, window: int, text: str, share: float) -> None:
+        """Show ``text`` in a corner of ``window``, with ``share`` (0 to 1) of the bar filled."""
+        self._request(_WM_SHOW, (window, text, min(max(share, 0.0), 1.0)))
+
+    @staticmethod
+    def fits(window: int) -> bool:
+        """Whether ``window`` is large enough to show it."""
+        frame, scale = window_frame(window), win32.monitor_scale(window)
+        (width, height), (right, bottom) = _PROGRESS_SIZE, _PROGRESS_MARGIN
+        return (
+            frame is not None
+            and frame.width >= (width + right) * scale
+            and frame.height >= (height + bottom) * scale
+        )
+
+    def _place(self, hwnd: Any, content: tuple[int, str, float]) -> None:
+        self._window, self._text, self._share = content
+        self._scale = win32.monitor_scale(self._window)
+        self._render(hwnd)
+        self._tick(hwnd)
+        win32.SetTimer(hwnd, 1, _FOLLOW_MS, None)
+
+    def _tick(self, hwnd: Any) -> None:
+        window = self._window
+        position = window_frame(window) if win32.IsWindowVisible(window) else None
+        if position is None or win32.IsIconic(window) or win32.is_cloaked(window):
+            self._set_visible(hwnd, False)
+            return
+        if win32.monitor_scale(window) != self._scale:
+            self._scale = win32.monitor_scale(window)
+            self._render(hwnd)
+        width, height = self._size
+        right, bottom = (round(margin * self._scale) for margin in _PROGRESS_MARGIN)
+        left, top = position.right - right - width, position.bottom - bottom - height
+        if left < position.left or top < position.top:
+            self._set_visible(hwnd, False)  # the window is too small for it
+            return
+        flags = win32.SWP_NOSIZE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE
+        win32.SetWindowPos(hwnd, None, left, top, 0, 0, flags)
+        win32.place_above(hwnd, self._topmost_boxes())
+        self._set_visible(hwnd, True)
+
+    def _topmost_boxes(self) -> int:
+        """The uppermost of the boxes that belong to the window, or the window itself."""
+        highest = self._window
+        above = int(win32.GetWindow(highest, win32.GW_HWNDPREV) or 0)
+        while above in BoxesOverlay._open:
+            if above != self._hwnd:
+                highest = above
+            above = int(win32.GetWindow(above, win32.GW_HWNDPREV) or 0)
+        return highest
+
+    def _render(self, hwnd: Any) -> None:
+        """Draw it with smooth corners: each pixel has its own opacity."""
+        scale = self._scale
+        screen = win32.GetDC(None)
+        hdc = win32.CreateCompatibleDC(screen)
+        bitmap = previous = None
+        try:
+            padding = round(_PROGRESS_PADDING * scale)
+            with _label_font(hdc, scale * _EMPHASIS_TEXT, win32.FW_NORMAL):
+                extent = ctypes.wintypes.SIZE()
+                length = _utf16_length(self._text)
+                win32.GetTextExtentPoint32W(hdc, self._text, length, ctypes.byref(extent))
+            width = max(round(_PROGRESS_SIZE[0] * scale), extent.cx + 2 * padding)
+            height = round(_PROGRESS_SIZE[1] * scale)
+            header = win32.BITMAPINFOHEADER()
+            header.biSize = ctypes.sizeof(win32.BITMAPINFOHEADER)
+            header.biWidth, header.biHeight = width, -height  # the first row is the top one
+            header.biPlanes, header.biBitCount = 1, 32
+            address = ctypes.c_void_p()
+            bitmap = win32.CreateDIBSection(
+                hdc, ctypes.byref(header), win32.DIB_RGB_COLORS, ctypes.byref(address), None, 0
+            )
+            if not bitmap or not address.value:
+                return
+            previous = win32.SelectObject(hdc, bitmap)
+            whole = Rect(0, 0, width, height)
+            top, thickness = (max(1, round(each * scale)) for each in _PROGRESS_BAR)
+            track = Rect(padding, top, width - 2 * padding, thickness)
+            filled = replace(track, width=round(track.width * self._share))
+            self._fill(hdc, whole, _PROGRESS_BACK)
+            self._fill(hdc, track, _PROGRESS_TRACK)
+            self._fill(hdc, filled, _PROGRESS_FILL)
+            win32.SetBkMode(hdc, win32.BKMODE_TRANSPARENT)
+            win32.SetTextColor(hdc, _WHITE)
+            with _label_font(hdc, scale * _EMPHASIS_TEXT, win32.FW_NORMAL):
+                win32.TextOutW(hdc, padding, round(_PROGRESS_TEXT_TOP * scale), self._text, length)
+            win32.GdiFlush()
+            pixels = (ctypes.c_ubyte * (width * height * 4)).from_address(address.value)
+            pixels[3::4] = b"\xff" * (width * height)  # drawing leaves the opacity at 0
+            _round_corners(pixels, width, filled, thickness / 2, _PROGRESS_TRACK)
+            _round_corners(pixels, width, track, thickness / 2, _PROGRESS_BACK)
+            _round_corners(pixels, width, whole, 4 * scale, None)
+            blend = win32.BLENDFUNCTION(0, 0, 255, win32.AC_SRC_ALPHA)
+            win32.UpdateLayeredWindow(
+                hwnd,
+                screen,
+                None,
+                ctypes.byref(ctypes.wintypes.SIZE(width, height)),
+                hdc,
+                ctypes.byref(win32.POINT(0, 0)),
+                0,
+                ctypes.byref(blend),
+                win32.ULW_ALPHA,
+            )
+            self._size = (width, height)
+        finally:
+            if previous:
+                win32.SelectObject(hdc, previous)
+            if bitmap:
+                win32.DeleteObject(bitmap)
+            win32.DeleteDC(hdc)
+            win32.ReleaseDC(None, screen)
+
+
+def _round_corners(pixels: Any, stride: int, rect: Rect, radius: float, behind: int | None) -> None:
+    """Blend the corners of ``rect`` into the colour ``behind`` it, or into nothing (``None``).
+
+    ``pixels`` has four bytes (blue, green, red, opacity) for each pixel, ``stride`` pixels a row.
+    """
+    size = min(math.ceil(radius), rect.width // 2, rect.height // 2)
+    steps = (0.125, 0.375, 0.625, 0.875)
+    under = (0, 0, 0, 0)
+    if behind is not None:
+        under = (behind >> 16 & 0xFF, behind >> 8 & 0xFF, behind & 0xFF, 0xFF)
+    for y, x in itertools.product(range(size), repeat=2):
+        inside = sum(
+            math.hypot(radius - x - right, radius - y - down) <= radius
+            for right, down in itertools.product(steps, repeat=2)
+        )
+        share = inside / len(steps) ** 2
+        for column in {rect.left + x, rect.right - 1 - x}:
+            for row in {rect.top + y, rect.bottom - 1 - y}:
+                start = (row * stride + column) * 4
+                for each in range(4):
+                    own = pixels[start + each]
+                    pixels[start + each] = round(own * share + under[each] * (1 - share))
 
 
 def flash(

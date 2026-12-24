@@ -24,6 +24,8 @@ import type {
   ManagedProcessIdentity,
   InspectCoverageResult,
   InspectDefinitionsResult,
+  InspectActionsResult,
+  InspectActResult,
   InspectPageBoxesNotification,
   InspectPageBoxOpenedNotification,
   InspectParentBoxesNotification,
@@ -106,11 +108,18 @@ export async function retryRevealBusy<T>(work: () => Promise<T>, live: () => boo
 
 
 /** The only requests the Properties side panel may send; it mirrors the tree and must never drive it. */
-const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "tour", "select", "highlight", "openDefinition", "upgradePackage", "openInspectorSettings"]);
+const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "tour", "select", "highlight", "openDefinition", "upgradePackage", "openInspectorSettings", "liveActions", "liveAct", "pickDropTarget", "stopPick"]);
 /** How long Open Properties waits for the view to be visible and ready before saying it could not open it. */
 const PROPERTIES_OPEN_TIMEOUT_MS = 5000;
 const PROPERTIES_HISTORY_LIMIT = 2000;
 const ELEMENT_GONE = "No preview: this element is gone. Refresh Spy or pick it again.";
+/** An action types and clicks for as long as its arguments say, so it may take longer than any other request. */
+const ACTION_TIMEOUT_MS = 120_000;
+const TESTS_RUNNING = "Tests are running. Try again when they finish.";
+/** Why an action, or the list of them, did not come through, for the Methods tab. */
+const actionFailure = (error: unknown): string => error instanceof RpcError && error.code === -32005
+  ? "This element is gone (its window may have closed). Refresh Spy or pick it again."
+  : error instanceof Error ? error.message : String(error);
 /** What follows in a preview's reason is technical: the view keeps it for the tooltip. The server writes reasons the same way. */
 const PREVIEW_DETAILS = "\nDetails: ";
 // 2 s, 4 s, 8 s, then every 10 s: about two minutes in all.
@@ -193,6 +202,12 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private pageBoxes = false;
   /** The tree and the processes that the page boxes were asked for; undefined while they are hidden. */
   private pageBoxesFor?: string;
+  /** The server can list and perform the actions of an object (inspect.actions, inspect.act). */
+  private liveActions = false;
+  /** An action is running in the app. */
+  private acting = false;
+  /** The object that the running pick finds a drop target for; undefined while a pick selects what is clicked. */
+  private dropPickFor?: string;
   /** The open pages as the server last reported them. */
   private openPages?: InspectPageBoxesNotification;
   /** Counts the Ctrl+Clicks on page boxes: only the last one is revealed. */
@@ -435,6 +450,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         .asWebviewUri(vscode.Uri.joinPath(assets, "spy.css"))
         .toString(),
       treeLabelsJs: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "treeLabels.js")).toString(),
+      actionsJs: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "actions.js")).toString(),
       js: view.webview
         .asWebviewUri(vscode.Uri.joinPath(assets, "spy.js"))
         .toString(),
@@ -452,7 +468,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         const message = parseSpyRequest(value);
         if (message?.type === "disclosure") this.relayDisclosure(message, "spy");
         else if (message) {
-          if (message.type !== "managedInvoke") this.trace.message("toHost", message);
+          if (message.type !== "managedInvoke" && message.type !== "liveAct") this.trace.message("toHost", message);
           void this.safe(() => this.handle(message));
         }
       }),
@@ -495,6 +511,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       viewClass: "properties-view", cspSource: view.webview.cspSource, nonce,
       css: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "spy.css")).toString(),
       treeLabelsJs: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "treeLabels.js")).toString(),
+      actionsJs: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "actions.js")).toString(),
       js: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "spy.js")).toString(),
       icons: view.webview.asWebviewUri(vscode.Uri.joinPath(icons, "codicon.css")).toString(),
     })) html = html.replaceAll("{{" + name + "}}", value);
@@ -741,6 +758,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (message.type === "objectPreview") {
       if (message.nodeId !== this.selectedNodeId || tutorial) return;
       this.currentPreview = message;
+      if (this.propertiesReady) void this.propertiesView?.webview.postMessage(message);
+      return;
+    }
+    if (message.type === "liveActions" || message.type === "liveActResult" || message.type === "dropTarget") {
+      // Only the Properties view lists actions. Not traced: a result can quote what was typed.
       if (this.propertiesReady) void this.propertiesView?.webview.postMessage(message);
       return;
     }
@@ -1152,6 +1174,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.spyScope = connection.initialized.capabilities?.spyScope === true;
     this.parentBoxes = connection.initialized.capabilities?.parentBoxes === true;
     this.pageBoxes = connection.initialized.capabilities?.pageBoxes === true;
+    this.liveActions = connection.initialized.capabilities?.liveActions === true;
     this.capabilities = connection.initialized.capabilities;
     this.failurePython = connection.python;
     this.managedInspector = new ManagedInspector(client, connection.initialized, (process) => void this.safe(() => this.recoverStale(process)), (line) => this.log.error(line), connection.hostCapability, (process) => void this.safe(() => this.recoverStale(process, true)), async (nodeId, call) => (await this.pickedCall(client, nodeId, call)).value, (line) => this.log.info(line));
@@ -1198,11 +1221,13 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         this.picking = false;
         this.state();
         this.restorePickSelection();
+        this.endDropPick();
       }),
       client.onNotification("spy.picked", (value) => {
         void this.safe(async () => {
           if (!this.currentPick(client, value)) return;
-          await this.revealPicked(client, value as SpyPickedNotification, true);
+          if (this.dropPickFor !== undefined) await this.pickedDropTarget(value as SpyPickedNotification);
+          else await this.revealPicked(client, value as SpyPickedNotification, true);
         });
       }),
       client.onNotification("inspect.parentBoxes", (value) => {
@@ -1942,8 +1967,12 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     )
       await this.safe(() => this.refresh());
   }
-  private async startPick(): Promise<void> {
+  /** `dropFor`: pick the object that this one is dragged onto, instead of a new selection. */
+  private async startPick(dropFor?: string): Promise<void> {
     if (this.tutorialActive()) return;
+    this.endDropPick();
+    this.dropPickFor = dropFor;
+    if (dropFor !== undefined) this.post({ type: "dropTarget", nodeId: dropFor, picking: true });
     this.pickedPoint = undefined;
     this.pausedPickSelection ??= this.selectedNodeId;
     this.managedPanel?.beginPick();
@@ -1974,13 +2003,34 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       this.picking = true;
       this.state();
     }); } finally {
-      if (token === this.pickRevision && !this.picking) this.restorePickSelection();
+      if (token === this.pickRevision && !this.picking) { this.restorePickSelection(); this.endDropPick(); }
     }
   }
   /** Starts the running picker again, so that it picks from the tree's current scope. */
   private async restartPick(): Promise<void> {
+    const dropFor = this.dropPickFor;
     await this.stopPick(false);
-    await this.startPick();
+    await this.startPick(dropFor);
+  }
+  private endDropPick(result: { node?: NodeInfo; reason?: string } = {}): void {
+    const nodeId = this.dropPickFor;
+    if (nodeId === undefined) return;
+    this.dropPickFor = undefined;
+    this.post({ type: "dropTarget", nodeId, picking: false, ...result });
+  }
+  private async pickDropTarget(nodeId: string): Promise<void> {
+    if (nodeId !== this.selectedNodeId || !this.client) return;
+    if (this.testPause?.count) { this.post({ type: "dropTarget", nodeId, picking: false, reason: TESTS_RUNNING }); return; }
+    if (this.picking || this.pickSession) await this.stopPick();
+    // The picker runs only while the Spy shows, and Properties can be open without it.
+    if (!this.view?.visible) await vscode.commands.executeCommand("wintestkit.spy.focus");
+    if (nodeId === this.selectedNodeId) await this.startPick(nodeId);
+  }
+  private async pickedDropTarget(picked: SpyPickedNotification): Promise<void> {
+    this.endDropPick(picked.blocked ? { reason: picked.blocked.hint }
+      : picked.attachRequired ? { reason: "Spy hasn't read that app yet. Open its window in the Objects tree, then pick again." }
+      : { node: picked.node });
+    await this.stopPick();
   }
   /**
    * A Ctrl+Click in an app the tree does not show: the picker swallowed it and keeps running.
@@ -2025,6 +2075,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.pickSession = undefined;
     this.picking = false;
     this.state();
+    this.endDropPick();
     if (restore) this.restorePickSelection();
     else this.pausedPickSelection = undefined;
     if (this.client) {
@@ -2250,6 +2301,51 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (this.generatingLocatorFor === selection) this.generatingLocatorFor = undefined;
     }
   }
+  /** Tells the Methods tab what the user can do with the selected object. */
+  private async listActions(nodeId: string): Promise<void> {
+    const client = this.client;
+    if (!client || nodeId !== this.selectedNodeId || this.tutorialActive()) return;
+    const answer = (result: { actions?: InspectActionsResult; reason?: string }) => {
+      if (client === this.client && nodeId === this.selectedNodeId) this.post({ type: "liveActions", nodeId, ...result });
+    };
+    if (!this.liveActions) {
+      answer({ reason: "These actions need a newer wintestkit package. Upgrade it in the WinTestKit side bar." });
+      return;
+    }
+    try {
+      answer({ actions: await client.request<InspectActionsResult>("inspect.actions", { nodeId }) });
+    } catch (error) {
+      this.log.error("Listing the actions failed: " + String(error));
+      answer({ reason: actionFailure(error) });
+    }
+  }
+  /** Performs an action on the selected object in the app, then reads the object again. */
+  private async performAction({ id, nodeId, action, arguments: args }: Extract<SpyRequest, { type: "liveAct" }>): Promise<void> {
+    const client = this.client;
+    const refused = this.testPause?.count ? TESTS_RUNNING
+      : this.acting ? "Another action is still running."
+      : !client || nodeId !== this.selectedNodeId || this.tutorialActive() ? "This object isn't selected any more, so nothing was sent."
+      : undefined;
+    if (refused || !client) { this.post({ type: "liveActResult", id, status: "failed", message: refused }); return; }
+    this.acting = true;
+    try {
+      // The picker would take the clicks of the action for its own.
+      if (this.picking || this.pickSession) await this.stopPick();
+      const result = await client.request<InspectActResult>("inspect.act", { nodeId, action, arguments: args }, ACTION_TIMEOUT_MS);
+      this.post({ type: "liveActResult", id, ...result });
+    } catch (error) {
+      this.log.error(`The action ${action} failed: ` + String(error));
+      this.post({ type: "liveActResult", id, status: "failed", message: actionFailure(error) });
+    } finally { this.acting = false; }
+    if (this.disposed || client !== this.client || nodeId !== this.selectedNodeId) return;
+    // The app can look different now, so another object may be where this one was picked.
+    this.pickedPoint = undefined;
+    this.syncParentBoxes(true);
+    void this.loadAllProperties(client, nodeId, this.selection, true);
+    void this.loadPreview(client, nodeId, this.selection);
+    // The action may have closed the object's window; the reads above say so.
+    if (isManagedNodeId(nodeId)) await this.managedPanel?.handle({ type: "managedRefresh" }).catch((error: unknown) => this.log.error(String(error)));
+  }
   private async handle(message: SpyRequest, restoringPick = false, keepSelection = false): Promise<void> {
     if (message.type === "errorAction") {
       const entry = this.failureActions.get(message.failureId);
@@ -2269,6 +2365,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       }
       return;
     }
+    if (message.type === "liveActions") return this.listActions(message.nodeId);
+    if (message.type === "liveAct") return this.performAction(message);
     if (message.type === "upgradePackage") {
       const project = this.currentProject();
       if (project) {
@@ -2385,6 +2483,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (message.type === "refresh") return this.refresh();
     if (message.type === "pick") return this.startPick();
     if (message.type === "stopPick") { await this.stopPick(); return; }
+    if (message.type === "pickDropTarget") return this.pickDropTarget(message.nodeId);
     if (message.type === "basicProperty") {
       await this.setBasicProperty(message.key, message.pinned);
       return;
@@ -2685,13 +2784,14 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   /**
    * Every UI Automation property and supported pattern of the selected object. The selection was
    * already posted with the cheap read (including the native window facts), so this only completes
-   * the list; a result for a selection that has since changed is dropped.
+   * the list; a result for a selection that has since changed is dropped. `again`: the list is complete
+   * and only read once more, so nothing says that it loads. That line would move the rows below it.
    */
-  private async loadAllProperties(client: JsonRpcClient, nodeId: string, selection: number): Promise<void> {
+  private async loadAllProperties(client: JsonRpcClient, nodeId: string, selection: number, again = false): Promise<void> {
     const current = () =>
       !this.disposed && !this.tutorialActive() && nodeId === this.selectedNodeId &&
       selection === this.selection && client === this.client;
-    this.post({ type: "propertiesLoading", nodeId, loading: true });
+    if (!again) this.post({ type: "propertiesLoading", nodeId, loading: true });
     try {
       const result = await this.pickedCall(client, nodeId, (id) => client.request<InspectPropertiesResult>("inspect.properties", { nodeId: id, full: true }));
       nodeId = result.nodeId;
@@ -2708,7 +2808,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         } else this.log.error("Reading all properties failed: " + String(error));
       }
     } finally {
-      if (current()) this.post({ type: "propertiesLoading", nodeId, loading: false });
+      if (!again && current()) this.post({ type: "propertiesLoading", nodeId, loading: false });
     }
   }
   /** A live capture of the selected object and its window; nothing is saved. */

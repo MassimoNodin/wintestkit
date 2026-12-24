@@ -17,7 +17,7 @@ This is a pre-release: APIs can change between versions.
   it after each test. Actions wait until a control is ready, and `expect(...)` checks text,
   values, rows of a grid and any .NET property.
 - **Page classes.** Describe windows and controls once, by AutomationId, name, class, .NET type
-  (`ClrFullClassName`) or a property path such as `clr:DataContext.Status`.
+  (`ClrFullClassName`) or a property path such as `DataContext.Status`.
 - **A report that explains failures.** The HTML report leads with what broke and the failing line
   of your test, lists the closest matches for an element it couldn't find, and keeps a
   screenshot and the UI trees from the moment of failure.
@@ -78,7 +78,7 @@ def test_saving_an_order(app):
     page.customer.type("Contoso Pharmacy")
     page.save.click()
     expect(page.message).to_have_text("Order 1042 saved")
-    expect(page.progress).to_have_property("clr:Stage", "Packing")
+    expect(page.progress).to_have_property("Stage", "Packing")
 ```
 
 When a test fails, the report says what was looked for and what was there instead:
@@ -89,6 +89,8 @@ When a test fails, the report says what was looked for and what was there instea
 
 - [Getting started](https://github.com/MassimoNodin/wintestkit#readme): installation and a first
   test suite, step by step.
+- [Features](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/README.md): one page per
+  feature, with its advantages and how to use it.
 - [User guide](https://github.com/MassimoNodin/wintestkit/blob/master/docs/guide/index.md):
   pages, locators, actions, reports and common tasks.
 - [Migrating an existing suite](https://github.com/MassimoNodin/wintestkit/blob/master/docs/guide/migrating-existing-suites.md)

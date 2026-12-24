@@ -244,6 +244,10 @@
             "inspectorSessions": {
               "type": "boolean",
               "description": "inspect.sessions is available. Older backends omit it."
+            },
+            "liveActions": {
+              "type": "boolean",
+              "description": "inspect.actions and inspect.act are available. Older backends omit it."
             }
           },
           "required": ["managedInspector"],
@@ -916,7 +920,18 @@
           },
           "description": "The page with the most boxes first. Empty when no page of the project is open."
         },
-        "message": {"type": "string", "description": "Why there are no boxes, when it is not that no page is open."}
+        "message": {"type": "string", "description": "Why there are no boxes, when it is not that no page is open."},
+        "progress": {
+          "type": "object",
+          "properties": {
+            "done": {"type": "integer", "minimum": 0},
+            "total": {"type": "integer", "minimum": 1},
+            "pages": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "The class names of the pages that have opened, whose elements are being looked for. Missing while the open pages are, when done and total count pages."}
+          },
+          "required": ["done", "total"],
+          "additionalProperties": false,
+          "description": "How far loading the boxes is, when that takes a while. pages is empty until it is done."
+        }
       },
       "required": ["pages"],
       "additionalProperties": false
@@ -967,6 +982,80 @@
         "window": { "$ref": "rpc.schema.json#/$defs/PreviewImage" },
         "reason": { "type": "string" }
       },
+      "additionalProperties": false
+    },
+    "LiveActionName": {
+      "description": "An action the user can perform on the object selected in the Spy, named as in the WinTestKit API.",
+      "enum": [
+        "activate", "check", "clear", "clear_selection", "click", "click_button",
+        "click_path", "close", "collapse", "decrease", "deselect", "double_click",
+        "drag", "drag_by", "drag_to", "expand", "focus", "hover",
+        "increase", "maximize", "middle_click", "minimize", "move", "open_context_menu",
+        "press", "resize", "restore", "right_click", "scroll", "scroll_into_view",
+        "select", "set_date", "set_value", "toggle", "type", "uncheck"
+      ]
+    },
+    "LiveActionGroup": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "The heading: the object's WinTestKit type, or what the actions are about." },
+        "actions": { "type": "array", "items": { "$ref": "rpc.schema.json#/$defs/LiveActionName" } }
+      },
+      "required": ["name", "actions"],
+      "additionalProperties": false
+    },
+    "InspectActionsParams": {
+      "type": "object",
+      "properties": {
+        "nodeId": { "type": "string" }
+      },
+      "required": ["nodeId"],
+      "additionalProperties": false
+    },
+    "InspectActionsResult": {
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "description": "The WinTestKit type a test would declare for the object, or Process, which has no actions." },
+        "groups": { "type": "array", "items": { "$ref": "rpc.schema.json#/$defs/LiveActionGroup" } },
+        "range": {
+          "type": "object",
+          "description": "The limits and the value of a slider or scroll bar, when it reports them.",
+          "properties": {
+            "minimum": { "type": "number" },
+            "maximum": { "type": "number" },
+            "value": { "type": "number" },
+            "step": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "required": ["minimum", "maximum", "value"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["type", "groups"],
+      "additionalProperties": false
+    },
+    "InspectActParams": {
+      "type": "object",
+      "description": "Performs one action on an object of the running application, with real input or through UI Automation, as a test would. Nothing is sent when the object is disabled or can't be reached.",
+      "properties": {
+        "nodeId": { "type": "string" },
+        "action": { "$ref": "rpc.schema.json#/$defs/LiveActionName" },
+        "arguments": {
+          "type": "object",
+          "description": "The arguments of the action by name. An argument that is left out has its default.",
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
+        }
+      },
+      "required": ["nodeId", "action", "arguments"],
+      "additionalProperties": false
+    },
+    "InspectActResult": {
+      "type": "object",
+      "properties": {
+        "status": { "enum": ["passed", "failed"] },
+        "duration": { "type": "number", "minimum": 0, "description": "Seconds." },
+        "message": { "type": "string", "description": "Why the action failed." }
+      },
+      "required": ["status", "duration"],
       "additionalProperties": false
     },
     "SuggestLocatorParams": {

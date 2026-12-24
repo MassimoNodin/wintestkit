@@ -343,6 +343,13 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   - The line under the toolbar says which pages are open and how many of their elements are on screen, such as
     "LoginPage: 12 of 14 elements on screen". The rest were not found, matched more than one control, or are
     scrolled out of view or hidden.
+  - When loading the boxes takes more than a moment, that line and a thin bar above it say how far it is: first how
+    many of your pages were checked to find the open one, then how many of its elements were looked for, such as
+    "OrdersPage: 23 of 42 elements checked". When several pages open together, it counts the elements of all of them.
+    Pages that stay open are not counted: they have their boxes. A small label with the same bar is in the bottom right
+    corner of the application's active window, or of its uppermost one while you use VS Code. It goes away
+    when the boxes are there, and clicks go through it. It isn't shown when a page you go back to has all its boxes
+    again at once, or in a window too small for it.
   - Where boxes lie inside each other, the name is that of the smallest box under the mouse. Elements with the same
     bounds share one box, and its name lists up to three of them. An `Elements` collection gets a box for each match,
     up to 100, named `ResultsPage.rows[0]`.
@@ -435,6 +442,20 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   on its longest edge is scaled down. Live previews need `wintestkit` 0.1.1 or newer in the project's
   environment. Unlike saved Check Element captures, a live preview is not screened for sensitive
   controls, so it can show whatever the window shows.
+- The **Methods** tab in Properties lists the WinTestKit actions of the selected object and performs them in the
+  running application: the play button of a row runs it, with real mouse and keyboard input where a test would use
+  them. The object's own actions come first (`type` for a text box, `select` for a list), then those every object
+  has. A window has its own list, such as `move`, `resize` and `close`. A row with an arrow has options: the mouse
+  button, the position measured from the object's top left corner (its centre when left empty), keys to hold, and
+  whether to use the mouse or a UI Automation pattern (**Default** is what your tests use). A name that ends in `…`
+  needs a value, so running it without one opens its options. In a list or grid, separate items with commas; a number
+  is a position counting from 0, and quotes make it a name (`"2026"`). For `drag_to`, **Pick element** picks the
+  object to drop on with **Ctrl**+click, and the selection stays. Unlike in a test, nothing waits for the object:
+  when it is disabled, hidden or outside its scrolled area, the row says so and nothing is sent. There is no
+  confirmation, one action runs at a time, and none run while tests do. Actions work without the .NET inspector, and
+  need `wintestkit` from the same release as the extension or newer in the project's environment.
+- **.NET methods**, beside **WinTestKit actions** above that list, shows the methods of the object's .NET type. Each
+  parameter has a field under the method, and VS Code asks before it calls one. The choice of list is remembered.
 - Refresh keeps direct-child loading lazy and coalesces overlapping requests. If a control
   disappears during enumeration, surviving objects remain visible with an incomplete-result
   warning; refresh again when the application has settled.
@@ -449,7 +470,7 @@ nested folders and multi-root workspaces. Each project has its own server, tests
 The guided setup creates the starter files described in
 [Getting started](getting-started.md).
 
-With **Show all properties** off, the Properties sidebar shows its Basic view: exactly the rows pinned to it (see above), grouped under **Standard**, **Extended**, **.NET**, **Win32 Window** and **UI Automation**, and only for the rows the selected object has. By default these are Enabled, Height, Name, Parent, Visible and Width, for managed objects the short and full CLR class names, control name and text, and for WPF an ordinal among loaded siblings of the same type and text, and for a control with a window handle its class, control ID, text, handle and styles. With **Show all properties** on, it shows Standard, Win32 Window when available, Extended, an alphabetical .NET member list, Bindings, Style and template, Resources, Events and UI Automation when available. Expanded member values stay beneath their parent. Markers distinguish dependency, attached and static properties. There is no Description section: hover a row's name for a tooltip with what it adds, such as what a Standard row means or a member's declared, runtime and declaring types, and its kind. Fields and methods are grouped by instance or static membership. All section headings collapse, search hides empty sections, and collapsed headings are remembered. Automatic reads retain their five-second per-object budget; choose **Read remaining** to continue reading timed-out rows in batches, subject to the same getter limit. Click a row's name or value to copy it; a small green label beside the pointer says **Name copied** or **Value copied** and fades after about a second, and screen readers are told. Enter or Ctrl+C on a focused row copies its value and puts the label beside the cell. Use the arrow to expand a value, the refresh icon to read an eligible managed member again, or the play icon to open a method's invocation form. The actions button beside search offers detach, refresh metadata, and export metadata.
+With **Show all properties** off, the Properties sidebar shows its Basic view: exactly the rows pinned to it (see above), grouped under **Standard**, **Extended**, **.NET**, **Win32 Window** and **UI Automation**, and only for the rows the selected object has. By default these are Enabled, Height, Name, Parent, Visible and Width, for managed objects the short and full CLR class names, control name and text, and for WPF an ordinal among loaded siblings of the same type and text, and for a control with a window handle its class, control ID, text, handle and styles. With **Show all properties** on, it shows Standard, Win32 Window when available, Extended, an alphabetical .NET member list, Bindings, Style and template, Resources, Events and UI Automation when available. Expanded member values stay beneath their parent. Markers distinguish dependency, attached and static properties. There is no Description section: hover a row's name for a tooltip with what it adds, such as what a Standard row means or a member's declared, runtime and declaring types, and its kind. Fields and methods are grouped by instance or static membership. All section headings collapse, search hides empty sections, and collapsed headings are remembered. Automatic reads retain their five-second per-object budget; choose **Read remaining** to continue reading timed-out rows in batches, subject to the same getter limit. Click a row's name or value to copy it; a small green label beside the pointer says **Name copied** or **Value copied** and fades after about a second, and screen readers are told. Enter or Ctrl+C on a focused row copies its value and puts the label beside the cell. Use the arrow to expand a value, the refresh icon to read an eligible managed member again, or the play icon to read an indexed value or run a method. The actions button beside search offers detach, refresh metadata, and export metadata.
 
 The inspector shows the essential properties first, then fills in the complete UI Automation
 property list and supported patterns by itself; there is nothing to click. A control that owns a

@@ -16,7 +16,7 @@ from wintestkit.engine import overlay, query
 from wintestkit.engine.box_layout import Level
 from wintestkit.errors import InspectorDeadlineError, UIAError
 from wintestkit.inspector import change_listener
-from wintestkit.page_boxes import BoxesState, PageBoxes, PageElements, PageState
+from wintestkit.page_boxes import BoxesState, PageBoxes, PageElements, PageState, Progress
 from wintestkit.targets import ModuleLoader
 from wintestkit.uia import win32
 from wintestkit.uia.element import Rect
@@ -95,11 +95,53 @@ class Boxed:
         self.closed = True
 
 
+class Labelled:
+    """Stands in for ``ProgressLabel``: what every opened one showed."""
+
+    opened: list["Labelled"]
+
+    def __init__(self) -> None:
+        self.shown: list[tuple[int, str, float]] = []
+        self.closed = False
+        Labelled.opened.append(self)
+
+    @staticmethod
+    def fits(window: int) -> bool:
+        rect = win32.window_rect(window)
+        return rect is not None and rect.width > 250
+
+    def show(self, window: int, text: str, share: float) -> None:
+        self.shown.append((window, text, share))
+
+    def close(self) -> None:
+        self.closed = True
+
+
 def without_handle(element: FakeElement) -> FakeElement:
     """Most elements have no window handle of their own."""
     for each in [element, *element._descendants()]:
         each.native_window_handle = 0
     return element
+
+
+BOOKS = """
+from wintestkit import Element, Elements, Page, Window
+
+class Book(Page):
+    window = Window("Name", "Demo")
+    title = Element("Name", "Title")
+    home = Element("Name", "Home")
+
+class Recent(Book):
+    others = Elements("Name", "Other")
+
+class New(Book):
+    cover = Element("Name", "Cover")
+
+class Reader(Page):
+    window = Window("Name", "Demo")
+    text = Element("Name", "Text")
+"""
 
 
 class Desktop:
@@ -153,7 +195,7 @@ class Desktop:
 def desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Desktop]:
     monkeypatch.setenv("WTK_BACKEND", "uia")
     runtime.reset()
-    Boxed.opened = []
+    Boxed.opened, Labelled.opened = [], []
     desktop = Desktop()
     desktop.cfg = load_config(tmp_path)
     windows = lambda: {each.native_window_handle: each for each in desktop.app.windows}  # noqa: E731
@@ -171,7 +213,9 @@ def desktop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Desktop
         return SimpleNamespace(window=window, boxes=boxes, color=page_color)
 
     monkeypatch.setattr(overlay, "BoxesOverlay", Boxed)
+    monkeypatch.setattr(overlay, "ProgressLabel", Labelled)
     monkeypatch.setattr(overlay, "draw_boxes", draw)
+    monkeypatch.setattr(page_boxes, "PROGRESS_AFTER", 1000.0)  # see ``progress``
     monkeypatch.setattr(query, "make_condition", lambda **props: props)
     monkeypatch.setattr(win32, "root_window", root)
     monkeypatch.setattr(win32, "IsIconic", lambda hwnd: desktop.minimized)
@@ -1088,7 +1132,7 @@ def test_going_back_to_a_page_is_noticed_before_every_other_page_was_asked_for(
     shown.show()
     wait_until(lambda: shown.names())
     desktop.show_results()
-    wait_until(lambda: shown.names()[0][0] == "Results")
+    wait_until(lambda: shown.names()[0][0] == "Results" and "Results" in looks[-1])
     asked.clear()
     looked.clear()
     before = len(looks)
@@ -1171,9 +1215,9 @@ def test_the_open_pages_are_soon_asked_for_when_many_boxes_leave_the_screen_at_o
     looks, asked = count_looks(monkeypatch), []
     open_pages = page_boxes._Watch._open_pages
 
-    def ask(self: Any, *args: Any) -> Any:
+    def ask(self: Any, *args: Any, **options: Any) -> Any:
         asked.append(None)
-        return open_pages(self, *args)
+        return open_pages(self, *args, **options)
 
     monkeypatch.setattr(page_boxes._Watch, "_open_pages", ask)
     monkeypatch.setattr(page_boxes, "LOOK_GAP_SHARE", 100_000)
@@ -1217,9 +1261,10 @@ def test_the_boxes_of_a_page_that_opened_appear_as_they_are_found(
     rows = {f"Results.rows[{i}]": Rect(0, 50 + 20 * i, 90, 20) for i in range(3)}
     home, root = LOGIN["Shell.home"], Rect(0, 30, 800, 570)
     assert desktop.boxed() == {"Demo": {"Results.root": root, **rows, "Shell.home": home}}
-    assert len(shown.states) == states  # the counts are told once they are complete
+    # The page that was left is no longer listed; the counts are told once they are complete.
+    assert [state.pages for state in shown.states[states:]] == [(PageState("Shell", 1, 1),)]
     go_on.set()
-    wait_until(lambda: len(shown.states) > states)
+    wait_until(lambda: shown.names()[0][0] == "Results")
     assert "Results.first" in desktop.boxed()["Demo"]
 
 
@@ -1397,3 +1442,446 @@ def test_a_clicked_box_reports_the_first_of_its_elements(desktop: Desktop, shown
     Boxed.opened[0].click(("Results.rows[1]",))  # clicked just before its box went away
     time.sleep(0.05)
     assert len(shown.opened) == 1
+
+
+# -- how far loading is ----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def progress(desktop: Desktop, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every step is reported, however short loading is."""
+    monkeypatch.setattr(page_boxes, "PROGRESS_AFTER", 0.0)
+    monkeypatch.setattr(page_boxes, "PROGRESS_GAP", 0.0)
+    monkeypatch.setattr(win32, "is_cloaked", lambda hwnd: False)
+    monkeypatch.setattr(win32, "GetForegroundWindow", lambda: 0)
+    monkeypatch.setattr(
+        win32,
+        "top_level_windows",
+        lambda pids=None: [each.native_window_handle for each in desktop.app.windows],
+    )
+
+
+def steps(states: list[BoxesState]) -> list[Progress]:
+    return [state.progress for state in states if state.progress is not None]
+
+
+def visible_labels() -> list[Labelled]:
+    return [label for label in Labelled.opened if not label.closed]
+
+
+@pytest.mark.usefixtures("progress")
+def test_loading_counts_the_pages_and_then_the_elements(desktop: Desktop, shown: Shown) -> None:
+    shown.show()
+    wait_until(lambda: shown.names())
+    reported = steps(shown.states)
+    asked = [each for each in reported if not each.pages]
+    looked = [each for each in reported if each.pages]
+    assert reported == asked + looked
+    assert [(each.done, each.total) for each in asked] == [(done, 4) for done in range(4)]
+    # As many as the page is said to have in the end, without those of the page it extends.
+    assert [(each.pages, each.done, each.total) for each in looked] == [
+        (("Login",), done, 6) for done in range(7)
+    ]
+    assert shown.states[-1].progress is None
+    assert shown.names() == [("Login", 4, 6), ("Shell", 1, 1)]
+    (label,) = Labelled.opened
+    window = desktop.window.native_window_handle
+    assert label.shown[0] == (window, "Looking for the open page\u2026", 0)
+    assert label.shown[-1] == (window, "Finding boxes 6 of 6", 1)
+    assert label.closed
+
+
+@pytest.mark.usefixtures("progress")
+def test_looking_again_at_the_same_page_shows_no_progress(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    count = len(shown.states)
+    desktop.user.rect = None
+    wait_until(lambda: shown.names() == [("Login", 3, 6), ("Shell", 1, 1)])
+    assert not steps(shown.states[count:])
+    # Neither does a request that finds the boxes of the one before, such as after saving a file.
+    count = len(shown.states)
+    shown.show()
+    wait_until(lambda: len(shown.states) > count)
+    assert not steps(shown.states[count:])
+    assert len(Labelled.opened) == 1
+
+
+@pytest.mark.usefixtures("progress")
+def test_a_page_that_opens_shows_progress_unless_its_boxes_are_back_at_once(
+    desktop: Desktop, shown: Shown
+) -> None:
+    shown.show()
+    wait_until(lambda: shown.names())
+    login = desktop.keep_page()
+    count = len(shown.states)
+    desktop.show_results()
+    wait_until(lambda: shown.names() and shown.names()[0][0] == "Results")
+    assert ("Results",) in {each.pages for each in steps(shown.states[count:])}
+    assert Labelled.opened[-1].shown[-1][1].startswith("Finding boxes")
+    wait_until(lambda: not visible_labels())
+    # Elements are still looked for again, but there is no box to wait for.
+    count = len(shown.states)
+    labels = len(Labelled.opened)
+    desktop.bring_back(login)
+    wait_until(lambda: shown.names() and shown.names()[0][0] == "Login")
+    assert ("Login",) in {each.pages for each in steps(shown.states[count:])}
+    texts = [text for label in Labelled.opened[labels:] for _, text, _ in label.shown]
+    assert not [text for text in texts if text.startswith("Finding")]
+    assert not visible_labels()
+
+
+@pytest.mark.usefixtures("progress")
+def test_every_page_that_opens_at_once_is_counted(desktop: Desktop, shown: Shown) -> None:
+    settings = FakeElement("Window", "Settings", rect=Rect(0, 0, 300, 200))
+    settings.add(without_handle(FakeElement("Button", "Save", rect=Rect(5, 5, 50, 20))))
+    desktop.app.windows.append(settings)
+    shown.show()
+    wait_until(lambda: shown.names())
+    looked = [each for each in steps(shown.states) if each.pages]
+    assert {(frozenset(each.pages), each.total) for each in looked} == {
+        (frozenset({"Login", "Settings"}), 7)
+    }
+    assert sum(elements for name, _, elements in shown.names() if name != "Shell") == 7
+
+
+@pytest.mark.usefixtures("progress")
+def test_the_progress_ends_once_the_page_that_opened_has_its_boxes(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    waiting, go_on = threading.Event(), threading.Event()
+    elements = page_boxes._Watch._elements
+
+    def slow(self: Any, page: Any, name: str, extending: Any) -> Any:
+        if page.__name__ == "Login" and shown.names()[:1] != [("Login", 4, 6)]:
+            waiting.set()
+            assert go_on.wait(5)
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", slow)
+    count = len(shown.states)
+    settings = FakeElement("Window", "Settings", rect=Rect(0, 0, 300, 200))
+    settings.add(without_handle(FakeElement("Button", "Save", rect=Rect(5, 5, 50, 20))))
+    desktop.app.windows.append(settings)
+    # The page that stays open is still being looked at again, but it has its boxes.
+    expected = [("Login", 4, 6), ("Settings", 1, 1), ("Shell", 1, 1)]
+    wait_until(lambda: sorted(shown.names()) == expected)
+    assert {(each.pages, each.total) for each in steps(shown.states[count:]) if each.pages} == {
+        (("Settings",), 1)
+    }
+    assert "Settings.save" in desktop.boxed()["Settings"]
+    assert not visible_labels()
+    go_on.set()
+
+
+@pytest.mark.usefixtures("progress")
+def test_closing_a_page_never_adds_another_one_to_the_list(
+    desktop: Desktop,
+    shown: Shown,
+    loader: ModuleLoader,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "book_pages.py").write_text(BOOKS, encoding="utf-8")
+    shown.pages = [
+        page for page in page_boxes.load_pages(loader) if page.page.__module__ == "book_pages"
+    ]
+    title, cover, text = (
+        without_handle(FakeElement("Text", name, rect=Rect(9, 40, width, 20)))
+        for name, width in (("Title", 80), ("Cover", 90), ("Text", 100))
+    )
+    desktop.window.children_list[1:] = [title, cover]
+    monkeypatch.setattr(page_boxes, "LOOK_AGAIN", 0.1)
+    looks = count_looks(monkeypatch)
+    shown.show()
+    # The page it extends and another one like it are open too, but have nothing of their own.
+    wait_until(lambda: shown.names() == [("New", 3, 3)] and len(looks) == 2)
+    assert set(looks[-1]) == {"New", "Recent", "Book"}
+    elements = page_boxes._Watch._elements
+    states: list[int] = []
+
+    def leave(self: Any, page: Any, name: str, extending: Any) -> Any:
+        if not states:  # while everything is looked at again
+            states.append(len(shown.states))
+            desktop.window.children_list[1:] = [text]
+            title.rect = cover.rect = None
+        time.sleep(0.02)
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", leave)
+    wait_until(lambda: shown.names() == [("Reader", 1, 1)])
+    told = {page.name for state in shown.states[states[0] :] for page in state.pages}
+    assert told == {"Reader"}
+
+
+@pytest.mark.usefixtures("progress")
+def test_a_page_that_was_left_before_its_root_was_read_is_not_listed(
+    desktop: Desktop,
+    shown: Shown,
+    loader: ModuleLoader,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "tab_pages.py").write_text(TABS, encoding="utf-8")
+    shown.pages = [
+        page for page in page_boxes.load_pages(loader) if page.page.__module__ == "tab_pages"
+    ]
+    one, two = (
+        without_handle(FakeElement("Edit", name, rect=Rect(10, 100, 90, 20)))
+        for name in ("One", "Two")
+    )
+    desktop.window.children_list[1:] = [one]
+    looks = count_looks(monkeypatch)
+    shown.show()
+    wait_until(lambda: shown.names() == [("First", 2, 3)] and len(looks) == 2)
+    count = len(shown.states)
+    elements = page_boxes._Watch._elements
+    left: list[str] = []
+
+    def leave(self: Any, page: Any, name: str, extending: Any) -> Any:
+        declared, found = elements(self, page, name, extending)
+        if name == "two" and not left:
+            # The application has kept the page it left: this is there, but not on screen.
+            left.append(name)
+            desktop.window.children_list[1:] = [one]
+            one.rect, two.rect = two.rect, None
+            for each in found:
+                each.rect = None
+        time.sleep(0.02)
+        return declared, found
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", leave)
+    desktop.window.children_list[1:] = [two]
+    one.rect = None
+    wait_until(lambda: left and shown.states[-1].progress is None)
+    told = {page.name for state in shown.states[count:] for page in state.pages}
+    assert told == {"First"}
+
+
+def open_settings(desktop: Desktop) -> FakeElement:
+    settings = FakeElement("Window", "Settings", rect=Rect(0, 0, 300, 200))
+    settings.add(without_handle(FakeElement("Button", "Save", rect=Rect(5, 5, 50, 20))))
+    desktop.app.windows.append(settings)
+    return settings
+
+
+@pytest.mark.usefixtures("progress")
+def test_a_page_that_closes_is_not_listed_while_the_others_are_still_looked_at(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    open_settings(desktop)
+    shown.show()
+    wait_until(lambda: len(looks) == 2 and ("Settings", 1, 1) in shown.names())
+    elements = page_boxes._Watch._elements
+    closed: list[int] = []
+
+    def close(self: Any, page: Any, name: str, extending: Any) -> Any:
+        if not closed:  # while everything is looked at again
+            closed.append(len(shown.states))
+            desktop.app.windows.pop()
+        time.sleep(0.02)
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", close)
+    desktop.user.rect = None
+    wait_until(lambda: closed and "Settings" not in {name for name, _, _ in shown.names()})
+    assert all("Settings" in there for there in looks)  # no other search has ended
+    assert not steps(shown.states[closed[0] :]) and not visible_labels()
+
+
+@pytest.mark.usefixtures("progress")
+def test_a_page_left_right_after_another_closed_is_not_listed_again(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    open_settings(desktop)
+    shown.show()
+    wait_until(lambda: ("Settings", 1, 1) in shown.names())
+    left: list[int] = []
+    find = page_boxes._Watch._find
+
+    def leave(self: Any, there: list[PageElements]) -> Any:
+        # Which pages are open was just asked, and the answer is out of date by now.
+        if not left and "Settings" not in {page.page.__name__ for page in there}:
+            left.append(len(shown.states))
+            desktop.show_results()
+        return find(self, there)
+
+    monkeypatch.setattr(page_boxes._Watch, "_find", leave)
+    desktop.app.windows.pop()
+    wait_until(lambda: left and shown.names() and shown.names()[0][0] == "Results")
+    told = {page.name for state in shown.states[left[0] :] for page in state.pages}
+    assert told == {"Results", "Shell"}
+
+
+@pytest.mark.usefixtures("progress")
+def test_the_label_does_not_wait_for_what_has_its_box_already(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown.show()
+    wait_until(lambda: shown.names())
+    elements = page_boxes._Watch._elements
+    at_home: list[tuple[bool, set[str]]] = []
+
+    def look(self: Any, page: Any, name: str, extending: Any) -> Any:
+        if page.__name__ == "Results" and name == "home":  # the other page has its box
+            at_home.append((bool(visible_labels()), set(desktop.boxed()["Demo"])))
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", look)
+    count, labels = len(shown.states), len(Labelled.opened)
+    desktop.show_results()
+    wait_until(lambda: shown.names() and shown.names()[0][0] == "Results")
+    assert any(text.startswith("Finding") for _, text, _ in Labelled.opened[labels].shown)
+    labelled, boxes = at_home[0]
+    assert not labelled and {"Results.root", "Results.rows[2]", "Results.first"} <= boxes
+    # The Spy counts it nevertheless: its line says how many elements were checked.
+    done = [each.done for each in steps(shown.states[count:]) if each.pages == ("Results",)]
+    assert done == list(range(len(done)))
+
+
+@pytest.mark.usefixtures("progress")
+def test_the_elements_of_a_page_that_was_left_are_no_longer_counted(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    login = desktop.keep_page()
+    left: list[int] = []
+    elements, ask = page_boxes._Watch._elements, page_boxes._Watch._ask_for_each
+    asking: list[list[Progress]] = []
+
+    def leave(self: Any, page: Any, name: str, extending: Any) -> Any:
+        found = elements(self, page, name, extending)
+        if name == "rows" and not left:
+            desktop.bring_back(login)
+            left.append(len(shown.states))
+        return found
+
+    def asked(self: Any, *args: Any, **options: Any) -> Any:
+        if left:
+            asking.append(steps(shown.states))
+        return ask(self, *args, **options)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", leave)
+    monkeypatch.setattr(page_boxes._Watch, "_ask_for_each", asked)
+    desktop.show_results()
+    wait_until(lambda: left and shown.names() and shown.names()[0][0] == "Login")
+    # As soon as that is seen, and not only when it is known what is open instead.
+    assert not asking[0][-1].pages
+    after = [each.pages for each in steps(shown.states[left[0] :])]
+    assert ("Results",) not in after[after.index(()) :]
+    assert not visible_labels()
+
+
+@pytest.mark.usefixtures("progress")
+def test_the_progress_ends_when_nothing_opens_after_a_page_was_left(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    looks = count_looks(monkeypatch)
+    shown.show()
+    wait_until(lambda: len(looks) == 2)
+    count = len(shown.states)
+    desktop.window.name = "Another"
+    for element in [desktop.home, *desktop.window.children_list[1:], desktop.user]:
+        element.rect = None  # what tells that the pages are open is among them
+    wait_until(lambda: shown.states[-1] == BoxesState())
+    assert not steps(shown.states[count:])[0].pages
+    assert not visible_labels()
+
+
+@pytest.mark.usefixtures("progress")
+def test_a_request_goes_on_with_the_progress_of_the_one_it_replaces(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waiting, go_on = threading.Event(), threading.Event()
+    elements = page_boxes._Watch._elements
+
+    def slow(self: Any, page: Any, name: str, extending: Any) -> Any:
+        if name == "user" and not go_on.is_set():
+            waiting.set()
+            assert go_on.wait(5)
+        return elements(self, page, name, extending)
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", slow)
+    shown.show()
+    assert waiting.wait(5)
+    assert visible_labels()
+    turn = shown.boxes.take_turn()
+    app, cfg = desktop.app, desktop.cfg
+    states: list[BoxesState] = []
+    shown.boxes.show(turn, app, cfg, shown.pages, states.append, shown.open)
+    wait_until(lambda: steps(states))
+    assert len(visible_labels()) == 1
+    go_on.set()
+    wait_until(lambda: states[-1].pages)
+    assert not visible_labels()
+
+
+@pytest.mark.usefixtures("progress")
+def test_hiding_the_boxes_takes_the_progress_away(
+    shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waiting, go_on = threading.Event(), threading.Event()
+
+    def stuck(self: Any, *args: Any) -> Any:
+        waiting.set()
+        assert go_on.wait(5)
+        return None
+
+    monkeypatch.setattr(page_boxes._Watch, "_elements", stuck)
+    shown.show()
+    assert waiting.wait(5)
+    assert visible_labels()
+    shown.boxes.hide()
+    assert not visible_labels()
+    count = len(shown.states)
+    go_on.set()
+    wait_until(lambda: not watching())
+    assert not visible_labels() and len(shown.states) == count
+
+
+@pytest.mark.usefixtures("progress")
+def test_the_progress_is_in_the_active_window_of_the_application(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dialog = FakeElement("Window", "Small", rect=Rect(0, 0, 300, 200))
+    desktop.app.windows.append(dialog)
+    monkeypatch.setattr(win32, "GetForegroundWindow", lambda: dialog.native_window_handle)
+    shown.show()
+    wait_until(lambda: shown.names())
+    assert {window for window, _, _ in Labelled.opened[0].shown} == {dialog.native_window_handle}
+
+
+@pytest.mark.usefixtures("progress")
+def test_the_progress_is_in_the_uppermost_window_with_room_while_another_program_is_active(
+    desktop: Desktop, shown: Shown, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tiny = FakeElement("Window", "Tiny", rect=Rect(0, 0, 60, 40))
+    above = FakeElement("Window", "Above", rect=Rect(0, 0, 400, 300))
+    desktop.app.windows[:] = [tiny, above, desktop.window]  # the uppermost first
+    monkeypatch.setattr(win32, "GetForegroundWindow", lambda: 12345)
+    shown.show()
+    wait_until(lambda: shown.names())
+    assert {window for window, _, _ in Labelled.opened[0].shown} == {above.native_window_handle}
+
+
+def test_a_quick_load_shows_no_progress(shown: Shown) -> None:
+    shown.show()
+    wait_until(lambda: shown.names())
+    assert not steps(shown.states) and not Labelled.opened
+
+
+def test_progress_as_the_editor_gets_it() -> None:
+    assert BoxesState(progress=Progress(31, 77)).to_dict() == {
+        "pages": [],
+        "progress": {"done": 31, "total": 77},
+    }
+    assert Progress(3, 7, ("Login",)).to_dict() == {"done": 3, "total": 7, "pages": ["Login"]}

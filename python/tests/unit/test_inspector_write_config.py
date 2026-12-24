@@ -63,6 +63,8 @@ def test_policy_change_replaces_registry(tmp_path: Path, monkeypatch: pytest.Mon
             self.closed = True
 
     monkeypatch.setattr(sessions, "SessionRegistry", Registry)
+    # An earlier test can leave a real one.
+    monkeypatch.setattr(runtime, "_inspector_registry", None)
     config = load_config(tmp_path)
     with runtime.config_scope(config):
         original = runtime.inspector_sessions()
