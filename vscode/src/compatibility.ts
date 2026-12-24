@@ -6,7 +6,8 @@ export const PROTOCOL_VERSION = policy.protocolVersion;
 export const ALLOW_PRERELEASE = (policy as { channel?: string }).channel === "prerelease";
 export const PYTHON_SPECIFIER = ">=" + policy.python.minimum + ",<" + policy.python.maximumExclusive;
 export const PYTHON_MINIMUM = policy.python.minimum;
-export const UPGRADE_REQUIREMENT = "wintestkit[inspector]==" + PYTHON_MINIMUM;
+/** What to install; with the extras that are there already, so that their libraries are upgraded too. */
+export const upgradeRequirement = (extras: string[]) => `wintestkit[${["inspector", ...extras].join(",")}]==${PYTHON_MINIMUM}`;
 export const PYTHON_REQUIREMENT = "wintestkit" + PYTHON_SPECIFIER;
 
 export interface CompatibilityIssue {

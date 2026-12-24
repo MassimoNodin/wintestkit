@@ -15,7 +15,8 @@ API without the extra raises `WebExtraMissingError`, which names it.
 pip install "wintestkit[web]"
 ```
 
-or `uv add "wintestkit[web]"`. The extra pins `playwright==1.65.1`.
+or `uv add "wintestkit[web]"`. The extra pins `playwright==1.65.1`. Upgrading WinTestKit from VS Code
+upgrades it too, unless you installed another version yourself.
 
 ## Open the debugging port
 

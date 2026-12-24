@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import * as path from "node:path";
 import { PythonExtension } from "@vscode/python-extension";
 import * as vscode from "vscode";
-import { ALLOW_PRERELEASE, PYTHON_REQUIREMENT, UPGRADE_REQUIREMENT } from "./compatibility";
+import { ALLOW_PRERELEASE, PYTHON_REQUIREMENT, upgradeRequirement } from "./compatibility";
 
 export async function getInterpreter(
   folder: vscode.Uri,
@@ -109,8 +109,31 @@ export async function runTerminal(
   await vscode.tasks.executeTask(task);
 }
 
-export async function installArguments(): Promise<string[]> {
-  return ["-m", "pip", "install", "--upgrade", "--force-reinstall", ...(ALLOW_PRERELEASE ? ["--pre"] : []), UPGRADE_REQUIREMENT];
+const EXTRAS_SCRIPT = `
+import importlib.metadata as m, re
+for requirement in m.requires("wintestkit") or []:
+    pin = re.match(r"""([\\w.-]+)==([^;\\s]+)\\s*;\\s*extra == ['"]([\\w-]+)['"]$""", requirement)
+    try:
+        if pin and pin[3] != "inspector" and m.version(pin[1]) == pin[2]:
+            print(pin[3])
+    except m.PackageNotFoundError:
+        pass
+`;
+
+/**
+ * The optional extras wintestkit is installed with, such as `mcp` and `web`, besides the inspector.
+ * Only a library with exactly the version wintestkit pins counts: another one was chosen by the
+ * project itself, and an upgrade must not replace it.
+ */
+export function installedExtras(python: string): Promise<string[]> {
+  return new Promise((resolve) => {
+    execFile(python, ["-c", EXTRAS_SCRIPT], { timeout: 10000, windowsHide: true }, (error, stdout) =>
+      resolve(error ? [] : stdout.split(/\s+/).filter(Boolean)));
+  });
+}
+
+export function installArguments(extras: string[]): string[] {
+  return ["-m", "pip", "install", "--upgrade", "--force-reinstall", ...(ALLOW_PRERELEASE ? ["--pre"] : []), upgradeRequirement(extras)];
 }
 
 export async function requirePip(python: string, args: string[]): Promise<{ executable: string; args: string[] }> {

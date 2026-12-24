@@ -165,18 +165,23 @@ MCP list. The prompt holds the paths of this PC, so keep that entry out of Git.
 
 To set it up yourself, install with `pip install "wintestkit[mcp]"`; add `--pre` while installing a
 prerelease. From a project, start `wtk mcp --stdio`; `wtk mcp --stdio --root DIR` selects a
-project explicitly. A generic client configuration is:
+project explicitly. In the client configuration, use the full path of your project's Python, so that
+the server is the version your tests use; a plain `wtk` is whichever one is first on `PATH`:
 
 ```json
 {
   "mcpServers": {
     "wintestkit": {
-      "command": "wtk",
-      "args": ["mcp", "--stdio", "--root", "."]
+      "command": "C:\\path\\to\\project\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "wintestkit", "mcp", "--stdio", "--root", "C:\\path\\to\\project"]
     }
   }
 }
 ```
+
+The server is part of the `wintestkit` package and reports that version to the client. If the package
+is upgraded while the server runs, every tool call answers `restart-required` until you restart it.
+Upgrading from VS Code also upgrades the library the server runs on.
 
 With no permission flags, only static read-only tools are available. A trusted project can run
 code; this is not a sandbox. `--allow-managed` grants inspection as well as WPF object-tree access.

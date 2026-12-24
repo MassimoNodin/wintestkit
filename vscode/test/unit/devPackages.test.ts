@@ -12,7 +12,7 @@ vi.mock("vscode", () => ({
   window: { showOpenDialog: mocks.dialog },
 }));
 import { DevPackages } from "../../src/setup/devPackages";
-import { ALLOW_PRERELEASE, UPGRADE_REQUIREMENT } from "../../src/compatibility";
+import { ALLOW_PRERELEASE, upgradeRequirement } from "../../src/compatibility";
 
 const folder = { toString: () => "file:///work" } as vscode.Uri;
 function source() {
@@ -36,7 +36,7 @@ describe("development package selection", () => {
     const packages = new DevPackages({
       get: () => ({ source: "local", wheel: wheel("wintestkit-0.5.0-py3-none-any.whl").fsPath }),
     } as unknown as vscode.Memento);
-    await expect(packages.arguments(folder)).rejects.toThrow("too new");
+    await expect(packages.arguments(folder, [])).rejects.toThrow("too new");
   });
   it.each(["0.1.0", ...(ALLOW_PRERELEASE ? [] : ["0.4.1rc1"]), "unknown"])("rejects incompatible local wheel %s", async (version) => {
     const packages = source();
@@ -50,11 +50,11 @@ describe("development package selection", () => {
     mocks.dialog.mockResolvedValue([wheel()]);
     await packages.select(folder, "local");
     expect(packages.view(folder)).toEqual({ source: "local", wheel: wheel().fsPath });
-    expect(await packages.arguments(folder)).toEqual(["-m", "pip", "install", "--upgrade", "--force-reinstall", wheel().fsPath]);
+    expect(await packages.arguments(folder, [])).toEqual(["-m", "pip", "install", "--upgrade", "--force-reinstall", wheel().fsPath]);
     expect(mocks.dialog).toHaveBeenCalledOnce();
     await packages.select(folder, "remote");
     expect(packages.view(folder)).toEqual({ source: "remote" });
-    expect(await packages.arguments(folder)).toEqual(["-m", "pip", "install", "--upgrade", "--force-reinstall", ...(ALLOW_PRERELEASE ? ["--pre"] : []), UPGRADE_REQUIREMENT]);
+    expect(await packages.arguments(folder, [])).toEqual(["-m", "pip", "install", "--upgrade", "--force-reinstall", ...(ALLOW_PRERELEASE ? ["--pre"] : []), upgradeRequirement([])]);
   });
   it("preserves the selected source when the picker is cancelled", async () => {
     const packages = source();
@@ -87,6 +87,6 @@ describe("development package selection", () => {
     await packages.select(folder, "local");
     expect(packages.view({ toString: () => "file:///other" } as vscode.Uri).source).toBe("remote");
     mocks.stat.mockRejectedValue(new Error("ENOENT"));
-    await expect(packages.arguments(folder)).rejects.toThrow("ENOENT");
+    await expect(packages.arguments(folder, [])).rejects.toThrow("ENOENT");
   });
 });

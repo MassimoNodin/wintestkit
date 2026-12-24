@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { checkWintestkit, describeInterpreter, installArguments, requirePip } from "../python";
+import { checkWintestkit, describeInterpreter, installArguments, installedExtras, requirePip } from "../python";
 import { CompatibilityError, packageCompatibility, PYTHON_REQUIREMENT } from "../compatibility";
 import { DevPackages } from "./devPackages";
 import { compatibilityProblem } from "./problem";
@@ -102,10 +102,11 @@ export class PackageInstaller implements vscode.Disposable {
     this.failure = undefined;
     this.changed.fire();
     try {
+      const extras = await installedExtras(python);
       let args: string[] | undefined;
       if (!upgrade && typeof __WTK_DEV__ !== "undefined" && __WTK_DEV__ && this.development)
-        args = await this.development.arguments(folder);
-      else args = await installArguments();
+        args = await this.development.arguments(folder, extras);
+      else args = installArguments(extras);
       if (!args) return false;
       if (!(await confirmInspectorClose(python))) return false;
       const command = await requirePip(python, args);

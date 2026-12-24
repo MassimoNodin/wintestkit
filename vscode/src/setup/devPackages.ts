@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import { stat } from "node:fs/promises";
 import * as vscode from "vscode";
-import { ALLOW_PRERELEASE, packageCompatibility, UPGRADE_REQUIREMENT } from "../compatibility";
+import { ALLOW_PRERELEASE, packageCompatibility, upgradeRequirement } from "../compatibility";
 
 type Selection = { source: "remote" | "local"; wheel?: string };
 
@@ -42,10 +42,10 @@ export class DevPackages {
     await this.state.update(this.key(folder), { source, wheel: wheel.fsPath });
   }
 
-  async arguments(folder: vscode.Uri): Promise<string[] | undefined> {
+  async arguments(folder: vscode.Uri, extras: string[]): Promise<string[] | undefined> {
     const selection = this.view(folder);
     if (selection.source === "remote")
-      return ["-m", "pip", "install", "--upgrade", "--force-reinstall", ...(ALLOW_PRERELEASE ? ["--pre"] : []), UPGRADE_REQUIREMENT];
+      return ["-m", "pip", "install", "--upgrade", "--force-reinstall", ...(ALLOW_PRERELEASE ? ["--pre"] : []), upgradeRequirement(extras)];
     if (selection.source !== "local" || !selection.wheel) return undefined;
     if (!(await stat(selection.wheel)).isFile()) throw new Error("The selected local wheel no longer exists.");
     this.checkVersion(selection.wheel);

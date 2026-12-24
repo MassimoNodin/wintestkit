@@ -15,6 +15,7 @@ Error codes (``error.code``):
 ``cancelled``          the client cancelled the call
 ``busy``               an earlier call still holds the desktop worker
 ``shutting-down``      the server is closing
+``restart-required``   the installed WinTestKit is no longer the version this server runs
 ``expired`` ``stale`` ``recycled`` ``wrong-window`` ``ambiguous`` ``not-found`` ``unavailable``
                        a control reference no longer identifies the same control
                        (see :mod:`wintestkit.live.targets`). ``stale`` also covers a reference

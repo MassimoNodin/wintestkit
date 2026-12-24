@@ -22,6 +22,7 @@ from mcp.server.stdio import stdio_server
 from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, TextContent
 from mcp.types import Tool as McpTool
 
+from wintestkit import __version__
 from wintestkit.inventory.query import QueryError
 from wintestkit.live.refs import REF_PREFIX
 from wintestkit.mcp_server.failures import ToolFailure, from_exception, permission_denied
@@ -29,6 +30,7 @@ from wintestkit.mcp_server.live import LiveContext
 from wintestkit.mcp_server.permissions import FLAGS, Capability, Permissions
 from wintestkit.mcp_server.registry import LIVE_SCHEMAS, TOOLS
 from wintestkit.mcp_server.sanitize import Sanitizer
+from wintestkit.mcp_server.upgrade import check_version
 
 _DEADLINE = 30.0
 
@@ -85,6 +87,7 @@ def create_server(
         live = LIVE_SCHEMAS.get(name)
         cancelled = Event()
         try:
+            check_version()
             if tool is None and live is None:
                 if name == "run_flow":
                     missing = permissions.missing(("inspect", "trust", "run-flow"))
@@ -125,6 +128,8 @@ def create_server(
             doc = ToolFailure(
                 "invalid-arguments", "Arguments do not match the tool schema."
             ).document(name)
+        except ToolFailure as exc:
+            doc = exc.document(name)
         except QueryError as exc:
             doc = exc.document(name)
         except TimeoutError:
@@ -158,7 +163,9 @@ def create_server(
             is_error=doc.get("status") == "error",
         )
 
-    server: Server[Any] = Server("wintestkit", on_list_tools=list_tools, on_call_tool=call_tool)
+    server: Server[Any] = Server(
+        "wintestkit", version=__version__, on_list_tools=list_tools, on_call_tool=call_tool
+    )
 
     def close() -> None:
         # Cleanup runs on the same thread, after any in-flight desktop operation completes.
