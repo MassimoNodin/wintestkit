@@ -362,6 +362,49 @@ export type FocusResult = null | {
   withinScope: boolean;
 };
 /**
+ * An action the user can perform on the object selected in the Spy, named as in the WinTestKit API.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "LiveActionName".
+ */
+export type LiveActionName =
+  | "activate"
+  | "check"
+  | "clear"
+  | "clear_selection"
+  | "click"
+  | "click_button"
+  | "click_path"
+  | "close"
+  | "collapse"
+  | "decrease"
+  | "deselect"
+  | "double_click"
+  | "drag"
+  | "drag_by"
+  | "drag_to"
+  | "expand"
+  | "focus"
+  | "hover"
+  | "increase"
+  | "maximize"
+  | "middle_click"
+  | "minimize"
+  | "move"
+  | "open_context_menu"
+  | "press"
+  | "resize"
+  | "restore"
+  | "right_click"
+  | "scroll"
+  | "scroll_into_view"
+  | "select"
+  | "set_date"
+  | "set_value"
+  | "toggle"
+  | "type"
+  | "uncheck";
+/**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectChildrenResult".
  */
@@ -1157,6 +1200,10 @@ export interface ProtocolContracts {
   Identifier?: Identifier;
   InitializeParams?: InitializeParams;
   InitializeResult?: InitializeResult;
+  InspectActParams?: InspectActParams;
+  InspectActResult?: InspectActResult;
+  InspectActionsParams?: InspectActionsParams;
+  InspectActionsResult?: InspectActionsResult;
   InspectChildrenParams?: InspectChildrenParams;
   InspectChildrenResult?: InspectChildrenResult;
   InspectColorPageBoxesParams?: InspectColorPageBoxesParams;
@@ -1240,6 +1287,8 @@ export interface ProtocolContracts {
   ItemsParams?: ItemsParams;
   ItemsResult?: ItemsResult;
   Key?: Key;
+  LiveActionGroup?: LiveActionGroup;
+  LiveActionName?: LiveActionName;
   Locator?: Locator;
   LocatorData?: LocatorData;
   LogEntry?: LogEntry;
@@ -2819,6 +2868,10 @@ export interface InitializeResult {
      * inspect.sessions is available. Older backends omit it.
      */
     inspectorSessions?: boolean;
+    /**
+     * inspect.actions and inspect.act are available. Older backends omit it.
+     */
+    liveActions?: boolean;
   };
   config: {
     found: boolean;
@@ -2838,6 +2891,75 @@ export interface InitializeResult {
      */
     inspectorEnabled: boolean;
   };
+}
+/**
+ * Performs one action on an object of the running application, with real input or through UI Automation, as a test would. Nothing is sent when the object is disabled or can't be reached.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectActParams".
+ */
+export interface InspectActParams {
+  nodeId: string;
+  action: LiveActionName;
+  /**
+   * The arguments of the action by name. An argument that is left out has its default.
+   */
+  arguments: {
+    [k: string]: string | number | boolean;
+  };
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectActResult".
+ */
+export interface InspectActResult {
+  status: "passed" | "failed";
+  /**
+   * Seconds.
+   */
+  duration: number;
+  /**
+   * Why the action failed.
+   */
+  message?: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectActionsParams".
+ */
+export interface InspectActionsParams {
+  nodeId: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectActionsResult".
+ */
+export interface InspectActionsResult {
+  /**
+   * The WinTestKit type a test would declare for the object, or Process, which has no actions.
+   */
+  type: string;
+  groups: LiveActionGroup[];
+  /**
+   * The limits and the value of a slider or scroll bar, when it reports them.
+   */
+  range?: {
+    minimum: number;
+    maximum: number;
+    value: number;
+    step?: number;
+  };
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "LiveActionGroup".
+ */
+export interface LiveActionGroup {
+  /**
+   * The heading: the object's WinTestKit type, or what the actions are about.
+   */
+  name: string;
+  actions: LiveActionName[];
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

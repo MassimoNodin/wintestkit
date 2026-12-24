@@ -629,6 +629,147 @@ describe("Spy view bridge", () => {
     expect(fixture.sent).not.toContainEqual(expect.objectContaining({ type: "helperReadResult", value: "stale" }));
     fixture.provider.dispose();
   });
+  describe("live actions", () => {
+    /** Spy with `node` selected, and what the Properties view gets. */
+    const live = async (capability = true) => {
+      mocks.request.mockReset().mockResolvedValue({});
+      const fixture = await create(undefined, undefined, undefined, false, true, true);
+      const host = fixture.provider as unknown as {
+        client?: typeof fixture.client; selectedNodeId?: string; selection: number; liveActions: boolean; pickedPoint?: unknown; testPause?: unknown;
+        connect(): Promise<unknown>; handle(message: unknown): Promise<void>;
+      };
+      await host.connect();
+      if (capability) host.liveActions = true;
+      host.selectedNodeId = "node";
+      const messages: Array<{ type: string; [key: string]: unknown }> = [];
+      let receive: (value: unknown) => void = () => {};
+      const registration = mocks.providerRegistrations.filter(([id]) => id === "wintestkit.properties").at(-1)!;
+      await (registration[1] as vscode.WebviewViewProvider).resolveWebviewView({ visible: true, webview: {
+        html: "", options: {}, cspSource: "source", asWebviewUri: (uri: unknown) => uri,
+        postMessage: (message: { type: string }) => { messages.push(message); return Promise.resolve(true); },
+        onDidReceiveMessage: (callback: typeof receive) => { receive = callback; return { dispose() {} }; },
+      }, onDidChangeVisibility: () => ({ dispose() {} }), onDidDispose: () => ({ dispose() {} }) } as unknown as vscode.WebviewView, {} as never, {} as never);
+      receive({ type: "propertiesReady" });
+      mocks.request.mockClear();
+      const of = (type: string) => messages.filter((message) => message.type === type);
+      return { ...fixture, host, messages, of, fromProperties: (value: unknown) => receive(value) };
+    };
+    const act = (extra: Record<string, unknown> = {}) => ({ type: "liveAct", id: 5, nodeId: "node", action: "type", arguments: { text: "secret words" }, ...extra });
+    const calls = (method: string) => mocks.request.mock.calls.filter(([name]) => name === method);
+
+    it("lists the actions of the selected object for the Properties view only", async () => {
+      const spy = await live();
+      const actions = { type: "Button", groups: [{ name: "Mouse", actions: ["click"] }] };
+      mocks.request.mockResolvedValueOnce(actions);
+      spy.fromProperties({ type: "liveActions", nodeId: "node" });
+      await vi.waitFor(() => expect(spy.of("liveActions")).toEqual([{ type: "liveActions", nodeId: "node", actions }]));
+      expect(calls("inspect.actions")).toEqual([["inspect.actions", { nodeId: "node" }]]);
+      expect(spy.sent.some((message) => message.type === "liveActions")).toBe(false);
+      // The answer for an object that is not selected any more is dropped.
+      let finish!: (value: unknown) => void;
+      mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+      const pending = spy.host.handle({ type: "liveActions", nodeId: "node" });
+      spy.host.selectedNodeId = "other"; finish(actions); await pending;
+      await spy.host.handle({ type: "liveActions", nodeId: "node" });
+      expect(spy.of("liveActions")).toHaveLength(1);
+      expect(calls("inspect.actions")).toHaveLength(2);
+      spy.provider.dispose();
+    });
+
+    it("says why nothing is listed: an older package, or an element that is gone", async () => {
+      const old = await live(false);
+      await old.host.handle({ type: "liveActions", nodeId: "node" });
+      expect(old.of("liveActions")).toEqual([{ type: "liveActions", nodeId: "node", reason: "These actions need a newer wintestkit package. Upgrade it in the WinTestKit side bar." }]);
+      expect(mocks.request).not.toHaveBeenCalled();
+      old.provider.dispose();
+      const gone = await live();
+      mocks.request.mockRejectedValueOnce(new RpcError(-32005, "unknown node id"));
+      await gone.host.handle({ type: "liveActions", nodeId: "node" });
+      expect(gone.of("liveActions")[0].reason).toBe("This element is gone (its window may have closed). Refresh Spy or pick it again.");
+      gone.provider.dispose();
+    });
+
+    it("performs an action, answers with its id and reads the object again", async () => {
+      const spy = await live();
+      spy.host.pickedPoint = { x: 1, y: 2, nodeId: "node" };
+      mocks.request.mockImplementation(async (method: string) => method === "inspect.act" ? { status: "passed", duration: 0.4 } : {});
+      spy.fromProperties(act());
+      await vi.waitFor(() => expect(spy.of("liveActResult")).toEqual([{ type: "liveActResult", id: 5, status: "passed", duration: 0.4 }]));
+      expect(calls("inspect.act")[0].slice(0, 2)).toEqual(["inspect.act", { nodeId: "node", action: "type", arguments: { text: "secret words" } }]);
+      await vi.waitFor(() => expect(calls("inspect.preview")).toHaveLength(1));
+      expect(calls("inspect.properties")).toEqual([["inspect.properties", { nodeId: "node", full: true }]]);
+      // Another object may be at that point now.
+      expect(spy.host.pickedPoint).toBeUndefined();
+      expect(JSON.stringify(spy.sent)).not.toContain("secret words");
+      spy.provider.dispose();
+    });
+
+    it("reports a failed request like a failed action, and does not read a deselected object", async () => {
+      const spy = await live();
+      mocks.request.mockImplementationOnce(async () => { spy.host.selectedNodeId = "other"; throw new RpcError(-32005, "unknown node id"); });
+      await spy.host.handle(act());
+      expect(spy.of("liveActResult")).toEqual([{ type: "liveActResult", id: 5, status: "failed", message: "This element is gone (its window may have closed). Refresh Spy or pick it again." }]);
+      expect(mocks.request.mock.calls.map(([method]) => method)).toEqual(["inspect.act"]);
+      spy.provider.dispose();
+    });
+
+    it("sends nothing for another object, during tests, or while an action runs", async () => {
+      const spy = await live();
+      await spy.host.handle(act({ nodeId: "other" }));
+      spy.host.testPause = { count: 1 };
+      await spy.host.handle(act({ id: 6 }));
+      spy.host.testPause = undefined;
+      let finish!: (value: unknown) => void;
+      expect(mocks.request).not.toHaveBeenCalled();
+      mocks.request.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+      const first = spy.host.handle(act({ id: 7 }));
+      await vi.waitFor(() => expect(calls("inspect.act")).toHaveLength(1));
+      await spy.host.handle(act({ id: 8 }));
+      finish({ status: "passed", duration: 1 });
+      await first;
+      expect(calls("inspect.act")).toHaveLength(1);
+      expect(spy.of("liveActResult").map(({ id, message }) => [id, message])).toEqual([
+        [5, "This object isn't selected any more, so nothing was sent."], [6, "Tests are running. Try again when they finish."], [8, "Another action is still running."], [7, undefined],
+      ]);
+      spy.provider.dispose();
+    });
+
+    it("picks a drop target and keeps the selection", async () => {
+      const spy = await live();
+      const picked = { nodeId: "grid", source: "uia", hasChildren: true, info: { controlType: "DataGrid", name: "Orders" } };
+      spy.fromProperties({ type: "pickDropTarget", nodeId: "node" });
+      await vi.waitFor(() => expect(latestSession()).toBeDefined());
+      await vi.waitFor(() => expect(spy.of("state").at(-1)?.picking).toBe(true));
+      expect(spy.of("dropTarget")).toEqual([{ type: "dropTarget", nodeId: "node", picking: true }]);
+      mocks.notifications.get("spy.picked")?.({ sessionId: latestSession(), node: picked, point: { x: 1, y: 1 } });
+      await vi.waitFor(() => expect(calls("spy.stop")).toHaveLength(1));
+      expect(spy.of("dropTarget").at(-1)).toEqual({ type: "dropTarget", nodeId: "node", picking: false, node: picked });
+      expect(spy.host.selectedNodeId).toBe("node");
+      expect(spy.of("selectionPending")).toEqual([]);
+      // The next ordinary pick selects again.
+      await spy.host.handle({ type: "pick" });
+      expect(spy.of("dropTarget")).toHaveLength(2);
+      spy.provider.dispose();
+    });
+
+    it("ends the pick of a drop target when it is cancelled, stopped or refused", async () => {
+      const spy = await live();
+      const start = async () => { mocks.request.mockClear(); await spy.host.handle({ type: "pickDropTarget", nodeId: "node" }); };
+      const last = () => spy.of("dropTarget").at(-1);
+      await start();
+      mocks.notifications.get("spy.cancelled")?.({ sessionId: latestSession() });
+      expect(last()).toEqual({ type: "dropTarget", nodeId: "node", picking: false });
+      await start();
+      spy.fromProperties({ type: "stopPick" });
+      await vi.waitFor(() => expect(calls("spy.stop")).toHaveLength(1));
+      expect(last()).toEqual({ type: "dropTarget", nodeId: "node", picking: false });
+      await start();
+      mocks.notifications.get("spy.picked")?.({ sessionId: latestSession(), node: {}, blocked: { code: "inspectorDisabled", hint: "Inspection is off." } });
+      await vi.waitFor(() => expect(last()).toEqual({ type: "dropTarget", nodeId: "node", picking: false, reason: "Inspection is off." }));
+      expect(spy.host.selectedNodeId).toBe("node");
+      spy.provider.dispose();
+    });
+  });
   describe("automatic Spy maintenance", () => {
     it("backs off busy details, keeps one request in flight, and stops after success", async () => {
       const fixture = await create();

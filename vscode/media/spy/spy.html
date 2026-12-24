@@ -292,7 +292,8 @@
                             <div class="tabs-holder"><div class="sidebar-tabs" role="tablist" aria-label="Inspection categories"><button role="tab" id="sidebar-tab-properties" data-sidebar-tab="properties">Properties</button><button role="tab" id="sidebar-tab-fields" data-sidebar-tab="fields">Fields</button><button role="tab" id="sidebar-tab-methods" data-sidebar-tab="methods">Methods</button></div></div>
                             <div class="sidebar-search-row"><label class="sidebar-search"><span class="codicon codicon-search" aria-hidden="true"></span><input id="sidebar-search" type="search" aria-label="Search" placeholder="Search" /></label><details id="sidebar-actions"><summary class="icon-button secondary" aria-label="Properties actions" aria-haspopup="menu" aria-expanded="false" title="Properties actions"><span class="codicon codicon-kebab-horizontal" aria-hidden="true"></span></summary><div class="sidebar-actions-menu" role="menu"><button id="sidebar-detach" role="menuitem">Detach</button><button id="sidebar-refresh" role="menuitem">Refresh metadata</button><button id="sidebar-export" role="menuitem">Export metadata</button><button id="sidebar-copy-chain" role="menuitem" disabled>Copy label chain</button><button id="sidebar-copy-code" role="menuitem" disabled>Copy as code</button></div></details></div>
                             <div id="sidebar-mode-row" class="sidebar-mode-row"><label id="sidebar-mode-toggle" class="sidebar-toggle"><input id="sidebar-mode" type="checkbox" role="switch" /><span>Show all properties</span></label><button id="sidebar-reset-basic" class="secondary" type="button" title="Restore the default rows of the Basic view"><span class="codicon codicon-discard" aria-hidden="true"></span>Reset Basic view</button></div>
-                            <table id="sidebar-table" class="sidebar-table"><thead><tr><th>Name</th><th id="sidebar-value-heading">Value</th><th></th></tr></thead><tbody id="sidebar-rows"></tbody></table>
+                            <div id="sidebar-methods-row" class="sidebar-methods-row" hidden></div>
+                            <table id="sidebar-table" class="sidebar-table"><thead><tr><th id="sidebar-name-heading">Name</th><th id="sidebar-value-heading">Value</th><th></th></tr></thead><tbody id="sidebar-rows"></tbody></table>
                             <p id="sidebar-empty" class="muted" hidden></p>
                         </div>
                         <div id="property-groups" hidden>
@@ -363,6 +364,7 @@
         <span id="copy-announcer" class="copy-announcer" role="status" aria-live="polite"></span>
         <div id="copy-toast" class="copy-toast" aria-hidden="true" hidden></div>
         <script nonce="{{nonce}}" src="{{treeLabelsJs}}"></script>
+        <script nonce="{{nonce}}" src="{{actionsJs}}"></script>
         <script nonce="{{nonce}}" src="{{js}}"></script>
     </body>
 </html>

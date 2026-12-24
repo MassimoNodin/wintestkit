@@ -397,9 +397,9 @@ it("keeps the preview in Properties and gives Spy the tree alone while Propertie
 
 it("renders searchable sidebar tabs and remembers the property mode", () => {
   const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "properties-view"), { runScripts: "outside-only" });
-  const posts: unknown[] = []; let state: Record<string, unknown> = { sidebarShowAll: false };
+  const posts: unknown[] = []; let state: Record<string, unknown> = { sidebarShowAll: false, methodsList: "net" };
   Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: unknown) => posts.push(message), getState: () => state, setState: (next: Record<string, unknown>) => { state = next; } }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
-  dom.window.eval(readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8"));
+  dom.window.eval(["treeLabels", "actions", "spy"].map((name) => readFileSync(`media/spy/${name}.js`, "utf8")).join("\n"));
   const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
   const doc = dom.window.document;
   const win = { nodeId: "win", source: "wpf", hasChildren: true, info: { controlType: "Window", name: "Fixture", processId: 1 } };
@@ -458,14 +458,13 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   search.value = ""; search.dispatchEvent(new dom.window.Event("input"));
   const supported = { ...method, key: "safe-key", unsupportedReason: undefined, parameters: [{ name: "count", type: "System.Int64" }] };
   send({ type: "managedPanel", sequence: 4, visible: true, state: "ready", object: { objectId: "o", type: { fullName: "Example", assemblyName: "A", baseTypes: [] } }, rows: [], methods: { status: "ready", canInvoke: true, items: [supported, method] } });
-  // The form is not drawn until the row menu asks for it; the unsupported method offers the item disabled.
+  // The options are not drawn until the method runs without them; the unsupported method cannot run.
   expect(doc.querySelector("#sidebar-rows input")).toBeNull();
-  const play = (name: string) => doc.querySelector<HTMLButtonElement>(`[data-name="${name}"] [aria-label="Invoke\u2026"]`)!;
+  const play = (name: string) => doc.querySelector<HTMLButtonElement>(`[data-name="${name}"] [data-part="run"]`)!;
   expect(play("<Run>(System.Int32 count)").disabled).toBe(true);
   const item = play("<Run>(System.Int64 count)"); expect(item.disabled).toBe(false); item.click();
   const input = doc.querySelector<HTMLInputElement>("#sidebar-rows input")!; input.value = "9223372036854775807"; input.dispatchEvent(new dom.window.Event("input"));
-  const invoke = doc.getElementById("invoke-submit") as HTMLButtonElement;
-  invoke.click(); expect(posts).toContainEqual({ type: "managedInvoke", memberKey: "safe-key", arguments: [{ kind: "value", text: "9223372036854775807" }] });
+  play("<Run>(System.Int64 count)").click(); expect(posts).toContainEqual({ type: "managedInvoke", memberKey: "safe-key", arguments: [{ kind: "value", text: "9223372036854775807" }] });
   expect(doc.querySelectorAll("#sidebar-rows details")).toHaveLength(0);
   send({ type: "managedPanel", sequence: 5, visible: true, state: "ready", object: { objectId: "o", type: { fullName: "Example", assemblyName: "A", baseTypes: [] } }, rows: [], methods: { status: "error", items: [], page: { complete: false, nextToken: true } } });
   [...doc.querySelectorAll<HTMLButtonElement>("#sidebar-rows button")].find((button) => button.textContent === "Try again")!.click();

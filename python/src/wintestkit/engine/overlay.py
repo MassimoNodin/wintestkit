@@ -318,6 +318,7 @@ _BLACK = 0x00000000
 #: White text needs at least this contrast (WCAG), which every colour of the parents' boxes has.
 _READABLE = 3.0
 _WH_MOUSE_LL = 14
+_LLMHF_INJECTED = 0x1
 _WM_LBUTTONDOWN = 0x0201
 _WM_LBUTTONUP = 0x0202
 _FONT_PIXELS = 12
@@ -692,7 +693,9 @@ class BoxesOverlay(_OverlayWindow):
     def _mouse_event(self, code: int, message: int, address: int) -> int:
         if code >= 0 and message == _WM_LBUTTONDOWN:
             event = ctypes.cast(address, ctypes.POINTER(win32.MSLLHOOKSTRUCT)).contents
-            self._swallow_up = self._open_at(event.pt)
+            # A click that a program sends (an action of the Spy, a test) is for the application.
+            injected = bool(event.flags & _LLMHF_INJECTED)
+            self._swallow_up = not injected and self._open_at(event.pt)
             if self._swallow_up:
                 return 1
         elif code >= 0 and message == _WM_LBUTTONUP and self._swallow_up:
