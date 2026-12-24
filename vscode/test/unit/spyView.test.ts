@@ -700,6 +700,9 @@ describe("Spy view bridge", () => {
       expect(calls("inspect.properties")).toEqual([["inspect.properties", { nodeId: "node", full: true }]]);
       // Another object may be at that point now.
       expect(spy.host.pickedPoint).toBeUndefined();
+      // Read quietly: the line that says so would move the buttons under the pointer.
+      await vi.waitFor(() => expect(spy.of("allProperties")).toHaveLength(1));
+      expect(spy.of("propertiesLoading")).toEqual([]);
       expect(JSON.stringify(spy.sent)).not.toContain("secret words");
       spy.provider.dispose();
     });

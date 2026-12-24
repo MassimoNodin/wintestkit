@@ -25,6 +25,7 @@ from wintestkit.engine.locator import Locator, WindowLocator
 from wintestkit.errors import (
     ActionError,
     ElementTypeError,
+    NoUiaPeerError,
     WtkError,
     is_stale,
 )
@@ -150,6 +151,23 @@ def _name_of(element: TargetElement) -> str:
     own = "" if info.automation_id.isdecimal() else info.automation_id
     name = " ".join((own or info.name).split()) or f"This {info.class_name or info.control_type}"
     return name if len(name) <= _NAME_LENGTH else name[: _NAME_LENGTH - 1] + "\u2026"
+
+
+def _acted_on(element: TargetElement) -> TargetElement:
+    """What an action on ``element`` uses.
+
+    A test finds WinForms controls through UI Automation, also when the inspector is attached, and
+    the inspector doesn't say which patterns they have.
+    """
+    if not (isinstance(element, WpfElement) and element.ref.is_winforms):
+        return element
+    try:
+        return element.as_uia()
+    except NoUiaPeerError:
+        raise ActionError(
+            f"{_name_of(element)} isn't shown in the application now. "
+            "Open the menu, tab or window it is in, then select it again."
+        ) from None
 
 
 def _window_of(element: TargetElement) -> TargetElement | None:
@@ -534,6 +552,7 @@ ACTIONS: Mapping[str, Mapping[str, tuple[str, ...]]] = {
 
 def describe(element: TargetElement) -> dict[str, Any]:
     """The WinTestKit type of ``element`` and the actions it offers, in groups."""
+    element = _acted_on(element)
     is_window = _window_of(element) is not None
     type_name = "Window" if is_window else _type_name(_type_of(element))
     described: dict[str, Any] = {
@@ -595,6 +614,7 @@ def perform(
     A failure is an outcome with its message. Two are raised instead: ``InvalidArguments``, and
     the error of an ``element`` that is gone while nothing was sent to the application.
     """
+    element = _acted_on(element)
     window = _window_of(element)
     if window is not None:
         type_name, target = "Window", cast("Any", _LiveWindow(window))
@@ -616,7 +636,7 @@ def perform(
             destination = find(values["target"])
             if destination is None:
                 raise ActionError("The object to drop on is gone. Pick it again.")
-            values["target"] = _live(BoundElement, destination)
+            values["target"] = _live(BoundElement, _acted_on(destination))
         chosen.run(target, values)
     except (WtkError, ValueError, OSError) as error:
         acted = effects.count() != before

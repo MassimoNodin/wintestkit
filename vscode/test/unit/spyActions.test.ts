@@ -291,6 +291,70 @@ describe("the actions on the Methods tab", () => {
     view.toggle("click").click();
     expect(view.part("x", "click").value).toBe("");
   });
+
+  describe("while the application's values arrive", () => {
+    const properties = { source: "wpf", info, properties: { ClrFullClassName: "App.Button" } };
+    const values = (sequence: number) => ({ type: "managedPanel", sequence, visible: true, state: "ready", object: { objectId: "o", type: { fullName: "App.Button", assemblyName: "App", baseTypes: [] } }, rows: [], methods: { status: "idle", items: [] } });
+    const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+    const mouse = (view: ReturnType<typeof open>, target: EventTarget, type: string, buttons = 0) => target.dispatchEvent(new view.dom.window.MouseEvent(type, { bubbles: true, buttons }));
+    const play = (view: ReturnType<typeof open>, name: string) => view.row(name).querySelector('[data-part="run"]') as HTMLButtonElement;
+
+    it("keeps the rows, with what is being entered", () => {
+      const view = open({ properties });
+      view.toggle("scroll").click();
+      const button = play(view, "click"), clicks = view.part("clicks", "scroll");
+      clicks.value = "12"; // not taken over until the field is left
+      view.send(values(1)); view.send(values(2)); view.send({ type: "managedReadComplete" });
+      expect(play(view, "click")).toBe(button);
+      expect(view.part("clicks", "scroll")).toBe(clicks);
+      expect(clicks.value).toBe("12");
+    });
+
+    it("shows no line above the actions that would move them", () => {
+      const view = open({ properties }), status = view.doc.getElementById("properties-view-status") as HTMLElement;
+      view.send({ type: "propertiesLoading", nodeId: "n", loading: true });
+      expect(status.hidden).toBe(true);
+      view.tab("properties");
+      view.send({ type: "propertiesLoading", nodeId: "n", loading: true });
+      expect(status.hidden).toBe(false);
+      view.tab("methods");
+      view.send({ type: "propertiesLoading", nodeId: "n", loading: false });
+      expect(status.hidden).toBe(true);
+    });
+
+    it("leaves a button in place from the press to the click, and draws what is new after it", async () => {
+      const view = open({ properties }), button = play(view, "click");
+      mouse(view, button, "pointerdown", 1);
+      view.send({ type: "liveActions", nodeId: "n", actions: { type: "Button", groups: [{ name: "Mouse", actions: ["click", "double_click"] }] } });
+      expect(play(view, "click")).toBe(button);
+      mouse(view, button, "pointerup"); button.click();
+      expect(view.acts().map((act) => act.action)).toEqual(["click"]);
+      await later();
+      expect(view.names()).toEqual(["click", "double_click"]);
+    });
+
+    it("does the same for the .NET methods", async () => {
+      const view = open({ properties });
+      (view.doc.querySelector('[data-part="list=net"]') as HTMLElement).click();
+      const methods = (sequence: number) => ({ ...values(sequence), methods: { status: "ready", canInvoke: true, items: [{ methodKey: "m", name: "Focus", returnType: "System.Boolean", parameters: [] }] } });
+      view.send(methods(1));
+      const row = view.doc.querySelector("#sidebar-rows tr.sidebar-row")!;
+      mouse(view, row, "pointerdown", 1);
+      view.send(methods(2));
+      expect(row.isConnected).toBe(true);
+      mouse(view, view.dom.window, "pointermove"); // released outside the page
+      await later();
+      expect(row.isConnected).toBe(false);
+    });
+
+    it("does not hold on to the rows of another object", () => {
+      const view = open({ properties }), button = play(view, "close");
+      mouse(view, button, "pointerdown", 1);
+      view.send({ type: "selectionPending", nodeId: "k" });
+      view.send({ type: "selected", nodeId: "k", properties });
+      expect(button.isConnected).toBe(false);
+    });
+  });
 });
 
 describe("action requests", () => {

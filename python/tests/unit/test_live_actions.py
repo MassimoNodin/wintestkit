@@ -2,6 +2,7 @@
 
 import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -9,8 +10,9 @@ from fakes import FakeElement, stabilize
 from rpc_support import make_server, request
 
 from wintestkit import effects, live_actions
+from wintestkit.backends.element import WpfElement
 from wintestkit.engine import actions, navigate, widgets
-from wintestkit.errors import ActionError, UIAError
+from wintestkit.errors import ActionError, NoUiaPeerError, UIAError
 from wintestkit.live import generations
 from wintestkit.live_actions import ACTIONS, InvalidArguments, describe, perform
 from wintestkit.uia import patterns, win32
@@ -163,6 +165,39 @@ def test_a_window_has_the_actions_of_a_window() -> None:
     assert described["type"] == "Window"
     assert [g["name"] for g in described["groups"]] == ["Window", "Keyboard"]
     assert described["groups"][1]["actions"] == ["press", "type"]
+
+
+class InspectedWinForms(WpfElement):
+    """A WinForms control as the inspector gives it, which can't say which patterns it has."""
+
+    def __init__(self, peer: FakeElement, shown: bool = True) -> None:
+        self.ref: Any = SimpleNamespace(is_winforms=True)
+        self.peer, self.shown = peer, shown
+
+    def info(self, with_patterns: bool = False) -> Any:
+        return self.peer.info()
+
+    def as_uia(self) -> Any:
+        if not self.shown:
+            raise NoUiaPeerError("no peer")
+        return self.peer
+
+
+def test_an_inspected_winforms_control_is_acted_on_through_ui_automation(calls: list[Any]) -> None:
+    combo, drop = element(*OBJECTS["ComboBox"]), element("Pane")
+    assert describe(InspectedWinForms(combo)) == describe(combo)
+    perform(InspectedWinForms(combo), "select", {"items": "beta"}, lambda node: None)
+    perform(InspectedWinForms(combo), "drag_to", {"target": "n"}, lambda _: InspectedWinForms(drop))
+    assert [call[1] for call in calls] == [combo, combo]
+    assert drop in calls[1]
+
+
+def test_a_winforms_control_that_does_not_show_says_so(calls: list[Any]) -> None:
+    hidden = InspectedWinForms(element("Button", "Button"), shown=False)
+    for ask in (lambda: describe(hidden), lambda: perform(hidden, "click", {}, lambda _: None)):
+        with pytest.raises(ActionError, match="Subject isn't shown in the application now"):
+            ask()
+    assert calls == []
 
 
 def test_nothing_offers_to_highlight() -> None:

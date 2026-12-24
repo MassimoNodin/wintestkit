@@ -105,7 +105,7 @@
   element("managed-read-visible").addEventListener("click", () => { const checks = [...document.querySelectorAll("#managed-groups .managed-check:checked")].filter((check) => !check.disabled).slice(0, 32); if (checks.length) post("managedReadVisible", { memberKeys: checks.map((check) => check.dataset.key), scopes: checks.map((check) => check.dataset.scope) }); });
   window["addEventListener"]("message", (event) => {
     const data = event.data;
-    if (data?.type === "managedReadComplete") { renderSidebar(); pendingReadPlace = undefined; return; }
+    if (data?.type === "managedReadComplete") { renderSidebar(true); pendingReadPlace = undefined; return; }
     if (data?.type !== "managedPanel" || data.sequence < managedSequence) return;
     managedSequence = data.sequence;
     if (data.pausedForTests && !testRecoveryPlace && selectedProperties) {
@@ -128,7 +128,7 @@
     renderManaged();
     const recovering = !!testRecoveryPlace;
     if (recovering) finishTestRecovery(data);
-    if (!recovering || testRecoveryPlace) renderSidebar();
+    if (!recovering || testRecoveryPlace) renderSidebar(true);
   });
 
   let tutorialView;
@@ -1956,7 +1956,19 @@
     }
     keepReaderPlace(saved.place); pendingReadPlace = undefined;
   }
-  function renderSidebar() {
+  // A mouse button held down on a row. The rows stay until it is released: a click counts only when it ends on the
+  // button it started on, and dragging a slider or marking text needs the same field all the way.
+  let rowPress;
+  function endRowPress() {
+    const press = rowPress;
+    rowPress = undefined;
+    if (press?.waiting) setTimeout(() => renderSidebar(!press.full)); // after the click that follows the release
+  }
+  sidebarBody.addEventListener("pointerdown", () => { rowPress = { selected }; });
+  for (const type of ["pointerup", "pointercancel", "blur"]) window.addEventListener(type, endRowPress);
+  window.addEventListener("pointermove", (event) => { if (rowPress && !event.buttons) endRowPress(); });
+  /** Draws the table again. `valuesOnly`: only values of the .NET object are new, which the list of actions doesn't show. */
+  function renderSidebar(valuesOnly = false) {
     if (testRecoveryPlace) {
       element("sidebar-attach-status").textContent = managedSnapshot?.pausedForTests ? "Paused while tests run." : "";
       element("wpf-details-note").hidden = !managedSnapshot?.pausedForTests;
@@ -1965,14 +1977,12 @@
       sidebarActions.hidden = true;
       return;
     }
+    if (rowPress && rowPress.selected === selected) { rowPress.waiting = true; rowPress.full ||= !valuesOnly; return; }
     const body = element("sidebar-rows"), empty = element("sidebar-empty");
     const place = pendingReadPlace || readerPlace();
     const focusedKey = document.activeElement?.closest?.("tr.sidebar-row")?.dataset?.key;
     const focusedPart = document.activeElement?.dataset?.part, optionField = document.activeElement?.closest?.("tr.option-row") ? document.activeElement : undefined;
     const optionFocus = optionField && { key: optionField.closest("tr").dataset.for, caret: typeof optionField.selectionStart === "number" ? [optionField.selectionStart, optionField.selectionEnd] : undefined };
-    rowItems.clear();
-    body.replaceChildren();
-    labelCopy = { chain: "", code: "" };
     sidebarTabs.forEach((button) => button.setAttribute("aria-selected", String(button.dataset.sidebarTab === sidebarTab)));
     element("sidebar-mode-toggle").hidden = sidebarTab !== "properties"; element("sidebar-mode").checked = sidebarShowAll;
     element("sidebar-mode-row").hidden = sidebarTab !== "properties";
@@ -2016,6 +2026,10 @@
     element("wpf-details-attach").hidden = !!managedSnapshot?.pausedForTests || busyRead || !!sidebarFailure || inspectionOff;
     sidebarActions.hidden = !selectedWpf || !!managedSnapshot?.pausedForTests || managedSnapshot?.state !== "ready";
     if (sidebarActions.hidden) sidebarActions.open = false;
+    if (valuesOnly && actionsShown) return;
+    rowItems.clear();
+    body.replaceChildren();
+    labelCopy = { chain: "", code: "" };
     const query = sidebarSearch.value.trim().toLowerCase();
     let count = 0;
     const matches = (...parts) => !query || parts.some((part) => String(part ?? "").toLowerCase().includes(query));
@@ -2325,7 +2339,7 @@
     return flatten(root ? root.rows : managedSnapshot?.rows, root?.scope);
   }
   sidebarTabs.forEach((button) => button.addEventListener("click", () => { changeList(() => { sidebarTab = button.dataset.sidebarTab; }); requestStandardLocator(); }));
-  sidebarSearch.addEventListener("input", renderSidebar);
+  sidebarSearch.addEventListener("input", () => renderSidebar());
   element("sidebar-reset-basic").addEventListener("click", () => {
     basicProperties = [...basicDefaults];
     renderSidebar();
@@ -3401,7 +3415,8 @@
       if (message.nodeId !== selected) return;
       // The list below is already usable; this only says the rest is still being read.
       const status = element("properties-view-status");
-      if (message.loading) { status.dataset.tone = ""; status.textContent = LOADING_ALL; status.hidden = false; }
+      // The actions don't wait for this, and a line that comes and goes would move their buttons under the pointer.
+      if (message.loading) { if (sidebarTab === "methods" && methodsList === "actions") return; status.dataset.tone = ""; status.textContent = LOADING_ALL; status.hidden = false; }
       else if (status.textContent === LOADING_ALL) { status.textContent = ""; status.hidden = true; }
       renderStatus();
     } else if (message.type === "allProperties") {

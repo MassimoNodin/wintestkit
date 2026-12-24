@@ -2341,7 +2341,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     // The app can look different now, so another object may be where this one was picked.
     this.pickedPoint = undefined;
     this.syncParentBoxes(true);
-    void this.loadAllProperties(client, nodeId, this.selection);
+    void this.loadAllProperties(client, nodeId, this.selection, true);
     void this.loadPreview(client, nodeId, this.selection);
     // The action may have closed the object's window; the reads above say so.
     if (isManagedNodeId(nodeId)) await this.managedPanel?.handle({ type: "managedRefresh" }).catch((error: unknown) => this.log.error(String(error)));
@@ -2784,13 +2784,14 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   /**
    * Every UI Automation property and supported pattern of the selected object. The selection was
    * already posted with the cheap read (including the native window facts), so this only completes
-   * the list; a result for a selection that has since changed is dropped.
+   * the list; a result for a selection that has since changed is dropped. `again`: the list is complete
+   * and only read once more, so nothing says that it loads. That line would move the rows below it.
    */
-  private async loadAllProperties(client: JsonRpcClient, nodeId: string, selection: number): Promise<void> {
+  private async loadAllProperties(client: JsonRpcClient, nodeId: string, selection: number, again = false): Promise<void> {
     const current = () =>
       !this.disposed && !this.tutorialActive() && nodeId === this.selectedNodeId &&
       selection === this.selection && client === this.client;
-    this.post({ type: "propertiesLoading", nodeId, loading: true });
+    if (!again) this.post({ type: "propertiesLoading", nodeId, loading: true });
     try {
       const result = await this.pickedCall(client, nodeId, (id) => client.request<InspectPropertiesResult>("inspect.properties", { nodeId: id, full: true }));
       nodeId = result.nodeId;
@@ -2807,7 +2808,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         } else this.log.error("Reading all properties failed: " + String(error));
       }
     } finally {
-      if (current()) this.post({ type: "propertiesLoading", nodeId, loading: false });
+      if (!again && current()) this.post({ type: "propertiesLoading", nodeId, loading: false });
     }
   }
   /** A live capture of the selected object and its window; nothing is saved. */
