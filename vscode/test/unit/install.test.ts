@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   trusted: true,
+  extras: vi.fn(async (): Promise<string[]> => []),
   localArgs: vi.fn(async () => ["-m", "pip", "install", "--upgrade", "C:/dev/wintestkit-0.1.2-py3-none-any.whl"]),
   execFile: vi.fn(),
   helper: vi.fn(),
   warning: vi.fn(),
   requirePip: vi.fn(async (executable: string, args: string[]) => ({ executable, args })),
   check: vi.fn(async (): Promise<{ installed: boolean; version?: string }> => ({ installed: true, version: "0.4.0" })),
-  args: vi.fn(async (): Promise<string[] | undefined> => ["-m", "pip", "install", "--upgrade", "--force-reinstall", "wintestkit>=0.1.1,<0.2.0"]),
+  args: vi.fn((): string[] | undefined => ["-m", "pip", "install", "--upgrade", "--force-reinstall", "wintestkit>=0.1.1,<0.2.0"]),
 }));
 vi.mock("node:child_process", () => ({ execFile: (...args: unknown[]) => {
   const command = args[1] as string[];
@@ -19,7 +20,7 @@ vi.mock("node:child_process", () => ({ execFile: (...args: unknown[]) => {
     );
   } else mocks.execFile(...args);
 } }));
-vi.mock("../../src/python", () => ({ installArguments: mocks.args, checkWintestkit: mocks.check, requirePip: mocks.requirePip }));
+vi.mock("../../src/python", () => ({ installedExtras: mocks.extras, installArguments: mocks.args, checkWintestkit: mocks.check, requirePip: mocks.requirePip }));
 vi.mock("../../src/setup/devPackages", () => ({
   DevPackages: class {
     view = () => ({ source: "local" });
@@ -87,7 +88,7 @@ describe("installing the package", () => {
     mocks.warning.mockReset();
     mocks.requirePip.mockImplementation(async (executable, args) => ({ executable, args }));
     mocks.check.mockResolvedValue({ installed: true, version: "0.4.0" });
-    mocks.args.mockResolvedValue(["-m", "pip", "install", "--upgrade", "--force-reinstall", "wintestkit>=0.1.1,<0.2.0"]);
+    mocks.args.mockReturnValue(["-m", "pip", "install", "--upgrade", "--force-reinstall", "wintestkit>=0.1.1,<0.2.0"]);
   });
   afterEach(() => vi.unstubAllGlobals());
   const finish = (error: Error | null, stdout = "", stderr = "") =>
@@ -113,6 +114,16 @@ describe("installing the package", () => {
     expect(mocks.requirePip).toHaveBeenCalledWith("C:/py/python.exe", mocks.execFile.mock.calls[0][1]);
     expect(mocks.execFile.mock.calls[0][1]).toEqual(["-m", "pip", "install", "--upgrade", "--force-reinstall", "wintestkit>=0.1.1,<0.2.0"]);
     expect(changed).toHaveBeenCalledTimes(2);
+  });
+
+  it("upgrades the extras that are installed", async () => {
+    finish(null);
+    mocks.extras.mockResolvedValueOnce(["mcp", "web"]);
+    await new PackageInstaller(log).install(folder, "C:/py/python.exe", true);
+    expect(mocks.extras).toHaveBeenCalledWith("C:/py/python.exe");
+    expect(mocks.args).toHaveBeenCalledWith(["mcp", "web"]);
+    await new PackageInstaller(log).install(folder, "C:/py/python.exe", true);
+    expect(mocks.args).toHaveBeenLastCalledWith([]);
   });
 
   it("cancels when a holder is not closed", async () => {
@@ -201,7 +212,7 @@ describe("installing the package", () => {
     expect(mocks.requirePip).not.toHaveBeenCalled();
   });
   it("does nothing when installation argument selection is cancelled", async () => {
-    mocks.args.mockResolvedValue(undefined);
+    mocks.args.mockReturnValue(undefined);
     const installer = new PackageInstaller(log);
     expect(await installer.install(folder, "python.exe")).toBe(false);
     expect(mocks.execFile).not.toHaveBeenCalled();

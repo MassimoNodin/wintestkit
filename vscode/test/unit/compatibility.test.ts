@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALLOW_PRERELEASE, compareReleaseVersions, UPGRADE_REQUIREMENT, packageCompatibility, protocolCompatibility, PYTHON_REQUIREMENT } from "../../src/compatibility";
+import { ALLOW_PRERELEASE, compareReleaseVersions, upgradeRequirement, packageCompatibility, protocolCompatibility, PYTHON_REQUIREMENT } from "../../src/compatibility";
 
 describe("compatibility policy", () => {
   it.each(["0.4.0", "0.4.99", "0.4.0.post1", "0.4.0+local", "0.4.0+rc1"])("accepts supported stable package %s", (version) => {
@@ -30,7 +30,8 @@ describe("compatibility policy", () => {
     expect(packageCompatibility("0.1.1", "0.1.1rc3")?.kind).toBe("older");
     expect(packageCompatibility("0.4.0rc6", "0.4.0rc6+local")).toBeUndefined();
     expect(packageCompatibility("0.4.0rc5")?.kind).toBe("older");
-    expect(UPGRADE_REQUIREMENT).toBe("wintestkit[inspector]==0.4.0rc6");
+    expect(upgradeRequirement([])).toBe("wintestkit[inspector]==0.4.0rc6");
+    expect(upgradeRequirement(["mcp", "web"])).toBe("wintestkit[inspector,mcp,web]==0.4.0rc6");
   });
   it.each([undefined, "1", 0, -1, 1.5, 2])("rejects incompatible protocol %s", (protocol) => {
     const issue = protocolCompatibility("0.4.0", protocol);

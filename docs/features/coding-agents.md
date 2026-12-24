@@ -21,7 +21,8 @@ inventing it.
 2. Choose **Copy prompt** and paste it into your agent.
 3. Answer its question about what it may do. It adds the server to its own list.
 
-To do it by hand, install the extra and add this to the agent's configuration:
+To do it by hand, install the extra in your project's Python environment and add this to the agent's configuration, with
+your own paths:
 
 ```powershell
 pip install --pre "wintestkit[mcp]"
@@ -31,8 +32,8 @@ pip install --pre "wintestkit[mcp]"
 {
   "mcpServers": {
     "wintestkit": {
-      "command": "wtk",
-      "args": ["mcp", "--stdio", "--root", "."]
+      "command": "C:\\path\\to\\project\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "wintestkit", "mcp", "--stdio", "--root", "C:\\path\\to\\project"]
     }
   }
 }
@@ -73,6 +74,8 @@ ones it has alone.
 
 - WinTestKit never writes your tests. The agent does, and you review the change.
 - The prompt contains paths of your PC. Keep that configuration out of Git.
+- The server is part of the `wintestkit` package, so both always have the same version. After an upgrade, restart the
+  server; until then its tools answer that it needs a restart.
 - A flow uses the application for real. Allow it only where changes do no harm.
 
 More: [working with coding agents](../guide/coding-agents.md).

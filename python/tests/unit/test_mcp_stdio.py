@@ -10,6 +10,8 @@ from typing import Any
 
 import pytest
 
+import wintestkit
+
 pytest.importorskip("mcp")
 
 
@@ -45,7 +47,7 @@ def test_stdio_static_permissions_and_eof(tmp_path: Path) -> None:
                 },
             }
         )
-        assert "result" in response
+        assert response["result"]["serverInfo"]["version"] == wintestkit.__version__
         process.stdin.write(
             json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"
         )
