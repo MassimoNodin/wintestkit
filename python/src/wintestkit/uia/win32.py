@@ -126,6 +126,8 @@ WS_EX_LAYERED = 0x00080000
 WS_EX_NOACTIVATE = 0x08000000
 LWA_COLORKEY = 0x1
 ULW_COLORKEY = 0x1
+ULW_ALPHA = 0x2
+AC_SRC_ALPHA = 0x1
 SWP_NOSIZE = 0x0001
 SWP_NOMOVE = 0x0002
 SWP_NOZORDER = 0x0004
@@ -268,6 +270,15 @@ class BITMAPINFOHEADER(ctypes.Structure):
         ("biYPelsPerMeter", wintypes.LONG),
         ("biClrUsed", wintypes.DWORD),
         ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [
+        ("BlendOp", wintypes.BYTE),
+        ("BlendFlags", wintypes.BYTE),
+        ("SourceConstantAlpha", ctypes.c_ubyte),
+        ("AlphaFormat", wintypes.BYTE),
     ]
 
 
@@ -469,6 +480,18 @@ GetDIBits = _declare(
     ctypes.POINTER(BITMAPINFOHEADER),
     _U,
 )
+CreateDIBSection = _declare(
+    gdi32,
+    "CreateDIBSection",
+    wintypes.HBITMAP,
+    wintypes.HDC,
+    ctypes.POINTER(BITMAPINFOHEADER),
+    _U,
+    ctypes.POINTER(ctypes.c_void_p),
+    HANDLE,
+    _D,
+)
+GdiFlush = _declare(gdi32, "GdiFlush", _B)
 DeleteDC = _declare(gdi32, "DeleteDC", _B, wintypes.HDC)
 CreateFontW = _declare(
     gdi32, "CreateFontW", wintypes.HFONT, _I, _I, _I, _I, _I, *([_D] * 8), wintypes.LPCWSTR

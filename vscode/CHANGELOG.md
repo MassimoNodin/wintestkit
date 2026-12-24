@@ -7,6 +7,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
+- **Spy, page boxes:** you can see how far loading the boxes is, both when you turn them on and when another page opens. A small label with a progress bar is in the bottom right corner of the app's window, and the line under the Spy toolbar shows the count with a thin bar above it. First your pages are checked to find the open one, then its elements are looked for. Before, that line kept the last page's numbers until everything was found. It needs this version of the `wintestkit` package in the project's Python environment.
 - **Clicking something that moves:** a mouse click on a WPF element that kept moving for about 0.7 to 1 second, such as an entry of a list that slides open, no longer fails with "didn't respond in time". It waits up to a second for the element to stop, and says so if it doesn't. Choosing a combo box item with the mouse had the same error when the item showed late.
 - **Spy, defined elements:** an element that UI Automation doesn't list, or lists under another id, now has the Python logo and its definitions under **Defined in pages** when your pages define it. That is so for a WinForms control inside a WPF window, some tabs and custom controls, and plain panels. Before, the Spy said "Not defined in any page."
 

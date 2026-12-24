@@ -673,6 +673,13 @@
   const openPagesText = () => {
     if (!openPages) return "Looking for the open page…";
     if (openPages.message) return openPages.message;
+    const loading = openPages.progress;
+    if (loading) {
+      const count = loading.done + " of " + loading.total;
+      const names = loading.pages;
+      if (names) return (names.length === 1 ? names[0] : names.length + " open pages") + ": " + count + " elements checked";
+      return "Looking for the open page\u2026 " + count + " checked";
+    }
     if (!openPages.pages.length) return "None of your pages is open in the app.";
     return openPages.pages.map((page) => page.page + ": " + page.onScreen + " of " + page.elements + (page.elements === 1 ? " element" : " elements") + " on screen").join(", ");
   };
@@ -682,7 +689,16 @@
     const status = element("open-pages");
     status.hidden = !pageBoxes || picking;
     const text = status.hidden ? "" : openPagesText();
+    const loading = status.hidden ? undefined : openPages?.progress;
+    // A screen reader hears the result, not every step of the count.
+    status.setAttribute("aria-live", loading ? "off" : "polite");
     if (status.textContent !== text) status.textContent = text;
+    const bar = element("page-boxes-progress");
+    bar.hidden = !loading;
+    if (loading) {
+      bar.max = loading.total;
+      bar.value = loading.done;
+    }
   };
   const renderStatus = () => {
     renderTemplateParts();

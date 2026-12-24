@@ -188,6 +188,23 @@ summary:focus-visible {
     gap: 6px;
     padding: 9px 10px;
     border-bottom: 1px solid var(--border);
+    position: relative;
+}
+/* On the line below the toolbar, so that nothing moves when it comes and goes. */
+#page-boxes-progress {
+    position: absolute;
+    inset: auto 0 -1px;
+    width: 100%;
+    height: 2px;
+    border: 0;
+    appearance: none;
+    background: color-mix(in srgb, var(--vscode-foreground, #888888) 16%, transparent);
+}
+#page-boxes-progress::-webkit-progress-bar {
+    background: transparent;
+}
+#page-boxes-progress::-webkit-progress-value {
+    background: var(--accent);
 }
 .icon-button {
     width: 29px;

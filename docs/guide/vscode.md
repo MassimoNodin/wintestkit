@@ -343,6 +343,13 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   - The line under the toolbar says which pages are open and how many of their elements are on screen, such as
     "LoginPage: 12 of 14 elements on screen". The rest were not found, matched more than one control, or are
     scrolled out of view or hidden.
+  - When loading the boxes takes more than a moment, that line and a thin bar above it say how far it is: first how
+    many of your pages were checked to find the open one, then how many of its elements were looked for, such as
+    "OrdersPage: 23 of 42 elements checked". When several pages open together, it counts the elements of all of them.
+    Pages that stay open are not counted: they have their boxes. A small label with the same bar is in the bottom right
+    corner of the application's active window, or of its uppermost one while you use VS Code. It goes away
+    when the boxes are there, and clicks go through it. It isn't shown when a page you go back to has all its boxes
+    again at once, or in a window too small for it.
   - Where boxes lie inside each other, the name is that of the smallest box under the mouse. Elements with the same
     bounds share one box, and its name lists up to three of them. An `Elements` collection gets a box for each match,
     up to 100, named `ResultsPage.rows[0]`.

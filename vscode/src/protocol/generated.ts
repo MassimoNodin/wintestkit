@@ -3836,6 +3836,19 @@ export interface InspectPageBoxesNotification {
    * Why there are no boxes, when it is not that no page is open.
    */
   message?: string;
+  /**
+   * How far loading the boxes is, when that takes a while. pages is empty until it is done.
+   */
+  progress?: {
+    done: number;
+    total: number;
+    /**
+     * The class names of the pages that have opened, whose elements are being looked for. Missing while the open pages are, when done and total count pages.
+     *
+     * @minItems 1
+     */
+    pages?: [string, ...string[]];
+  };
 }
 /**
  * The boxes of inspect.showParents after they were read again, because the window moved or changed size. Empty when they could not be read and were taken away.

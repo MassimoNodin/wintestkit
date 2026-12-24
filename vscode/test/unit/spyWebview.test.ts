@@ -594,6 +594,25 @@ it("toggles the page boxes next to the parent boxes and says which pages are ope
   expect([button.getAttribute("aria-pressed"), status.hidden]).toEqual(["false", true]);
 });
 
+it("shows how far loading the page boxes is, in words and as a bar", () => {
+  const { doc, send } = spyDom("spy-view");
+  const status = doc.querySelector<HTMLElement>("#open-pages")!;
+  const bar = doc.querySelector<HTMLProgressElement>("#page-boxes-progress")!;
+  const shown = () => [status.textContent, bar.hidden, bar.value, bar.max, status.getAttribute("aria-live")];
+  send({ type: "state", showPageBoxes: true });
+  expect(bar.hidden).toBe(true);
+  send({ type: "pageBoxes", pageBoxes: { pages: [], progress: { done: 31, total: 77 } } });
+  expect(shown()).toEqual(["Looking for the open page\u2026 31 of 77 checked", false, 31, 77, "off"]);
+  send({ type: "pageBoxes", pageBoxes: { pages: [], progress: { done: 23, total: 42, pages: ["OrdersPage"] } } });
+  expect(shown()).toEqual(["OrdersPage: 23 of 42 elements checked", false, 23, 42, "off"]);
+  send({ type: "pageBoxes", pageBoxes: { pages: [], progress: { done: 5, total: 51, pages: ["OrdersPage", "FiltersPage"] } } });
+  expect(shown()).toEqual(["2 open pages: 5 of 51 elements checked", false, 5, 51, "off"]);
+  send({ type: "state", showPageBoxes: true, picking: true });
+  expect([status.hidden, bar.hidden]).toEqual([true, true]);
+  send({ type: "state", showPageBoxes: true, picking: false, pageBoxes: { pages: [{ page: "OrdersPage", elements: 42, onScreen: 36 }] } });
+  expect([status.textContent, bar.hidden, status.getAttribute("aria-live")]).toEqual(["OrdersPage: 36 of 42 elements on screen", true, "polite"]);
+});
+
 it("offers the color of the page boxes in their button while they are on", () => {
   const { doc, posts, send } = spyDom("spy-view");
   const color = doc.querySelector<HTMLInputElement>("#page-boxes-color")!;

@@ -344,7 +344,8 @@ def definition_examples() -> dict[str, dict[str, Any]]:
         "InspectPageBoxOpenedNotification": {"name": "LoginPage.sign_in", "node": node},
         "InspectShowPageBoxesResult": None,
         "InspectPageBoxesNotification": {
-            "pages": [{"page": "LoginPage", "elements": 14, "onScreen": 12}]
+            "pages": [{"page": "LoginPage", "elements": 14, "onScreen": 12}],
+            "progress": {"done": 3, "total": 14, "pages": ["LoginPage"]},
         },
         "InspectHidePageBoxesParams": {},
         "InspectHidePageBoxesResult": None,
@@ -625,6 +626,7 @@ def test_invalid_contract_values(validate: Validate) -> None:
         ("rpc.schema.json", "InspectShowParentsResult", {"boxes": 1}),
         ("rpc.schema.json", "InspectColorPageBoxesParams", {"color": "blue"}),
         ("rpc.schema.json", "InspectPageBoxesNotification", {}),
+        ("rpc.schema.json", "InspectPageBoxesNotification", {"pages": [], "progress": {"done": 1}}),
         ("rpc.schema.json", "InspectPageBoxOpenedNotification", {}),
         ("rpc.schema.json", "InspectPageBoxesNotification", {"pages": [{"page": "LoginPage"}]}),
         ("rpc.schema.json", "ParentBox", {"color": "red", "label": "Button", "nodeIds": ["3"]}),

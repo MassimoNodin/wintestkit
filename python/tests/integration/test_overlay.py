@@ -9,7 +9,7 @@ import pytest
 
 from wintestkit.engine import overlay
 from wintestkit.engine.box_layout import Level, Name
-from wintestkit.engine.overlay import BoxesOverlay, Overlay
+from wintestkit.engine.overlay import BoxesOverlay, Overlay, ProgressLabel
 from wintestkit.uia import win32
 from wintestkit.uia.element import Rect
 
@@ -358,3 +358,48 @@ def test_two_kinds_of_boxes_share_the_place_above_their_window(
         monkeypatch.setattr(win32, "SetWindowPos", record)
         time.sleep(0.3)  # about ten looks at the window by each
         assert not {first.hwnd, second.hwnd} & set(moved)
+
+
+# -- the progress of loading the boxes -----------------------------------------------------------
+
+
+def test_the_progress_stays_in_the_corner_above_the_boxes(window: int) -> None:
+    scale = win32.monitor_scale(window)
+    size = (round(224 * scale), round(42 * scale))
+
+    def in_corner() -> bool:
+        place, frame = win32.window_rect(label.hwnd), win32.window_rect(window)
+        assert place is not None and frame is not None
+        right, bottom = frame.right - round(12 * scale), frame.bottom - round(10 * scale)
+        return (place.right, place.bottom, place.width, place.height) == (right, bottom, *size)
+
+    def order() -> list[int]:
+        boxes_above = int(win32.GetWindow(window, win32.GW_HWNDPREV) or 0)
+        return [boxes_above, int(win32.GetWindow(boxes_above, win32.GW_HWNDPREV) or 0)]
+
+    with ProgressLabel() as label:
+        label.show(window, "Finding boxes 3 of 7", 3 / 7)
+        assert win32.IsWindowVisible(label.hwnd) and in_corner()
+        style = int(win32.GetWindowLongW(label.hwnd, win32.GWL_EXSTYLE))
+        assert style & win32.WS_EX_TRANSPARENT and style & win32.WS_EX_NOACTIVATE
+        with BoxesOverlay() as boxes:  # the first boxes come while it is there
+            boxes.show(picture(window), lambda: None)
+            wait_until(lambda: order() == [boxes.hwnd, label.hwnd])
+            keep = win32.SWP_NOZORDER | win32.SWP_NOACTIVATE
+            win32.SetWindowPos(window, None, 340, 270, 600, 450, keep)
+            wait_until(in_corner)
+            assert order() == [boxes.hwnd, label.hwnd]
+
+
+def test_the_progress_hides_with_its_window_and_where_it_does_not_fit(window: int) -> None:
+    with ProgressLabel() as label:
+        label.show(window, "Finding boxes 3 of 7", 3 / 7)
+        assert win32.IsWindowVisible(label.hwnd) and ProgressLabel.fits(window)
+        win32.ShowWindow(window, _SW_MINIMIZE)
+        wait_until(lambda: not win32.IsWindowVisible(label.hwnd))
+        win32.ShowWindow(window, win32.SW_RESTORE)
+        wait_until(lambda: bool(win32.IsWindowVisible(label.hwnd)))
+        keep = win32.SWP_NOMOVE | win32.SWP_NOZORDER | win32.SWP_NOACTIVATE
+        win32.SetWindowPos(window, None, 0, 0, 120, 90, keep)
+        wait_until(lambda: not win32.IsWindowVisible(label.hwnd))
+        assert not ProgressLabel.fits(window)
