@@ -31,6 +31,15 @@ SelectionPage = type(
     },
 )
 
+ObjectRowsPage = type(
+    "ObjectRowsPage",
+    (Page,),
+    {
+        "window": Window("AutomationId", "MainWindow"),
+        "grid": DataGrid("AutomationId", "ParityGrid"),
+    },
+)
+
 ROWS = [["Apple", "3", "Paris"], ["Banana", "5", "Rome"], ["Cherry", "7", "Oslo"]]
 
 
@@ -74,6 +83,24 @@ def test_grid_row_multi_select(controls, backend, mode):
         page.grid.select([1], add=True)
         assert len(page.grid.selected_items()) == 3
         page.grid.deselect([0])
+        assert len(page.grid.selected_items()) == 2
+        page.grid.clear_selection()
+        assert page.grid.selected_items() == []
+
+
+@pytest.mark.parametrize("mode", ["mouse", "pattern"])
+@pytest.mark.parametrize("backend", ["auto", "uia"])
+def test_grid_rows_named_after_their_data_object(owned, backend, mode):
+    """Rows of an anonymous type have a text of their own, which isn't that of their cells."""
+    scope, path = owned
+    page = ObjectRowsPage(scope.app)
+    with runtime.config_scope(settings(path, backend, mode)):
+        page.grid.scroll_into_view()
+        page.grid.select([0, "Second"])
+        assert len(page.grid.selected_items()) == 2
+        page.grid.deselect(["First"])
+        assert len(page.grid.selected_items()) == 1
+        page.grid.select([0], add=True)
         assert len(page.grid.selected_items()) == 2
         page.grid.clear_selection()
         assert page.grid.selected_items() == []

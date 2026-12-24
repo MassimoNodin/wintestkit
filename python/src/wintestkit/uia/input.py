@@ -17,6 +17,8 @@ from wintestkit.uia import win32
 
 INPUT_SETTLE_S = 0.02
 WHEEL_DELTA = 120
+#: How long a busy window may take to answer between two clicks of the wheel.
+_WHEEL_ANSWER_MS = 1000
 
 MouseButton = Literal["left", "right", "middle"]
 
@@ -301,14 +303,23 @@ def mouse_up(button: MouseButton = "left") -> None:
 
 
 def scroll_wheel(x: int, y: int, clicks: int, horizontal: bool = False) -> None:
-    """Scroll the wheel at a position; positive ``clicks`` scroll up (or right if horizontal)."""
+    """Scroll the wheel at a position; positive ``clicks`` scroll up (or right if horizontal).
+
+    Each click is an event of its own, as a mouse sends it, and the window gets time to scroll
+    before the next. WPF scrolls one step for an event, however far the wheel turned in it, and
+    events that arrive before it has laid out the window again count as one.
+    """
     __tracebackhide__ = True
     flag = win32.MOUSEEVENTF_HWHEEL if horizontal else win32.MOUSEEVENTF_WHEEL
     runtime.record_interaction(
         "scroll", x=x, y=y, amount=clicks, horizontal=True if horizontal else None
     )
-    _send([_move_event(x, y), _mouse_event(flag, data=clicks * WHEEL_DELTA)])
-    time.sleep(INPUT_SETTLE_S)
+    turn = _mouse_event(flag, data=WHEEL_DELTA if clicks > 0 else -WHEEL_DELTA)
+    for sent in range(abs(clicks)):
+        _send([turn] if sent else [_move_event(x, y), turn])
+        time.sleep(INPUT_SETTLE_S)
+        if sent + 1 < abs(clicks):
+            win32.await_answer(win32.WindowFromPoint(win32.POINT(x, y)), _WHEEL_ANSWER_MS)
 
 
 DRAG_STEPS = 10

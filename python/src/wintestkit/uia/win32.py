@@ -84,6 +84,7 @@ GA_ROOT = 2
 GWL_STYLE = -16
 WM_GETTEXT = 0x000D
 SMTO_ABORTIFHUNG = 0x0002
+WM_NULL = 0x0000
 DWMWA_CLOAKED = 14
 SW_RESTORE = 9
 SW_SHOWNOACTIVATE = 4
@@ -969,6 +970,16 @@ def window_text_with_fallback(hwnd: int, *, timeout_ms: int = TEXT_TIMEOUT_MS) -
         ctypes.byref(result),
     )
     return buffer.value if answered else None
+
+
+def await_answer(hwnd: int, timeout_ms: int) -> bool:
+    """Wait until the window's thread takes messages again; ``False`` when it takes too long."""
+    result = ctypes.c_size_t(0)
+    return bool(
+        SendMessageTimeoutW(
+            hwnd, WM_NULL, 0, None, SMTO_ABORTIFHUNG, timeout_ms, ctypes.byref(result)
+        )
+    )
 
 
 class Win32WindowBackend:

@@ -406,6 +406,101 @@ def _hidden_error(el: TargetElement) -> ActionError:
     )
 
 
+#: What a scroll bar covers at the edge of a scrolling control. The control doesn't say.
+_SCROLL_BAR_SIZE = 18
+
+
+def _within(rect: Rect, areas: Sequence[Rect]) -> Rect | None:
+    """The part of ``rect`` inside every one of ``areas``; ``None`` when there is none."""
+    __tracebackhide__ = True
+    part: Rect | None = rect
+    for area in areas:
+        part = part and part.intersection(area)
+    return part
+
+
+def _scroll_areas(el: UIAElement, rect: Rect) -> tuple[list[Rect], list[Rect]]:
+    """Where the scrolling controls around ``el`` show their content, and that without scroll bars.
+
+    WPF reports an element that is scrolled out of view as on screen, at the place it would have,
+    so its rectangle alone says neither whether it shows nor what a click there hits. Other
+    frameworks report it as off screen.
+    """
+    __tracebackhide__ = True
+    if el.framework_id != "WPF":
+        return [], []
+    containers, window = el.scroll_containers()
+    whole = [container.rect for container in containers]
+    if _within(rect, whole) != rect:
+        # A drop-down is a window of its own, outside the control its items belong to.
+        hit = win32.WindowFromPoint(win32.POINT(*rect.center))
+        if hit and win32.root_window(hit) != window and win32.window_pid(hit) == el.process_id:
+            return [], []
+    clear = [
+        Rect(
+            container.rect.left,
+            container.rect.top,
+            container.rect.width - (_SCROLL_BAR_SIZE if container.vertical else 0),
+            container.rect.height - (_SCROLL_BAR_SIZE if container.horizontal else 0),
+        )
+        for container in containers
+    ]
+    return whole, clear
+
+
+def _in_view(el: UIAElement) -> bool:
+    """Whether ``el`` is on screen and not scrolled out of the control that holds it."""
+    __tracebackhide__ = True
+    if el.is_offscreen:
+        return False
+    rect = el.rect
+    return rect is None or _within(rect, _scroll_areas(el, rect)[0]) is not None
+
+
+#: How often a scrolling control is moved towards an element: one that scrolls by whole items
+#: gives its position in items, so the first move can miss.
+_SCROLL_ATTEMPTS = 4
+
+
+def _scroll_position(
+    position: float, shown: float, view: tuple[int, int], aim: tuple[int, int]
+) -> float:
+    """The position in percent that shows ``aim`` in ``view`` (starts and sizes); -1 to stay."""
+    __tracebackhide__ = True
+    (view_start, view_size), (start, size) = view, aim
+    if position < 0 or not 0 < shown < 100:
+        return -1
+    after, below = start - view_start, (view_start + view_size) - (start + size)
+    if (after >= 0 and below >= 0) or (after <= 0 and below <= 0):
+        return -1  # it is inside the view, or fills it
+    offset = (start + size / 2) - (view_start + view_size / 2)
+    hidden = view_size * 100 / shown - view_size
+    return min(100.0, max(0.0, position + offset * 100 / hidden))
+
+
+def _scroll_containers_to(el: UIAElement, aim: Callable[[Rect], Rect]) -> None:
+    """Scroll the controls around ``el`` until the part ``aim`` takes of its rectangle shows."""
+    __tracebackhide__ = True
+    if el.framework_id != "WPF":
+        return
+    for container in el.scroll_containers()[0]:
+        for _ in range(_SCROLL_ATTEMPTS):
+            before, view = el.rect, container.element.rect
+            if before is None or view is None:
+                return
+            part = aim(before)
+            across, down = patterns.scroll_axes(container.element)
+            horizontal = _scroll_position(*across, (view.left, view.width), (part.left, part.width))
+            vertical = _scroll_position(*down, (view.top, view.height), (part.top, part.height))
+            if (horizontal in (-1, across[0])) and (vertical in (-1, down[0])):
+                break
+            patterns.set_scroll_percent(container.element, horizontal, vertical)
+            for _ in range(_SETTLE_ATTEMPTS):
+                if el.rect != before:
+                    break
+                time.sleep(0.05)
+
+
 def ensure_visible(el: TargetElement) -> None:
     """Scroll a virtualized or scrolled-away element into view."""
     __tracebackhide__ = True
@@ -442,12 +537,14 @@ def ensure_visible(el: TargetElement) -> None:
             _translate_wpf_error(exc, "checking visibility")
             raise
     el = uia_of(el)
-    if not el.is_offscreen:
+    if _in_view(el):
         return
     if patterns.has_pattern(el, "VirtualizedItem"):
         patterns.realize(el)
     _scroll_realized_item(el)
-    if el.is_offscreen:
+    if not _in_view(el):
+        _scroll_containers_to(el, lambda rect: rect)
+    if not _in_view(el):
         raise ActionError(
             f"Couldn't bring {_short(el)} into view. Check that it can be scrolled into view."
         )
@@ -476,10 +573,10 @@ def scrolls_through_agent(el: TargetElement) -> bool:
 
 
 def _settled_visible(el: UIAElement) -> bool:
-    """Whether the element is on screen, allowing the layout a moment to follow a scroll."""
+    """Whether the element is in view, allowing the layout a moment to follow a scroll."""
     __tracebackhide__ = True
     for attempt in range(_SETTLE_ATTEMPTS):
-        if not el.is_offscreen:
+        if _in_view(el):
             return True
         if attempt + 1 < _SETTLE_ATTEMPTS:
             time.sleep(0.05)
@@ -883,6 +980,17 @@ def _wpf_mouse_target(
     bounds = state.bounds
     if offset is not None and bounds is not None:
         x, y = _offset_point(_short(el), bounds.x, bounds.y, bounds.width, bounds.height, offset)
+        shown = state.visible_bounds
+        # The point is rounded to a whole pixel, which can be just outside.
+        if (
+            state.clipped
+            and shown is not None
+            and not (
+                shown.x - 1 < x < shown.x + shown.width + 1
+                and shown.y - 1 < y < shown.y + shown.height + 1
+            )
+        ):
+            raise _hidden_point_error(el)
     if bounds is None or not (
         bounds.x <= x < bounds.x + bounds.width and bounds.y <= y < bounds.y + bounds.height
     ):
@@ -965,14 +1073,17 @@ def _mouse_target(
         def revealed() -> bool | None:
             __tracebackhide__ = True
             rect = el.rect
-            return (
-                True if not el.is_offscreen and rect is not None and not rect.is_empty() else None
-            )
+            return True if rect is not None and not rect.is_empty() and _in_view(el) else None
 
         _await_reveal(el, revealed, hidden)
     if guard:
         _foreground(el)
     waits.wait_for_state(lambda: el, "stable", _STABLE_TIMEOUT, f"{_short(el)} to stop moving")
+    return _shown_centre(el) if offset is None else _shown_offset(el, offset)
+
+
+def _clickable_rect(el: UIAElement) -> Rect:
+    __tracebackhide__ = True
     rect = el.rect
     if rect is None:
         raise ActionError(
@@ -980,9 +1091,45 @@ def _mouse_target(
             f"visible area. Make it visible and retry."
         )
     _note_target(rect)
-    if offset is not None:
+    return rect
+
+
+def _shown_centre(el: UIAElement) -> tuple[int, int]:
+    """The centre of ``el``, or of the part that shows when its centre is scrolled out of view."""
+    __tracebackhide__ = True
+    rect = _clickable_rect(el)
+    for areas in reversed(_scroll_areas(el, rect)):
+        part = _within(rect, areas)
+        if part is not None:
+            return rect.center if part.contains(*rect.center) else part.center
+    raise _hidden_error(el)
+
+
+def _shown_offset(el: UIAElement, offset: Offset) -> tuple[int, int]:
+    """The point at ``offset`` in ``el``, scrolled into view when only other parts of it show."""
+    __tracebackhide__ = True
+
+    def point(rect: Rect) -> tuple[int, int]:
+        __tracebackhide__ = True
         return _offset_point(_short(el), rect.left, rect.top, rect.width, rect.height, offset)
-    return rect.center
+
+    for scrolled in (False, True):
+        if scrolled:
+            _scroll_containers_to(el, lambda rect: Rect(*point(rect), 1, 1))
+        rect = _clickable_rect(el)
+        part = _within(rect, _scroll_areas(el, rect)[0])
+        if part is not None and part.contains(*point(rect)):
+            return point(rect)
+    raise _hidden_point_error(el)
+
+
+def _hidden_point_error(el: TargetElement) -> ActionError:
+    """Why a mouse action can't use a position that is scrolled out of view."""
+    __tracebackhide__ = True
+    return ActionError(
+        f"Couldn't click {_short(el)} at this position because that part of it is out of view. "
+        "Choose a position that shows."
+    )
 
 
 def _mouse_click(
@@ -2069,17 +2216,27 @@ def _toggle_off(container: TargetElement, chosen: TargetElement, mode: InputMode
     patterns.remove_from_selection(chosen)
 
 
+def _selected_names(el: TargetElement) -> list[str]:
+    """The selected items by the names that ``_resolve_named_item`` gives them.
+
+    That is the text of the cells for a grid row. The object tree names a selected row after its
+    data object instead, so a grid is read through UI Automation, where its rows are found too.
+    """
+    __tracebackhide__ = True
+    return selected_items(uia_of(el) if isinstance(el, WpfElement) and _is_grid(el) else el)
+
+
 def _verify_selection(el: TargetElement, expected: Counter[str], timeout: float) -> None:
     """Wait for the selection to equal ``expected``; ``ActionError`` naming both otherwise."""
     __tracebackhide__ = True
     try:
         waits.wait_until(
-            lambda: Counter(selected_items(el)) == expected or None,
+            lambda: Counter(_selected_names(el)) == expected or None,
             timeout,
             description=f"the selection of {_short(el)}",
         )
     except waits.WaitTimeoutError:
-        actual = selected_items(el)
+        actual = _selected_names(el)
         raise ActionError(
             f"Couldn't set the selection in {_short(el)}. Check the available items and retry.\n"
             f"Details: selected {actual}, expected {list(expected.elements())}."
@@ -2104,7 +2261,7 @@ def select_items(
     if not unique:
         raise ActionError("Give select() at least one item. Use clear_selection() to select none.")
     _multi_container(el, len(unique))
-    expected = Counter(selected_items(el)) if add else Counter[str]()
+    expected = Counter(_selected_names(el)) if add else Counter[str]()
     for position, item in enumerate(unique):
         chosen, name = _resolve_named_item(el, item, mode)
         if position == 0 and not add:
@@ -2163,7 +2320,7 @@ def deselect_items(
             "Give deselect() at least one item. Use clear_selection() to clear the selection."
         )
     _multi_container(el, 1)
-    expected = Counter(selected_items(el))
+    expected = Counter(_selected_names(el))
     grid = _is_grid(el)
     selected = _grid_selection(el, for_removal=True) if grid and mode != "mouse" else {}
     for item in unique:

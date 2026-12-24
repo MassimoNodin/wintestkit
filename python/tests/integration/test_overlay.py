@@ -323,7 +323,8 @@ def test_boxes_are_above_a_window_that_is_always_on_top(window: int) -> None:
         win32.SetWindowPos(window, win32.HWND_NOTOPMOST, 0, 0, 0, 0, keep_place)
         style = lambda: int(win32.GetWindowLongW(boxes.hwnd, win32.GWL_EXSTYLE))  # noqa: E731
         wait_until(lambda: not style() & win32.WS_EX_TOPMOST)
-        assert int(win32.GetWindow(window, win32.GW_HWNDPREV) or 0) == boxes.hwnd
+        # They leave the topmost windows first and then go to their place.
+        wait_until(lambda: int(win32.GetWindow(window, win32.GW_HWNDPREV) or 0) == boxes.hwnd)
 
 
 def test_every_settled_move_is_reported_until_the_boxes_are_drawn_again(window: int) -> None:

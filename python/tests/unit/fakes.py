@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from wintestkit.uia.constants import TreeScope
-from wintestkit.uia.element import ElementInfo, Rect
+from wintestkit.uia.element import ElementInfo, Rect, ScrollContainer
 
 _COUNTER = [0]
 DEFAULT_RECT = Rect(0, 0, 10, 10)
@@ -86,6 +86,19 @@ class FakeElement:
 
     def parent(self) -> FakeElement | None:
         return self._parent
+
+    def scroll_containers(self) -> tuple[list[ScrollContainer], int]:
+        found: list[ScrollContainer] = []
+        node = self._parent
+        window = self.native_window_handle
+        while node is not None:
+            window = node.native_window_handle
+            if "Scroll" in (node.pattern_names or ()) and node.rect is not None:
+                bars = node.properties
+                across, down = bars.get("across", False), bars.get("down", False)
+                found.append(ScrollContainer(node, node.rect, across, down))  # type: ignore[arg-type]
+            node = node._parent
+        return found, window
 
     def children(self) -> list[FakeElement]:
         return list(self.children_list)
