@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import logging
 import os
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Generator
 from ctypes import wintypes
 from typing import Any
 
@@ -67,6 +68,7 @@ MOUSEEVENTF_ABSOLUTE = 0x8000
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
+VK_PACKET = 0xE7  # the key that carries a character typed with KEYEVENTF_UNICODE
 
 SM_CXDRAG = 68
 SM_CYDRAG = 69
@@ -367,6 +369,7 @@ GetWindowTextW = _declare(user32, "GetWindowTextW", _I, HWND, wintypes.LPWSTR, _
 IsIconic = _declare(user32, "IsIconic", _B, HWND)
 IsZoomed = _declare(user32, "IsZoomed", _B, HWND)
 GetAsyncKeyState = _declare(user32, "GetAsyncKeyState", wintypes.SHORT, _I)
+GetKeyState = _declare(user32, "GetKeyState", ctypes.c_short, _I)
 MapVirtualKeyW = _declare(user32, "MapVirtualKeyW", _U, _U, _U)
 VkKeyScanW = _declare(user32, "VkKeyScanW", wintypes.SHORT, wintypes.WCHAR)
 OpenInputDesktop = _declare(user32, "OpenInputDesktop", HANDLE, _D, _B, _D)
@@ -855,6 +858,30 @@ def has_attention(processes: Collection[int]) -> bool:
     if not GetCursorPos(ctypes.byref(point)):
         return False
     return window_pid(WindowFromPoint(point)) in processes
+
+
+def foreground_thread() -> int:
+    """The thread that gets the keys typed now, or 0 when no window is in front."""
+    window = GetForegroundWindow()
+    return int(GetWindowThreadProcessId(window, None)) if window else 0
+
+
+@contextlib.contextmanager
+def shared_key_state() -> Generator[int]:
+    """Let ``GetKeyState`` show which keys the window in front has read so far, for the block.
+
+    Gives that window's thread, or 0 when it can't be done and ``GetKeyState`` tells nothing.
+    """
+    window = GetForegroundWindow()
+    mine, theirs = GetCurrentThreadId(), foreground_thread()
+    # Sharing the input queue of a window that hangs would make this process hang too.
+    possible = theirs not in (0, mine) and not is_hung_window(window)
+    attached = possible and bool(AttachThreadInput(mine, theirs, True))
+    try:
+        yield theirs if attached else 0
+    finally:
+        if attached:
+            AttachThreadInput(mine, theirs, False)
 
 
 def is_hung_window(hwnd: int) -> bool:

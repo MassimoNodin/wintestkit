@@ -20,10 +20,13 @@ from wintestkit.controls import (
     ToggleButton,
     ToolBar,
 )
+from wintestkit.engine import actions, widgets
 from wintestkit.engine.resolve import Scope
+from wintestkit.engine.waits import wait_until
 from wintestkit.errors import ActionError
 from wintestkit.expect import expect
 from wintestkit.model import Page, Window
+from wintestkit.uia import input
 
 pytest_plugins = ["test_wpf_query_gate_real"]
 
@@ -128,6 +131,25 @@ def test_date_picker(controls, backend, mode):
         page.start.set_date(datetime.date(2026, 3, 9))
         expect(page.effect, timeout=5).to_have_text("Date 2026-03-09")
         assert page.start.date == datetime.date(2026, 3, 9)
+
+
+@pytest.mark.parametrize(
+    ("text", "busy"),
+    [("9/03/2026 abc " * 10, False), ("Grüße 😀!", True)],
+    ids=["long", "busy"],
+)
+def test_every_typed_character_arrives(controls, text, busy):
+    page, path = controls
+    with runtime.config_scope(settings(path, "uia", "mouse")):
+        edit = widgets._date_edit(page.start.resolve_once())
+        actions._mouse_click(edit)
+        input.press("Ctrl+A Delete")
+        wait_until(lambda: actions.get_value(edit) == "", 5, description="an empty text box")
+        if busy:
+            _fixture_scenario(edit.process_id, "sleepDispatcher", 0)
+        input.type_text(text)
+        # The application has read every character when type_text returns.
+        assert actions.get_value(edit) == text
 
 
 @MODES
