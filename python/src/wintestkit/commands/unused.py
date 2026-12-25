@@ -118,7 +118,14 @@ def _holds_page(page: PageEntry, element: ElementEntry, sources: _Sources) -> bo
 
 
 def add_parser(subparsers: Any) -> None:
-    parser = subparsers.add_parser("unused", help="estimate unused page definitions (static)")
+    parser = subparsers.add_parser(
+        "unused",
+        help="estimate unused page definitions (static)",
+        description=(
+            "List the elements of the project's pages that no test, flow or page uses. The "
+            "project is read as source text; nothing is imported or run."
+        ),
+    )
     common.add_json_arguments(parser)
     parser.set_defaults(handler=run)
 

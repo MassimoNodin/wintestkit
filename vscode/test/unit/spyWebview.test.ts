@@ -458,8 +458,10 @@ it("renders searchable sidebar tabs and remembers the property mode", () => {
   search.value = ""; search.dispatchEvent(new dom.window.Event("input"));
   const supported = { ...method, key: "safe-key", unsupportedReason: undefined, parameters: [{ name: "count", type: "System.Int64" }] };
   send({ type: "managedPanel", sequence: 4, visible: true, state: "ready", object: { objectId: "o", type: { fullName: "Example", assemblyName: "A", baseTypes: [] } }, rows: [], methods: { status: "ready", canInvoke: true, items: [supported, method] } });
-  // The options are not drawn until the method runs without them; the unsupported method cannot run.
+  // The options are not drawn until the method runs without them; the unsupported method cannot run and is folded.
   expect(doc.querySelector("#sidebar-rows input")).toBeNull();
+  expect(names()).toEqual(["<Run>(System.Int64 count)"]);
+  [...doc.querySelectorAll<HTMLButtonElement>("#sidebar-rows .sidebar-group button")].at(-1)!.click();
   const play = (name: string) => doc.querySelector<HTMLButtonElement>(`[data-name="${name}"] [data-part="run"]`)!;
   expect(play("<Run>(System.Int32 count)").disabled).toBe(true);
   const item = play("<Run>(System.Int64 count)"); expect(item.disabled).toBe(false); item.click();

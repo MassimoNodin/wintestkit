@@ -103,6 +103,7 @@ SEE_MASK_NOCLOSEPROCESS = 0x00000040
 SEE_MASK_NOASYNC = 0x00000100
 SEE_MASK_FLAG_NO_UI = 0x00000400
 SW_SHOWNORMAL = 1
+ERROR_ELEVATION_REQUIRED = 740
 ERROR_CANCELLED = 1223
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
@@ -777,6 +778,29 @@ def windowed_processes() -> list[tuple[str, list[int], str]]:
     )
 
 
+def window_framework(hwnd: int) -> str | None:
+    """``wpf`` or ``winforms`` for a window made with that toolkit, told by its class name."""
+    name = window_class_name(hwnd)
+    if name.startswith("HwndWrapper["):
+        return "wpf"
+    if name.startswith("WindowsForms10."):
+        return "winforms"
+    return None
+
+
+def process_frameworks() -> dict[int, str]:
+    """The processes with a visible WPF or WinForms window: ``wpf`` or ``winforms`` by process id.
+
+    A process with windows of both counts as WPF.
+    """
+    found: dict[int, str] = {}
+    for hwnd in top_level_windows():
+        framework = window_framework(hwnd)
+        if framework is not None and found.get(window_pid(hwnd)) != "wpf":
+            found[window_pid(hwnd)] = framework
+    return found
+
+
 def process_session(pid: int) -> int | None:
     """The Windows session a process runs in, or ``None`` when it cannot be read."""
     session = wintypes.DWORD(0)
@@ -1079,6 +1103,8 @@ def shell_execute(
     info = SHELLEXECUTEINFOW()
     info.cbSize = ctypes.sizeof(SHELLEXECUTEINFOW)
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
+    # Without a window in front, the permission prompt would only flash in the taskbar.
+    info.hwnd = GetForegroundWindow()
     info.lpVerb = verb
     info.lpFile = path
     info.lpParameters = parameters or None

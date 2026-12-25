@@ -229,6 +229,7 @@ def test_check_summary_lists_other_errors_and_all_found() -> None:
     assert summary([ok, ok]) == "2 found, 0 broken/moved"
     mixed = [ok, CheckResult("ambiguous", 0), CheckResult("error", 0), CheckResult("not_found", 0)]
     assert summary(mixed) == "1 found, 1 broken/moved, 2 errors"
+    assert summary(mixed[2:]) == "0 found, 1 broken/moved, 1 error"
 
 
 def test_check_human_output_and_no_pages(

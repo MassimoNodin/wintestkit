@@ -7,7 +7,8 @@ import { readConfiguration, readConfigurationState } from "./settings/files";
 import { runStatusMenu, statusMenuActions, statusMenuApp } from "./statusMenu";
 import { effectiveRunMode } from "./testing/runMode";
 
-export type StartStage = "process" | "window";
+/** `permission`: Windows asks whether the app may start as administrator. */
+export type StartStage = "permission" | "process" | "window";
 
 export interface ApplicationState {
   running: boolean;
@@ -18,9 +19,16 @@ export interface ApplicationState {
   owned?: boolean;
   error?: string;
   pids?: number[];
-  /** While the app runs: each of its companion processes (`app.companions`) with its process ids. */
-  companions?: { process: string; pids: number[] }[];
+  /**
+   * While the app runs: each of its companion processes (`app.companions`) with its process ids.
+   * `earlierPids` ran before the app was started, so they aren't part of it.
+   */
+  companions?: { process: string; pids: number[]; earlierPids?: number[] }[];
   mainWindowTitle?: string;
+  /** WinTestKit runs as administrator, as VS Code does, and so does every app it starts. */
+  elevated?: boolean;
+  /** The app runs as administrator and WinTestKit doesn't, so Windows blocks the Spy, checks and tests. */
+  blocked?: boolean;
   /** While the app runs: what is connected to the inspector in each of its processes and its companions'. */
   sessions?: SessionCounts;
   /** An app action in progress: the server is busy, so this is tracked here, not polled. */
@@ -83,7 +91,7 @@ export class StatusBar implements vscode.Disposable {
         const running = project ? this.applicationState(project)?.running : false;
         const config = project ? await readConfiguration(project.root).catch(() => undefined) : undefined;
         await runStatusMenu(
-          statusMenuActions(!!running, config && project && statusMenuApp({ ...config, launch: effectiveRunMode(project.root, config.launch) })),
+          statusMenuActions(!!running, config && project && statusMenuApp({ ...config, launch: effectiveRunMode(project.root, config.launch) }), project && this.applicationState(project)),
           (actions) => vscode.window.showQuickPick(
             actions.map((action) => ({ label: action.label, command: action.command })),
           ),
@@ -142,6 +150,8 @@ export class StatusBar implements vscode.Disposable {
         pids: status.pids,
         companions: status.companions,
         mainWindowTitle: status.mainWindowTitle,
+        elevated: status.elevated,
+        blocked: !!status.appElevated && !status.elevated,
         sessions,
         transition: previous?.transition,
         failure: running ? undefined : previous?.failure,
@@ -209,6 +219,7 @@ export class StatusBar implements vscode.Disposable {
     action: "launch" | "restart" | "close" = kind === "stopping"
       ? "close"
       : "launch",
+    stage?: StartStage,
   ): void {
     const key = project.root.toString();
     const previous = this.applications.get(key) ?? { running: false };
@@ -223,6 +234,7 @@ export class StatusBar implements vscode.Disposable {
         kind,
         since: continued?.since ?? Date.now(),
         timeoutMs,
+        ...(stage ? { stage } : {}),
       },
     });
     this.changed.fire(project);

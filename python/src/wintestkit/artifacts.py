@@ -47,6 +47,8 @@ class ArtifactSet:
     objects_snapshot: Path | None = None
     #: The title of the window in ``window.webp``.
     window_title: str | None = None
+    #: Why there is no picture of the window, when that is worth telling.
+    note: str | None = None
 
     @property
     def saved(self) -> bool:
@@ -145,6 +147,14 @@ def _candidates(error: BaseException | None) -> list[ElementInfo]:
     return [candidate.info for candidate in diagnostic.candidates] if diagnostic else []
 
 
+def _has_closed(app: App) -> bool:
+    try:
+        return not app.is_running()
+    except Exception:
+        log.debug("could not tell whether the app is running", exc_info=True)
+        return False
+
+
 def capture_failure(
     app: App | None,
     directory: Path,
@@ -166,6 +176,9 @@ def capture_failure(
     """
     artifacts = ArtifactSet(directory)
     window: Any = None
+    if app is not None and _has_closed(app):
+        artifacts.note = "The app had closed, so there is no picture of the failure."
+        app = None
     if app is not None:
         try:
             window = evidence_window(app)

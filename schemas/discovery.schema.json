@@ -53,6 +53,10 @@
             "description": "Id of the page the flow starts on, read from its code: a parameter typed as a page, else the first page it creates, also through the helpers it calls (two calls deep). Absent when the code does not say.",
             "type": "string"
           },
+          "summary": {
+            "description": "First line of the flow's docstring. Absent when it has none.",
+            "type": "string"
+          },
           "parameters": {
             "type": "array",
             "items": {
@@ -102,6 +106,10 @@
         },
         "nameRange": {
           "$ref": "common.schema.json#/$defs/Range"
+        },
+        "parametrized": {
+          "type": "boolean",
+          "description": "Whether pytest runs it as cases with IDs of their own; left out when it doesn't, or isn't known to."
         }
       },
       "required": [

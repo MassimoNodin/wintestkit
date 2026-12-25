@@ -191,13 +191,13 @@ def test_broken_ambiguous_and_partial_are_not_absence(
         code, doc = run(tmp_path, capsys, "check", f"page.py::FixturePage.{name}")
         assert code == 1 and doc["complete"] and doc["results"][0]["status"] == status
         assert doc["results"][0]["matchCount"] == count
-    for args, error in [
-        (["--automation-id", "missing"], "not-found"),
-        (["--name", "Twice"], "ambiguous"),
+    for args, error, status in [
+        (["--automation-id", "missing"], "not-found", 1),
+        (["--name", "Twice"], "ambiguous", 2),
     ]:
         code, doc = run(tmp_path, capsys, "locate", *args)
         assert (code, doc["status"], doc["complete"], doc["error"]["code"]) == (
-            2,
+            status,
             "error",
             False,
             error,

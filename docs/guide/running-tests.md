@@ -70,14 +70,13 @@ app:
   startup_timeout: 30
   close_timeout: 10
   close_existing: false
-  elevated: false
   webview_debug_port: 9223   # optional; see WebView2 content
 ```
 
 `backend: auto` selects the WPF tree for WPF windows and UI Automation for other windows.
 The enabled inspector attaches when the first WPF window appears by default; set
 `inspector.attach: on-demand` to attach on the first managed query, or `manual` to attach
-explicitly. After a restart it reattaches when the new window is used. Install `wintestkit[inspector]`
+only when the test calls `app.attach_inspector()`. After a restart it reattaches when the new window is used. Install `wintestkit[inspector]`
 or select `backend: uia` to opt out; the agent is then not used at all. Agent failures never silently fall
 back to UI Automation. Security software blocking the agent causes WPF tests to fail until
 the agent is allow-listed; run `wtk doctor --agent` to diagnose it. Set `backend: uia` to
@@ -119,12 +118,13 @@ Legacy paths remain supported; move machine-specific ones from `pyproject.toml` 
 configuration; `app.env` sets environment variables for the application, as text values, and belongs in local YAML when
 one of them is a secret.
 Relative paths resolve from the project directory. Environment variables include
-`WTK_APP_PATH`, `WTK_LAUNCH`, `WTK_TIMEOUT`, `WTK_ACTIONABILITY`, `WTK_INPUT_MODE`, `WTK_SCREENSHOTS`, `WTK_REPLAY`,
+`WTK_APP_PATH`, `WTK_LAUNCH`, `WTK_TIMEOUT`, `WTK_BACKEND`, `WTK_ACTIONABILITY`, `WTK_INPUT_MODE`,
+`WTK_SCREENSHOTS`, `WTK_SCREENSHOTS_DESKTOP`, `WTK_REPLAY`,
 `WTK_REPLAY_FPS`, `WTK_REPLAY_SCOPE`, and `WTK_OBJECT_PREVIEWS`; `WTK_LOG`
 sets the log level of the `wintestkit` logger (`DEBUG`, `INFO`, …).
 Replay limits are configurable with `replay_max_frames` (default 3000) and `replay_max_bytes`
 (default 104857600), including environment overrides `WTK_REPLAY_MAX_FRAMES` and
-`WTK_REPLAY_MAX_BYTES`. Capture is best-effort and may truncate at these limits. Window capture
+`WTK_REPLAY_MAX_BYTES`. Capture is best-effort, and a part of a long test is missing past these limits. Window capture
 is the privacy-conscious default; desktop capture is opt-in and may include unrelated on-screen
 content. Keep tracing off unless needed.
 
@@ -134,7 +134,7 @@ The `app` fixture provides the application under test:
 
 | Mode | Behaviour |
 |---|---|
-| `per-test` (default; **Launch for tests** in the Test Target view) | Launch a fresh app for each test and close it afterwards. If an instance is already running, WinTestKit attaches to it for the whole session, says so once in the output, and leaves it running |
+| `per-test` (default; **Launch for tests** in the Test Target view) | Launch a fresh app for each test and close it afterwards. If an instance is already running, WinTestKit attaches to it for the whole session, says so once in the output, and leaves it running. The report shows the step "Attach to …, which was already open" and says so at a failed test |
 | `attach` | Attach to an already running instance (`app.process`, or the exe name of `app.path`); never launch or close it |
 
 WinTestKit never closes or kills an application instance it did not start. To start every test from a
@@ -144,14 +144,16 @@ save, the run fails with that message and the copy keeps running. Only an instan
 launched is force-killed when its own graceful close is blocked. Every launch passes `app.args`
 (record them with `wtk init --app PATH --args "..."`).
 
-`app.elevated: true` starts the application with administrator rights (the `runas` verb). It needs a runner that is already
-elevated: otherwise the consent prompt appears on the secure desktop, where a test cannot answer it, and an elevated
-application cannot be driven from a non-elevated runner (Windows blocks it; WinTestKit raises `ElevationError` that says so).
-`app.env` cannot be combined with it unless the runner is elevated. See [launch variants](migrating-existing-suites.md#launch-variants).
 `app.webview_debug_port` opens the remote debugging port of the application's WebView2 content for a launch and is the
 port `app.web_page()` connects to; see [WebView2 content](webview2-content.md), including its security note.
 Further applications of one test (a second app, Notepad) are started in the test with the `apps` fixture; see
 [several applications](migrating-existing-suites.md#several-applications-in-one-test).
+
+### Parallel runs
+
+UI tests share one desktop, mouse and keyboard, so run them one after the other. For a project's
+other tests you can use `pytest -n` of the pytest-xdist plugin; the report then holds the tests of
+all its processes.
 
 ### Companion processes
 
@@ -161,7 +163,8 @@ the app but belongs to another .exe. List those programs in `app.companions`, by
 application under test:
 
 - With **Other apps** off, the Spy lists their windows after the app's own and picks from them.
-- The Test Target view lists them under the application tile with their process IDs.
+- The Test Target view lists them under the application tile with their process IDs. One that was
+  already running before WinTestKit launched the app says **Started before the app**.
 - Closing the app (the fixture's teardown in `per-test` mode, **Close** in the Test Target view,
   `app.close()`) asks the companions that are still running to close too. Only the companions of
   an app that WinTestKit launched are killed when they do not close, and copies that were already
@@ -191,6 +194,27 @@ Override the mode for one test with a marker:
 @pytest.mark.wtk(launch="per-test")
 def test_first_start_shows_the_welcome_page(app): ...
 ```
+
+### As administrator
+
+A test that needs the application as administrator says so with its marker. A whole file does it with `pytestmark`:
+
+```python
+# pseudo-code
+@pytest.mark.wtk(elevated=True)
+def test_changes_a_machine_setting(app): ...
+
+pytestmark = pytest.mark.wtk(elevated=True)
+```
+
+The test run has to be administrator too: start VS Code, the terminal or the CI agent as administrator. Otherwise the test
+fails before the application starts, and says so. Windows would ask for permission where no test can answer, and it
+doesn't let a program without these rights read or use one that has them.
+
+- Every application that such a test run starts is administrator too, also for tests without `elevated=True`.
+- If the application is already open without administrator rights, the test fails and asks you to close it.
+- It isn't a project setting, because it depends on the test. Another application of a test takes it from
+  `apps.launch(path, elevated=True)`; see [launch variants](migrating-existing-suites.md#launch-variants).
 
 ### Resetting state between tests
 
@@ -258,9 +282,11 @@ state in one file, in order: pytest normally runs a file's tests in definition o
 | `page` | test | A factory: `page(MainPage)` returns `MainPage(app)` |
 | `wtk_config` | session | The effective `WtkConfig` |
 
-`@pytest.mark.wtk(launch=..., timeout=..., actionability=...)` overrides the launch mode,
-default timeout or action waiting for one test. For example, `@pytest.mark.wtk(actionability="exists")`
-makes actions on disabled or hidden elements fail at once instead of waiting. The marker overrides the project setting for that test;
+`@pytest.mark.wtk(launch=..., timeout=..., actionability=..., elevated=..., soft=...)` overrides the launch mode,
+default timeout or action waiting for one test; `elevated=True` starts the application
+[as administrator](#as-administrator); `soft=True` lets the test continue after a failed `expect`
+(see [soft errors](actions-and-assertions.md#soft-errors)). For example, `@pytest.mark.wtk(actionability="exists")`
+makes actions on disabled or hidden elements fail at once instead of waiting. The marker overrides the project setting for that test, and a test's own marker comes before the one of its class or file;
 otherwise actionability follows the configuration precedence above. Use ordinary pytest markers and paths to organize suites (`wtk run -m smoke`,
 `wtk run tests/orders`).
 
@@ -435,10 +461,11 @@ picture. A new video file starts when the screen size changes. When Windows has 
 (N editions without the Media Feature Pack), or the screen is larger than 4096 × 2304 pixels,
 whole-screen frames are saved as WebP images too. Older PNG recordings remain readable; failure
 and step screenshots also use WebP.
-The worker drops missed sampling ticks rather than building a queue, and stops at
-the per-test frame or byte limit. A video's size is only known about a second behind, so a
-whole-screen recording can pass the byte limit by about a second of video. The report marks
-truncated and unavailable recordings.
+The worker drops missed sampling ticks rather than building a queue. At the per-test frame or
+byte limit a window recording removes its oldest pictures, because a test fails at its end; a
+whole-screen recording stops. A video's size is only known about a second behind, so a
+whole-screen recording can pass the byte limit by about a second of video. The report says
+which part of the test is missing, and which setting to raise.
 Capture failures do not change the test outcome. Passing and skipped replays are deleted in
 `retain-on-failure` mode; failed tests and setup/teardown errors retain them.
 
@@ -468,8 +495,8 @@ Hover over the name in Python to see the saved crop and its age, with links to o
 crop or the element in its window. After a failed check or highlight, the hover folds the picture and offers
 **Show saved picture** instead. In the Page Tree, select an element and open **Preview** to
 see its saved crop; the panel starts folded and remembers your choice. Viewing an image never
-takes another capture. When nothing was saved, the hover and the Page Tree panel say why
-(`Preview not saved: ...`).
+takes another capture. When there is no picture, the hover and the Page Tree panel say why: the last
+check didn't find the element, the picture couldn't be saved, or none was taken yet.
 
 - **Windows:** the crop is the whole window and the context is the same window without an
   outline, so **Show in window** is not offered. Password and sensitive controls are blacked
@@ -602,7 +629,7 @@ It reports incompatible versions and suggests an update or compatible package.
 | Code | Meaning |
 |---|---|
 | 0 | All tests passed |
-| 1 | Some tests failed |
+| 1 | Some tests failed, or a test file can't be loaded |
 | 2 | Usage or configuration error |
 | 3 | The environment is not ready (see `wtk doctor`) |
 | 4 | Interrupted or internal error |

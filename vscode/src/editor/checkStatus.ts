@@ -1,21 +1,37 @@
 import type { CheckResult } from "../protocol/generated";
 
-export function summarizeChecks(results: readonly CheckResult[], page: string): string {
-  const count = (status: CheckResult["status"]) => results.filter((item) => item.status === status).length;
-  const parts = [`${count("found")} found`];
-  for (const [status, label] of [["not_found", "not found"], ["ambiguous", "matches several"], ["not_responding", "not responding"], ["error", "couldn't be checked"]] as const) {
-    const total = count(status);
-    if (total) parts.push(`${total} ${label}`);
-  }
-  return `Checked ${results.length} ${results.length === 1 ? "element" : "elements"} in ${page.split(".").pop()}: ${parts.join(", ")}.`;
+type Status = CheckResult["status"];
+/** What to do about a result: a locator to correct, or a check that couldn't be made. */
+const TO_FIX = [["not_found", "not found"], ["ambiguous", "matches several"]] as const;
+const NOT_CHECKED = [["not_responding", "not responding"], ["error", "couldn't be checked"]] as const;
+
+/** How many elements need something, and the words for it: the page's row and the pop-up use the same. */
+function outcome(statuses: readonly Status[]) {
+  const count = (status: Status) => statuses.filter((item) => item === status).length;
+  const split = (kinds: readonly (readonly [Status, string])[]) =>
+    kinds.map(([status, label]) => [count(status), label] as const).filter(([total]) => total);
+  const toFix = split(TO_FIX);
+  const notChecked = split(NOT_CHECKED);
+  const sum = (kinds: typeof toFix) => kinds.reduce((total, [number]) => total + number, 0);
+  const list = (kinds: typeof toFix) => kinds.map(([number, label]) => `${number} ${label}`).join(", ");
+  const onlyMissing = toFix.length === 1 && toFix[0][1] === "not found";
+  return { fix: sum(toFix), fixes: list(toFix), unchecked: sum(notChecked), reasons: list(notChecked), label: onlyMissing ? "not found" : toFix.length ? "to fix" : "not checked", onlyMissing };
 }
 
-/** The result of a whole-page check in a few words for the page's row, such as "12 found" or "2 of 9 not found". */
-export function pageCheckWords(statuses: readonly CheckResult["status"][]): { text: string; failed: boolean } {
-  const failed = statuses.filter((status) => status !== "found");
-  if (!failed.length) return { text: `${statuses.length} found`, failed: false };
-  const label = failed.every((status) => status === "not_found") ? "not found" : "failed";
-  return { text: `${failed.length} of ${statuses.length} ${label}`, failed: true };
+/** The pop-up after a whole-page check: the row's count first, then what it is made of. */
+export function summarizeChecks(results: readonly CheckResult[], page: string): string {
+  const { fix, fixes, unchecked, reasons, label, onlyMissing } = outcome(results.map((item) => item.status));
+  const where = `${results.length} ${results.length === 1 ? "element" : "elements"} in ${page.split(".").pop()}`;
+  if (!fix && !unchecked) return `Checked ${where}: ${results.length} found.`;
+  if (!fix) return `${unchecked} of ${where} ${label}: ${reasons}.`;
+  return `${fix} of ${where} ${label}${onlyMissing ? "" : ": " + fixes}.` + (unchecked ? ` ${unchecked} not checked: ${reasons}.` : "");
+}
+
+/** The result of a whole-page check in a few words for the page's row: "12 found", "2 of 9 not found" or "3 of 11 to fix". */
+export function pageCheckWords(statuses: readonly Status[]): { text: string; failed: boolean } {
+  const { fix, unchecked, label } = outcome(statuses);
+  if (!fix && !unchecked) return { text: `${statuses.length} found`, failed: false };
+  return { text: `${fix || unchecked} of ${statuses.length} ${label}`, failed: true };
 }
 
 /**

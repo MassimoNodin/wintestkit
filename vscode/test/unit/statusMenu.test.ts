@@ -18,18 +18,21 @@ describe("WinTestKit status menu", () => {
     const calc = { name: "calc", attach: true, launchable: true, companions: false };
     const labels = (running: boolean, app: Parameters<typeof statusMenuActions>[1]) => statusMenuActions(running, app).map((item) => item.label).slice(0, 5);
     it("offers the same app actions as the app tile's menu while tests use the running app", () => {
-      expect(labels(true, calc)).toEqual(["Refresh", "Close calc\u2026", "Start another copy", "Choose another app", "Run all tests"]);
-      expect(statusMenuActions(true, calc).slice(0, 4).map((item) => item.command)).toEqual([
-        "wintestkit.refreshApp", "wintestkit.closeApp", "wintestkit.launchApp", "wintestkit.chooseApp",
+      expect(labels(true, calc)).toEqual(["Refresh", "Close calc\u2026", "Restart calc\u2026", "Restart calc as administrator\u2026", "Choose another app"]);
+      expect(statusMenuActions(true, calc).slice(0, 5).map((item) => item.command)).toEqual([
+        "wintestkit.refreshApp", "wintestkit.closeApp", "wintestkit.restartApp", "wintestkit.launchAppAsAdministrator", "wintestkit.chooseApp",
       ]);
       expect(labels(true, { ...calc, launchable: false })).toEqual(["Refresh", "Close calc\u2026", "Choose another app", "Run all tests", "Open Testing view"]);
-      expect(labels(true, { ...calc, companions: true })[4]).toBe("Companion processes");
-      expect(statusMenuActions(true, { ...calc, companions: true })[4].command).toBe("wintestkit.chooseCompanions");
+      expect(statusMenuActions(true, { ...calc, companions: true })[5].label).toBe("Companion processes");
+      expect(statusMenuActions(true, { ...calc, companions: true })[5].command).toBe("wintestkit.chooseCompanions");
     });
-    it("offers Refresh and Start when the app is not running, and never Restart", () => {
-      expect(labels(false, calc)).toEqual(["Refresh", "Start calc", "Choose another app", "Run all tests", "Open Testing view"]);
-      for (const running of [true, false])
-        expect(statusMenuActions(running, calc).map((item) => item.label).join()).not.toContain("Restart calc");
+    it("offers Refresh and Start when the app is not running", () => {
+      expect(labels(false, calc)).toEqual(["Refresh", "Start calc", "Start calc as administrator\u2026", "Choose another app", "Run all tests"]);
+    });
+    it("leaves out what Windows blocks, and the administrator start when every start is one", () => {
+      const names = (state: Parameters<typeof statusMenuActions>[2]) => statusMenuActions(true, calc, state).map((item) => item.label).slice(0, 3);
+      expect(names({ blocked: true })).toEqual(["Refresh", "Choose another app", "Run all tests"]);
+      expect(names({ elevated: true })).toEqual(["Refresh", "Close calc\u2026", "Restart calc\u2026"]);
     });
     it("keeps Launch, Restart and Close when each test gets a fresh copy, with the app's name", () => {
       const fresh = { ...calc, attach: false };

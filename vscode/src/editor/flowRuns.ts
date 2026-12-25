@@ -28,6 +28,9 @@ export interface FlowTarget {
   arguments?: Record<string, string | number | boolean>;
 }
 
+/** What to type for a parameter, by its type in Python. */
+const ARGUMENT_WORDS: Record<string, string> = { str: "text", int: "a whole number", float: "a number" };
+
 // A flow can run for minutes, far longer than the default request timeout.
 const FLOW_TIMEOUT_MS = 10 * 60 * 1000;
 
@@ -105,7 +108,7 @@ export class FlowRuns implements vscode.Disposable {
     this.prompting.add(key);
     let arguments_: Record<string, string | number | boolean> | undefined;
     try {
-      arguments_ = target.arguments ?? await this.promptArguments(flow?.parameters ?? []);
+      arguments_ = target.arguments ?? await this.promptArguments(target.name, flow?.parameters ?? [], flow?.summary);
     } finally {
       this.prompting.delete(key);
     }
@@ -131,11 +134,13 @@ export class FlowRuns implements vscode.Disposable {
         );
       } catch (error) {
         if (!(error instanceof RpcError) || error.code !== -32002) throw error;
-        if (!(await recoverStoppedApp(project, this.servers))) {
-          this.states.delete(key);
-          this.changed.fire();
-          return;
-        }
+        // The flow isn't running while the question about the app waits, which can be for long.
+        this.states.delete(key);
+        this.changed.fire();
+        if (!(await recoverStoppedApp(project, this.servers))) return;
+        // It can have been started again meanwhile.
+        if (this.states.get(key)?.status === "running") return;
+        this.set(key, pending);
         result = await connection.client.request<FlowRunResult>(
           "flow.run",
           Object.keys(arguments_).length ? { ...target, arguments: arguments_ } : target,
@@ -192,19 +197,21 @@ export class FlowRuns implements vscode.Disposable {
     if (choice === "Details") this.log.show();
     if (choice === "Save diagnostics") await vscode.commands.executeCommand("wintestkit.saveDiagnostics");
   }
-  private async promptArguments(parameters: NonNullable<import("../protocol/generated").FlowEntry["parameters"]>): Promise<Record<string, string | number | boolean> | undefined> {
+  private async promptArguments(flow: string, parameters: NonNullable<import("../protocol/generated").FlowEntry["parameters"]>, summary?: string): Promise<Record<string, string | number | boolean> | undefined> {
     const values: Record<string, string | number | boolean> = {};
-    for (const parameter of parameters) {
+    const about = summary ? summary.replace(/[.\s]*$/, ". ") : "";
+    for (const [index, parameter] of parameters.entries()) {
+      const title = `${flow}${parameters.length > 1 ? ` (${index + 1} of ${parameters.length})` : ""}: ${parameter.name}`;
       if (parameter.type === "bool") {
         const options = parameter.required ? ["true", "false"] : [String(parameter.default), "true", "false"];
-        const answer = await vscode.window.showQuickPick([...new Set(options)], { title: `Flow parameter: ${parameter.name}`, placeHolder: "Choose true or false" });
+        const answer = await vscode.window.showQuickPick([...new Set(options)], { title, placeHolder: `${about}Choose true or false` });
         if (answer === undefined) return undefined;
         values[parameter.name] = answer === "true";
         continue;
       }
       const answer = await vscode.window.showInputBox({
-        title: `Flow parameter: ${parameter.name}`,
-        prompt: `${parameter.type}${parameter.required ? " (required)" : " (optional)"}`,
+        title,
+        prompt: `${about}Enter ${ARGUMENT_WORDS[parameter.type] ?? parameter.type} (${parameter.required ? "required" : "optional"}).`,
         value: parameter.default === undefined ? "" : String(parameter.default),
         ignoreFocusOut: true,
         validateInput: (text) => argumentProblem(parameter.type, parameter.required, text),

@@ -11,6 +11,7 @@ from typing import Any
 from wintestkit.commands import common
 
 # pytest exit codes -> wtk exit codes
+# (a test file that can't be loaded interrupts pytest too: see _LoadErrors)
 _EXIT_MAP = {0: 0, 1: 1, 2: 4, 3: 4, 4: 2, 5: 5}
 
 _FORWARDED = (
@@ -41,25 +42,75 @@ def add_parser(subparsers: Any) -> None:
         metavar="TESTS",
         help="test ids or paths, or @FILE with one on each line",
     )
-    parser.add_argument("--launch", choices=("per-test", "attach"))
-    parser.add_argument("--timeout", type=float, metavar="SECONDS")
-    parser.add_argument("--app", metavar="PATH")
-    parser.add_argument("--input-mode", dest="input_mode", choices=("pattern", "mouse"))
-    parser.add_argument("--actionability", choices=("exists", "strict"))
-    parser.add_argument("--screenshots", choices=("off", "on-failure", "every-step"))
-    parser.add_argument("--highlight", action="store_true")
-    parser.add_argument("--slowmo", type=int, metavar="MS")
-    parser.add_argument("--report", metavar="DIR")
-    parser.add_argument("--no-report", action="store_true")
+    parser.add_argument(
+        "--launch",
+        choices=("per-test", "attach"),
+        help="start the app for each test, or use the one that is open",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        metavar="SECONDS",
+        help="how long actions and checks wait (default: the project's timeout)",
+    )
+    parser.add_argument(
+        "--app", metavar="PATH", help="the application to test, instead of the configured one"
+    )
+    parser.add_argument(
+        "--input-mode",
+        dest="input_mode",
+        choices=("pattern", "mouse"),
+        help="click through UI Automation, or with the real mouse",
+    )
+    parser.add_argument(
+        "--actionability",
+        choices=("exists", "strict"),
+        help="act as soon as a control exists, or wait until it is visible and enabled",
+    )
+    parser.add_argument(
+        "--screenshots",
+        choices=("off", "on-failure", "every-step"),
+        help="when to take screenshots for the report",
+    )
+    parser.add_argument(
+        "--highlight", action="store_true", help="outline each control before acting on it"
+    )
+    parser.add_argument(
+        "--slowmo", type=int, metavar="MS", help="pause this long after every action"
+    )
+    parser.add_argument("--report", metavar="DIR", help="folder for the report")
+    parser.add_argument(
+        "--no-report", action="store_true", help="write no report, screenshots or replay"
+    )
     parser.add_argument("--no-html", action="store_true", help="write results.json only")
-    parser.add_argument("--junit", metavar="PATH")
-    parser.add_argument("--events", metavar="URL")
-    parser.add_argument("--replay", choices=("off", "on", "retain-on-failure"))
-    parser.add_argument("--replay-fps", type=float, metavar="FPS")
-    parser.add_argument("--replay-scope", choices=("window", "desktop"))
-    parser.add_argument("-k", dest="keyword", metavar="EXPR")
-    parser.add_argument("-m", dest="marker", metavar="EXPR")
-    parser.add_argument("-x", dest="exitfirst", action="store_true")
+    parser.add_argument("--junit", metavar="PATH", help="also write a JUnit XML file")
+    parser.add_argument(
+        "--events",
+        metavar="URL",
+        help="stream run events to tcp://HOST:PORT or to a file, one JSON object on each line",
+    )
+    parser.add_argument(
+        "--replay",
+        choices=("off", "on", "retain-on-failure"),
+        help="record the screen: never, always, or keep it only for failed tests",
+    )
+    parser.add_argument(
+        "--replay-fps", type=float, metavar="FPS", help="replay pictures per second (up to 30)"
+    )
+    parser.add_argument(
+        "--replay-scope",
+        choices=("window", "desktop"),
+        help="record the app's window or the whole desktop",
+    )
+    parser.add_argument(
+        "-k", dest="keyword", metavar="EXPR", help="only tests whose names match, as in pytest"
+    )
+    parser.add_argument(
+        "-m", dest="marker", metavar="EXPR", help="only tests with these markers, as in pytest"
+    )
+    parser.add_argument(
+        "-x", dest="exitfirst", action="store_true", help="stop after the first failure"
+    )
     parser.add_argument("--lf", action="store_true", help="re-run the last failures")
     parser.add_argument(
         "--no-env-check", action="store_true", help="skip the environment check before running"
@@ -129,6 +180,19 @@ def _check_environment(root: Path) -> bool:
     return not failures
 
 
+class _LoadErrors:
+    """Counts the test files that can't be loaded, for which pytest stops before any test.
+
+    Its exit code is then the one of an interrupted run; for ``wtk run`` it is a failure.
+    """
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def pytest_collectreport(self, report: Any) -> None:
+        self.count += bool(report.failed)
+
+
 def run(args: argparse.Namespace) -> int:
     import pytest
 
@@ -139,7 +203,10 @@ def run(args: argparse.Namespace) -> int:
     previous = Path.cwd()
     os.chdir(root)
     try:
-        code = int(pytest.main(argv))
+        errors = _LoadErrors()
+        code = int(pytest.main(argv, plugins=[errors]))
     finally:
         os.chdir(previous)
+    if code == pytest.ExitCode.INTERRUPTED and errors.count:
+        return common.EXIT_FAILURE
     return _EXIT_MAP.get(code, common.EXIT_INTERNAL)

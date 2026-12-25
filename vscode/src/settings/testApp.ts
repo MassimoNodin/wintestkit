@@ -42,6 +42,7 @@ const TILES = new Set<string>([
   "mode",
   "interpreter",
   "launch",
+  "launchElevated",
   "restart",
   "close",
   "refresh",
@@ -326,6 +327,7 @@ export class TestAppView implements vscode.Disposable {
     const installer = this.setup?.installer;
     if (!health || health.interpreter.state !== "ok") return undefined;
     if (installer?.busy) return { state: "busy", text: installer.creatingVenv ? "Creating .venv…" : "Installing wintestkit…" };
+    if (installer?.checking) return { state: "busy", text: "Checking the installation…" };
     const problem = setupProblem(health, this.setup?.interpreterName);
     // A failed install says so only while the package is still not usable: another Python may be fine.
     if (problem && installer?.error)
@@ -358,7 +360,7 @@ export class TestAppView implements vscode.Disposable {
   ): Record<string, string | undefined> {
     const running = new Set(
       (state?.running ? (state.companions ?? []) : [])
-        .filter((entry) => entry.pids.length)
+        .filter((entry) => entry.pids.length || entry.earlierPids?.length)
         .map((entry) => entry.process.toLowerCase()),
     );
     return Object.fromEntries(
@@ -413,6 +415,11 @@ export class TestAppView implements vscode.Disposable {
         case "launch":
           return void (await vscode.commands.executeCommand(
             "wintestkit.launchApp",
+            target,
+          ));
+        case "launchElevated":
+          return void (await vscode.commands.executeCommand(
+            "wintestkit.launchAppAsAdministrator",
             target,
           ));
         case "restart":
@@ -491,7 +498,8 @@ export class TestAppView implements vscode.Disposable {
       try {
         await this.servers.restartUsingInterpreter(executable);
       } finally {
-        await setup.check();
+        await setup.checkAgainNow();
+        setup.installer.checked();
       }
     }
     else if (setup.installer.error)

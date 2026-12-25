@@ -4,7 +4,10 @@ import { describe, expect, it } from "vitest";
 
 const root = path.resolve(__dirname, "../../src");
 const manifest = JSON.parse(readFileSync(path.resolve(__dirname, "../../package.json"), "utf8")) as {
-  contributes: { commands: { command: string }[] };
+  contributes: {
+    commands: { command: string; title: string }[];
+    menus: { commandPalette: { command: string; when?: string }[] };
+  };
 };
 
 function sources(dir: string): string[] {
@@ -46,5 +49,14 @@ describe("command registration", () => {
       ]),
     );
     expect(Object.entries(counts).filter(([, count]) => count !== 1)).toEqual([]);
+  });
+
+  it("shows each command in the palette under its own name, without the ones that need a row or a link", () => {
+    const { commands, menus } = manifest.contributes;
+    const hidden = new Set(menus.commandPalette.filter((item) => item.when === "false").map((item) => item.command));
+    const titles = commands.filter((item) => !hidden.has(item.command)).map((item) => item.title);
+    expect(titles.filter((title, index) => titles.indexOf(title) !== index)).toEqual([]);
+    expect(titles).toEqual(expect.arrayContaining(["Refresh Spy Objects", "Refresh Page Tree", "Open Project Settings"]));
+    expect([...hidden]).toEqual(expect.arrayContaining(["wintestkit.checkPage", "wintestkit.checkElement", "wintestkit.spy.revealRelocation"]));
   });
 });

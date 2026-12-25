@@ -29,10 +29,29 @@ def nonnegative_milliseconds(value: str) -> int:
 
 
 def add_parser(subparsers: Any) -> None:
-    parser = subparsers.add_parser("highlight", help="find and outline a page or element")
-    parser.add_argument("target", metavar="FILE::Page[.element]")
-    parser.add_argument("--duration", type=nonnegative_milliseconds, default=1500, metavar="MS")
-    parser.add_argument("--timeout", type=nonnegative_seconds, default=0.0, metavar="S")
+    parser = subparsers.add_parser(
+        "highlight",
+        help="find and outline a page or element",
+        description=(
+            "Find a page's window or one element in the running application, bring its window to "
+            "the front and draw an outline around it."
+        ),
+    )
+    parser.add_argument("target", metavar="FILE::Page[.element]", help="what to outline")
+    parser.add_argument(
+        "--duration",
+        type=nonnegative_milliseconds,
+        default=1500,
+        metavar="MS",
+        help="how long the outline stays (default: 1500)",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=nonnegative_seconds,
+        default=0.0,
+        metavar="S",
+        help="how long to wait for it to appear (default: 0)",
+    )
     parser.add_argument("--launch", action="store_true", help="launch the app if it is not running")
     common.add_json_arguments(parser)
     parser.set_defaults(handler=run)

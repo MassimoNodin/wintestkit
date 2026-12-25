@@ -124,6 +124,9 @@ class ReplayRecorder:
     waits for a sample that started after the call, so the picture shows the screen as it was when
     the action was sent, and lists the action in ``actions`` with the index of that frame
     (``before``) or the reason there is none (``missing``).
+
+    A recording of pictures that reaches a limit makes room by removing its oldest ones, because a
+    test fails at its end. Video can't be shortened at its start, so there the recording stops.
     """
 
     def __init__(
@@ -146,7 +149,11 @@ class ReplayRecorder:
         self.started_at = time.time()
         self.started = time.monotonic()
         self.frames: list[dict[str, Any]] = []
-        self.truncated = False
+        self.truncated = False  # part of the test is missing from the recording
+        self._full = False  # nothing more can be recorded
+        self._limit: tuple[str, int] | None = None  # the setting that was reached, and its value
+        self._dropped = 0  # pictures removed from the start to make room for later ones
+        self._sizes: list[int] = []  # of the pictures in ``frames``; 0 for a moment of a video
         self.error: str | None = None
         self.window: int | None = None
         self.window_pid: int | None = None
@@ -208,7 +215,7 @@ class ReplayRecorder:
         with self._marks_lock:
             if self._thread.ident is None or not self._thread.is_alive() or self._stop.is_set():
                 request.missing = "stopped"
-            elif self.truncated:
+            elif self._full:
                 request.missing = "truncated"
             elif self._stalled_at is not None and self._stalled_at == self._samples:
                 request.missing = "timeout"
@@ -225,7 +232,7 @@ class ReplayRecorder:
                     # A sample finishing later must not answer it.
                     with contextlib.suppress(ValueError):
                         self._requests.remove(request)
-                    if self.truncated:
+                    if self._full:
                         request.missing = "truncated"
                     elif self._stop.is_set() or not self._thread.is_alive():
                         request.missing = "stopped"
@@ -257,13 +264,11 @@ class ReplayRecorder:
         for request in requests:
             request.done = True
             if shown and self.frames:
-                request.frame = len(self.frames) - 1
+                request.frame = self._dropped + len(self.frames) - 1
                 request.captured_at = captured_at
                 request.outside = not self._covers(request.point)
             else:
-                request.missing = (
-                    "error" if failed else "truncated" if self.truncated else "noFrame"
-                )
+                request.missing = "error" if failed else "truncated" if self._full else "noFrame"
 
     def _covers(self, point: tuple[int, int] | None) -> bool:
         """Whether the last picture shows ``point``: inside it and on a window it captured."""
@@ -376,14 +381,10 @@ class ReplayRecorder:
         if digest == self._digest:
             return True
         encoded = _encode_frame(captured)
-        if (
-            len(self.frames) >= self.max_frames
-            or self._used_bytes() + len(encoded) > self.max_bytes
-        ):
-            self.truncated = True
+        if not self._make_room(len(encoded)):
             return False
         self.directory.mkdir(parents=True, exist_ok=True)
-        path = self.directory / f"{len(self.frames):06d}.webp"
+        path = self.directory / f"{self._dropped + len(self.frames):06d}.webp"
         path.write_bytes(encoded)
         if self._stop.is_set():
             path.unlink(missing_ok=True)
@@ -395,16 +396,50 @@ class ReplayRecorder:
         if placed is not None:
             frame.update(left=placed.left, top=placed.top, width=placed.width, height=placed.height)
         self.frames.append(frame)
+        self._sizes.append(len(encoded))
         self._bytes += len(encoded)
         self._digest = digest
         return True
+
+    def _reached(self, setting: str) -> None:
+        self.truncated = True
+        value = self.max_frames if setting == "replay_max_frames" else self.max_bytes
+        self._limit = self._limit or (setting, value)
+
+    def _make_room(self, size: int) -> bool:
+        """Remove the oldest pictures until one of ``size`` bytes fits; whether it does."""
+        if size > self.max_bytes:
+            self._reached("replay_max_bytes")
+            self._full = True
+            if not self.frames:
+                self.error = (
+                    f"One picture of the app is larger than replay_max_bytes ({self.max_bytes:,} "
+                    "bytes), so nothing was recorded. Raise replay_max_bytes."
+                )
+            return False
+        while True:
+            if len(self.frames) >= self.max_frames:
+                self._reached("replay_max_frames")
+            elif self._used_bytes() + size > self.max_bytes:
+                self._reached("replay_max_bytes")
+            else:
+                return True
+            if not self.frames or "offset" in self.frames[0]:
+                self._full = True
+                return False
+            oldest = self.frames.pop(0)
+            self._bytes -= self._sizes.pop(0)
+            self._dropped += 1
+            with contextlib.suppress(OSError):
+                (self.report_dir / oldest["path"]).unlink(missing_ok=True)
 
     def _add_to_video(self, frame: VideoFrame, timestamp: float) -> bool | None:
         """Add a changed frame to the video: whether it was recorded, ``None`` without a video."""
         from wintestkit.uia.video import H264Writer, VideoUnavailable
 
         if len(self.frames) >= self.max_frames:
-            self.truncated = True
+            self._reached("replay_max_frames")
+            self._full = True
             return False
         rect, video = frame.rect, self._video
         if video is None or (video.width, video.height) != (rect.width, rect.height):
@@ -436,8 +471,10 @@ class ReplayRecorder:
                 "height": rect.height,
             }
         )
+        self._sizes.append(0)
         if self._used_bytes() > self.max_bytes:
-            self.truncated = True
+            self._reached("replay_max_bytes")
+            self._full = True
         return True
 
     def _used_bytes(self) -> int:
@@ -464,7 +501,22 @@ class ReplayRecorder:
         with contextlib.suppress(OSError):
             self._closed_video_bytes += video.path.stat().st_size
         if self._used_bytes() > self.max_bytes:
-            self.truncated = True
+            self._reached("replay_max_bytes")
+            self._full = True
+
+    def _placed(self, action: dict[str, Any]) -> dict[str, Any]:
+        """``action`` with the place of its picture among the ones that were kept."""
+        before = action.get("before")
+        if before is None or not self._dropped:
+            return action
+        if before >= self._dropped:
+            return {**action, "before": before - self._dropped}
+        kept = {
+            key: value
+            for key, value in action.items()
+            if key not in ("before", "capturedAt", "outside")
+        }
+        return {**kept, "missing": "truncated"}
 
     def _run(self) -> None:
         # Ticks keep a fixed cadence so capture time does not stretch the interval; a tick that
@@ -472,7 +524,7 @@ class ReplayRecorder:
         # interaction, a step ending) leaves the next tick where it was.
         due = self._clock()
         try:
-            while not self._stop.is_set() and not self.truncated:
+            while not self._stop.is_set() and not self._full:
                 self._wake.clear()
                 started = self._clock()
                 try:
@@ -513,9 +565,16 @@ class ReplayRecorder:
             "startedAt": self.started_at,
             "duration": duration,
             "frames": list(self.frames),
-            "actions": list(self.actions),
+            "actions": [self._placed(action) for action in self.actions],
             "truncated": self.truncated,
         }
+        if self._limit is not None:
+            setting, value = self._limit
+            result["limit"] = {
+                "setting": setting,
+                "value": value,
+                "missing": "start" if self._dropped else "end",
+            }
         error = self.error
         if self._thread.is_alive():
             error = "Screenshot capture did not stop within two seconds; recording is incomplete."

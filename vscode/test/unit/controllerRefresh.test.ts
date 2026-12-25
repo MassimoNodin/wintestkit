@@ -7,6 +7,11 @@ import { EventMapper, type RunAction } from "../../src/testing/eventMapper";
 vi.mock("vscode", () => ({
   Uri: { file: (file: string) => ({ fsPath: file }) },
   Range: class {},
+  CancellationTokenSource: class {
+    token = { isCancellationRequested: false };
+    cancel() { this.token.isCancellationRequested = true; }
+    dispose() {}
+  },
 }));
 vi.mock("../../src/python", () => ({ getInterpreter: vi.fn() }));
 vi.mock("../../src/testing/saveSources", () => ({ saveExecutionSources: vi.fn(async () => false) }));
@@ -62,6 +67,23 @@ describe("refresh during a runtime parameterized run", () => {
     expect(saveExecutionSources).toHaveBeenCalledOnce();
     expect(createTestRun).not.toHaveBeenCalled();
     expect(newName).not.toHaveBeenCalled();
+  });
+  it("lets a parametrized test's cases wait, and not the test itself, which gets no result", async () => {
+    const project = { root: { fsPath: "/project", toString: () => "/project" } } as Project;
+    const plain = { id: "/project|test_a", children: { size: 0 } } as vscode.TestItem;
+    const cases = { id: "/project|test_b", children: { size: 0 } } as vscode.TestItem;
+    const never = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) };
+    const run = { token: never, enqueued: vi.fn(), end: vi.fn(), onDidDispose: vi.fn() };
+    const runProject = vi.fn(async () => {});
+    const controller = Object.assign(Object.create(TestController.prototype), {
+      metadata: new WeakMap([[plain, { project, nodeid: "test_a" }], [cases, { project, nodeid: "test_b", parametrized: true }]]),
+      controller: { createTestRun: () => run }, active: new Set(), queues: new Map(), activeRunNames: new Set(),
+      preferences: { get: () => 5 }, reports: { history: { prune: vi.fn(async () => {}) } }, refreshReportContexts: vi.fn(), runProject,
+    }) as TestController;
+    vi.mocked(saveExecutionSources).mockResolvedValueOnce(true);
+    await controller.run({ include: [plain, cases] } as unknown as vscode.TestRunRequest, never as unknown as vscode.CancellationToken, true);
+    expect(run.enqueued.mock.calls).toEqual([[plain]]);
+    expect(runProject).toHaveBeenCalledWith(project, { items: [plain, cases], targets: [plain, cases] }, run, expect.anything(), true, false);
   });
   it.each([[false, false], [true, false], [false, true]])("blocks execution without source-save consent (debug %s, recording %s)", async (debug, recording) => {
     const project = { root: { fsPath: "/project" } } as Project;

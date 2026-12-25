@@ -196,6 +196,14 @@ def _position(siblings: list[Child], element: TargetElement) -> int:
     for position, child in enumerate(siblings):
         if element.same_as(child.element):  # type: ignore[arg-type]
             return position
+    from wintestkit import runtime
+
+    if runtime.get_config().backend == "uia" and not element.native_window_handle:
+        raise WtkError(
+            "parent, label and full_name can't be read for this control because backend is set to "
+            "uia. Set backend: auto; with uia they only work for controls that are windows of "
+            f"their own.\nDetails: {element.info().short()}"
+        )
     raise WtkError(
         "Couldn't find the element among its parent's children. Try again.\n"
         f"Details: {element.info().short()} was not found among its parent's children: "

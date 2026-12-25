@@ -216,8 +216,9 @@ def test_manual_on_demand_failure_cache_explicit_retry_and_timeout(
         },
     )
     with runtime.config_scope(cfg):
-        with raises_technical(InspectorUnavailableError, "before using"):
+        with raises_technical(InspectorUnavailableError, "before using") as manual:
             runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)
+        assert "Call app.attach_inspector() in the test first" in str(manual.value)
         registry = FakeRegistry.instances[-1]
         assert registry.timeout == 0.25 and registry.attempts == 0
     cfg = replace(cfg, inspector=replace(cfg.inspector, attach="on-demand"))
@@ -243,6 +244,34 @@ def test_manual_on_demand_failure_cache_explicit_retry_and_timeout(
         assert registry.attempts == 4
         runtime.close_inspector_sessions()
         assert registry.closed
+
+
+def test_every_connection_of_the_editors_server_serves_the_spy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    options: list[dict[str, Any]] = []
+
+    class Registry(FakeRegistry):
+        def attach(self, identity: ProcessIdentity, **kwargs: Any) -> Any:
+            options.append(kwargs)
+            return SimpleNamespace(session=SimpleNamespace(process=identity), close=lambda: None)
+
+    monkeypatch.setattr(sessions, "SessionRegistry", Registry)
+    monkeypatch.setattr(probe, "current_identity", _identity)
+    cfg = load_config(tmp_path, {"inspector.enabled": True, "inspector.attach": "on-demand"})
+
+    def connect() -> dict[str, Any]:
+        runtime.set_config(cfg)
+        runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)
+        return options.pop()
+
+    assert "spy_invoke" not in connect()
+    runtime.close_inspector_sessions()
+    runtime.serve_spy()
+    # Starting the app connects first, without a word about the Spy, which then uses this connection.
+    assert connect()["spy_invoke"] is True
+    runtime.reset()
+    assert "spy_invoke" not in connect()
 
 
 def test_concurrent_on_demand_failure_is_attempted_until_paused(
@@ -528,3 +557,26 @@ def test_failure_retry_pause_and_logging(
         with pytest.raises(InspectorUnavailableError):
             runtime.attach_managed(IDENTITY, deadline=clock[0] + 10)
         assert registry.attempts == expected + (code in ("attachFailed", "cancelled")) + 1
+
+
+def test_app_attach_inspector_connects_in_manual_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from wintestkit.app import App
+
+    FakeRegistry.instances.clear()
+    monkeypatch.setattr(sessions, "SessionRegistry", FakeRegistry)
+    monkeypatch.setattr(probe, "current_identity", _identity)
+    window = SimpleNamespace(process_id=42, native_window_handle=7)
+    app = App.__new__(App)
+    app.process_name = "Orders.exe"
+    app._inspector_identities = set()
+    monkeypatch.setattr(App, "main_window", lambda self, timeout=0.0: window)
+    cfg = load_config(tmp_path, {"inspector.enabled": True, "inspector.attach": "manual"})
+    with runtime.config_scope(cfg):
+        runtime.inspector_sessions().fail = False
+        app.attach_inspector()
+        assert runtime.inspector_attached_processes() == (IDENTITY,)
+        assert runtime.managed_client_for(42, deadline=time.monotonic() + 1, target_hwnd=None)

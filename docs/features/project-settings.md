@@ -45,9 +45,7 @@ screenshots: on-failure
 replay: retain-on-failure
 ```
 
-You can edit the files by hand. The page has links to both. A few settings can only be written there, such as
-`app.elevated`: the last part of the page, **Only in YAML**, lists the ones your project uses, each with a link to its
-line.
+Every setting has its row on the page. You can also edit the files by hand; the page has links to both.
 
 ## Settings worth knowing
 

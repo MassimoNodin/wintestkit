@@ -23,6 +23,7 @@ Define your own for a custom control by subclassing ``BoundControl`` and ``Eleme
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import re
 import time
@@ -123,9 +124,7 @@ class BoundCheckBox(_Clickable, _Checkable):
         with self.step("toggle"):
             self.perform(
                 timeout,
-                lambda el: actions.toggle(
-                    el, mode=mode or runtime.get_config().input_mode, timeout=timeout
-                ),
+                lambda el: actions.toggle(el, mode=actions.input_mode(mode), timeout=timeout),
             )
 
 
@@ -180,6 +179,12 @@ class BoundComboBox(_Valued, _Expandable, _Choice):
     ``collapse`` and ``value``."""
 
     required_patterns = ("ExpandCollapse", "Selection")
+
+    @property
+    def value(self) -> str:
+        """The text of its edit part, or the selected item when it can't be typed in."""
+        __tracebackhide__ = True
+        return self._read(actions.combo_value)
 
     def check_type(self, element: TargetElement) -> None:
         __tracebackhide__ = True
@@ -397,7 +402,7 @@ class BoundSlider(_Ranged):
         self, value: float, *, timeout: float | None = None, mode: actions.InputMode | None = None
     ) -> None:
         __tracebackhide__ = True
-        effective = mode or runtime.get_config().input_mode
+        effective = actions.input_mode(mode)
         with self.step("set_value", {"value": value, "mode": effective}):
             self.perform(timeout, lambda el: widgets.set_slider(el, value, mode=effective))
 
@@ -423,7 +428,7 @@ class BoundScrollBar(_Ranged):
         self, value: float, *, timeout: float | None = None, mode: actions.InputMode | None = None
     ) -> None:
         __tracebackhide__ = True
-        effective = mode or runtime.get_config().input_mode
+        effective = actions.input_mode(mode)
         with self.step("set_value", {"value": value, "mode": effective}):
             self.perform(timeout, lambda el: widgets.set_scroll_bar(el, value, mode=effective))
 
@@ -432,6 +437,20 @@ class BoundProgressBar(_Ranged):
     """A progress bar: read-only ``value``, ``minimum`` and ``maximum``."""
 
     accepted_control_types = ("ProgressBar",)
+
+
+def _as_date(value: object) -> datetime.date:
+    __tracebackhide__ = True
+    if isinstance(value, datetime.datetime):
+        return value.date()
+    if isinstance(value, datetime.date):
+        return value
+    if isinstance(value, str):
+        with contextlib.suppress(ValueError):
+            return datetime.date.fromisoformat(value)
+    raise ActionError(
+        f'set_date() needs a date, not {value!r}. Write datetime.date(2026, 2, 4) or "2026-02-04".'
+    )
 
 
 class BoundDatePicker(BoundControl):
@@ -456,14 +475,18 @@ class BoundDatePicker(BoundControl):
 
     def set_date(
         self,
-        value: datetime.date,
+        value: datetime.date | str,
         *,
         timeout: float | None = None,
         mode: actions.InputMode | None = None,
     ) -> None:
-        """Type ``value`` in the system short date format, commit it and check ``date``."""
+        """Type ``value`` in the system short date format, commit it and check ``date``.
+
+        ``value`` is a ``datetime.date`` or an ISO date such as ``"2026-02-04"``.
+        """
         __tracebackhide__ = True
-        effective = mode or runtime.get_config().input_mode
+        value = _as_date(value)
+        effective = actions.input_mode(mode)
         with self.step("set_date", {"date": value.isoformat(), "mode": effective}):
             self.perform(timeout, lambda el: widgets.set_date(el, value, mode=effective))
 
@@ -480,7 +503,7 @@ class BoundExpander(BoundControl):
         self, *, timeout: float | None = None, mode: actions.InputMode | None = None
     ) -> None:
         __tracebackhide__ = True
-        effective = mode or runtime.get_config().input_mode
+        effective = actions.input_mode(mode)
         with self.step("expand", {"mode": effective}):
             self.perform(timeout, lambda el: widgets.set_expanded(el, True, mode=effective))
 
@@ -488,7 +511,7 @@ class BoundExpander(BoundControl):
         self, *, timeout: float | None = None, mode: actions.InputMode | None = None
     ) -> None:
         __tracebackhide__ = True
-        effective = mode or runtime.get_config().input_mode
+        effective = actions.input_mode(mode)
         with self.step("collapse", {"mode": effective}):
             self.perform(timeout, lambda el: widgets.set_expanded(el, False, mode=effective))
 
@@ -512,9 +535,7 @@ class BoundToggleButton(_Clickable, _Checkable):
         with self.step("toggle"):
             self.perform(
                 timeout,
-                lambda el: actions.toggle(
-                    el, mode=mode or runtime.get_config().input_mode, timeout=timeout
-                ),
+                lambda el: actions.toggle(el, mode=actions.input_mode(mode), timeout=timeout),
             )
 
 
@@ -589,7 +610,7 @@ class BoundToolBar(BoundControl):
         mode: actions.InputMode | None = None,
     ) -> None:
         __tracebackhide__ = True
-        effective = mode or runtime.get_config().input_mode
+        effective = actions.input_mode(mode)
         label = name if isinstance(name, str) else name.pattern
         with self.step("click_button", {"name": label, "mode": effective}):
             self.perform(timeout, lambda el: widgets.click_toolbar_button(el, name, mode=effective))

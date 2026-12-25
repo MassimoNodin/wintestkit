@@ -13,13 +13,14 @@ import logging
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Generator, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from wintestkit import runtime
 from wintestkit.backends.element import TargetElement, WpfElement, uia_of
+from wintestkit.config import INPUT_MODES
 from wintestkit.engine import waits
 from wintestkit.engine.diagnose import Candidate, Diagnostic, quote
 from wintestkit.engine.locator import Locator
@@ -884,6 +885,38 @@ def parse_offset(x: int | None, y: int | None) -> Offset | None:
     return int(x), int(y)
 
 
+def check_typed(value: object) -> None:
+    """Refuse to type a value that is not text, saying what to write instead."""
+    __tracebackhide__ = True
+    if isinstance(value, str):
+        return
+    if value is None:
+        problem = "None. Use clear() to empty the field."
+    elif type(value) in (int, float):
+        problem = f'a number. Write type("{value}").'
+    else:
+        problem = f"{type(value).__name__}. Convert it with str() first."
+    raise ActionError(f"type() needs text, not {problem}")
+
+
+def check_choice(name: str, value: object, allowed: Iterable[str]) -> None:
+    """Refuse a value an option doesn't have, listing the ones it has."""
+    __tracebackhide__ = True
+    choices = list(allowed)
+    if value not in choices:
+        listed = ", ".join(f'"{choice}"' for choice in choices[:-1])
+        raise ActionError(f'{name} can\'t be {value!r}. Use {listed} or "{choices[-1]}".')
+
+
+def input_mode(mode: str | None) -> InputMode:
+    """The mode of one action: the one it was given, else the ``input_mode`` setting."""
+    __tracebackhide__ = True
+    if mode is None:
+        return runtime.get_config().input_mode
+    check_choice("mode", mode, INPUT_MODES)
+    return cast("InputMode", mode)
+
+
 def parse_modifiers(text: str | None) -> tuple[int, ...]:
     """Parse a modifier string such as ``"Ctrl+Shift"`` into key codes."""
     __tracebackhide__ = True
@@ -1590,8 +1623,21 @@ def get_text(el: TargetElement) -> str:
         raise
 
 
+def _row_text(el: TargetElement) -> str | None:
+    """The cells of a grid row as ``A-1001 | Open``; ``None`` for an item without cells.
+
+    The UIA name of such a row is often only the .NET type of the object it shows.
+    """
+    __tracebackhide__ = True
+    try:
+        cells = [c for c in uia_of(el).children() if patterns.has_pattern(c, "GridItem")]
+        return " | ".join(get_text(cell).strip() for cell in cells) if cells else None
+    except (UIAError, ActionError, InspectorError):
+        return None
+
+
 def _get_text(el: TargetElement) -> str:
-    """The element's text: its value, document text or UIA name."""
+    """The element's text: its value, document text or UIA name; the cells of a grid row."""
     __tracebackhide__ = True
     if isinstance(el, WpfElement):
         available = _wpf_patterns(el)
@@ -1600,13 +1646,15 @@ def _get_text(el: TargetElement) -> str:
             return str(_wpf_read(el, "value", "Value"))
         if "Text" in available and not password:
             return str(_wpf_read(el, "document_text", "Text"))
-        return el.name
+        types = (el.ref.type.full_name, *el.ref.type.base_types)
+        row = any(name.endswith(".DataGridRow") for name in types)
+        return (_row_text(el) if row else None) or el.name
     el = uia_of(el)
     if patterns.has_pattern(el, "Value") and not is_password(el):
         return patterns.get_value(el)
     if patterns.has_pattern(el, "Text") and not is_password(el):
         return patterns.document_text(el)
-    return el.name
+    return (_row_text(el) if el.control_type == "DataItem" else None) or el.name
 
 
 def get_value(el: TargetElement) -> str:
@@ -1621,6 +1669,20 @@ def get_value(el: TargetElement) -> str:
         return str(_wpf_read(el, "value", "Value"))
     el = uia_of(el)
     return patterns.get_value(el)
+
+
+def combo_value(el: TargetElement) -> str:
+    """A combo box's text, or its selected item (empty for none) when it has no edit part."""
+    __tracebackhide__ = True
+    typed = (
+        "Value" in _wpf_patterns(el)
+        if isinstance(el, WpfElement)
+        else patterns.has_pattern(el, "Value")
+    )
+    if typed:
+        return get_value(el)
+    chosen = selected_items(el)
+    return chosen[0] if chosen else ""
 
 
 # -- state ----------------------------------------------------------------------------------------

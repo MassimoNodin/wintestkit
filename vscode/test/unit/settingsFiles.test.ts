@@ -38,7 +38,6 @@ import {
   openConfigurationProblem,
   usableConfiguration,
   writeLocalSettings,
-  settingLine,
 } from "../../src/settings/files";
 const root = { fsPath: "/project" } as vscode.Uri;
 describe("configuration file resolution", () => {
@@ -155,11 +154,11 @@ describe("configuration diagnosis", () => {
     expect(await messages()).toEqual(['wintestkit.local.yaml, line 3: replay_fps is "fast". Use a number greater than 0 and at most 30.']);
   });
   it("names every problem at once, with the file and the line of each", async () => {
-    files.set("/project/pyproject.toml", '[tool.wintestkit]\ntimeout = 5\n\n[tool.wintestkit.app]\nelevated = "yes"\n');
+    files.set("/project/pyproject.toml", '[tool.wintestkit]\ntimeout = 5\n\n[tool.wintestkit.app]\nclose_existing = "yes"\n');
     files.set("/project/wintestkit.yaml", "launch: sometimes\napp:\n  path: App.exe\n  close_timeout: 0\n");
     files.set("/project/wintestkit.local.yaml", "timeot: 5\n");
     expect(await messages()).toEqual([
-      'pyproject.toml, line 5: app.elevated is "yes". Use true or false.',
+      'pyproject.toml, line 5: app.close_existing is "yes". Use true or false.',
       'wintestkit.yaml, line 1: launch is "sometimes". Use per-test or attach.',
       "wintestkit.yaml, line 4: app.close_timeout is 0. Use a number greater than 0.",
       "wintestkit.local.yaml, line 1: timeot is an unknown setting. Did you mean timeout?",
@@ -207,16 +206,5 @@ describe("configuration diagnosis", () => {
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith("wintestkit.openSettings", root, false, "launch");
     await openConfigurationProblem(root, problem.more![0]);
     expect(vscode.window.showTextDocument).toHaveBeenCalledWith(expect.anything(), { selection: expect.objectContaining({ start: { line: 1, character: 0 } }) });
-  });
-});
-
-describe("the line that sets a setting", () => {
-  it("is found in YAML and in TOML, and is unknown for a setting that isn't there", () => {
-    const yaml = "# app.elevated: true\nreplay_max_frames: 5\napp:\n  process: elevated\n  elevated: true\n";
-    expect(settingLine("wintestkit.yaml", yaml, "app.elevated")).toBe(5);
-    expect(settingLine("wintestkit.yaml", yaml, "replay_max_frames")).toBe(2);
-    expect(settingLine("wintestkit.yaml", yaml, "app.webview_debug_port")).toBeUndefined();
-    expect(settingLine("pyproject.toml", "[tool.wintestkit.app]\nelevated = true\n", "app.elevated")).toBe(2);
-    expect(settingLine("pyproject.toml", "[tool.wintestkit]\n", "app.elevated")).toBeUndefined();
   });
 });

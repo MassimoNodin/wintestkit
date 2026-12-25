@@ -145,7 +145,7 @@ class Locator:
     def evaluate(self, expression: str, *, timeout: float) -> Any:
         node = self._one("evaluate", timeout)
         if expression == web._SHADOW_MODE:  # pyright: ignore[reportPrivateUsage]
-            return node.shadow_mode
+            return "never" if node.tag == "input" else node.shadow_mode
         if expression == web._READ_TEXT:  # pyright: ignore[reportPrivateUsage]
             is_field = node.tag in {"input", "textarea", "select"}
             return {

@@ -82,6 +82,7 @@ def test_all_checks_ok_on_a_healthy_machine(tmp_path: Path) -> None:
         "app_running",
         "elevation",
         "comtypes_cache",
+        "extras",
         "inspector",
         "wpf_agent",
     ]
@@ -299,3 +300,21 @@ def test_problem_checks_use_plain_messages(tmp_path: Path, monkeypatch: pytest.M
         hint = (check.hint or "").replace("user session", "user desktop")
         assert not banned.search(hint), check
         assert check.to_dict().get("hint") == check.hint
+
+
+def test_an_old_mcp_package_is_named_with_the_command_that_replaces_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from wintestkit import extras
+    from wintestkit.cli import main
+    from wintestkit.doctor import _check_extras
+
+    monkeypatch.setattr(extras, "installed_version", {"mcp": "1.30.0"}.get)
+    needed = extras._needed("mcp")
+    assert needed
+    problem = f"The mcp package here is 1.30.0; WinTestKit needs {needed}."
+    command = 'pip install --pre "wintestkit[mcp]"'
+    check = _check_extras()
+    assert (check.status, check.detail, check.hint) == ("warn", problem, f"Run {command}.")
+    assert main(["mcp", "--stdio"]) == 3
+    assert capsys.readouterr().err.strip() == f"{problem} Run {command}."

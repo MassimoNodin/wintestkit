@@ -137,6 +137,43 @@ def test_ranges_and_name_ranges(tmp_path: Path) -> None:
     assert method.name_range.start.character == 8
 
 
+def test_parametrized_tests_are_known_to_have_cases(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "test_cases.py",
+        """
+        import pytest
+
+        @pytest.mark.slow
+        @pytest.mark.parametrize("x", [1, 2])
+        def test_cases(x):
+            pass
+
+        @pytest.mark.slow
+        def test_plain():
+            pass
+
+        @pytest.mark.parametrize("x", [1, 2])
+        class TestEach:
+            def test_method(self, x):
+                pass
+
+        class TestOne:
+            def test_only(self):
+                pass
+        """,
+    )
+    tests = {entry.name: entry.to_dict().get("parametrized") for entry in discover(tmp_path).tests}
+    assert tests == {
+        "test_cases": True,
+        "test_plain": None,
+        "TestEach": None,
+        "test_method": True,
+        "TestOne": None,
+        "test_only": None,
+    }
+
+
 def test_async_def_name_range(tmp_path: Path) -> None:
     write(tmp_path, "test_a.py", "async def test_x():\n    pass\n")
     entry = discover(tmp_path).tests[0]

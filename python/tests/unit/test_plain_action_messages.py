@@ -71,6 +71,7 @@ def test_locator_failure_first_line_names_element(kind: str) -> None:
     from types import SimpleNamespace
 
     from wintestkit.engine.diagnose import Diagnostic
+    from wintestkit.engine.locator import Locator, WindowLocator
     from wintestkit.errors import AmbiguousElementError, ElementNotFoundError
     from wintestkit.model import BoundControl
 
@@ -79,6 +80,7 @@ def test_locator_failure_first_line_names_element(kind: str) -> None:
     named = BoundControl.named_error(
         SimpleNamespace(
             qualname="Page.dialog",
+            locator=Locator(name="Orders", window=WindowLocator(process="Demo.exe")),
             page=SimpleNamespace(app=SimpleNamespace(process_name="Demo.exe")),
         ),
         error,

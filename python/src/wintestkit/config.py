@@ -123,7 +123,6 @@ _APP_KEYS = {
     "startup_timeout",
     "close_timeout",
     "close_existing",
-    "elevated",
     "webview_debug_port",
     "companions",
 }
@@ -166,8 +165,6 @@ class AppConfig:
     startup_timeout: float = 30.0
     close_timeout: float = 10.0
     close_existing: bool = False
-    #: Start the application with administrator rights (see ``App.launch(elevated=True)``).
-    elevated: bool = False
     #: Remote debugging port of the application's WebView2 content (see ``App.web_page``). Set,
     #: it also makes a launch enable that port; unset, a port can still be given per call.
     webview_debug_port: int | None = None
@@ -787,7 +784,6 @@ def _build_app(root: Path, values: Mapping[str, Any]) -> AppConfig | None:
         "app.startup_timeout": _number,
         "app.close_timeout": _number,
         "app.close_existing": _boolean,
-        "app.elevated": _boolean,
         "app.webview_debug_port": _port,
         "app.companions": _process_names,
     }

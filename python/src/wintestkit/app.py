@@ -361,8 +361,9 @@ class App:
             webview_debug_port = web.check_port(webview_debug_port)
             if through_shell:
                 raise AppError(
-                    "Cannot enable web debugging for this elevated "
-                    "launch. Start the test runner elevated.\n"
+                    "The web page debugging port can't be opened: Windows passes no environment "
+                    "variables to an app that is started as administrator from a program that "
+                    "isn't. Start VS Code or the terminal as administrator.\n"
                     "Details: alternatively set WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="
                     "--remote-debugging-port=<port> for "
                     "the whole session and pass port= to web_page()."
@@ -382,6 +383,11 @@ class App:
                     creationflags=0,
                 )
             except OSError as exc:
+                if getattr(exc, "winerror", None) == win32.ERROR_ELEVATION_REQUIRED:
+                    raise ElevationError(
+                        f"{friendly_app(process_name)} always runs as administrator, so WinTestKit "
+                        "has to as well. Start VS Code or the terminal as administrator."
+                    ) from exc
                 raise AppError(
                     f"Couldn't start {friendly_app(process_name)}. Check the "
                     f"program path and try again.\nDetails: {exc}"
@@ -466,8 +472,9 @@ class App:
         __tracebackhide__ = True
         if env:
             raise AppError(
-                "Cannot pass environment variables to an elevated "
-                "app. Set them for the test runner instead."
+                "Windows passes no environment variables to an app that is started as "
+                "administrator from a program that isn't. Start VS Code or the terminal as "
+                "administrator."
             )
         try:
             handle, pid = win32.shell_execute(
@@ -479,7 +486,7 @@ class App:
             if getattr(exc, "winerror", None) == win32.ERROR_CANCELLED:
                 raise AppError(
                     f"The permission prompt for {friendly_app(exe.name)} was "
-                    f"declined. Start the test runner as administrator."
+                    f"declined, so it wasn't started."
                 ) from exc
             raise AppError(
                 f"Couldn't start {friendly_app(exe.name)} as administrator. Check "
@@ -615,6 +622,19 @@ class App:
             self._known_companion_pids.update(pids)
         return found
 
+    def earlier_companion_processes(self) -> dict[str, list[int]]:
+        """The companions :meth:`companion_processes` leaves out because they were running before
+        this application was launched, and still are. Names without one are left out."""
+        __tracebackhide__ = True
+        if not self._companion_baseline:
+            return {}
+        found = _companion_processes(self.companions)
+        earlier = {
+            name: [pid for pid in pids if pid in self._companion_baseline]
+            for name, pids in found.items()
+        }
+        return {name: pids for name, pids in earlier.items() if pids}
+
     @property
     def companion_pids(self) -> list[int]:
         """Live processes of all companion exes; see :meth:`companion_processes`."""
@@ -670,9 +690,9 @@ class App:
             for pid in pids:
                 if win32.process_is_elevated(pid):
                     raise ElevationError(
-                        f"{friendly_app(self.process_name)} runs as administrator but the test "
-                        "runner does not. "
-                        f"Start the test runner as administrator.\nDetails: process id {pid}."
+                        f"{friendly_app(self.process_name)} runs as administrator and WinTestKit "
+                        "doesn't, so Windows blocks it. Start VS Code or the terminal as "
+                        f"administrator.\nDetails: process id {pid}."
                     )
         self._drivable.update(pids)
 
@@ -1063,6 +1083,28 @@ class App:
                 break
             time.sleep(0.05)
         return False
+
+    def attach_inspector(self, timeout: float | None = None) -> None:
+        """Connect the inspector to the application now.
+
+        Tests need this only with ``inspector.attach: manual``; the other modes connect by
+        themselves. Waits up to ``timeout`` seconds (default: ``inspector.attach_timeout``). The
+        connection ends when the application closes, or with :meth:`detach_inspector`.
+        """
+        __tracebackhide__ = True
+        from wintestkit import runtime
+        from wintestkit.inspector.probe import current_identity
+
+        if timeout is None:
+            timeout = runtime.get_config().inspector.attach_timeout
+        with runtime.step("app.attach_inspector", friendly_app(self.process_name), ""):
+            deadline = time.monotonic() + timeout
+            window = self.main_window(timeout=timeout)
+            identity = current_identity(window.process_id)
+            runtime.attach_managed(
+                identity, deadline=deadline, target_hwnd=window.native_window_handle
+            )
+            self._inspector_identities.add(identity)
 
     def detach_inspector(self) -> None:
         """Release inspector sessions without closing the application."""

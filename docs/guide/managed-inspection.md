@@ -108,7 +108,9 @@ after three timeouts in a row they report the last failure until an explicit att
 attach times out still succeeds, with a warning in the log.
 If the application restarts itself, the new process is attached when a test touches its window.
 Set `attach: on-demand` to attach on the first managed query, `enabled: false` to disable
-inspection, or `attach: manual` to require explicit attachment.
+inspection, or `attach: manual` to require explicit attachment: a test then calls
+`app.attach_inspector()` before it uses a WPF window. The Spy's connection doesn't count for a test
+run, which connects by itself.
 Review that authorization with your team. Spy requires workspace trust. It attaches automatically
 when you expand a WPF window belonging to the configured app under test: an app launched by
 WinTestKit, the executable identified by the workspace's attach settings, or one of its

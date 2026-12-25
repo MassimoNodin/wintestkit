@@ -501,6 +501,7 @@ def definition_examples() -> dict[str, dict[str, Any]]:
                 "nameRange": common["Range"],
                 "runnable": True,
                 "startPage": "pages/main.py::MainPage",
+                "summary": "Opens the main page.",
             },
             "PageEntry": discovery["pages"][0],
             "ElementEntry": discovery["pages"][0]["elements"][0],

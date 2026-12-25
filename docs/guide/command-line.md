@@ -57,8 +57,11 @@ wtk check pages/main.py::MainPage --json
   same command launched.
 - `check` resolves every declared element without waiting. Hidden menu items, collapsed content
   and unrealized items in virtualized lists can legitimately fail until the UI shows them.
-- Exit codes: 0 when everything was found, 1 for elements that could not be resolved, 2 for an
-  invalid target or configuration, and 3 when the app is not running.
+- `✗` marks an element that wasn't found. `⚠` marks one that needs a better definition: several
+  controls match it, or the control is of another type than declared. The summary counts these as
+  errors.
+- Exit codes: 0 when everything was found, 1 for elements marked `✗` or `⚠`, 2 for an invalid target
+  or configuration, and 3 when the app is not running.
 
 Project Python files are reloaded when they change, so you can edit a page and check it again
 without restarting anything.

@@ -219,6 +219,10 @@ that same virtual environment:
 python -m pip install -e "C:\src\wintestkit\python" pytest
 ```
 
+This installs no inspector, and tests of WPF applications stop without it. For that, also run
+`scripts/build_inspector.ps1` (see [development](docs/development.md)) and install the
+`inspector-payload` folder the same way.
+
 If PowerShell blocks activation, you can use `.\.venv\Scripts\python.exe` and
 `.\.venv\Scripts\wtk.exe` directly instead of activating the environment.
 
@@ -262,7 +266,9 @@ orders-tests/
     __init__.py
     main.py
   tests/
+    __init__.py
     test_smoke.py
+  .claude/skills/       # teaches AI coding tools to write WinTestKit tests; delete it if you use none
 ```
 
 Shared settings go in `wintestkit.yaml`:

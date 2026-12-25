@@ -10,11 +10,14 @@ passed.
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
+import math
 import os
 import re
 import subprocess
 import sys
+import sysconfig
 import time
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
@@ -41,6 +44,7 @@ from wintestkit.errors import (
     AppNotRunningError,
     AttachNotRunningError,
     ConfigError,
+    ElevationError,
     LocatorError,
     WaitTimeoutError,
     WtkError,
@@ -55,7 +59,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("wintestkit.pytest")
 
-_MARKER_KEYS = {"launch", "timeout", "actionability", "soft"}
+_MARKER_KEYS = {"launch", "timeout", "actionability", "elevated", "soft"}
 _MAX_MESSAGE = 2000
 _MAX_FRAMES = 6
 _MAX_CODE = 200
@@ -76,6 +80,15 @@ _ENV_VARS = (
 )
 
 
+_STANDARD_LIBRARY = Path(sysconfig.get_path("stdlib"))
+
+
+def _in_standard_library(path: str) -> bool:
+    """Whether ``path`` is one of Python's own files, such as ``contextlib.py``."""
+    file = Path(path)
+    return file.is_relative_to(_STANDARD_LIBRARY) and "site-packages" not in file.parts
+
+
 class _PlainWtkRepr(TerminalRepr):
     """Show user locations and one copy of the error, without exception chains."""
 
@@ -86,7 +99,7 @@ class _PlainWtkRepr(TerminalRepr):
         for entry in excinfo.traceback:
             if entry.frame.f_globals.get("__name__", "").startswith(
                 ("wintestkit.", "_pytest.", "pytest.", "pluggy.")
-            ):
+            ) or _in_standard_library(str(entry.path)):
                 continue
             try:
                 path = os.path.relpath(entry.path, root)
@@ -120,18 +133,21 @@ def _funcarg(item: Any, name: str) -> Any:
 
 
 def _marker_kwargs(node: Any, name: str) -> dict[str, Any]:
-    marker: Any = node.get_closest_marker(name)
-    return dict(marker.kwargs) if marker is not None else {}
+    """The arguments of a test's markers; the test's own come before its class's and file's."""
+    markers: list[Any] = list(node.iter_markers(name))
+    return {key: value for marker in reversed(markers) for key, value in marker.kwargs.items()}
 
 
-def launch_app(config: WtkConfig, progress: Callable[[str], None] | None = None) -> App:
+def launch_app(
+    config: WtkConfig, progress: Callable[[str], None] | None = None, *, elevated: bool = False
+) -> App:
     """Start the application described by ``[tool.wintestkit.app]``.
 
     A copy that is already running was not started by WinTestKit, so it is never closed or killed:
     the returned :class:`App` is attached to it and has ``launched == False``. Only with
     ``app.close_existing`` is it asked to close gracefully first; if it does not close (for example
     a save prompt), launching fails instead of force-killing it. ``progress`` reports the launch
-    stages (see :meth:`App.launch`).
+    stages, and ``elevated`` starts it as administrator (see :meth:`App.launch`).
     """
     from wintestkit.app import App
     from wintestkit.errors import AppNotRunningError
@@ -167,7 +183,7 @@ def launch_app(config: WtkConfig, progress: Callable[[str], None] | None = None)
             startup_timeout=settings.startup_timeout,
             progress=progress,
             owned_only=True,
-            elevated=settings.elevated,
+            elevated=elevated,
             webview_debug_port=settings.webview_debug_port,
             companions=settings.companions,
         )
@@ -288,9 +304,10 @@ def pytest_load_initial_conftests(early_config: pytest.Config) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
-        "wtk(launch=None, timeout=None, actionability=None, soft=False): override the WinTestKit "
-        "launch mode, default timeout or action waiting for one test; soft=True makes every "
-        "expect() failure soft (the test continues and fails at its end)",
+        "wtk(launch=None, timeout=None, actionability=None, elevated=False, soft=False): override "
+        "the WinTestKit launch mode, default timeout or action waiting for one test; elevated=True "
+        "starts the application as administrator; soft=True makes every expect() failure soft "
+        "(the test continues and fails at its end)",
     )
     if not _is_wintestkit_run(config):
         return  # not a WinTestKit project: stay inert
@@ -321,8 +338,7 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 
 
 def _soft_marker(item: pytest.Item) -> bool:
-    marker = item.get_closest_marker("wtk")
-    return marker is not None and bool(marker.kwargs.get("soft"))
+    return bool(_marker_kwargs(item, "wtk").get("soft"))
 
 
 def _finish_soft(failure: BaseException | None) -> None:
@@ -398,6 +414,8 @@ class _Run:
     ended: bool = False
     #: Everything the attempts so far wrote: pytest hands it over again with the next one.
     written: dict[str, str] = field(default_factory=lambda: {})
+    #: The name of the app when the test used a copy that was open before the run.
+    already_open: str | None = None
 
 
 @dataclass
@@ -417,7 +435,7 @@ class _Controller:
         runtime.clear_inspector_history()
         self.sink: EventSink | None = None
         events_url = config.getoption("wtk_events", None)
-        if events_url:
+        if events_url and not hasattr(config, "workerinput"):
             try:
                 self.sink = open_sink(events_url)
             except (OSError, ValueError) as exc:
@@ -425,6 +443,11 @@ class _Controller:
                     f"Couldn't open the event output. Check --wtk-events and try again.\n"
                     f"Details: {exc}"
                 ) from exc
+        #: A process of ``pytest -n``. It runs tests; the main process writes the report, from the
+        #: events that each finished test carries over in its last pytest report.
+        self.worker = hasattr(config, "workerinput")
+        self.outbox: list[dict[str, Any]] = []
+        self.items: dict[str, dict[str, Any]] = {}
         self.started = time.time()
         self.recorder = RunRecorder(self.config.report_dir)
         self.report_enabled = not config.getoption("wtk_no_report", False)
@@ -470,6 +493,8 @@ class _Controller:
     def _emit(self, event: dict[str, Any]) -> None:
         event = {**hidden_text.scrub_data(event), "time": time.time()}
         self.recorder.record(event)
+        if self.worker and "id" in event and event["event"] != "test_start":
+            self.outbox.append(event)
         if self.sink is not None:
             self.sink.emit(event)
 
@@ -524,11 +549,20 @@ class _Controller:
             }
             for item in session.items
         ]
+        if self.worker:
+            self.items = {str(test["id"]): test for test in tests}
         self._emit({"event": "collected", "tests": tests, "errors": list(self.collect_errors)})
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_xdist_node_collection_finished(self, node: Any, ids: list[str]) -> None:
+        """``pytest -n``: the tests of a worker are known, and none of them has started yet."""
+        self.recorder.collected = len(ids)  # every worker collects all of them
+        if ids:
+            self._start_report()
 
     def _start_report(self) -> None:
         """Clear the last report now that a test runs: a run without a result leaves it alone."""
-        if self.report_enabled and not self.report_started:
+        if self.report_enabled and not self.report_started and not self.worker:
             self.report_started = True
             prepare_directory(self.config.report_dir)
 
@@ -642,18 +676,17 @@ class _Controller:
             )
             self.runs[item.nodeid].replay = replay
             replay.start()
-        marker = item.get_closest_marker("wtk")
-        if marker is None:
-            return
-        unknown = set(marker.kwargs) - _MARKER_KEYS
+        settings = _marker_kwargs(item, "wtk")
+        unknown = set(settings) - _MARKER_KEYS
         if unknown:
             raise ConfigError(
                 f"The test has an unrecognised wtk setting. Check the marker arguments.\n"
                 f"Details: unknown wtk marker argument(s): {', '.join(sorted(unknown))}; "
                 f"allowed: {', '.join(sorted(_MARKER_KEYS))}"
             )
-        timeout = marker.kwargs.get("timeout")
-        actionability = marker.kwargs.get("actionability")
+        _marker_elevated(settings.get("elevated"))
+        timeout = _marker_timeout(settings.get("timeout"))
+        actionability = settings.get("actionability")
         if actionability is not None and actionability not in ACTIONABILITY_MODES:
             raise ConfigError(
                 f"The test has an invalid actionability setting. Check the wtk marker.\n"
@@ -666,7 +699,7 @@ class _Controller:
             self.restore_config = current
             changes: dict[str, Any] = {}
             if timeout is not None:
-                changes["timeout"] = float(timeout)
+                changes["timeout"] = timeout
             if actionability is not None:
                 changes["actionability"] = actionability
             runtime.set_config(dataclasses.replace(current, **changes))
@@ -732,6 +765,8 @@ class _Controller:
             run.exceptions[report.when or "call"] = call.excinfo
             if report.failed and report.when in ("setup", "call"):
                 self._report_unstepped_failure(item.nodeid, call)
+        if report.failed and report.when != "teardown" and run.already_open is not None:
+            report.sections.append(("wintestkit", already_open_notice(run.already_open)))
         hidden_text.scrub_report(report)
         tree_diff_enabled = bool(self.pytest_config.getoption("wtk_ui_tree_diff", False))
         evidence_enabled = self.report_enabled and self.config.screenshots != "off"
@@ -754,6 +789,8 @@ class _Controller:
             if artifact_files.write_tree_diff(baseline, captured.tree_dump, diff_path):
                 captured.tree_diff = diff_path
         item.stash[ARTIFACTS_KEY] = captured
+        if captured.note is not None:
+            report.sections.append(("wintestkit", captured.note))
         if not captured.saved:
             return
         run.artifacts = captured
@@ -786,13 +823,59 @@ class _Controller:
         )
         runtime.record_failure(action, target, locator, error, start=start, duration=end - start)
 
+    def _record_from_worker(self, report: pytest.TestReport) -> None:
+        """Take over a test that a process of ``pytest -n`` ran."""
+        payload = getattr(report, _WORKER_EVENTS, None)
+        if payload is not None:
+            events: list[dict[str, Any]] = json.loads(payload)
+        elif cast(str, report.when) == "???":  # the process ended while it ran this test
+            file, line, _ = report.location
+            test: dict[str, Any] = {
+                "id": report.nodeid,
+                "file": self._posix(self.pytest_config.rootpath / file),
+                "line": line or 0,
+                "name": report.nodeid.rpartition("::")[2],
+                "markers": [],
+                "parent": None,
+            }
+            events = [
+                {"event": "collected", "tests": [test], "errors": []},
+                {
+                    "event": "test_end",
+                    "id": report.nodeid,
+                    "outcome": "failed",
+                    "duration": report.duration,
+                    "screenshots": [],
+                    "message": str(report.longrepr),
+                },
+            ]
+        else:
+            return
+        for event in events:
+            if event["event"] == "test_end":
+                self.finished.append(_Finished(event["id"], event["outcome"], event["duration"]))
+            self._emit(event)
+
+    @pytest.hookimpl(tryfirst=True)  # before pytest-xdist sends the report to the main process
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        if hasattr(report, "node"):
+            self._record_from_worker(report)
+            return
         run = self.runs.setdefault(report.nodeid, _Run(report.nodeid))
         run.reports[report.when or "call"] = report
         if report.outcome == _RERUN:
             run.rerun = True
-        if report.when == "teardown":
-            self._end_test(run)
+        if report.when != "teardown":
+            return
+        self._end_test(run)
+        if self.worker:
+            # An attempt whose teardown isn't reported ends when the next one starts, after its last
+            # report was sent. Its events wait here and go with the report of the next attempt.
+            collected = {"event": "collected", "tests": [self.items[report.nodeid]], "errors": []}
+            # Only this process knows what was typed as a secret, perhaps after an event with it.
+            events = hidden_text.scrub_data([collected, *self.outbox])
+            setattr(report, _WORKER_EVENTS, json.dumps(events, default=str))
+            self.outbox.clear()
 
     def _end_test(self, run: _Run) -> None:
         run.ended = True
@@ -867,6 +950,9 @@ class _Controller:
         if self.collect_errors and not self.pytest_config.option.collectonly:
             # A test file that can't be loaded is a result too, also when no test ran.
             self._start_report()
+            if self.pytest_config.pluginmanager.hasplugin("dsession"):  # `pytest -n`
+                errors = list(self.collect_errors)
+                self._emit({"event": "collected", "tests": [], "errors": errors})
         counts = {"passed": 0, "failed": 0, "skipped": 0, "error": 0}
         for finished in self.finished:
             counts[finished.outcome] += 1
@@ -917,6 +1003,8 @@ class _Controller:
             terminalreporter.write_line("No test ran, so the report of the last run was kept.")
 
 
+#: The attribute of a test's last pytest report that carries its events to the main process.
+_WORKER_EVENTS = "_wintestkit_events"
 ARTIFACTS_KEY = pytest.StashKey[artifact_files.ArtifactSet]()
 
 
@@ -926,6 +1014,39 @@ _RERUN: str = "rerun"
 
 def _failed(report: pytest.TestReport) -> bool:
     return report.failed or report.outcome == _RERUN
+
+
+def _marker_timeout(value: Any) -> float | None:
+    """The ``timeout`` of a ``wtk`` marker, in seconds."""
+    if value is None:
+        return None
+    try:
+        seconds = math.nan if isinstance(value, bool) else float(value)
+    except (TypeError, ValueError):
+        seconds = math.nan
+    if not math.isfinite(seconds) or seconds < 0:
+        shown = f'"{value}"' if isinstance(value, str) else repr(value)
+        raise ConfigError(
+            f"The wtk marker's timeout must be a number of seconds, not {shown}.", key="timeout"
+        )
+    return seconds
+
+
+def _marker_elevated(value: Any) -> bool:
+    """The ``elevated`` of a ``wtk`` marker: whether the test needs the app as administrator."""
+    if value is None or isinstance(value, bool):
+        return bool(value)
+    shown = f'"{value}"' if isinstance(value, str) else repr(value)
+    raise ConfigError(
+        f"The wtk marker's elevated must be True or False, not {shown}.", key="elevated"
+    )
+
+
+def already_open_notice(name: str) -> str:
+    return (
+        f"This test used a copy of {name} that was already open. Close it first, or set "
+        "app.close_existing, to start clean."
+    )
 
 
 def _outcome(run: _Run) -> str:
@@ -1061,14 +1182,18 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
 
     config = _effective_config(request)
     node: Any = request.node  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
-    mode: Any = _marker_kwargs(node, "wtk").get("launch", config.launch)
+    settings = _marker_kwargs(node, "wtk")
+    mode: Any = settings.get("launch", config.launch)
     if mode not in LAUNCH_MODES:
         raise ConfigError(
-            f"The test has an invalid launch setting. Check the wtk marker.\n"
-            f"Details: invalid launch mode {mode!r}.",
+            f'The wtk marker has launch="{mode}", which doesn\'t exist. '
+            f"Use {' or '.join(f'launch="{known}"' for known in LAUNCH_MODES)}.",
             key="launch",
         )
     name = _app_name(config)
+    elevated = _marker_elevated(settings.get("elevated"))
+    if elevated:
+        _require_elevated_runner(name)
     if mode == "attach":
         if config.app is None:
             raise ConfigError(
@@ -1081,6 +1206,8 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
                 )
             except AppNotRunningError:
                 raise _AttachNotRunning(config.app.process_name) from None
+            if elevated:
+                _require_elevated_app(attached, name)
             _verify_started(attached, config)
         runtime.set_current_app(attached)
         try:
@@ -1090,13 +1217,13 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
             attached.close_web()
             attached.detach_inspector()
     else:
-        with runtime.step("app.start", name, _app_path(config)):
+        with runtime.step("app.start", name, _app_path(config)) as record:
             launched = request.config.stash.get(_EXISTING_APP, None)
             if launched is not None and not launched.is_running():
                 launched = None
                 del request.config.stash[_EXISTING_APP]
             if launched is None:
-                launched = launch_app(config)
+                launched = launch_app(config, elevated=elevated)
                 if not launched.launched:
                     _announce(
                         request.config,
@@ -1105,6 +1232,12 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
                     )
                     request.config.stash[_EXISTING_APP] = launched
                     request.session.addfinalizer(launched.detach_inspector)
+            if not launched.launched:
+                record.action = "app.attach"
+                record.args["already_open"] = True
+                _note_already_open(request.config, cast(pytest.Item, node), name)
+                if elevated:
+                    _require_elevated_app(launched, name)
             _verify_started(launched, config)
         runtime.set_current_app(launched)
         try:
@@ -1115,6 +1248,13 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
                 launched.close(timeout=config.app.close_timeout if config.app else 10.0)
             else:
                 launched.close_web()
+
+
+def _note_already_open(config: pytest.Config, item: pytest.Item, name: str) -> None:
+    controller = config.stash.get(CONTROLLER_KEY, None)
+    run = controller.runs.get(item.nodeid) if controller is not None else None
+    if run is not None:
+        run.already_open = name
 
 
 def _announce(config: pytest.Config, message: str) -> None:
@@ -1147,6 +1287,38 @@ def _verify_started(app: App, config: WtkConfig) -> None:
     window = app.main_window(timeout=timeout)
     if not app.launched:
         app._attach_window(window, deadline)  # pyright: ignore[reportPrivateUsage]
+
+
+class _NotElevated(ElevationError, pytest.fail.Exception):
+    """A test with ``elevated=True`` that can't have it, reported as just its message."""
+
+    def __init__(self, message: str) -> None:
+        ElevationError.__init__(self, message)
+        pytest.fail.Exception.__init__(self, message, pytrace=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"type": "ElevationError", "message": self.message}
+
+
+def _require_elevated_runner(name: str) -> None:
+    """Checked before the start: a test can't answer the permission prompt, nor drive the app."""
+    from wintestkit.uia import win32
+
+    if not win32.current_process_is_elevated():
+        raise _NotElevated(
+            f"This test needs {name} as administrator, so the test run has to be administrator "
+            "too. Start VS Code or the terminal as administrator and run it again."
+        )
+
+
+def _require_elevated_app(app: App, name: str) -> None:
+    from wintestkit.uia import win32
+
+    if any(win32.process_is_elevated(pid) is False for pid in app.pids):
+        raise _NotElevated(
+            f"This test needs {name} as administrator, but it is already open without those "
+            "rights. Close it and run the test again."
+        )
 
 
 class _AttachNotRunning(AttachNotRunningError, pytest.fail.Exception):

@@ -69,11 +69,22 @@ try {
         & $dotnet @buildArgs
         if ($LASTEXITCODE -ne 0) { Write-Warning "Build failed: $project"; $failed = $true }
     }
+    # The native injector is built from a patched copy: upstream repeats its log on the
+    # console of the application it is loaded into.
+    $copyRoot = Join-Path $root 'wpf-inspector/artifacts/launcher/source'
+    $injectorCopy = Join-Path $copyRoot 'Snoop.GenericInjector'
+    New-Item -ItemType Directory -Force -Path $injectorCopy | Out-Null
+    Get-ChildItem -LiteralPath (Join-Path $vendor 'Snoop.GenericInjector') -File | Copy-Item -Destination $injectorCopy -Force
+    $injectorPatch = Join-Path $root 'wpf-inspector/third_party/patches/snoop-generic-injector.patch'
+    & git -C $copyRoot apply --no-index --check $injectorPatch
+    if ($LASTEXITCODE -ne 0) { throw 'Injector patch does not match the verified Snoop source copy.' }
+    & git -C $copyRoot apply --no-index $injectorPatch
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to apply the injector patch to the source copy.' }
     foreach ($arch in @('Win32', 'x64')) {
         $out = Join-Path $root "wpf-inspector/artifacts/launcher/$Configuration/$arch/"
         $obj = Join-Path $root "wpf-inspector/artifacts/launcher/obj/$Configuration/$arch/"
         $target = if ($Rebuild) { '/t:Rebuild' } else { '/t:Build' }
-        & $msbuild (Join-Path $root 'wpf-inspector/third_party/snoop/Snoop.GenericInjector/Snoop.GenericInjector.vcxproj') $target "/p:Configuration=$Configuration" "/p:Platform=$arch" /p:RootBuild=False /p:WindowsTargetPlatformVersion=10.0 "/p:OutDir=$out" "/p:IntDir=$obj" /v:minimal
+        & $msbuild (Join-Path $injectorCopy 'Snoop.GenericInjector.vcxproj') $target "/p:Configuration=$Configuration" "/p:Platform=$arch" /p:RootBuild=False /p:WindowsTargetPlatformVersion=10.0 "/p:OutDir=$out" "/p:IntDir=$obj" /v:minimal
         if ($LASTEXITCODE -ne 0) { Write-Warning "Native build failed: $arch"; $failed = $true }
     }
     if ($failed) { throw 'Protocol, Agent, or native injector build failed; launcher build was not started.' }
@@ -81,7 +92,6 @@ try {
     # Apply the reviewed changes only to a fresh copy of the pinned launcher sources.
     # Explicit Compile items in the patched project prevent stale files in this generated
     # directory from being included. The upstream inventory remains byte-for-byte unchanged.
-    $copyRoot = Join-Path $root 'wpf-inspector/artifacts/launcher/source'
     $launcherCopy = Join-Path $copyRoot 'Snoop.InjectorLauncher'
     $sharedCopy = Join-Path $copyRoot 'Shared'
     New-Item -ItemType Directory -Force -Path $launcherCopy, $sharedCopy | Out-Null

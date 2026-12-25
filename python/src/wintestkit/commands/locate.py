@@ -45,9 +45,9 @@ Answers
 Definitions are resolved afresh on every run.
 
 Exit status: 0 the lookup ran (with --json, status "empty" when nothing fits and "partial" when
-the search is incomplete); 1 the search for the control stopped at a limit; 2 bad or rejected
-target (none, several, stale, recycled, expired or wrong window: inspect again); 3 the application
-or the inspector is not available.
+the search is incomplete); 1 no control matched, or the search for it stopped at a limit; 2 bad or
+rejected target (several, stale, recycled, expired or wrong window: inspect again); 3 the
+application or the inspector is not available.
 """
 
 
@@ -122,7 +122,7 @@ def rejection(lookup: LookupResult) -> tuple[str, str, int] | None:
         common.EXIT_ENVIRONMENT
         if code == "unavailable"
         else common.EXIT_FAILURE
-        if code == "partial"
+        if code in ("partial", "not-found")
         else common.EXIT_USAGE
     )
     message = lookup.message

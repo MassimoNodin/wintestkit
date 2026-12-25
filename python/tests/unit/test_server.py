@@ -16,6 +16,7 @@ from rpc_support import RpcElement, make_server, request
 from wintestkit.engine import actions, overlay
 from wintestkit.errors import AppNotRunningError, EnvironmentNotReadyError, UIAError, WtkError
 from wintestkit.targets import TargetError
+from wintestkit.uia import win32
 from wintestkit.uia.element import Rect
 
 
@@ -34,6 +35,8 @@ def test_app_status_survives_an_app_without_a_main_window(
         "running": True,
         "pids": [1],
         "owned": False,
+        "elevated": False,
+        "appElevated": False,
     }
 
 
@@ -61,6 +64,8 @@ def test_app_status_only_claims_unchanged_server_owned_pids(
         "running": True,
         "pids": [2],
         "owned": False,
+        "elevated": False,
+        "appElevated": False,
     }
     assert server._owned_app_pids is None
     assert server._owned_app_identities == set()
@@ -83,7 +88,7 @@ def test_app_launch_owns_only_the_process_it_started(
         patch.setattr(App, "attach", not_running)
         patch.setattr(
             "wintestkit.pytest_plugin.launch_app",
-            lambda config, progress=None: app,
+            lambda config, progress=None, elevated=False: app,
         )
         request(server, output, "app.launch")
         status = request(server, output, "app.status")["result"]
@@ -91,7 +96,64 @@ def test_app_launch_owns_only_the_process_it_started(
         "running": True,
         "pids": [1],
         "owned": True,
+        "elevated": False,
+        "appElevated": False,
     }
+
+
+@pytest.mark.parametrize(
+    ("server_elevated", "rights", "app_elevated"),
+    [(False, [False, True], True), (False, [None], True), (True, [None], False)],
+)
+def test_app_status_says_whether_windows_blocks_the_app(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    server_elevated: bool,
+    rights: list[bool | None],
+    app_elevated: bool,
+) -> None:
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    monkeypatch.setattr(FakeApp, "pids", property(lambda self: list(range(len(rights)))))
+    monkeypatch.setattr(win32, "current_process_is_elevated", lambda: server_elevated)
+    monkeypatch.setattr(win32, "process_is_elevated", rights.__getitem__)
+    status = request(server, output, "app.status")["result"]
+    assert (status["elevated"], status["appElevated"]) == (server_elevated, app_elevated)
+
+
+@pytest.mark.parametrize("server_elevated", [False, True])
+def test_app_launch_as_administrator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_elevated: bool
+) -> None:
+    from wintestkit.app import App
+
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    (tmp_path / "pyproject.toml").write_text(
+        "[tool.wintestkit.app]\nprocess = 'Demo.exe'\nwebview_debug_port = 9223\n"
+        "[tool.wintestkit.app.env]\nMODE = 'test'\n",
+        encoding="utf-8",
+    )
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    server.app = None
+    seen: list[tuple[Any, bool]] = []
+
+    def launch(config: Any, progress: Any = None, elevated: bool = False) -> FakeApp:
+        seen.append((config.app, elevated))
+        return FakeApp([])
+
+    def not_running(**kwargs: Any) -> None:
+        raise AppNotRunningError("not running")
+
+    monkeypatch.setattr("wintestkit.pytest_plugin.launch_app", launch)
+    monkeypatch.setattr(App, "attach", staticmethod(not_running))
+    monkeypatch.setattr(win32, "current_process_is_elevated", lambda: server_elevated)
+    assert "result" in request(server, output, "app.launch", {"elevated": True})
+    [(settings, elevated)] = seen
+    assert elevated
+    # A start through the permission prompt can't have environment variables, so it goes without.
+    assert (dict(settings.env), settings.webview_debug_port) == (
+        ({"MODE": "test"}, 9223) if server_elevated else ({}, None)
+    )
 
 
 def test_app_launch_with_close_existing_replaces_a_running_copy(
@@ -108,7 +170,7 @@ def test_app_launch_with_close_existing_replaces_a_running_copy(
     fresh = FakeApp([])
     launches: list[object] = []
 
-    def launch(config: object, progress: object = None) -> FakeApp:
+    def launch(config: object, progress: object = None, elevated: bool = False) -> FakeApp:
         launches.append(config)
         return fresh
 
@@ -150,6 +212,8 @@ def test_server_auto_attach_is_always_unowned(
         "running": True,
         "pids": [1],
         "owned": False,
+        "elevated": False,
+        "appElevated": False,
     }
 
 
@@ -411,7 +475,7 @@ def test_app_launch_reports_its_stages_while_starting(
     server.app = None  # nothing is running yet, so app.launch has to start the app
     started = FakeApp([])
 
-    def launch(config: Any, progress: Any = None) -> FakeApp:
+    def launch(config: Any, progress: Any = None, elevated: bool = False) -> FakeApp:
         progress("process")
         progress("window")
         return started
@@ -450,11 +514,30 @@ def test_windowed_processes_lists_each_pid_once_per_application(
     assert win32.windowed_processes() == [("App.exe", [8, 9], "Main")]
 
 
+def test_process_frameworks_tells_wpf_and_winforms_by_the_window_class(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from wintestkit.uia import win32
+
+    windows = {
+        1: (8, "WindowsForms10.Window.8.app.0.141b42a_r6_ad1"),
+        2: (8, "HwndWrapper[Demo.exe;;5b0c]"),
+        3: (8, "WindowsForms10.Window.8.app.0.141b42a_r6_ad1"),
+        4: (9, "WindowsForms10.Window.8.app.0.141b42a_r6_ad1"),
+        5: (10, "Notepad"),
+    }
+    monkeypatch.setattr(win32, "top_level_windows", lambda: list(windows))
+    monkeypatch.setattr(win32, "window_pid", lambda hwnd: windows[hwnd][0])
+    monkeypatch.setattr(win32, "window_class_name", lambda hwnd: windows[hwnd][1])
+    assert win32.process_frameworks() == {8: "wpf", 9: "winforms"}
+
+
 def test_app_processes_lists_the_running_apps_with_windows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server, output, _button = make_server(tmp_path, monkeypatch)
     request(server, output, "initialize", {"root": str(tmp_path)})
+    monkeypatch.setattr("wintestkit.uia.win32.process_frameworks", lambda: {9: "wpf"})
     monkeypatch.setattr(
         "wintestkit.uia.win32.windowed_processes",
         lambda: [("CalculatorApp.exe", [38000], "Calculator"), ("code.exe", [7, 9], "Code")],
@@ -462,7 +545,7 @@ def test_app_processes_lists_the_running_apps_with_windows(
     assert request(server, output, "app.processes")["result"] == {
         "processes": [
             {"name": "CalculatorApp.exe", "pids": [38000], "windowTitle": "Calculator"},
-            {"name": "code.exe", "pids": [7, 9], "windowTitle": "Code"},
+            {"name": "code.exe", "pids": [7, 9], "windowTitle": "Code", "framework": "wpf"},
         ]
     }
 
@@ -1027,6 +1110,12 @@ def test_companions_belong_to_the_selected_app(
         {"process": "Helper.exe", "pids": [5]},
         {"process": "Viewer.exe", "pids": []},
     ]
+    server.app.earlier_companion_map = {"Viewer.exe": [6]}  # type: ignore[union-attr]
+    assert request(server, output, "app.status")["result"]["companions"][1] == {
+        "process": "Viewer.exe",
+        "pids": [],
+        "earlierPids": [6],
+    }
     refreshed = request(server, output, "inspect.refresh")["result"]
     assert [node["info"]["name"] for node in refreshed["nodes"]] == ["Demo", "Viewer"]
     assert refreshed["status"]["companions"][0] == {"process": "Helper.exe", "pids": [5]}

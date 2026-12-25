@@ -549,8 +549,9 @@ def test_a_passing_flow_reports_its_output_and_the_reinspection_step(
     code, out, err = project.run(capsys, "run", "tour")
     assert code == 0 and "Running flows/tour.py::tour" in err
     assert "✓ flows/tour.py::tour  passed in" in out
-    assert "visited home" in out and f"Inspect again: {REINSPECT}" in out
-    assert "invalidated" in out and "pages/home.py::Home" in out
+    assert "visited home" in out
+    # What a coding agent has to do next is in the JSON document only.
+    assert "Inspect again" not in out and "invalidated" not in out
     assert project.app.calls == ["tour", "tour"]
 
 

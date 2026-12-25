@@ -60,8 +60,10 @@ def test_companion_processes_leave_out_copies_from_before_the_launch(
         "Viewer": [30],
         "Absent.exe": [],
     }
-    app._companion_baseline = frozenset({20})  # already running when the app was launched
+    assert app.earlier_companion_processes() == {}
+    app._companion_baseline = frozenset({20, 99})  # already running when the app was launched
     assert app.companion_pids == [21, 30]
+    assert app.earlier_companion_processes() == {"Helper.exe": [20]}
     assert App("Main.exe").companion_pids == []
 
 

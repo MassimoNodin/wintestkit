@@ -7,10 +7,13 @@
   let state;
   // The page shows a change (a new value, or a switch between Git and the User Setting) as soon as
   // it is made: state is the extension's last state with those changes applied. Until the
-  // extension confirms the save, that setting is held so it can't be changed again half-way.
+  // extension confirms the save, that setting can't be switched, and another change to it waits.
   let confirmedState;
   const optimistic = new Map();
   let busy = false;
+  // Changes made while another is on its way, the latest for each setting. They are shown at once and
+  // sent when it is their turn.
+  const waiting = new Map();
   const renderedValues = new WeakMap();
   // Settings whose slot was chosen while there is no value to start from: the row waits for one.
   const drafts = new Map();
@@ -54,17 +57,16 @@
   // Errors float above the setting they are about, with a button to dismiss them; one that is
   // about no setting in particular floats at the top right.
   let errorKey;
-  // The setting last edited, which is what an error from the extension is about, and what was
-  // typed into it.
+  // The setting last edited, which is what an error from the extension is about.
   let lastKey;
-  let lastValue;
-  // Text boxes whose value was not saved, with what was typed: they stay red, and keep that
-  // text, until a change to the setting is saved.
+  // Text boxes whose value was not saved, with what was typed and why it was refused: they stay red,
+  // and keep that text, until a change to the setting is saved or the message is dismissed.
   const invalid = new Map();
   function markInvalid(input, key) {
     input.className = "invalid";
     input.setAttribute("aria-invalid", "true");
-    input.value = invalid.get(key);
+    input.value = invalid.get(key).text;
+    input.title = invalid.get(key).message;
   }
   const dismiss = document.createElement("button");
   dismiss.id = "dismiss";
@@ -74,6 +76,8 @@
   dismiss.setAttribute("aria-label", "Dismiss error");
   dismiss.onclick = () => {
     status.hidden = true;
+    // Without its message a value that wasn't saved looks like one that was: the saved one comes back.
+    if (invalid.delete(errorKey) && state) render();
   };
   function placeError() {
     const target = errorKey ? document.getElementById(errorKey) : undefined;
@@ -96,11 +100,12 @@
     );
     status.style.setProperty("left", Math.max(12, box.right + scrollX - width) + "px");
   }
-  function showError(message, key) {
+  // `typed` is what the box held when it was refused; without `keep` the box shows the saved value again.
+  function showError(message, key, typed, keep = true) {
     errorKey = key;
     const box = key ? document.getElementById(key) : undefined;
-    if (box && ["INPUT", "TEXTAREA"].includes(box.tagName) && !box.disabled) {
-      invalid.set(key, key === lastKey && lastValue !== undefined ? lastValue : box.value);
+    if (keep && box && ["INPUT", "TEXTAREA"].includes(box.tagName) && !box.disabled) {
+      invalid.set(key, { text: typed ?? box.value, message });
       markInvalid(box, key);
     }
     status.textContent = message;
@@ -111,12 +116,14 @@
   if (typeof window.addEventListener === "function")
     window.addEventListener("resize", () => {
       if (!status.hidden) placeError();
+      fields.querySelectorAll("input[type='text']").forEach(showEnd);
     });
   document.getElementById("source-shared").onclick = () => post({ type: "source", file: GIT_FILE });
   document.getElementById("source-local").onclick = () => post({ type: "source", file: USER_FILE });
   function send(message) {
     busy = true;
-    status.hidden = true;
+    // What says why a box is red stays with it.
+    if (!invalid.has(errorKey) || errorKey === message.key) status.hidden = true;
     post(message);
   }
 
@@ -173,10 +180,34 @@
     status.hidden = true;
     post({ type: "discard" });
   };
-  document.addEventListener("keydown", (event) => {
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+  // The search box shows the settings whose name, description, choices, group or YAML key hold every word.
+  const search = document.getElementById("search");
+  function searched(field, group) {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const text = [field.label, field.key, group, ...Object.values(field.description ?? {}), ...Object.values(field.choiceLabels ?? {})].join("\n").toLowerCase();
+    return words.every((word) => text.includes(word));
+  }
+  function setSearch(text) {
+    search.value = text;
+    if (state) render();
+  }
+  search.oninput = () => setSearch(search.value);
+  search.onkeydown = (event) => {
+    if (event.key === "Escape" && search.value) {
       event.preventDefault();
-      saveAll();
+      setSearch("");
+    }
+  };
+  document.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
+      const key = event.key.toLowerCase();
+      if (key !== "s" && key !== "f") return;
+      event.preventDefault();
+      if (key === "s") saveAll();
+      else {
+        search.focus();
+        search.select();
+      }
     }
   });
 
@@ -256,42 +287,68 @@
   }
   document.getElementById("restart-log").onclick = () => post({ type: "showLog" });
   document.getElementById("restart-close").onclick = closeRestart;
+  function numberGuidance(rule) {
+    let text = "Enter a number";
+    if (rule.minimum > 0 && rule.minimum < 0.01) text += " above 0" + (rule.maximum !== undefined ? " and up to " + rule.maximum : ""); // a limit of 0.001 only says "not 0"
+    else if (rule.minimum !== undefined && rule.maximum !== undefined) text += " from " + rule.minimum + " to " + rule.maximum;
+    else if (rule.minimum !== undefined) text += " of at least " + rule.minimum;
+    else if (rule.maximum !== undefined) text += " up to " + rule.maximum;
+    return text + (rule.default !== undefined ? ", like " + rule.default + "." : ".");
+  }
+  // A number as the page shows it: bytes as MB, for example.
+  const shownNumber = (field, value) => field.scale && typeof value === "number" ? Number((value / field.scale).toPrecision(6)) : value;
+  function scaled(field, rule) {
+    const part = (name) => rule[name] === undefined ? {} : { [name]: shownNumber(field, rule[name]) };
+    return { ...rule, ...part("minimum"), ...part("maximum"), ...part("default") };
+  }
+  // Sends the changes that were made meanwhile, one at a time.
+  function sendWaiting() {
+    for (const [key, next] of [...waiting]) {
+      if (busy) return;
+      if (!optimistic.has(key)) change(next.field, next.raw, next.remove, next.side);
+    }
+  }
   // Saves a value to the side the row edits: Git (wintestkit.yaml) or yours (wintestkit.local.yaml,
   // or VS Code for a preference).
   function change(field, raw, remove, side) {
-    if (busy || optimistic.has(field.key)) return;
     lastKey = field.key;
-    lastValue = raw;
+    waiting.delete(field.key);
     try {
       let value = raw;
       if (!remove && field.kind === "number") {
         if (!value.trim()) throw new Error("Enter a number.");
         value = Number(value);
         if (!Number.isFinite(value)) throw new Error("Enter a finite number.");
-        if (field.integer && !Number.isInteger(value)) throw new Error("Enter a whole number.");
+        if (field.integer && !field.scale && !Number.isInteger(value)) throw new Error("Enter a whole number.");
+        const limits = scaled(field, { ...field, minimum: field.minimum ?? 0 });
+        if (value < limits.minimum || value > limits.maximum) throw new Error(numberGuidance(limits));
+        if (field.scale) value = Math.max(field.minimum ?? 0, Math.round(value * field.scale));
       }
       if (!remove && field.kind === "boolean") value = raw === "true";
       if (!remove && field.kind === "list") value = raw.split("\n").map((line) => line.trim()).filter(Boolean);
-      if (!remove && field.kind === "map") value = readMap(raw);
+      if (!remove && field.kind === "map") value = readMap(field, raw);
       const input = document.getElementById(field.key);
       if (input && renderedValues.has(input)) renderedValues.set(input, raw);
-      // Shown at once; the setting is held until the save is confirmed.
-      optimistic.set(field.key, { type: "change", side, value, remove, committed: false });
-      send({ type: "change", side, key: field.key, value, remove, versions: state.versions });
+      if (busy || optimistic.has(field.key)) waiting.set(field.key, { type: "change", field, raw, side, value, remove });
+      else {
+        // Shown at once; the setting is held until the save is confirmed.
+        optimistic.set(field.key, { type: "change", raw, side, value, remove, committed: false });
+        send({ type: "change", side, key: field.key, value, remove, versions: state.versions });
+      }
       state = predict(confirmedState);
       render();
     } catch (error) {
-      showError(String(error), field.key);
+      showError(error.message, field.key, raw);
     }
   }
   // A mapping is typed as one NAME=value per line; the value is everything after the first =.
-  function readMap(text) {
+  function readMap(field, text) {
     const map = {};
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       const at = line.indexOf("=");
       const name = line.slice(0, at).trim();
-      if (at < 0 || !name) throw new Error("Write one NAME=value per line. “" + line.trim() + "” has no " + (at < 0 ? "= sign." : "name."));
+      if (at < 0 || !name) throw new Error("Write one " + field.line + " per line. “" + line.trim() + "” has no " + (at < 0 ? "= sign." : "name."));
       if (Object.hasOwn(map, name)) throw new Error(name + " is there twice. Keep one of them.");
       map[name] = line.slice(at + 1).trim();
     }
@@ -321,7 +378,7 @@
     if (Array.isArray(value)) return value.length ? value.join(", ") : "none";
     if (field.kind === "map") return Object.keys(value ?? {}).join(", ") || "none";
     if (typeof value === "boolean") return value ? "on" : "off";
-    return field.choiceLabels?.[value] ?? display(value);
+    return field.choiceLabels?.[value] ?? display(shownNumber(field, value));
   }
   // Drive, UNC and rooted paths only make sense where the file is in the same place.
   function isMachinePath(value) {
@@ -486,20 +543,28 @@
     if (!input.value && field.placeholder)
       input.placeholder = field.placeholder[view.side === "git" ? "repository" : "user"];
     if (invalid.has(field.key) && !view.locked) markInvalid(input, field.key);
+    else if (isPath(input)) input.title = input.value;
     renderedValues.set(input, input.value);
-    input.onchange = () => {
-      if (input.value.trim()) return change(field, input.value, false, view.side);
-      // An emptied box: your value is removed; a Git value is only removed with the Git icon.
-      invalid.delete(field.key);
-      input.className = "";
-      input.setAttribute("aria-invalid", "false");
-      if (view.side === "user" && userValue(field)?.file === USER_FILE) return change(field, "", true, "user");
-      if (view.side === "git" && !view.blank) {
-        input.value = renderedValues.get(input) ?? "";
-        showError("Enter a value. To remove it from Git, use the Git icon.", field.key);
-      }
-    };
+    // The browser goes back to the start of the text when the box is left.
+    input.onblur = () => setTimeout(() => showEnd(input));
+    input.onchange = () => input.value.trim() ? change(field, input.value, false, view.side) : emptied(field, view, input);
     return [input, input];
+  }
+  // An emptied box: your value is removed; a Git value is only removed with the Git icon.
+  function emptied(field, view, input) {
+    invalid.delete(field.key);
+    input.className = "";
+    input.setAttribute("aria-invalid", "false");
+    if (view.side === "user" && userValue(field)?.file === USER_FILE) return change(field, "", true, "user");
+    if (view.side === "git" && !view.blank) {
+      input.value = renderedValues.get(input) ?? "";
+      showError("Enter a value. To remove it from Git, use the Git icon.", field.key);
+    }
+  }
+  // A path that doesn't fit shows its end, where the file's name is.
+  const isPath = (input) => /[\\/]/.test(input.value);
+  function showEnd(input) {
+    if (input !== document.activeElement && isPath(input)) input.scrollLeft = input.scrollWidth;
   }
   // A list is typed one item to a line, and the box grows with it. A mapping is one NAME=value to a line.
   function listControl(field, view) {
@@ -537,8 +602,9 @@
     input.type = problemOf(field) ? "text" : "number";
     input.min = String(field.minimum ?? 0);
     if (field.maximum !== undefined) input.max = String(field.maximum);
-    input.step = field.integer ? "1" : "any";
-    input.value = view.blank ? "" : String(view.value ?? "");
+    input.step = field.integer && !field.scale ? "1" : "any";
+    input.value = view.blank ? "" : String(shownNumber(field, view.value) ?? "");
+    if (field.placeholder) input.placeholder = field.placeholder[view.side === "git" ? "repository" : "user"];
     input.disabled = view.locked;
     if (invalid.has(field.key) && !view.locked) markInvalid(input, field.key);
     renderedValues.set(input, input.value);
@@ -566,7 +632,9 @@
         range.value = input.value;
         fillSlider(range);
       }
-      change(field, input.value, false, view.side);
+      // A number without a default is optional, so its box can be emptied.
+      if (field.default === undefined && !input.value.trim()) emptied(field, view, input);
+      else change(field, input.value, false, view.side);
     };
     wrap.append(input);
     if (config) wrap.append(element("span", "unit", config.unit));
@@ -604,7 +672,7 @@
         }[event.key];
         if (offset === undefined && event.key !== "Home" && event.key !== "End") return;
         event.preventDefault();
-        if (busy || button.disabled) return;
+        if (button.disabled) return;
         const index = buttons.indexOf(button);
         const targetIndex = event.key === "Home" ? 0
           : event.key === "End" ? buttons.length - 1
@@ -740,7 +808,7 @@
             ? "The value in pyproject.toml will be used."
             : field.default !== undefined
               ? "The default (" + words(field, field.default) + ") will be used."
-              : "The default will be used."),
+              : "The setting will then be empty."),
       ),
     );
     confirmed = () => switchSide(field, "clear", "git");
@@ -765,7 +833,7 @@
 
   // What the extension will do for a switch, applied to a copy of its state (mirrors editor.ts).
   function predict(base) {
-    if (!base || !optimistic.size) return base;
+    if (!base || !(optimistic.size + waiting.size)) return base;
     const next = {
       ...base,
       repository: { ...base.repository },
@@ -774,7 +842,7 @@
       preferences: { ...base.preferences },
       effective: { ...base.effective },
     };
-    for (const [key, move] of optimistic) {
+    for (const [key, move] of [...optimistic, ...waiting]) {
       const field = base.fields.find((item) => item.key === key);
       if (!field) continue;
       const preference = field.preference ? next.preferences[key] : undefined;
@@ -827,7 +895,6 @@
   }
   // Picks a side for a setting: its value if it has one, else whatever is in use now.
   function useSide(field, side) {
-    if (busy) return;
     const startsFrom = side === "git"
       ? gitValue(field)?.value ?? current(field.key)
       : has(state.parked, field.key) ? state.parked[field.key] : current(field.key);
@@ -948,7 +1015,7 @@
     // nothing the value is yours, and says so while it is still the default. Only a setting decided for
     // the whole repository can be unset, and then it is dulled.
     if (field.repositoryOnly) return git ? ["git", "Follows Git"] : ["", "Not set in Git"];
-    if (mine && git) return ["user", "User Setting (Overriding Git)"];
+    if (mine && git) return ["user", field.merged ? "User Setting (Added to Git)" : "User Setting (Overriding Git)"];
     if (mine?.scope === "workspace") return ["user", "User Setting · this workspace"];
     if (mine) return ["user", "User Setting"];
     if (!git) return ["user", "User Setting · default"];
@@ -1041,13 +1108,7 @@
       primary.className += (primary.className ? " " : "") + "configuration-invalid";
       primary.setAttribute("aria-invalid", "true");
       const rule = problem.rule || {};
-      let guidance = field.kind === "number" ? "Enter a number" : field.kind === "select" ? "Choose one of: " + (rule.choices || []).map((choice) => words(field, choice)).join(", ") + "." : field.kind === "boolean" ? "Choose on or off." : field.kind === "list" ? "Enter one item per line." : field.kind === "map" ? "Enter one NAME=value per line." : "Enter text.";
-      if (field.kind === "number") {
-        if (rule.minimum !== undefined && rule.maximum !== undefined) guidance += " from " + rule.minimum + " to " + rule.maximum;
-        else if (rule.minimum !== undefined) guidance += " of at least " + rule.minimum;
-        else if (rule.maximum !== undefined) guidance += " up to " + rule.maximum;
-        guidance += rule.default !== undefined ? ", like " + rule.default + "." : ".";
-      }
+      const guidance = field.kind === "number" ? numberGuidance(scaled(field, rule)) : field.kind === "select" ? "Choose one of: " + (rule.choices || []).map((choice) => words(field, choice)).join(", ") + "." : field.kind === "boolean" ? "Choose on or off." : field.kind === "list" ? "Enter one item per line." : field.kind === "map" ? "Enter one " + field.line + " per line." : "Enter text.";
       const guide = element("p", "configuration-guidance", guidance + " It's in " + problem.file + ".");
       guide.id = field.key + "-problem";
       ids.push(guide.id);
@@ -1085,12 +1146,6 @@
     const unset = !drafting && origin(field) === "app" && !canUser(field);
     if (unset) row.className += " unset";
     const controls = element("div", "controls edits-" + side + (unset ? " is-default" : "") + (gated ? " locked" : ""));
-    // Held until the save is confirmed: change() ignores it, and boxes are read-only (not
-    // disabled, so focus stays where it is).
-    if (held) {
-      controls.classList.add("held");
-      for (const box of controls.querySelectorAll("input, textarea")) box.readOnly = true;
-    }
     controls.append(node);
     if (field.key === "app.path") {
       const browse = element("button", "", "Browse…");
@@ -1099,7 +1154,6 @@
       browse.setAttribute("aria-label", "Browse for " + field.label);
       browse.onclick = () => {
         lastKey = field.key;
-        lastValue = undefined;
         post({ type: "browse", side });
       };
       controls.append(browse);
@@ -1111,7 +1165,6 @@
       choose.setAttribute("aria-label", "Choose companion processes from the running programs");
       choose.onclick = () => {
         lastKey = field.key;
-        lastValue = undefined;
         post({ type: "chooseCompanions", side });
       };
       controls.append(choose);
@@ -1135,45 +1188,23 @@
     box.append(...rows);
     return box;
   }
-  // The settings this page has no control for: the ones in use, each with its line in the file, then the names of the rest.
-  function yamlOnly() {
-    const settings = state.yamlOnly ?? [];
-    if (!settings.length) return [];
-    const section = element("section", "group");
-    section.setAttribute("aria-labelledby", "group-yaml-only");
-    const title = element("h3", "", "Only in YAML");
-    title.id = "group-yaml-only";
-    const rows = settings.flatMap((setting) => setting.used.map((use) => {
-      const row = element("div", "setting yaml-only");
-      const info = element("div", "info");
-      const name = element("div", "title");
-      name.append(element("span", "yaml-key", setting.key));
-      info.append(name, element("p", "description", setting.description));
-      const place = element("div", "controls");
-      const link = element("button", "link", use.file + (use.line ? ", line " + use.line : ""));
-      link.id = "yaml-" + setting.key + "-" + use.file;
-      link.setAttribute("aria-label", "Open " + setting.key + " in " + link.textContent);
-      link.onclick = () => post({ type: "openLine", file: use.file, key: setting.key });
-      place.append(element("span", "yaml-value", display(use.value)), link);
-      row.append(info, place);
-      return row;
-    }));
-    const rest = settings.filter((setting) => !setting.used.length);
-    if (rest.length) {
-      const note = element("p", "yaml-rest", rows.length ? "Not set in this project: " : "These settings have no control here, and this project doesn't set them. Write them in the YAML file: ");
-      rest.forEach((setting, index) => {
-        const name = element("code", "", setting.key);
-        name.title = setting.description;
-        note.append(...(index ? [document.createTextNode(", ")] : []), name);
-      });
-      note.append(document.createTextNode("."));
-      rows.push(note);
-    }
-    section.append(title, card(rows));
-    return [section];
-  }
   function groups() {
-    return state.sections.map((group) => {
+    const sections = state.sections
+      .map((group) => ({ group: group.group, fields: group.fields.filter((field) => searched(field, group.group)) }))
+      .filter((group) => group.fields.length);
+    if (!sections.length) {
+      const none = element("p", "no-match", "No settings match “" + search.value.trim() + "”. ");
+      none.setAttribute("role", "status");
+      const clear = element("button", "link", "Clear the search");
+      clear.id = "search-clear";
+      clear.onclick = () => {
+        setSearch("");
+        search.focus();
+      };
+      none.append(clear);
+      return [none];
+    }
+    return sections.map((group) => {
       const section = element("section", "group");
       const id = "group-" + group.group.toLowerCase().replace(/\W+/g, "-");
       section.setAttribute("aria-labelledby", id);
@@ -1210,7 +1241,20 @@
       item("Not available", none),
     );
   }
+  // Pressing a button ends the edit of the box before it, which redraws the page. That waits for the
+  // release: a button that is replaced while it is pressed never gets its click.
+  let pressed = false;
+  let redraw = false;
+  window.addEventListener("pointerdown", () => { pressed = true; }, true);
+  for (const name of ["pointerup", "pointercancel", "blur"])
+    window.addEventListener(name, (event) => {
+      if (name === "blur" && event.target !== window) return; // a box lost the focus, not the page
+      pressed = false;
+      if (redraw) setTimeout(() => redraw && !pressed && render()); // after the click, which may redraw by itself
+    }, true);
   function render() {
+    redraw = pressed;
+    if (redraw) return;
     const active = document.activeElement;
     const focused = active?.id;
     const pending = renderedValues.has(active) && active.value !== renderedValues.get(active);
@@ -1218,8 +1262,9 @@
       ? [active.selectionStart, active.selectionEnd, active.selectionDirection]
       : undefined;
     const broken = problems().find((problem) => problem.kind === "parseError" && (problem.file === GIT_FILE || problem.file === USER_FILE));
-    fields.replaceChildren(...(broken ? [element("p", "unreadable", "Open YAML to fix " + broken.file + " before editing settings.")] : [...groups(), ...yamlOnly()]));
+    fields.replaceChildren(...(broken ? [element("p", "unreadable", "Open YAML to fix " + broken.file + " before editing settings.")] : groups()));
     slideChoices();
+    fields.querySelectorAll("input[type='text']").forEach(showEnd);
     const target = focused && fields.querySelector("[id='" + focused + "']");
     if (target && !target.disabled) {
       if (pending && renderedValues.has(target)) {
@@ -1238,6 +1283,7 @@
   }
   // Brings a setting into view, as when another page sends you to it, and marks it for a moment.
   function reveal(key) {
+    if (search.value && !document.getElementById(key + "-row")) setSearch("");
     const row = document.getElementById(key + "-row");
     if (!row) return;
     if (typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "center" });
@@ -1255,12 +1301,16 @@
     if (message.type === "focus") { reveal(message.key); return; }
     if (message.type === "error") {
       if (typeof message.key === "string") lastKey = message.key;
+      const key = lastKey;
+      const typed = optimistic.get(key)?.raw;
+      if (message.restore) invalid.delete(key);
       // A change that failed goes back to what is saved.
-      if (optimistic.delete(lastKey) && confirmedState) {
+      if (optimistic.delete(key) && confirmedState) {
         state = predict(confirmedState);
         render();
       }
-      showError(message.message, lastKey);
+      showError(message.message, key, typed, !message.restore);
+      sendWaiting();
       return;
     }
     if (message.type === "restart") {
@@ -1283,12 +1333,16 @@
       const field = state.fields.find((item) => item.key === key);
       if (!field || (side === "git" ? gitValue(field) : userValue(field))) drafts.delete(key);
     }
-    status.className = "";
-    status.textContent = "";
+    // A message about a box that is still red stays; any other was about an earlier state.
+    const explains = !status.hidden && invalid.has(errorKey);
+    if (!explains) {
+      status.className = "";
+      status.textContent = "";
+      status.hidden = true;
+    }
     document.getElementById("project-name").textContent = state.name;
     legend();
     renderUnsaved();
-    status.hidden = true;
     let banner = document.getElementById("configuration-problem");
     if (banner) banner.remove();
     if (problems().length) {
@@ -1315,6 +1369,8 @@
       fields.before(banner);
     }
     render();
+    if (explains) placeError();
+    sendWaiting();
     if (typeof message.focus === "string") reveal(message.focus);
   });
   post({ type: "ready" });

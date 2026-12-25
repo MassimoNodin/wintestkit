@@ -20,10 +20,19 @@ from wintestkit.errors import ConfigError
 
 
 def add_parser(subparsers: Any) -> None:
-    parser = subparsers.add_parser("init", help="create a WinTestKit project")
-    parser.add_argument("directory", nargs="?", metavar="DIR")
+    parser = subparsers.add_parser(
+        "init",
+        help="create a WinTestKit project",
+        description=(
+            "Create the settings, a starter page, flow and test, and the skill for coding "
+            "agents. Files that exist are kept."
+        ),
+    )
+    parser.add_argument(
+        "directory", nargs="?", metavar="DIR", help="folder of the project (default: this one)"
+    )
     parser.add_argument("--agents-md", action="store_true", help="add a skill pointer to AGENTS.md")
-    parser.add_argument("--app", metavar="PATH")
+    parser.add_argument("--app", metavar="PATH", help="the .exe of the application to test")
     parser.add_argument("--args", default="", metavar="ARGS", help="application launch arguments")
     parser.add_argument(
         "--force",
@@ -165,6 +174,18 @@ def _starter_process(root: Path, app_path: Path | None) -> str:
     return process if process.lower().endswith(".exe") and len(process) > len(".exe") else ""
 
 
+def _app_problem(root: Path, app: Path) -> str:
+    """What is wrong with the path given to ``--app``; it is saved all the same."""
+    target = app if app.is_absolute() else root / app
+    if not target.exists():
+        return f"{app} doesn't exist on this PC yet. Check the path."
+    if target.is_dir():
+        return f"{app} is a folder. Set app.path to the application's .exe file in it."
+    if target.suffix.lower() != ".exe":
+        return f"{app} isn't an .exe file. Check the path."
+    return ""
+
+
 def run(args: argparse.Namespace) -> int:
     root = Path(args.directory or args.root or ".").resolve()
     config_path = root / "pyproject.toml"
@@ -253,14 +274,14 @@ def run(args: argparse.Namespace) -> int:
         _save_app(local_path, block)
     elif "wintestkit" not in tool:
         _write(local_path, f"{_LOCAL_HEADER}{{}}\n", force=False)
+    if app_path:
+        problem = _app_problem(root, app_path)
+        if problem:
+            print(f"\n{problem}")
     if process or app_path:
-        print(
-            "\nNext: install wintestkit and pytest, then run wtk doctor and wtk run "
-            "from the project directory."
-        )
+        print("\nNext: run wtk doctor and wtk run from the project directory.")
     else:
-        print("\nNext: install wintestkit and pytest, then select your app: run")
-        print("wtk init --app PATH here, or set app.path in wintestkit.local.yaml.")
-        print("Then run wtk doctor and wtk run from the project directory.")
+        print("\nNext: select your app: run wtk init --app PATH here, or set app.path in")
+        print("wintestkit.local.yaml. Then run wtk doctor and wtk run from the project directory.")
     print("AI coding tools find the wintestkit-tests skill in .claude/skills/wintestkit-tests.")
     return common.EXIT_OK

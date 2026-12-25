@@ -1337,7 +1337,7 @@ def test_exists_actionability_fails_at_once_on_a_disabled_button(owned, mode):
         replace(config(path, "agent"), input_mode=mode, actionability="exists")
     ):
         started = time.monotonic()
-        with pytest.raises(ActionError, match="is disabled; actions no longer wait for enabled"):
+        with pytest.raises(ActionError, match="is disabled, and the action didn't wait"):
             page.disabled.click(timeout=10.0)
         assert time.monotonic() - started < 5.0
 

@@ -160,7 +160,7 @@ def test_a_bad_port_fails_before_starting(launch: Launch) -> None:
 
 
 def test_an_elevated_launch_through_the_shell_cannot_take_the_port(launch: Launch) -> None:
-    with pytest.raises(AppError, match=r"Cannot enable web debugging"):
+    with pytest.raises(AppError, match=r"debugging port can.t be opened"):
         App.launch(launch.exe, elevated=True, webview_debug_port=9223)
     assert launch.executed == [] and launch.popen_calls == []
 

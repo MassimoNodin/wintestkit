@@ -126,20 +126,67 @@ describe("YAML configuration editing", () => {
         updateSetting(source, "local", key as string, value, false),
       ).toThrow();
   });
-  it("opens and keeps settings the Python loader reads that have no control here", () => {
+  it("starts an empty file with one setting per line, as the docs show them", () => {
+    const header = "# Local machine overrides. This file is ignored by Git.\n";
+    const first = updateSetting(header + "{}\n", "local", "app.path", "C:/Apps/App.exe", false);
+    expect(first).toBe(header + "app:\n  path: C:/Apps/App.exe\n");
+    expect(updateSetting(first, "local", "launch", "per-test", false)).toBe(first + "launch: per-test\n");
+    expect(updateSetting("", "local", "timeout", 5, false)).toBe("timeout: 5\n");
+    expect(updateSetting("{}\n", "shared", "app.args", ["--demo"], false)).toBe("app:\n  args:\n    - --demo\n");
+  });
+  it("leaves every line alone that doesn't hold the changed setting", () => {
+    const lines = [
+      "# Shared settings",
+      "app:",
+      "    path:   bin/App.exe      # built by CI",
+      "    args: [\"--scenario\", \"openControls\"]",
+      "    companions: [",
+      "        Helper.exe,",
+      "        Updater.exe",
+      "    ]",
+      "",
+      "",
+      "# Waiting",
+      "timeout: 5   # seconds",
+      "replay: on",
+      "",
+      "highlight_color: '#1E90FF'",
+      "",
+    ];
+    const source = lines.join("\n");
+    const change = (key: string, value: unknown, remove = false) => updateSetting(source, "shared", key, value, remove).split("\n");
+    const timeout = [...lines];
+    timeout[11] = "timeout: 7 # seconds";
+    expect(change("timeout", 7)).toEqual(timeout);
+    expect(change("timeout", undefined, true)).toEqual([...lines.slice(0, 8), ...lines.slice(12)]);
+    expect(change("app.args", ["--fast"])).toEqual(lines.map((line) => line.includes("args") ? "    args: [--fast]" : line));
+    // A new setting goes to the end of its group, written like the lines around it.
+    expect(change("app.process", "App.exe")).toEqual([...lines.slice(0, 8), "    process: App.exe", ...lines.slice(8)]);
+    expect(change("launch", "attach")).toEqual([...lines.slice(0, 15), "launch: attach", ""]);
+    expect(change("replay", "retain-on-failure")).toEqual(lines.map((line) => line === "replay: on" ? "replay: retain-on-failure" : line));
+    // Windows line ends stay too.
+    expect(updateSetting(source.replaceAll("\n", "\r\n"), "shared", "timeout", 7, false)).toBe(timeout.join("\r\n"));
+  });
+  it("keeps long values on their line, and lists without extra indent", () => {
+    const long = "C:/Program Files/A rather long company name/An application with a long name/bin/Release/net10.0-windows/App.exe";
+    const source = `app:\n  path: ${long}\n  args:\n  - --one\n  - --two\n`;
+    expect(updateSetting(source, "shared", "timeout", 5, false)).toBe(source + "timeout: 5\n");
+    expect(updateSetting(source, "shared", "app.args", ["--three"], false)).toBe(`app:\n  path: ${long}\n  args:\n  - --three\n`);
+  });
+  it("keeps the port, the property names and the limits of a replay, and refuses what the Python loader refuses", () => {
     const source =
-      "app:\n  path: App.exe\n  elevated: true\n  webview_debug_port: 9223\n" +
+      "app:\n  path: App.exe\n  webview_debug_port: 9223\n" +
       "property_aliases:\n  Status: DataContext.Status\nreplay_max_frames: 500\nreplay_max_bytes: 1048576\n";
     const edited = updateSetting(source, "local", "timeout", 5, false);
     expect(parseSettings(edited).toJS()).toEqual({
-      app: { path: "App.exe", elevated: true, webview_debug_port: 9223 },
+      app: { path: "App.exe", webview_debug_port: 9223 },
       property_aliases: { Status: "DataContext.Status" },
       replay_max_frames: 500,
       replay_max_bytes: 1048576,
       timeout: 5,
     });
     for (const invalid of [
-      "app:\n  elevated: yes please\n",
+      "app:\n  elevated: true\n",
       "app:\n  webview_debug_port: 70000\n",
       "property_aliases:\n  Status: 3\n",
       "replay_max_frames: 1.5\n",
@@ -182,7 +229,7 @@ describe("YAML configuration editing", () => {
     expect(messages({ app: { env: { TOKEN: 12345 } }, inspector: { redact_names: ["Salary", ""] } }).join()).not.toMatch(/12345|Salary/);
   });
   it.each([
-    ["timeot", "timeout"], ["time_out", "timeout"], ["process", "app.process"], ["app.launch", "launch"], ["report-directory", "report_dir"], ["app.eleveted", "app.elevated"], ["colour_scheme", undefined],
+    ["timeot", "timeout"], ["time_out", "timeout"], ["process", "app.process"], ["app.launch", "launch"], ["report-directory", "report_dir"], ["app.companons", "app.companions"], ["colour_scheme", undefined],
   ])("suggests the setting that %s probably means", (key, meant) => {
     const [group, name] = key.split(".");
     const [problem] = settingProblems(name ? { [group]: { [name]: 1 } } : { [key]: 1 });
@@ -191,7 +238,7 @@ describe("YAML configuration editing", () => {
   it("accepts only whole numbers where Python reads an integer", () => {
     expect(() => updateSetting("{}", "local", "highlight_thickness", 2.5, false)).toThrow("whole number");
     expect(parseSettings(updateSetting("{}", "local", "highlight_thickness", 4, false)).toJS()).toEqual({ highlight_thickness: 4 });
-    expect(settingFields.filter((field) => field.integer && !field.preference).map((field) => field.key).sort()).toEqual(["highlight_thickness", "inspector.max_connections", "slow_mo_ms"]);
+    expect(settingFields.filter((field) => field.integer && !field.preference).map((field) => field.key).sort()).toEqual(["app.webview_debug_port", "highlight_thickness", "inspector.max_connections", "replay_max_bytes", "replay_max_frames", "slow_mo_ms"]);
   });
   it("edits an empty YAML document as an ordinary mapping", () => {
     const source = updateSetting("", "local", "app.path", "C:/App.exe", false);
@@ -232,7 +279,7 @@ describe("YAML configuration editing", () => {
   it("groups evidence controls separately and bounds replay FPS like the backend", () => {
     const evidence = settingSections("shared").find((group) => group.group === "Evidence");
     expect(evidence?.fields.map((field) => field.key)).toEqual([
-      "screenshots", "screenshots_desktop", "object_previews", "object_previews_share", "replay", "replay_fps", "replay_scope", "replay_color",
+      "screenshots", "screenshots_desktop", "object_previews", "object_previews_share", "replay", "replay_fps", "replay_scope", "replay_color", "replay_max_frames", "replay_max_bytes",
     ]);
     expect(settingFields.find((field) => field.key === "replay_fps")).toMatchObject({ minimum: 0, maximum: 30 });
     for (const fps of [0, -1, 30.01])

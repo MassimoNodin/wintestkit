@@ -1,3 +1,4 @@
+import type { ApplicationState } from "./statusBar";
 import { appActionItems, appTarget } from "./settings/testAppModel";
 
 export interface StatusAction {
@@ -20,13 +21,15 @@ const APP_COMMANDS = {
   refresh: "wintestkit.refreshApp",
   close: "wintestkit.closeApp",
   launch: "wintestkit.launchApp",
+  restart: "wintestkit.restartApp",
+  launchElevated: "wintestkit.launchAppAsAdministrator",
   app: "wintestkit.chooseApp",
   companions: "wintestkit.chooseCompanions",
 } as const;
 
-export function statusMenuActions(running: boolean, app?: StatusMenuApp): StatusAction[] {
+export function statusMenuActions(running: boolean, app?: StatusMenuApp, state?: Pick<ApplicationState, "elevated" | "blocked">): StatusAction[] {
   const appActions: StatusAction[] = app?.attach
-    ? appActionItems(app.name, running, app.launchable, app.companions).map((item) => ({
+    ? appActionItems(app.name, running, app.launchable, app.companions, state).map((item) => ({
         label: item.label,
         command: APP_COMMANDS[item.id],
       }))

@@ -181,7 +181,8 @@ button.click()
 
 `index` exists so ported code keeps working; an element has one shadow root, so `0` is the only
 valid value. A host without an open shadow root (closed roots cannot be reached by any script)
-fails with `ElementNotFoundError` once the wait is over.
+fails with `ElementNotFoundError` once the wait is over, and an element that can't have one, such as
+an `<input>`, at once.
 
 **A plain CSS selector reaches into open shadow roots as well**: Playwright's selector engine
 pierces them. `page.find_element("#orderForm button")` finds the same button as the chain above,

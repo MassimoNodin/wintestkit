@@ -34,7 +34,7 @@ export class ElementPreviews implements vscode.HoverProvider, vscode.Disposable 
     private readonly discovery: DiscoveryStore,
     private readonly log: vscode.LogOutputChannel,
     private readonly enabled: () => boolean,
-    private readonly checks: Pick<CheckResultsStore, "results">,
+    private readonly checks: Pick<CheckResultsStore, "results" | "resultTime">,
   ) {
     this.subscriptions = [
       vscode.languages.registerHoverProvider({ language: "python", scheme: "file" }, this),
@@ -81,8 +81,7 @@ export class ElementPreviews implements vscode.HoverProvider, vscode.Disposable 
       const preview = await readObjectPreview(located.project.root.fsPath, located.element.id);
       if (token.isCancellationRequested || !this.enabled() || !vscode.workspace.isTrusted) return;
       if (!preview) {
-        const reason = await readObjectPreviewStatus(located.project.root.fsPath, located.element.id);
-        contents.appendText(reason ? "Preview not saved: " + reason : "No saved element capture. Run this element's Check exists CodeLens to capture it.");
+        contents.appendText(await this.missingMessage(located, "Choose Check exists above this element to take one."));
       } else {
         const scale = Math.min(1, 320 / preview.width, 200 / preview.height);
         contents.supportHtml = true;
@@ -138,9 +137,16 @@ export class ElementPreviews implements vscode.HoverProvider, vscode.Disposable 
     if (this.enabled() && vscode.workspace.isTrusted) return capture;
   }
 
-  private async missingMessage(located: LocatedElement): Promise<string> {
+  /** Why there is no picture: the last check, what stopped it from being saved, or that none was taken yet. */
+  private async missingMessage(located: LocatedElement, next = "Run Check exists to take one."): Promise<string> {
+    const result = this.checks.results.get(located.element.id);
+    if (result && result.status !== "found") {
+      const outcome = result.status === "not_found" ? "Not found" : result.status === "ambiguous" ? "Several controls matched" : "Couldn't be checked";
+      const checkedAt = this.checks.resultTime(located.element.id, "check");
+      return `${outcome} at the last check${checkedAt === undefined ? "" : ` (${ageText(checkedAt)})`}, so there is no picture.`;
+    }
     const reason = await readObjectPreviewStatus(located.project.root.fsPath, located.element.id);
-    return reason ? "Preview not saved: " + reason : "No saved element capture. Run Check exists to capture it.";
+    return reason ? "The picture wasn't saved: " + reason : "No picture yet. " + next;
   }
 
   private async open(value: unknown): Promise<void> {

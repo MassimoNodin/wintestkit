@@ -30,7 +30,7 @@ generic actions; a
 | `expand()` / `collapse()` | Expand or collapse; trees require a path | `ComboBox`, `TreeView`, `Expander` |
 | `click_path(path, separator="\|")` | Open menu levels and click the last item | `Menu`, `ContextMenu` |
 | `set_value(value, mode=None)` / `increase(steps=1)` / `decrease(steps=1)` | Set a range or step a slider | `Slider` (all), `ScrollBar` (`set_value` only) |
-| `set_date(value, mode=None)` | Set a `datetime.date` | `DatePicker` |
+| `set_date(value, mode=None)` | Set a `datetime.date` or an ISO date such as `"2026-02-04"` | `DatePicker` |
 | `click_button(name, mode=None)` | Click a toolbar button by name or automation ID, or regex | `ToolBar` |
 | `focus()` | Give the element keyboard focus | every element |
 | `scroll_into_view()` | Scroll a list or grid item, or any WPF control in a scrolling container, into view | every element |
@@ -191,9 +191,9 @@ and a failure means the condition never held:
 
 Set `actionability: exists` to wait only for the element to exist and fail at once otherwise. A
 disabled element then fails immediately with
-`<element> is disabled; actions no longer wait for enabled elements: wait with expect(...).to_be_enabled() or set actionability: strict`.
+`<element> is disabled, and the action didn't wait because actionability is set to exists. Wait with expect(...).to_be_enabled(), or set actionability: strict.`
 An off-screen element that cannot be scrolled into view fails immediately with
-`<element> is hidden (off-screen and cannot be scrolled into view); actions no longer wait for visible elements: wait with expect(...).to_be_visible() or set actionability: strict`,
+`<element> is hidden (off-screen and can't be scrolled into view), and the action didn't wait because actionability is set to exists. Wait with expect(...).to_be_visible(), or set actionability: strict.`,
 and a mouse action on an element still hidden after scrolling it fails with
 `Couldn't click <element> because it has no visible area. Wait with expect(...).to_be_visible(), or set actionability: strict to wait for it.`
 Use `expect(x).to_be_enabled()` or `expect(x).to_be_visible()` for an explicit wait.
@@ -262,7 +262,7 @@ once, `expect` keeps checking until the timeout.
 | `to_contain_text(expected)` | its text contains `expected` |
 | `to_have_value(expected)` | its Value pattern value equals `expected` (or matches a regex) |
 | `to_have_count(n)` | an `Elements` collection has `n` members |
-| `to_have_property(name, expected, op="==")` | a UIA property, managed key (``, `WPFControlText`) or [pseudo-property](#property-conditions) meets the condition against `expected` (or matches a compiled regex) |
+| `to_have_property(name, expected, op="==")` | a UIA property, managed key (such as `DataContext.Total` or `WPFControlText`) or [pseudo-property](#property-conditions) meets the condition against `expected` (or matches a compiled regex) |
 | `to_have_rows(expected, columns=None, ordered=True)` | a grid has the expected rows and cells |
 
 ```python

@@ -306,6 +306,15 @@ _RETRYABLE_ATTACH_CODES = frozenset(
 _inspector_identity_locks: dict[ProcessIdentity, threading.Lock] = {}
 _inspector_epoch = 0
 _inspector_lock = threading.RLock()
+# Whether this process serves the Spy of VS Code, which may call methods of the application.
+_spy_host = False
+
+
+def serve_spy() -> None:
+    """Let every connection of this process serve the Spy's method calls, whoever opens it first."""
+    __tracebackhide__ = True
+    global _spy_host
+    _spy_host = True
 
 
 def inspector_sessions() -> SessionRegistry:
@@ -461,7 +470,7 @@ def _attach_managed(
                 identity,
                 target_hwnd=target_hwnd,
                 deadline=attach_deadline,
-                **({"spy_invoke": True} if spy_invoke else {}),
+                **({"spy_invoke": True} if spy_invoke or _spy_host else {}),
             )
         except Exception as exc:
             with _inspector_lock:
@@ -539,6 +548,10 @@ def managed_client_for(pid: int, *, deadline: float, target_hwnd: int | None) ->
         raise InspectorUnavailableError(
             "Attach the inspector to this process before using managed locators",
             code="notAttached",
+            next_step=(
+                "The project sets inspector.attach: manual. Call app.attach_inspector() in the "
+                "test first, or change the setting to on-demand."
+            ),
         )
     if _attach_suppressed.get():
         raise InspectorUnavailableError(
@@ -839,10 +852,11 @@ def current_test() -> str | None:
 def reset() -> None:
     """Forget configuration, listeners and the current test (for tests of WinTestKit itself)."""
     __tracebackhide__ = True
-    global _config, _current_test, _current_app, _seq, _window
+    global _config, _current_test, _current_app, _seq, _window, _spy_host
     close_inspector_sessions()
     with _inspector_lock:
         _inspector_attached.clear()
+        _spy_host = False
     with _lock:
         _config = None
         _current_test = None

@@ -20,22 +20,45 @@ const processes = [
 ];
 
 describe("runningAppItems", () => {
-  it("groups applications with a window before background processes", () => {
+  it("puts applications before Windows' own windows and background processes", () => {
     const items = runningAppItems(processes);
     expect(items.map((item) => item.label)).toEqual([
-      "Windows",
+      "Apps",
       "ChatGPT",
+      "Windows, editors and terminals",
       "Temp - File Explorer",
       "Background processes",
       "TextInputHost.exe",
     ]);
-    expect(items[0]).toMatchObject({ kind: -1 });
-    expect(items[3]).toMatchObject({ kind: -1 });
+    for (const index of [0, 2, 4]) expect(items[index]).toMatchObject({ kind: -1 });
     expect(items[0]).not.toHaveProperty("process");
   });
 
+  it("lists WPF and WinForms apps first when the package tells the toolkit", () => {
+    const items = runningAppItems([
+      ...processes,
+      { name: "Demo.exe", pids: [40], windowTitle: "Orders", framework: "wpf" },
+      { name: "devenv.exe", pids: [41], windowTitle: "Demo - Visual Studio", framework: "wpf" },
+      { name: "Legacy.exe", pids: [42], windowTitle: "Stock", framework: "winforms" },
+      { name: "pwsh.exe", pids: [43], windowTitle: "PowerShell" },
+    ]);
+    expect(items.map((item) => item.label)).toEqual([
+      "WPF and WinForms apps",
+      "Orders",
+      "Stock",
+      "Other apps",
+      "ChatGPT",
+      "Windows, editors and terminals",
+      "Temp - File Explorer",
+      "Demo - Visual Studio",
+      "PowerShell",
+      "Background processes",
+      "TextInputHost.exe",
+    ]);
+  });
+
   it("leads with the window title and keeps the process name to save", () => {
-    const [, chat, explorer, , host] = runningAppItems(processes);
+    const [, chat, , explorer, , host] = runningAppItems(processes);
     expect(chat).toMatchObject({
       label: "ChatGPT",
       description: "ChatGPT.exe  ·  PID 22976",
@@ -53,7 +76,7 @@ describe("runningAppItems", () => {
     const items = runningAppItems(processes, {
       "11": "data:image/png;base64,AAAA",
     });
-    expect(items[2]?.iconPath).toEqual({ uri: "data:image/png;base64,AAAA" });
+    expect(items[3]?.iconPath).toEqual({ uri: "data:image/png;base64,AAAA" });
     expect(items[1]?.iconPath).toMatchObject({ id: "window" });
   });
 
@@ -62,7 +85,7 @@ describe("runningAppItems", () => {
     expect(items.map((item) => item.label)).toEqual([
       "Current application",
       "Temp - File Explorer",
-      "Windows",
+      "Apps",
       "ChatGPT",
       "Background processes",
       "TextInputHost.exe",
@@ -82,7 +105,7 @@ describe("runningAppItems", () => {
 
   it("omits a heading with nothing under it", () => {
     expect(runningAppItems([processes[0]!]).map((item) => item.label)).toEqual([
-      "Windows",
+      "Apps",
       "ChatGPT",
     ]);
     expect(runningAppItems([])).toEqual([]);
@@ -96,7 +119,7 @@ describe("companionItems", () => {
       "Companions",
       "TextInputHost",
       "Gone",
-      "Windows",
+      "Windows, editors and terminals",
       "Temp - File Explorer",
     ]);
     expect(items[1]).toMatchObject({ process: "TextInputHost.exe", picked: true });
@@ -122,7 +145,7 @@ describe("companionItems", () => {
   it("lists other windowless processes under Background processes", () => {
     const items = companionItems(processes, [], "ChatGPT.exe");
     expect(items.map((item) => item.label)).toEqual([
-      "Windows",
+      "Windows, editors and terminals",
       "Temp - File Explorer",
       "Background processes",
       "TextInputHost.exe",

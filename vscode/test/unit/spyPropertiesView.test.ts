@@ -223,6 +223,10 @@ describe("Properties sidebar visibility", () => {
   it("shows one padded prompt, and nothing else, before anything is selected", () => {
     const view = open("properties-view");
     expect(view.posts).toContainEqual(expect.objectContaining({ type: "propertiesReady" }));
+    // Until the Spy is opened there is nothing to select in.
+    expect(view.text("#details-empty-title")).toBe("Select an object in the Spy to see its properties");
+    view.doc.querySelector<HTMLButtonElement>("#details-empty-description button")!.click();
+    expect(view.posts.at(-1)).toEqual({ type: "openSpy" });
     view.send({ type: "tour", dim: false, spyLit: false }, { type: "state", appRunning: true, hasProject: true }, { type: "roots", nodes: [windowNode] });
     expect(view.hiddenReason("#details-empty")).toBeUndefined();
     expect(view.text("#details-empty-title")).toBe("No object selected");
@@ -1208,8 +1212,48 @@ describe("Methods tab invocation", () => {
     }
   });
 
+  it("starts with the methods it can call, folds setters and the others, and leaves out getters", () => {
+    const items = [
+      method({ name: "OnClick", key: "k2", visibility: "protected", parameters: [], unsupportedReason: "Only public methods can be called." }),
+      method({ name: "get_IsCancel", key: "k3", parameters: [] }), method({ name: "System.IThing.set_IsCancel", key: "k4", parameters: [] }),
+      method({ name: "set_Inner", key: "k6", visibility: "private", parameters: [], unsupportedReason: "Only public methods can be called." }),
+      method(), method({ name: "Parse", key: "k5", isStatic: true, parameters: [] }),
+    ];
+    const view = methodsView(items);
+    const headings = () => [...view.doc.querySelectorAll("#sidebar-rows .sidebar-group button")];
+    expect(headings().map((button) => button.textContent)).toEqual(["Instance methods", "Static methods", "Set a property (1)", "Can't be called from the Spy (1)"]);
+    expect(view.names()).toEqual([RECORD, "Parse()"]);
+    (headings()[2] as HTMLButtonElement).click();
+    expect(view.names()).toEqual([RECORD, "Parse()", "System.IThing.set_IsCancel()"]);
+    (headings()[2] as HTMLButtonElement).click(); (headings()[3] as HTMLButtonElement).click();
+    expect(view.names()).toEqual([RECORD, "Parse()", "OnClick()"]);
+    (headings()[3] as HTMLButtonElement).click();
+    expect(view.names()).toEqual([RECORD, "Parse()"]);
+    // A search looks through them too.
+    const searching = methodsView(items);
+    searching.type(searching.doc.querySelector("#sidebar-search") as HTMLInputElement, "onclick");
+    expect(searching.names()).toEqual(["OnClick()"]);
+    // With nothing to call they are the list.
+    expect(methodsView([items[0]]).names()).toEqual(["OnClick()"]);
+    expect(view.errors).toEqual([]);
+  });
+
+  it("puts what a method returns under its name in a narrow view", () => {
+    const view = methodsView();
+    Object.defineProperty(view.doc.querySelector("#sidebar-table"), "clientWidth", { value: 290 });
+    view.send(snapshot([method()], {}, 3));
+    const row = rowFor(view);
+    expect([...row.children].map((cell) => [cell.tagName, (cell as HTMLTableCellElement).colSpan])).toEqual([["TH", 2], ["TD", 1]]);
+    expect(row.querySelector(".sidebar-under")?.textContent).toBe("String");
+    expect(view.text("#sidebar-value-heading")).toBe("");
+    run(view).click();
+    expect(options(view)).toHaveLength(2);
+    expect(view.errors).toEqual([]);
+  });
+
   it("shows the Methods value as the return type and any access but public, with the rest in the tooltips", () => {
     const view = methodsView([method({ name: "Hidden", visibility: "private", isStatic: true, returnType: "System.Void", parameters: [{ name: "x", type: "App.Thing", isOut: false }], unsupportedReason: "A parameter type is not supported." }), method({ key: "k2", name: "Both", visibility: "protectedInternal", parameters: [] })]);
+    ([...view.doc.querySelectorAll("#sidebar-rows .sidebar-group button")].at(-1) as HTMLButtonElement).click();
     const hidden = rowFor(view, "Hidden(App.Thing x)");
     expect((hidden.children[1] as HTMLElement).textContent).toBe("Void\u00b7 private");
     expect((hidden.children[1] as HTMLElement).title).toBe("WinTestKit.Fixture.FixtureControl\nA parameter type is not supported.");
@@ -1518,6 +1562,17 @@ describe("Win32 window rows", () => {
     expect(view.names()).toEqual(expect.arrayContaining(["Window Class", "Handle", "Styles"]));
     expect(view.names()).not.toContain("Text");
     expect(view.names()).not.toContain("Control ID");
+    expect(view.errors).toEqual([]);
+  });
+
+  it("clears the note about a pick when the tree is read again", () => {
+    const view = open("properties-view");
+    view.send(...session({ window: facts }));
+    view.send({ type: "selected", nodeId: "edit", properties: fullUia, revealNote: "The title bar isn't part of the WPF tree, so its window is selected." });
+    expect(view.text("#properties-view-status")).toContain("The title bar");
+    expect(view.visible("#properties-view-status")).toBe(true);
+    view.send({ type: "rootsDiff", nodes: [], revision: 99 });
+    expect(view.visible("#properties-view-status")).toBe(false);
     expect(view.errors).toEqual([]);
   });
 

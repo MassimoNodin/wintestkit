@@ -62,7 +62,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "shutdown": (set(), set()),
     "discover": (set(), {"overrides"}),
     "app.status": (set(), set()),
-    "app.launch": (set(), set()),
+    "app.launch": (set(), {"elevated"}),
     "app.close": (set(), set()),
     "app.processes": (set(), {"background"}),
     "element.highlight": ({"file", "qualname"}, {"durationMs"}),
@@ -704,6 +704,7 @@ class Server:
                 "includeOtherApps",
                 "bringToFront",
                 "background",
+                "elevated",
             ):
                 if not isinstance(value, bool):
                     raise RpcError(-32602, f"{key} must be a boolean")
@@ -3340,8 +3341,11 @@ class Server:
         if app is not None and app.companions and pids:
             if companions is None:
                 companions = app.companion_processes()
+            earlier = app.earlier_companion_processes()
             status["companions"] = [
-                {"process": name, "pids": found} for name, found in companions.items()
+                {"process": name, "pids": found}
+                | ({"earlierPids": earlier[name]} if name in earlier else {})
+                for name, found in companions.items()
             ]
         if app is not None:
             if windows is None:
@@ -3424,6 +3428,11 @@ class Server:
                     app_settings["companions"] = list(cfg.app.companions)
                 settings["app"] = app_settings
             self.cfg, self.loader = cfg, loader
+            if self._spy_host_capability is not None:
+                from wintestkit import runtime
+
+                # Starting the app connects before the Spy does, and the Spy uses that connection.
+                runtime.serve_spy()
             managed_available = False
             try:
                 from wintestkit.inspector.payload import load_payload
@@ -3504,11 +3513,17 @@ class Server:
                     )
             pids = app.pids if app is not None else []
             status = self._app_status(app, pids, [])
+            from wintestkit.uia import win32
+
+            status["elevated"] = win32.current_process_is_elevated()
             if pids:
+                # Without administrator rights, Windows can refuse even this question about an
+                # application that has them.
+                refused = not status["elevated"]
+                rights = [win32.process_is_elevated(pid) for pid in pids]
+                status["appElevated"] = any(refused if has is None else has for has in rights)
                 # GetWindowText reads another process's caption without messaging its UI thread,
                 # so a hung app still reports its title here.
-                from wintestkit.uia import win32
-
                 for hwnd in win32.top_level_windows(set(pids)):
                     title = "" if win32.window_owner(hwnd) else win32.window_text(hwnd)
                     if title:
@@ -3522,9 +3537,19 @@ class Server:
             app = None if replacing else self._app(False)
             if app is None:
                 from wintestkit.pytest_plugin import launch_app
+                from wintestkit.uia import win32
 
+                elevated = params.get("elevated") is True
+                cfg = self.cfg
+                if elevated and cfg.app is not None and not win32.current_process_is_elevated():
+                    # Windows passes no environment variables to this start, and the debugging port
+                    # is one. The user was told so; the app is for them to use, not for tests.
+                    started = dataclasses.replace(cfg.app, env={}, webview_debug_port=None)
+                    cfg = dataclasses.replace(cfg, app=started)
                 app = launch_app(
-                    self.cfg, progress=lambda stage: self.notify("app.starting", {"stage": stage})
+                    cfg,
+                    progress=lambda stage: self.notify("app.starting", {"stage": stage}),
+                    elevated=elevated,
                 )
                 if replacing:
                     with self._node_lock:
@@ -3550,12 +3575,15 @@ class Server:
                 if params.get("background")
                 else win32.windowed_processes()
             )
-            return {
-                "processes": [
-                    {"name": name, "pids": pids, "windowTitle": title}
-                    for name, pids, title in listed
-                ]
-            }
+            frameworks = win32.process_frameworks()
+            listing: list[dict[str, Any]] = []
+            for name, pids, title in listed:
+                process = {"name": name, "pids": pids, "windowTitle": title}
+                framework = next((frameworks[pid] for pid in pids if pid in frameworks), None)
+                if framework is not None:
+                    process["framework"] = framework
+                listing.append(process)
+            return {"processes": listing}
         if method == "app.close":
             app = self._app(False)
             if app is not None:

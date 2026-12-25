@@ -47,6 +47,7 @@ The message names the element, and its details the locator and the window:
 ```text
 Home.ok matches 2 elements in Orders. Make its locator more specific.
 Details: Button[Name="OK"] in Window "Customer"; add within= or index= to pick one
+Matches: Button #OkButton "OK", Button #SaveOk "OK"
 ```
 
 There is no "self-healing". A locator that silently picks the first of several matches, or the

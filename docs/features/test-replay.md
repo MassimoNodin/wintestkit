@@ -49,6 +49,8 @@ replay: retain-on-failure
   are not in the picture. Use `--replay-scope desktop` when you do need the whole screen.
 - **Passwords that are visible on the screen are visible in the recording.** Look before you share.
 - Recording makes each action a little slower, usually by 10 to 30 milliseconds.
-- A recording problem never fails a test. The report says when a recording is missing or was cut short.
+- A recording problem never fails a test. The report says when a recording is missing.
+- Of a very long test, a window recording keeps the end, because that is where a test fails. The report says that the
+  beginning is missing and which setting to raise.
 
 More: [test replay in the guide](../guide/running-tests.md#test-replay).

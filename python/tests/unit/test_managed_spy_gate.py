@@ -1,5 +1,6 @@
 import base64
 import io
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,6 +18,17 @@ OTHER = base64.b64encode(b"y" * 32).decode()
 def test_invalid_capability_rejected() -> None:
     with pytest.raises(ValueError):
         Server(io.BytesIO(), spy_host_capability="not a capability")
+
+
+@pytest.mark.parametrize("capability", [CAPABILITY, None])
+def test_a_server_of_the_editor_connects_for_the_spy(
+    capability: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    served: list[bool] = []
+    monkeypatch.setattr(runtime, "serve_spy", lambda: served.append(True))
+    server = Server(io.BytesIO(), spy_host_capability=capability)
+    server.dispatch("initialize", {"root": str(tmp_path)})
+    assert served == ([True] if capability else [])
 
 
 managed_server = test_managed_server.managed_server

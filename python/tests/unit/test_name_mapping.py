@@ -528,3 +528,23 @@ def test_identifier_only_uses_existing_empty_locator_fallback(tmp_path: Path) ->
     code = convert(write(tmp_path, export(window)), managed_class_names=True)
     assert "# TODO Adapter: 'Index' = '2'" in code
     ast.parse(code)
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        (None, "the file doesn't exist. Check the path."),
+        ("hello", "invalid NameMapping XML: syntax error"),
+        ("<Root></Root>", "no NameMapping nodes were found"),
+    ],
+)
+def test_import_says_what_is_wrong_with_the_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: str | None, reason: str
+) -> None:
+    from wintestkit.cli import main
+
+    source = tmp_path / "map.xml"
+    if content is not None:
+        source.write_text(content, encoding="utf-8")
+    assert main(["import-namemapping", str(source), str(tmp_path / "page.py")]) == 2
+    assert f"Couldn't import map.xml: {reason}" in capsys.readouterr().err

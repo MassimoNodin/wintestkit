@@ -705,8 +705,9 @@ def test_exists_mode_fails_at_once_on_a_disabled_element(
     with pytest.raises(ActionError) as exc_info:
         page.sign_in.click(timeout=5)
     assert str(exc_info.value) == (
-        'MainPage.sign_in Button[Name="Sign in"] is disabled; actions no longer wait for '
-        "enabled elements: wait with expect(...).to_be_enabled() or set actionability: strict"
+        'MainPage.sign_in Button[Name="Sign in"] is disabled, and the action didn\'t wait '
+        "because actionability is set to exists. Wait with expect(...).to_be_enabled(), or set "
+        "actionability: strict."
     )
     assert not clicked
     assert len(recorder.calls) == 1  # no polling
@@ -722,9 +723,9 @@ def test_exists_mode_fails_at_once_on_a_hidden_element(
     with pytest.raises(ActionError) as exc_info:
         page.sign_in.click(timeout=5)
     assert str(exc_info.value) == (
-        'MainPage.sign_in Button[Name="Sign in"] is hidden (off-screen and cannot be scrolled '
-        "into view); actions no longer wait for visible elements: wait with "
-        "expect(...).to_be_visible() or set actionability: strict"
+        'MainPage.sign_in Button[Name="Sign in"] is hidden (off-screen and can\'t be scrolled '
+        "into view), and the action didn't wait because actionability is set to exists. Wait with "
+        "expect(...).to_be_visible(), or set actionability: strict."
     )
     assert len(recorder.calls) == 1
 

@@ -42,7 +42,8 @@ wtk --version
 The `inspector` extra installs the agent that reads WPF and WinForms applications. It must be the
 same version as `wintestkit`, so pin both in your requirements, for example
 `"wintestkit[inspector]==<version>"`. Add the `web` extra, `"wintestkit[inspector,web]"`, to test
-web pages hosted in WebView2.
+web pages hosted in WebView2, and the `mcp` extra to let coding agents use WinTestKit through
+`wtk mcp --stdio`.
 
 ## Start a project
 

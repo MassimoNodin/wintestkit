@@ -818,6 +818,7 @@ class WebElement(_Scope):
         ``index`` exists for ported code (``ShadowRoot(0)``); an element has one shadow root, so
         0 is the only value. A closed shadow root cannot be reached by any script. Waits up to
         ``timeout`` for the root to exist, which a custom element creates when it is upgraded.
+        An element that can't have one, such as an input, fails at once.
         """
         __tracebackhide__ = True
         if isinstance(index, bool) or index != 0:  # pyright: ignore[reportUnnecessaryIsInstance]
@@ -826,17 +827,17 @@ class WebElement(_Scope):
                 f"Details: shadow_root({index!r})."
             )
         with self._step("web.shadow_root", {"index": index}):
-            deadline = _clock() + _timeout(timeout)
+            deadline = limit = _clock() + _timeout(timeout)
             while True:
-                mode = self._shadow_mode(self._resolve(deadline), deadline)
+                mode = self._shadow_mode(self._resolve(limit), limit)
                 if mode == "open":
                     return WebShadowRoot(self)
-                if _clock() >= deadline:
+                if mode == "never" or _clock() >= deadline:
                     raise ElementNotFoundError(
                         _diagnostic(
                             "not_found",
-                            f"The element in {self._page.target_name} has no open shadow root, "
-                            f"so its content can't be reached."
+                            f"{self._name()} has no open shadow root. Use find_element() on it "
+                            "directly, or check the element in the browser's developer tools."
                             f"\nDetails: {self._path()}.",
                             self._page,
                             self._path(),
@@ -844,6 +845,9 @@ class WebElement(_Scope):
                         )
                     )
                 _sleep(_POLL_INTERVAL)
+                # The element is there, so a last look that starts just before the deadline gets
+                # the time to answer; else it would say that the element wasn't ready.
+                limit = max(deadline, _clock() + 1.0)
 
     def _shadow_mode(self, host: PwLocator, deadline: float) -> object:
         __tracebackhide__ = True
@@ -958,7 +962,13 @@ class WebElement(_Scope):
     SetText = set_text
 
 
-_SHADOW_MODE = "element => element.shadowRoot ? element.shadowRoot.mode : null"
+#: ``never`` for an element that the browser doesn't let have a shadow root, such as an input, so
+#: that there is nothing to wait for.
+_SHADOW_MODE = (
+    "element => element.shadowRoot ? element.shadowRoot.mode"
+    " : element.localName.includes('-') || /^(article|aside|blockquote|body|div|footer|h[1-6]"
+    "|header|main|nav|p|section|span)$/.test(element.localName) ? null : 'never'"
+)
 _READ_TEXT = (
     "element => ({"
     " secret: element instanceof HTMLInputElement && element.type === 'password',"

@@ -129,6 +129,22 @@ describe("setup monitor", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it("checks again after an install, also when a check from before it is still running", async () => {
+    const { monitor } = make();
+    await settle();
+    let answer: ((value: { installed: boolean }) => void) | undefined;
+    mocks.installed.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const early = monitor.check();
+    await settle();
+    const after = monitor.checkAgainNow();
+    answer?.({ installed: false });
+    await early;
+    expect(monitor.health?.package.state).not.toBe("ok");
+    await after;
+    expect(monitor.health?.package.state).toBe("ok");
+    monitor.dispose();
+  });
+
   it("waits for the projects to be found, so a set-up project does not flash as missing", async () => {
     // On a reload the project list is still empty for a moment; the project step passed before.
     mocks.projectsLoaded = false;

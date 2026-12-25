@@ -69,6 +69,7 @@ export class PackageInstaller implements vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
   private working = false;
+  private unchecked = false;
   private failure?: string;
   private venv = false;
   readonly development?: DevPackages;
@@ -78,6 +79,16 @@ export class PackageInstaller implements vscode.Disposable {
   }
   get busy(): boolean {
     return this.working;
+  }
+  /** The package was just installed, and the setup checks have not looked at it yet. */
+  get checking(): boolean {
+    return this.unchecked;
+  }
+  /** The setup checks have looked at the installed package. */
+  checked(): void {
+    if (!this.unchecked) return;
+    this.unchecked = false;
+    this.changed.fire();
   }
   /** Why the last attempt failed, until the next one starts. */
   get error(): string | undefined {
@@ -169,6 +180,7 @@ export class PackageInstaller implements vscode.Disposable {
         error.problem = compatibilityProblem(issue, { python: name, path: python });
         throw error;
       }
+      this.unchecked = true;
       return true;
     } catch (error) {
       this.log.info(error instanceof Error ? error.message : String(error));

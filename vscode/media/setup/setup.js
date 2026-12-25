@@ -257,6 +257,14 @@
       menu.append(codicon("menu"));
       menu.addEventListener("click", () => press(spec.menu.open));
       row.append(menu);
+    } else if (spec.side) {
+      row.classList.add("has-menu");
+      const side = el("button", "tile-menu");
+      side.title = spec.side.tooltip;
+      side.setAttribute("aria-label", spec.side.tooltip);
+      side.append(codicon(spec.side.codicon));
+      side.addEventListener("click", () => press(spec.side.id));
+      row.append(side);
     }
     if (spec.strip) group.append(strip(spec.strip));
     if (spec.companions?.length) group.append(companions(spec.companions));
@@ -326,7 +334,7 @@
     }
     for (const spec of actions) {
       const label = spec.title + (spec.subtitle ? ", " + spec.subtitle : "");
-      const action = foldedButton("folded-action", spec, spec.id, label, label);
+      const action = foldedButton("folded-action", spec, spec.id, label, (spec.locked && spec.tooltip) || label);
       if (spec.tone) action.dataset.tone = spec.tone;
       action.disabled = !!spec.disabled;
       if (spec.busy) {
@@ -335,6 +343,12 @@
       }
       action.append(tileIcon(spec));
       head.append(action);
+      // Beside Restart and Close it would leave no room for the application's name.
+      if (spec.side && actions.length === 1) {
+        const side = foldedButton("folded-action", {}, spec.side.id, spec.side.tooltip, spec.side.tooltip);
+        side.append(codicon(spec.side.codicon));
+        head.append(side);
+      }
     }
 
     const parts = el("div", "folded-parts");
@@ -475,7 +489,8 @@
       const skip = el("button", "checklist-skip", "Skip setup");
       skip.addEventListener("click", () => tour("skip"));
       const foot = el("div", "checklist-foot");
-      foot.append(skip, el("span", "checklist-note", "Nothing runs until you launch."));
+      foot.append(skip);
+      if (list.note) foot.append(el("span", "checklist-note", list.note));
       box.append(foot);
     }
     return box;
@@ -535,6 +550,11 @@
       grid = el("div");
       grid.id = "tiles";
       if (solo) grid.classList.add("solo");
+      if (model.intro?.length) {
+        const intro = el("div", "intro");
+        for (const line of model.intro) intro.append(el("p", "", line));
+        root.append(intro);
+      }
       for (const spec of model.tiles) grid.append(tileGroup(spec));
       root.append(grid);
     }

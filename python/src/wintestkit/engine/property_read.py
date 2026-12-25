@@ -60,7 +60,13 @@ def _read_property(element: TargetElement, name: str, *, target: Any = None) -> 
     if managed_capable(element):
         # A grid row or cell comes from UI Automation: read it through its WPF object.
         element = to_managed(cast(UIAElement, element))
-    if config.backend == "uia" or not isinstance(element, WpfElement):
+    if config.backend == "uia":
+        raise InvalidLocatorError(
+            f"Cannot read {target!r} because backend is set to uia. Set backend: auto to read the "
+            "properties of WPF and WinForms objects.",
+            code="managedKeyNeedsWpf",
+        )
+    if not isinstance(element, WpfElement):
         raise InvalidLocatorError(
             "Cannot read this property from this window. Use a WPF or WinForms window.\n"
             f"Details: Managed key {target!r} requires the WPF backend; "

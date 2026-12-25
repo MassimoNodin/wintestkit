@@ -16,6 +16,23 @@ from typing import Any, cast
 from wintestkit import __version__
 
 
+def results_file(path: Path) -> Path:
+    """``path``, or the ``results.json`` in it when it is a report's folder."""
+    return path / "results.json" if path.is_dir() else path
+
+
+def results_problem(path: Path, error: Exception) -> str:
+    """Which results file couldn't be used, why, and what to do about it."""
+    if isinstance(error, FileNotFoundError):
+        return f"{path} doesn't exist. Run wtk run first, or pass the report's folder."
+    if isinstance(error, OSError):
+        return f"Couldn't open {path}: {error.strerror or error}."
+    return (
+        f"{path} isn't a results file of WinTestKit, or it is damaged. "
+        "Run the tests again to write a new one."
+    )
+
+
 def load_results(path: Path, *, for_comparison: bool = False) -> dict[str, Any]:
     """Read version 1 persisted results, validating fields used by consumers."""
     data: Any = json.loads(path.read_text(encoding="utf-8"))
@@ -159,8 +176,10 @@ class RunRecorder:
             self.root = event.get("root")
             self.command = event.get("command")
         elif kind == "collected":
-            self.collected = len(event["tests"])
-            self.collect_errors = [
+            # `pytest -n` sends an event for each attempt of a test and one for the errors, so each
+            # of them only adds to what is known.
+            self.collected = max(self.collected or 0, len(event["tests"]))
+            self.collect_errors += [
                 {
                     **error,
                     "file": self._relative(error["file"]),
@@ -169,6 +188,8 @@ class RunRecorder:
                 for error in event.get("errors", [])
             ]
             for item in event["tests"]:
+                if item["id"] in self.tests:
+                    continue
                 self.tests[item["id"]] = {
                     "id": item["id"],
                     "file": self._relative(item["file"]),

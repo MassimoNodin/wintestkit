@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     Promise.resolve(null),
   ),
   refreshSpy: vi.fn(() => Promise.resolve()),
+  restoreProperties: vi.fn(() => Promise.resolve()),
   showSetup: vi.fn(() => Promise.resolve()),
   recheckSetup: vi.fn(() => Promise.resolve()),
   refreshStatus: vi.fn(() => Promise.resolve()),
@@ -53,6 +54,7 @@ vi.mock("vscode", () => ({
     createOutputChannel: () => mocks.log,
     registerTreeDataProvider: mocks.registerTreeDataProvider,
     registerWebviewViewProvider: mocks.registerWebviewViewProvider,
+    tabGroups: { all: [] },
   },
   commands: {
     registerCommand: mocks.registerCommand,
@@ -228,6 +230,7 @@ vi.mock("../../src/spy/insertElement", () => ({
 vi.mock("../../src/spy/spyView", () => ({
   SpyView: class {
     refreshForProject = mocks.refreshSpy;
+    restoreProperties = mocks.restoreProperties;
     constructor() {
       mocks.registerWebviewViewProvider("wintestkit.spy", {});
       mocks.registerCommand("wintestkit.spy.startPick", () => {});
@@ -351,6 +354,7 @@ describe("extension scaffold", () => {
 
   it("activates, logs, and registers every contributed command and view", () => {
     expect(mocks.log.info).toHaveBeenCalledWith("WinTestKit activated");
+    expect(mocks.restoreProperties).toHaveBeenCalledOnce();
     expect(manifest.contributes.commands.map((entry: { command: string }) => entry.command)).toEqual(expect.arrayContaining([
       "wintestkit.spy.viewOptions", "wintestkit.spy.startTrace", "wintestkit.spy.stopTrace", "wintestkit.spy.resetGetterConsent", "wintestkit.resetPytestPrompt",
     ]));
@@ -467,6 +471,7 @@ describe("extension scaffold", () => {
       "starting",
       12_000,
       "launch",
+      undefined,
     );
     expect(mocks.endTransition).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
@@ -584,6 +589,50 @@ describe("extension scaffold", () => {
     expect(mocks.showError).toHaveBeenCalled();
   });
 
+  describe("starting the app as administrator", () => {
+    const start = async (status: Record<string, unknown>) => {
+      mocks.readConfig.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe", "app.startup_timeout": 12 });
+      mocks.request.mockImplementation(async (method: string) => method === "app.status" ? { pids: [], owned: false, ...status } : {});
+      const callback = mocks.registerCommand.mock.calls.find(([command]) => command === "wintestkit.launchAppAsAdministrator")?.[1];
+      await callback?.();
+      return mocks.request.mock.calls.filter(([method]) => method !== "app.status");
+    };
+    it("warns that VS Code can't read it, then gives Windows time to ask", async () => {
+      const calls = await start({ running: false, elevated: false });
+      expect(mocks.showWarning).toHaveBeenCalledWith(
+        "Start Demo as administrator?",
+        { modal: true, detail: expect.stringContaining("Windows won't let WinTestKit read the elements of Demo") },
+        "Start as administrator",
+      );
+      expect(calls).toEqual([["app.launch", { elevated: true }, 137_000]]);
+      expect(mocks.beginTransition).toHaveBeenCalledExactlyOnceWith(expect.anything(), "starting", undefined, "launch", "permission");
+    });
+    it("starts nothing when the question is dismissed", async () => {
+      mocks.showWarning.mockResolvedValueOnce(undefined);
+      expect(await start({ running: false, elevated: false })).toEqual([]);
+      expect(mocks.beginTransition).not.toHaveBeenCalled();
+    });
+    it("closes the running copy first, after one question", async () => {
+      const calls = await start({ running: true, pids: [5], elevated: false, appElevated: false });
+      expect(calls.map(([method]) => method)).toEqual(["app.close", "app.launch"]);
+      expect(mocks.showWarning).toHaveBeenCalledOnce();
+      expect(mocks.showWarning.mock.calls[0][0]).toBe("Restart Demo as administrator?");
+    });
+    it("asks nothing when VS Code is administrator itself", async () => {
+      const calls = await start({ running: false, elevated: true });
+      expect(mocks.showWarning).not.toHaveBeenCalled();
+      expect(calls).toEqual([["app.launch", { elevated: true }, 17_000]]);
+    });
+    it.each(["closeApp", "restartApp", "launchAppAsAdministrator"])("%s says that Windows doesn't let it close such an app", async (name) => {
+      mocks.readConfig.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe" });
+      mocks.request.mockImplementation(async () => ({ running: true, pids: [5], owned: true, elevated: false, appElevated: true }));
+      const callback = mocks.registerCommand.mock.calls.find(([command]) => command === "wintestkit." + name)?.[1];
+      await callback?.();
+      expect(mocks.showWarning).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^WinTestKit can't close Demo\. Demo runs as administrator/));
+      expect(mocks.request.mock.calls.every(([method]) => method === "app.status")).toBe(true);
+    });
+  });
+
   it("does not close an attached app when restart has no executable", async () => {
     mocks.readConfig.mockResolvedValue({ "app.process": "Sample.exe" });
     const callback = mocks.registerCommand.mock.calls.find(
@@ -594,7 +643,7 @@ describe("extension scaffold", () => {
     expect(mocks.showError).toHaveBeenCalledWith(
       "Couldn't restart Sample. Check the details and try again.", "Details", "Save diagnostics",
     );
-    expect(mocks.log.error).toHaveBeenCalledWith(expect.stringContaining("executable"));
+    expect(mocks.log.error).toHaveBeenCalledWith(expect.stringContaining("Choose the .exe of the app"));
     expect(mocks.refreshStatus).toHaveBeenCalledOnce();
   });
 
@@ -611,10 +660,11 @@ describe("extension scaffold", () => {
         ([registered]) => registered === `wintestkit.${command}`,
       )?.[1];
       await callback?.();
+      // Restart says that it starts again; the button names what happens.
       expect(mocks.showWarning).toHaveBeenCalledWith(
-        expect.stringContaining("will close all its windows and lose unsaved work"),
-        { modal: true },
-        "Close Demo",
+        ...(command === "closeApp"
+          ? ["Closing Demo will close all its windows and lose unsaved work. Close Demo?", { modal: true }, "Close Demo"]
+          : ["Restart Demo? Its windows close and unsaved work is lost.", { modal: true }, "Restart"]),
       );
       expect(mocks.request).not.toHaveBeenCalledWith("app.close");
     },

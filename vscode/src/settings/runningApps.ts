@@ -30,10 +30,50 @@ function row(
   };
 }
 
+/** Programs with a window that are part of Windows, or that people work in while they write tests. */
+const WORKPLACE = new Set(
+  [
+    "explorer", "TextInputHost", "ShellExperienceHost", "ShellHost", "StartMenuExperienceHost",
+    "SearchHost", "SystemSettings", "LockApp", "Taskmgr",
+    "Code", "Code - Insiders", "VSCodium", "Cursor", "Windsurf", "devenv", "pycharm64", "rider64",
+    "WindowsTerminal", "OpenConsole", "conhost", "cmd", "powershell", "powershell_ise", "pwsh", "mintty",
+  ].map((name) => name.toLowerCase() + ".exe"),
+);
+
+const heading = (label: string, rows: RunningAppItem[]): RunningAppItem[] =>
+  rows.length ? [{ label, kind: vscode.QuickPickItemKind.Separator }, ...rows] : [];
+
 /**
- * The application the settings already point at, if it is running, then applications that have
- * a window, then background processes, each under a heading. `current` holds the process names
- * the settings refer to (case-insensitive).
+ * The programs under headings, the ones a test is most likely for first: WPF and WinForms apps,
+ * other apps, then Windows' own windows with editors and terminals, then processes without a
+ * window. A backend that doesn't tell the toolkit leaves the first heading out.
+ */
+function groups(processes: RunningProcess[], icons: Record<string, string>): RunningAppItem[] {
+  const rows = (keep: (entry: RunningProcess) => boolean) =>
+    processes.filter(keep).map((entry) => row(entry, icons));
+  const workplace = (entry: RunningProcess) => WORKPLACE.has(entry.name.toLowerCase());
+  const app = (entry: RunningProcess) => Boolean(entry.windowTitle) && !workplace(entry);
+  const desktop = rows((entry) => app(entry) && Boolean(entry.framework));
+  return [
+    ...heading("WPF and WinForms apps", desktop),
+    ...heading(
+      desktop.length ? "Other apps" : "Apps",
+      rows((entry) => app(entry) && !entry.framework),
+    ),
+    ...heading(
+      "Windows, editors and terminals",
+      rows((entry) => Boolean(entry.windowTitle) && workplace(entry)),
+    ),
+    ...heading(
+      "Background processes",
+      rows((entry) => !entry.windowTitle),
+    ),
+  ];
+}
+
+/**
+ * The application the settings already point at, if it is running, then the other programs (see
+ * `groups`). `current` holds the process names the settings refer to (case-insensitive).
  */
 export function runningAppItems(
   processes: RunningProcess[],
@@ -43,27 +83,14 @@ export function runningAppItems(
   const selected = new Set(current.map((name) => name.toLowerCase()));
   const isCurrent = (entry: RunningProcess) =>
     selected.has(entry.name.toLowerCase());
-  const others = processes.filter((entry) => !isCurrent(entry));
-  const group = (
-    label: string,
-    entries: RunningProcess[],
-    isSelected = false,
-  ): RunningAppItem[] =>
-    entries.length
-      ? [
-          { label, kind: vscode.QuickPickItemKind.Separator },
-          ...entries.map((entry) => row(entry, icons, isSelected)),
-        ]
-      : [];
   return [
-    ...group("Current application", processes.filter(isCurrent), true),
-    ...group(
-      "Windows",
-      others.filter((entry) => entry.windowTitle),
+    ...heading(
+      "Current application",
+      processes.filter(isCurrent).map((entry) => row(entry, icons, true)),
     ),
-    ...group(
-      "Background processes",
-      others.filter((entry) => !entry.windowTitle),
+    ...groups(
+      processes.filter((entry) => !isCurrent(entry)),
+      icons,
     ),
   ];
 }
@@ -78,8 +105,8 @@ const sameName = (left: string, right: string): boolean => {
 
 /**
  * The rows of the companion picker: the companions already chosen (running or not) first and
- * picked, then other applications with a window, then background processes. The application
- * under test itself (`main`) is left out: it cannot be its own companion.
+ * picked, then the other programs (see `groups`). The application under test itself (`main`) is
+ * left out: it cannot be its own companion.
  */
 export function companionItems(
   processes: RunningProcess[],
@@ -111,13 +138,7 @@ export function companionItems(
           picked: true,
         };
   });
-  const group = (label: string, rows: RunningAppItem[]): RunningAppItem[] =>
-    rows.length ? [{ label, kind: vscode.QuickPickItemKind.Separator }, ...rows] : [];
-  return [
-    ...group("Companions", chosenRows),
-    ...group("Windows", others.filter((entry) => entry.windowTitle).map((entry) => row(entry, icons))),
-    ...group("Background processes", others.filter((entry) => !entry.windowTitle).map((entry) => row(entry, icons))),
-  ];
+  return [...heading("Companions", chosenRows), ...groups(others, icons)];
 }
 
 /**

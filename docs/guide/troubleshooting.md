@@ -32,16 +32,19 @@ checks marked *quick* before every run.
 |---|---|---|
 | Windows 10 1809 or later | older Windows or not Windows | Update Windows |
 | Python 3.12 or later | older Python | Install Python 3.12+ |
-| Interactive desktop session *(quick)* | running as a service or in a non-interactive session | Run from a logged-on user session; see [CI](ci.md) |
+| Desktop is available *(quick)* | running as a service or in a non-interactive session | Run from a logged-on user session; see [CI](ci.md) |
 | Desktop is unlocked *(quick)* | the workstation is locked, the screen saver or a UAC prompt is active | Unlock, keep the screen on, dismiss the prompt |
-| Local session | warns in a Remote Desktop session | Don't minimize or disconnect the RDP window; use `tscon` ([CI](ci.md#remote-desktop)) |
+| Remote Desktop | warns in a Remote Desktop session | Don't minimize or disconnect the RDP window; use `tscon` ([CI](ci.md#remote-desktop)) |
 | UI Automation is available *(quick)* | the UI Automation client can't be created | Check `comtypes` is installed and the session is interactive |
 | Display scaling | warns when monitors use different scales | Use one scale for reproducible screenshots |
 | WinTestKit configuration | a setting is wrong (fails), has no effect where it is, or there are no settings (warns) | The message names the file, the line and what to write; without settings, go to your project's folder or run `wtk init` |
 | Application executable | `app.path` doesn't exist | Fix the path or build the application |
 | Application is running | warns when it isn't | Nothing to do for `per-test`; start it for `attach` |
 | Privilege level matches the application | the application is elevated and WinTestKit isn't | Run the terminal, VS Code or the CI agent as administrator |
-| comtypes cache is writable | warns when the comtypes wrapper cache can't be written | Install into a writable virtual environment |
+| Python package files | warns when the comtypes wrapper cache can't be written | Install into a writable virtual environment |
+| Optional packages | warns when `mcp` or `playwright` is installed in a version WinTestKit can't use | Run the `pip install` command it prints |
+| Managed inspector | warns when the inspector is missing, incomplete or of another version | Install it with `pip install --pre "wintestkit[inspector]"` |
+| WPF/WinForms inspector | the inspector can't be reached in the running application | Follow the fix it prints; see the [state and error guide](managed-inspection.md#troubleshooting) |
 
 ## Element not found
 

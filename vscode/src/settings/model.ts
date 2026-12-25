@@ -1,6 +1,6 @@
 import * as path from "node:path";
 import type { PreferenceKey } from "../preferences";
-import { parseDocument, isMap, isScalar, type Document } from "yaml";
+import { parseDocument, isMap, isScalar, isSeq, type Document, type ToStringOptions } from "yaml";
 import { unreadableYaml } from "./unreadable";
 
 export type SettingsScope = "shared" | "local";
@@ -40,6 +40,12 @@ export interface SettingField {
   maximum?: number;
   /** A number Python reads as an integer, so a fraction would stop the project from loading. */
   integer?: boolean;
+  /** The page shows the number divided by this, such as bytes as MB; the files keep the whole number. */
+  scale?: number;
+  /** The values of both files count together, instead of yours replacing the one in Git. */
+  merged?: boolean;
+  /** How one line of a map is written, for its messages. */
+  line?: string;
   group?: SettingGroup;
 }
 /** A setting that means the same in both files. */
@@ -53,7 +59,7 @@ export const settingFields: SettingField[] = [
   { key: "inspector.attach_timeout", label: "Inspector attach timeout (seconds)", kind: "number", description: same("Seconds to wait for the inspector to attach, up to 10."), default: 10, minimum: 0, maximum: 10, group: "Debugging" },
   { key: "inspector.request_timeout", label: "Inspector request timeout (seconds)", kind: "number", description: same("Seconds to wait for each answer from the inspector, up to 2."), default: 2, minimum: 0, maximum: 2, group: "Debugging" },
   { key: "inspector.max_connections", label: "Inspector connections per process", kind: "number", description: same("How many VS Code windows, test runs and MCP servers can inspect the same process at once, up to 16. Lowering it disconnects nothing."), default: 4, minimum: 1, maximum: 16, integer: true, localOnly: true, group: "Debugging" },
-  { key: "inspector.redact_names", label: "Additional redacted names", kind: "list", description: same("Values are also hidden when their name contains one of these words. One per line."), default: [], group: "Debugging" },
+  { key: "inspector.redact_names", label: "Additional redacted names", kind: "list", description: { user: "Values are also hidden when their name contains one of these words. One per line. The words in Git count too.", repository: "Values are also hidden when their name contains one of these words. One per line." }, default: [], merged: true, group: "Debugging" },
   { key: "inspector.writes.allow", label: "Allowed managed writes", kind: "list", description: same("What tests may change inside the app, by exact runtime type: Namespace.Type.Property or Namespace.Type.Method(System.String,System.Int64). One per line. An empty list denies all writes; protected and redacted members are always denied."), default: [], repositoryOnly: true, group: "Debugging" },
   {
     key: "app.path",
@@ -120,6 +126,18 @@ export const settingFields: SettingField[] = [
       repository: "Set for the app when WinTestKit starts it. One NAME=value per line. Everyone with the repository can read them, so no passwords.",
     },
     default: {},
+    line: "NAME=value",
+    group: "Application",
+  },
+  {
+    key: "app.webview_debug_port",
+    label: "Web page debugging port",
+    kind: "number",
+    placeholder: same("9223"),
+    description: same("Lets tests use the web pages inside the app (WebView2). When WinTestKit starts the app, it opens this port, from 1 to 65535. Empty: no port."),
+    minimum: 1,
+    maximum: 65535,
+    integer: true,
     group: "Application",
   },
   {
@@ -211,6 +229,20 @@ export const settingFields: SettingField[] = [
     group: "Test runs",
   },
   {
+    key: "property_aliases",
+    label: "Your own property names",
+    kind: "map",
+    placeholder: same("OrderStatus=DataContext.Status"),
+    description: {
+      user: "Short names for properties in locators and checks. One name=property per line. The names in Git count too; yours wins for the same name.",
+      repository: "Short names for properties in locators and checks. One name=property per line.",
+    },
+    default: {},
+    line: "name=property",
+    merged: true,
+    group: "Test runs",
+  },
+  {
     key: "screenshots",
     label: "When to take screenshots",
     kind: "select",
@@ -293,6 +325,27 @@ export const settingFields: SettingField[] = [
     group: "Evidence",
   },
   {
+    key: "replay_max_frames",
+    label: "Longest replay (frames)",
+    kind: "number",
+    description: same("A longer test keeps its last frames, or its first ones when the whole screen is recorded. 3000 are 3 min 20 s at 15 frames per second."),
+    default: 3000,
+    minimum: 1,
+    integer: true,
+    group: "Evidence",
+  },
+  {
+    key: "replay_max_bytes",
+    label: "Largest replay (MB)",
+    kind: "number",
+    description: same("When the pictures take more space, the oldest are removed. The files keep the number in bytes."),
+    default: 104857600,
+    minimum: 1,
+    integer: true,
+    scale: 1048576,
+    group: "Evidence",
+  },
+  {
     key: "report_dir",
     label: "Report directory",
     kind: "string",
@@ -355,34 +408,6 @@ export const settingFields: SettingField[] = [
   { key: "reports.openOnFailure", preference: "reports.openOnFailure", label: "Open report on failure", kind: "boolean", default: true, group: "Reporting", description: same("Open the HTML report in the editor when a run has failures. Off shows a notification instead. Saved in VS Code for you, not in project files.") },
   { key: "run.extraArgs", preference: "run.extraArgs", label: "Additional run arguments", kind: "list", default: [], group: "Advanced", description: same("Passed to wtk run when you run tests from VS Code, for example -x. One per line. --report, --no-report, --no-html and --events are not allowed. Saved in VS Code for you, not in project files.") },
 ];
-
-/**
- * Settings the Python loader reads that have no control on this page. They are checked like Python
- * checks them and kept as written, so a file that uses them still opens and saves.
- */
-const preservedSettings: Record<string, { description: string; problem: (key: string, entry: unknown) => string | undefined }> = {
-  "app.elevated": {
-    description: "Start the application with administrator rights.",
-    problem: (key, entry) => (typeof entry === "boolean" ? undefined : wrongValue(key, entry, "Use true or false.")),
-  },
-  "app.webview_debug_port": {
-    description: "Port for testing the application's WebView2 content.",
-    problem: (key, entry) => wholeNumber(key, entry, 1, 65535),
-  },
-  property_aliases: {
-    description: "Your own names for properties in locators and checks.",
-    problem: (key, entry) => {
-      if (!isMapping(entry)) return wrongValue(key, entry, "Use lines of alias: property name.");
-      const wrong = Object.entries(entry).find(([alias, target]) => !alias.length || typeof target !== "string");
-      return wrong && `In ${key}, ${shown(wrong[0])}: ${shown(wrong[1])} isn't an alias with a property name.`;
-    },
-  },
-  replay_max_frames: { description: "The most frames a test replay keeps.", problem: (key, entry) => wholeNumber(key, entry, 1) },
-  replay_max_bytes: { description: "The most disk space a test replay uses, in bytes.", problem: (key, entry) => wholeNumber(key, entry, 1) },
-};
-
-/** The settings that can only be written in the files, with what each one does. */
-export const yamlOnlySettings = Object.entries(preservedSettings).map(([key, { description }]) => ({ key, description }));
 
 export interface SettingSection {
   group: SettingGroup;
@@ -532,6 +557,11 @@ function fieldProblem(field: SettingField, entry: unknown): string | undefined {
       return file === undefined ? undefined : wrongValue(key, file, "Use program names such as Helper.exe, not paths.");
     }
     case "map": {
+      if (key === "property_aliases") {
+        if (!isMapping(entry)) return wrong("Use lines of alias: property name.");
+        const alias = Object.entries(entry).find(([name, target]) => !name.length || typeof target !== "string");
+        return alias && `In ${key}, ${shown(alias[0])}: ${shown(alias[1])} isn't an alias with a property name.`;
+      }
       // A value can be a secret, so a message only gives the name.
       if (!isMapping(entry)) return `${key} isn't valid. Put lines of NAME: 'value' below it.`;
       const text = Object.entries(entry).find(([, value]) => typeof value !== "string");
@@ -558,7 +588,7 @@ function likeness(left: string, right: string): number {
 }
 
 function unknownSetting(key: string): string {
-  const known = [...settingFields.filter((field) => !field.preference).map((field) => field.key), ...Object.keys(preservedSettings)];
+  const known = settingFields.filter((field) => !field.preference).map((field) => field.key);
   const wanted = key.toLowerCase().replace(/-/g, "_");
   const last = (name: string) => name.slice(name.lastIndexOf(".") + 1);
   // The right name in the wrong group, or else the name that is nearly the same.
@@ -588,7 +618,6 @@ export function settingProblems(config: Record<string, unknown>): SettingProblem
     if (groups.includes(key)) continue;
     const field = settingFields.find((candidate) => candidate.key === key && !candidate.preference);
     if (key === "inspector.writes") add(key, wrongValue(key, entry, "Put only the list allow below it."));
-    else if (preservedSettings[key]) add(key, preservedSettings[key].problem(key, entry));
     else if (field) add(key, fieldProblem(field, entry));
     else add(key, unknownSetting(key), true);
   }
@@ -604,6 +633,62 @@ export function validateSettings(
   if (problem) throw new SettingValidationError(problem.key, problem.message);
 }
 
+/** How the file is written, so that new lines look like the ones around them. */
+function writingStyle(source: string): ToStringOptions {
+  const indent = /^( +)[^\s#-]/m.exec(source)?.[1].length ?? 2;
+  return {
+    lineWidth: 0,
+    indent,
+    indentSeq: !/^( *)[^\s#-][^\n]*:[ \t]*\n\1- /m.test(source),
+    flowCollectionPadding: !/[:-] +(?:\[[^\s\]]|\{[^\s}])/.test(source),
+  };
+}
+
+/** The file's text. A bare `replay: on`, which parseSettings reads as the mode, stays bare. */
+function writeDocument(document: Document, style: ToStringOptions): string {
+  const replay = document.get("replay", true);
+  if (!isScalar(replay) || replay.type !== "PLAIN" || replay.value !== replay.source?.toLowerCase() || !/^(?:on|off)$/.test(String(replay.value)))
+    return document.toString(style);
+  const mode = replay.value;
+  replay.value = mode === "on";
+  try {
+    return document.toString(style);
+  } finally {
+    replay.value = mode;
+  }
+}
+
+/**
+ * Puts the changed lines into `source` and leaves every other line as it is. `before` and `after` are the
+ * same file written by the YAML library, without and with the change: it writes spaces and blank lines its
+ * own way, which would otherwise change lines that have nothing to do with the setting.
+ */
+function changedLinesOnly(source: string, before: string, after: string): string | undefined {
+  const bare = (text: string) => text.replace(/\s+/g, "");
+  if (bare(source) !== bare(before)) return undefined;
+  const old = before.split("\n");
+  const now = after.split("\n");
+  let top = 0;
+  while (top < old.length && top < now.length && old[top] === now[top]) top++;
+  let bottom = 0;
+  while (bottom < old.length - top && bottom < now.length - top && old[old.length - 1 - bottom] === now[now.length - 1 - bottom]) bottom++;
+  const lines = source.split("\n");
+  /** The line of `source` where line `index` of `before` starts. */
+  const line = (index: number): number | undefined => {
+    let left = bare(old.slice(0, index).join("\n")).length;
+    let at = 0;
+    while (left > 0) left -= bare(lines[at++]).length;
+    if (left < 0) return undefined;
+    if (index > 0 && !old[index - 1].trim()) while (at < lines.length - 1 && !lines[at].trim()) at++;
+    return at;
+  };
+  const start = line(top);
+  const end = line(old.length - bottom);
+  if (start === undefined || end === undefined || end < start) return undefined;
+  return [...lines.slice(0, start), ...now.slice(top, now.length - bottom), ...lines.slice(end)].join("\n");
+}
+
+/** Changes one setting in the text of a YAML file. The other lines, comments and line ends stay as they are. */
 export function updateSetting(
   source: string,
   scope: SettingsScope,
@@ -616,15 +701,30 @@ export function updateSetting(
     throw new Error("This setting is yours only: it can't be kept in Git.");
   if (scope === "local" && field.repositoryOnly)
     throw new Error("This setting is kept in Git only, for everyone.");
-  const document: Document = parseSettings(source, false);
+  const crlf = source.includes("\r\n");
+  const text = crlf ? source.replaceAll("\r\n", "\n") : source;
+  const document: Document = parseSettings(text, false);
+  const style = writingStyle(text);
+  const before = writeDocument(document, style);
   if (document.contents === null) document.contents = document.createNode({});
+  // An empty file holds `{}`: the first setting starts a list of lines, not a line of JSON.
+  if (isMap(document.contents) && !document.contents.items.length) document.contents.flow = false;
   const parent = key.split(".")[0];
   if (!remove && key.includes(".") && !document.has(parent))
     document.set(parent, document.createNode({}));
   if (!remove && key === "inspector.writes.allow" && !document.hasIn(["inspector", "writes"]))
     document.setIn(["inspector", "writes"], document.createNode({}));
   if (remove) document.deleteIn(key.split("."));
-  else document.setIn(key.split("."), value);
+  else {
+    const old = document.getIn(key.split("."), true);
+    document.setIn(key.split("."), value);
+    // A list written as [a, b] stays that way.
+    const list = isSeq(old) && old.flow ? document.createNode(value) : undefined;
+    if (isSeq(list)) {
+      list.flow = true;
+      document.setIn(key.split("."), list);
+    }
+  }
   const writes = document.getIn(["inspector", "writes"], true);
   if (isMap(writes) && writes.items.length === 0)
     document.deleteIn(["inspector", "writes"]);
@@ -635,8 +735,16 @@ export function updateSetting(
     document.delete("app");
   if (isMap(document.get("inspector", true)) && (document.get("inspector", true) as { items: unknown[] }).items.length === 0)
     document.delete("inspector");
+  const settings = document.toJS({ maxAliasCount: 50 });
   // Another setting that is wrong doesn't stop this one from being corrected.
-  const problem = settingProblems(document.toJS({ maxAliasCount: 50 })).find((candidate) => candidate.key === key);
+  const problem = settingProblems(settings).find((candidate) => candidate.key === key);
   if (problem) throw new SettingValidationError(key, problem.message);
-  return document.toString();
+  const after = writeDocument(document, style);
+  let result = changedLinesOnly(text, before, after) ?? after;
+  try {
+    if (JSON.stringify(parseSettings(result, false).toJS({ maxAliasCount: 50 })) !== JSON.stringify(settings)) result = after;
+  } catch {
+    result = after;
+  }
+  return crlf ? result.replaceAll("\n", "\r\n") : result;
 }

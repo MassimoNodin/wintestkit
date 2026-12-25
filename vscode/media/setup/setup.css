@@ -114,6 +114,16 @@ p {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+/* While WinTestKit is off: what it is and what the button below does. */
+.intro {
+    display: grid;
+    gap: 6px;
+    padding: 12px 12px 2px;
+    line-height: 1.45;
+}
+.intro p + p {
+    color: var(--muted);
+}
 #tiles {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));

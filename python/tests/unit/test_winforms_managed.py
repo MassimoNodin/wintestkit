@@ -209,7 +209,7 @@ def test_get_on_a_plain_window_or_the_uia_backend_is_still_refused(tmp_path: Pat
     with pytest.raises(InvalidLocatorError, match=r"requires the WPF backend.*WinForms window"):
         read_property(plain, "clr:SeriesCount")
     runtime.set_config(load_config(tmp_path, {"backend": "uia"}))
-    with pytest.raises(InvalidLocatorError, match="requires the WPF backend"):
+    with pytest.raises(InvalidLocatorError, match="because backend is set to uia"):
         read_property(winforms_element(), "clr:SeriesCount")
 
 

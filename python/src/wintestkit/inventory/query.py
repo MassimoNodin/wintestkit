@@ -742,13 +742,20 @@ class Why:
         return data
 
 
-def _matches(needle: _Needle, fields: Iterable[_Field], filter_name: str | None) -> list[Why]:
-    """Every field that matches, best first (ties keep the order the fields were given)."""
+def _matches(
+    needle: _Needle, fields: Iterable[_Field], filter_name: str | None, *, whole: bool = False
+) -> list[Why]:
+    """Every field that matches, best first (ties keep the order the fields were given).
+
+    ``whole`` keeps only values that are the needle, or a pattern that matches it.
+    """
     found: list[Why] = []
     seen: set[tuple[str, str]] = set()
     for item in fields:
         hit = _match(needle, item.value, regex=item.regex)
         if hit is None or (item.field, item.value) in seen:
+            continue
+        if whole and hit[1] not in ("exact", "pattern"):
             continue
         seen.add((item.field, item.value))
         found.append(
@@ -880,7 +887,8 @@ class FindQuery:
 
     ``text`` searches names, paths, qualified targets, automation ids, names and labels in literal
     locators and summaries; the other filters narrow the result and all of them must hold.
-    ``automation_id`` and ``name`` match the literal ``AutomationId`` / ``Name`` of selectors,
+    ``automation_id`` matches the whole literal ``AutomationId`` of selectors and ``name`` words
+    or parts of their ``Name``;
     ``type`` is the element type (``Button``, case-insensitive, exact). ``page`` and ``component``
     take the same targets as ``describe`` and constrain the bindings (accessible paths) returned
     to that page or to what is reached through that component. ``kinds`` limits the kind of hit
@@ -1097,7 +1105,8 @@ class _Finder:
             ):
                 if needle is None:
                     continue
-                found = _matches(needle, self.property_fields(definition, bindings, prop), name)
+                fields = self.property_fields(definition, bindings, prop)
+                found = _matches(needle, fields, name, whole=prop == "automationId")
                 if not found:
                     return None
                 why.append(found[0])
@@ -1535,6 +1544,7 @@ def find_document(inventory: Inventory, query: FindQuery) -> dict[str, Any]:
                     finder.automation_id,
                     finder.property_fields(definition, bindings, "automationId"),
                     "automation-id",
+                    whole=True,
                 )
             ):
                 continue

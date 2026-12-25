@@ -449,11 +449,11 @@ def test_ranking_is_exact_then_token_then_substring_with_stable_ties(
     ]
     assert document["results"][3]["why"][0]["field"] == "locator.automationId"
     assert document["results"][3]["why"][0]["value"] == "OkAgain"
-    # An exact property filter ranks like an exact name; a partial one is a weaker match.
+    # An AutomationId given as a filter is the whole one.
     _, document = run_json(capsys, tmp_path, "find", "--automation-id", "OkAgain")
     assert [(h["name"], h["match"]) for h in document["results"]] == [("again", "exact")]
     _, document = run_json(capsys, tmp_path, "find", "--automation-id", "Ok")
-    assert [(h["name"], h["match"]) for h in document["results"]] == [("again", "token")]
+    assert document["results"] == []
 
 
 def test_filters_compose_with_and(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -920,3 +920,20 @@ class Home(Page):
     assert len([d for d in doc["diagnostics"] if d["code"] == "dynamic-locator"]) == 1
     _, doc = run_json(capsys, tmp_path, "find", "--name", "first")
     assert doc["status"] == "partial" and not doc["results"]
+
+
+def test_a_list_cut_by_the_limit_is_not_called_incomplete(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    buttons = "\n".join(f'    b{i} = Button("AutomationId", "p{i}_i{9 - i}")' for i in range(9))
+    write_project(
+        tmp_path,
+        {"pages/many.py": f"from wintestkit import Button, Page\n\nclass Many(Page):\n{buttons}\n"},
+    )
+    code, out, _ = run(capsys, tmp_path, "find", "--type", "Button", "--limit", "2")
+    assert code == 0 and out.startswith("9 matches")
+    assert "Showing the first 2 of 9 matches. Use --limit to see more" in out
+    assert "Incomplete" not in out
+    # p7_i2 has the same words as p2_i7, but it is another AutomationId.
+    code, out, _ = run(capsys, tmp_path, "find", "--automation-id", "P7_i2")
+    assert out.startswith("1 match") and "b7" in out

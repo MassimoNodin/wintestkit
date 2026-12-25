@@ -8,6 +8,7 @@ import pytest
 
 from wintestkit import runtime
 from wintestkit.app import App
+from wintestkit.uia import win32
 
 PROJECT_TOML = """
 [tool.wintestkit]
@@ -251,6 +252,87 @@ def test_marker_overrides_launch_mode_and_timeout(
     )
     pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=2)
     assert fake_apps == ["attach FakeApp.exe", "launch 1 FakeApp.exe", "close launched-1"]
+
+
+ELEVATED_TESTS = """
+import pytest
+
+pytestmark = pytest.mark.wtk(elevated=True)
+
+@pytest.mark.wtk(timeout=2)
+def test_as_administrator(app): pass
+
+@pytest.mark.wtk(elevated=False)
+def test_as_usual(app): pass
+"""
+
+
+def test_marker_starts_the_app_as_administrator(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, fake_apps: list[str]
+) -> None:
+    started: list[bool] = []
+    launch: Any = App.launch
+
+    def noted(cls: type[App], path: Any, **kwargs: Any) -> App:
+        started.append(kwargs["elevated"])
+        return launch(path, **kwargs)
+
+    monkeypatch.setattr(App, "launch", classmethod(noted))
+    monkeypatch.setattr(win32, "current_process_is_elevated", lambda: True)
+    project(pytester, tests=ELEVATED_TESTS)
+    # A test's own marker adds to the one of its file, and comes first.
+    pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=2)
+    assert started == [True, False]
+
+
+def test_a_test_that_needs_administrator_rights_says_so_before_it_starts_the_app(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, fake_apps: list[str]
+) -> None:
+    monkeypatch.setattr(win32, "current_process_is_elevated", lambda: False)
+    project(pytester, tests=ELEVATED_TESTS)
+    result = pytester.runpytest("-p", "no:cacheprovider")
+    result.assert_outcomes(passed=1, errors=1)
+    assert (
+        "This test needs FakeApp as administrator, so the test run has to be administrator too. "
+        "Start VS Code or the terminal as administrator and run it again."
+    ) in result.stdout.str()
+    result.stdout.no_fnmatch_line("*pytest_plugin.py*")
+    assert fake_apps == ["launch 1 FakeApp.exe", "close launched-1"]
+
+
+@pytest.mark.parametrize(("rights", "passes"), [(True, True), (False, False), (None, True)])
+def test_a_running_app_needs_the_administrator_rights_too(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_apps: list[str],
+    rights: bool | None,
+    passes: bool,
+) -> None:
+    monkeypatch.setattr(win32, "current_process_is_elevated", lambda: True)
+    monkeypatch.setattr(win32, "process_is_elevated", lambda pid: rights)
+    monkeypatch.setattr(FakeApp, "pids", [5], raising=False)
+    project(
+        pytester,
+        launch="attach",
+        tests="import pytest\n@pytest.mark.wtk(elevated=True)\ndef test_one(app): pass",
+    )
+    result = pytester.runpytest("-p", "no:cacheprovider")
+    result.assert_outcomes(passed=int(passes), errors=int(not passes))
+    said = "it is already open without those rights. Close it and run the test again."
+    assert (said in result.stdout.str()) is not passes
+
+
+def test_the_markers_elevated_is_true_or_false(
+    pytester: pytest.Pytester, fake_apps: list[str]
+) -> None:
+    project(
+        pytester,
+        tests="import pytest\n@pytest.mark.wtk(elevated='yes')\ndef test_one(app): pass",
+    )
+    result = pytester.runpytest("-p", "no:cacheprovider")
+    result.assert_outcomes(errors=1)
+    assert 'elevated must be True or False, not "yes"' in result.stdout.str()
+    assert fake_apps == []
 
 
 def test_marker_overrides_actionability_for_one_test(
@@ -597,7 +679,7 @@ def test_existing_app_is_attached_until_closed_then_fresh_app_is_owned(
     steps: list[str] = []
     runtime.add_step_listener(lambda record: steps.append(record.action))
     pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=3)
-    assert steps.count("app.start") == 3
+    assert (steps.count("app.attach"), steps.count("app.start")) == (2, 1)
     assert fake_apps == ["close existing", "launch 1 FakeApp.exe", "close launched-1"]
 
 
@@ -807,6 +889,57 @@ def test_a_test_that_runs_again_is_one_test_with_its_attempts(
     assert ends == ["test_rerun", "test_end", "test_rerun", "test_rerun", "test_end", "test_end"]
 
 
+def _parallel(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, *args: str) -> Any:
+    """A run with ``pytest -n 2``, which must not notice the pytest that runs these tests."""
+    pytest.importorskip("xdist")
+    for name in ("PYTEST_XDIST_WORKER", "PYTEST_XDIST_WORKER_COUNT", "PYTEST_ADDOPTS"):
+        monkeypatch.delenv(name, raising=False)
+    pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2", *args)
+    return _results(pytester)
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_a_parallel_run_keeps_every_attempt(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, older: bool
+) -> None:
+    pytester.makepyprojecttoml("[tool.wintestkit]\n")
+    pytester.makeconftest(RERUNS.format(older=older))
+    pytester.makepyfile(
+        test_ui="""
+        from wintestkit import step
+        tries = []
+        def test_flaky():
+            tries.append(1)
+            with step(f"try {len(tries)}"):
+                assert len(tries) == 3, f"not yet {len(tries)}"
+        def test_good(): pass
+        """
+    )
+    results = _parallel(pytester, monkeypatch)
+    assert results["collected"] == results["summary"]["total"] == 2
+    tests = {test["name"]: test for test in results["tests"]}
+    flaky = tests["test_flaky"]
+    assert flaky["outcome"] == "passed" and "attempts" not in tests["test_good"]
+    messages = [attempt["message"].splitlines()[0] for attempt in flaky["attempts"]]
+    assert messages == ["not yet 1", "not yet 2"]
+    steps = [[step["target"] for step in test["steps"]] for test in (*flaky["attempts"], flaky)]
+    assert steps == [["try 1"], ["try 2"], ["try 3"]]
+
+
+def test_a_parallel_run_says_that_it_is_not_complete(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytester.makepyprojecttoml("[tool.wintestkit]\n")
+    pytester.makepyfile(
+        test_ui="def test_one(): pass\ndef test_two(): pass",
+        test_broken="import nosuchmodule",
+    )
+    results = _parallel(pytester, monkeypatch, "--continue-on-collection-errors")
+    assert results["collected"] == 2 and results["exitCode"]
+    (error,) = results["collectErrors"]
+    assert "nosuchmodule" in error["message"]
+
+
 def test_the_first_test_replaces_the_last_report(
     pytester: pytest.Pytester, fake_apps: list[str]
 ) -> None:
@@ -875,6 +1008,134 @@ def test_a_failing_fixture_has_the_evidence_of_its_app(
     assert result.stdout.str().count("artifacts: ") == 2
 
 
+def results(pytester: pytest.Pytester) -> dict[str, Any]:
+    saved = pytester.path / "wtk-report" / "results.json"
+    return json.loads(saved.read_text(encoding="utf-8"))
+
+
+def test_a_failure_in_an_app_that_was_already_open_says_so(
+    pytester: pytest.Pytester, fake_apps: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit.uia import win32
+
+    monkeypatch.setattr(win32, "pids_by_name", lambda name: [42])
+    project(pytester, tests="def test_ok(app): pass\ndef test_bad(app): assert app is None")
+    result = pytester.runpytest("-p", "no:cacheprovider")
+    result.assert_outcomes(passed=1, failed=1)
+    notice = "This test used a copy of FakeApp that was already open. Close it first, or set"
+    assert result.stdout.str().count(notice) == 1  # only at the test that failed
+    for test in results(pytester)["tests"]:
+        step = test["steps"][0]
+        assert (step["action"], step["args"]) == ("app.attach", {"already_open": True})
+
+
+@pytest.mark.parametrize(
+    ("marker", "message"),
+    [
+        ('timeout="long"', 'The wtk marker\'s timeout must be a number of seconds, not "long".'),
+        ("timeout=-1", "The wtk marker's timeout must be a number of seconds, not -1."),
+        (
+            'launch="per-session"',
+            'The wtk marker has launch="per-session", which doesn\'t exist. '
+            'Use launch="per-test" or launch="attach".',
+        ),
+    ],
+)
+def test_wrong_marker_values_are_explained_without_a_traceback(
+    pytester: pytest.Pytester, fake_apps: list[str], marker: str, message: str
+) -> None:
+    project(
+        pytester,
+        tests=f"import pytest\n@pytest.mark.wtk({marker})\ndef test_one(app): pass",
+    )
+    result = pytester.runpytest("-p", "no:cacheprovider")
+    result.assert_outcomes(errors=1)
+    output = result.stdout.str()
+    assert f"E       {message}" in output
+    assert "pytest_plugin.py" not in output and "ValueError" not in output
+
+
+def test_a_crashed_app_leaves_one_line_and_no_python_files_in_the_output(
+    pytester: pytest.Pytester, fake_apps: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    project(
+        pytester,
+        tests="""
+        import contextlib
+
+        from wintestkit.errors import AppNotRunningError
+
+        @contextlib.contextmanager
+        def budget():
+            yield
+
+        @budget()
+        def look(app):
+            app.running = False
+            raise AppNotRunningError("FakeApp is not running.")
+
+        def test_crash(app):
+            look(app)
+        """,
+    )
+    result = pytester.runpytest("-p", "no:cacheprovider")
+    result.assert_outcomes(failed=1)
+    output = result.stdout.str()
+    assert "in test_crash" in output and "contextlib.py" not in output
+    assert "The app had closed, so there is no picture of the failure." in output
+    assert "could not capture" not in output + caplog.text
+
+
+def test_parallel_runs_have_a_complete_report(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``pytest -n``: the tests run in other processes and the main one writes the report."""
+    pytest.importorskip("xdist")
+    for name in ("PYTEST_XDIST_WORKER", "PYTEST_XDIST_WORKER_COUNT", "PYTEST_ADDOPTS"):
+        monkeypatch.delenv(name, raising=False)
+    project(
+        pytester,
+        tests="""
+        import os
+
+        import pytest
+
+        import wintestkit
+
+        @pytest.mark.parametrize("number", range(4))
+        def test_pass(number):
+            with wintestkit.step(f"step {number}"):
+                print("hello", number)
+
+        def test_fail():
+            assert 1 == 2
+
+        def test_skip():
+            pytest.skip("not today")
+
+        def test_exit():
+            os._exit(3)
+        """,
+    )
+    events = pytester.path / "events.ndjson"
+    pytester.runpytest_subprocess("-p", "no:cacheprovider", "-n", "2", "--wtk-events", str(events))
+    found = results(pytester)
+    tests = {test["name"]: test for test in found["tests"]}
+    assert found["summary"]["total"] == len(found["tests"]) == 7
+    assert {name: test["outcome"] for name, test in tests.items()} == {
+        **{f"test_pass[{number}]": "passed" for number in range(4)},
+        "test_fail": "failed",
+        "test_skip": "skipped",
+        "test_exit": "failed",
+    }
+    assert tests["test_pass[2]"]["steps"][0]["target"] == "step 2"
+    assert "hello 2" in tests["test_pass[2]"]["stdout"]
+    assert tests["test_fail"]["location"]["line"] > 0
+    assert "crashed" in tests["test_exit"]["message"]
+    kinds = [json.loads(line)["event"] for line in events.read_text("utf-8").splitlines()]
+    assert kinds.count("session_start") == 1 and kinds.count("test_end") == 7
+
+
 def test_a_secret_is_in_no_file_of_the_report_and_not_in_the_output(
     pytester: pytest.Pytester, fake_apps: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -910,3 +1171,22 @@ def test_a_secret_is_in_no_file_of_the_report_and_not_in_the_output(
     assert {"results.json", "events.jsonl"} <= {p.name for p in files}
     for path in files:
         assert b"s3cret" not in path.read_bytes(), path
+
+
+def test_a_parallel_run_hides_a_secret_that_was_used_before_it_was_typed(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytester.makepyprojecttoml("[tool.wintestkit]\n")
+    pytester.makepyfile(
+        test_ui="""
+        from wintestkit import hidden_text, step
+
+        def test_login():
+            token = "s3cret" + " token"
+            with step(f"look up {token}"):
+                pass
+            hidden_text.hide(token)
+        """
+    )
+    (test,) = _parallel(pytester, monkeypatch)["tests"]
+    assert [each["target"] for each in test["steps"]] == ["look up ***"]

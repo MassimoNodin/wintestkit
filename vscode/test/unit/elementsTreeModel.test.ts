@@ -69,6 +69,21 @@ describe("Elements tree model", () => {
     expect(tree[0].children[1].children[0].label).toBe("child");
     expect(tree[0].children[1].children[0].qualname).toBe("Main.child");
   });
+  it("lists the values of a locator for the search, without those of rows above it", () => {
+    const child = element("child", 4, "group");
+    child.locator = {
+      automationId: "Save_1", name: { regex: "^Save", flags: "i" }, index: 2, where: { IsEnabled: true, "clr:Text": { asText: "12" } },
+      within: { automationId: "Group_1" }, window: { title: "Demo" }, has: { className: "Icon" },
+      anyOf: [{ name: "Store" }, { name: "Keep" }],
+    };
+    const inline = element("inline", 5);
+    inline.locator = { name: "Ok", within: { automationId: "Panel_1" } };
+    const window = { ...element("window", 1), kind: "window" as const, locator: { window: { title: "Demo", process: "demo.exe" } } };
+    const [main] = buildTree([discovery([window, element("group", 3), child, inline])]);
+    expect(main.children[0].search).toEqual(["Demo"]);
+    expect(main.children[1].children[0].search).toEqual(["Save_1", "^Save", "12", "Icon", "Store", "Keep"]);
+    expect(main.children[2].search).toEqual(["Ok", "Panel_1"]);
+  });
   it("shows the type of typed elements but not of plain ones", () => {
     const tree = buildTree([
       discovery([

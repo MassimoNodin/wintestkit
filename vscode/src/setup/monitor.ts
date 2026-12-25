@@ -164,6 +164,7 @@ export class SetupMonitor implements vscode.Disposable {
       extra: this.extra,
       closed: this.closed,
       installing: this.installer.busy,
+      checkingInstall: this.installer.checking,
       installError: this.installer.error,
       creatingVenv: this.installer.creatingVenv,
       launchMode: this.project() ? effectiveRunMode(this.project()!.root, this.config.launch) : "per-test",
@@ -236,6 +237,12 @@ export class SetupMonitor implements vscode.Disposable {
       }
     });
     return this.checking;
+  }
+
+  /** Runs the checks from the start, after one that is running now: that one may have looked too early. */
+  async checkAgainNow(): Promise<void> {
+    await this.checking;
+    await this.check();
   }
 
   private async run(): Promise<void> {

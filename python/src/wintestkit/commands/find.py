@@ -27,7 +27,8 @@ many are listed, the count is always given) and the code that already uses it.
 --page and --component constrain the paths returned, not only the hits: --page FILE::Page keeps
 only paths of that page, --component FILE::Component keeps only paths reached through that
 component. Both take the same targets as 'wtk describe'; a malformed or ambiguous target exits with
-status 2. --automation-id, --name and --type match selectors only. --kind (repeatable) limits the
+status 2. --automation-id, --name and --type match selectors only; --automation-id is the whole
+AutomationId, while TEXT also finds a part of one. --kind (repeatable) limits the
 kind of hit; --intent is shorthand for --kind intent (methods).
 
 Exit status: 0 when the search ran, including no hits (status "empty" with --json); 2 for a usage
@@ -49,7 +50,9 @@ def add_parser(subparsers: Any) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("text", nargs="?", default="", metavar="TEXT", help="what to search for")
-    parser.add_argument("--automation-id", metavar="ID", help="selectors with this AutomationId")
+    parser.add_argument(
+        "--automation-id", metavar="ID", help="selectors with exactly this AutomationId"
+    )
     parser.add_argument("--name", metavar="NAME", help="selectors with this Name (label)")
     parser.add_argument("--type", metavar="TYPE", help="selectors of this element type (Button)")
     parser.add_argument("--page", metavar="TARGET", help="only paths of this page")
@@ -166,8 +169,7 @@ def format_text(document: Mapping[str, Any]) -> str:
                 "or files could not be read."
             )
     else:
-        shown = f"{len(hits)} of {total}" if total > len(hits) else str(total)
-        lines.append(f"{shown} match{'es' if total != 1 else ''}")
+        lines.append(f"{total} match{'es' if total != 1 else ''}")
     for number, hit in enumerate(hits, 1):
         lines.append(f"{number:>3}. {hit['kind']}  {_headline(hit)}")
         definition = hit["definition"]
@@ -187,13 +189,16 @@ def format_text(document: Mapping[str, Any]) -> str:
         used = callers_text(hit["callers"], hit["callerCount"])
         if used:
             lines.append(f"       {used}")
-    truncated = document.get("truncated")
-    if truncated:
+    cut = total > len(hits)
+    if cut:
         lines.append(
-            f"Showing {len(hits)} of {total}. Raise --limit or narrow the search with "
-            "--page, --component or --kind."
+            f"Showing the first {len(hits)} of {total} matches. Use --limit to see more, or "
+            "narrow the search with --page, --component or --kind."
         )
-    notes = notes_text(document)
+    # A list that only the limit cut isn't an incomplete search: the project was read in full.
+    # Whatever else is missing has a diagnostic of its own.
+    important = any(entry["severity"] != "info" for entry in document["diagnostics"])
+    notes = notes_text(document) if important or not cut else []
     if notes:
         lines.append("Notes")
         lines.extend(f"  {line}" if not line.startswith("  ") else line for line in notes)

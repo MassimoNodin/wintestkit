@@ -75,9 +75,9 @@ describe("pinned capture preview", () => {
     expect((client.get("capture-chevron") as unknown as { className: string }).className).toBe("codicon codicon-chevron-down");
     expect(client.get("capture-empty").textContent).toBe("");
     client.select("submit");
-    client.respond({ message: "Preview not saved: element contains a password field" });
+    client.respond({ message: "The picture wasn't saved: element contains a password field" });
     expect(client.get("capture-summary").textContent).toBe("no saved picture");
-    expect(client.get("capture-message").textContent).toContain("Preview not saved:");
+    expect(client.get("capture-empty").textContent).toContain("The picture wasn't saved:");
     expect(client.get("capture-body").hidden).toBe(false);
     expect(client.state()).toEqual({ other: 42, capturePreviewOpen: true });
     const restored = boot(client.state());
@@ -99,8 +99,9 @@ describe("pinned capture preview", () => {
     client.select("submit");
     expect(client.get("capture-empty").textContent).toContain("Loading");
     expect(client.get("capture-name").textContent).toBe("Main.submit");
-    client.respond({ message: "No saved element capture." });
-    expect(client.get("capture-empty").textContent).toContain("No saved check image for this element");
+    client.respond({ message: "Not found at the last check (just now), so there is no picture." });
+    expect(client.get("capture-empty").textContent).toBe("Not found at the last check (just now), so there is no picture.");
+    expect(client.get("capture-message").textContent).toBe("");
     expect(client.get("capture-image").hidden).toBe(true);
     expect(client.get("capture-element").disabled).toBe(true);
     expect(client.get("capture-context").disabled).toBe(true);
@@ -155,7 +156,7 @@ describe("pinned capture preview", () => {
     client.get("capture-open").emit("click");
     expect(client.posts).toHaveLength(1);
     client.respond();
-    expect(client.get("capture-empty").textContent).toContain("No saved check image");
+    expect(client.get("capture-empty").textContent).toBe("No picture yet. Run Check exists to take one.");
     client.respond(saved);
     client.get("capture-image").emit("error");
     expect(client.get("capture-empty").textContent).toContain("Saved image unavailable");
@@ -184,8 +185,8 @@ describe("pinned capture preview", () => {
   it("shows why a window or collection preview was not saved", () => {
     const client = boot();
     client.select("rows");
-    client.respond({ message: "Preview not saved: element contains a password field" });
-    expect(client.get("capture-message").textContent).toBe("Preview not saved: element contains a password field");
+    client.respond({ message: "The picture wasn't saved: element contains a password field" });
+    expect(client.get("capture-empty").textContent).toBe("The picture wasn't saved: element contains a password field");
     expect(client.get("capture-image").hidden).toBe(true);
     expect(client.get("capture-open").disabled).toBe(true);
   });

@@ -12,7 +12,7 @@ export const CAPTURE_PREVIEW_MARKUP = `
   <div id="capture-name" hidden></div>
   <div id="capture-frame">
     <img id="capture-image" alt="Saved preview of the selected element" hidden>
-    <p id="capture-empty">Select an element to see the preview from the last time it was checked.</p>
+    <p id="capture-empty" role="status">Select an element to see the preview from the last time it was checked.</p>
   </div>
   <p id="capture-message" role="status" aria-live="polite"></p>
   </div>
@@ -134,8 +134,11 @@ export const CAPTURE_PREVIEW_SCRIPT = `
       if (selection) window.vscodeApi.postMessage({ type: "capturePreview", id: selection.id, requestId });
     } else if (message?.type === "capturePreview" && selection && message.id === selection.id && message.requestId === requestId) {
       capture = message.capture;
-      status.textContent = typeof capture?.message === "string" ? capture.message : "";
-      empty.textContent = "No saved check image for this element. Run Check exists to save a preview.";
+      const note = typeof capture?.message === "string" ? capture.message : "";
+      const pictured = validImage(capture?.image) || validImage(capture?.contextImage);
+      // Without a picture, the reason takes its place.
+      status.textContent = pictured ? note : "";
+      empty.textContent = (!pictured && note) || "No picture yet. Run Check exists to take one.";
       if (!validImage(mode === "element" ? capture?.image : capture?.contextImage)) {
         if (validImage(capture?.image)) mode = "element";
         else if (validImage(capture?.contextImage)) mode = "window";

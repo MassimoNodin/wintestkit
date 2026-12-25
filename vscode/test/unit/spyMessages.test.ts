@@ -44,6 +44,7 @@ describe("Spy message contract", () => {
       showOtherApps: true,
     });
     expect(parseSpyRequest({ type: "chooseApp" })).toEqual({ type: "chooseApp" });
+    expect(parseSpyRequest({ type: "openSpy", x: 1 })).toEqual({ type: "openSpy" });
     expect(parseSpyRequest({ type: "openGettingStarted" })).toBeUndefined();
     expect(parseSpyRequest({ type: "ready", showOtherApps: "yes" })).toEqual({
       type: "ready",

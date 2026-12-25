@@ -113,6 +113,27 @@ class ElementNotFoundError(LocatorError):
 class AmbiguousElementError(LocatorError):
     """More than one element matched a locator that must be unique."""
 
+    #: How many of the matches the message names.
+    _NAMED = 3
+
+    def __init__(self, diagnostic: Diagnostic) -> None:
+        super().__init__(diagnostic)
+        named = [candidate.info for candidate in diagnostic.candidates if candidate.info.short()]
+        shown = named[: self._NAMED]
+        if not shown:
+            return
+        names = [info.short() for info in shown]
+        if len(set(names)) < len(names):  # their places tell equal ones apart
+            names = [
+                f"{name} at ({round(info.rect.left)}, {round(info.rect.top)})"
+                if info.rect
+                else name
+                for name, info in zip(names, shown, strict=True)
+            ]
+        label = "First matches" if diagnostic.match_count > len(names) else "Matches"
+        self.message = f"{self.message}\n{label}: {', '.join(names)}"
+        self.args = (self.message,)
+
 
 class WindowNotFoundError(LocatorError):
     """No window matched the window locator."""

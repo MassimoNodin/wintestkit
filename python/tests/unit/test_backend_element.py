@@ -229,7 +229,7 @@ def test_password_reads_are_redacted_on_both_backends(setup, monkeypatch):
     from wintestkit.errors import ActionError
 
     _, managed = setup
-    uia = UIAElement(SimpleNamespace())
+    uia = UIAElement(SimpleNamespace(CurrentControlType=50004))
     monkeypatch.setattr(actions, "is_password", lambda element: True)
     monkeypatch.setattr(actions, "_wpf_patterns", lambda element: {"Text", "Value"})
     monkeypatch.setattr(actions.patterns, "has_pattern", lambda element, name: True)

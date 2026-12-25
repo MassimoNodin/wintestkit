@@ -1,5 +1,5 @@
 ﻿import { execFile } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -11,7 +11,7 @@ import { configurationNames } from "../settings/files";
 import policy from "../compatibility.json";
 import { collect, injectorLogPart, type Part } from "./collect";
 import { redactSecrets } from "./redact";
-import { zip } from "./zip";
+import { type DiagnosticsReviews, FOLDER_PREFIX } from "./review";
 
 function run(executable: string, args: string[], cwd?: string): Promise<string> {
   return new Promise((resolve, reject) => execFile(executable, args, { cwd, timeout: 30000, maxBuffer: 10 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
@@ -28,16 +28,7 @@ async function findLog(dir: string, depth: number): Promise<{ file: string; time
   }
   return found;
 }
-async function diskFiles(dir: string, prefix = ""): Promise<{ name: string; data: Buffer }[]> {
-  const result: { name: string; data: Buffer }[] = [];
-  for (const entry of await readdir(path.join(dir, prefix), { withFileTypes: true })) {
-    const name = path.posix.join(prefix, entry.name);
-    if (entry.isDirectory()) result.push(...await diskFiles(dir, name));
-    else if (entry.isFile()) result.push({ name, data: await readFile(path.join(dir, name)) });
-  }
-  return result;
-}
-export async function saveDiagnostics(context: vscode.ExtensionContext, folder: vscode.Uri | undefined, state: () => unknown, preferences: Preferences): Promise<void> {
+export async function saveDiagnostics(context: vscode.ExtensionContext, folder: vscode.Uri | undefined, state: () => unknown, preferences: Preferences, reviews: DiagnosticsReviews): Promise<void> {
   const options = [
     { label: "WinTestKit log", id: "log", picked: true },
     { label: "Inspector injector log", id: "injector", picked: true },
@@ -97,27 +88,10 @@ export async function saveDiagnostics(context: vscode.ExtensionContext, folder: 
     if (!file) throw new Error("No Spy trace yet. Use Start Spy Trace, reproduce the problem, then save diagnostics again.");
     return { [`logs/spy-trace${path.extname(file) || ".log"}`]: await readFile(path.isAbsolute(file) ? file : path.resolve(root?.fsPath ?? os.homedir(), file), "utf8") };
   } });
-  const temp = await mkdtemp(path.join(os.tmpdir(), "wintestkit-diagnostics-"));
+  const temp = await mkdtemp(path.join(os.tmpdir(), FOLDER_PREFIX));
   try {
     await collect(temp, summary, description, parts, undefined, undefined, redactions);
-    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(path.join(temp, "README.md")));
-    await vscode.window.showTextDocument(doc, { preview: true });
-    for (;;) {
-      const action = await vscode.window.showInformationMessage("Review the diagnostics, then save them as a zip.", "Save zip…", "Open folder", "Cancel");
-      if (action === "Open folder") { await vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(temp)); continue; }
-      if (action !== "Save zip…") { await rm(temp, { recursive: true, force: true }); return; }
-      const now = new Date(), stamp = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,"0")}${String(now.getDate()).padStart(2,"0")}-${String(now.getHours()).padStart(2,"0")}${String(now.getMinutes()).padStart(2,"0")}${String(now.getSeconds()).padStart(2,"0")}`;
-      const downloads = path.join(os.homedir(), "Downloads");
-      const base = await stat(downloads).then((s) => s.isDirectory() ? downloads : os.homedir(), () => os.homedir());
-      const destination = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(base, `wintestkit-diagnostics-${stamp}.zip`)), filters: { Zip: ["zip"] } });
-      if (!destination) continue;
-      await writeFile(destination.fsPath, zip(await diskFiles(temp)));
-      await rm(temp, { recursive: true, force: true });
-      const next = await vscode.window.showInformationMessage("Diagnostics zip saved.", "Reveal in Explorer", "Copy path");
-      if (next === "Reveal in Explorer") await vscode.commands.executeCommand("revealFileInOS", destination);
-      if (next === "Copy path") await vscode.env.clipboard.writeText(destination.fsPath);
-      return;
-    }
   } catch (error) { await rm(temp, { recursive: true, force: true }); throw error; }
+  await reviews.open(temp);
 }
 

@@ -2,7 +2,7 @@
 
 Use **WinTestKit: Save Diagnostics…** from the Command Palette, or choose **Save diagnostics** from an error or the setup panel. Choose what to collect and optionally describe what went wrong. Environment details are always included. The log, doctor checks and WinTestKit settings are selected by default. The current or last Spy trace is optional and may contain names, identifiers and values read from your application. Test run reports are not collected.
 
-The extension writes a temporary folder and opens its README for review. Choose **Open folder** to inspect or edit every file. Select **Save zip…** to save the current folder contents locally, or **Cancel** to delete the temporary folder. Nothing is uploaded. Move the zip yourself only after reviewing it.
+The extension writes a temporary folder and opens its README for review. Choose **Open folder** to inspect or edit every file. Select **Save zip…** to save the current folder contents locally, or **Discard** to delete the temporary folder. If you close the message, **Save Zip…** is still at the top right of the README: the folder is kept until you save or discard it, or close the window. If the README is still open then, it comes back with the window, and so does its button. Nothing is uploaded. Move the zip yourself only after reviewing it.
 
 The bundle includes version and interpreter information, compatibility policy, server and inspector state, and available last failures. Selected files can include the WinTestKit log, `doctor.json`, effective VS Code settings, `settings/wintestkit-preferences.json` and WinTestKit project configuration. The doctor command does not launch the application. Files are limited to 5 MB, retaining the end when truncated.
 

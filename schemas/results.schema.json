@@ -42,6 +42,17 @@
         "actions": { "type": "array", "items": { "$ref": "results.schema.json#/$defs/ReplayAction" } },
         "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$", "description": "The colour the report draws each action in (replay_color)." },
         "truncated": { "type": "boolean" },
+        "limit": {
+          "type": "object",
+          "description": "With truncated: the setting that was reached, its value, and the part of the test that is missing.",
+          "properties": {
+            "setting": { "enum": ["replay_max_frames", "replay_max_bytes"] },
+            "value": { "type": "integer" },
+            "missing": { "enum": ["start", "end"] }
+          },
+          "required": ["setting", "value", "missing"],
+          "additionalProperties": false
+        },
         "error": { "type": "string" }
       },
       "required": ["startedAt", "duration", "frames", "truncated"],

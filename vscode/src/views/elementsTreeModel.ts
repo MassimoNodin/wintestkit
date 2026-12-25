@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import type { DiscoveryResult, Range } from "../protocol/generated";
+import type { DiscoveryResult, LocatorData, Range } from "../protocol/generated";
 import { describeLocator, describeWindow } from "../editor/lensModel";
 import { groupByFolder } from "./folderGroups";
 
@@ -24,11 +24,25 @@ export interface ElementNode {
   page?: string;
   elementId?: string;
   tooltip?: string;
+  /** The values in its locator, such as its AutomationId, which the search also finds it by. */
+  search?: string[];
   runnable?: boolean;
   /** A component row under the page that mounts it, rather than the component's own row. */
   mounted?: boolean;
   /** The page a flow starts on, when discovery could read it from the flow's code. */
   startPage?: { file: string; page: string; name: string };
+}
+
+/** The texts a locator looks for, without the names of the properties. */
+function locatorValues(locator: LocatorData): string[] {
+  const { automationId, name, className, where, window, within, has, anyOf } = locator;
+  const values = [automationId, name, className, ...Object.values(where ?? {})].flatMap((value) =>
+    typeof value === "string" ? [value]
+      : typeof value !== "object" ? []
+        : ["asText" in value ? value.asText : value.regex]);
+  if (window)
+    values.push(...locatorValues({ automationId: window.automationId, name: window.title, className: window.className, where: window.where }));
+  return [...values, ...[within, has, ...(anyOf ?? [])].flatMap((inner) => (inner ? locatorValues(inner) : []))];
 }
 
 export function buildTree(discoveries: DiscoveryResult[]): ElementNode[] {
@@ -81,6 +95,12 @@ export function buildTree(discoveries: DiscoveryResult[]): ElementNode[] {
               qualname: element.qualname,
               page: page.qualname,
               range: element.nameRange,
+              // A parent with a row of its own, and the page's window, are found by their own row.
+              search: locatorValues({
+                ...element.locator,
+                ...(element.withinName ? { within: undefined } : {}),
+                ...(element.kind === "window" ? {} : { window: undefined }),
+              }),
               tooltip:
                 (typed ? typed + ": " : "") +
                 (element.kind === "window"

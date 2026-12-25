@@ -186,6 +186,7 @@ const checklistTour = {
   canNext: false,
   checklist: {
     title: "Set up WinTestKit",
+    note: "Nothing runs until you launch.",
     done: 4,
     total: 7,
     rows: [
@@ -336,6 +337,16 @@ describe("introduction clients", () => {
     expect(spy.element("definitions-pane").classList.contains("tutorial-spotlight")).toBe(false);
   });
 
+  it("unfolds the definitions for the card that is about them", () => {
+    const spy = client("spy");
+    spy.send({ type: "selected", nodeId: "save", properties: { info: { name: "Save", controlType: "Button" }, properties: {} } });
+    spy.send({ type: "definitions", nodeId: "save", state: "ready", definitions: [], errors: [], pageCount: 1, appRunning: true });
+    expect(spy.element("definitions-pane").hidden).toBe(true);
+    spy.send({ type: "tour", dim: false, spyLit: true, tutorial: { ...tour, phase: "extras", step: "spyDefinitions", spyTarget: "definitions-group" } });
+    expect(spy.element("definitions-pane").hidden).toBe(false);
+    expect(spy.element("definitions-pane").classList.contains("tutorial-spotlight")).toBe(true);
+  });
+
   it("draws the Testing view's beaker SVG where the text names it", () => {
     const spy = client("spy");
     spy.send({ type: "tour", dim: false, spyLit: true, tutorial: { ...tour, phase: "extras", step: "test", text: "Open the Testing tab ($(beaker)) now." } });
@@ -475,6 +486,13 @@ describe("introduction clients", () => {
     expect(find(guide, "checklist-note")[0].textContent).toBe("Nothing runs until you launch.");
   });
 
+  it("leaves the note out when the checklist has none", () => {
+    const page = client("setup");
+    page.send({ type: "model", model: { ...model, tour: { ...checklistTour, checklist: { ...checklistTour.checklist, note: undefined } } } });
+    expect(find(page.element("setup-guide"), "checklist-foot")).toHaveLength(1);
+    expect(find(page.element("setup-guide"), "checklist-note")).toEqual([]);
+  });
+
   it("gives only the first step not done its explanation and buttons", () => {
     const page = client("setup");
     page.send({ type: "model", model });
@@ -539,7 +557,7 @@ describe("introduction clients", () => {
       buttons: [
         { id: "inspectApp", label: "Inspect the app", primary: true },
         { id: "openTests", label: "Open tests" },
-        { id: "close", label: "Close" },
+        { id: "close", label: "Hide guide" },
       ],
     } as never;
     page.send({ type: "model", model: { ...model, tour: { ...checklistTour, step: "complete", kind: "done", checklist: { ...checklistTour.checklist, done: 7, rows: done } } } });
@@ -550,7 +568,7 @@ describe("introduction clients", () => {
     expect(find(last, "check-value")[0].textContent).toBe("7 of 7");
     expect(find(last, "check-text")[0].textContent).toBe("notepad is running. What next?");
     const buttons = find(last, "check-actions")[0].children;
-    expect(buttons.map((button) => button.textContent)).toEqual(["Inspect the app", "Open tests", "Close"]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["Inspect the app", "Open tests", "Hide guide"]);
     buttons.forEach((button) => button.listeners.click());
     expect(page.posts.slice(-3)).toEqual([
       { type: "tour", action: "inspectApp" }, { type: "tour", action: "openTests" }, { type: "tour", action: "close" },
@@ -588,11 +606,11 @@ describe("introduction clients", () => {
     expect(card.querySelector(".tile-title")?.textContent).toBe("Python");
     expect(card.querySelector(".tile-subtitle")?.textContent).toBe("Python 3.14.7");
     expect(card.querySelector(".strip-text")?.textContent).toBe("WinTestKit isn't installed");
-    // The fix stays on the Python tile at every step, as well as on the checklist's card.
+    // The fix is on the Python tile, except at the package step: there the checklist's card has it.
     expect(card.querySelector(".strip-action")?.textContent).toBe("Install WinTestKit");
     expect(page.element("pages").hidden).toBe(true);
     page.send({ type: "model", model: buildTestAppModel({ ...input, tour: { ...input.tour, step: "package" as const } } as never) });
-    expect(card.querySelector(".strip-action")?.textContent).toBe("Install WinTestKit");
+    expect(card.querySelector(".strip-action")).toBeUndefined();
     page.send({ type: "model", model: buildTestAppModel({ ...input, project: { name: "demo" }, tour: { ...input.tour, step: "app" as const } } as never) });
     expect(card.querySelectorAll("[data-area]").map((node) => node.dataset.area)).toEqual(["interpreter", "package", "app", "mode", "launch"]);
     expect(card.querySelector(".strip-action")?.textContent).toBe("Install WinTestKit");
@@ -690,6 +708,19 @@ describe("introduction clients", () => {
     buttons[0].listeners.click();
     expect(page.posts.at(-1)).toEqual({ type: "tile", id: "launch" });
   });
+  it("starts the app as administrator with the small button on Launch", () => {
+    const page = client("setup");
+    const model = (state: Record<string, unknown>) => buildTestAppModel({
+      project: { name: "demo" }, trusted: true, config: { "app.path": "C:/Apps/calc.exe" }, state: { running: false, ...state },
+    });
+    page.send({ type: "model", model: model({}) });
+    const [side] = find(page.element("card"), "tile-menu");
+    expect(side.title).toBe("Launch calc as administrator");
+    side.listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "launchElevated" });
+    page.send({ type: "model", model: model({ elevated: true }) });
+    expect(find(page.element("card"), "tile-menu")).toHaveLength(0);
+  });
   describe("folded Test Target", () => {
     const folded = { state: { targetFolded: true } };
     const build = (extra: Record<string, unknown> = {}, config: Record<string, unknown> = {}, strip: Record<string, unknown> = { state: "ok", text: "wintestkit 0.4.0" }) =>
@@ -749,6 +780,7 @@ describe("introduction clients", () => {
     it("offers Launch while the app is stopped, and spins the action that runs", () => {
       const page = client("setup", folded);
       page.send({ type: "model", model: build({ state: { running: false } }) });
+      expect(areas(page).slice(0, 3)).toEqual(["app", "launch", "launchElevated"]);
       expect(areas(page).slice(0, 2)).toEqual(["app", "launch"]);
       expect(texts(page, "folded-state")).toEqual(["Not running"]);
       page.send({ type: "model", model: build({ state: { running: false, transition: { action: "launch", kind: "starting" } } }) });

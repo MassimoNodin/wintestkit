@@ -406,6 +406,29 @@ def _check_comtypes_cache() -> Check:
     return Check("comtypes_cache", title, "ok", directory)
 
 
+def _check_extras() -> Check:
+    """The versions of the packages behind the ``mcp`` and ``web`` extras, where installed."""
+    from wintestkit.extras import EXTRAS, installed_version, too_old
+
+    title = "Optional packages"
+    outdated = [found for package in EXTRAS if (found := too_old(package)) is not None]
+    if outdated:
+        return Check(
+            "extras",
+            title,
+            "warn",
+            " ".join(found.problem for found in outdated),
+            "Run " + " and ".join(found.command for found in outdated) + ".",
+        )
+    found = {package: installed_version(package) for package in EXTRAS}
+    return Check(
+        "extras",
+        title,
+        "ok",
+        ", ".join(f"{name} {version or 'not installed'}" for name, version in found.items()),
+    )
+
+
 def _inspector_signer() -> str:
     """Verify the installed binaries and return their common signer subject."""
     from wintestkit.inspector.payload import load_payload
@@ -798,6 +821,7 @@ def run_checks(
         ("app_running", lambda: _check_app_running(cfg)),
         ("elevation", lambda: _check_elevation(cfg)),
         ("comtypes_cache", _check_comtypes_cache),
+        ("extras", _check_extras),
         ("inspector", lambda: _check_inspector(cfg)),
         ("wpf_agent", lambda: _check_wpf_agent(cfg, launch=agent)),
     ]

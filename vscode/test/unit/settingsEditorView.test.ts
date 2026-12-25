@@ -26,7 +26,6 @@ interface Layers {
   saving?: boolean;
   unsaved?: { git: number; user: number };
   focus?: string;
-  yamlOnly?: { key: string; description: string; used: { file: string; value: unknown; line?: number }[] }[];
 }
 
 // A state message from the extension for these files.
@@ -287,20 +286,41 @@ describe("project settings page", () => {
     expect(boot({ user: { "app.env": { CERT: "one\ntwo" } } }).must<HTMLTextAreaElement>("app.env").disabled).toBe(true);
   });
 
-  it("ends with the settings only the files can hold, each with its line, and names the rest", () => {
-    const view = boot({ yamlOnly: [
-      { key: "app.elevated", description: "Start the application with administrator rights.", used: [{ file: "wintestkit.yaml", value: true, line: 4 }] },
-      { key: "property_aliases", description: "Your own names.", used: [] },
-    ] });
-    const section = view.doc.querySelector("[aria-labelledby='group-yaml-only']")!;
-    expect(section).toBe(view.must("fields").lastElementChild);
-    expect(section.querySelector(".yaml-key")?.textContent).toBe("app.elevated");
-    expect(section.querySelector(".yaml-value")?.textContent).toBe("true");
-    const link = section.querySelector<HTMLButtonElement>("button.link")!;
-    expect(link.textContent).toBe("wintestkit.yaml, line 4");
-    link.click();
-    expect(view.last()).toEqual({ type: "openLine", file: "wintestkit.yaml", key: "app.elevated" });
-    expect(section.querySelector(".yaml-rest")?.textContent).toBe("Not set in this project: property_aliases.");
+  it("shows a size in MB and keeps it in bytes", () => {
+    const view = boot();
+    expect(view.must<HTMLInputElement>("replay_max_bytes").value).toBe("100");
+    view.change("replay_max_bytes", "1.5");
+    expect(view.last()).toMatchObject({ type: "change", side: "user", key: "replay_max_bytes", value: 1572864, remove: false });
+    const wrong = boot({ user: { replay_max_bytes: 5 * 1048576 } });
+    expect(wrong.must<HTMLInputElement>("replay_max_bytes").value).toBe("5");
+    const posts = wrong.posts.length;
+    wrong.change("replay_max_bytes", "0");
+    expect(wrong.must("status").textContent).toContain("Enter a number above 0, like 100.");
+    expect(wrong.posts).toHaveLength(posts);
+  });
+
+  it("takes the debugging port away when its box is emptied", () => {
+    const view = boot({ user: { "app.webview_debug_port": 9223 } });
+    view.change("app.webview_debug_port", "70000");
+    expect(view.must("status").textContent).toContain("Enter a number from 1 to 65535.");
+    view.change("app.webview_debug_port", "");
+    expect(view.last()).toMatchObject({ type: "change", side: "user", key: "app.webview_debug_port", remove: true });
+    // Git's value is only removed with the Git icon.
+    const git = boot({ repository: { "app.webview_debug_port": 9223 } });
+    git.change("app.webview_debug_port", "");
+    expect(git.must("status").textContent).toContain("To remove it from Git, use the Git icon.");
+    expect(git.must<HTMLInputElement>("app.webview_debug_port").value).toBe("9223");
+  });
+
+  it("takes your own property names line by line, and says that they are added to the ones in Git", () => {
+    const view = boot({ repository: { property_aliases: { Status: "DataContext.Status" } }, user: { property_aliases: { Total: "DataContext.Total" } } });
+    expect(view.status("property_aliases").textContent).toBe("User Setting (Added to Git)");
+    expect(view.must<HTMLTextAreaElement>("property_aliases").value).toBe("Total=DataContext.Total");
+    view.change("property_aliases", "Total = DataContext.Sum");
+    expect(view.last()).toMatchObject({ type: "change", side: "user", key: "property_aliases", value: { Total: "DataContext.Sum" } });
+    const wrong = boot();
+    wrong.change("property_aliases", "Total");
+    expect(wrong.must("status").textContent).toContain("Write one name=property per line.");
   });
 
   it("words each choice plainly and keeps the file's own values", () => {
@@ -340,19 +360,85 @@ describe("project settings page", () => {
     expect(view.must("status").textContent).toContain("To remove it from Git, use the Git icon.");
   });
 
-  it("holds further edits until the extension replies", () => {
+  it("keeps the click that ends an edit", async () => {
+    const view = boot({ repository: { timeout: 5, launch: "per-test" } });
+    const press = (name: string) => view.dom.window.dispatchEvent(new view.dom.window.Event(name));
+    const choice = view.must("launch-attach");
+    press("pointerdown"); // on the choice: the number box loses the focus and reports its change
+    view.must("timeout").focus();
+    view.change("timeout", "7");
+    view.must("timeout").blur();
+    view.emit(state({ repository: { timeout: 7, launch: "per-test" }, dirty: true }));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(view.doc.contains(choice)).toBe(true);
+    press("pointerup");
+    choice.click();
+    expect(view.posts.filter((post) => post.type === "change")).toMatchObject([
+      { key: "timeout", value: 7 }, { key: "launch", value: "attach" },
+    ]);
+    expect(view.must("launch-attach").getAttribute("aria-checked")).toBe("true");
+    // Pressing and releasing somewhere without a button draws what came in meanwhile.
+    press("pointerdown");
+    view.emit({ type: "committed", key: "timeout" });
+    view.emit(state({ repository: { timeout: 9, launch: "attach" }, dirty: true }));
+    expect(view.must<HTMLInputElement>("timeout").value).toBe("7");
+    press("pointerup");
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(view.must<HTMLInputElement>("timeout").value).toBe("9");
+  });
+
+  it("switches a setting's side while another change is on its way", () => {
+    const view = boot({ repository: { timeout: 5, launch: "attach" } });
+    view.change("timeout", "7");
+    view.slot("launch", "user").click();
+    expect(view.posts.slice(-2)).toMatchObject([{ type: "change", key: "timeout" }, { type: "use", key: "launch", side: "user" }]);
+  });
+
+  it("shows quick further edits at once and sends the latest of each when it is its turn", () => {
     const view = boot();
+    const sent = () => view.posts.filter((post) => post.type === "change").map((post) => [post.key, post.value]);
     view.change("timeout", "20");
     view.change("timeout", "25");
-    expect(view.posts.filter((post) => post.type === "change")).toHaveLength(1);
-    // Any reply ends the page-wide wait, but this setting stays held until its save is confirmed.
+    view.change("slow_mo_ms", "50");
+    view.change("timeout", "30");
+    expect(sent()).toEqual([["timeout", 20]]);
+    expect(view.must<HTMLInputElement>("timeout").value).toBe("30");
+    expect(view.must<HTMLInputElement>("slow_mo_ms").value).toBe("50");
+    // Any reply ends the page-wide wait, but this setting waits until its own save is confirmed.
     view.emit(state({ user: { timeout: 20 } }));
-    view.change("timeout", "25");
-    expect(view.posts.filter((post) => post.type === "change")).toHaveLength(1);
+    expect(sent()).toEqual([["timeout", 20], ["slow_mo_ms", 50]]);
     view.emit({ type: "committed", key: "timeout" });
     view.emit(state({ user: { timeout: 20 } }));
-    view.change("timeout", "25");
-    expect(view.posts.filter((post) => post.type === "change")).toHaveLength(2);
+    expect(sent()).toEqual([["timeout", 20], ["slow_mo_ms", 50], ["timeout", 30]]);
+    view.emit({ type: "committed", key: "slow_mo_ms" });
+    view.emit({ type: "committed", key: "timeout" });
+    view.emit(state({ user: { timeout: 30, slow_mo_ms: 50 } }));
+    expect(sent()).toHaveLength(3);
+    expect(view.must<HTMLInputElement>("timeout").value).toBe("30");
+  });
+
+  it("never leaves an unsaved value on screen without saying why", () => {
+    const view = boot({ user: { timeout: 5 } });
+    const box = () => view.must<HTMLInputElement>("timeout");
+    view.change("timeout", "-3");
+    // Refused on the page, in its own words, and marked red with what was typed.
+    expect(view.posts.filter((post) => post.type === "change")).toEqual([]);
+    expect(view.must("status").textContent).toBe("Enter a number above 0, like 10.✕");
+    expect([box().value, box().className, box().title]).toEqual(["-3", "invalid", "Enter a number above 0, like 10."]);
+    // Saving something else keeps both.
+    view.change("slow_mo_ms", "50");
+    view.emit({ type: "committed", key: "slow_mo_ms" });
+    view.emit(state({ user: { timeout: 5, slow_mo_ms: 50 } }));
+    expect(view.must("status").hidden).toBe(false);
+    expect(box().value).toBe("-3");
+    // Without the message the saved value is back.
+    view.must("dismiss").click();
+    expect([box().value, box().className]).toEqual(["5", ""]);
+    // A good value the extension couldn't save is taken back, with the reason.
+    view.change("timeout", "7");
+    view.emit({ type: "error", message: "wintestkit.local.yaml was changed outside this page.", key: "timeout", restore: true });
+    expect([box().value, box().className]).toEqual(["5", ""]);
+    expect(view.must("status").textContent).toContain("changed outside this page");
   });
 
   it("shows a new value at once and holds the setting until its save is confirmed", () => {
@@ -361,9 +447,8 @@ describe("project settings page", () => {
     expect(view.last()).toMatchObject({ type: "change", side: "git", key: "input_mode", value: "mouse" });
     expect(view.must("input_mode-mouse").getAttribute("aria-checked")).toBe("true");
     expect(view.must("input_mode-row").classList.contains("pending")).toBe(true);
-    expect(view.must("input_mode-row").querySelector(".controls.held")).not.toBeNull();
     // A failed save puts the saved value back.
-    view.emit({ type: "error", message: "Settings changed. Review the refreshed page and try again.", key: "input_mode" });
+    view.emit({ type: "error", message: "wintestkit.yaml was changed outside this page.", key: "input_mode", restore: true });
     expect(view.must("input_mode-pattern").getAttribute("aria-checked")).toBe("true");
     expect(view.must("input_mode-row").classList.contains("pending")).toBe(false);
     // Turning a switch on shows at once too, as your value over the default.
@@ -558,6 +643,56 @@ describe("project settings page", () => {
     expect((view.must("restart").querySelector(".restart-actions") as HTMLElement).hidden).toBe(false);
     view.must("restart-log").click();
     expect(view.last()).toEqual({ type: "showLog" });
+  });
+
+  it("shows only the settings that hold every searched word, and all of them again when it is cleared", () => {
+    const view = boot();
+    const labels = () => [...view.doc.querySelectorAll(".setting .title label")].map((label) => label.textContent);
+    const groups = () => [...view.doc.querySelectorAll("#fields h3")].map((title) => title.textContent);
+    const all = labels();
+    const search = view.must<HTMLInputElement>("search");
+    const type = (text: string) => { search.value = text; search.dispatchEvent(new view.dom.window.Event("input")); };
+    type("  Slow_MO ");
+    expect(labels()).toEqual([settingFields.find((field) => field.key === "slow_mo_ms")!.label]);
+    expect(groups()).toHaveLength(1);
+    type("fresh copy");
+    expect(view.doc.getElementById("app.path")).toBeNull();
+    expect(labels().length).toBeGreaterThan(0);
+    type("no such thing");
+    expect(view.must("fields").textContent).toBe("No settings match “no such thing”. Clear the search");
+    view.must("search-clear").click();
+    expect([labels(), search.value, view.doc.activeElement]).toEqual([all, "", search]);
+    // What is typed stays when the page is rebuilt, and Escape clears it.
+    type("timeout");
+    view.emit(state({ user: { timeout: 40 } }));
+    expect(labels().length).toBeLessThan(all.length);
+    search.dispatchEvent(new view.dom.window.KeyboardEvent("keydown", { key: "Escape" }));
+    expect(labels()).toEqual(all);
+  });
+
+  it("goes to the search with Ctrl+F, and out of it to show a setting it hides", () => {
+    const view = boot();
+    const search = view.must<HTMLInputElement>("search");
+    view.doc.dispatchEvent(new view.dom.window.KeyboardEvent("keydown", { key: "f", ctrlKey: true }));
+    expect(view.doc.activeElement).toBe(search);
+    search.value = "slow_mo";
+    search.dispatchEvent(new view.dom.window.Event("input"));
+    view.emit({ type: "focus", key: "app.path" });
+    expect([search.value, view.doc.activeElement?.id]).toEqual(["", "app.path"]);
+  });
+
+  it("shows the end of a path that doesn't fit, and all of it in the tooltip", () => {
+    const path = "C:\\Program Files\\Orders\\bin\\Orders.exe";
+    const view = boot({ user: { "app.path": path } });
+    Object.defineProperty(view.dom.window.HTMLElement.prototype, "scrollWidth", { get: () => 480 });
+    view.dom.window.dispatchEvent(new view.dom.window.Event("resize"));
+    expect(view.must("app.path")).toMatchObject({ title: path, scrollLeft: 480 });
+    // Not while it is being typed in.
+    const box = view.must("app.path");
+    box.focus();
+    box.scrollLeft = 0;
+    view.dom.window.dispatchEvent(new view.dom.window.Event("resize"));
+    expect(box.scrollLeft).toBe(0);
   });
 
   it("never shows your slot as empty: with no value of yours it offers the default", () => {
