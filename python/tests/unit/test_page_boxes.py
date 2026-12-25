@@ -593,7 +593,8 @@ class Changes:
 
     def wait(self, seconds: float, *, fallback: float) -> str:
         happened = Changes.happened[self.client].wait(0.01)
-        Changes.happened[self.client].clear()
+        if happened:  # otherwise a change that came just after the wait would be lost
+            Changes.happened[self.client].clear()
         return "event" if happened else "timeout"
 
 
