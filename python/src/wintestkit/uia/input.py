@@ -467,8 +467,8 @@ def _character_keys() -> Generator[Callable[[int], None]]:
     with win32.shared_key_state() as thread:
 
         def send(unit: int) -> None:
-            nonlocal thread
             __tracebackhide__ = True
+            nonlocal thread
             toggled = win32.GetKeyState(win32.VK_PACKET) & 1
             _send([_unicode_event(unit, up=False), _unicode_event(unit, up=True)])
             if thread and not _wait_until_read(thread, toggled):
