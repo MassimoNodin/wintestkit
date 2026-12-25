@@ -3,10 +3,12 @@ import { friendlyApp } from "../appName";
 import { companionList } from "./companions";
 import type { IssueAction, SetupIssue, TourView } from "../setup/tour";
 import { configurationSetupProblem, type SetupProblem } from "../setup/problem";
+import { blockedText } from "../setup/administrator";
 import { isStarterAppPath } from "../setup/health";
 import { inspectorUse, type InspectorUse } from "../inspectorUse";
-import type { ApplicationState } from "../statusBar";
+import type { ApplicationState, StartStage } from "../statusBar";
 import type { ConfigurationProblem } from "./files";
+import type { FoundProject, FoundWorkspace } from "./welcome";
 
 export type Tone = "ok" | "busy" | "warn" | "error" | "idle";
 
@@ -16,6 +18,7 @@ export type TileId =
   | "mode"
   | "interpreter"
   | "launch"
+  | "launchElevated"
   | "restart"
   | "close"
   | "refresh"
@@ -43,8 +46,9 @@ export interface CompanionRow {
   /** The exe name as configured. */
   process: string;
   title: string;
-  /** Its process ids, or "Not running"; empty while the application itself is not running. */
+  /** Its process ids, "Started before the app" or "Not running"; empty while the application itself is not running. */
   status: string;
+  /** Whether it runs, also when it was started before the app. */
   running: boolean;
   /** What is connected to the inspector in its processes; missing when nothing is. */
   sessions?: InspectorUse;
@@ -78,6 +82,8 @@ export interface Tile {
   strip?: TileStrip;
   /** A menu button beside the tile, for the actions that are not needed every day. */
   menu?: TileMenu;
+  /** A small button at the tile's edge that does the same in another way. */
+  side?: { id: TileId; codicon: string; tooltip: string };
   /** Listed under the application tile: its companion processes. */
   companions?: CompanionRow[];
   /** A muted small line above the title (the label of a setting whose value is the title). */
@@ -108,11 +114,41 @@ export interface Tile {
   tooltip?: string;
 }
 
+/** What WinTestKit is, what turning it on does, and the projects in the open folders. */
+export interface Welcome {
+  title: string;
+  text: string;
+  /** Under the Enable button: what it does and what it leaves alone. */
+  note: string;
+  workspace: {
+    title: string;
+    /** The folders are still being read. */
+    reading?: boolean;
+    cards: WelcomeCard[];
+  };
+  features: { title: string; items: { codicon: string; title: string; text: string }[] };
+}
+
+/** A project, or what to know when there is none. */
+export interface WelcomeCard {
+  title: string;
+  /** Where the project is, unless its name already says so. */
+  folder?: string;
+  text: string;
+  /** The app's icon (a PNG data URI), shown instead of the codicon when known. */
+  icon?: string;
+  codicon: string;
+  /** How many files the project has of each kind; the kinds it has none of are left out. */
+  counts: { codicon: string; text: string }[];
+}
+
 export interface TestAppModel {
   kind: "disabled" | "blocked" | "empty" | "untrusted" | "app";
   /** The project everything below is about, when the workspace has more than one; `pinned` when the user chose it. */
   project?: { name: string; path: string; pinned: boolean };
   status: { label: string; tone: Tone };
+  /** The page while WinTestKit is off, around its Enable button. */
+  welcome?: Welcome;
   tiles: Tile[];
   message?: {
     tone: Tone;
@@ -224,8 +260,11 @@ export interface TestAppInput {
   tour?: TourView;
   /** What is wrong, for the setup box while the checklist is not shown. */
   issue?: SetupIssue;
-  /** False until the user enables WinTestKit for this workspace; then the view is one button. */
+  /** False until the user enables WinTestKit for this workspace; then the view is what it is, one button and the projects found. */
   enabled?: boolean;
+  /** While it is off: what the open folders hold (undefined while they are read), and the apps' icons by `appSource`. */
+  found?: FoundWorkspace;
+  projectIcons?: Record<string, string | undefined>;
   project?: { name: string };
   trusted: boolean;
   /** Flat settings as read from the project's configuration files. */
@@ -297,12 +336,22 @@ export function appTarget(config: Record<string, unknown>): AppTarget {
   };
 }
 
-/** The entries of the app tile's menu (and, with other commands, the status bar's), in order. */
-export function appActionItems(name: string, running: boolean, launchable: boolean, companions: boolean) {
+/**
+ * The entries of the app tile's menu (and, with other commands, the status bar's), in order. Windows doesn't
+ * let WinTestKit close an app it is `blocked` from; an `elevated` WinTestKit always starts it as administrator.
+ */
+export function appActionItems(
+  name: string, running: boolean, launchable: boolean, companions: boolean,
+  { elevated, blocked }: Pick<ApplicationState, "elevated" | "blocked"> = {},
+) {
+  const start = running ? "Restart" : "Start";
   return [
     { id: "refresh" as const, label: "Refresh" },
-    ...(running ? [{ id: "close" as const, label: `Close ${name}…` }] : []),
-    ...(launchable ? [{ id: "launch" as const, label: running ? "Start another copy" : `Start ${name}` }] : []),
+    ...(running && !blocked ? [{ id: "close" as const, label: `Close ${name}…` }] : []),
+    ...(launchable && !blocked ? [
+      { id: running ? "restart" as const : "launch" as const, label: `${start} ${name}` + (running ? "…" : "") },
+      ...(elevated ? [] : [{ id: "launchElevated" as const, label: `${start} ${name} as administrator…` }]),
+    ] : []),
     { id: "app" as const, label: "Choose another app" },
     ...(companions ? [{ id: "companions" as const, label: "Companion processes" }] : []),
   ];
@@ -351,26 +400,40 @@ export function companionRows(
     return full(left) === full(right);
   };
   return names.map((name) => {
-    const pids = state?.running
-      ? (state.companions?.find((entry) => sameName(entry.process, name))?.pids ?? [])
-      : [];
-    const status = !state?.running ? "" : pids.length ? processIds(pids) : "Not running";
+    const entry = state?.running
+      ? state.companions?.find((candidate) => sameName(candidate.process, name))
+      : undefined;
+    const pids = entry?.pids ?? [];
+    const earlier = entry?.earlierPids ?? [];
+    const status = !state?.running
+      ? ""
+      : pids.length
+        ? processIds(pids)
+        : earlier.length
+          ? "Started before the app"
+          : "Not running";
     return {
       process: name,
       title: path.win32.basename(name).replace(/\.exe$/i, ""),
       status,
-      running: pids.length > 0,
+      running: pids.length + earlier.length > 0,
       sessions: inspectorUse(pids, state?.sessions),
-      icon: pids.length ? icons[name] : undefined,
+      icon: pids.length + earlier.length ? icons[name] : undefined,
       tooltip:
         `${name} belongs to ${appTitle}: Spy shows and picks its windows along with ` +
-        `${appTitle}, and closing ${appTitle} closes it too.\nClick to change the companion processes.`,
+        `${appTitle}, and closing ${appTitle} closes it too.` +
+        (earlier.length
+          ? `\nAlready running before ${appTitle} started, so not counted as part of it and left open when it closes: ` +
+            `${processIds(earlier)}.`
+          : "") +
+        "\nClick to change the companion processes.",
     };
   });
 }
 
 /** One short phrase for where a launch is, shown under the clicked button's title. */
-function startingStatus(stage?: "process" | "window"): string {
+function startingStatus(stage?: StartStage): string {
+  if (stage === "permission") return "Waiting for permission";
   if (stage === "window") return "Waiting for window";
   if (stage === "process") return "Waiting for app";
   return "Starting process";
@@ -404,11 +467,71 @@ function initializing(tour: TourView): TourView {
   return { ...tour, checklist: { ...tour.checklist, rows } };
 }
 
+const files = (count: number, kind: string) => `${count} ${kind} ${count === 1 ? "file" : "files"}`;
+
+function projectCard(project: FoundProject, icons: Record<string, string | undefined>): WelcomeCard {
+  return {
+    title: project.name,
+    folder: project.folder,
+    text: project.invalid
+      ? "Its settings file has a mistake in it"
+      : project.app
+        ? `Tests ${project.app}`
+        : "No app chosen yet",
+    icon: project.appSource && icons[project.appSource],
+    codicon: project.invalid ? "warning" : "window",
+    counts: [
+      { count: project.pages, kind: "page", codicon: "list-tree" },
+      { count: project.flows, kind: "flow", codicon: "run-all" },
+      { count: project.tests, kind: "test", codicon: "beaker" },
+    ]
+      .filter(({ count }) => count)
+      .map(({ count, kind, codicon }) => ({ codicon, text: files(count, kind) })),
+  };
+}
+
+/** The card that stands in for the projects when the open folders have none. */
+function noProjectCard(folders: string[]): WelcomeCard {
+  if (!folders.length)
+    return { title: "No folder is open", text: "Open the folder for your tests first.", codicon: "folder-opened", counts: [] };
+  return {
+    title: folders.length === 1 ? folders[0] : `${folders.length} folders`,
+    text: folders.length === 1
+      ? "No UI tests here yet. The setup creates the first one."
+      : "No UI tests here yet. The setup creates the first one in the folder you choose.",
+    codicon: "folder",
+    counts: [],
+  };
+}
+
+function welcome(found: FoundWorkspace | undefined, icons: Record<string, string | undefined> = {}): Welcome {
+  const projects = found?.projects ?? [];
+  return {
+    title: "WinTestKit",
+    text: "UI tests for Windows desktop apps, written in Python.",
+    note: "This checks your Python and starts WinTestKit's server. It installs nothing and changes no files. You can turn it off again in the \u22ef menu above.",
+    workspace: {
+      title: projects.length > 1 ? `${projects.length} projects in this workspace` : "In this workspace",
+      ...(found ? {} : { reading: true }),
+      cards: !found ? [] : projects.length ? projects.map((project) => projectCard(project, icons)) : [noProjectCard(found.folders)],
+    },
+    features: {
+      title: "What you can do with it",
+      items: [
+        { codicon: "inspect", title: "Spy", text: "Point at a control to see its properties and use it in a test." },
+        { codicon: "list-tree", title: "Pages and flows", text: "Describe a window once and use it in every test." },
+        { codicon: "beaker", title: "Runs and reports", text: "Run from the Testing tab and see a picture of every action." },
+      ],
+    },
+  };
+}
+
 export function buildTestAppModel(input: TestAppInput): TestAppModel {
   if (input.enabled === false)
     return {
       kind: "disabled",
       status: { label: "Off", tone: "idle" },
+      welcome: welcome(input.found, input.projectIcons),
       tiles: [
         {
           id: "enable",
@@ -427,6 +550,9 @@ export function buildTestAppModel(input: TestAppInput): TestAppModel {
   }
   // A problem shows in one place: the checklist's step while the checklist is on screen, the setup box otherwise.
   const checklist = !!input.tour?.checklist;
+  // While the checklist is at the package step it has the problem and its button; the Python tile doesn't repeat them.
+  if (checklist && input.tour!.step === "package" && input.interpreter?.strip && input.interpreter.strip.state !== "ok")
+    input = { ...input, interpreter: { ...input.interpreter, strip: undefined } };
   const box = !checklist && input.issue ? issueMessage(input.issue) : undefined;
   if (input.blocker && !input.tour)
     return {
@@ -571,9 +697,15 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
         open: "appMenu",
         title: "App actions",
         tooltip: "App actions",
-        items: appActionItems(name, running, launchable, companionNames.length > 0),
+        items: appActionItems(name, running, launchable, companionNames.length > 0, state),
       };
   };
+
+  // Every app that a WinTestKit with administrator rights starts has them too, so there is nothing to choose.
+  const asAdministrator = (verb: string): Pick<Tile, "side"> =>
+    state?.elevated || !target
+      ? {}
+      : { side: { id: "launchElevated", codicon: "shield", tooltip: `${verb} ${name} as administrator` } };
 
   const transition = state?.transition;
   if (transition) {
@@ -646,22 +778,31 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
 
   if (state.running) {
     model.status = { label: "Running", tone: "ok" };
+    // The checklist says it at its own step.
+    if (state.blocked && input.tour?.step !== "launch")
+      model.message = { tone: "warn", text: blockedText(name) };
     if (attaching) {
       attachState(true);
       return model;
     }
+    // Windows doesn't let WinTestKit close an app it is blocked from.
+    const locked = state.blocked
+      ? { locked: true, tooltip: `${name} runs as administrator, so WinTestKit can't close it. Close it yourself.` }
+      : {};
     if (launchable)
       tiles.push({
         id: "restart",
         title: "Restart",
         codicon: "debug-restart",
         tone: "launch",
+        ...(state.blocked ? locked : asAdministrator("Restart")),
       });
     tiles.push({
       id: "close",
       title: "Close",
       codicon: "debug-stop",
       tone: "stop",
+      ...locked,
     });
     return model;
   }
@@ -689,6 +830,7 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
             title: "Try again",
             codicon: "debug-start",
             tone: "launch",
+            ...asAdministrator("Launch"),
           }
         : {
             id: "refresh",
@@ -724,6 +866,7 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
       codicon: "debug-start",
       tone: "launch",
       disabled: !target,
+      ...asAdministrator("Launch"),
     });
   } else {
     model.status = { label: "Needs an executable", tone: "warn" };

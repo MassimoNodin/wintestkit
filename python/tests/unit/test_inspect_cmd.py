@@ -72,9 +72,9 @@ def test_a_filter_finds_a_control_of_another_window(
     assert [item["window"]["title"] for item in data["results"]] == ["Other"]
     assert data["traversal"]["visited"] == 4 and data["traversal"]["emitted"] == 1
     # Naming a window keeps the search in it.
-    assert main(["--root", str(root), "inspect", "--name", "Save", "--window", "Demo"]) == 0
+    assert main(["--root", str(root), "inspect", "--name", "Save", "--window", "Demo"]) == 1
     assert capsys.readouterr().out == 'No control matched in "Demo".\n'
-    assert main(["--root", str(root), "inspect", "--name", "Nothing"]) == 0
+    assert main(["--root", str(root), "inspect", "--name", "Nothing"]) == 1
     assert capsys.readouterr().out == 'No control matched in "Demo" or "Other".\n'
 
 
@@ -173,7 +173,7 @@ def test_search_prints_the_agent_document(form: Path, capsys: pytest.CaptureFixt
     assert "truncated" not in data and "continuation" not in data
 
 
-def test_nodes_lists_everything_redacted_and_empty_is_not_an_error(
+def test_nodes_lists_everything_redacted_and_empty_is_exit_1(
     form: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert _run(form, "--json", "--nodes") == 0
@@ -182,7 +182,7 @@ def test_nodes_lists_everything_redacted_and_empty_is_not_an_error(
     box = next(node for node in data["results"] if node["automationId"] == "pwdBox")
     assert box["name"] is None and box["redacted"] == ["name"]
     assert "hunter2" not in json.dumps(data)
-    assert _run(form, "--json", "--name", "Nothing", "--window", "Demo") == 0
+    assert _run(form, "--json", "--name", "Nothing", "--window", "Demo") == 1
     empty = json.loads(capsys.readouterr().out)
     assert (empty["status"], empty["complete"], empty["results"]) == ("empty", True, [])
 
@@ -209,7 +209,7 @@ def test_search_text_output(form: Path, capsys: pytest.CaptureFixture[str]) -> N
     assert out[1:] == ['  in: Window "Demo"']
     assert _run(form, "--automation-id", "item1", "--refs") == 0
     assert capsys.readouterr().out.splitlines()[2].startswith("  ref: wtkref1.")
-    assert _run(form, "--search", "no such control") == 0
+    assert _run(form, "--search", "no such control") == 1
     assert capsys.readouterr().out == 'No control matched in "Demo" or "Other".\n'
 
 

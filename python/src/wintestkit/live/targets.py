@@ -196,14 +196,28 @@ def add_filter_arguments(parser: argparse.ArgumentParser) -> None:
         help="keep controls whose id, name, type, class or text contains TEXT (any case)",
     )
     parser.add_argument(
-        "--automation-id", type=_matcher_argument("automation id"), metavar="ID|/REGEX/"
+        "--automation-id",
+        type=_matcher_argument("automation id"),
+        metavar="ID|/REGEX/",
+        help="controls with this AutomationId",
     )
-    parser.add_argument("--name", type=_matcher_argument("name"), metavar="NAME|/REGEX/")
     parser.add_argument(
-        "--type", type=_type_argument, metavar="CONTROL_TYPE", help="UI Automation control type"
+        "--name",
+        type=_matcher_argument("name"),
+        metavar="NAME|/REGEX/",
+        help="controls with this name",
     )
     parser.add_argument(
-        "--class-name", type=_matcher_argument("class name"), metavar="CLASS|/REGEX/"
+        "--type",
+        type=_type_argument,
+        metavar="CONTROL_TYPE",
+        help="controls of this UI Automation control type, such as Button",
+    )
+    parser.add_argument(
+        "--class-name",
+        type=_matcher_argument("class name"),
+        metavar="CLASS|/REGEX/",
+        help="controls with this class name",
     )
 
 

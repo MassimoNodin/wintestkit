@@ -33,10 +33,10 @@ nothing about other windows or screens.
 This imports the project's page files (and so runs their module code) and reads the running
 application. It edits no source and never clicks or highlights.
 
-Exit status: 0 there is something to reuse, repair or add; 1 no selector could be generated (for
-example for a WinForms control in the object tree) or the search for the control stopped at a
-limit; 2 bad or rejected target (inspect again); 3 the application or the inspector is not
-available.
+Exit status: 0 there is something to reuse, repair or add; 1 no control matched, no selector could
+be generated (for example for a WinForms control in the object tree) or the search for the control
+stopped at a limit; 2 bad or rejected target (inspect again); 3 the application or the inspector
+is not available.
 """
 
 

@@ -17,6 +17,18 @@ describe("tree search", () => {
     expect(searchTree(tree, "axb").nodes).toEqual([]);
     expect(searchTree(tree, "parent").nodes).toEqual(tree);
   });
+  it("finds a row by the values of its locator and shows the one that matched", () => {
+    const row = { ...leaf("first_name"), description: 'AutomationId="Field57_3"', search: ["Field57_3"] };
+    const nodes: NavNode[] = [{ ...leaf("Page"), children: [row, leaf("other")] }];
+    const result = searchTree(nodes, "field57");
+    expect(result.nodes[0].children.map((node) => node.id)).toEqual(["first_name"]);
+    expect(result.revealed.has("Page")).toBe(true);
+    const html = renderBody({ nodes: result.nodes, expanded: result.revealed, query: "field57" });
+    expect(html).toContain('<span class="desc" title="Field57_3"><span class="match">Field57</span>_3</span>');
+    // The property's name isn't a value, and a row found by its own name keeps its description.
+    expect(searchTree(nodes, "AutomationId").nodes).toEqual([]);
+    expect(renderBody({ nodes, expanded: result.revealed, query: "first" })).toContain('>AutomationId="Field57_3"</span>');
+  });
   it("reveals ancestors without saving them and remembers collapse until the query changes", () => {
     const session = new NavigationSession("pages");
     session.setSearch("a.b");

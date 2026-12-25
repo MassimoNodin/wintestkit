@@ -43,7 +43,7 @@ class FakePytest:
         self.code = code
         self.calls: list[tuple[list[str], str]] = []
 
-    def main(self, argv: list[str]) -> int:
+    def main(self, argv: list[str], plugins: list[object] | None = None) -> int:
         self.calls.append((list(argv), os.getcwd()))
         return self.code
 
@@ -463,7 +463,8 @@ def test_internal_errors_hint_at_debug_logging(
     monkeypatch.setattr(discover_command, "run", boom)
     assert main(["--root", str(project), "discover"]) == 4
     err = capsys.readouterr().err
-    assert "The command could not finish. Save diagnostics and report it." in err
+    assert "Something went wrong inside WinTestKit. Run the command again with" in err
+    assert "wtk --log-level debug" in err
     assert "kaboom" not in err
     assert "Traceback" not in err
     assert main(["--root", str(project), "--log-level", "DEBUG", "discover"]) == 4
@@ -538,3 +539,103 @@ def test_settings_or_a_page_are_enough_for_a_project(
     (tmp_path / name).write_text(text, encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     assert main(command) == 0, capsys.readouterr().err
+
+
+# -- starting quickly -----------------------------------------------------------------------------
+
+
+def test_the_command_list_says_what_the_commands_say(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``wtk --help`` doesn't load the commands, so its lines are kept apart from them."""
+    import argparse
+
+    from wintestkit.cli import build_parser
+
+    def summaries(parser: argparse.ArgumentParser) -> list[tuple[str, str | None]]:
+        [commands] = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+        return [(action.dest, action.help) for action in commands._choices_actions]
+
+    assert summaries(build_parser(["--help"])) == summaries(build_parser())
+
+
+@pytest.mark.parametrize(
+    ("argv", "module"),
+    [
+        (["--version"], None),
+        (["--root", "find", "discover", "--help"], "discover"),
+        (["import-namemapping", "--help"], "import_namemapping"),
+    ],
+)
+def test_only_the_chosen_command_is_loaded(argv: list[str], module: str | None) -> None:
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; from wintestkit.cli import main; main(sys.argv[1:]); "
+        "print(sorted(m for m in sys.modules if m.startswith('wintestkit.commands.')))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code, *argv],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+    expected = {"wintestkit.commands.common"}
+    if module:
+        expected.add(f"wintestkit.commands.{module}")
+    assert done.stdout.splitlines()[-1] == str(sorted(expected)), done.stderr
+
+
+def test_every_option_of_every_command_has_a_help_text() -> None:
+    import argparse
+
+    from wintestkit.cli import build_parser
+
+    missing: list[str] = []
+
+    def walk(parser: argparse.ArgumentParser) -> None:
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for child in action.choices.values():
+                    if not child.description:
+                        missing.append(child.prog)
+                    walk(child)
+            elif not action.help:
+                missing.append(f"{parser.prog} {action.option_strings or action.dest}")
+
+    walk(build_parser())
+    assert missing == []
+
+
+def test_a_reader_that_stops_early_is_no_error(project: Path) -> None:
+    import subprocess
+    import sys
+
+    with subprocess.Popen(
+        [sys.executable, "-m", "wintestkit", "--root", str(project), "discover", "--json"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as process:
+        assert process.stdout is not None and process.stderr is not None
+        process.stdout.close()
+        assert process.stderr.read() == ""
+
+
+def test_a_test_file_that_cannot_be_loaded_is_a_failure(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+    import sys
+
+    (project / "tests" / "test_a.py").write_text("import no_such_module\n", encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, "-m", "wintestkit", "--root", str(project), "run", "--no-env-check"],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+    )
+    assert "no_such_module" in done.stdout
+    assert done.returncode == 1

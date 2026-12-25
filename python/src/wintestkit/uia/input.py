@@ -19,6 +19,10 @@ INPUT_SETTLE_S = 0.02
 WHEEL_DELTA = 120
 #: How long a busy window may take to answer before each click of the wheel.
 _WHEEL_ANSWER_MS = 1000
+#: How long a busy application may take to read one typed character.
+_READ_S = 5.0
+#: The pause after a character when Windows doesn't tell that the application has read it.
+_UNREAD_PAUSE_S = 0.005
 
 MouseButton = Literal["left", "right", "middle"]
 
@@ -440,21 +444,55 @@ def _utf16_units(char: str) -> list[int]:
     return [int.from_bytes(data[i : i + 2], "little") for i in range(0, len(data), 2)]
 
 
+def _wait_until_read(thread: int, toggled: int) -> bool:
+    """Wait until the application has read the last character; ``False`` if it can't be told."""
+    __tracebackhide__ = True
+    deadline = time.monotonic() + _READ_S
+    while time.monotonic() < deadline and win32.foreground_thread() == thread:
+        state = win32.GetKeyState(win32.VK_PACKET)
+        if state >= 0 and state & 1 != toggled:  # released, and pressed once more than before
+            return True
+        time.sleep(0.001)
+    return False
+
+
+@contextlib.contextmanager
+def _character_keys() -> Generator[Callable[[int], None]]:
+    """Give a function that types one UTF-16 unit and waits until the application has read it.
+
+    When something reads the window while typed characters still wait for it, the application can
+    get the last one sent in place of the one it is at: 2026 arrives as 2066.
+    """
+    __tracebackhide__ = True
+    with win32.shared_key_state() as thread:
+
+        def send(unit: int) -> None:
+            __tracebackhide__ = True
+            nonlocal thread
+            toggled = win32.GetKeyState(win32.VK_PACKET) & 1
+            _send([_unicode_event(unit, up=False), _unicode_event(unit, up=True)])
+            if thread and not _wait_until_read(thread, toggled):
+                thread = 0
+            if not thread:
+                time.sleep(_UNREAD_PAUSE_S)
+
+        yield send
+
+
 def type_text(text: str, interval: float = 0.0) -> None:
     """Type text using Unicode key events; ``\\n`` presses Enter and ``\\t`` presses Tab."""
     __tracebackhide__ = True
     # Only the length: typed text may be a secret, and the step's arguments already show it.
     runtime.record_interaction("type", chars=len(text))
-    for char in text:
-        if char == "\n":
-            events = [_key_event(0x0D, up=False), _key_event(0x0D, up=True)]
-        elif char == "\t":
-            events = [_key_event(0x09, up=False), _key_event(0x09, up=True)]
-        else:
-            units = _utf16_units(char)
-            events = [_unicode_event(u, up=False) for u in units]
-            events += [_unicode_event(u, up=True) for u in units]
-        _send(events)
-        if interval > 0:
-            time.sleep(interval)
+    with _character_keys() as send_unit:
+        for char in text:
+            if char == "\n":
+                _send([_key_event(0x0D, up=False), _key_event(0x0D, up=True)])
+            elif char == "\t":
+                _send([_key_event(0x09, up=False), _key_event(0x09, up=True)])
+            else:
+                for unit in _utf16_units(char):
+                    send_unit(unit)
+            if interval > 0:
+                time.sleep(interval)
     time.sleep(INPUT_SETTLE_S)

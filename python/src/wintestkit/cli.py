@@ -16,38 +16,51 @@ from wintestkit.commands import common
 Handler = Callable[[argparse.Namespace], int]
 
 
-def _command_modules() -> list[str]:
-    return [
-        "run",
-        "discover",
-        "describe",
-        "find",
-        "doctor",
-        "highlight",
-        "locate",
-        "suggest",
-        "check",
-        "inspect",
-        "usages",
-        "duplicates",
-        "lint",
-        "spy",
-        "mcp",
-        "serve",
-        "flow",
-        "init",
-        "report",
-        "coverage",
-        "compare",
-        "import_namemapping",
-        "unused",
-    ]
+# Every command with the line ``wtk --help`` shows for it. The module of a command is imported only
+# when that command is chosen, so starting ``wtk`` doesn't load the whole tool.
+_COMMANDS = {
+    "run": "run tests",
+    "discover": "list tests and pages",
+    "describe": "show what a page offers (offline, imports nothing)",
+    "find": "search what exists (offline, imports nothing)",
+    "doctor": "check the environment",
+    "highlight": "find and outline a page or element",
+    "locate": "find the definitions that point at a live control",
+    "suggest": "reuse, repair or generate a selector for a live control",
+    "check": "resolve every element in a page or file, or one element",
+    "inspect": "inspect the application UI Automation tree",
+    "usages": "show where a page member is used (static)",
+    "duplicates": "compare selectors",
+    "lint": "lint page definitions statically",
+    "spy": "pick locators with Ctrl+Click; Esc exits",
+    "mcp": "start the local MCP stdio server",
+    "serve": "start the editor JSON-RPC server",
+    "flow": "list flows, run a flow",
+    "init": "create a WinTestKit project",
+    "report": "regenerate a saved HTML report",
+    "coverage": "report which controls on screen the definitions already reach",
+    "compare": "compare two saved results files",
+    "import-namemapping": "generate a Python page from NameMapping XML",
+    "unused": "estimate unused page definitions (static)",
+}
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _chosen_command(argv: Sequence[str]) -> str | None:
+    """The first word of ``argv`` that is neither an option nor the value of one."""
+    words = iter(argv)
+    for word in words:
+        if word in ("--root", "--log-level"):
+            next(words, None)
+        elif not word.startswith("-"):
+            return word
+    return None
+
+
+def build_parser(argv: Sequence[str] | None = None) -> argparse.ArgumentParser:
+    """The parser for ``argv``, with the options of the command it names; all without ``argv``."""
     parser = argparse.ArgumentParser(
         prog="wtk",
-        description="UI test automation for Windows WPF applications.",
+        description="UI tests for Windows desktop applications (WPF, WinForms, Win32).",
     )
     parser.add_argument("--version", action="version", version=f"wintestkit {__version__}")
     parser.add_argument("--root", metavar="DIR", help="project root (default: nearest project)")
@@ -60,8 +73,15 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
     import importlib
 
-    for name in _command_modules():
-        importlib.import_module(f"wintestkit.commands.{name}").add_parser(subparsers)
+    chosen = None if argv is None else _chosen_command(argv)
+    # A word that isn't a command may be the value of a shortened option: then load them all.
+    load_all = argv is None or (chosen is not None and chosen not in _COMMANDS)
+    for name, summary in _COMMANDS.items():
+        if load_all or name == chosen:
+            module = name.replace("-", "_")
+            importlib.import_module(f"wintestkit.commands.{module}").add_parser(subparsers)
+        else:
+            subparsers.add_parser(name, help=summary)
     return parser
 
 
@@ -96,11 +116,36 @@ def _configure_streams() -> None:
             reconfigure(encoding="utf-8", errors="replace")
 
 
+def _output_closed() -> bool:
+    """Whether the program that reads the output has gone, as ``head`` does after its lines.
+
+    The rest of the output is dropped, so Python has nothing left to complain about at exit.
+    """
+    try:
+        sys.stdout.flush()
+    except OSError:
+        with contextlib.suppress(OSError, ValueError):
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+        return True
+    return False
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; returns the process exit code."""
+    try:
+        code = _main(argv)
+    except OSError:
+        if not _output_closed():
+            raise
+        return common.EXIT_OK
+    _output_closed()
+    return code
+
+
+def _main(argv: Sequence[str] | None) -> int:
     _configure_streams()
     own, passthrough = _split_passthrough(list(sys.argv[1:] if argv is None else argv))
-    parser = build_parser()
+    parser = build_parser(own)
     json_requested = "--json" in own
     parse_stderr = io.StringIO()
     try:
@@ -117,7 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             usage = parse_stderr.getvalue()
             print(usage, end="", file=sys.stderr)
             message = usage.strip().splitlines()[-1].partition("error: ")[2] or "Invalid arguments."
-            command = next((arg for arg in own if arg in _command_modules()), "")
+            command = next((arg for arg in own if arg in _COMMANDS), "")
             if command == "flow":
                 action = next((arg for arg in own if arg in ("list", "run")), "")
                 command = f"flow {action}".strip()
@@ -143,6 +188,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     except Exception as exc:
+        if isinstance(exc, OSError) and _output_closed():
+            return common.EXIT_OK
         return _report_exception(exc, args.log_level)
 
 
@@ -167,9 +214,15 @@ def _report_exception(exc: Exception, log_level: str) -> int:
     if isinstance(exc, WtkError):
         print(f"wtk: {exc}", file=sys.stderr)
         return common.EXIT_FAILURE
-    print("wtk: The command could not finish. Save diagnostics and report it.", file=sys.stderr)
     if log_level.upper() == "DEBUG":
         import traceback
 
+        print("wtk: Something went wrong inside WinTestKit. Report this output:", file=sys.stderr)
         traceback.print_exc()
+    else:
+        print(
+            "wtk: Something went wrong inside WinTestKit. Run the command again with "
+            "wtk --log-level debug in front of its name, and report the output.",
+            file=sys.stderr,
+        )
     return common.EXIT_INTERNAL

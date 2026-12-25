@@ -16,7 +16,7 @@
   let model;
   let shownModel;
   let shownStep;
-  let shownError;
+  let shownMessage;
   /** The checklist row of the step to do now, to scroll to it when it changes. */
   let openRow;
   /** The Details folds the user opened, by key, so that drawing the view again keeps them open. */
@@ -257,6 +257,14 @@
       menu.append(codicon("menu"));
       menu.addEventListener("click", () => press(spec.menu.open));
       row.append(menu);
+    } else if (spec.side) {
+      row.classList.add("has-menu");
+      const side = el("button", "tile-menu");
+      side.title = spec.side.tooltip;
+      side.setAttribute("aria-label", spec.side.tooltip);
+      side.append(codicon(spec.side.codicon));
+      side.addEventListener("click", () => press(spec.side.id));
+      row.append(side);
     }
     if (spec.strip) group.append(strip(spec.strip));
     if (spec.companions?.length) group.append(companions(spec.companions));
@@ -326,7 +334,7 @@
     }
     for (const spec of actions) {
       const label = spec.title + (spec.subtitle ? ", " + spec.subtitle : "");
-      const action = foldedButton("folded-action", spec, spec.id, label, label);
+      const action = foldedButton("folded-action", spec, spec.id, label, (spec.locked && spec.tooltip) || label);
       if (spec.tone) action.dataset.tone = spec.tone;
       action.disabled = !!spec.disabled;
       if (spec.busy) {
@@ -335,6 +343,12 @@
       }
       action.append(tileIcon(spec));
       head.append(action);
+      // Beside Restart and Close it would leave no room for the application's name.
+      if (spec.side && actions.length === 1) {
+        const side = foldedButton("folded-action", {}, spec.side.id, spec.side.tooltip, spec.side.tooltip);
+        side.append(codicon(spec.side.codicon));
+        head.append(side);
+      }
     }
 
     const parts = el("div", "folded-parts");
@@ -475,7 +489,8 @@
       const skip = el("button", "checklist-skip", "Skip setup");
       skip.addEventListener("click", () => tour("skip"));
       const foot = el("div", "checklist-foot");
-      foot.append(skip, el("span", "checklist-note", "Nothing runs until you launch."));
+      foot.append(skip);
+      if (list.note) foot.append(el("span", "checklist-note", list.note));
       box.append(foot);
     }
     return box;
@@ -490,6 +505,99 @@
     row.append(codicon("folder"), el("span", "project-name", project.name), el("span", "project-how", how), codicon("chevron-down"));
     row.addEventListener("click", () => press("project"));
     return row;
+  };
+
+  /** The logo of `activity.svg` in its own blues. Its K has the text's colour, so it shows on any theme. */
+  const LOGO = [
+    ["#0a9ffa", "M657.9 192.5 993 377.4 876.9 443.5 795.1 398.3 572.5 524.9 401.1 430.3 623.7 303.7 541.8 258.5Z"],
+    ["#0057ec", "M223 407 328 463 328 697 223 824Z"],
+    ["#004ad5", "M223 824 413 588 414 760 315 876Z"],
+    ["#0039b7", "M315 876 414 760 414 792 345 892Z"],
+    ["#006bf9", "M493 552 601 607 601 1030 493 973 493 749Z"],
+    ["#0085fe", "M413 588 421 591 493 749 493 973 484 968 414 792Z"],
+    ["#0043d6", "M493 749 601 948 601 1030 493 973Z"],
+    ["currentColor", "M763 775 871 682 1031 790 1031 822 904 893Z"],
+    ["currentColor", "M763 672 893 477 1032 403 1032 521 775 779 763 775Z"],
+    ["currentColor", "M656 609 763 551 763 972 656 1031Z"],
+  ];
+  const logo = () => {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "welcome-logo");
+    svg.setAttribute("viewBox", "213 182 830 859");
+    svg.setAttribute("aria-hidden", "true");
+    for (const [fill, d] of LOGO) {
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("fill", fill);
+      path.setAttribute("d", d);
+      svg.append(path);
+    }
+    return svg;
+  };
+  /** An icon on a soft square, or a picture (the app's icon) in a frame. */
+  const badge = (name, picture) => {
+    const node = el("span", "tile-icon");
+    if (picture && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(picture)) {
+      const image = el("img");
+      image.alt = "";
+      image.src = picture;
+      node.classList.add("has-image");
+      node.append(image);
+    } else node.append(codicon(name));
+    return node;
+  };
+  const welcomeCard = (spec) => {
+    const card = el("div", "welcome-card");
+    const text = el("div", "tile-text");
+    text.append(el("span", "tile-title", spec.title));
+    if (spec.folder) text.append(el("span", "welcome-folder", spec.folder));
+    text.append(el("span", "welcome-text", spec.text));
+    if (spec.counts.length) {
+      const counts = el("div", "welcome-counts");
+      for (const count of spec.counts) {
+        const item = el("span", "welcome-count");
+        item.append(codicon(count.codicon), el("span", "", count.text));
+        counts.append(item);
+      }
+      text.append(counts);
+    }
+    card.append(badge(spec.codicon, spec.icon), text);
+    return card;
+  };
+  /** The page while WinTestKit is off: what it is, the button that turns it on, and the projects in the open folders. */
+  const welcome = (spec, enable) => {
+    const page = el("div", "welcome");
+    const head = el("div", "welcome-head");
+    const intro = el("div", "welcome-intro");
+    intro.append(el("h1", "", spec.title), el("p", "", spec.text));
+    head.append(logo(), intro);
+    const button = el("button", "welcome-enable");
+    button.dataset.area = enable.id;
+    button.title = enable.tooltip;
+    button.append(codicon(enable.codicon), el("span", "", enable.title));
+    button.addEventListener("click", () => press(enable.id));
+    page.append(head, button, el("p", "welcome-note", spec.note));
+
+    const workspace = el("section", "welcome-section");
+    workspace.append(el("h2", "", spec.workspace.title));
+    if (spec.workspace.reading) {
+      const reading = el("p", "welcome-reading");
+      reading.append(codicon("loading codicon-modifier-spin"), el("span", "", "Looking for projects\u2026"));
+      workspace.append(reading);
+    }
+    for (const card of spec.workspace.cards) workspace.append(welcomeCard(card));
+
+    const features = el("section", "welcome-section");
+    features.append(el("h2", "", spec.features.title));
+    for (const feature of spec.features.items) {
+      const row = el("div", "welcome-feature");
+      const text = el("div", "tile-text");
+      text.append(el("span", "welcome-name", feature.title), el("span", "welcome-text", feature.text));
+      row.append(badge(feature.codicon), text);
+      features.append(row);
+    }
+    page.append(workspace, features);
+    return page;
   };
 
   const drawFolder = () => {
@@ -530,7 +638,8 @@
     drawFolder();
     if (model.project) root.append(projectRow(model.project));
     let grid;
-    if (foldable && isFolded()) root.append(foldedTarget(model.tiles, model.status?.label === "Stopped" ? "Not running" : model.status?.label));
+    if (model.welcome) root.append(welcome(model.welcome, model.tiles[0]));
+    else if (foldable && isFolded()) root.append(foldedTarget(model.tiles, model.status?.label === "Stopped" ? "Not running" : model.status?.label));
     else if (model.tiles.length) {
       grid = el("div");
       grid.id = "tiles";
@@ -552,13 +661,13 @@
       return render();
     }
     target.scrollTop = scrollTop;
-    // What changed must not be out of sight: the next step, the action that runs, or why it failed.
+    // What changed must not be out of sight: the next step, the action that runs, or what is wrong.
     if (step !== shownStep) openRow?.scrollIntoView?.({ block: "nearest" });
     shownStep = step;
     root.querySelector(".busy")?.scrollIntoView?.({ block: "nearest" });
-    const error = model.message?.tone === "error" ? model.message.text : undefined;
-    if (error && error !== shownError) notices.children[0]?.scrollIntoView?.({ block: "nearest" });
-    shownError = error;
+    const message = model.message?.text;
+    if (message && message !== shownMessage) notices.children[0]?.scrollIntoView?.({ block: "nearest" });
+    shownMessage = message;
   };
   window.addEventListener("resize", () => {
     if (model && folded === undefined && (squeezed || overflows())) {

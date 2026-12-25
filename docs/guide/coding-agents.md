@@ -121,9 +121,10 @@ Every command with `--json` prints one document of the same shape: `version`, `c
 whether a control was found or a check passed: read `results` and the exit code for that. Output is
 JSON only with `--json`, also when it is piped.
 
-Generally, agent commands exit 0 for a completed query including empty results, 2 for invalid
-targets or usage, 3 for an unavailable app or environment, 1 for other failures and 4 for an
-internal error. Individual live commands may use 1 for a budget or missing window. `check` uses 0
+Generally, agent commands exit 0 for a completed query, 1 when the control you asked for isn't there
+or something else failed, 2 for invalid targets or usage, 3 for an unavailable app or environment and
+4 for an internal error. `locate`, `suggest`, `coverage --ref` and `inspect` with a filter exit 1 when
+nothing matches; offline searches such as `find` and `flow list` exit 0 with an empty list. `check` uses 0
 for found, 1 for missing or ambiguous, 2 for invalid target and 3 for an app that is not running.
 `flow run` uses 0 for passed, 1 for failure or timeout, 2 for invalid arguments, 3 for no app and
 130 for cancellation. A timeout or cancellation stops the separate flow runner. The app stays open and may be mid-flow; the flow is never retried.

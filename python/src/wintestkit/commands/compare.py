@@ -7,13 +7,24 @@ from pathlib import Path
 from typing import Any
 
 from wintestkit.commands import common
-from wintestkit.report.results import load_results
+from wintestkit.report.results import load_results, results_file, results_problem
 
 
 def add_parser(subparsers: Any) -> None:
-    parser = subparsers.add_parser("compare", help="compare two saved results files")
-    parser.add_argument("baseline", type=Path, help="baseline results.json")
-    parser.add_argument("candidate", type=Path, help="candidate results.json")
+    parser = subparsers.add_parser(
+        "compare",
+        help="compare two saved results files",
+        description=(
+            "Compare two earlier runs, test by test: what broke, what was fixed and what got "
+            "slower. Exit status: 0 no regressions, 1 regressions, 2 a file can't be used."
+        ),
+    )
+    parser.add_argument(
+        "baseline", type=Path, help="the earlier run: a report's folder or its results.json"
+    )
+    parser.add_argument(
+        "candidate", type=Path, help="the later run: a report's folder or its results.json"
+    )
     parser.add_argument(
         "--baseline-uia",
         action="store_true",
@@ -112,18 +123,16 @@ def compare(
     }
 
 
-def run(args: argparse.Namespace) -> int:
+def _load(path: Path) -> dict[str, Any]:
+    source = results_file(path)
     try:
-        result = compare(
-            load_results(args.baseline, for_comparison=True),
-            load_results(args.candidate, for_comparison=True),
-            args.baseline_uia,
-        )
+        return load_results(source, for_comparison=True)
     except (OSError, ValueError) as exc:
-        raise common.CommandError(
-            "The results could not be compared. Check both results files and try again.",
-            common.EXIT_USAGE,
-        ) from exc
+        raise common.CommandError(results_problem(source, exc), common.EXIT_USAGE) from exc
+
+
+def run(args: argparse.Namespace) -> int:
+    result = compare(_load(args.baseline), _load(args.candidate), args.baseline_uia)
     if args.json:
         from wintestkit import envelope
 

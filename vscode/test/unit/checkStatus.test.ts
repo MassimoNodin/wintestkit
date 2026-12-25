@@ -6,20 +6,25 @@ describe("pageCheckWords", () => {
   it("counts what was found, or what was not", () => {
     expect(pageCheckWords(["found", "found"])).toEqual({ text: "2 found", failed: false });
     expect(pageCheckWords(["found", "not_found", "not_found"])).toEqual({ text: "2 of 3 not found", failed: true });
-    expect(pageCheckWords(["found", "not_found", "ambiguous"])).toEqual({ text: "2 of 3 failed", failed: true });
+    expect(pageCheckWords(["found", "not_found", "ambiguous"])).toEqual({ text: "2 of 3 to fix", failed: true });
+    // An app that doesn't answer says nothing about the locators.
+    expect(pageCheckWords(["found", "not_responding", "error"])).toEqual({ text: "2 of 3 not checked", failed: true });
+    expect(pageCheckWords(["found", "not_found", "error"])).toEqual({ text: "1 of 3 not found", failed: true });
   });
 });
 describe("summarizeChecks", () => {
-  it("includes each outcome separately", () => {
+  it("starts with the count the page's row shows, then says what it is made of", () => {
     expect(summarizeChecks([result("found"), result("not_found"), result("ambiguous"), result("not_responding"), result("error")], "module.Main"))
-      .toBe("Checked 5 elements in Main: 1 found, 1 not found, 1 matches several, 1 not responding, 1 couldn't be checked.");
+      .toBe("2 of 5 elements in Main to fix: 1 not found, 1 matches several. 2 not checked: 1 not responding, 1 couldn't be checked.");
+    expect(summarizeChecks([result("found"), result("not_found"), result("not_found")], "Main")).toBe("2 of 3 elements in Main not found.");
+    expect(summarizeChecks([result("found"), result("error")], "Main")).toBe("1 of 2 elements in Main not checked: 1 couldn't be checked.");
   });
-  it("omits zero outcomes except found", () => {
+  it("counts what was found when there is nothing to fix", () => {
     expect(summarizeChecks([], "Main")).toBe("Checked 0 elements in Main: 0 found.");
-    expect(summarizeChecks([result("ambiguous")], "Main")).toBe("Checked 1 element in Main: 0 found, 1 matches several.");
   });
-  it("counts several matches on their own and uses a singular noun", () => {
-    expect(summarizeChecks([result("found"), result("ambiguous"), result("ambiguous")], "Main")).toBe("Checked 3 elements in Main: 1 found, 2 matches several.");
+  it("counts several matches and uses a singular noun", () => {
+    expect(summarizeChecks([result("found"), result("ambiguous"), result("ambiguous")], "Main")).toBe("2 of 3 elements in Main to fix: 2 matches several.");
+    expect(summarizeChecks([result("ambiguous")], "Main")).toBe("1 of 1 element in Main to fix: 1 matches several.");
     expect(summarizeChecks([result("found")], "Main")).toBe("Checked 1 element in Main: 1 found.");
   });
 });

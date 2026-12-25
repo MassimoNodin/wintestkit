@@ -215,11 +215,6 @@ export type AppCloseParams = Record<string, never>;
 export type AppCloseResult = null;
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
- * via the `definition` "AppLaunchParams".
- */
-export type AppLaunchParams = Record<string, never>;
-/**
- * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "AppStatusParams".
  */
 export type AppStatusParams = Record<string, never>;
@@ -1667,6 +1662,16 @@ export interface AllowEntry {
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "AppLaunchParams".
+ */
+export interface AppLaunchParams {
+  /**
+   * Start the application as administrator. When the server isn't administrator, Windows asks the user, and app.env and app.webview_debug_port are left out: Windows doesn't pass them on.
+   */
+  elevated?: boolean;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "AppLaunchResult".
  */
 export interface AppLaunchResult {
@@ -1697,6 +1702,10 @@ export interface RunningProcess {
   name: string;
   pids: number[];
   windowTitle: string;
+  /**
+   * The toolkit of the application's windows, when it is WPF or WinForms. Older backends omit it.
+   */
+  framework?: "wpf" | "winforms";
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -1716,6 +1725,14 @@ export interface AppStatusResult {
    */
   owned: boolean;
   pids: number[];
+  /**
+   * Whether this server runs as administrator. Only app.status has it.
+   */
+  elevated?: boolean;
+  /**
+   * While the application runs: whether it runs as administrator. Also true when this server doesn't and Windows refuses to say. Only app.status has it.
+   */
+  appElevated?: boolean;
   mainWindowTitle?: string;
   /**
    * While the application runs: each companion process name from app.companions, with its processes (empty when it is not running). pids lists the application's own processes only. Older backends omit it.
@@ -1723,6 +1740,10 @@ export interface AppStatusResult {
   companions?: {
     process: string;
     pids: number[];
+    /**
+     * Processes of this exe that were running before the application was launched. They don't belong to it and aren't closed with it, so pids leaves them out. Omitted when there are none, and by older backends.
+     */
+    earlierPids?: number[];
   }[];
 }
 /**
@@ -2424,6 +2445,10 @@ export interface TestEntry {
   parent: string | null;
   range: Range;
   nameRange: Range;
+  /**
+   * Whether pytest runs it as cases with IDs of their own; left out when it doesn't, or isn't known to.
+   */
+  parametrized?: boolean;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -2475,6 +2500,10 @@ export interface FlowEntry {
    * Id of the page the flow starts on, read from its code: a parameter typed as a page, else the first page it creates, also through the helpers it calls (two calls deep). Absent when the code does not say.
    */
   startPage?: string;
+  /**
+   * First line of the flow's docstring. Absent when it has none.
+   */
+  summary?: string;
   parameters?: {
     name: string;
     type: "str" | "int" | "float" | "bool";
@@ -4782,6 +4811,14 @@ export interface Replay {
    */
   color?: string;
   truncated: boolean;
+  /**
+   * With truncated: the setting that was reached, its value, and the part of the test that is missing.
+   */
+  limit?: {
+    setting: "replay_max_frames" | "replay_max_bytes";
+    value: number;
+    missing: "start" | "end";
+  };
   error?: string;
 }
 /**

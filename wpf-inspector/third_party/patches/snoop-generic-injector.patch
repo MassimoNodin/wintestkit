@@ -1,0 +1,10 @@
+--- a/Snoop.GenericInjector/LogHelper.h
++++ b/Snoop.GenericInjector/LogHelper.h
+@@ -19,7 +19,6 @@
+     {
+ 		const auto output = string_format(format, args...);
+     	OutputDebugString(output.c_str());
+-    	std::wcout << output << std::endl;
+ 
+     	if (logFile.empty() == false)
+     	{

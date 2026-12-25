@@ -86,7 +86,7 @@ def test_a_time_budget_makes_the_answer_partial(
     "args, code, exit_code",
     [
         (["--name", "Twice"], "ambiguous", 2),
-        (["--automation-id", "nothingHere"], "not-found", 2),
+        (["--automation-id", "nothingHere"], "not-found", 1),
         (["--automation-id", "saveButton", "--backend", "wpf"], "unavailable", 3),
     ],
 )

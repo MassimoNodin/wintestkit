@@ -13,7 +13,12 @@ from wintestkit.name_mapping import convert_detailed
 
 def add_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser(
-        "import-namemapping", help="generate a Python page from NameMapping XML"
+        "import-namemapping",
+        help="generate a Python page from NameMapping XML",
+        description=(
+            "Write a Python file with the windows and elements of a NameMapping export, as a "
+            "start: review the names and locators before you use it."
+        ),
     )
     parser.add_argument("xml", metavar="XML", help="NameMapping export")
     parser.add_argument("output", metavar="PY", help="new Python page skeleton")
@@ -26,6 +31,14 @@ def add_parser(subparsers: Any) -> None:
     parser.set_defaults(handler=run)
 
 
+def _problem(error: OSError | ValueError) -> str:
+    if isinstance(error, FileNotFoundError):
+        return "the file doesn't exist. Check the path."
+    if isinstance(error, OSError):
+        return f"it can't be opened ({error.strerror or error})."
+    return f"{str(error).rstrip('.')}. Export the name mapping again and pass that XML file."
+
+
 def run(args: argparse.Namespace) -> int:
     source, target = Path(args.xml), Path(args.output)
     if target.exists() and not args.force:
@@ -36,7 +49,7 @@ def run(args: argparse.Namespace) -> int:
         result = convert_detailed(source, managed_class_names=args.managed_class_names)
     except (OSError, ValueError) as exc:
         raise common.CommandError(
-            f"Could not import {source.name}. Check the file and try again.", common.EXIT_USAGE
+            f"Couldn't import {source.name}: {_problem(exc)}", common.EXIT_USAGE
         ) from exc
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(result.code, encoding="utf-8")

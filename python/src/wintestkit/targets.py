@@ -630,7 +630,7 @@ def _check_diagnostic(diagnostic: Any, bound: Any) -> str:
             and not getattr(locator, "any_of", ())
             and getattr(locator, "has", None) is None
         ):
-            text = f"The window matched, but no descendant has automation_id {automation_id!r}."
+            text = f"The window matched, but no control in it has AutomationId {automation_id!r}."
         else:
             text = f"{inner.message}"
     candidates = inner.candidates[:3]

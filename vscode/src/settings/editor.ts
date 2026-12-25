@@ -7,23 +7,21 @@ import type { Projects } from "../projects";
 import { companionList, userCompanionsSetting } from "./companions";
 import {
   configurationLayers,
-  configurationNames,
   configurationProblemMessage,
   ensureLocalIgnores,
   openConfigurationProblem,
   readConfigurationState,
   readOptional,
-  settingLine,
   usableConfiguration,
 } from "./files";
 import { configurationSetupProblem, correctedInFile } from "../setup/problem";
 import {
   parseSettings,
   repositoryPath,
+  SettingValidationError,
   settingFields,
   settingSections,
   updateSetting,
-  yamlOnlySettings,
 } from "./model";
 
 export const settingsEditorId = "wintestkit.configuration";
@@ -38,6 +36,14 @@ const newFileText: Record<string, string> = {
   [SHARED_FILE]: "# Shared project configuration. Put machine paths in wintestkit.local.yaml.\n{}\n",
   [LOCAL_FILE]: "# Local machine overrides. This file is ignored by Git.\n{}\n",
 };
+/** A file was edited somewhere else since the page showed it, so the page's change isn't made. */
+class ChangedElsewhere extends Error {}
+/** What went wrong, for the user: a setting by its name on the page, not by its key in the file. */
+function reason(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const field = error instanceof SettingValidationError ? settingFields.find((item) => item.key === error.key) : undefined;
+  return field ? error.message.replace(field.key, field.name ?? field.label.replace(/\s*\([^)]*\)\s*$/, "")) : error.message;
+}
 /** workspaceState key of your values set aside while a setting follows Git or the default. */
 const PARKED_KEY = "wintestkit.settings.parked";
 
@@ -171,6 +177,8 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
     this.pages.add(page);
     panel.onDidDispose(() => this.pages.delete(page));
     const nonce = randomBytes(16).toString("hex");
+    // The page shows both files, so its tab isn't named after the one it was opened from.
+    panel.title = "Project settings";
     panel.webview.options = {
       enableScripts: true,
       localResourceRoots: [
@@ -190,7 +198,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       nonce +
       '\';"><link rel="stylesheet" href="' +
       style +
-      '"></head><body><header><p class="eyebrow">WINTESTKIT</p><h1>Project settings</h1><p id="project"><strong id="project-name"></strong><span class="files"> · Git: <button class="link" id="source-shared">wintestkit.yaml</button> · You: <button class="link" id="source-local">wintestkit.local.yaml</button> and VS Code</span></p></header><div class="scope-row"><p id="legend" class="legend"></p></div><p id="status" role="status" aria-live="polite"></p><main id="fields"></main><dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text"><h2 id="confirm-title">Remove from Git?</h2><p id="confirm-text"></p><div class="dialog-actions"><button id="confirm-cancel">Cancel</button><button id="confirm-remove" class="danger">Remove</button></div></dialog><div id="unsaved" role="region" aria-label="Unsaved changes" hidden><span id="unsaved-count"></span><span id="unsaved-where"></span><span class="unsaved-actions"><button id="unsaved-discard">Discard</button><button id="unsaved-save">Save <kbd>Ctrl+S</kbd></button></span></div><div id="restart" role="alertdialog" aria-modal="true" aria-labelledby="restart-title" aria-describedby="restart-text" hidden><div class="restart-card"><div class="restart-bar"></div><h2><span class="restart-spinner" aria-hidden="true"></span><span id="restart-title">Restarting WinTestKit</span></h2><p id="restart-text"></p><ol><li id="restart-saved"><span class="step" aria-hidden="true"></span>Saved your settings</li><li id="restart-stopping"><span class="step" aria-hidden="true"></span>Stopping the server</li><li id="restart-starting"><span class="step" aria-hidden="true"></span>Starting the server with the new settings</li></ol><p id="restart-slow" hidden>Taking longer than usual…</p><div class="restart-actions" hidden><button id="restart-log">Show log</button><button id="restart-close">Close</button></div></div></div><script nonce="' +
+      '"></head><body><header><p class="eyebrow">WINTESTKIT</p><h1>Project settings</h1><p id="project"><strong id="project-name"></strong><span class="files"> · Git: <button class="link" id="source-shared">wintestkit.yaml</button> · You: <button class="link" id="source-local">wintestkit.local.yaml</button> and VS Code</span></p></header><div class="search"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0M20 20l-4.9-4.9"/></svg><input id="search" type="search" placeholder="Search settings" aria-label="Search settings" autocomplete="off" spellcheck="false"></div><div class="scope-row"><p id="legend" class="legend"></p></div><p id="status" role="status" aria-live="polite"></p><main id="fields"></main><dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text"><h2 id="confirm-title">Remove from Git?</h2><p id="confirm-text"></p><div class="dialog-actions"><button id="confirm-cancel">Cancel</button><button id="confirm-remove" class="danger">Remove</button></div></dialog><div id="unsaved" role="region" aria-label="Unsaved changes" hidden><span id="unsaved-count"></span><span id="unsaved-where"></span><span class="unsaved-actions"><button id="unsaved-discard">Discard</button><button id="unsaved-save">Save <kbd>Ctrl+S</kbd></button></span></div><div id="restart" role="alertdialog" aria-modal="true" aria-labelledby="restart-title" aria-describedby="restart-text" hidden><div class="restart-card"><div class="restart-bar"></div><h2><span class="restart-spinner" aria-hidden="true"></span><span id="restart-title">Restarting WinTestKit</span></h2><p id="restart-text"></p><ol><li id="restart-saved"><span class="step" aria-hidden="true"></span>Saved your settings</li><li id="restart-stopping"><span class="step" aria-hidden="true"></span>Stopping the server</li><li id="restart-starting"><span class="step" aria-hidden="true"></span>Starting the server with the new settings</li></ol><p id="restart-slow" hidden>Taking longer than usual…</p><div class="restart-actions" hidden><button id="restart-log">Show log</button><button id="restart-close">Close</button></div></div></div><script nonce="' +
       nonce +
       '" src="' +
       script +
@@ -297,13 +305,6 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
             ...each, more: undefined, inFile: correctedInFile(each), message: configurationProblemMessage(each),
             title: each.key && each.label ? each.label : configurationSetupProblem(each).title,
           })),
-          yamlOnly: yamlOnlySettings.map((setting) => ({
-            ...setting,
-            used: Object.entries(layers).flatMap(([file, values]) =>
-              Object.hasOwn(values, setting.key)
-                ? [{ file, value: values[setting.key], line: sources[file] && settingLine(file, sources[file], setting.key) }]
-                : []),
-          })),
           effective,
           ...(focus ? { focus } : {}),
         });
@@ -313,7 +314,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         if (!disposed && request === sequence)
           await panel.webview.postMessage({
             type: "error",
-            message: String(error) + " Open YAML to correct the file.",
+            message: reason(error) + " Open YAML to correct the file.",
           });
       }
     };
@@ -327,16 +328,27 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         await vscode.workspace.fs.writeFile(uri, Buffer.from(newFileText[name]));
       return open ?? (await vscode.workspace.openTextDocument(uri));
     };
-    const save = async (target: vscode.TextDocument) => {
+    // The file versions this page's own edits led to, by the version before each. A change made before
+    // the page has shown the previous one is still based on what the page wrote.
+    const ownVersions = new Map<string, Map<number | null, number | null>>();
+    const versionOf = (name: string) => openDocument(name)?.version ?? null;
+    const own = async <T>(name: string, edit: () => Promise<T>): Promise<T> => {
+      const before = versionOf(name);
+      const result = await edit();
+      const after = versionOf(name);
+      if (after !== before) ownVersions.set(name, (ownVersions.get(name) ?? new Map()).set(before, after));
+      return result;
+    };
+    const save = async (name: string, target: vscode.TextDocument) => {
       parseSettings(target.getText(), false);
-      if (sameFile(target.uri, LOCAL_FILE)) await ensureLocalIgnores(root);
-      if (!(await target.save()))
+      if (name === LOCAL_FILE) await ensureLocalIgnores(root);
+      if (!(await own(name, async () => target.save())))
         throw new Error("Configuration was not saved.");
     };
     // A change is made in the file's buffer and waits there for Save.
     const commit = async (name: string, key: string, value: unknown, remove: boolean) => {
       if (name === LOCAL_FILE) await ensureLocalIgnores(root);
-      const target = await documentFor(name);
+      const target = await own(name, () => documentFor(name));
       if (!target.isDirty) pageEdited.add(name);
       const text = updateSetting(target.getText(), name === LOCAL_FILE ? "local" : "shared", key, value, remove);
       const edit = new vscode.WorkspaceEdit();
@@ -345,7 +357,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         new vscode.Range(target.positionAt(0), target.positionAt(target.getText().length)),
         text,
       );
-      if (!(await vscode.workspace.applyEdit(edit)))
+      if (!(await own(name, async () => vscode.workspace.applyEdit(edit))))
         throw new Error("Configuration changed. Try again.");
     };
     // Saves both files and your preferences, then restarts the server when its settings changed.
@@ -356,7 +368,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         const write = async () => {
           for (const name of [SHARED_FILE, LOCAL_FILE]) {
             const target = openDocument(name);
-            if (target?.isDirty) await save(target);
+            if (target?.isDirty) await save(name, target);
           }
           for (const [key, change] of [...pendingPreferences]) {
             if (change.remove) await this.preferences.reset(key);
@@ -378,7 +390,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
           if (restarted) post({ type: "restart", step: "done" });
         } catch (error) {
           if (!restarting) throw error;
-          post({ type: "restart", step: "failed", message: String(error) });
+          post({ type: "restart", step: "failed", message: reason(error) });
         }
       } finally {
         saving = false;
@@ -396,12 +408,12 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         new vscode.Range(target.positionAt(0), target.positionAt(target.getText().length)),
         text,
       );
-      await vscode.workspace.applyEdit(edit);
+      await own(name, async () => vscode.workspace.applyEdit(edit));
       // Writing what the disk holds already marks the buffer clean without changing the file.
       const was = discarding;
       discarding = true;
       try {
-        await target.save();
+        await own(name, async () => target.save());
       } finally {
         discarding = was;
       }
@@ -453,8 +465,10 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       await this.setParked(page.folder, key, undefined);
     };
     const stale = (name: string, versions: unknown) => {
-      const seen = (versions as Record<string, unknown> | undefined)?.[name];
-      const now = openDocument(name)?.version ?? null;
+      let seen = (versions as Record<string, number | null> | undefined)?.[name];
+      const now = versionOf(name);
+      const steps = ownVersions.get(name);
+      for (let i = steps?.size ?? 0; i > 0 && seen !== now && seen !== undefined && steps!.has(seen); i--) seen = steps!.get(seen);
       return versions !== undefined && seen !== undefined && seen !== now;
     };
     // The setting a change is for, so an error can say which control it belongs to.
@@ -497,8 +511,10 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         .catch((error) => {
           void panel.webview.postMessage({
             type: "error",
-            message: String(error),
+            message: reason(error),
             key: pendingKey,
+            // What was typed is fine, but it wasn't saved: the page shows the file's value again.
+            ...(error instanceof ChangedElsewhere ? { restore: true } : {}),
           });
         });
     });
@@ -515,13 +531,6 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         const all = result.state === "invalid" ? [result.problem, ...(result.problem.more ?? [])] : [];
         const problem = all.find((each) => each.file === data.file && each.key === data.key) ?? all[0];
         if (problem) await openConfigurationProblem(root, problem);
-      } else if (data.type === "openLine" && typeof data.file === "string" && configurationNames.includes(data.file)) {
-        const target = openDocument(data.file) ?? (await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, data.file)));
-        const line = Math.max(0, (settingLine(data.file, target.getText(), String(data.key)) ?? 1) - 1);
-        // The page is the editor of the YAML files, so the text has to be asked for by name.
-        await vscode.commands.executeCommand("vscode.openWith", target.uri, "default", {
-          selection: new vscode.Range(line, 0, line, 0),
-        });
       } else if (data.type === "source") {
         const name = data.file === LOCAL_FILE ? LOCAL_FILE : SHARED_FILE;
         const uri = vscode.Uri.joinPath(root, name);
@@ -596,8 +605,8 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         }
         if (stale(fileOf(side), data.versions)) {
           await send();
-          throw new Error(
-            "Settings changed. Review the refreshed page and try again.",
+          throw new ChangedElsewhere(
+            fileOf(side) + " was changed outside this page, so your change wasn't made. Check the value and enter it again.",
           );
         }
         await commit(fileOf(side), data.key, data.value, data.remove);
@@ -664,7 +673,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       }
       queue = queue
         .then(() => (vscode.workspace.isTrusted ? saveAll() : send()))
-        .catch((error) => post({ type: "error", message: String(error) }));
+        .catch((error) => post({ type: "error", message: reason(error) }));
     });
     // The other files can change on disk: pyproject.toml, the TOML overrides, or a file edited elsewhere.
     const watcher = vscode.workspace.createFileSystemWatcher(
@@ -699,7 +708,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
           if (choice === "Save") await saveAll();
           else await discard();
         })
-        .catch((error) => void vscode.window.showErrorMessage(String(error)));
+        .catch((error) => void vscode.window.showErrorMessage(reason(error)));
     });
   }
 }

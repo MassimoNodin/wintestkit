@@ -233,7 +233,7 @@ def test_create_a_customer(customer: CustomerPage) -> None:
 | `TextBox` | `BoundTextBox` | `type(text, clear=True, keys=False)`, `clear()`, `press(keys)`, `value` |
 | `CheckBox` | `BoundCheckBox` | `check()`, `uncheck()`, `toggle()`, `is_checked()`, `click()`, `double_click()`, `right_click()` |
 | `RadioButton` | `BoundRadioButton` | `select()`, `is_selected()`, `click()`, `double_click()`, `right_click()` |
-| `ComboBox` | `BoundComboBox` | `select(item)`, `selected`, `selected_items()`, `items()` (expands, reads, collapses), `expand()`, `collapse()`, `value` |
+| `ComboBox` | `BoundComboBox` | `select(item)`, `selected`, `selected_items()`, `items()` (expands, reads, collapses), `expand()`, `collapse()`, `value` (the selected item when it can't be typed in) |
 | `ListBox` | `BoundListBox` | `select(item or items, add=False)`, `deselect(item)`, `clear_selection()`, `selected`, `selected_items()`, `items()` |
 | `ListItem` | `BoundListItem` | `select()`, `is_selected()`, `click()`, `double_click()`, `right_click()` |
 | `DataGrid` | `BoundDataGrid` | `row(i)`, `cell(row, column)`, `row_count()`, `column_count()`, `find_row(column, value)`, `select(items, add=False)`, `deselect(item)`, `clear_selection()`, `selected_items()` |
@@ -265,7 +265,7 @@ Every typed element, and the plain `Element`, also has the **common** members: `
 `open_context_menu()`, `nth(i)`, `locator`, `qualname`, and works with
 `expect(...)`. `items()` of a list, tree or tab control returns the items that are currently
 realized (a virtualized list yields only those on screen). `row()`, `cell()` and `find_row()` return
-a plain bound element.
+a plain bound element. The `text` of a row is its cells, such as `A-1001 | Open | 12`.
 
 `Element(...)` stays the generic fallback for controls without a fitting type.
 There are no typed `Elements(...)` collections; those keep returning plain bound elements.

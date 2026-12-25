@@ -367,3 +367,25 @@ def test_agents_malformed_markers_are_left_alone(tmp_path: Path) -> None:
     path.write_bytes(original)
     assert main(["init", str(tmp_path), "--agents-md", "--force"]) == 0
     assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("app", "expected"),
+    [
+        ("C:/no/such/Orders.exe", "doesn't exist on this PC yet. Check the path."),
+        ("C:/Windows", "is a folder. Set app.path to the application's .exe file in it."),
+        ("C:/Windows/win.ini", "isn't an .exe file. Check the path."),
+        ("C:/Windows/notepad.exe", ""),
+    ],
+)
+def test_init_questions_a_path_that_is_no_program(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], app: str, expected: str
+) -> None:
+    assert main(["init", str(tmp_path), "--app", app]) == 0
+    out = capsys.readouterr().out
+    assert app in (tmp_path / "wintestkit.local.yaml").read_text(encoding="utf-8")
+    if expected:
+        assert f"{Path(app)} {expected}" in out
+    else:
+        assert str(Path(app)) not in out
+    assert "install wintestkit" not in out

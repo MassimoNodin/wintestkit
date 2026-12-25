@@ -147,7 +147,7 @@ XML (`--junit`) lets the CI system show test results natively.
 ## Exit codes
 
 `wtk doctor` exits with **3** when a check fails (warnings don't fail it). `wtk run` exits with
-**1** when tests fail, **3** when the environment isn't ready and **5** when no tests were
+**1** when tests fail or a test file can't be loaded, **3** when the environment isn't ready and **5** when no tests were
 collected. See [Running tests](running-tests.md#exit-codes).
 
 ## GitHub-hosted runners

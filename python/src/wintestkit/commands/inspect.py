@@ -40,6 +40,9 @@ Output
 Limits (all bound the walk itself): --depth, --max-nodes (controls read), --limit (controls
 returned) and a 30 second time budget. Counts reconcile:
 visited = emitted + filtered + unreadable + foreign.
+
+Exit status: 0 the tree or the matching controls; 1 no control matched; 2 a usage error; 3 the
+application or the inspector is not available.
 """
 
 
@@ -122,9 +125,19 @@ def add_parser(subparsers: Any) -> None:
         help="the window to inspect (default: the main window; a filter without a match there "
         "searches the others too)",
     )
-    selection.add_argument("--all-windows", action="store_true", help="inspect every window")
-    selection.add_argument("--at", type=_point, metavar="X,Y")
-    parser.add_argument("--depth", type=_depth, default=None, metavar="N")
+    selection.add_argument(
+        "--all-windows", action="store_true", help="every window of the application"
+    )
+    selection.add_argument(
+        "--at", type=_point, metavar="X,Y", help="the control at this point, in screen pixels"
+    )
+    parser.add_argument(
+        "--depth",
+        type=_depth,
+        default=None,
+        metavar="N",
+        help="levels of the tree to read, 0 to 50 (default: 12; 8 with --objects)",
+    )
     parser.add_argument(
         "--max-nodes",
         type=_max_nodes,
@@ -486,7 +499,15 @@ def _agent_document(args: argparse.Namespace, filters: NodeFilter) -> tuple[dict
     cfg = common.load(args)
     _check_combinations(args, filters)
     result = _inspect_nodes(args, filters, cfg)
-    return result.to_document("inspect", continuation=_continuation(args, result)), result.exit_code
+    document = result.to_document("inspect", continuation=_continuation(args, result))
+    return document, _nodes_exit_code(result)
+
+
+def _nodes_exit_code(result: InspectionResult) -> int:
+    """1 when the search ran and found no control, as ``wtk locate`` and ``wtk check`` answer."""
+    if result.exit_code == common.EXIT_OK and not result.nodes:
+        return common.EXIT_FAILURE
+    return result.exit_code
 
 
 def run(args: argparse.Namespace) -> int:
@@ -530,7 +551,7 @@ def _run_legacy(args: argparse.Namespace, filters: NodeFilter) -> int | dict[str
             if item.status != "ok":
                 print(f'wtk: window "{item.window.title}": {item.reason}', file=sys.stderr)
         _print_nodes(result, refs=args.refs)
-        return common.EXIT_OK
+        return _nodes_exit_code(result)
     if args.managed:
         from wintestkit import runtime
 

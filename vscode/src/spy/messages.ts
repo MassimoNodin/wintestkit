@@ -51,7 +51,7 @@ export type SpyRequest =
   | { type: "liveAct"; id: number; nodeId: string; action: string; arguments: LiveActArguments }
   /** Picks the object that the selected object `nodeId` is dragged onto; the selection stays. */
   | { type: "pickDropTarget"; nodeId: string }
-  | { type: "showProperties" | "propertiesReady" | "upgradePackage" | "selectionRemoved" | "retryPreview" | "resetBasicProperties" | "openInspectorSettings" }
+  | { type: "showProperties" | "openSpy" | "propertiesReady" | "upgradePackage" | "selectionRemoved" | "retryPreview" | "resetBasicProperties" | "openInspectorSettings" }
   | { type: "expandedPaths"; paths: PathSegment[][] }
   | { type: "refreshChildren"; nodeId: string; revision: number }
   | { type: "refreshCounts"; added: number; removed: number; kept: number; redrawn: number }
@@ -247,7 +247,7 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
     return SPY_TOUR_ACTIONS.includes(message.action as (typeof SPY_TOUR_ACTIONS)[number])
       ? { type: "tour", action: message.action as (typeof SPY_TOUR_ACTIONS)[number] }
       : undefined;
-  if (message.type === "showProperties" || message.type === "propertiesReady" || message.type === "upgradePackage" || message.type === "selectionRemoved" || message.type === "retryPreview" || message.type === "resetBasicProperties" || message.type === "openInspectorSettings") return { type: message.type };
+  if (message.type === "showProperties" || message.type === "openSpy" || message.type === "propertiesReady" || message.type === "upgradePackage" || message.type === "selectionRemoved" || message.type === "retryPreview" || message.type === "resetBasicProperties" || message.type === "openInspectorSettings") return { type: message.type };
   if (message.type === "ready")
     return typeof message.showOtherApps === "boolean"
       ? { type: "ready", showOtherApps: message.showOtherApps }

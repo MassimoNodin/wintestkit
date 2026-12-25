@@ -130,8 +130,8 @@ def said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         class_name="Window",
         children=[
             FakeElement("Button", "Save order"),
-            FakeElement("Button", "OK"),
-            FakeElement("Button", "OK"),
+            FakeElement("Button", "OK", automation_id="OkButton"),
+            FakeElement("Button", "OK", automation_id="SaveOk"),
             FakeElement("Edit", "Country", automation_id="Country", class_name="TextBox"),
             save,
         ],

@@ -10,8 +10,17 @@ from wintestkit.commands import common
 
 
 def add_parser(subparsers: Any) -> None:
-    parser = subparsers.add_parser("spy", help="pick locators with Ctrl+Click; Esc exits")
-    parser.add_argument("--all-processes", action="store_true")
+    parser = subparsers.add_parser(
+        "spy",
+        help="pick locators with Ctrl+Click; Esc exits",
+        description=(
+            "Point at a control of the running application and press Ctrl+Click to print its "
+            "properties and a locator for it. Esc or Ctrl+C exits."
+        ),
+    )
+    parser.add_argument(
+        "--all-processes", action="store_true", help="pick from any application, not only yours"
+    )
     parser.set_defaults(handler=run)
 
 

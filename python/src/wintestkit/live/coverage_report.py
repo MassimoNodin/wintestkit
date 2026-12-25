@@ -429,7 +429,7 @@ def _select(
 def _select_ref(app: App, ref: TargetRef, window: Matcher | None) -> _Selection:
     resolution = resolve_ref(app, ref, window=window)
     if resolution.node is None or not resolution.ok:
-        exit_code = {"unavailable": 3, "partial": 1}.get(resolution.status, 2)
+        exit_code = {"unavailable": 3, "partial": 1, "not-found": 1}.get(resolution.status, 2)
         message = f"{resolution.message} {resolution.recovery or ''}".strip()
         raise CoverageScopeError(resolution.status, message, exit_code)
     handle = resolution.node.window.handle

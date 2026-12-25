@@ -105,17 +105,25 @@ describe("installing the package", () => {
     const changed = vi.fn();
     installer.onDidChange(changed);
     const result = installer.install(folder, "C:/py/python.exe");
+    expect(installer.checking).toBe(false);
     await vi.waitFor(() => expect(done).toBeDefined());
     expect(await installer.install(folder, "C:/py/python.exe")).toBe(false);
     done?.();
     expect(await result).toBe(true);
     expect(installer.busy).toBe(false);
     expect(installer.error).toBeUndefined();
+    // Until the setup checks have looked at the new package, the step stays "checking".
+    expect(installer.checking).toBe(true);
     expect(mocks.execFile).toHaveBeenCalledOnce();
     expect(mocks.execFile.mock.calls[0][0]).toBe("C:/py/python.exe");
     expect(mocks.requirePip).toHaveBeenCalledWith("C:/py/python.exe", mocks.execFile.mock.calls[0][1]);
     expect(mocks.execFile.mock.calls[0][1]).toEqual(["-m", "pip", "install", "--upgrade", "--force-reinstall", "wintestkit>=0.1.1,<0.2.0"]);
     expect(changed).toHaveBeenCalledTimes(2);
+    installer.checked();
+    expect(installer.checking).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(3);
+    installer.checked();
+    expect(changed).toHaveBeenCalledTimes(3);
   });
 
   it("creates the project's .venv, and says whether that or the package failed", async () => {

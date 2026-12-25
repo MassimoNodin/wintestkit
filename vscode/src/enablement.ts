@@ -29,7 +29,7 @@ export function registerWhenOn<Args extends unknown[]>(
 
 /**
  * Whether the user has turned WinTestKit on for this workspace. Until they do, the extension shows
- * one button and does nothing else: it reads no projects, starts no server and runs no checks.
+ * one button with the projects it found in the open folders: it starts no server and runs no checks.
  */
 export class Enablement implements vscode.Disposable {
   private readonly changed = new vscode.EventEmitter<boolean>();

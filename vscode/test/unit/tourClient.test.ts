@@ -124,6 +124,7 @@ function client(file: "setup" | "spy", viewport: { width?: number; propertiesVie
         body,
         getElementById: element,
         createElement: () => new Node(),
+        createElementNS: () => new Node(),
         addEventListener: (type: string, listener: (event: unknown) => void) => captures.set(type, [...(captures.get(type) ?? []), listener]),
       },
       window: {
@@ -186,6 +187,7 @@ const checklistTour = {
   canNext: false,
   checklist: {
     title: "Set up WinTestKit",
+    note: "Nothing runs until you launch.",
     done: 4,
     total: 7,
     rows: [
@@ -222,6 +224,34 @@ const withRows = (rows: Record<string, Record<string, unknown>>, extra: Record<s
     ...(extra.checklist as object | undefined),
     rows: checklistTour.checklist.rows.map((row) => (rows[row.step] ? { ...row, ...rows[row.step] } : row)),
   },
+});
+
+describe("the page before WinTestKit is enabled", () => {
+  it("has the logo, one button, the projects and what WinTestKit does", () => {
+    const page = client("setup");
+    const icon = "data:image/png;base64,AA==";
+    const project = { name: "orders", folder: "apps/orders", app: "Orders", appSource: "Orders.exe", pages: 3, flows: 0, tests: 1 };
+    const found = { folders: ["work"], projects: [project, { ...project, name: "stock", appSource: undefined }] };
+    page.send({ type: "model", model: buildTestAppModel({ enabled: false, trusted: true, found, projectIcons: { "Orders.exe": icon } }) });
+    const card = page.element("card");
+    expect(find(card, "welcome-head")[0].children[0].children).toHaveLength(10);
+    const cards = find(card, "welcome-card");
+    expect(cards.map((node) => find(node, "tile-title")[0].textContent)).toEqual(["orders", "stock"]);
+    expect(find(cards[0], "tile-icon")[0].children[0].src).toBe(icon);
+    expect(find(cards[1], "codicon-window")).toHaveLength(1);
+    expect(find(cards[0], "welcome-count").map((node) => node.children[1].textContent)).toEqual(["3 page files", "1 test file"]);
+    expect(find(card, "welcome-feature")).toHaveLength(3);
+    expect(find(card, "tile")).toHaveLength(0);
+    find(card, "welcome-enable")[0].listeners.click();
+    expect(page.posts).toContainEqual({ type: "tile", id: "enable" });
+    expect(page.element("pages").hidden).toBe(true);
+  });
+  it("shows that it is looking while the folders are read", () => {
+    const page = client("setup");
+    page.send({ type: "model", model: buildTestAppModel({ enabled: false, trusted: true }) });
+    expect(find(page.element("card"), "welcome-reading")[0].children[1].textContent).toBe("Looking for projects\u2026");
+    expect(find(page.element("card"), "welcome-card")).toHaveLength(0);
+  });
 });
 
 describe("introduction clients", () => {
@@ -334,6 +364,16 @@ describe("introduction clients", () => {
     expect([guide.dataset.side, guide.style.left, guide.style.top]).toEqual(["right", "363px", "60px"]);
     spy.send({ type: "tour", dim: false, spyLit: false });
     expect(spy.element("definitions-pane").classList.contains("tutorial-spotlight")).toBe(false);
+  });
+
+  it("unfolds the definitions for the card that is about them", () => {
+    const spy = client("spy");
+    spy.send({ type: "selected", nodeId: "save", properties: { info: { name: "Save", controlType: "Button" }, properties: {} } });
+    spy.send({ type: "definitions", nodeId: "save", state: "ready", definitions: [], errors: [], pageCount: 1, appRunning: true });
+    expect(spy.element("definitions-pane").hidden).toBe(true);
+    spy.send({ type: "tour", dim: false, spyLit: true, tutorial: { ...tour, phase: "extras", step: "spyDefinitions", spyTarget: "definitions-group" } });
+    expect(spy.element("definitions-pane").hidden).toBe(false);
+    expect(spy.element("definitions-pane").classList.contains("tutorial-spotlight")).toBe(true);
   });
 
   it("draws the Testing view's beaker SVG where the text names it", () => {
@@ -475,6 +515,13 @@ describe("introduction clients", () => {
     expect(find(guide, "checklist-note")[0].textContent).toBe("Nothing runs until you launch.");
   });
 
+  it("leaves the note out when the checklist has none", () => {
+    const page = client("setup");
+    page.send({ type: "model", model: { ...model, tour: { ...checklistTour, checklist: { ...checklistTour.checklist, note: undefined } } } });
+    expect(find(page.element("setup-guide"), "checklist-foot")).toHaveLength(1);
+    expect(find(page.element("setup-guide"), "checklist-note")).toEqual([]);
+  });
+
   it("gives only the first step not done its explanation and buttons", () => {
     const page = client("setup");
     page.send({ type: "model", model });
@@ -539,7 +586,7 @@ describe("introduction clients", () => {
       buttons: [
         { id: "inspectApp", label: "Inspect the app", primary: true },
         { id: "openTests", label: "Open tests" },
-        { id: "close", label: "Close" },
+        { id: "close", label: "Hide guide" },
       ],
     } as never;
     page.send({ type: "model", model: { ...model, tour: { ...checklistTour, step: "complete", kind: "done", checklist: { ...checklistTour.checklist, done: 7, rows: done } } } });
@@ -550,7 +597,7 @@ describe("introduction clients", () => {
     expect(find(last, "check-value")[0].textContent).toBe("7 of 7");
     expect(find(last, "check-text")[0].textContent).toBe("notepad is running. What next?");
     const buttons = find(last, "check-actions")[0].children;
-    expect(buttons.map((button) => button.textContent)).toEqual(["Inspect the app", "Open tests", "Close"]);
+    expect(buttons.map((button) => button.textContent)).toEqual(["Inspect the app", "Open tests", "Hide guide"]);
     buttons.forEach((button) => button.listeners.click());
     expect(page.posts.slice(-3)).toEqual([
       { type: "tour", action: "inspectApp" }, { type: "tour", action: "openTests" }, { type: "tour", action: "close" },
@@ -588,11 +635,11 @@ describe("introduction clients", () => {
     expect(card.querySelector(".tile-title")?.textContent).toBe("Python");
     expect(card.querySelector(".tile-subtitle")?.textContent).toBe("Python 3.14.7");
     expect(card.querySelector(".strip-text")?.textContent).toBe("WinTestKit isn't installed");
-    // The fix stays on the Python tile at every step, as well as on the checklist's card.
+    // The fix is on the Python tile, except at the package step: there the checklist's card has it.
     expect(card.querySelector(".strip-action")?.textContent).toBe("Install WinTestKit");
     expect(page.element("pages").hidden).toBe(true);
     page.send({ type: "model", model: buildTestAppModel({ ...input, tour: { ...input.tour, step: "package" as const } } as never) });
-    expect(card.querySelector(".strip-action")?.textContent).toBe("Install WinTestKit");
+    expect(card.querySelector(".strip-action")).toBeUndefined();
     page.send({ type: "model", model: buildTestAppModel({ ...input, project: { name: "demo" }, tour: { ...input.tour, step: "app" as const } } as never) });
     expect(card.querySelectorAll("[data-area]").map((node) => node.dataset.area)).toEqual(["interpreter", "package", "app", "mode", "launch"]);
     expect(card.querySelector(".strip-action")?.textContent).toBe("Install WinTestKit");
@@ -690,6 +737,19 @@ describe("introduction clients", () => {
     buttons[0].listeners.click();
     expect(page.posts.at(-1)).toEqual({ type: "tile", id: "launch" });
   });
+  it("starts the app as administrator with the small button on Launch", () => {
+    const page = client("setup");
+    const model = (state: Record<string, unknown>) => buildTestAppModel({
+      project: { name: "demo" }, trusted: true, config: { "app.path": "C:/Apps/calc.exe" }, state: { running: false, ...state },
+    });
+    page.send({ type: "model", model: model({}) });
+    const [side] = find(page.element("card"), "tile-menu");
+    expect(side.title).toBe("Launch calc as administrator");
+    side.listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "launchElevated" });
+    page.send({ type: "model", model: model({ elevated: true }) });
+    expect(find(page.element("card"), "tile-menu")).toHaveLength(0);
+  });
   describe("folded Test Target", () => {
     const folded = { state: { targetFolded: true } };
     const build = (extra: Record<string, unknown> = {}, config: Record<string, unknown> = {}, strip: Record<string, unknown> = { state: "ok", text: "wintestkit 0.4.0" }) =>
@@ -749,6 +809,7 @@ describe("introduction clients", () => {
     it("offers Launch while the app is stopped, and spins the action that runs", () => {
       const page = client("setup", folded);
       page.send({ type: "model", model: build({ state: { running: false } }) });
+      expect(areas(page).slice(0, 3)).toEqual(["app", "launch", "launchElevated"]);
       expect(areas(page).slice(0, 2)).toEqual(["app", "launch"]);
       expect(texts(page, "folded-state")).toEqual(["Not running"]);
       page.send({ type: "model", model: build({ state: { running: false, transition: { action: "launch", kind: "starting" } } }) });
@@ -824,6 +885,10 @@ describe("introduction clients", () => {
       const before = scrolled.length;
       page.send({ type: "model", model: { ...build({ running: false, failure: { action: "launch", message: "calc closed" } }), badge: "x" } });
       expect(scrolled).toHaveLength(before);
+      page.send({ type: "model", model: build({ running: true, pids: [5], blocked: true }) });
+      expect(scrolled.slice(before)).toEqual([expect.stringContaining("hint")]);
+      page.send({ type: "model", model: build({ running: true, pids: [5], blocked: true }) });
+      expect(scrolled).toHaveLength(before + 1);
     });
     it("gives the setup checklist the whole sidebar and scrolls to each new step", () => {
       const page = short();

@@ -18,6 +18,7 @@ describe("Spy tutorial webview", () => {
       coverage: new Map<string, unknown>(),
       element: () => ({ clientWidth: 900, classList: { toggle: vi.fn() } }),
       placeTutorial: vi.fn(),
+      setDisclosure: vi.fn(),
     };
     const start = script.indexOf("  const refreshTutorial = () => {");
     const stop = script.indexOf("  const renderTutorial =", start);

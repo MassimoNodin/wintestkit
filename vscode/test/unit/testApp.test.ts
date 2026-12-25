@@ -76,6 +76,8 @@ vi.mock("../../src/python", () => ({
 }));
 vi.mock("../../src/setup/venv", () => ({ useInterpreter: mocks.useInterpreter }));
 import { StatusBar } from "../../src/statusBar";
+import * as appIcon from "../../src/settings/appIcon";
+import * as welcome from "../../src/settings/welcome";
 import { describeInterpreter } from "../../src/python";
 import { parseTestAppMessage, TestAppView } from "../../src/settings/testApp";
 import { packageCompatibility } from "../../src/compatibility";
@@ -130,6 +132,20 @@ describe("Test Target tiles", () => {
       expect(build(launchable, { running: false }, { ...input, tour: undefined }).tiles[0].strip).toEqual(strip);
     },
   );
+  it("leaves a package problem to the checklist's step, and shows it on the Python tile otherwise", () => {
+    const strip = { state: "missing" as const, text: "wintestkit not installed", action: { id: "installPackage" as const, label: "Install" } };
+    const interpreter = { name: "Python", path: "C:/python.exe", strip };
+    const tour = (step: "package" | "app") => ({
+      step, phase: "setup" as const, kind: "todo" as const, title: "x", text: "y",
+      checklist: { title: "x", done: 1, total: 7, rows: [] }, lit: [], panel: false, buttons: [], canBack: false, canNext: false,
+    });
+    expect(build(launchable, { running: false }, { interpreter, tour: tour("package") }).tiles[0].strip).toBeUndefined();
+    expect(build(launchable, { running: false }, { interpreter, tour: tour("app") }).tiles[0].strip).toEqual(strip);
+    expect(build(launchable, { running: false }, { interpreter }).tiles[0].strip).toEqual(strip);
+    // An installed package is no problem, so its version stays.
+    const fine = { ...interpreter, strip: { state: "ok" as const, text: "wintestkit 0.4.0" } };
+    expect(build(launchable, { running: false }, { interpreter: fine, tour: tour("package") }).tiles[0].strip).toEqual(fine.strip);
+  });
   it("offers Initialize project on the checklist before the project exists, and spins its button while it runs", () => {
     const row = { step: "project" as const, label: "Project", state: "open" as const, text: "Create it.", buttons: [{ id: "initProject" as const, label: "Initialize project", primary: true }] };
     const tour = {
@@ -278,6 +294,21 @@ describe("Test Target tiles", () => {
         "Helper.exe belongs to Demo: Spy shows and picks its windows along with Demo, and closing Demo closes it too.\nClick to change the companion processes.",
       );
     });
+    it("says that a companion was started before the app, instead of not running", () => {
+      const tile = build(withCompanions, {
+        running: true,
+        pids: [12],
+        companions: [{ process: "Helper.exe", pids: [], earlierPids: [7] }, { process: "Viewer.exe", pids: [40], earlierPids: [8, 9] }],
+      }).tiles[1];
+      expect(tile.companions).toEqual([
+        expect.objectContaining({ process: "Helper.exe", status: "Started before the app", running: true }),
+        expect.objectContaining({ process: "Viewer", status: "PID 40", running: true }),
+      ]);
+      expect(tile.companions?.[0].tooltip).toContain(
+        "\nAlready running before Demo started, so not counted as part of it and left open when it closes: PID 7.\n",
+      );
+      expect(tile.companions?.[1].tooltip).toContain("left open when it closes: PIDs 8, 9.");
+    });
     it("counts the inspector connections of the app and of each companion", () => {
       const sessions = { 12: { count: 2, limit: 4 }, 40: { count: 1, limit: 4 } };
       const state = { running: true, pids: [12], companions: [{ process: "Helper.exe", pids: [40] }, { process: "Viewer.exe", pids: [] }], sessions };
@@ -388,7 +419,7 @@ describe("Test Target tiles", () => {
     const tour = { step: "app" as const, phase: "setup" as const, kind: "attention" as const, title: "x", text: "y", checklist: { title: "x", done: 4, total: 7, rows: [] }, lit: [], panel: false, buttons: [], canBack: false, canNext: false };
     expect(build(launchable, { running: false }, { issue, tour }).message).toBeUndefined();
   });
-  it("is a single Enable button, and nothing else, until the workspace is enabled", () => {
+  it("offers only the Enable button until the workspace is enabled, and says what it does", () => {
     const model = buildTestAppModel({
       enabled: false,
       trusted: true,
@@ -398,10 +429,49 @@ describe("Test Target tiles", () => {
     expect(model.kind).toBe("disabled");
     expect(model.tiles.map((tile) => tile.id)).toEqual(["enable"]);
     expect(model.tiles[0].title).toBe("Enable for this workspace");
+    expect(model.welcome).toMatchObject({ title: "WinTestKit", text: "UI tests for Windows desktop apps, written in Python." });
+    expect(model.welcome?.note).toContain("It installs nothing and changes no files.");
+    expect(model.welcome?.features.items.map((item) => item.title)).toEqual(["Spy", "Pages and flows", "Runs and reports"]);
     expect(model.message).toBeUndefined();
     expect(model.lastRun).toBeUndefined();
     expect(parseTestAppMessage({ type: "tile", id: "enable" })).toEqual({ type: "tile", id: "enable" });
-    expect(build(launchable, { running: false }, { enabled: true }).kind).toBe("app");
+    const on = build(launchable, { running: false }, { enabled: true });
+    expect(on.kind).toBe("app");
+    expect(on.welcome).toBeUndefined();
+  });
+  it("shows the projects in the open folders before it is enabled", () => {
+    const workspace = (found?: Parameters<typeof buildTestAppModel>[0]["found"], projectIcons = {}) =>
+      buildTestAppModel({ enabled: false, trusted: true, found, projectIcons }).welcome!.workspace;
+    expect(workspace()).toEqual({ title: "In this workspace", reading: true, cards: [] });
+    const orders = { name: "orders", app: "Orders", appSource: "C:/Apps/Orders.exe", pages: 12, flows: 1, tests: 0 };
+    expect(workspace({ folders: ["orders"], projects: [orders] }, { "C:/Apps/Orders.exe": "data:image/png;base64,AA==" })).toEqual({
+      title: "In this workspace",
+      cards: [{
+        title: "orders", folder: undefined, text: "Tests Orders", icon: "data:image/png;base64,AA==", codicon: "window",
+        counts: [{ codicon: "list-tree", text: "12 page files" }, { codicon: "run-all", text: "1 flow file" }],
+      }],
+    });
+    const several = workspace({
+      folders: ["work"],
+      projects: [
+        { ...orders, folder: "apps/orders" },
+        { name: "new", folder: "apps/new", pages: 0, flows: 0, tests: 0 },
+        { name: "old", folder: "apps/old", invalid: true, pages: 0, flows: 0, tests: 0 },
+      ],
+    });
+    expect(several.title).toBe("3 projects in this workspace");
+    expect(several.cards.map((card) => [card.folder, card.text, card.codicon])).toEqual([
+      ["apps/orders", "Tests Orders", "window"],
+      ["apps/new", "No app chosen yet", "window"],
+      ["apps/old", "Its settings file has a mistake in it", "warning"],
+    ]);
+  });
+  it("says what the setup does when the open folders have no project", () => {
+    const card = (folders: string[]) =>
+      buildTestAppModel({ enabled: false, trusted: true, found: { folders, projects: [] } }).welcome!.workspace.cards;
+    expect(card(["shop"])).toMatchObject([{ title: "shop", text: "No UI tests here yet. The setup creates the first one." }]);
+    expect(card(["shop", "tools"])).toMatchObject([{ title: "2 folders", text: expect.stringContaining("in the folder you choose") }]);
+    expect(card([])).toMatchObject([{ title: "No folder is open", text: "Open the folder for your tests first." }]);
   });
   it("is the interpreter and the setup box while WinTestKit cannot work and the checklist is not shown", () => {
     const blocker = { title: "The wintestkit package", detail: "It is not installed in C:/py/python.exe" };
@@ -436,7 +506,7 @@ describe("Test Target tiles", () => {
       expect(model.tiles[1]).toMatchObject({ title: "calc", subtitle: "\u25cf Running", subtitleTone: "ok" });
       expect(model.message).toBeUndefined();
     });
-    it("lists the app's actions in its menu, in order, and offers Start another copy only with an executable", () => {
+    it("lists the app's actions in its menu, in order, and offers a restart only with an executable", () => {
       const model = build(calcWithExe, running);
       expect(model.tiles[1].menu).toEqual({
         open: "appMenu",
@@ -445,7 +515,8 @@ describe("Test Target tiles", () => {
         items: [
           { id: "refresh", label: "Refresh" },
           { id: "close", label: "Close calc\u2026" },
-          { id: "launch", label: "Start another copy" },
+          { id: "restart", label: "Restart calc\u2026" },
+          { id: "launchElevated", label: "Restart calc as administrator\u2026" },
           { id: "app", label: "Choose another app" },
         ],
       });
@@ -454,14 +525,14 @@ describe("Test Target tiles", () => {
     it("lists the companion processes only when the project has them", () => {
       const withCompanions = { ...calcWithExe, "app.companions": ["Helper.exe"] };
       expect(menuLabels(build(withCompanions, running))).toEqual([
-        "Refresh", "Close calc\u2026", "Start another copy", "Choose another app", "Companion processes",
+        "Refresh", "Close calc\u2026", "Restart calc\u2026", "Restart calc as administrator\u2026", "Choose another app", "Companion processes",
       ]);
       expect(build(withCompanions, running).tiles[1].menu?.items.at(-1)?.id).toBe("companions");
       expect(menuLabels(build(calcWithExe, running))).not.toContain("Companion processes");
     });
     it("runs the commands the tiles ran: Close is the Close tile, which keeps its unsaved-work warning", () => {
       const items = build(calcWithExe, running).tiles[1].menu?.items.map((item) => item.id);
-      expect(items).toEqual(["refresh", "close", "launch", "app"]);
+      expect(items).toEqual(["refresh", "close", "restart", "launchElevated", "app"]);
       for (const id of items ?? []) expect(parseTestAppMessage({ type: "tile", id })).toEqual({ type: "tile", id });
       const source = readFileSync("src/extension.ts", "utf8");
       expect(source).toContain("will close all its windows and lose unsaved work");
@@ -473,10 +544,10 @@ describe("Test Target tiles", () => {
       expect(model.tiles[1]).toMatchObject({ title: "calc", subtitle: "Not running" });
       expect(model.tiles[1].subtitleTone).toBeUndefined();
       expect(model.tiles[1].menu).toMatchObject({ open: "appMenu", title: "App actions" });
-      expect(menuLabels(model)).toEqual(["Refresh", "Start calc", "Choose another app"]);
+      expect(menuLabels(model)).toEqual(["Refresh", "Start calc", "Start calc as administrator\u2026", "Choose another app"]);
       expect(menuLabels(build(calc, { running: false }))).toEqual(["Refresh", "Choose another app"]);
       expect(menuLabels(build({ ...calcWithExe, "app.companions": ["Helper.exe"] }, { running: false }))).toEqual([
-        "Refresh", "Start calc", "Choose another app", "Companion processes",
+        "Refresh", "Start calc", "Start calc as administrator\u2026", "Choose another app", "Companion processes",
       ]);
       expect(model.message).toMatchObject({
         tone: "warn",
@@ -521,6 +592,29 @@ describe("Test Target tiles", () => {
     expect(running.tiles[1].menu).toBeUndefined();
     expect(running.message).toBeUndefined();
   });
+  it("offers to start the app as administrator beside Launch and Restart, unless every start is one", () => {
+    const side = (state: Record<string, unknown>, index = 3) => build(launchable, state as never).tiles[index].side;
+    expect(side({ running: false })).toEqual({ id: "launchElevated", codicon: "shield", tooltip: "Launch Demo as administrator" });
+    expect(side({ running: false, failure: { action: "launch", message: "No", at: 1 } })?.tooltip).toBe("Launch Demo as administrator");
+    expect(side({ running: true, pids: [5] })?.tooltip).toBe("Restart Demo as administrator");
+    expect(side({ running: false, elevated: true })).toBeUndefined();
+    expect(parseTestAppMessage({ type: "tile", id: "launchElevated" })).toEqual({ type: "tile", id: "launchElevated" });
+  });
+  it("says that Windows blocks an app that runs as administrator, and can't close it", () => {
+    const blocked = { running: true, pids: [5], elevated: false, blocked: true };
+    const model = build(launchable, blocked);
+    const text = "Demo runs as administrator and VS Code doesn't, so Windows blocks the Spy, checks and tests. Start VS Code as administrator, or close Demo and start it normally.";
+    expect(model.message).toEqual({ tone: "warn", text });
+    for (const tile of model.tiles.slice(3))
+      expect(tile).toMatchObject({ locked: true, tooltip: "Demo runs as administrator, so WinTestKit can't close it. Close it yourself." });
+    expect(model.tiles[3].side).toBeUndefined();
+    const attached = build({ ...launchable, launch: "attach" }, blocked);
+    expect(attached.message?.text).toBe(text);
+    expect(attached.tiles[1].menu?.items.map((item) => item.label)).toEqual(["Refresh", "Choose another app"]);
+    // The checklist says it at its own step.
+    const tour = { step: "launch", phase: "setup", kind: "todo", title: "x", text: "y", lit: [], panel: false, buttons: [], canBack: false, canNext: false } as const;
+    expect(buildTestAppModel({ project: { name: "demo" }, trusted: true, config: launchable, state: blocked, tour: tour as never }).message).toBeUndefined();
+  });
   it("names the app by its process or exe name everywhere, never by its window title", () => {
     const config = { "app.process": "calc.exe", "app.path": "C:/Apps/Calculator Pro/calc.exe", launch: "attach" };
     const lines = (model: ReturnType<typeof build>) => JSON.stringify([
@@ -555,7 +649,7 @@ describe("Test Target tiles", () => {
     const during = (
       action: "launch" | "restart" | "close",
       kind: "starting" | "stopping",
-      stage?: "process" | "window",
+      stage?: "permission" | "process" | "window",
       config: Record<string, unknown> = launchable,
     ) =>
       build(config, {
@@ -577,6 +671,7 @@ describe("Test Target tiles", () => {
           disabled: true,
         }),
       ]);
+      expect(tail(during("launch", "starting", "permission"))[0].subtitle).toBe("Waiting for permission");
       expect(tail(during("launch", "starting", "process"))[0].subtitle).toBe(
         "Waiting for app",
       );
@@ -749,6 +844,9 @@ describe("Test Target messages and manifest", () => {
     const strip = (view as unknown as { packageStatus(): unknown }).packageStatus();
     // The strip says what is wrong and carries the fix, next to the Python it fixes.
     expect(strip).toEqual({ state: "error", text: problem.title, tooltip: problem.message, action: { id: "installPackage", label: "Upgrade WinTestKit" } });
+    // Just installed: the strip waits for the checks and doesn't offer the install again.
+    setup.installer = { busy: false, checking: true } as never;
+    expect((view as unknown as { packageStatus(): unknown }).packageStatus()).toEqual({ state: "busy", text: "Checking the installation\u2026" });
     // A failed install shows only while the package is still not usable.
     setup.installer = { busy: false, error: "pip failed" } as never;
     expect((view as unknown as { packageStatus(): unknown }).packageStatus()).toEqual({
@@ -859,15 +957,15 @@ describe("Test Target messages and manifest", () => {
       view.handleMessage({ type: "tile", id: "appMenu" });
       await vi.waitFor(() => expect(vscode.commands.executeCommand).toHaveBeenCalledWith("wintestkit.closeApp", { resourceUri: { fsPath: "C:/work" } }));
       const [items, options] = vi.mocked(vscode.window.showQuickPick).mock.calls[0] as unknown as [{ label: string }[], { title: string }];
-      expect(items.map((item) => item.label)).toEqual(["Refresh", "Close calc\u2026", "Start another copy", "Choose another app"]);
+      expect(items.map((item) => item.label)).toEqual(["Refresh", "Close calc\u2026", "Restart calc\u2026", "Restart calc as administrator\u2026", "Choose another app"]);
       expect(options.title).toBe("App actions");
       view.dispose();
     });
-    it("starts another copy with the launch command", async () => {
+    it.each([["restart", "restartApp"], ["launchElevated", "launchAppAsAdministrator"]])("runs %s with its command", async (id, command) => {
       const view = menuView(build(calc, { running: true, pids: [5] }));
-      vi.mocked(vscode.window.showQuickPick).mockResolvedValueOnce({ id: "launch" } as never);
+      vi.mocked(vscode.window.showQuickPick).mockResolvedValueOnce({ id } as never);
       view.handleMessage({ type: "tile", id: "appMenu" });
-      await vi.waitFor(() => expect(vscode.commands.executeCommand).toHaveBeenCalledWith("wintestkit.launchApp", expect.anything()));
+      await vi.waitFor(() => expect(vscode.commands.executeCommand).toHaveBeenCalledWith("wintestkit." + command, expect.anything()));
       view.dispose();
     });
     it("does nothing when the menu is dismissed or the tile has none", async () => {
@@ -1098,6 +1196,41 @@ function checklistView(setup: Record<string, unknown> = {}, servers: object = {}
   return { view, monitor, root };
 }
 
+describe("the sidebar while WinTestKit is off", () => {
+  it("shows the page at once, fills in the projects, and reads them again only when they may have changed", async () => {
+    const found = { folders: ["shop"], projects: [{ name: "shop", app: "Shop", appSource: "Shop.exe", pages: 1, flows: 0, tests: 2 }] };
+    const read = vi.spyOn(welcome, "readWorkspace").mockResolvedValue(found);
+    const icon = vi.spyOn(appIcon, "executableIcon").mockResolvedValue({ toString: () => "data:image/png;base64,AA==" } as never);
+    const changed = new vscode.EventEmitter<void>();
+    const shown = new vscode.EventEmitter<void>();
+    const postMessage = vi.fn();
+    const view = new TestAppView(
+      { all: [], onDidChange: changed.event } as never,
+      { onDidChangeApplication: () => ({ dispose() {} }) } as never,
+      {} as never, {} as never, undefined, undefined, { enabled: false, onDidChange: () => ({ dispose() {} }) } as never,
+    );
+    view.attach({ visible: true, webview: { postMessage }, onDidChangeVisibility: shown.event, onDidDispose: () => ({ dispose() {} }) } as never);
+    const cards = () => postMessage.mock.lastCall?.[0].model.welcome.workspace;
+    view.handleMessage({ type: "ready" });
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalled());
+    expect(postMessage.mock.calls[0][0].model.welcome.workspace).toMatchObject({ reading: true, cards: [] });
+    await vi.waitFor(() => expect(cards()).toMatchObject({ cards: [{ title: "shop", icon: "data:image/png;base64,AA==" }] }));
+    expect(icon).toHaveBeenCalledExactlyOnceWith("Shop.exe");
+    view.refresh();
+    view.refresh();
+    expect(read).toHaveBeenCalledOnce();
+    read.mockResolvedValue({ folders: ["shop"], projects: [] });
+    changed.fire();
+    await vi.waitFor(() => expect(cards()).toMatchObject({ cards: [{ title: "shop", codicon: "folder" }] }));
+    expect(read).toHaveBeenCalledTimes(2);
+    shown.fire();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    view.dispose();
+    read.mockRestore();
+    icon.mockRestore();
+  });
+});
+
 describe("the setup checklist's buttons", () => {
   beforeEach(() => {
     vi.mocked(vscode.commands.executeCommand).mockClear();
@@ -1107,11 +1240,13 @@ describe("the setup checklist's buttons", () => {
 
   it("creates a .venv, selects it and installs WinTestKit into it, not into the Python it came from", async () => {
     vi.mocked(describeInterpreter).mockResolvedValue({ name: "Python314", path: "C:/Python314/python.exe", overridden: false, shared: true });
-    const installer = { createVenv: vi.fn(async (): Promise<string | undefined> => "C:/work/.venv/python.exe"), install: vi.fn(async () => true), error: undefined as string | undefined };
+    const installer = { createVenv: vi.fn(async (): Promise<string | undefined> => "C:/work/.venv/python.exe"), install: vi.fn(async () => true), checked: vi.fn(), error: undefined as string | undefined };
     const servers = { restartUsingInterpreter: vi.fn(async () => undefined) };
-    const { view, monitor, root } = checklistView({ installer }, servers);
+    const checkAgainNow = vi.fn(async () => {});
+    const { view, root } = checklistView({ installer, checkAgainNow }, servers);
     view.handleMessage({ type: "tile", id: "createVenv" });
-    await vi.waitFor(() => expect(monitor.check).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(installer.checked).toHaveBeenCalledOnce());
+    expect(checkAgainNow).toHaveBeenCalledOnce();
     expect(installer.createVenv).toHaveBeenCalledWith(root, "C:/Python314/python.exe");
     expect(mocks.useInterpreter).toHaveBeenCalledWith(root, "C:/work/.venv/python.exe");
     expect(installer.install).toHaveBeenCalledWith(root, "C:/work/.venv/python.exe", true);

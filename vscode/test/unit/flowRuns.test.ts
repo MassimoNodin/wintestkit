@@ -263,6 +263,25 @@ describe("flow runs", () => {
     });
   });
   describe("flow arguments", () => {
+    it("says which value it asks for, how many follow and what the flow does", async () => {
+      mocks.flows = [{ name: "tour", file: target.file, summary: "Shows the user around.", parameters: [
+        { name: "user", type: "str", required: true }, { name: "stops", type: "int", required: false, default: 3 },
+      ] }];
+      mocks.request.mockResolvedValue({ status: "passed", durationMs: 1 });
+      mocks.input.mockResolvedValueOnce("ada").mockResolvedValueOnce("5");
+      await run();
+      expect(mocks.input.mock.calls.map(([options]) => [options.title, options.prompt])).toEqual([
+        ["tour (1 of 2): user", "Shows the user around. Enter text (required)."],
+        ["tour (2 of 2): stops", "Shows the user around. Enter a whole number (optional)."],
+      ]);
+      expect(mocks.request).toHaveBeenCalledWith("flow.run", { ...target, arguments: { user: "ada", stops: 5 } }, 600000);
+      // A flow without a docstring, from an older package too, and with one value.
+      mocks.input.mockClear();
+      mocks.flows = [{ name: "tour", file: target.file, parameters: [{ name: "user", type: "str", required: true }] }];
+      mocks.input.mockResolvedValueOnce(undefined);
+      await run();
+      expect(mocks.input.mock.calls[0][0]).toMatchObject({ title: "tour: user", prompt: "Enter text (required)." });
+    });
     it("checks a number in the input box and never starts with a bad one", async () => {
       mocks.flows = [{ name: "tour", file: target.file, parameters: [{ name: "count", type: "int", required: true }] }];
       mocks.input.mockResolvedValueOnce("abc");
@@ -294,6 +313,29 @@ describe("flow runs", () => {
       resourceUri: project.root,
     });
     expect(mocks.request).toHaveBeenCalledTimes(2);
+    expect(flows.states.get(flowKey(target))?.status).toBe("passed");
+  });
+  it("doesn't look like it is running while it waits for an answer about a stopped app", async () => {
+    let answer: (value: string | undefined) => void = () => undefined;
+    mocks.request.mockRejectedValueOnce(new RpcError(-32002, "App is not running")).mockResolvedValue({ status: "passed", durationMs: 1 });
+    mocks.info.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const changed = vi.fn();
+    flows.onDidChange(changed);
+    const first = run();
+    await vi.waitFor(() => expect(mocks.info).toHaveBeenCalledOnce());
+    expect(flows.states.has(flowKey(target))).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(2);
+    // Run again meanwhile: the answer to the first question doesn't start it twice.
+    let finish: (value: unknown) => void = () => undefined;
+    mocks.request.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const second = run();
+    await vi.waitFor(() => expect(mocks.request).toHaveBeenCalledTimes(2));
+    answer("Start the application");
+    await first;
+    expect(mocks.request).toHaveBeenCalledTimes(2);
+    expect(flows.states.get(flowKey(target))?.status).toBe("running");
+    finish({ status: "passed", durationMs: 1 });
+    await second;
     expect(flows.states.get(flowKey(target))?.status).toBe("passed");
   });
   it("does not retry after a failed staged launch", async () => {

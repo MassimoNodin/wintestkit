@@ -66,7 +66,8 @@ const preview = {
   windowDataUrl: "data:image/webp;base64,BBBB",
   capturedAt: "2026-10-23T09:10:11+00:00",
 };
-const results = new Map<string, { status: "found" | "not_found" }>();
+const results = new Map<string, { status: "found" | "not_found" | "ambiguous" | "error" }>();
+let checkedAt: number | undefined;
 let provider: ElementPreviews;
 let cancellation: vscode.CancellationToken;
 const content = (hover: vscode.Hover | undefined) => hover?.contents as unknown as {
@@ -79,6 +80,7 @@ beforeEach(() => {
   vi.spyOn(Date, "now").mockReturnValue(Date.parse(preview.capturedAt) + 25 * 60000);
   mocks.commands.clear();
   results.clear();
+  checkedAt = undefined;
   mocks.trusted = true;
   mocks.enabled = true;
   mocks.register.mockReturnValue({ dispose() {} });
@@ -89,7 +91,7 @@ beforeEach(() => {
   cancellation = { isCancellationRequested: false } as vscode.CancellationToken;
   provider = new ElementPreviews({
     elementNameAt: mocks.nameAt, elementByName: mocks.byName,
-  } as unknown as DiscoveryStore, { error: mocks.error } as unknown as vscode.LogOutputChannel, () => mocks.enabled, { results } as never);
+  } as unknown as DiscoveryStore, { error: mocks.error } as unknown as vscode.LogOutputChannel, () => mocks.enabled, { results, resultTime: () => checkedAt } as never);
 });
 afterEach(() => {
   provider.dispose();
@@ -108,17 +110,28 @@ describe("element capture hovers", () => {
   });
   it("explains missing and unreadable tree captures", async () => {
     mocks.read.mockResolvedValueOnce(undefined);
-    expect(await provider.treeCapture(file, "Login.submit")).toMatchObject({ message: expect.stringContaining("No saved element capture") });
+    expect(await provider.treeCapture(file, "Login.submit")).toMatchObject({ message: expect.stringContaining("No picture yet") });
     mocks.read.mockRejectedValueOnce(new Error("Invalid manifest"));
     expect(await provider.treeCapture(file, "Login.submit")).toMatchObject({ message: expect.stringContaining("Saved capture unavailable") });
+  });
+  it("says what the last check found instead of asking for the check the user just ran", async () => {
+    mocks.read.mockResolvedValue(undefined);
+    expect(content(await hover()).value).toContain("No picture yet. Choose Check exists above this element to take one.");
+    checkedAt = Date.now() - 5000;
+    for (const [status, words] of [["not_found", "Not found"], ["ambiguous", "Several controls matched"], ["error", "Couldn't be checked"]] as const) {
+      results.set(located.element.id, { status });
+      const message = words + " at the last check (just now), so there is no picture.";
+      expect(content(await hover()).value).toContain(message);
+      expect((await provider.treeCapture(file, "Login.submit"))?.message).toBe(message);
+    }
   });
   it("shows the saved reason in the tree, hover and open command", async () => {
     mocks.read.mockResolvedValue(undefined);
     mocks.status.mockResolvedValue("element has no on-screen rectangle");
-    expect((await provider.treeCapture(file, "Login.submit"))?.message).toBe("Preview not saved: element has no on-screen rectangle");
-    expect(content(await hover()).value).toContain("Preview not saved: element has no on-screen rectangle");
+    expect((await provider.treeCapture(file, "Login.submit"))?.message).toBe("The picture wasn't saved: element has no on-screen rectangle");
+    expect(content(await hover()).value).toContain("The picture wasn't saved: element has no on-screen rectangle");
     await mocks.commands.get("wintestkit.openElementCapture")?.({ file, qualname: "Login.submit", view: "element" });
-    expect(mocks.info).toHaveBeenCalledWith("Preview not saved: element has no on-screen rectangle");
+    expect(mocks.info).toHaveBeenCalledWith("The picture wasn't saved: element has no on-screen rectangle");
   });
   it.each(["disabled", "untrusted", "unknown"])("does not read a tree capture when %s", async (state) => {
     if (state === "disabled") mocks.enabled = false;
@@ -190,7 +203,7 @@ describe("element capture hovers", () => {
   it("explains how to create a missing capture without creating one", async () => {
     mocks.read.mockResolvedValue(undefined);
     const result = content(await hover());
-    expect(result.value).toContain("Check exists CodeLens");
+    expect(result.value).toContain("Choose Check exists above this element");
     expect(result.value).not.toContain("<img");
     expect(result.isTrusted).toBeUndefined();
   });
@@ -250,10 +263,10 @@ describe("element capture hovers", () => {
     locate(kind);
     mocks.read.mockResolvedValue(undefined);
     mocks.status.mockResolvedValue("capture failed");
-    expect(content(await hover()).value).toContain("Preview not saved: capture failed");
-    expect((await provider.treeCapture(file, "Login.submit"))?.message).toBe("Preview not saved: capture failed");
+    expect(content(await hover()).value).toContain("The picture wasn't saved: capture failed");
+    expect((await provider.treeCapture(file, "Login.submit"))?.message).toBe("The picture wasn't saved: capture failed");
     await mocks.commands.get("wintestkit.openElementCapture")?.({ file, qualname: "Login.submit", view: "element" });
-    expect(mocks.info).toHaveBeenCalledWith("Preview not saved: capture failed");
+    expect(mocks.info).toHaveBeenCalledWith("The picture wasn't saved: capture failed");
   });
   it("resolves an element reference through the Python definition provider", async () => {
     mocks.nameAt.mockReturnValueOnce(undefined).mockReturnValueOnce(located);

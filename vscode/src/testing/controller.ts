@@ -27,6 +27,8 @@ import { selectTests, withTestTargets, type TestSelection } from "./selection";
 interface ItemData {
   project: Project;
   nodeid?: string;
+  /** Its cases get results, and it gets none itself. */
+  parametrized?: boolean;
 }
 export function failureMessages(
   end?: TestEnd,
@@ -186,7 +188,7 @@ export class TestController implements vscode.Disposable {
         item.children.replace([]);
         entries.set(test.id, item);
         this.items.set(key, item);
-        this.metadata.set(item, { project, nodeid: test.id });
+        this.metadata.set(item, { project, nodeid: test.id, parametrized: test.parametrized });
       }
       for (const test of data.tests) {
         const parent =
@@ -308,7 +310,8 @@ export class TestController implements vscode.Disposable {
     try {
       await Promise.all(
         [...selected].map(([project, selection]) => {
-          selection.items.forEach((item) => run.enqueued(item));
+          // A test that waits and gets no result is listed as skipped, so one with cases doesn't wait itself.
+          selection.items.forEach((item) => { if (!this.metadata.get(item)?.parametrized) run.enqueued(item); });
           const key = project.root.toString();
           const previous = this.queues.get(key) ?? Promise.resolve();
           const queued = previous

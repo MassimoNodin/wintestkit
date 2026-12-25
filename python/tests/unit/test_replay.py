@@ -79,7 +79,7 @@ def test_unchanged_pixels_are_dropped_before_encoding(
 
 
 @pytest.mark.parametrize("limit", ["max_frames", "max_bytes"])
-def test_recording_stops_at_storage_limits(tmp_path: Path, limit: str) -> None:
+def test_recording_keeps_the_end_at_storage_limits(tmp_path: Path, limit: str) -> None:
     first = (1, 1, b"\xff\x00\x00")
     limits = {limit: 1 if limit == "max_frames" else len(_encode_frame(first))}
     frames = iter([first, (1, 1, b"\x00\x00\xff")])
@@ -89,9 +89,29 @@ def test_recording_stops_at_storage_limits(tmp_path: Path, limit: str) -> None:
     result = replay.stop()
     assert result["truncated"]
     assert len(result["frames"]) == 1
-    saved = list((tmp_path / "replay").glob("*.webp"))
-    assert len(saved) == 1
-    assert replay._bytes == saved[0].stat().st_size
+    [saved] = (tmp_path / "replay").glob("*.webp")
+    assert replay._bytes == saved.stat().st_size
+    with Image.open(saved) as image:
+        assert image.tobytes() == b"\x00\x00\xff"  # the last picture, not the first
+    assert result["limit"] == {
+        "setting": f"replay_{limit}",
+        "value": limits[limit],
+        "missing": "start",
+    }
+
+
+def test_actions_keep_their_picture_when_older_ones_are_removed(tmp_path: Path) -> None:
+    replay = ReplayRecorder(tmp_path, tmp_path, max_frames=2)
+    replay.frames = [{"time": n, "path": f"{n}.webp"} for n in range(2)]
+    replay._sizes = [1, 1]
+    replay.actions = [
+        {"step": 1, "interaction": 0, "at": 0.1, "before": 0, "capturedAt": 0.1},
+        {"step": 2, "interaction": 0, "at": 0.2, "before": 1, "capturedAt": 0.2},
+    ]
+    assert replay._make_room(1)
+    first, second = replay.stop()["actions"]
+    assert first == {"step": 1, "interaction": 0, "at": 0.1, "missing": "truncated"}
+    assert second["before"] == 0
 
 
 def test_oversized_first_frame_is_not_written(tmp_path: Path) -> None:
@@ -102,6 +122,7 @@ def test_oversized_first_frame_is_not_written(tmp_path: Path) -> None:
     result = replay.stop()
     assert result["truncated"]
     assert not result["frames"]
+    assert "larger than replay_max_bytes (1 bytes)" in result["error"]
     assert not (tmp_path / "replay").exists()
 
 

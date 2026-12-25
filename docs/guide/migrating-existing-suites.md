@@ -67,7 +67,7 @@ This guide helps you migrate an existing **WPF desktop test suite** to WinTestKi
 | Project variables | Configuration, an environment variable or a pytest option, read by a fixture |
 | The clipboard text | `clipboard.get_text()`, `set_text(text)`, `clear()`; see [clipboard](#clipboard) |
 | Another application in the same test (a second app, Notepad, a dialog of the shell) | `apps.launch(...)` / `apps.attach(...)` and a page per `App`; see [several applications](#several-applications-in-one-test) |
-| An elevated launch | `App.launch(path, elevated=True)`, `app.elevated` in the configuration; see [launch variants](#launch-variants) |
+| An elevated launch | `@pytest.mark.wtk(elevated=True)` on the test, or `App.launch(path, elevated=True)`; see [launch variants](#launch-variants) |
 | Web content in a WebView2 (`Page(url)`, `FindElement`, `ShadowRoot(0)`, `QuerySelector`) | `app.web_page(url)` and its elements, with `wintestkit[web]`; see [WebView2 content](#webview2-content) |
 | `Sys.Process(name)` / `Sys.WaitProcess(name, ms)` | `finders.process(name)` / `finders.wait_process(name, ms)` (and `finders.Sys`); see [processes](#processes-sysprocess-and-syswaitprocess) |
 | Closing the app (Alt+F4, a prompt, a forced stop) | `app.request_close()`, `app.close_gracefully(on_prompt=...)`, `app.kill()`; see [closing](#closing-an-application) |
@@ -487,14 +487,14 @@ def test_export_opens_in_the_other_tool(app, apps):
 | Existing suite | WinTestKit |
 |---|---|
 | The same exe with different argument sets | `App.launch(path, args=[...])` once per set (see above); `app.args` in the settings for the main app |
-| A launch with administrator rights | `App.launch(path, elevated=True)`, or `elevated: true` under `app:` in the configuration |
+| A launch with administrator rights | `@pytest.mark.wtk(elevated=True)` on the tests that need it ([as administrator](running-tests.md#as-administrator)), or `App.launch(path, elevated=True)` |
 
 `elevated=True` uses the shell's `runas` verb and returns an `App` bound to the new process:
 
 - If the **test runner is already elevated**, nothing is prompted: the child simply inherits the rights, `env` applies and the
   window is awaited as usual.
 - Otherwise Windows shows the consent prompt on the **secure desktop**, which no test can click. Someone has to approve it, or the
-  runner has to be started from an elevated terminal. A declined prompt raises `AppError` that says so. `env` cannot be passed to
+  runner has to be started from an elevated terminal. A declined prompt raises `AppError` that says so. `env` and `webview_debug_port` cannot be passed to
   such a launch (the shell starts the process with the user's own environment).
 - A **non-elevated runner cannot drive an elevated application**: Windows (UIPI) blocks input, window messages and UI
   Automation from a lower integrity level. WinTestKit detects it: finding windows, `main_window()`, `close()` and `kill()` of

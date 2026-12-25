@@ -1,10 +1,12 @@
 import { Preferences } from "./preferences";
 import { legacySettings, migrateSettings, migrateHighlightActions } from "./preferencesMigration";
 import { friendlyApp } from "./appName";
+import { administratorQuestion, blockedText, sentence } from "./setup/administrator";
 import * as vscode from "vscode";
 import { plainFailure, setFailureOutput } from "./plainFailure";
 import { createLog } from "./log";
 import { saveDiagnostics } from "./diagnostics/command";
+import { DiagnosticsReviews } from "./diagnostics/review";
 import { onDidChangeInterpreter, runTerminal } from "./python";
 import { initializeRunMode } from "./testing/runMode";
 import { ServerManager, type Project } from "./server/serverManager";
@@ -42,16 +44,19 @@ import { computeInsertion } from "./spy/insertionModel";
 import { ConfigurationEditor, settingsEditorId } from "./settings/editor";
 import { TestAppView } from "./settings/testApp";
 import { showMcpPrompt } from "./mcpPrompt";
+import { checkForUpdates } from "./updates";
 import { chooseCompanions } from "./settings/runningApps";
 import type { AppStatusResult } from "./protocol/generated";
 import { readConfiguration } from "./settings/files";
-import { RpcError } from "./server/jsonrpc";
+import { errorType, RpcError } from "./server/jsonrpc";
 
 interface CommandContribution {
   command: string;
 }
 
 const RPC_TIMEOUT_OVERHEAD_SECONDS = 5;
+/** How long someone can take to answer the Windows prompt before an app starts as administrator. */
+const PERMISSION_SECONDS = 120;
 const MAX_APP_RPC_TIMEOUT_SECONDS = 24 * 60 * 60;
 declare const __WTK_DEV__: boolean;
 
@@ -69,6 +74,7 @@ function appRpcTimeoutMs(
 }
 
 interface ExtensionManifest {
+  version: string;
   contributes: { commands: CommandContribution[] };
 }
 
@@ -260,7 +266,10 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     unused,
   );
   const spy = new SpyView(projects, servers, context.extensionUri, log, setupMonitor, context.workspaceState, preferences);
-  context.subscriptions.push(spy);
+  context.subscriptions.push(spy, status.onDidChangeApplication((project) => {
+    if (!status.applicationState(project)?.blocked) void spy.appUnblocked(project);
+  }));
+  if (enablement.enabled) void spy.restoreProperties();
   // Test Target shows the same numbers: read them again when the Spy sees one change.
   spy.onSessionsChanged = () => void status.refresh();
   context.subscriptions.push(
@@ -365,33 +374,47 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     methods: string[],
     target?: vscode.TreeItem,
     propagateErrors = false,
+    administrator = false,
   ) => {
     let name = "the application";
-    const verb = methods.length > 1 ? "restart" : methods[0] === "app.close" ? "close" : "launch";
+    let action: "launch" | "restart" | "close" =
+      methods.length > 1 ? "restart" : methods[0] === "app.close" ? "close" : "launch";
     return withProject(async (project) => {
-      const closing = methods.includes("app.close");
       const config = await readConfiguration(project.root);
       name = friendlyApp(config);
-      if (methods.length > 1) {
+      if (methods.length > 1 || administrator) {
         if (
           typeof config["app.path"] !== "string" ||
           !config["app.path"].trim()
         )
           throw new Error(
-            "Configure an application executable before restarting the app.",
+            `Choose the .exe of the app before ${administrator ? "starting it as administrator" : "restarting it"}.`,
           );
       }
       const connection = await servers.get(project);
-      if (closing) {
-        await connection.client.request<AppStatusResult>("app.status");
-        {
-          const answer = await vscode.window.showWarningMessage(
-            `Closing ${name} will close all its windows and lose unsaved work. Close ${name}?`,
-            { modal: true },
-            `Close ${name}`,
-          );
-          if (answer !== `Close ${name}`) return;
-        }
+      const before = administrator || methods.includes("app.close")
+        ? await connection.client.request<AppStatusResult>("app.status")
+        : undefined;
+      if (administrator && before?.running) {
+        methods = ["app.close", "app.launch"];
+        action = "restart";
+      }
+      const closing = methods.includes("app.close");
+      if (closing && before?.appElevated && !before.elevated) {
+        void vscode.window.showWarningMessage(`WinTestKit can't close ${name}. ${blockedText(name)}`);
+        return;
+      }
+      // Without administrator rights, Windows asks the user before the app gets them.
+      const asks = administrator && !before?.elevated;
+      if (asks) {
+        const { message, detail, button } = administratorQuestion(name, closing, config);
+        if (await vscode.window.showWarningMessage(message, { modal: true, detail }, button) !== button) return;
+        setupMonitor.administratorAccepted();
+      } else if (closing) {
+        const [question, button] = action === "restart"
+          ? [`Restart ${name}? Its windows close and unsaved work is lost.`, "Restart"]
+          : [`Closing ${name} will close all its windows and lose unsaved work. Close ${name}?`, `Close ${name}`];
+        if (await vscode.window.showWarningMessage(question, { modal: true }, button) !== button) return;
       }
       const startupTimeout = appRpcTimeoutMs(
         config["app.startup_timeout"],
@@ -403,12 +426,6 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
         10,
         "app.close_timeout",
       );
-      const action =
-        methods.length > 1
-          ? "restart"
-          : methods[0] === "app.close"
-            ? "close"
-            : "launch";
       const starting = connection.client.onNotification(
         "app.starting",
         (value) => {
@@ -423,17 +440,24 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
           status.beginTransition(
             project,
             closing ? "stopping" : "starting",
-            closing ? undefined : startupTimeout - RPC_TIMEOUT_OVERHEAD_SECONDS * 1000,
+            closing || asks ? undefined : startupTimeout - RPC_TIMEOUT_OVERHEAD_SECONDS * 1000,
             action,
+            asks && !closing ? "permission" : undefined,
           );
           await connection.client.request(
             method,
-            {},
-            closing ? closeTimeout : startupTimeout,
+            administrator && !closing ? { elevated: true } : {},
+            closing ? closeTimeout : startupTimeout + (asks ? PERMISSION_SECONDS * 1000 : 0),
           );
         }
         status.endTransition(project);
       } catch (error) {
+        // The user answered No to Windows. That is a choice, not a failure.
+        if (errorType(error) === "LaunchDeclinedError") {
+          status.endTransition(project);
+          void vscode.window.showInformationMessage(`${sentence(name)} wasn't started, because the Windows prompt was declined.`);
+          return;
+        }
         status.endTransition(project, {
           action,
           message: errorText(error),
@@ -446,8 +470,11 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
         starting.dispose();
       }
       await spy.refreshForProject(project);
-    }, target, propagateErrors, () => `Couldn't ${verb} ${name}. Check the details and try again.`);
+    }, target, propagateErrors, () => `Couldn't ${action} ${name}. Check the details and try again.`);
   };
+  const manifest = context.extension.packageJSON as ExtensionManifest;
+  const reviews = new DiagnosticsReviews();
+  context.subscriptions.push(reviews);
   const implemented: Record<string, (target?: vscode.TreeItem, ...args: unknown[]) => unknown> = {
     "wintestkit.chooseApp": () => setup.chooseApp(),
     "wintestkit.chooseCompanions": () => setup.pickCompanions(),
@@ -460,9 +487,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     "wintestkit.createVenv": (target: unknown) => setup.createVenv(target instanceof vscode.Uri ? target : undefined),
     "wintestkit.installCompatiblePackage": (target: unknown) => setup.installPackage(target instanceof vscode.Uri ? target : undefined, true),
     "wintestkit.selectInterpreter": (target: unknown) => setup.pickInterpreter(target instanceof vscode.Uri ? target : undefined),
-    "wintestkit.updateExtension": () => vscode.commands.executeCommand(
-      "workbench.extensions.action.showExtensionsWithIds", ["wintestkit.wintestkit"],
-    ),
+    "wintestkit.updateExtension": () => checkForUpdates(manifest.version, log),
     "wintestkit.mcpPrompt": async () => {
       const folder = await setupFolder();
       if (folder)
@@ -477,7 +502,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
       vscode.commands.executeCommand("workbench.view.testing.focus"),
     "wintestkit.elements.refresh": () => projects.refresh(),
     "wintestkit.showOutput": () => log.show(),
-    "wintestkit.saveDiagnostics": () => saveDiagnostics(context, currentProject()?.root, () => ({ server: currentProject() ? servers.diagnostics(currentProject()!) : "no project", spy: spy.diagnostics() }), preferences).catch((error) => plainFailure("Couldn't save diagnostics. Try again.", error, log)),
+    "wintestkit.saveDiagnostics": () => saveDiagnostics(context, currentProject()?.root, () => ({ server: currentProject() ? servers.diagnostics(currentProject()!) : "no project", spy: spy.diagnostics() }), preferences, reviews).catch((error) => plainFailure("Couldn't save diagnostics. Try again.", error, log)),
+    "wintestkit.saveDiagnosticsZip": (page?: unknown) => reviews.save(page as vscode.Uri | undefined).catch((error) => plainFailure("Couldn't save the diagnostics zip. Try again.", error, log)),
     "wintestkit.openReport": () => reports.open(currentProject()),
     "wintestkit.exportReport": () => reports.exportHtml(currentProject()),
     "wintestkit.openPreviousReport": () => reports.openPrevious(),
@@ -498,13 +524,17 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     "wintestkit.launchApp": (target) => changeApp(["app.launch"], target),
     "wintestkit.launchAppStrict": (target) =>
       changeApp(["app.launch"], target, true),
+    "wintestkit.launchAppAsAdministrator": (target) => changeApp(["app.launch"], target, false, true),
     "wintestkit.closeApp": (target) => changeApp(["app.close"], target),
     "wintestkit.restartApp": (target) =>
       changeApp(["app.close", "app.launch"], target),
     "wintestkit.refreshApp": (target) =>
       withProject((project) => spy.refreshForProject(project), target, false, () => "Couldn't refresh the Spy. Try again."),
     "wintestkit.restartServer": () =>
-      withProject((project) => servers.restart(project), undefined, false, () => "Couldn't restart WinTestKit. Try again."),
+      withProject(async (project) => {
+        await servers.restart(project);
+        vscode.window.setStatusBarMessage("$(check) WinTestKit server restarted", 6000);
+      }, undefined, false, () => "Couldn't restart WinTestKit. Try again."),
     "wintestkit.runDoctor": async (target) => {
       const folder = await setupFolder(target);
       if (folder)
@@ -550,7 +580,6 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     }),
   );
 
-  const manifest = context.extension.packageJSON as ExtensionManifest;
   // Only the commands handled here: the views and editors register their own, and a second registration stops activation.
   for (const contribution of manifest.contributes.commands) {
     const handler = implemented[contribution.command];

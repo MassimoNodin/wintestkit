@@ -126,7 +126,10 @@ controls are off until you finish or close it.
 | WinTestKit: Check Setup | Re-run the checks behind the guided setup |
 | WinTestKit: Open Report from a Previous Run… | Pick any earlier Testing-view run whose report is still stored |
 | WinTestKit: Check Environment (doctor) | Run `wtk doctor` in a terminal |
-| WinTestKit: Restart Server | Restart the per-project Python server |
+| WinTestKit: Restart Server | Restart the per-project Python server; the status bar says when it is done |
+| WinTestKit: Check Extension Updates | Say whether a newer version of the extension is available, and install it |
+| WinTestKit: Open Project Settings | Open the **Project settings** page |
+| WinTestKit: Refresh Page Tree / Refresh Spy Objects | Read the pages and flows, or the Spy's objects, again |
 | WinTestKit: Show Output | Show the WinTestKit log |
 
 ## Settings

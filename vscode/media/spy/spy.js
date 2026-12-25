@@ -3,7 +3,7 @@
   const element = (id) => document.getElementById(id);
   const propertiesView = document.body.classList.contains("properties-view");
   // The side panel only mirrors the tree the host sends; it never drives it, so its messages stay on this list.
-  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "propertiesReady", "tour", "select", "highlight", "openDefinition", "upgradePackage", "errorAction", "disclosure", "openInspectorSettings", "liveActions", "liveAct", "pickDropTarget", "stopPick"]);
+  const propertiesMessages = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "openSpy", "propertiesReady", "tour", "select", "highlight", "openDefinition", "upgradePackage", "errorAction", "disclosure", "openInspectorSettings", "liveActions", "liveAct", "pickDropTarget", "stopPick"]);
   const post = (type, values = {}) => {
     if (propertiesView && !type.startsWith("managed") && !propertiesMessages.has(type)) return;
     if (tutorialView && type !== "tour" && type !== "ready") return;
@@ -257,6 +257,8 @@
   };
   /** Lights the subject, dulls the rest and positions the card; run again when the layout moves. */
   const refreshTutorial = () => {
+    // The card is about what the section lists, so it can't stay folded.
+    if (tutorialView?.spyTarget === "definitions-group") setDisclosure("definitions", true);
     const subject = tutorialView ? tutorialSubject(tutorialView) : undefined;
     const extraTargets = tutorialView?.spyTarget === "pick"
       ? ["refresh", "collapse"]
@@ -824,6 +826,15 @@
       else if (actions) element("details-empty-description").append(actions);
       const retry = !actions ? undefined : [...(actions.tagName === "BUTTON" ? [actions] : actions.querySelectorAll?.("button") || [])].find((button) => button.textContent === "Try again");
       if (retry && !gone) { const icon = document.createElement("span"); icon.className = "codicon codicon-refresh"; icon.setAttribute("aria-hidden", "true"); retry.prepend(icon); }
+    } else if (propertiesView && !appState) {
+      // Spy hasn't been opened since VS Code started.
+      emptyState("details", "inspect", "Select an object in the Spy to see its properties", "");
+      const actions = document.createElement("span");
+      actions.className = "failure-actions";
+      const open = managedButton("Open Spy", () => post("openSpy"));
+      open.classList.remove("secondary");
+      actions.append(open);
+      element("details-empty-description").append(actions);
     } else if (appState && !appState.hasProject)
       emptyState("details", "inspect", "Nothing to inspect yet", "Open a WinTestKit project, then pick an element.");
     else emptyState("details", "inspect", "No object selected", rootsLoaded && appState && !appState.appRunning ? "" : "Select an object in Spy or use Pick element.");
@@ -1729,10 +1740,16 @@
       toggle: reason ? undefined : optionToggle(options, label), press: reason ? undefined : () => showOptions(key, !optionForm(key).open),
       invoke: { enabled: !reason, reason, title: "Read", label: "Read " + label } };
   }
-  /** Whether a method can be called, or the reason it cannot. */
-  function invokeAvailability(method, methods) {
+  /** A property's own getter, whose value the Properties tab shows, or its setter. */
+  const isGetter = (method) => /(?:^|\.)get_/.test(method.name), isSetter = (method) => /(?:^|\.)set_/.test(method.name);
+  /** Why the Spy can never call a method, or nothing. */
+  function uncallable(method) {
     const parameters = method.parameters || [];
-    const reason = method.unsupportedReason || (parameters.length > 16 ? "more than 16 parameters" : parameters.some((parameter) => parameter.isOut) ? "out parameters are not supported" : methods.status !== "ready" ? "the method list is not loaded" : !methods.canInvoke ? "method calls are off; detach and attach again" : "");
+    return method.unsupportedReason || (parameters.length > 16 ? "more than 16 parameters" : parameters.some((parameter) => parameter.isOut) ? "out parameters are not supported" : "");
+  }
+  /** Whether a method can be called now, or the reason it cannot. */
+  function invokeAvailability(method, methods) {
+    const reason = uncallable(method) || (methods.status !== "ready" ? "the method list is not loaded" : !methods.canInvoke ? "method calls are off; detach and attach again" : "");
     return reason ? { enabled: false, reason: `This method cannot be called: ${reason.replace(/[.]+$/, "")}.` } : { enabled: true };
   }
   /** One Methods row: the return type and flags as its value, everything else in the description and the row menu. */
@@ -1953,11 +1970,13 @@
   }
   /** The name column is as wide as its longest name needs, up to half the table; longer names get an ellipsis and their full text as a tooltip. The width never shrinks for the same object and tab, so switching between Basic and All does not move the Value column. */
   let nameWidth = { key: "", widest: 0 };
+  /** Whether the Methods tab is too narrow for two columns: what a row does, or returns, then goes under its name. */
+  const isStacked = () => { const width = element("sidebar-table").clientWidth; return sidebarTab === "methods" && width > 0 && width < 400; };
   function fitNameColumn() {
     const table = element("sidebar-table"), head = table.querySelector("thead th");
     if (!head || !table.clientWidth) return;
     // Action names are short, and what they do is a sentence.
-    const actions = table.dataset.list === "actions", least = actions ? 42 : 48, most = actions && table.clientWidth < 300 ? least : 50;
+    const least = table.dataset.list === "actions" ? 42 : 48, most = 50;
     head.style.width = least + "%";
     const key = selected + "|" + sidebarTab;
     // Names are flex rows whose path prefix may shrink, so measure each row's head at its natural width.
@@ -1973,7 +1992,7 @@
     new ResizeObserver(() => {
       if (framePending) return;
       framePending = true;
-      requestAnimationFrame(() => { framePending = false; const place = readerPlace(); fitNameColumn(); keepReaderPlace(place); layoutStickyParents(); });
+      requestAnimationFrame(() => { framePending = false; if (element("sidebar-table").dataset.stacked !== String(isStacked())) renderSidebar(); const place = readerPlace(); fitNameColumn(); keepReaderPlace(place); layoutStickyParents(); });
     }).observe(element("sidebar-table"));
   }
   /**
@@ -2084,11 +2103,12 @@
     element("sidebar-mode-row").hidden = sidebarTab !== "properties";
     element("sidebar-table").dataset.pins = String(sidebarTab === "properties");
     element("sidebar-table").dataset.list = sidebarTab === "methods" ? methodsList : "";
+    element("sidebar-table").dataset.stacked = String(isStacked());
     const actionsShown = sidebarTab === "methods" && methodsList === "actions", methodsRow = element("sidebar-methods-row");
     methodsRow.hidden = sidebarTab !== "methods";
     if (!methodsRow.hidden && !methodsRow.firstChild) methodsRow.append(WtkActions.segmented("Methods shown", [["actions", "WinTestKit actions"], ["net", ".NET methods"]], methodsList, "list", (list) => changeList(() => { methodsList = list; vscode.setState?.({ ...(vscode.getState?.() || {}), methodsList }); })));
     element("sidebar-name-heading").textContent = actionsShown ? "Action" : "Name";
-    element("sidebar-value-heading").textContent = actionsShown ? "What it does" : sidebarTab === "methods" ? "Returns" : "Value";
+    element("sidebar-value-heading").textContent = isStacked() ? "" : actionsShown ? "What it does" : sidebarTab === "methods" ? "Returns" : "Value";
     element("sidebar-reset-basic").disabled = !basicProperties || sameKeys(basicProperties, basicDefaults);
     const entry = nodes.get(selected);
     const status = element("wpf-details-note");
@@ -2134,7 +2154,8 @@
     // A search looks through every row; clearing it brings the Basic view back.
     const everything = sidebarShowAll || !!query;
     const pinnedOnly = sidebarTab === "properties" && !everything;
-    const group = (name, rows) => {
+    // A group that starts `folded` shows how many rows it holds; a search opens it.
+    const group = (name, rows, folded = false) => {
       // A nested row is in the Basic view when its parent is shown there, or when it is pinned itself under its
       // own key (the one its pin uses). Its bare name alone would match an unrelated top-level pin (ClrClassName).
       const shownAt = [];
@@ -2153,9 +2174,10 @@
       }
       const heading = document.createElement("tr"), th = document.createElement("th");
       heading.className = "sidebar-group"; th.colSpan = 3;
-      const button = managedButton(name, () => { sidebarCollapsed[name] = !sidebarCollapsed[name]; vscode.setState?.({ ...(vscode.getState?.() || {}), sidebarCollapsed }); renderSidebar(); });
-      button.setAttribute("aria-expanded", String(!sidebarCollapsed[name])); th.append(button); heading.append(th); body.append(heading);
-      if (sidebarCollapsed[name]) { count += matched.length; return; }
+      const collapsed = sidebarCollapsed[name] ?? (folded && !query);
+      const button = managedButton(name + (folded ? ` (${matched.length})` : ""), () => { sidebarCollapsed[name] = !collapsed; vscode.setState?.({ ...(vscode.getState?.() || {}), sidebarCollapsed }); renderSidebar(); });
+      button.setAttribute("aria-expanded", String(!collapsed)); th.append(button); heading.append(th); body.append(heading);
+      if (collapsed) { count += matched.length; return; }
       if (emptyBindings) { const row = document.createElement("tr"), cell = document.createElement("td"); cell.colSpan = 3; cell.className = "muted"; cell.textContent = "No bindings"; row.append(cell); body.append(row); return; }
       for (const [index, item] of matched.entries()) {
         // The next visible row at this depth determines whether the branch continues.
@@ -2222,7 +2244,11 @@
           button.addEventListener("click", (event) => { event.stopPropagation(); pendingReadPlace = pointerPlace || readerPlace(); keepReaderPlace(pendingReadPlace); pointerPlace = undefined; post("managedRead", item.menu.address); }); actions.append(button);
         }
         row.tabIndex = 0;
-        if (item.link) { th.colSpan = 2; row.append(th, value); } else row.append(th, value, actions); body.append(row); count++;
+        if (isStacked()) {
+          const under = document.createElement("span"); under.className = "sidebar-under"; under.append(...value.childNodes);
+          th.colSpan = 2; th.append(under); row.append(th, actions);
+        }
+        else if (item.link) { th.colSpan = 2; row.append(th, value); } else row.append(th, value, actions); body.append(row); count++;
         if (item.options) {
           const extras = optionRows(item.options);
           row.dataset.options = item.options.key; row.classList.toggle("has-options", extras.length > 0); row.classList.toggle("options-open", !!optionForms.get(item.options.key)?.open);
@@ -2243,8 +2269,11 @@
     }
     else if (sidebarTab === "methods") {
       const methods = managedSnapshot?.methods;
-      const items = (methods?.items || []).map((method) => methodItem(method, methods));
-      for (const [isStatic, heading] of [[false, "Instance methods"], [true, "Static methods"]]) group(heading, items.filter((_, index) => !!methods.items[index].isStatic === isStatic));
+      const items = (methods?.items || []).filter((method) => !isGetter(method) && !(isSetter(method) && uncallable(method))).map((method) => methodItem(method, methods));
+      const setters = items.filter((item) => isSetter(item.method)), callable = items.filter((item) => !uncallable(item.method) && !isSetter(item.method));
+      for (const [isStatic, heading] of [[false, "Instance methods"], [true, "Static methods"]]) group(heading, callable.filter((item) => !!item.method.isStatic === isStatic));
+      group("Set a property", setters, callable.length > 0);
+      group("Can't be called from the Spy", items.filter((item) => uncallable(item.method)), callable.length + setters.length > 0);
       if (!managedSnapshot?.object) empty.textContent = "Select an element to see its methods.";
       else if (methods?.status === "loading") empty.textContent = "Loading methods\u2026";
       else if (methods?.status === "error") empty.textContent = "Couldn't load methods.";
@@ -3332,6 +3361,7 @@
       const inPlace = message.type === "rootsDiff";
       if (message.keep && selected) selecting = true;
       if (inPlace && message.revision < treeRevision) return;
+      if (propertiesView && revealNote) element("properties-view-status").hidden = true;
       treeError = ""; treeFailure = undefined; revealNote = ""; hint("");
       if (inPlace && message.refresh) { detailsError = ""; detailsFailure = undefined; element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true; }
       if (inPlace) { treeRevision = message.revision; refreshRun = undefined; }
@@ -3680,7 +3710,8 @@
       if (details) detailsError = message.message || message.failure?.title || "Couldn't read this object.";
       else treeError = message.message || message.failure?.title || "Could not load the Spy tree.";
       failureTarget = undefined;
-      if (!details && !propertiesView) {
+      // An empty tree shows the failure itself, in its place.
+      if (!details && !propertiesView && !(message.failure && !nodes.size)) {
         hint(message.failure ? message.failure.title + " " + message.failure.nextStep : message.message);
         if (message.failure) { element("hint").dataset.tone = "error"; element("hint").append(" ", failureButtons(message.failure)); }
       } else hint("");

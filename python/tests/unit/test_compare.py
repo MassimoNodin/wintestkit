@@ -75,7 +75,27 @@ def test_compare_rejects_invalid_or_duplicate_results(tmp_path: Path, capsys):
         encoding="utf-8",
     )
     assert main(["compare", str(path), str(path)]) == 2
-    assert "Check both results files" in capsys.readouterr().err
+    assert f"{path} isn't a results file of WinTestKit" in capsys.readouterr().err
+
+
+def test_compare_takes_report_folders_and_names_the_missing_file(tmp_path: Path, capsys):
+    saved = tmp_path / "first"
+    saved.mkdir()
+    (saved / "results.json").write_text(
+        json.dumps({"version": 1, "duration": 0, "tests": []}), encoding="utf-8"
+    )
+    assert main(["compare", str(saved), str(saved / "results.json")]) == 0
+    capsys.readouterr()
+    missing = tmp_path / "second"
+    assert main(["compare", str(saved), str(missing)]) == 2
+    err = capsys.readouterr().err
+    assert f"{missing} doesn't exist. Run wtk run first, or pass the report's folder." in err
+
+
+def test_report_names_the_missing_results(tmp_path: Path, capsys):
+    assert main(["--root", str(tmp_path), "report", "nosuch"]) == 2
+    err = capsys.readouterr().err
+    assert f"{tmp_path / 'nosuch' / 'results.json'} doesn't exist. Run wtk run first" in err
 
 
 def test_compare_managed_key_code_and_legacy_message():

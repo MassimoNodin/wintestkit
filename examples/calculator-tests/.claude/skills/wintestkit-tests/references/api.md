@@ -46,7 +46,7 @@ scrollbar have `set_value(value, mode=None)`; only pattern mode can set a scroll
 mode clicks the thumb and uses keys; `increase(steps=1)` and `decrease(steps=1)` use arrow keys,
 with at least one step. Range writes reject read-only/out-of-range values and verify within half
 a small change. `DatePicker.value` is text, `.date` is a date or None, and `set_date(date, mode=None)`
-uses the system short date format and verifies it; month/day names are unsupported. `Expander` has
+(a `datetime.date` or `"2026-02-04"`) uses the system short date format and verifies it; month/day names are unsupported. `Expander` has
 `expand`, `collapse`, `is_expanded`; `ToggleButton` has click and check/toggle actions. `ToolBar`
 has `click_button(name, mode=None)` by name, automation ID or regex; `StatusBar.texts()` returns
 item texts. `Hyperlink` works for WPF content elements with every backend. A Windows Forms `ComboBox`
@@ -55,8 +55,10 @@ range controls, Hyperlink, ToolBar and StatusBar validate their control types. D
 its class name contains DatePicker; Expander requires Group and a class ending in Expander;
 ToggleButton requires Button plus Toggle pattern.
 
-Everything importable from `wintestkit`: `App`, `Page` (alias of `PageObject`), `Window`, `Element`,
-`Elements`, the typed elements and `expect`. Bound classes (`BoundButton`, ...) are what you get from
+Import these from `wintestkit`: `App`, `Page` (alias of `PageObject`), `Window`, `Element`,
+`Elements`, the typed elements, `expect`, `step`, the modules `log`, `soft`, `clipboard` and `keyboard`,
+the find helpers (`find`, `find_ex`, `find_child`, `find_child_ex`, `find_all_children`), `AsText`, and the
+argument types of `call()` (`Int32`, `Int64`, `Single`, `Double`, `Decimal`, `Enum`, `Null`). Bound classes (`BoundButton`, ...) are what you get from
 an instance (`page.save` is a `BoundButton`; `CustomerPage.save` on the class is the `Button` definition).
 
 ## Declarations
@@ -165,8 +167,9 @@ Timeout precedence: call `timeout=` > `Element(timeout=)` > `@pytest.mark.wtk(ti
 Several apps in one test: `apps.launch(path, args=[...], elevated=False)` / `apps.attach("x.exe")` (the `apps` fixture, or
 `with Apps() as apps:`) return an `App`; bind a page to each (`ToolPage(tool)`), and the group closes or releases them at the end.
 `finders.process("x.exe")` (raises `AppNotRunningError`), `finders.wait_process("x.exe", ms)` (`App` or `None`, `0` checks once) and
-`finders.Sys.Process` / `Sys.WaitProcess` find a running process; `"x"` and `"x.exe"` are the same. `App.launch(..., elevated=True)` and
-`app.elevated: true` in the settings start it with `runas`; a non-elevated runner cannot drive that app (`ElevationError`).
+`finders.Sys.Process` / `Sys.WaitProcess` find a running process; `"x"` and `"x.exe"` are the same. `App.launch(..., elevated=True)` starts it
+with `runas`; a non-elevated runner cannot drive that app (`ElevationError`). A test that needs it says `@pytest.mark.wtk(elevated=True)`,
+which fails at once unless the runner is elevated.
 Closing: `app.request_close("wm_close" | "alt_f4")`, `app.close_gracefully(on_prompt=fn, prompt_timeout=3, exit_timeout=30, kill=False, force=False)`
 returns `"exited" | "killed" | "running"`; both close the first window the app opened, or `window=page.window`; `app.kill()` (all processes of the exe), `app.wait_for_exit(s)`.
 `close()` and `close_gracefully()` refuse an app attached to the Windows shell (`explorer.exe`: they would close every shell window) unless `force=True`.

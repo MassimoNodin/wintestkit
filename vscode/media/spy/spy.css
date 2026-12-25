@@ -86,7 +86,7 @@ summary:focus-visible {
 #extra-tutorial {
     --arrow-x: 24px;
     --arrow-y: 24px;
-    position: absolute;
+    position: fixed; /* outside the scroll area: scroll bars would move it, which brings them back */
     z-index: 70;
     width: min(320px, calc(100vw - 16px));
     padding: 10px 12px 8px;
@@ -1372,6 +1372,9 @@ body.vscode-high-contrast-light .copy-toast { border-color: var(--vscode-contras
 .sidebar-table[data-list="actions"] .sidebar-own-name, .sidebar-table[data-list="net"] .sidebar-own-name { color: var(--vscode-foreground, inherit); white-space: nowrap; }
 .sidebar-table[data-list="actions"] tr.sidebar-row > td, .sidebar-table[data-list="net"] tr.sidebar-row > td { color: var(--muted); }
 .sidebar-table[data-list="actions"] tr.sidebar-row > td:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* In a narrow view it is under the name, in whole. */
+.sidebar-table[data-stacked="true"] tr.sidebar-row > th[scope="row"] { padding-block: 5px; }
+.sidebar-under { display: block; padding: 1px 0 0 20px; color: var(--muted); font-size: 12px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
 .sidebar-table .run-button { display: inline-flex; width: 24px; padding: 0; border: 1px solid var(--vscode-input-border, var(--border)); border-radius: 4px; color: var(--vscode-foreground, inherit); background: transparent; }
 .sidebar-table .run-button .row-icon { width: 12px; height: 12px; }
 .sidebar-table .run-button:hover { background: var(--vscode-toolbar-hoverBackground, #e6ebf2); }
@@ -1792,6 +1795,9 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.segmented butto
 .status-row:not([data-tone="error"]) p {
     max-width: 310px;
     margin: 6px auto 0;
+}
+.status-row:not([data-tone="error"]) .failure-actions {
+    justify-content: center;
 }
 /* With nothing selected the status stands on the view itself, not on a section. */
 #selection-sheet:has(> #details-heading[hidden]) {

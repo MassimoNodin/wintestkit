@@ -126,6 +126,8 @@ export function iconColorClass(
 export interface TreeSource {
   id: string;
   label: string;
+  /** Other words the search finds the row by: the values its element is looked up with. */
+  search?: readonly string[];
   children: readonly TreeSource[];
 }
 
@@ -142,7 +144,7 @@ export function searchTree<T extends TreeSource>(nodes: readonly T[], query: str
   const visit = (list: readonly T[]): T[] => list.flatMap((node) => {
     const children = visit(node.children as readonly T[]);
     if (children.length) revealed.add(node.id);
-    if (matcher.test(node.label)) return [node];
+    if (matcher.test(node.label) || node.search?.some((value) => matcher.test(value))) return [node];
     return children.length ? [{ ...node, children }] : [];
   });
   return { nodes: visit(nodes), revealed };
@@ -565,6 +567,7 @@ export function toNavNodes(
     return {
       id: node.id,
       label: node.label,
+      ...(node.search?.length ? { search: node.search } : {}),
       description: opened ? node.description + " · " + opened + word : node.description,
       tooltip: presence ? [tooltip, presence.note].filter(Boolean).join("\n") : tooltip,
       icon: presentation?.icon ?? node.icon,

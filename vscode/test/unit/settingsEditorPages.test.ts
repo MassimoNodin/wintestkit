@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import * as vscode from "vscode";
 import { parse } from "yaml";
 
 // Open text documents by path, which the page reads and edits like VS Code would.
@@ -89,10 +88,9 @@ vi.mock("../../src/settings/files", async () => {
   const defaults = Object.fromEntries(
     model.settingFields.filter((field) => field.default !== undefined).map((field) => [field.key, field.default]),
   );
-  const { configurationNames, settingLine } = await vi.importActual<typeof import("../../src/settings/files")>("../../src/settings/files");
+  const { configurationNames } = await vi.importActual<typeof import("../../src/settings/files")>("../../src/settings/files");
   return {
     configurationNames,
-    settingLine,
     ensureLocalIgnores: async () => undefined,
     configurationLayers: async (root: { fsPath: string }, sources: Record<string, string> = {}) => ({
       "pyproject.toml": {},
@@ -188,6 +186,7 @@ describe("configuration pages", () => {
     const provider = new ConfigurationEditor({} as never, { fsPath: "ext" } as never, undefined, quietPreferences() as never, state as never, saveSettings as never);
     const page = panel();
     await provider.resolveCustomTextEditor(bound as never, page as never);
+    expect(page).toMatchObject({ title: "Project settings" });
     const send = async (message: unknown) => {
       page.received.listener?.(message);
       await tick();
@@ -205,24 +204,6 @@ describe("configuration pages", () => {
     expect(lastState().repository).toEqual({ timeout: 15, "app.process": "Orders.exe" });
     expect(lastState().user).toEqual({ timeout: 30 });
     expect(lastState().effective).toMatchObject({ timeout: 30, "app.process": "Orders.exe" });
-  });
-
-  it("lists the settings that can only be written in the files, and opens the line that sets one", async () => {
-    const { send, lastState } = await project("timeout: 15\napp:\n  process: Orders.exe\n  elevated: true\n", "# mine\nreplay_max_frames: 500\n");
-    const used = Object.fromEntries((lastState().yamlOnly as unknown as { key: string; used: unknown[] }[]).map((setting) => [setting.key, setting.used]));
-    expect(used).toEqual({
-      "app.elevated": [{ file: "wintestkit.yaml", value: true, line: 4 }],
-      "app.webview_debug_port": [],
-      property_aliases: [],
-      replay_max_frames: [{ file: "wintestkit.local.yaml", value: 500, line: 2 }],
-      replay_max_bytes: [],
-    });
-    const open = vi.mocked(vscode.commands.executeCommand);
-    open.mockClear();
-    await send({ type: "openLine", file: "wintestkit.yaml", key: "app.elevated" });
-    expect(open).toHaveBeenCalledWith("vscode.openWith", expect.objectContaining({ fsPath: "C:/work/app/wintestkit.yaml" }), "default", { selection: expect.objectContaining({ start: { line: 3, character: 0 } }) });
-    await send({ type: "openLine", file: "../secrets.txt", key: "x" });
-    expect(open).toHaveBeenCalledOnce();
   });
 
   it("writes environment variables as a mapping of text", async () => {
@@ -290,8 +271,33 @@ describe("configuration pages", () => {
     const versions = lastState().versions;
     store.documents.get("C:/work/app/wintestkit.yaml")!.version++;
     await send({ type: "change", side: "git", key: "timeout", value: 20, remove: false, versions });
-    expect(page.messages.at(-1)).toMatchObject({ type: "error", message: expect.stringContaining("Settings changed") });
+    expect(page.messages.at(-1)).toEqual({
+      type: "error", key: "timeout", restore: true,
+      message: "wintestkit.yaml was changed outside this page, so your change wasn't made. Check the value and enter it again.",
+    });
     expect(text("wintestkit.yaml")).toBe("timeout: 15\n");
+  });
+
+  it("doesn't take the page's own previous edit for a change made elsewhere", async () => {
+    const { page, send, text, lastState, doc } = await project("timeout: 15\n", "timeout: 5\n");
+    const versions = lastState().versions;
+    await send({ type: "change", side: "user", key: "timeout", value: 7, remove: false, versions });
+    // Back to the saved value: the page puts the file back itself, which changes its version again.
+    await send({ type: "change", side: "user", key: "timeout", value: 5, remove: false, versions });
+    expect(doc("wintestkit.local.yaml").version).toBeGreaterThan(3);
+    await send({ type: "change", side: "user", key: "timeout", value: 9, remove: false, versions });
+    expect(text("wintestkit.local.yaml")).toBe("timeout: 9\n");
+    expect(page.messages.filter((message) => message.type === "error")).toEqual([]);
+    // One made in between still counts.
+    doc("wintestkit.local.yaml").version++;
+    await send({ type: "change", side: "user", key: "timeout", value: 11, remove: false, versions });
+    expect(page.messages.at(-1)).toMatchObject({ type: "error", restore: true });
+  });
+
+  it("names a refused setting as the page does", async () => {
+    const { page, send } = await project("{}\n", "{}\n");
+    await send({ type: "change", side: "user", key: "replay_fps", value: 0, remove: false });
+    expect(page.messages.at(-1)).toEqual({ type: "error", key: "replay_fps", message: "Replay capture rate is 0. Use a number greater than 0 and at most 30." });
   });
 
   it("saves, resets and validates preferences without editing YAML", async () => {

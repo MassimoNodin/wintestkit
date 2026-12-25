@@ -126,6 +126,10 @@ describe("the setup checklist", () => {
     const venvFailed = rowFor(planTour(await context(missing, { installError: "no venv", creatingVenv: true })), "package");
     expect(venvFailed?.text).toBe("The .venv couldn't be created. Try again, or choose another Python.");
     expect(venvFailed?.buttons[0]).toMatchObject({ id: "createVenv", label: "Try again" });
+    // Installed, and the checks still have the old answer: Install isn't offered a second time.
+    const checking = rowFor(planTour(await context(missing, { checkingInstall: true })), "package");
+    expect(checking.text).toBe("WinTestKit is installed. Checking that it works\u2026");
+    expect(checking.buttons).toEqual([{ id: "installPackage", label: "Checking\u2026", primary: true, disabled: true, busy: true }]);
     const failed = planTour(await context(missing, { installError: "no network" }));
     expect(failed?.kind).toBe("attention");
     expect(rowFor(failed, "package")).toMatchObject({ attention: true, details: ["no network"] });
@@ -150,6 +154,22 @@ describe("the setup checklist", () => {
     expect(app).toMatchObject({ state: "open", text: "Which app do your tests drive?" });
     expect(app.buttons.map((button) => button.label)).toEqual(["Browse for .exe", "Pick a running app"]);
     expect(ids(app)).toEqual(["browseApp", "pickRunningApp"]);
+  });
+
+  it("says the chosen app can't be found only when one is chosen", async () => {
+    // The step passed before, for example with another project: there is still nothing to find.
+    const none = { project: async () => ({ name: "d", config: {} }) };
+    expect(rowFor(planTour(await context(none, {}, allPassed)), "app")).toMatchObject({ attention: false, text: "Which app do your tests drive?", details: undefined });
+    expect(setupIssue(await context(none, { completed: true, modeConfirmed: true }, allPassed))).toMatchObject({ step: "app", tone: "warn", text: "Which app do your tests drive?" });
+    const gone = { doctor: async () => [{ id: "app_path", title: "App", status: "fail" as const, detail: "C:/Apps/Demo.exe doesn't exist" }] };
+    expect(rowFor(planTour(await context(gone, {}, allPassed)), "app")).toMatchObject({
+      attention: true, text: "The app chosen for this project can't be found. Choose it again.", details: ["C:/Apps/Demo.exe doesn't exist"],
+    });
+  });
+
+  it("promises that nothing runs only until the app runs", async () => {
+    expect(planTour(await context(nothing))?.checklist?.note).toBe("Nothing runs until you launch.");
+    expect(planTour(await context({}, { modeConfirmed: false }))?.checklist?.note).toBeUndefined();
   });
 
   it("accepts a launch mode that is already set: it says so in plain words and Continue takes it", async () => {
@@ -206,8 +226,9 @@ describe("the setup checklist", () => {
     expect(rowFor(running, "launch").buttons).toEqual([
       { id: "inspectApp", label: "Inspect the app", primary: true },
       { id: "openTests", label: "Open tests" },
-      { id: "close", label: "Close" },
+      { id: "close", label: "Hide guide" },
     ]);
+    expect(running?.checklist?.note).toBeUndefined();
     // The application ran once and was closed since: nothing is left to do, and the card says so.
     const closed = planTour(await context({ appRunning: () => false }, { modeConfirmed: true, launchedBefore: true }));
     expect(closed?.step).toBe("complete");
@@ -337,13 +358,14 @@ describe("a step that stopped working after setup", () => {
     // The app tile chooses the app again.
     expect(setupIssue(app)).toMatchObject({ step: "app", actions: [] });
     const elevated = await context({ doctor: async () => [{ id: "elevation", title: "Elevation", status: "fail", detail: "Elevated." }] }, after, allPassed);
-    expect(setupIssue(elevated)).toMatchObject({ step: "launch", actions: [{ id: "recheck", label: "Check again", tour: true }] });
+    // The sidebar has this from the app's own status.
+    expect(setupIssue(elevated)).toBeUndefined();
   });
 
   it("never says the package is missing while it installs, and says when the install failed", async () => {
     const missing = { packageInfo: async () => ({ installed: false }) };
     expect(setupIssue(await context(missing, { ...after, installing: true }, allPassed))).toMatchObject({
-      text: "WinTestKit is being installed. This takes a moment.",
+      text: "WinTestKit is being installed. This can take a minute.",
       // The Python tile's strip spins instead.
       actions: [],
     });

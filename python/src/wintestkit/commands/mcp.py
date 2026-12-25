@@ -17,12 +17,28 @@ def add_parser(subparsers: Any) -> None:
             "later desktop calls wait for it to finish."
         ),
     )
-    parser.add_argument("--stdio", action="store_true", required=True)
-    parser.add_argument("--root", default=argparse.SUPPRESS, metavar="DIR")
-    parser.add_argument("--allow-inspect", action="store_true")
-    parser.add_argument("--allow-managed", action="store_true")
-    parser.add_argument("--trust-project", action="store_true")
-    parser.add_argument("--allow-run-flow", action="store_true")
+    parser.add_argument(
+        "--stdio", action="store_true", required=True, help="talk over stdin and stdout (required)"
+    )
+    parser.add_argument("--root", default=argparse.SUPPRESS, metavar="DIR", help="project to serve")
+    parser.add_argument(
+        "--allow-inspect", action="store_true", help="let the agent read the running application"
+    )
+    parser.add_argument(
+        "--allow-managed",
+        action="store_true",
+        help="also let it read .NET objects through the inspector (includes --allow-inspect)",
+    )
+    parser.add_argument(
+        "--trust-project",
+        action="store_true",
+        help="let it import the project's page files, which runs their code",
+    )
+    parser.add_argument(
+        "--allow-run-flow",
+        action="store_true",
+        help="let it run flows (also needs --allow-inspect and --trust-project)",
+    )
     parser.set_defaults(handler=run)
 
 
@@ -46,6 +62,12 @@ def run(args: argparse.Namespace) -> int:
         import_module("mcp")
     except ImportError:
         print('Install the MCP extra: pip install "wintestkit[mcp]"', file=sys.stderr)
+        return 3
+    from wintestkit.extras import too_old
+
+    outdated = too_old("mcp")
+    if outdated is not None:
+        print(f"{outdated.problem} Run {outdated.command}.", file=sys.stderr)
         return 3
     from wintestkit.mcp_server.server import serve
 

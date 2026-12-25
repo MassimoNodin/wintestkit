@@ -44,6 +44,10 @@ solve what it finds.
 
 The arrow under the tiles folds them into two short rows.
 
+The shield on **Launch** and **Restart** starts your application as administrator. Windows asks you first. If VS Code
+isn't administrator too, Windows doesn't let it read that application: the Spy, checks and tests won't work on it, and
+the sidebar says so while it runs.
+
 If your application opens windows from a second program, add that program as a **companion process**. The Spy then shows
 its windows with yours, and it is closed together with your application.
 

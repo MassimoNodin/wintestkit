@@ -20,7 +20,7 @@ import re
 import sys
 import time
 from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from types import FrameType
@@ -973,6 +973,7 @@ def _mouse_options(
     __tracebackhide__ = True
     offset = actions.parse_offset(x, y)
     keys = actions.parse_modifiers(modifiers)
+    actions.check_choice("button", button, get_args(actions.MouseButton))
     args: dict[str, Any] = {}
     if offset is not None:
         args["x"], args["y"] = offset
@@ -1367,6 +1368,7 @@ class BoundWindow(_BoundBase):
     def type(self, text: str, *, timeout: float | None = None, secret: bool = False) -> None:
         """Activate the window and type text into whatever has focus in it."""
         __tracebackhide__ = True
+        actions.check_typed(text)
         args = {"text": text}
         if secret:
             hidden_text.hide(text)
@@ -1496,9 +1498,11 @@ class BoundControl(_BoundBase):
         diagnostic = error.diagnostic
         from wintestkit.inspector.messages import friendly_app
 
-        page = getattr(self, "page", None)
+        page: Any = getattr(self, "page", None)
         app = getattr(page, "app", None)
-        process = getattr(app, "process_name", None)
+        window = self.locator.window or (_scope(page).window if app is not None else None)
+        # A window of a companion is searched in that program, not in the main application.
+        process = (window.process if window else None) or getattr(app, "process_name", None)
         location = f" in {friendly_app(process)}" if process else ""
         target_name = self.qualname
         if isinstance(error, AmbiguousElementError):
@@ -1552,9 +1556,9 @@ class BoundControl(_BoundBase):
                         unmet[0] = "to be enabled"
                         return None
                     raise _unmet(
-                        f"{self._description()} is disabled; actions no longer wait for enabled "
-                        "elements: wait with expect(...).to_be_enabled() or set actionability: "
-                        "strict",
+                        f"{self._description()} is disabled, and the action didn't wait because "
+                        "actionability is set to exists. Wait with expect(...).to_be_enabled(), "
+                        "or set actionability: strict.",
                         element,
                     )
                 if element.is_offscreen and not can_reach_view(element):
@@ -1562,9 +1566,10 @@ class BoundControl(_BoundBase):
                         unmet[0] = "to be visible"
                         return None
                     raise _unmet(
-                        f"{self._description()} is hidden (off-screen and cannot be scrolled "
-                        "into view); actions no longer wait for visible elements: wait with "
-                        "expect(...).to_be_visible() or set actionability: strict",
+                        f"{self._description()} is hidden (off-screen and can't be scrolled into "
+                        "view), and the action didn't wait because actionability is set to "
+                        "exists. Wait with expect(...).to_be_visible(), or set actionability: "
+                        "strict.",
                         element,
                     )
                 return element
@@ -1709,10 +1714,16 @@ class BoundControl(_BoundBase):
         except InspectorError as error:
             if error.audit is not None:
                 runtime.record_audit(error.audit)
-            if isinstance(error, WriteDeniedError):
-                entry = f"{element.ref.type.full_name}.{name}"
-                from wintestkit.managed import argument
+            entry = f"{element.ref.type.full_name}.{name}"
+            from wintestkit.managed import argument, rejected_arguments
 
+            if not property_write and error.code == "invalidParams":
+                error.set_title(rejected_arguments(name, values))
+                error.set_next_step("Check the method in the Spy.")
+            elif not property_write and error.code == "memberNotFound":
+                error.set_title(f"{element.ref.type.name} has no method {name}.")
+                error.set_next_step("Check the method's name and parameter types in the Spy.")
+            elif isinstance(error, WriteDeniedError):
                 if not property_write and any(argument(value).kind == "handle" for value in values):
                     error.set_next_step(
                         "Add the method's declared parameter types as shown in the Spy to "
@@ -1775,11 +1786,18 @@ class BoundControl(_BoundBase):
                     "notAllowlisted",
                 )
                 runtime.record_audit(audit)
-                raise WriteDeniedError(
+                denied = WriteDeniedError(
                     "Cannot write to this element. Enable writes in the configuration.",
                     code="writeDenied",
                     audit=audit,
                 )
+                with suppress(WtkError, UIAError):
+                    found = element or self._write_target()
+                    denied.set_next_step(
+                        f"Add {found.ref.type.full_name}.{name} to inspector.writes.allow in "
+                        "the project settings."
+                    )
+                raise denied
             if element is None:
                 element = self._write_target()
             deadline = operation_deadline(runtime.get_config().inspector.request_timeout)
@@ -1880,7 +1898,7 @@ class BoundControl(_BoundBase):
         from wintestkit import controls
         from wintestkit.engine import navigate
 
-        effective = mode or runtime.get_config().input_mode
+        effective = actions.input_mode(mode)
         with self.step("open_context_menu", {"mode": effective}):
             self.perform(timeout, lambda el: navigate.open_context_menu(el, mode=effective))
         return controls.BoundContextMenu._for_owner(self)
@@ -1918,6 +1936,7 @@ class BoundControl(_BoundBase):
         """
         __tracebackhide__ = True
         keys = actions.parse_modifiers(modifiers)
+        actions.check_choice("button", button, get_args(actions.MouseButton))
         source = actions.parse_offset(*source_offset) if source_offset else None
         destination = actions.parse_offset(*target_offset) if target_offset else None
         args: dict[str, Any] = {"target": target.qualname}
@@ -1953,6 +1972,7 @@ class BoundControl(_BoundBase):
         """Drag from this element by ``dx``, ``dy`` physical pixels."""
         __tracebackhide__ = True
         keys = actions.parse_modifiers(modifiers)
+        actions.check_choice("button", button, get_args(actions.MouseButton))
         source = actions.parse_offset(*source_offset) if source_offset else None
         args: dict[str, Any] = {"dx": dx, "dy": dy}
         _record_mouse(args, button=button, modifiers=modifiers)
@@ -2104,7 +2124,10 @@ class BoundControl(_BoundBase):
 
     @property
     def text(self) -> str:
-        """The element's text: its value, document text or UIA name."""
+        """The element's text: its value, document text or UIA name.
+
+        A row of a grid gives its cells: ``"A-1001 | Open | 12"``.
+        """
         __tracebackhide__ = True
         return self._read(actions.get_text)
 
@@ -2379,7 +2402,7 @@ class _Clickable(BoundControl):
         """
         __tracebackhide__ = True
         offset, keys, args = _mouse_options(x, y, modifiers, button)
-        effective = mode or runtime.get_config().input_mode
+        effective = actions.input_mode(mode)
         if args:
             effective = "mouse"
         with self.step("click", {"mode": effective, **args}) as record:
@@ -2439,6 +2462,7 @@ class _TextEntry(_Valued):
     ) -> None:
         """Type text; password controls and explicit secrets hide input and failure details."""
         __tracebackhide__ = True
+        actions.check_typed(text)
         if secret:
             hidden_text.hide(text)
         secret = secret or is_password_locator(self.locator)
@@ -2512,7 +2536,7 @@ class _Checkable(BoundControl):
             self.perform(
                 timeout,
                 lambda el: actions.set_checked(
-                    el, True, mode=mode or runtime.get_config().input_mode, timeout=timeout
+                    el, True, mode=actions.input_mode(mode), timeout=timeout
                 ),
             )
 
@@ -2522,7 +2546,7 @@ class _Checkable(BoundControl):
             self.perform(
                 timeout,
                 lambda el: actions.set_checked(
-                    el, False, mode=mode or runtime.get_config().input_mode, timeout=timeout
+                    el, False, mode=actions.input_mode(mode), timeout=timeout
                 ),
             )
 
@@ -2616,7 +2640,7 @@ class _Expandable(BoundControl):
         self, *, timeout: float | None = None, mode: actions.InputMode | None = None
     ) -> None:
         __tracebackhide__ = True
-        effective = mode or runtime.get_config().input_mode
+        effective = actions.input_mode(mode)
         with self.step("expand"):
             self.perform(timeout, lambda el: actions.expand(el, mode=effective))
 
@@ -2624,7 +2648,7 @@ class _Expandable(BoundControl):
         self, *, timeout: float | None = None, mode: actions.InputMode | None = None
     ) -> None:
         __tracebackhide__ = True
-        effective = mode or runtime.get_config().input_mode
+        effective = actions.input_mode(mode)
         with self.step("collapse"):
             self.perform(timeout, lambda el: actions.collapse(el, mode=effective))
 

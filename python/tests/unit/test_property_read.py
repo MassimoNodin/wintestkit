@@ -66,7 +66,7 @@ def test_redacted_and_non_wpf(tmp_path: Any) -> None:
         with pytest.raises(InvalidLocatorError, match="requires the WPF backend"):
             read_property(win32, "clr:Name")
         runtime.set_config(load_config(tmp_path, {"backend": "uia"}))
-        with pytest.raises(InvalidLocatorError, match="requires the WPF backend"):
+        with pytest.raises(InvalidLocatorError, match="because backend is set to uia"):
             read_property(FakeElement("Button", "x"), "clr:Name")
     finally:
         runtime.reset()

@@ -26,7 +26,7 @@ to use it, see the [feature pages](../features/README.md).
 | [CI](ci.md) | Running UI tests on a build agent |
 | [Troubleshooting](troubleshooting.md) | `wtk doctor`, common failures, logs |
 | [Migrating an existing suite](migrating-existing-suites.md) | Concept mapping and NameMapping migration |
-| [Command line](command-line.md) | `wtk inspect`, `wtk spy`, `wtk highlight` and `wtk check` |
+| [Command line](command-line.md) | The `wtk` commands: set up a project, find and check controls, run tests, keep a suite tidy |
 
 ## Common tasks
 

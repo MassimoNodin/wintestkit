@@ -242,9 +242,11 @@ class TestEntry:
     parent: str | None
     range: Range
     name_range: Range
+    #: Whether pytest runs it as cases with IDs of their own (``test_x[One]``).
+    parametrized: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "id": self.id,
             "file": self.file,
             "name": self.name,
@@ -253,6 +255,9 @@ class TestEntry:
             "range": self.range.to_dict(),
             "nameRange": self.name_range.to_dict(),
         }
+        if self.parametrized:
+            data["parametrized"] = True
+        return data
 
 
 @dataclass(frozen=True)
@@ -265,6 +270,7 @@ class FlowEntry:
     runnable: bool = False
     parameters: list[dict[str, Any]] | None = None
     start_page: str | None = None
+    summary: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -278,6 +284,8 @@ class FlowEntry:
         }
         if self.start_page is not None:
             data["startPage"] = self.start_page
+        if self.summary:
+            data["summary"] = self.summary
         return data
 
 
@@ -1589,11 +1597,23 @@ def _page_entries(source: _Source, classes: Sequence[_ClassInfo], index: _Index)
     return entries
 
 
+def _parametrized(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> bool:
+    """Whether ``@pytest.mark.parametrize(...)`` is written on the function or class."""
+    return any(
+        isinstance(decorator, ast.Call)
+        and isinstance(decorator.func, ast.Attribute)
+        and decorator.func.attr == "parametrize"
+        for decorator in node.decorator_list
+    )
+
+
 def _test_entries(source: _Source, rules: PytestRules) -> list[TestEntry]:
     assert source.tree is not None
     entries: list[TestEntry] = []
 
-    def visit_class(node: ast.ClassDef, prefix: str, parent_id: str | None) -> None:
+    def visit_class(
+        node: ast.ClassDef, prefix: str, parent_id: str | None, cases: bool = False
+    ) -> None:
         if not _name_matches(node.name, rules.python_classes):
             return
         if any(
@@ -1601,13 +1621,14 @@ def _test_entries(source: _Source, rules: PytestRules) -> list[TestEntry]:
         ):
             return
         class_id = f"{prefix}::{node.name}"
+        cases = cases or _parametrized(node)
         before = len(entries)
         for stmt in node.body:
             if isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef):
                 if _name_matches(stmt.name, rules.python_functions):
-                    entries.append(_function_entry(stmt, class_id, class_id))
+                    entries.append(_function_entry(stmt, class_id, class_id, cases))
             elif isinstance(stmt, ast.ClassDef):
-                visit_class(stmt, class_id, class_id)
+                visit_class(stmt, class_id, class_id, cases)
         if len(entries) > before:
             entries.insert(
                 before,
@@ -1623,7 +1644,10 @@ def _test_entries(source: _Source, rules: PytestRules) -> list[TestEntry]:
             )
 
     def _function_entry(
-        node: ast.FunctionDef | ast.AsyncFunctionDef, prefix: str, parent_id: str | None
+        node: ast.FunctionDef | ast.AsyncFunctionDef,
+        prefix: str,
+        parent_id: str | None,
+        cases: bool = False,
     ) -> TestEntry:
         return TestEntry(
             id=f"{prefix}::{node.name}",
@@ -1633,6 +1657,7 @@ def _test_entries(source: _Source, rules: PytestRules) -> list[TestEntry]:
             parent=parent_id,
             range=source.range_of(node),
             name_range=source.name_range(node),
+            parametrized=cases or _parametrized(node),
         )
 
     for stmt in source.tree.body:
@@ -1825,6 +1850,7 @@ def _flow_entries(source: _Source, index: _Index) -> list[FlowEntry]:
             runnable=_editor_runnable(node),
             parameters=_flow_parameters(node),
             start_page=_flow_start_page(node, source, index),
+            summary=(ast.get_docstring(node) or "").partition("\n")[0].strip() or None,
         )
         for node in source.tree.body
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)

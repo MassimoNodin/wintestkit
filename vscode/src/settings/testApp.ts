@@ -20,6 +20,7 @@ import { executableIcon } from "./appIcon";
 import { openConfigurationProblem, readConfiguration, writeLocalSettings } from "./files";
 import { companionList, userCompanionsSetting } from "./companions";
 import { chooseCompanions, pickRunningApplication } from "./runningApps";
+import { readWorkspace, type FoundWorkspace } from "./welcome";
 import {
   buildTestAppModel,
   type InterpreterView,
@@ -42,6 +43,7 @@ const TILES = new Set<string>([
   "mode",
   "interpreter",
   "launch",
+  "launchElevated",
   "restart",
   "close",
   "refresh",
@@ -110,7 +112,10 @@ export class TestAppView implements vscode.Disposable {
       ...(setup ? [setup.onDidChange(() => this.refresh())] : []),
       { dispose: () => this.interpreterWatch?.dispose() },
       ...(reports ? [reports.onDidChange(() => this.refresh())] : []),
-      projects.onDidChange(() => this.refresh()),
+      projects.onDidChange(() => {
+        this.foundStale = true;
+        this.refresh();
+      }),
       onDidChangeRunMode(() => this.refresh()),
       status.onDidChangeApplication(() => this.refresh()),
       vscode.window.onDidChangeActiveTextEditor(() => this.refresh()),
@@ -132,7 +137,9 @@ export class TestAppView implements vscode.Disposable {
     this.viewSubscriptions.forEach((subscription) => subscription.dispose());
     this.viewSubscriptions = [
       view.onDidChangeVisibility(() => {
-        if (view.visible) this.refresh();
+        if (!view.visible) return;
+        this.foundStale = true;
+        this.refresh();
       }),
       view.onDidDispose(() => {
         if (this.view === view) this.view = undefined;
@@ -201,7 +208,7 @@ export class TestAppView implements vscode.Disposable {
     await this.status.refresh();
   }
   private async projectModel(): Promise<TestAppModel> {
-    if (this.enablement && !this.enablement.enabled) return buildTestAppModel({ enabled: false, trusted: true });
+    if (this.enablement && !this.enablement.enabled) return this.welcomeModel();
     const project = this.currentProject();
     if (this.setup?.configurationProblem) return buildTestAppModel({ trusted: true, configurationProblem: this.setup.configurationProblem });
     const interpreter = await this.interpreter();
@@ -248,6 +255,33 @@ export class TestAppView implements vscode.Disposable {
     } catch (error) {
       return buildTestAppModel({ ...guide, project, trusted, configError: String(error) });
     }
+  }
+  /** What the open folders hold, for the page while WinTestKit is off. It stays on screen while they are read again. */
+  private found?: FoundWorkspace;
+  private foundStale = true;
+  private foundRevision = 0;
+  private welcomeModel(): TestAppModel {
+    if (this.foundStale) {
+      this.foundStale = false;
+      const revision = ++this.foundRevision;
+      void readWorkspace()
+        .catch((error): FoundWorkspace => {
+          this.log?.error(`Reading the open folders failed: ${String(error)}`);
+          return { folders: (vscode.workspace.workspaceFolders ?? []).map((folder) => folder.name), projects: [] };
+        })
+        .then((found) => {
+          if (revision !== this.foundRevision) return;
+          this.found = found;
+          this.refresh();
+        });
+    }
+    const sources = vscode.workspace.isTrusted ? (this.found?.projects ?? []).flatMap(({ appSource }) => appSource ?? []) : [];
+    return buildTestAppModel({
+      enabled: false,
+      trusted: true,
+      found: this.found,
+      projectIcons: Object.fromEntries(sources.map((source) => [source, this.icon(source)])),
+    });
   }
   /** The Python logo from the extension's media, as a data URI the webview may show. */
   private pythonIconUri?: Promise<string | undefined>;
@@ -326,6 +360,7 @@ export class TestAppView implements vscode.Disposable {
     const installer = this.setup?.installer;
     if (!health || health.interpreter.state !== "ok") return undefined;
     if (installer?.busy) return { state: "busy", text: installer.creatingVenv ? "Creating .venv…" : "Installing wintestkit…" };
+    if (installer?.checking) return { state: "busy", text: "Checking the installation…" };
     const problem = setupProblem(health, this.setup?.interpreterName);
     // A failed install says so only while the package is still not usable: another Python may be fine.
     if (problem && installer?.error)
@@ -358,7 +393,7 @@ export class TestAppView implements vscode.Disposable {
   ): Record<string, string | undefined> {
     const running = new Set(
       (state?.running ? (state.companions ?? []) : [])
-        .filter((entry) => entry.pids.length)
+        .filter((entry) => entry.pids.length || entry.earlierPids?.length)
         .map((entry) => entry.process.toLowerCase()),
     );
     return Object.fromEntries(
@@ -413,6 +448,11 @@ export class TestAppView implements vscode.Disposable {
         case "launch":
           return void (await vscode.commands.executeCommand(
             "wintestkit.launchApp",
+            target,
+          ));
+        case "launchElevated":
+          return void (await vscode.commands.executeCommand(
+            "wintestkit.launchAppAsAdministrator",
             target,
           ));
         case "restart":
@@ -491,7 +531,8 @@ export class TestAppView implements vscode.Disposable {
       try {
         await this.servers.restartUsingInterpreter(executable);
       } finally {
-        await setup.check();
+        await setup.checkAgainNow();
+        setup.installer.checked();
       }
     }
     else if (setup.installer.error)

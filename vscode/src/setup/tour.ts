@@ -1,3 +1,4 @@
+import { blockedText, sentence } from "./administrator";
 import { setupProblem, type SetupProblem } from "./problem";
 import { blockingStep, type Health, type StepId, type StepView } from "./health";
 
@@ -87,6 +88,8 @@ export interface Checklist {
   done: number;
   total: number;
   rows: ChecklistRow[];
+  /** A muted line under the rows. */
+  note?: string;
 }
 
 export interface TourView {
@@ -123,6 +126,8 @@ export interface TourContext {
   extra?: ExtraStep;
   closed: boolean;
   installing: boolean;
+  /** The package was just installed and the checks have not looked at it yet. */
+  checkingInstall?: boolean;
   /** `attach` never starts the application itself. */
   launchMode: string;
   /** The file that sets the launch mode, when one does. */
@@ -188,7 +193,13 @@ export function planTour(ctx: TourContext): TourView | undefined {
     kind: openRow?.attention ? "attention" : open ? "todo" : "done",
     title: "Set up WinTestKit",
     text: openRow?.text ?? rows[rows.length - 1].text ?? "",
-    checklist: { title: "Set up WinTestKit", done: open ? done : SETUP_STEPS.length, total: SETUP_STEPS.length, rows },
+    checklist: {
+      title: "Set up WinTestKit",
+      done: open ? done : SETUP_STEPS.length,
+      total: SETUP_STEPS.length,
+      rows,
+      ...(open && ctx.health.launch.state !== "ok" ? { note: "Nothing runs until you launch." } : {}),
+    },
     lit: [],
     panel: false,
     buttons: [],
@@ -221,13 +232,14 @@ const TILE_FIXES: ReadonlySet<SetupStep> = new Set<SetupStep>(["interpreter", "p
 
 /**
  * The one problem to show in the sidebar's box when the checklist is not on screen: the first step that
- * stopped working, or that WinTestKit cannot work without.
+ * stopped working, or that WinTestKit cannot work without. The last one, an app that runs as administrator,
+ * is not among them: the sidebar has it from the app's own status, which changes as soon as the app closes.
  */
 export function setupIssue(ctx: TourContext): SetupIssue | undefined {
   const step = firstOpenStep({ ...ctx, completed: true });
-  if (!step) return undefined;
+  if (!step || step === "launch") return undefined;
   const body = openBody(ctx, step);
-  const problem = (step === "interpreter" || step === "package") && !ctx.installing && !ctx.installError
+  const problem = (step === "interpreter" || step === "package") && !ctx.installing && !ctx.checkingInstall && !ctx.installError
     ? setupProblem(ctx.health, ctx.pythonName)
     : undefined;
   // Python, package and app problems are fixed on their own tile: the box only explains them.
@@ -245,8 +257,6 @@ export function setupIssue(ctx: TourContext): SetupIssue | undefined {
   };
 }
 
-/** The application's name where a sentence starts with it. */
-const sentence = (name: string) => (name === "the application" ? "The application" : name);
 
 function row(ctx: TourContext, step: SetupStep, open: SetupStep | undefined): ChecklistRow {
   const base = { step, label: LABELS[step] };
@@ -310,7 +320,9 @@ function openBody(ctx: TourContext, step: SetupStep): Body {
       if (ctx.installing && ctx.creatingVenv)
         return { text: "The project's .venv is being created. WinTestKit is installed into it next.", buttons: [{ id: "createVenv", label: "Creating .venv\u2026", primary: true, disabled: true, busy: true }] };
       if (ctx.installing)
-        return { text: "WinTestKit is being installed. This takes a moment.", buttons: [{ id: "installPackage", label: "Installing\u2026", primary: true, disabled: true, busy: true }] };
+        return { text: "WinTestKit is being installed. This can take a minute.", buttons: [{ id: "installPackage", label: "Installing\u2026", primary: true, disabled: true, busy: true }] };
+      if (ctx.checkingInstall)
+        return { text: "WinTestKit is installed. Checking that it works\u2026", buttons: [{ id: "installPackage", label: "Checking\u2026", primary: true, disabled: true, busy: true }] };
       if (ctx.installError)
         return {
           attention: true,
@@ -354,16 +366,19 @@ function openBody(ctx: TourContext, step: SetupStep): Body {
         details: attention ? [h.project.detail] : undefined,
         buttons: [{ id: "initProject", label: "Initialize project", primary: true }],
       };
-    case "app":
+    case "app": {
+      // Only a chosen app can be missing. Without one the step asks, also when there was one before.
+      const missing = h.app.state === "broken";
       return {
-        attention,
-        text: attention ? "The app chosen for this project can't be found. Choose it again." : "Which app do your tests drive?",
-        details: attention ? [h.app.detail] : undefined,
+        attention: missing,
+        text: missing ? "The app chosen for this project can't be found. Choose it again." : "Which app do your tests drive?",
+        details: missing ? [h.app.detail] : undefined,
         buttons: [
           { id: "browseApp", label: "Browse for .exe", primary: true },
           { id: "pickRunningApp", label: "Pick a running app" },
         ],
       };
+    }
     case "mode": {
       const attach = ctx.launchMode === "attach";
       return {
@@ -380,7 +395,7 @@ function openBody(ctx: TourContext, step: SetupStep): Body {
       return attention
         ? {
             attention: true,
-            text: `${sentence(name)} runs with higher privileges than VS Code, so Windows blocks inspecting it. Run VS Code as administrator, or start ${name} normally.`,
+            text: blockedText(name),
             details: [h.launch.detail],
             buttons: [{ id: "recheck", label: "Check again", primary: true }],
           }
@@ -398,7 +413,7 @@ function ready(ctx: TourContext): Pick<ChecklistRow, "text" | "buttons"> {
     buttons: [
       { id: "inspectApp", label: "Inspect the app", primary: true },
       { id: "openTests", label: "Open tests" },
-      { id: "close", label: "Close" },
+      { id: "close", label: "Hide guide" },
     ],
   };
 }

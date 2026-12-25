@@ -28,7 +28,7 @@ def add_parser(subparsers: Any) -> None:
             "found or ambiguous, 2 bad or unknown target, 3 application not running."
         ),
     )
-    parser.add_argument("target", metavar="FILE[::Page[.element]]")
+    parser.add_argument("target", metavar="FILE[::Page[.element]]", help="what to check")
     parser.add_argument(
         "--json", action="store_true", help="print the results as one JSON document"
     )
@@ -36,7 +36,7 @@ def add_parser(subparsers: Any) -> None:
 
 
 def format_results(results: list[CheckResult]) -> str:
-    icons = {"found": "✓", "ambiguous": "⚠", "not_found": "✗", "error": "✗"}
+    icons = {"found": "✓", "ambiguous": "⚠", "not_found": "✗", "error": "⚠"}
     return "\n".join(
         f"{icons[result.status]} {result.qualname}  "
         + (
@@ -54,7 +54,7 @@ def format_results(results: list[CheckResult]) -> str:
 
 
 def summary(results: list[CheckResult]) -> str:
-    """``25 found, 4 broken/moved`` (plus ``, 1 errors`` for ambiguous or failed checks)."""
+    """``25 found, 4 broken/moved`` (plus ``, 1 error`` for ambiguous or failed checks)."""
     count = Counter(result.status for result in results)
     picked = sum(
         result.status == "found" and result.match_count is not None and result.match_count > 1
@@ -63,7 +63,7 @@ def summary(results: list[CheckResult]) -> str:
     detail = f" ({picked} picked by index from several matches)" if picked else ""
     line = f"{count['found']} found{detail}, {count['not_found']} broken/moved"
     errors = count["ambiguous"] + count["error"]
-    return f"{line}, {errors} errors" if errors else line
+    return f"{line}, {errors} {'error' if errors == 1 else 'errors'}" if errors else line
 
 
 def format_element(check: ElementCheck) -> str:

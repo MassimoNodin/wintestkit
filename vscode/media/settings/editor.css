@@ -66,6 +66,38 @@ button:hover {
     outline: 1px solid var(--accent);
     outline-offset: 2px;
 }
+/* The search box is as wide as the cards below it. */
+.search {
+    position: relative;
+    margin: 20px 40px 0;
+}
+.search .icon {
+    position: absolute;
+    top: 50%;
+    left: 10px;
+    width: 14px;
+    height: 14px;
+    transform: translateY(-50%);
+    color: var(--muted);
+    pointer-events: none;
+}
+.search input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 7px 10px 7px 32px;
+    border: 1px solid var(--vscode-input-border, var(--line));
+    border-radius: 6px;
+    background: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    font: inherit;
+}
+.search input::placeholder {
+    color: var(--vscode-input-placeholderForeground);
+}
+.no-match {
+    margin: 28px 4px;
+    color: var(--muted);
+}
 /* "Saving" is taken out of the flow, so showing it never moves anything below it. */
 .scope-row {
     position: relative;
@@ -234,35 +266,6 @@ h3 {
 .title > .reset[aria-disabled="true"] {
     opacity: 0.5;
     cursor: default;
-}
-/* The settings that can only be written in the files: what they are, their value, and the line that sets it. */
-.yaml-only .yaml-key,
-.yaml-rest code {
-    font-family: var(--vscode-editor-font-family, monospace);
-    font-size: 12px;
-}
-.yaml-only .yaml-key {
-    font-weight: 600;
-}
-.yaml-only .controls {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    min-width: 0;
-}
-.yaml-value {
-    max-width: 100%;
-    font-family: var(--vscode-editor-font-family, monospace);
-    font-size: 12px;
-    overflow-wrap: anywhere;
-}
-.yaml-rest {
-    margin: 0;
-    padding: 14px 16px;
-    color: var(--muted);
-    font-size: 12px;
-    line-height: 1.6;
 }
 /* What a setting does. */
 .description {
@@ -559,15 +562,10 @@ button:disabled {
         transform: scale(0.82);
     }
 }
-/* A change shown before its save is confirmed: held, so it can't be changed again half-way. */
+/* A change shown before its save is confirmed: the slots wait for it, and so does the next change. */
 .setting.pending .slot,
 .setting.pending .controls {
     cursor: progress;
-}
-.controls.held > *,
-.controls.held .segmented,
-.controls.held .colors {
-    pointer-events: none;
 }
 .setting.pending .slot:active {
     transform: none;
@@ -671,7 +669,7 @@ button.danger:hover {
 }
 .warning {
     margin: 6px 0 0;
-    color: var(--vscode-editorWarning-foreground, #cca700);
+    color: var(--vscode-foreground);
     line-height: 1.5;
 }
 button.link {

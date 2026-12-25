@@ -59,8 +59,10 @@ The [CI guide](../guide/ci.md) has the same for Azure DevOps and Jenkins, and ex
 | `wtk run` ends with | Meaning |
 |---|---|
 | 0 | All tests passed |
-| 1 | Tests failed |
+| 1 | Tests failed, or a test file can't be loaded |
+| 2 | The command or the project settings are wrong |
 | 3 | The machine wasn't ready |
+| 4 | The run was interrupted, or WinTestKit itself failed |
 | 5 | No tests were found |
 
 ## Good to know

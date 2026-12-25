@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import logging
 import os
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Generator
 from ctypes import wintypes
 from typing import Any
 
@@ -67,6 +68,7 @@ MOUSEEVENTF_ABSOLUTE = 0x8000
 KEYEVENTF_EXTENDEDKEY = 0x0001
 KEYEVENTF_KEYUP = 0x0002
 KEYEVENTF_UNICODE = 0x0004
+VK_PACKET = 0xE7  # the key that carries a character typed with KEYEVENTF_UNICODE
 
 SM_CXDRAG = 68
 SM_CYDRAG = 69
@@ -103,6 +105,7 @@ SEE_MASK_NOCLOSEPROCESS = 0x00000040
 SEE_MASK_NOASYNC = 0x00000100
 SEE_MASK_FLAG_NO_UI = 0x00000400
 SW_SHOWNORMAL = 1
+ERROR_ELEVATION_REQUIRED = 740
 ERROR_CANCELLED = 1223
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
 
@@ -366,6 +369,7 @@ GetWindowTextW = _declare(user32, "GetWindowTextW", _I, HWND, wintypes.LPWSTR, _
 IsIconic = _declare(user32, "IsIconic", _B, HWND)
 IsZoomed = _declare(user32, "IsZoomed", _B, HWND)
 GetAsyncKeyState = _declare(user32, "GetAsyncKeyState", wintypes.SHORT, _I)
+GetKeyState = _declare(user32, "GetKeyState", ctypes.c_short, _I)
 MapVirtualKeyW = _declare(user32, "MapVirtualKeyW", _U, _U, _U)
 VkKeyScanW = _declare(user32, "VkKeyScanW", wintypes.SHORT, wintypes.WCHAR)
 OpenInputDesktop = _declare(user32, "OpenInputDesktop", HANDLE, _D, _B, _D)
@@ -777,6 +781,29 @@ def windowed_processes() -> list[tuple[str, list[int], str]]:
     )
 
 
+def window_framework(hwnd: int) -> str | None:
+    """``wpf`` or ``winforms`` for a window made with that toolkit, told by its class name."""
+    name = window_class_name(hwnd)
+    if name.startswith("HwndWrapper["):
+        return "wpf"
+    if name.startswith("WindowsForms10."):
+        return "winforms"
+    return None
+
+
+def process_frameworks() -> dict[int, str]:
+    """The processes with a visible WPF or WinForms window: ``wpf`` or ``winforms`` by process id.
+
+    A process with windows of both counts as WPF.
+    """
+    found: dict[int, str] = {}
+    for hwnd in top_level_windows():
+        framework = window_framework(hwnd)
+        if framework is not None and found.get(window_pid(hwnd)) != "wpf":
+            found[window_pid(hwnd)] = framework
+    return found
+
+
 def process_session(pid: int) -> int | None:
     """The Windows session a process runs in, or ``None`` when it cannot be read."""
     session = wintypes.DWORD(0)
@@ -831,6 +858,30 @@ def has_attention(processes: Collection[int]) -> bool:
     if not GetCursorPos(ctypes.byref(point)):
         return False
     return window_pid(WindowFromPoint(point)) in processes
+
+
+def foreground_thread() -> int:
+    """The thread that gets the keys typed now, or 0 when no window is in front."""
+    window = GetForegroundWindow()
+    return int(GetWindowThreadProcessId(window, None)) if window else 0
+
+
+@contextlib.contextmanager
+def shared_key_state() -> Generator[int]:
+    """Let ``GetKeyState`` show which keys the window in front has read so far, for the block.
+
+    Gives that window's thread, or 0 when it can't be done and ``GetKeyState`` tells nothing.
+    """
+    window = GetForegroundWindow()
+    mine, theirs = GetCurrentThreadId(), foreground_thread()
+    # Sharing the input queue of a window that hangs would make this process hang too.
+    possible = theirs not in (0, mine) and not is_hung_window(window)
+    attached = possible and bool(AttachThreadInput(mine, theirs, True))
+    try:
+        yield theirs if attached else 0
+    finally:
+        if attached:
+            AttachThreadInput(mine, theirs, False)
 
 
 def is_hung_window(hwnd: int) -> bool:
@@ -1079,6 +1130,8 @@ def shell_execute(
     info = SHELLEXECUTEINFOW()
     info.cbSize = ctypes.sizeof(SHELLEXECUTEINFOW)
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC
+    # Without a window in front, the permission prompt would only flash in the taskbar.
+    info.hwnd = GetForegroundWindow()
     info.lpVerb = verb
     info.lpFile = path
     info.lpParameters = parameters or None

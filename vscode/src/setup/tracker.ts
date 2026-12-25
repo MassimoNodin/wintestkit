@@ -21,6 +21,10 @@ export class SetupTracker {
   passedSteps(): StepId[] {
     return [...this.passed];
   }
+  /** The user has just been told about this step, so it isn't announced until it worked again. */
+  told(step: StepId): void {
+    this.announced.add(step);
+  }
   /** Not ok, and either wrong right now or something that worked before (or is expected to work). */
   private isProblem(step: StepId, health: Health): boolean {
     const { state } = health[step];

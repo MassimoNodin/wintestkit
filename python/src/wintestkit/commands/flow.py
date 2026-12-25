@@ -147,8 +147,9 @@ def _list_text(document: dict[str, Any]) -> str:
         lines.append(f"More flows match: {document['continuation']}")
     if not document["complete"]:
         problems = [d for d in document["diagnostics"] if d["severity"] != "info"]
+        noun = "problem" if len(problems) == 1 else "problems"
         lines.append(
-            f"The project could not be read completely ({len(problems)} problems), "
+            f"The project could not be read completely ({len(problems)} {noun}), "
             "so a flow may be missing. Run with --json for details."
         )
     return "\n".join(lines)
@@ -238,7 +239,8 @@ def _plan(args: argparse.Namespace) -> _Plan:
     if not check.ok:
         raise _Rejected(
             "invalid-arguments",
-            f"The arguments do not fit {flow.id}: {len(check.issues)} problem(s).",
+            f"The arguments do not fit {flow.id}: {len(check.issues)} "
+            f"{'problem' if len(check.issues) == 1 else 'problems'}.",
             [issue.to_dict() for issue in check.issues],
             signature,
         )
@@ -288,7 +290,6 @@ def _seconds(milliseconds: float) -> str:
 
 
 def _print_run(run: FlowRun) -> None:
-    data = run.to_dict()
     mark = "✓" if run.passed else "✗"
     print(f"{mark} {run.flow.id}  {run.status} in {_seconds(run.duration_ms)}")
     if run.message:
@@ -296,9 +297,6 @@ def _print_run(run: FlowRun) -> None:
     if run.output:
         print("Output" + (" (cut)" if run.output_truncated else "") + ":")
         print("\n".join(f"  {line}" for line in run.output.splitlines()))
-    print(data["invalidated"]["message"])
-    print(f"Inspect again: {data['invalidated']['reinspect']}")
-    print(data["navigation"]["hint"])
 
 
 def run_run(args: argparse.Namespace) -> int:

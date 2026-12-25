@@ -7,8 +7,14 @@ from typing import Any
 
 
 def add_parser(subparsers: Any) -> None:
-    parser = subparsers.add_parser("serve", help="start the editor JSON-RPC server")
-    parser.add_argument("--stdio", action="store_true", required=True)
+    parser = subparsers.add_parser(
+        "serve",
+        help="start the editor JSON-RPC server",
+        description="Serve the VS Code extension. The extension starts it by itself.",
+    )
+    parser.add_argument(
+        "--stdio", action="store_true", required=True, help="talk over stdin and stdout (required)"
+    )
     parser.set_defaults(handler=run)
 
 

@@ -47,6 +47,11 @@
         "category": "WinTestKit"
       },
       {
+        "command": "wintestkit.saveDiagnosticsZip",
+        "title": "Save Zip…",
+        "category": "WinTestKit"
+      },
+      {
         "command": "wintestkit.highlightElement",
         "title": "Highlight Element",
         "category": "WinTestKit",
@@ -81,6 +86,12 @@
         "title": "Launch App",
         "category": "WinTestKit",
         "icon": "$(play)"
+      },
+      {
+        "command": "wintestkit.launchAppAsAdministrator",
+        "title": "Launch App as Administrator",
+        "category": "WinTestKit",
+        "icon": "$(shield)"
       },
       {
         "command": "wintestkit.closeApp",
@@ -211,7 +222,7 @@
       },
       {
         "command": "wintestkit.spy.refresh",
-        "title": "Refresh",
+        "title": "Refresh Spy Objects",
         "category": "WinTestKit",
         "icon": "$(refresh)"
       },
@@ -227,7 +238,7 @@
       },
       {
         "command": "wintestkit.elements.refresh",
-        "title": "Refresh",
+        "title": "Refresh Page Tree",
         "category": "WinTestKit",
         "icon": "$(refresh)"
       },
@@ -238,7 +249,7 @@
       },
       {
         "command": "wintestkit.openSettings",
-        "title": "Open Configuration",
+        "title": "Open Project Settings",
         "category": "WinTestKit",
         "icon": "$(gear)"
       },
@@ -324,6 +335,13 @@
       ]
     },
     "menus": {
+      "editor/title": [
+        {
+          "command": "wintestkit.saveDiagnosticsZip",
+          "when": "resourceFilename == 'README.md' && resourceDirname in wintestkit.diagnosticsFolders",
+          "group": "navigation"
+        }
+      ],
       "view/title": [
         {
           "command": "wintestkit.openTesting",
@@ -401,6 +419,10 @@
       ],
       "commandPalette": [
         {
+          "command": "wintestkit.saveDiagnosticsZip",
+          "when": "false"
+        },
+        {
           "command": "wintestkit.openTestReport",
           "when": "false"
         },
@@ -410,6 +432,14 @@
         },
         {
           "command": "wintestkit.highlightElement",
+          "when": "false"
+        },
+        {
+          "command": "wintestkit.checkPage",
+          "when": "false"
+        },
+        {
+          "command": "wintestkit.spy.revealRelocation",
           "when": "false"
         },
         {
@@ -454,6 +484,10 @@
         },
         {
           "command": "wintestkit.launchApp",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.launchAppAsAdministrator",
           "when": "wintestkit.enabled"
         },
         {
@@ -594,7 +628,7 @@
     "customEditors": [
       {
         "viewType": "wintestkit.configuration",
-        "displayName": "WinTestKit Configuration",
+        "displayName": "WinTestKit Project Settings",
         "selector": [
           {
             "filenamePattern": "**/wintestkit.yaml"

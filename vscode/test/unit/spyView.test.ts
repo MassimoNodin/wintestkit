@@ -374,6 +374,28 @@ describe("Spy view bridge", () => {
     expect(fixture.sent.some((message) => message.type === "selected" && !!message.revealNote)).toBe(!found);
     fixture.provider.dispose();
   });
+  it.each([
+    ["TitleBar", [], "The title bar isn't part of the WPF tree, so its window is selected.", "root"],
+    ["Button", [{ nodeId: "bar", info: { name: "", controlType: "TitleBar" } }], "The title bar isn't part of the WPF tree, so its window is selected.", "root"],
+    ["Edit", [], "This Edit isn't part of the WPF tree, so the tree shows its window.", "picked"],
+  ])("says why a picked %s has no row in the WPF tree", async (controlType, between, note, selected) => {
+    const root = { nodeId: "root", hasChildren: true, info: { name: "App", controlType: "Window" } };
+    const picked = { nodeId: "picked", info: { name: "", controlType } };
+    mocks.request.mockImplementation(async (method: string, params?: { nodeId?: string }) => {
+      if (method === "inspect.roots") return [root];
+      if (method === "inspect.properties") return params?.nodeId === "root"
+        ? { info: root.info, properties: {}, ancestors: [] }
+        : { info: picked.info, properties: {}, ancestors: [root, ...between] };
+      if (method === "inspect.children") return { nodes: [{ nodeId: "content", source: "wpf", info: { name: "App", controlType: "MainWindow" } }] };
+      return {};
+    });
+    const fixture = await create(); fixture.receive({ type: "pick" });
+    await vi.waitFor(() => expect(latestSession()).toBeTypeOf("string"));
+    mocks.notifications.get("spy.picked")?.({ sessionId: latestSession(), node: picked, point: { x: 1, y: 1 } });
+    await vi.waitFor(() => expect(fixture.sent.filter((message) => message.type === "selected")).toEqual([expect.objectContaining({ nodeId: selected, treeNodeId: "root", revealNote: note })]));
+    await vi.waitFor(() => expect(mocks.information).toHaveBeenCalledWith(selected === "root" ? 'Picked Window "App"' : "Picked Edit"));
+    fixture.provider.dispose();
+  });
   it.each(["xName", "index", "tie"])("reveals recreated managed siblings using %s", async (kind) => {
     const root = { nodeId: "root", info: { controlType: "Window", name: "App" } };
     const managed = (nodeId: string, xName?: string, siblingIndex?: number) => ({
@@ -956,6 +978,25 @@ describe("Spy view bridge", () => {
       expect(fixture.sent.some((message: { type: string }) => message.type === "propertiesOpenFailed")).toBe(false);
       fixture.provider.dispose();
     });
+    it("opens the view again, without the focus, only when it was showing as the window closed", async () => {
+      answers();
+      const store = new Map<string, unknown>();
+      const memory = { get: (key: string) => store.get(key), update: async (key: string, value: unknown) => { if (value === undefined) store.delete(key); else store.set(key, value); } };
+      const closing = await create(undefined, undefined, memory as never, false, false);
+      await closing.provider.restoreProperties();
+      const properties = await resolveProperties(true);
+      await closing.provider.restoreProperties();
+      expect(focusCalls()).toEqual([]);
+      closing.provider.dispose();
+      const next = await create(undefined, undefined, memory as never, false, false);
+      await next.provider.restoreProperties();
+      expect(mocks.command).toHaveBeenCalledWith("wintestkit.properties.focus", { preserveFocus: true });
+      expect(focusCalls()).toEqual(["wintestkit.properties.focus"]);
+      properties.view.visible = false; properties.changed();
+      await next.provider.restoreProperties();
+      expect(focusCalls()).toHaveLength(1);
+      next.provider.dispose();
+    });
     it("gives up after three seconds when the focus command hangs and never tries again", async () => {
       answers();
       const fixture = await create(undefined, undefined, undefined, false, false);
@@ -1230,8 +1271,9 @@ describe("Spy view bridge", () => {
       helpers: [],
     };
     const definition = { id: "main-content", qualname: "MainPage.content" };
-    mocks.request.mockImplementation(async (method: string) => {
-      if (method === "inspect.roots") return [root];
+    mocks.request.mockImplementation(async (method: string, params?: unknown) => {
+      // Without a scope these are the app's windows, and no app is running.
+      if (method === "inspect.roots") return params ? [root] : [];
       if (method === "inspect.children") return children;
       if (method === "inspect.properties")
         return { info: children[1].info, properties: {}, ancestors: [] };
@@ -1406,6 +1448,87 @@ describe("Spy view bridge", () => {
     },
   );
 
+  const appTour = async () => {
+    const node = (nodeId: string, automationId = "", hasChildren = true) =>
+      ({ nodeId, info: { controlType: automationId ? "Button" : "Pane", name: "", automationId, processId: 7 }, hasChildren });
+    const window = { nodeId: "app-window", info: { controlType: "Window", name: "Orders", processId: 7 }, hasChildren: true };
+    const children: Record<string, unknown[]> = {
+      "app-window": [node("panel"), node("title", "TitleBar", false)],
+      panel: [node("close", "Close", false), node("save", "Save", false)],
+    };
+    let covered = "save";
+    let answer: (value: unknown) => void = () => {};
+    const suggest = { promise: new Promise<unknown>((resolve) => { answer = resolve; }), resolve: (value: unknown) => answer(value) };
+    mocks.request.mockImplementation(async (method: string, params?: { nodeId?: string; nodeIds?: string[] }) => {
+      if (method === "inspect.roots") return params ? [{ ...window, nodeId: "code-window" }] : [window];
+      if (method === "inspect.children") return children[params!.nodeId!] ?? [];
+      if (method === "inspect.coverage")
+        return { covered: params!.nodeIds!.includes(covered) ? { [covered]: { count: 1, bindingCount: 1, first: "Main.save" } } : {}, pending: [] };
+      if (method === "inspect.properties") return { info: {}, properties: {}, ancestors: [] };
+      if (method === "suggest.locator") return suggest.promise;
+      if (method === "inspect.definitions") return { definitions: [{ id: "main-save", qualname: "Main.save", pageCount: 1 }], errors: [], pageCount: 1, appRunning: true };
+      if (method === "app.status") return { running: true };
+      return null;
+    });
+    const open = async () => {
+      const fixture = await create(undefined, { tour: tutorialView(), focus: {}, onDidChange: () => ({ dispose() {} }) } as unknown as SetupMonitor);
+      fixture.receive({ type: "ready" });
+      await vi.waitFor(() => expect(fixture.sent.some((message) => message.type === "definitions")).toBe(true));
+      return fixture;
+    };
+    return { open, window, children, suggest, cover: (nodeId: string) => { covered = nodeId; } };
+  };
+  it("shows the running app in the tour, at a control that a page defines", async () => {
+    const app = await appTour();
+    const fixture = await app.open();
+    expect(fixture.sent.filter((message) => message.type === "roots").at(-1)).toMatchObject({ nodes: [app.window] });
+    expect(fixture.sent.filter((message) => message.type === "children").map((message) => message.nodeId)).toEqual(["app-window", "panel"]);
+    expect(fixture.sent.find((message) => message.type === "selected")).toMatchObject({ nodeId: "save" });
+    expect(fixture.sent.find((message) => message.type === "state" && message.targetName === "Orders")).toMatchObject({ showOtherApps: false });
+    // VS Code doesn't have to be in front for it.
+    expect(mocks.request.mock.calls.filter(([method, params]) => method === "inspect.roots" && params)).toEqual([]);
+    expect(fixture.sent.filter((message) => message.type === "tour").at(-1)).toMatchObject({
+      tutorial: { text: "Explore the panel.\n\nThe example is your running app." },
+    });
+    // The locator can take a while in a large app, so the tour doesn't wait for it.
+    expect(fixture.sent.some((message) => message.type === "suggestion")).toBe(false);
+    app.suggest.resolve({ attributeName: "save", code: 'Button("AutomationId", "Save")', helpers: [] });
+    await vi.waitFor(() => expect(fixture.sent.some((message) => message.type === "suggestion")).toBe(true));
+    fixture.provider.dispose();
+  });
+  it("shows the tour's definitions and locator in the Properties view too", async () => {
+    const app = await appTour();
+    const fixture = await app.open();
+    const { sent } = await openProperties();
+    app.suggest.resolve({ attributeName: "save", code: 'Button("AutomationId", "Save")', helpers: [] });
+    await vi.waitFor(() => expect(sent.some((message) => message.type === "suggestion")).toBe(true));
+    expect(sent.find((message) => message.type === "definitions")).toMatchObject({ nodeId: "save", state: "ready", definitions: [{ qualname: "Main.save" }] });
+    fixture.provider.dispose();
+  });
+  it("shows a control with an AutomationId when no page defines one", async () => {
+    const app = await appTour();
+    app.cover("none");
+    const fixture = await app.open();
+    expect(fixture.sent.find((message) => message.type === "selected")).toMatchObject({ nodeId: "title" });
+    fixture.provider.dispose();
+  });
+  it("shows VS Code when the running app can't be read", async () => {
+    const app = await appTour();
+    const respond = mocks.request.getMockImplementation()!;
+    app.children["code-window"] = [{ nodeId: "first" }, { nodeId: "content", info: { controlType: "Pane", name: "Orders" } }];
+    app.suggest.resolve({ attributeName: "content", code: "", helpers: [] });
+    mocks.request.mockImplementation(async (method: string, params?: { nodeId?: string }) => {
+      if (method === "inspect.children" && params?.nodeId === "app-window") throw new Error("busy");
+      return respond(method, params);
+    });
+    const fixture = await app.open();
+    expect(fixture.sent.find((message) => message.type === "selected")).toMatchObject({ nodeId: "content" });
+    expect(fixture.sent.filter((message) => message.type === "tour").at(-1)).toMatchObject({
+      tutorial: { text: expect.stringContaining("The example is this VS Code window. Launch your app before the tour") },
+    });
+    fixture.provider.dispose();
+  });
+
   it.each(["visibility", "resolve"])(
     "restores the current tutorial and frozen example after %s",
     async (reason) => {
@@ -1469,7 +1592,7 @@ describe("Spy view bridge", () => {
         async (method: string, params?: { includeOtherApps?: boolean }) => {
           if (method === "inspect.roots" && params?.includeOtherApps)
             return includeHost ? [expected.root, otherApp] : [otherApp];
-          return respond(method);
+          return respond(method, params);
         },
       );
       const setup = {
@@ -1507,8 +1630,8 @@ describe("Spy view bridge", () => {
   it("does not select a substitute when the expected content pane is missing", async () => {
     tutorialResponses();
     const respond = mocks.request.getMockImplementation()!;
-    mocks.request.mockImplementation((method: string) =>
-      method === "inspect.children" ? Promise.resolve([]) : respond(method),
+    mocks.request.mockImplementation((method: string, params?: unknown) =>
+      method === "inspect.children" ? Promise.resolve([]) : respond(method, params),
     );
     const next = vi.fn();
     const fixture = await create(undefined, {
@@ -1551,12 +1674,12 @@ describe("Spy view bridge", () => {
     tutorialResponses();
     const respond = mocks.request.getMockImplementation()!;
     let finishProperties: (value: unknown) => void = () => {};
-    mocks.request.mockImplementation((method: string) =>
+    mocks.request.mockImplementation((method: string, params?: unknown) =>
       method === "inspect.properties"
         ? new Promise((resolve) => {
             finishProperties = resolve;
           })
-        : respond(method),
+        : respond(method, params),
     );
     let tutorial = tutorialView();
     let changed = () => {};
@@ -1643,12 +1766,12 @@ describe("Spy view bridge", () => {
     tutorialResponses();
     const respond = mocks.request.getMockImplementation()!;
     let finishProperties: (value: unknown) => void = () => {};
-    mocks.request.mockImplementation((method: string) =>
+    mocks.request.mockImplementation((method: string, params?: unknown) =>
       method === "inspect.properties"
         ? new Promise((resolve) => {
             finishProperties = resolve;
           })
-        : respond(method),
+        : respond(method, params),
     );
     let tutorial: TourView | undefined = tutorialView();
     let changed = () => {};
@@ -5149,6 +5272,35 @@ describe("Spy view bridge", () => {
         type: "error", message: "This element is gone (its window may have closed).",
         failure: expect.objectContaining({ actions: ["refresh", "pickAgain"], nextStep: "Refresh the Spy tree or pick the element again." }),
       })));
+    });
+    it.each([
+      [{ type: "ElevationError" }, /^Demo runs as administrator and VS Code doesn't/, /^Start VS Code as administrator, or close Demo/],
+      [undefined, /^Could not load the Spy tree\.$/, /^Try again or open Details\.$/],
+    ])("says why the tree can't be read: %j", async (data, title, nextStep) => {
+      mocks.request.mockImplementation((method: string) => method === "inspect.roots" || method === "inspect.refresh"
+        ? Promise.reject(new RpcError(-32603, "refused", data)) : Promise.resolve(undefined));
+      const fixture = await create();
+      fixture.receive({ type: "refresh" });
+      await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({
+        type: "error", failure: expect.objectContaining({ message: "refused", title: expect.stringMatching(title), nextStep: expect.stringMatching(nextStep), actions: ["retry", "details"] }),
+      })));
+    });
+    it("reads the tree again once the app that ran as administrator is gone, and only then", async () => {
+      let data: unknown = { type: "ElevationError" };
+      mocks.request.mockImplementation((method: string) => method === "inspect.roots" || method === "inspect.refresh"
+        ? Promise.reject(new RpcError(-32603, "refused", data)) : Promise.resolve(undefined));
+      const reads = () => mocks.request.mock.calls.filter(([method]) => method === "inspect.roots" || method === "inspect.refresh").length;
+      const fixture = await create();
+      fixture.receive({ type: "refresh" });
+      await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ failure: expect.objectContaining({ title: expect.stringMatching(/runs as administrator/) }) })));
+      const before = reads();
+      data = undefined;
+      await fixture.provider.appUnblocked({ root: { fsPath: "C:/demo", toString: () => "demo" }, name: "demo" } as never);
+      expect(reads()).toBeGreaterThan(before);
+      // It failed for another reason this time, which the app's rights don't change.
+      const after = reads();
+      await fixture.provider.appUnblocked({ root: { fsPath: "C:/demo", toString: () => "demo" }, name: "demo" } as never);
+      expect(reads()).toBe(after);
     });
     it("explains a failed process or window capture instead of showing nothing", async () => {
       mocks.request.mockImplementation((method: string) =>

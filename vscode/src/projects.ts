@@ -38,6 +38,39 @@ export function currentProject(
   return (active && projects.projectFor(active)) || projects.all[0];
 }
 
+/** The folders no project is looked for in: hidden ones, and other people's code. */
+export const LEFT_OUT = "**/{.*,node_modules,venv,site-packages}/**";
+
+/** The projects in the open folders, by path: every folder with a wintestkit.yaml, or with WinTestKit's settings in its pyproject.toml. */
+export async function findProjects(log?: Pick<vscode.LogOutputChannel, "debug">): Promise<Project[]> {
+  const files = await vscode.workspace.findFiles("**/{pyproject.toml,wintestkit.yaml}", LEFT_OUT);
+  const projects: Project[] = [];
+  for (const file of files) {
+    if (
+      vscode.workspace
+        .asRelativePath(file, false)
+        .split(/[\\/]/)
+        .slice(0, -1)
+        .some((segment) => segment.startsWith("."))
+    )
+      continue;
+    try {
+      const source = Buffer.from(await vscode.workspace.fs.readFile(file)).toString("utf8");
+      if (
+        path.basename(file.fsPath) === "wintestkit.yaml" ||
+        /^\s*\[tool\.wintestkit(?:\.app)?\]\s*(?:#.*)?$/m.test(source)
+      ) {
+        const root = vscode.Uri.file(path.dirname(file.fsPath));
+        if (!projects.some((project) => normalizedPath(project.root.fsPath) === normalizedPath(root.fsPath)))
+          projects.push({ root, name: path.basename(root.fsPath) });
+      }
+    } catch (error) {
+      log?.debug(`Cannot read project ${file.fsPath}: ${String(error)}`);
+    }
+  }
+  return projects.sort((first, second) => first.root.fsPath.localeCompare(second.root.fsPath));
+}
+
 export class Projects implements vscode.Disposable {
   private projects: Project[] = [];
   private pinnedRoot?: string;
@@ -113,48 +146,9 @@ export class Projects implements vscode.Disposable {
       return;
     }
     try {
-      const files = await vscode.workspace.findFiles(
-        "**/{pyproject.toml,wintestkit.yaml}",
-        "**/{.*,node_modules,venv,site-packages}/**",
-      );
-      const projects: Project[] = [];
-      for (const file of files) {
-        if (
-          vscode.workspace
-            .asRelativePath(file, false)
-            .split(/[\\/]/)
-            .slice(0, -1)
-            .some((segment) => segment.startsWith("."))
-        )
-          continue;
-        try {
-          const source = Buffer.from(
-            await vscode.workspace.fs.readFile(file),
-          ).toString("utf8");
-          if (
-            path.basename(file.fsPath) === "wintestkit.yaml" ||
-            /^\s*\[tool\.wintestkit(?:\.app)?\]\s*(?:#.*)?$/m.test(source)
-          ) {
-            const root = vscode.Uri.file(path.dirname(file.fsPath));
-            if (
-              !projects.some(
-                (project) =>
-                  normalizedPath(project.root.fsPath) ===
-                  normalizedPath(root.fsPath),
-              )
-            )
-              projects.push({ root, name: path.basename(root.fsPath) });
-          }
-        } catch (error) {
-          this.log.debug(
-            `Cannot read project ${file.fsPath}: ${String(error)}`,
-          );
-        }
-      }
+      const projects = await findProjects(this.log);
       if (this.disposed || revision !== this.revision) return;
-      this.projects = projects.sort((first, second) =>
-        first.root.fsPath.localeCompare(second.root.fsPath),
-      );
+      this.projects = projects;
       await vscode.commands.executeCommand(
         "setContext",
         "wintestkit.hasProject",

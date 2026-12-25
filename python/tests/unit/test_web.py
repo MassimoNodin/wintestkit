@@ -639,8 +639,16 @@ def test_an_element_without_an_open_shadow_root_fails_clearly(app: App, page: Pa
     web_page = app.web_page()
     with pytest.raises(ElementNotFoundError, match=r"(?s)no open shadow root.*Details: #plain"):
         web_page.find_element("#plain").shadow_root(timeout=0)
-    with pytest.raises(ElementNotFoundError, match="content can't be reached"):
+    with pytest.raises(ElementNotFoundError, match="no open shadow root"):
         web_page.find_element("#closed").shadow_root(timeout=0)
+
+
+def test_an_element_that_cannot_have_a_shadow_root_fails_at_once(app: App, page: Page) -> None:
+    field = app.web_page().find_element("#userName")
+    started = web._clock()  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(ElementNotFoundError, match="no open shadow root"):
+        field.shadow_root(timeout=30)
+    assert web._clock() - started < 1  # pyright: ignore[reportPrivateUsage]
 
 
 def test_a_shadow_root_that_is_attached_later_is_waited_for(

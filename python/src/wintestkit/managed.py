@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from wintestkit.model import BoundControl
 from dataclasses import dataclass
 from decimal import Decimal as PythonDecimal
+from decimal import InvalidOperation
 from enum import Enum as PythonEnum
 
 
@@ -57,7 +58,10 @@ def Double(value: float) -> ManagedArgument:
 def Decimal(value: object) -> ManagedArgument:
     if not isinstance(value, (PythonDecimal, str)):
         raise ValueError("Decimal requires decimal.Decimal or str")
-    number = PythonDecimal(value)
+    try:
+        number = PythonDecimal(value)
+    except InvalidOperation:
+        raise ValueError(f'Decimal needs a number, such as "12.50", not {value!r}') from None
     if not number.is_finite():
         raise ValueError("Decimal requires a finite number")
     return ManagedArgument("System.Decimal", str(number))
@@ -98,6 +102,15 @@ def argument(value: object) -> ManagedArgument:
     if isinstance(value, PythonDecimal):
         return Decimal(value)
     raise ValueError("Invalid write argument type")
+
+
+def rejected_arguments(method: str, values: tuple[object, ...]) -> str:
+    """Why the application refused the arguments of a call, as far as they tell."""
+    enums = [arg for value in values if (arg := argument(value)).kind == "enum"]
+    if len(enums) == 1:
+        enum = enums[0]
+        return f"{enum.type.rpartition('.')[2]} has no value {enum.value!r}."
+    return f"{method} doesn't accept these arguments."
 
 
 def encode_argument(value: object) -> dict[str, object]:

@@ -15,7 +15,7 @@ import * as vscode from "vscode";
 import { currentProject, type Projects } from "../projects";
 import { registerWhenOn } from "../enablement";
 import { ServerManager, type Project } from "../server/serverManager";
-import { JsonRpcClient, RpcError } from "../server/jsonrpc";
+import { errorType, JsonRpcClient, RpcError } from "../server/jsonrpc";
 import type {
   AppStatusResult,
   DefinitionMatch,
@@ -55,6 +55,7 @@ import {
   type SpyResponse,
 } from "./messages";
 import type { SetupMonitor } from "../setup/monitor";
+import { blocked } from "../setup/administrator";
 import { readApplicationIcons } from "./appIcons";
 import { livePreviewImages } from "./objectPreviews";
 import { PreviewViewer } from "./previewViewer";
@@ -68,7 +69,10 @@ type LoadingPhase = <Value>(label: string, work: () => Promise<Value>) => Promis
 interface DefinitionTarget { file: string; qualname: string }
 
 /** A node to select in the tree; one that was clicked in the app also has its point. */
-type RevealTarget = Omit<SpyPickedNotification, "suggestion" | "point"> & Partial<Pick<SpyPickedNotification, "suggestion" | "point">>;
+type RevealTarget = Omit<SpyPickedNotification, "suggestion" | "point"> & Partial<Pick<SpyPickedNotification, "suggestion" | "point">> & {
+  /** Said under the tree about why this object is selected. */
+  note?: string;
+};
 
 const SPY_OPEN_WAIT_MS = 15_000;
 
@@ -114,7 +118,7 @@ export async function retryRevealBusy<T>(work: () => Promise<T>, live: () => boo
 /** The only requests the Properties side panel may send; it mirrors the tree and must never drive it. */
 /** Add to page lists every page in the usual order when the pages of the window take longer than this. */
 const WINDOW_PAGES_WAIT_MS = 3000;
-const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "tour", "select", "highlight", "openDefinition", "upgradePackage", "openInspectorSettings", "liveActions", "liveAct", "pickDropTarget", "stopPick"]);
+const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "openSpy", "tour", "select", "highlight", "openDefinition", "upgradePackage", "openInspectorSettings", "liveActions", "liveAct", "pickDropTarget", "stopPick"]);
 /** How long Open Properties waits for the view to be visible and ready before saying it could not open it. */
 const PROPERTIES_OPEN_TIMEOUT_MS = 5000;
 const PROPERTIES_HISTORY_LIMIT = 2000;
@@ -162,6 +166,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private currentTour?: Extract<SpyResponse, { type: "tour" }>;
   private previewRevision = 0;
   private readonly treeLoadErrors = new WeakSet<object>();
+  /** The tree wasn't loaded because the app runs as administrator and WinTestKit doesn't. */
+  private treeBlocked = false;
   private managedSnapshot?: unknown;
   private extrasActive = false;
   private tutorialEpoch = 0;
@@ -169,6 +175,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private tutorialSnapshot: SpyResponse[] = [];
   private tutorialError?: string;
   private tutorialPreparation?: Promise<void>;
+  /** What the tour's objects belong to, said on its first card. */
+  private tutorialNote?: string;
   private client?: JsonRpcClient;
   private project?: Project;
   private picking = false;
@@ -516,6 +524,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.propertiesShowRequested = false;
     this.propertiesDismissed = false;
     this.propertiesWasVisible = view.visible;
+    this.rememberProperties(view.visible);
     this.postPropertiesVisibility();
     const assets = vscode.Uri.joinPath(this.extensionUri, "media", "spy");
     const icons = vscode.Uri.joinPath(this.extensionUri, "media", "codicons");
@@ -548,6 +557,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         else if (message.type === "errorAction" || message.type.startsWith("managed") || PROPERTIES_REQUESTS.has(message.type)) void this.safe(() => this.handle(message));
       }),
       view.onDidChangeVisibility(() => {
+        this.rememberProperties(view.visible);
         this.propertiesShowRequested = false;
         if (view.visible) { this.propertiesWasVisible = true; this.propertiesDismissed = false; }
         else if (this.propertiesWasVisible && !this.propertiesRevealing) this.propertiesDismissed = true;
@@ -564,6 +574,22 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     ];
     view.webview.html = html;
     this.updateKeepalive();
+  }
+  private static readonly propertiesShownKey = "wintestkit.spy.propertiesShown";
+  private rememberProperties(shown: boolean): void {
+    void this.memory?.update(SpyView.propertiesShownKey, shown || undefined);
+  }
+  /**
+   * Opens the Properties view again if it was showing when the window closed. VS Code brings back its side bars before
+   * WinTestKit is switched on, finds no view there and leaves the side bar empty.
+   */
+  async restoreProperties(): Promise<void> {
+    if (this.propertiesView || !this.memory?.get(SpyView.propertiesShownKey)) return;
+    try {
+      await vscode.commands.executeCommand("wintestkit.properties.focus", { preserveFocus: true });
+    } catch (error) {
+      this.log.error(`Could not show the Properties view: ${String(error)}`);
+    }
   }
   /**
    * Makes the Properties view exist and be visible without taking the focus from Spy. A view VS Code never
@@ -667,7 +693,9 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
               // Next takes the missing example again: see the "tour" message.
               buttons: this.tutorialError ? [{ id: "next", label: "Try again", primary: true }] : [],
             }
-          : tutorial,
+          : tutorial?.step === "spy" && this.tutorialNote
+            ? { ...tutorial, text: tutorial.text + "\n\n" + this.tutorialNote }
+            : tutorial,
     });
   }
   private tutorialActive(): boolean {
@@ -683,6 +711,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       this.tutorialPrepared = false;
       this.tutorialSnapshot = [];
       this.tutorialError = undefined;
+      this.tutorialNote = undefined;
       this.tutorialPreparation = undefined;
       this.invalidateScope();
       this.pickRevision++;
@@ -806,7 +835,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       }
     }
     if (message.type === "definitions" || message.type === "suggestion" || message.type === "suggestionLoading" || message.type === "suggestionUnavailable") {
-      if (message.nodeId !== this.selectedNodeId) return;
+      if (message.nodeId !== this.selectedNodeId && !tutorial) return; // the tour's example isn't a selection
       const replace = message.type === "definitions" ? ["definitions"] : locatorTypes;
       this.propertiesHistory = this.propertiesHistory.filter((item) => !replace.includes(item.type));
       this.propertiesHistory.push(message);
@@ -889,6 +918,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (!this.tutorialCurrent(epoch)) return;
     const client = attempt.client;
     if (!client) throw new Error("Initialize a WinTestKit project first.");
+    if (await this.prepareAppTutorial(epoch, client)) return;
+    if (!this.tutorialCurrent(epoch)) return;
     const hostRoots = await this.enumerate(client, "inspect.roots", {
       foregroundForProcessId: process.pid,
     });
@@ -939,8 +970,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         "The active VS Code window changed while preparing the example.",
       );
     this.suggestion = suggestion;
-    this.definitionTargets = definitions.definitions;
-    const snapshot: SpyResponse[] = [
+    this.tutorialNote = "The example is this VS Code window. Launch your app before the tour to see its own controls, with those your pages define.";
+    this.showTutorial(epoch, client, roots, definitions, [
       {
         type: "state",
         picking: false,
@@ -963,16 +994,84 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         state: "ready",
         ...definitions,
       },
-    ];
+    ], target.nodeId);
+  }
+  /** The tour with the running app as its example. False without one, or when its objects can't be read. */
+  private async prepareAppTutorial(epoch: number, client: JsonRpcClient): Promise<boolean> {
+    try {
+      const roots = await this.enumerate(client, "inspect.roots");
+      if (!roots.length || !this.tutorialCurrent(epoch)) return false;
+      const example = await this.tutorialControl(epoch, client, roots);
+      if (!example || !this.tutorialCurrent(epoch)) return false;
+      const { nodeId } = example.node;
+      const [properties, definitions] = await Promise.all([
+        client.request<InspectPropertiesResult>("inspect.properties", { nodeId }),
+        client.request<InspectDefinitionsResult>("inspect.definitions", { nodeId }),
+      ]);
+      if (!this.tutorialCurrent(epoch) || this.client !== client) return false;
+      this.tutorialNote = "The example is your running app.";
+      this.showTutorial(epoch, client, roots, definitions, [
+        { type: "state", picking: false, appRunning: true, targetName: roots[0].info.name, hasProject: true, showOtherApps: false },
+        { type: "roots", nodes: roots },
+        ...example.path.map((opened): SpyResponse => ({ type: "children", ...opened, expanded: true })),
+        { type: "selected", nodeId, properties },
+        { type: "definitions", nodeId, state: "ready", ...definitions },
+        { type: "suggestionLoading", nodeId },
+      ], nodeId);
+      // In a large app this takes a while; the tour gets to it a few cards later.
+      void client.request<Suggestion>("suggest.locator", { nodeId }).then((suggestion) => {
+        if (this.client !== client || !this.tutorialCurrent(epoch)) return;
+        this.suggestion = suggestion;
+        this.addToTutorial(epoch, { type: "suggestion", nodeId, suggestion });
+      }).catch((error: unknown) => this.log.error(String(error)));
+      return true;
+    } catch (error) {
+      this.log.warn("The Spy tour can't show the app, so it shows VS Code: " + String(error));
+      return false;
+    }
+  }
+  /** The way to the first control that a page defines, looking level by level; else to one with an AutomationId. */
+  private async tutorialControl(
+    epoch: number, client: JsonRpcClient, roots: NodeInfo[],
+  ): Promise<{ node: NodeInfo; path: { nodeId: string; nodes: NodeInfo[] }[] } | undefined> {
+    const until = Date.now() + 8000;
+    let named: Awaited<ReturnType<SpyView["tutorialControl"]>>;
+    let level: NonNullable<typeof named>[] = roots.map((node) => ({ node, path: [] }));
+    while (level.length && Date.now() < until && this.tutorialCurrent(epoch)) {
+      const next: typeof level = [];
+      for (const { node, path } of level.filter(({ node }) => node.hasChildren).slice(0, 8)) {
+        const nodes = await this.enumerate(client, "inspect.children", { nodeId: node.nodeId });
+        next.push(...nodes.map((child) => ({ node: child, path: [...path, { nodeId: node.nodeId, nodes }] })));
+      }
+      const nodeIds = next.slice(0, 500).map(({ node }) => node.nodeId);
+      const covered = nodeIds.length
+        ? (await client.request<InspectCoverageResult>("inspect.coverage", { nodeIds })).covered : {};
+      const defined = next.find(({ node }) => covered[node.nodeId]);
+      if (defined) return defined;
+      named ??= next.find(({ node }) => node.info.automationId && node.info.controlType !== "Window");
+      level = next;
+    }
+    return named;
+  }
+  private addToTutorial(epoch: number, message: SpyResponse): void {
+    if (!this.tutorialCurrent(epoch)) return;
+    this.tutorialSnapshot.push(message);
+    this.post(message, true);
+    this.postTour();
+  }
+  private showTutorial(
+    epoch: number, client: JsonRpcClient, roots: NodeInfo[], definitions: InspectDefinitionsResult, snapshot: SpyResponse[], nodeId: string,
+  ): void {
+    this.definitionTargets = definitions.definitions;
     if (this.markersEnabled()) {
       const first = definitions.definitions[0];
       snapshot.push(
         {
           type: "coverage",
-          nodeIds: [target.nodeId],
+          nodeIds: [nodeId],
           covered: first
             ? {
-                [target.nodeId]: {
+                [nodeId]: {
                   count: new Set(definitions.definitions.map((definition) => definition.id)).size,
                   bindingCount: definitions.definitions.reduce((total, definition) => total + definition.pageCount, 0),
                   first: first.qualname,
@@ -987,11 +1086,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.tutorialPrepared = true;
     this.postTour();
     void readApplicationIcons(roots.map((node) => node.info.processId)).then((icons) => {
-      if (!this.tutorialCurrent(epoch) || client !== this.client) return;
-      const message: SpyResponse = { type: "rootIcons", icons };
-      this.tutorialSnapshot.push(message);
-      this.post(message, true);
-      this.postTour();
+      if (client === this.client) this.addToTutorial(epoch, { type: "rootIcons", icons });
     }).catch((error: unknown) => this.log.error(String(error)));
   }
   private state(): void {
@@ -1105,8 +1200,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         this.post({ type: "error", message: failure.title, failure: { ...failure, failureId, actionLabels: Object.fromEntries(failure.actions.map(action => [action, labelFor(action as ErrorAction)])) } });
       } else if (error && typeof error === "object" && this.treeLoadErrors.has(error)) {
         const failure = managedFailure(error);
-        failure.title = "Could not load the Spy tree.";
-        failure.nextStep = "Try again or open Details.";
+        this.treeBlocked = errorType(error) === "ElevationError";
+        Object.assign(failure, this.treeBlocked
+          ? blocked(this.appName ?? "the application")
+          : { title: "Could not load the Spy tree.", nextStep: "Try again or open Details." });
         failure.actions = ["retry", "details"];
         const failureId = this.registerFailure(failure, async action => {
           if (action === "retry") await this.refresh();
@@ -1363,6 +1460,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     return stale ? this.refresh() : Promise.resolve();
   }
   private async refreshTree(): Promise<void> {
+    this.treeBlocked = false;
     this.treeInUse = this.treeKind();
     const scopeRevision = this.scopeRevision;
     const showOtherApps = this.showOtherApps;
@@ -1529,7 +1627,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           let pickedPath: PathSegment[] | undefined;
           let treePicked = picked.node;
           let reachedPicked = false;
-          let revealNote: string | undefined;
+          let revealNote = picked.note;
+          let titleBarOf: NodeInfo | undefined;
           this.log.info(`Pick reveal: ${picked.node.info.controlType} '${picked.node.info.name}' (${picked.node.nodeId}), ${properties.ancestors.length} ancestors`);
           const revealed = await this.loading(
             "Revealing picked object",
@@ -1594,6 +1693,14 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
                 const identityMatch = !byId && isManagedSource(wanted.source) ? matchManagedIdentity(wanted, nodes) : undefined;
                 const match = byId ?? (isManagedSource(wanted.source) ? identityMatch?.node : bestMatch(segmentOf(wanted.info), nodes));
                 this.log.info(`Pick reveal level ${index + 1}: wanted ${wanted.info.controlType} '${wanted.info.name}' (${wanted.nodeId}), page had ${nodes.length} children [${nodes.map((node) => node.info.controlType).join(", ")}], found ${match ? "yes" : "no"}, matched by ${byId ? "id" : match ? `identity: ${identityMatch?.attributes.join("+") ?? "type"}` : "none"}`);
+                // The WPF tree holds what a window contains, not the title bar and other parts Windows draws.
+                const shown = nodes.find((node) => isManagedSource(node.source))?.source;
+                if (!match && complete && shown && !isManagedSource(wanted.source)) {
+                  const titleBar = [picked.node, ...properties.ancestors].some((node) => node.info.controlType === "TitleBar");
+                  if (titleBar) titleBarOf = current;
+                  revealNote = `${titleBar ? "The title bar" : "This " + picked.node.info.controlType} isn't part of the ${shown === "wpf" ? "WPF" : "WinForms"} tree, so ${titleBar ? "its window is selected" : "the tree shows its window"}.`;
+                  break;
+                }
                 if (!match || !complete) {
                   revealNote = `Revealed ${reached} of ${total} levels; the rest of the tree changed while loading.`;
                   this.log.error(`Pick reveal failed: ${revealNote} ${complete ? "Target missing." : "Tree page incomplete."}`);
@@ -1616,6 +1723,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           );
           if (!revealed || !this.sameReveal(client, treeRevision, selection))
             return;
+          if (titleBarOf) {
+            this.pickedPoint = undefined; // picking there again would find the title bar
+            this.selectedNodeId = titleBarOf.nodeId;
+            return await this.revealPickedPath(client, { node: titleBarOf, note: revealNote }, announce);
+          }
           this.suggestion = picked.suggestion;
           this.selectedNodeId = picked.node.nodeId;
           this.managedPanel?.select(reachedPicked ? treePicked.nodeId : picked.node.nodeId, managedSource);
@@ -2024,6 +2136,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       this.currentProject()?.root.toString() === project.root.toString()
     )
       await this.safe(() => this.refresh());
+  }
+  /** The app has closed, or runs without the rights that blocked its tree. */
+  async appUnblocked(project: Project): Promise<void> {
+    if (this.treeBlocked) await this.refreshForProject(project);
   }
   /** `dropFor`: pick the object that this one is dragged onto, instead of a new selection. */
   private async startPick(dropFor?: string): Promise<void> {
@@ -2440,6 +2556,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       void this.showProperties();
       return;
     }
+    if (message.type === "openSpy") { await vscode.commands.executeCommand("wintestkit.spy.focus"); return; }
     if (message.type === "propertiesReady") return;
     if (message.type.startsWith("managed")) {
       try { await this.managedPanel?.handle(message as import("./messages").ManagedRequest); }

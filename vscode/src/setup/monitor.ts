@@ -122,6 +122,8 @@ export class SetupMonitor implements vscode.Disposable {
       status.onDidChangeApplication(() => {
         const running = !!this.project() && !!status.applicationState(this.project()!)?.running;
         if (running !== this.appRunning) this.schedule();
+        // Nothing is wrong with an app that has closed. The check that finds this out takes some seconds.
+        if (!running && this.announced?.step === "launch") this.closeAnnouncement();
       }),
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration("wintestkit")) this.schedule();
@@ -164,6 +166,7 @@ export class SetupMonitor implements vscode.Disposable {
       extra: this.extra,
       closed: this.closed,
       installing: this.installer.busy,
+      checkingInstall: this.installer.checking,
       installError: this.installer.error,
       creatingVenv: this.installer.creatingVenv,
       launchMode: this.project() ? effectiveRunMode(this.project()!.root, this.config.launch) : "per-test",
@@ -236,6 +239,12 @@ export class SetupMonitor implements vscode.Disposable {
       }
     });
     return this.checking;
+  }
+
+  /** Runs the checks from the start, after one that is running now: that one may have looked too early. */
+  async checkAgainNow(): Promise<void> {
+    await this.checking;
+    await this.check();
   }
 
   private async run(): Promise<void> {
@@ -344,6 +353,11 @@ export class SetupMonitor implements vscode.Disposable {
       void Promise.resolve(done).catch((error) => this.log.error(String(error)));
     });
     this.announced = { step: problem.step, notice };
+  }
+
+  /** The user agreed to start the app as administrator after reading what won't work then. */
+  administratorAccepted(): void {
+    this.tracker.told("launch");
   }
 
   private closeAnnouncement(): void {

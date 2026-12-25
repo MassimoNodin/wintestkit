@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { parse as parseToml } from "smol-toml";
-import { isMap, isScalar, LineCounter, parseDocument } from "yaml";
+import { isMap, isScalar, parseDocument } from "yaml";
 import {
   flattenSettings,
   parseSettings,
@@ -138,25 +138,6 @@ export async function configurationLayers(
   return layers;
 }
 
-/** The line (from 1) on which a configuration file sets `key`, a dotted key; undefined when it cannot be told. */
-export function settingLine(name: string, source: string, key: string): number | undefined {
-  const parts = key.split(".");
-  if (!name.endsWith(".yaml")) {
-    const index = source.split(/\r?\n/).findIndex((line) => new RegExp("^\\s*(?:app\\.)?" + parts.at(-1) + "\\s*=").test(line));
-    return index < 0 ? undefined : index + 1;
-  }
-  const lines = new LineCounter();
-  let node: unknown = parseDocument(source, { version: "1.1", lineCounter: lines }).contents;
-  let line: number | undefined;
-  for (const part of parts) {
-    const pair = isMap(node) ? node.items.find((item) => isScalar(item.key) && item.key.value === part) : undefined;
-    if (!pair || !isScalar(pair.key) || !pair.key.range) return undefined;
-    line = lines.linePos(pair.key.range[0]).line;
-    node = pair.value;
-  }
-  return line;
-}
-
 /** The configuration file that sets `key`, if any does. A later file overrides an earlier one. */
 export async function settingFile(root: vscode.Uri, key: string): Promise<string | undefined> {
   let found: string | undefined;
@@ -206,7 +187,7 @@ export type ConfigurationRead =
   | { state: "invalid"; problem: ConfigurationProblem };
 
 /** Settings that add up over the files instead of replacing each other. */
-const mergedSettings = ["property_aliases", "inspector.redact_names"];
+const mergedSettings = settingFields.filter((field) => field.merged).map((field) => field.key);
 
 /** Reads the configuration files as the Python loader does: the settings in use and what is wrong in them. */
 function readFiles(sources: Record<string, string>): { config: Record<string, unknown>; problem?: ConfigurationProblem } {

@@ -81,8 +81,13 @@ function renderItem(
   insidePage: boolean,
   matcher: RegExp | undefined,
 ): string {
-  const match = matcher?.exec(node.label);
-  const label = match ? escapeText(node.label.slice(0, match.index)) + '<span class="match">' + escapeText(match[0]) + '</span>' + escapeText(node.label.slice(match.index + match[0].length)) : escapeText(node.label);
+  const marked = (text: string): string => {
+    const match = matcher?.exec(text);
+    return match ? escapeText(text.slice(0, match.index)) + '<span class="match">' + escapeText(match[0]) + '</span>' + escapeText(text.slice(match.index + match[0].length)) : escapeText(text);
+  };
+  const label = marked(node.label);
+  // A row found by a value of its locator shows that value, so it's clear why it is in the list.
+  const found = matcher && !matcher.test(node.label) ? node.search?.find((value) => matcher.test(value)) : undefined;
   const parent = node.children.length > 0 || node.closed === true;
   const open = expanded.has(node.id) && node.children.length > 0;
   const selected = node.id === focusId;
@@ -124,7 +129,7 @@ function renderItem(
     `<span class="codicon codicon-${escapeAttribute(icon)}${icon === "loading" ? " codicon-modifier-spin" : ""} icon${color}" aria-hidden="true"></span>` +
     `<span class="label">${label}</span>` +
     (node.description
-      ? `<span class="desc" title="${escapeAttribute(node.description)}">${escapeText(node.description)}</span>`
+      ? `<span class="desc" title="${escapeAttribute(found ?? node.description)}">${found === undefined ? escapeText(node.description) : marked(found)}</span>`
       : "") +
     (actions ? `<span class="actions">${actions}</span>` : "") +
     (node.checked
@@ -321,8 +326,10 @@ ${CAPTURE_PREVIEW_STYLE}
 /* What Check open pages found, in words: the page is open or not, or the flow's start page is open. */
 .presence { flex: 0 0 auto; margin: 0 8px 0 auto; padding-left: 8px; font-size: 12px; color: var(--vscode-descriptionForeground); }
 .presence[data-open="true"] { color: var(--vscode-foreground); }
-/* What Check all found on the page, before whether it is open. */
-.line:has(> .checked) > .label { flex-shrink: 0; max-width: 100%; }
+/* What Check all found on the page, before whether it is open. In a narrow sidebar the file name gives way
+   first, then the page's name; the result is what the check was for. */
+.line:has(> .checked) > .desc { flex: 0 1000 auto; }
+.line:has(> .checked) > .label { flex: 0 8 auto; min-width: 5em; }
 .checked { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 8px 0 auto; padding-left: 8px; font-size: 12px; color: var(--vscode-descriptionForeground); }
 .checked[data-failed="true"] { color: var(--vscode-errorForeground); }
 .checked + .presence { margin-left: -8px; padding-left: 0; }
@@ -475,7 +482,8 @@ const descriptionObserver = typeof ResizeObserver === "function" ? new ResizeObs
     const desc = entry.target;
     const style = getComputedStyle(desc);
     context.font = style.font || [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(" ");
-    desc.textContent = middleEllipsis(desc.title, entry.contentRect.width, (value) => context.measureText(value).width);
+    const text = middleEllipsis(desc.title, entry.contentRect.width, (value) => context.measureText(value).width);
+    if (text !== desc.textContent) desc.textContent = text; // text that fits keeps the mark on what was searched
   }
 }) : null;
 function observeDescriptions() {

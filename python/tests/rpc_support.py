@@ -10,6 +10,7 @@ from fakes import FakeApp, FakeElement
 
 from wintestkit.engine import actions, overlay, query
 from wintestkit.server import Server
+from wintestkit.uia import win32
 from wintestkit.uia.constants import TreeScope
 from wintestkit.uia.native_window import NativeWindowReader, RawWindow
 
@@ -66,6 +67,8 @@ def make_server(
     monkeypatch.setattr(query, "make_condition", lambda **props: props)
     monkeypatch.setattr(overlay, "flash", lambda *args, **kwargs: None)
     monkeypatch.setattr(actions, "bring_to_front", lambda element: True)
+    monkeypatch.setattr(win32, "current_process_is_elevated", lambda: False)
+    monkeypatch.setattr(win32, "process_is_elevated", lambda pid: False)
     return server, output, button
 
 

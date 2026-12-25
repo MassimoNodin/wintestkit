@@ -39,6 +39,29 @@ def test_discovers_public_module_functions_without_importing(tmp_path: Path) -> 
     assert result.flows[0].to_dict()["nameRange"]["start"] == {"line": 3, "character": 4}
 
 
+def test_a_flow_comes_with_the_first_line_of_its_docstring(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        "flows/orders.py",
+        '''
+        def select_items(app, names):
+            """Selects several rows by their names.
+
+            More about it.
+            """
+
+        def plain(app): pass
+
+        def blank(app):
+            """   """
+    ''',
+    )
+    flows = [flow.to_dict() for flow in discover(tmp_path).flows]
+    assert flows[0]["summary"] == "Selects several rows by their names."
+    assert "summary" not in flows[1]
+    assert "summary" not in flows[2]
+
+
 def test_flow_directories_can_be_nested_and_respect_selection(tmp_path: Path) -> None:
     selected = write(tmp_path, "src/project/flows/account/login.py", "def login(): pass")
     write(tmp_path, "flows/navigation.py", "def navigate(): pass")

@@ -379,7 +379,7 @@ describe("navigation view", () => {
       id: "Main.username", name: "username", qualname: "Main.username", kind: "element",
       range, nameRange: range, locator: { name: "username" }, dynamic: false,
     });
-    const capture = { qualname: "Main.username", message: "No saved element capture." };
+    const capture = { qualname: "Main.username", message: "No picture yet. Run Check exists to take one." };
     const treeCapture = vi.fn(async () => capture);
     const { tree } = createTree(hostFor(), { result: discovery, previews: { treeCapture } });
     resolve(tree);
@@ -421,7 +421,7 @@ describe("navigation view", () => {
       id: "Main.thing", name: "thing", qualname: "Main.thing", kind,
       range, nameRange: range, locator: { name: "thing" }, dynamic: false,
     });
-    const capture = { qualname: "Main.thing", message: "Preview not saved: element has no on-screen rectangle" };
+    const capture = { qualname: "Main.thing", message: "The picture wasn't saved: element has no on-screen rectangle" };
     const treeCapture = vi.fn(async () => capture);
     const { tree } = createTree(hostFor(), { result: discovery, previews: { treeCapture } });
     resolve(tree);

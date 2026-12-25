@@ -63,7 +63,9 @@
   --pass:var(--vscode-testing-iconPassed,#73c991);--fail:var(--vscode-testing-iconFailed,#f14c4c);--skip:var(--vscode-testing-iconSkipped,#848484);--warn:var(--vscode-editorWarning-foreground,#cca700);--info:var(--vscode-editorInfo-foreground,#3794ff);
   --code:var(--vscode-textCodeBlock-background,#2b2b2b);--badge:var(--vscode-badge-background,#616161);--badge-fg:var(--vscode-badge-foreground,#f8f8f8);
   color-scheme:dark}
-:root{--fail-soft:color-mix(in srgb,var(--fail) 10%,var(--bg));--pass-soft:color-mix(in srgb,var(--pass) 12%,var(--bg));
+/* The -text colours are for small text on a coloured background: a contrast of at least 4.5. */
+:root{--fail-text:color-mix(in srgb,var(--fail) 60%,var(--strong));--muted-text:color-mix(in srgb,var(--muted) 60%,var(--strong));
+  --fail-soft:color-mix(in srgb,var(--fail) 10%,var(--bg));--pass-soft:color-mix(in srgb,var(--pass) 12%,var(--bg));
   --ins:color-mix(in srgb,var(--pass) 24%,transparent);--del:color-mix(in srgb,var(--fail) 24%,transparent)}
 
 *{box-sizing:border-box;scrollbar-width:thin}
@@ -208,7 +210,7 @@ h1,h2,h3,p{margin:0}
 .thead h1{font-size:15px;font-weight:600;color:var(--strong);overflow-wrap:anywhere;min-width:0}
 .thead .actions{margin-left:auto;display:flex;gap:6px}
 .pill{display:inline-flex;align-items:center;gap:4px;padding:1px 8px 1px 6px;border-radius:9px;font-size:11px;font-weight:600}
-.pill.failed{color:var(--fail);background:var(--fail-soft)}
+.pill.failed{color:var(--fail-text);background:var(--fail-soft)}
 .pill.passed{color:var(--pass);background:var(--pass-soft)}
 .pill.skipped{color:var(--muted);background:var(--badge)}
 .pill .ci{font-size:12px}
@@ -235,6 +237,8 @@ h1,h2,h3,p{margin:0}
 .step .badges{display:flex;gap:6px;color:var(--muted)}
 .step .d{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;min-width:38px;text-align:right}
 .step .why{grid-column:3 / -1;padding-left:calc(var(--depth,0) * 16px + 18px);font-size:12px;color:var(--fail);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.step.sel .why{color:var(--fail-text)}
+.step.sel :is(.n,.d,.badges),.row.sel .d{color:var(--muted-text)}
 
 .detail{container-type:inline-size}
 .detail .tabs{flex:none;padding:8px 12px;border-bottom:1px solid var(--border)}
@@ -365,6 +369,7 @@ pre.out{margin:0;padding:8px 10px;border:1px solid var(--border);border-radius:4
 .outhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
 
 /* replay tab */
+.limit{color:var(--muted);font-size:12px}
 /* The frame keeps the recording's shape and is as large as the stage allows, so the step label sits on the picture. */
 .stage{position:relative;flex:1;min-height:140px;display:grid;place-items:center;container-type:size;border:1px solid var(--border);border-radius:4px;background:var(--code);overflow:hidden}
 .stage .frame{position:relative;display:block;width:min(100cqw,calc(100cqh * var(--ar,1.6)));aspect-ratio:var(--ar,1.6)}
@@ -625,7 +630,8 @@ function factValue(label,value){
   return el('span',{class:['Found there','Failed step','Element'].includes(label)?'mono':label==='Details'?'lines':null,text:Array.isArray(value)?value.join('\n'):value})}
 
 /* ---------- tests ---------- */
-const APP_STEPS={'app.start':t=>`Start ${t} and verify it is running`,'app.attach':t=>`Attach to ${t} and verify it is running`};
+const APP_STEPS={'app.start':t=>`Start ${t} and verify it is running`,'app.attach':(t,args)=>args?.already_open?`Attach to ${t}, which was already open`:`Attach to ${t} and verify it is running`,
+  'app.attach_inspector':t=>`Connect the inspector to ${t}`};
 const NAMED_STEPS=['step','checkpoint','error'];
 const REDACTED='***';
 /* A recorded value as the test wrote it: strings quoted, a /pattern/ as is; hidden input shows nothing. */
@@ -639,7 +645,7 @@ function matcherText(name){const negated=/^not_/.test(name),words=name.replace(/
   return [VERBS[words[0]]?.[negated?1:0]||(negated?'not ':'')+words[0],...words.slice(1)].join(' ')}
 /* A step as the test reads: `type "12" into OrdersPage.quantity`, `check Page.total has text "$1,254.00"`. */
 function stepName(step){const action=String(step.action||''),target=String(step.target||''),arg=mainArg(step),value=arg?shown(arg[1]):'';
-  if(APP_STEPS[action])return APP_STEPS[action](target||'the app');
+  if(APP_STEPS[action])return APP_STEPS[action](target||'the app',step.args);
   if(NAMED_STEPS.includes(action))return target||cap(action);
   if(/^expect(\.|$)/.test(action))return ['check',target,action.length>7?matcherText(action.slice(7)):'',value].filter(Boolean).join(' ');
   if(action==='wait')return value?`wait until ${target} shows ${value}`:`wait for ${target}`;
@@ -1041,6 +1047,9 @@ function summaryTab(test,step,body){
   if(step.i===test.failIdx){const error=test.error,summary=test.summary,candidates=test.diagnostic?.candidates||[],matches=hasMatches(test);
     body.append(el('div',{class:'callout'},el('div',{class:'top'},el('span',{class:'chip fail',text:errorKind(error.type)})),
       el('p',{class:'headline',text:summary.headline}),summary.advice?el('p',{class:'advice',text:summary.advice}):null));
+    /* What an earlier run left in the app can be the reason of the failure. */
+    const reused=test.steps.find(step=>step.action==='app.attach'&&step.args?.already_open);
+    if(reused)body.append(el('p',{class:'advice',text:`This test used a copy of ${reused.target} that was already open. Close it first, or set app.close_existing, to start clean.`}));
     const rows=[el('dt',{text:'Where'}),el('dd',{},whereView(test))];
     if('expected' in error||'actual' in error){const expected=text(error.expected),actual=text(error.actual);
       rows.push(el('dt',{text:'Expected'}),el('dd',{class:'diff'},diff(expected,actual,'ins')),el('dt',{text:'Actual'}),el('dd',{class:'diff'},diff(actual,expected,'del')))}
@@ -1338,7 +1347,7 @@ function actsAt(test,at){const acts=test.acts;let k=-1;
 /* The frame to show at `at`: an action's own picture while it is current, else the last one taken. */
 function frameFor(test,at){const{act,phase}=actsAt(test,at);
   return act?.before&&phase!=='after'?act.before:test.frames[Math.max(0,frameAt(test.frames,at))]}
-const MISSING={timeout:'the screen could not be captured in time',truncated:'the recording had reached its size limit',error:'the screen could not be captured'};
+const MISSING={timeout:'the screen could not be captured in time',truncated:'the recording had reached its limit',error:'the screen could not be captured'};
 function svgEl(tag,attrs){const node=document.createElementNS(SVG_NS,tag);for(const[k,v]of Object.entries(attrs))node.setAttribute(k,String(v));return node}
 /* Outlines the element of the interaction at the playhead on its own picture, once that is on screen:
    dashed before the input, solid after. The caption names the action; returns what it should say. */
@@ -1381,6 +1390,12 @@ function placeFrame(img,frame){const v=frame.view,b=frame.box;
   Object.assign(img.style,{position:'absolute',left:(b.x-v.x)/v.w*100+'%',top:(b.y-v.y)/v.h*100+'%',width:b.w/v.w*100+'%',height:b.h/v.h*100+'%'})}
 const preloaded=new Map();
 function preload(path){const src=safePath(path);if(!src||preloaded.has(src))return;if(preloaded.size>200)preloaded.clear();const img=new Image();img.decoding='async';img.src=src;preloaded.set(src,img)}
+/* Why the start or the end of the test isn't in the recording. */
+function limitText(replay){if(!replay?.truncated)return '';
+  const{setting,value,missing}=replay.limit||{};if(!setting)return 'The recording reached its limit, so a part of the test is missing.';
+  const size=setting==='replay_max_bytes'?bytesText(value):Number(value).toLocaleString('en-US')+(Number(value)===1?' picture':' pictures');
+  return `The recording reached its limit of ${size}, so the ${missing==='start'?'beginning':'end'} of the test is missing. Raise ${setting} to record more.`}
+const bytesText=value=>value>=1048576?(value/1048576).toFixed(value%1048576?1:0)+' MB':Number(value).toLocaleString('en-US')+' bytes';
 let replayUi=null;
 function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(test);
   st.at=Math.max(0,Math.min(total,Number.isFinite(st.at)?st.at:0));
@@ -1402,8 +1417,9 @@ function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(
     if(Math.abs(video.currentTime-want)>=1e-3){video.currentTime=want;return 'pending'}
     return video.readyState<2?'pending':'done'}
   const failed=el('div',{class:'empty media-error',hidden:true,role:'alert'});
+  const limit=limitText(test.replay),cut=el('div',{class:'empty',hidden:true,text:'This part of the test is missing from the recording.'});
   frame.append(img,video,acts,now);
-  const stage=el('div',{class:'stage'},test.frames.length?[frame,failed]:[el('div',{class:'empty',text:test.replay?.error||'The replay has no images.'}),now]);
+  const stage=el('div',{class:'stage'},test.frames.length?[frame,failed,cut]:[el('div',{class:'empty',text:test.replay?.error||'The replay has no images.'}),now]);
   const segs=el('div',{class:'segs'},...tops.map((top,k)=>el('i',{'data-i':top.i,class:top.status,title:`${top.i+1}. ${top.name}`,
     style:spaced?{left:k/tops.length*100+'%',width:`calc(${100/tops.length}% - 2px)`}:{left:top.at/total*100+'%',width:`calc(${top.dur/total*100}% - 2px)`}})));
   const head=el('div',{class:'head'}),ticks=el('div',{class:'ticks',hidden:!st.showActs},...test.acts.map(act=>el('i',{style:{left:posOf(test,act.at)*100+'%'}})));
@@ -1418,6 +1434,7 @@ function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(
   /* The colour actions are drawn in, from the replay_color setting when the test ran. */
   const actColor=test.replay?.color;
   if(typeof actColor==='string'&&/^#[0-9a-f]{6}$/i.test(actColor))for(const node of[stage,track])node.style.setProperty('--act',actColor);
+  if(limit&&test.frames.length)body.append(el('div',{class:'limit',role:'note',text:limit}));
   body.append(stage,track,el('div',{class:'controls'},
     el('button',{class:'icon-btn',type:'button',title:'Previous step (\u2190)','aria-label':'Previous step','data-k':'rprev',onclick:()=>stepBy(-1)},ic('chevron-left')),
     playButton,
@@ -1433,7 +1450,7 @@ function replayTab(test,step,body){const{total,tops}=timeline(test),spaced=even(
       onclick:()=>{st.slowActs=!st.slowActs;refreshDetail({focus:'rslow'})}},ic(st.slowActs?'check':'circle-large'),'Slow at actions'):null,
     tablist('Timeline spacing',[['time','Real time'],['steps','Even steps']].map(([key,label])=>({k:'sp-'+key,label,on:st.spacing===key,title:key==='time'?'Each step as long as it really took':'Every step the same width',onclick:()=>{if(st.spacing===key)return;st.spacing=key;refreshDetail({focus:'sp-'+key})}})),'seg small'),
     tablist('Playback speed',[0.5,1,2,4].map(value=>({k:'sv-'+value,label:value+'\u00d7',on:st.speed===value,onclick:()=>{st.speed=value;refreshDetail({focus:'sv-'+value})}})),'seg small')));
-  replayUi={test,img,video,seekVideo,failed,frame,acts,now,head,track,time,playButton,segs,shown:null,displayed:null,want:null,pendingTimer:null};
+  replayUi={test,img,video,seekVideo,failed,cut,frame,acts,now,head,track,time,playButton,segs,shown:null,displayed:null,want:null,pendingTimer:null};
   paintReplay({force:true})}
 /* A frame is on screen: put it in its place and show what happened on it. The overlay is hidden while
    a frame takes longer than PENDING_MS to arrive, so it never describes a picture still on its way;
@@ -1462,6 +1479,8 @@ function paintReplayNow(ui,{follow=false}){
     if(ui.displayed!==frame)pending(ui);
     if(frame.view)ui.frame.style.setProperty('--ar',String(frame.view.w/frame.view.h));
     for(let next=Math.max(0,index)+1;next<Math.min(test.frames.length,index+30);next++)if(test.frames[next].offset==null)preload(test.frames[next].path)}
+  /* Before the first picture that was kept there is nothing to show; a later one would be wrong. */
+  if(test.replay?.limit?.missing==='start'&&test.frames.length){const gone=st.at<test.frames[0].time-1e-3;ui.cut.hidden=!gone;ui.frame.hidden=gone}
   const said=paintActs(ui,test,frame);
   let i=st.step,step=test.steps[i];
   if(follow){const found=stepAt(test,st.at);if(found>=0&&found!==st.step){i=found;step=test.steps[i];st.step=i;markSteps();$('#dhead')?.replaceChildren(...detailHeading(step));$('#dtabs')?.replaceChildren(detailTabs(test,step))}}

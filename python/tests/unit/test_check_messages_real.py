@@ -47,7 +47,7 @@ def test_check_messages(tmp_path: Path, target: Any, name: str, enabled: bool) -
     )
     print(f"LIVE {name} enabled={enabled}: {result}")
     if name == "missing":
-        assert "no descendant has automation_id 'NoSuchButton'" in result["message"]
+        assert "no control in it has AutomationId 'NoSuchButton'" in result["message"]
         assert "Nearest:" in result["message"]
     elif enabled:
         assert result["status"] == "found"

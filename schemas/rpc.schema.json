@@ -347,6 +347,14 @@
             "minimum": 0
           }
         },
+        "elevated": {
+          "type": "boolean",
+          "description": "Whether this server runs as administrator. Only app.status has it."
+        },
+        "appElevated": {
+          "type": "boolean",
+          "description": "While the application runs: whether it runs as administrator. Also true when this server doesn't and Windows refuses to say. Only app.status has it."
+        },
         "mainWindowTitle": {
           "type": "string"
         },
@@ -357,7 +365,12 @@
             "type": "object",
             "properties": {
               "process": {"type": "string", "minLength": 1},
-              "pids": {"type": "array", "items": {"type": "integer", "minimum": 0}}
+              "pids": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+              "earlierPids": {
+                "type": "array",
+                "description": "Processes of this exe that were running before the application was launched. They don't belong to it and aren't closed with it, so pids leaves them out. Omitted when there are none, and by older backends.",
+                "items": {"type": "integer", "minimum": 0}
+              }
             },
             "required": ["process", "pids"],
             "additionalProperties": false
@@ -369,7 +382,12 @@
     },
     "AppLaunchParams": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "elevated": {
+          "type": "boolean",
+          "description": "Start the application as administrator. When the server isn't administrator, Windows asks the user, and app.env and app.webview_debug_port are left out: Windows doesn't pass them on."
+        }
+      },
       "required": [],
       "additionalProperties": false
     },
@@ -389,7 +407,11 @@
       "properties": {
         "name": { "type": "string" },
         "pids": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
-        "windowTitle": { "type": "string" }
+        "windowTitle": { "type": "string" },
+        "framework": {
+          "enum": ["wpf", "winforms"],
+          "description": "The toolkit of the application's windows, when it is WPF or WinForms. Older backends omit it."
+        }
       },
       "required": ["name", "pids", "windowTitle"],
       "additionalProperties": false

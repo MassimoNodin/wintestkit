@@ -175,6 +175,8 @@ class FakeApp:
         #: Each companion exe name with its process ids, as App.companion_processes reports them.
         self.companion_map = dict(companions or {})
         self.companions = tuple(self.companion_map)
+        #: Companions that ran before the launch, as App.earlier_companion_processes reports them.
+        self.earlier_companion_map: dict[str, list[int]] = {}
 
     @property
     def pids(self) -> list[int]:
@@ -182,6 +184,9 @@ class FakeApp:
 
     def companion_processes(self) -> dict[str, list[int]]:
         return {name: list(pids) for name, pids in self.companion_map.items()}
+
+    def earlier_companion_processes(self) -> dict[str, list[int]]:
+        return {name: list(pids) for name, pids in self.earlier_companion_map.items()}
 
     @property
     def companion_pids(self) -> list[int]:

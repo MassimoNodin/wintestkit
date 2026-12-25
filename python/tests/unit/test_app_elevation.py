@@ -13,7 +13,7 @@ from wintestkit import app as app_module
 from wintestkit import runtime
 from wintestkit.app import App, _HandleProcess  # pyright: ignore[reportPrivateUsage]
 from wintestkit.config import load_config
-from wintestkit.errors import AppError, ConfigError, ElevationError
+from wintestkit.errors import AppError, ConfigError, ElevationError, LaunchDeclinedError
 from wintestkit.pytest_plugin import launch_app
 from wintestkit.uia import win32
 
@@ -92,9 +92,9 @@ def test_the_working_directory_defaults_to_the_runners(
     assert shell.executed[0][2] == str(exe.parent)
 
 
-def test_a_declined_prompt_says_why_and_what_to_do(shell: Shell, exe: Path) -> None:
+def test_a_declined_prompt_says_that_nothing_started(shell: Shell, exe: Path) -> None:
     shell.cancelled = True
-    with pytest.raises(AppError, match=r"declined.*administrator"):
+    with pytest.raises(LaunchDeclinedError, match=r"permission prompt.*declined.*wasn.t started"):
         App.launch(exe, elevated=True)
 
 
@@ -105,7 +105,7 @@ def test_another_shell_failure_is_an_app_error(shell: Shell, exe: Path) -> None:
 
 
 def test_env_cannot_reach_an_elevated_process(shell: Shell, exe: Path) -> None:
-    with pytest.raises(AppError, match="Cannot pass environment variables"):
+    with pytest.raises(AppError, match="passes no environment variables"):
         App.launch(exe, env={"A": "1"}, elevated=True)
     assert shell.executed == []
 
@@ -163,7 +163,9 @@ def test_a_lower_integrity_runner_gets_a_clear_error_for_every_window_lookup(she
     shell.running = [(700, "Admin.exe")]
     app = App.attach(process="Admin.exe")
     for call in (app.top_level_windows, app.main_window, app.close):
-        with pytest.raises(ElevationError, match=r"runs as administrator.*test runner"):
+        with pytest.raises(
+            ElevationError, match=r"runs as administrator and WinTestKit doesn.t.*Start VS Code"
+        ):
             call()
 
 
@@ -198,28 +200,31 @@ def test_a_refused_kill_of_an_elevated_process_says_why(
         app.kill()
 
 
-# -- configuration -------------------------------------------------------------------------------
+def test_an_app_that_always_wants_administrator_rights_says_what_to_do(
+    shell: Shell, exe: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(command: list[str], **kwargs: Any) -> Any:
+        raise OSError(0, "The requested operation requires elevation", None, 740)
+
+    monkeypatch.setattr(app_module.subprocess, "Popen", refused)
+    with pytest.raises(ElevationError, match=r"Admin always runs as administrator.*Start VS Code"):
+        App.launch(exe)
 
 
-def test_the_config_key_defaults_to_off_and_is_a_boolean(tmp_path: Path) -> None:
-    assert load_config(tmp_path, {"app.path": "A.exe"}).app.elevated is False  # type: ignore[union-attr]
-    assert load_config(tmp_path, {"app.path": "A.exe", "app.elevated": True}).app.elevated  # type: ignore[union-attr]
-    with pytest.raises(ConfigError, match=r"app\.elevated"):
-        load_config(tmp_path, {"app.path": "A.exe", "app.elevated": "yes"})
+# -- which tests need it -------------------------------------------------------------------------
 
 
-def test_the_config_key_is_read_from_the_project_file(tmp_path: Path) -> None:
-    (tmp_path / "pyproject.toml").write_text(
-        '[tool.wintestkit.app]\npath = "A.exe"\nelevated = true\n', encoding="utf-8"
-    )
-    config = load_config(tmp_path)
-    assert config.app is not None and config.app.elevated is True
+def test_it_is_not_a_project_setting(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"app\.elevated is an unknown setting"):
+        load_config(tmp_path, {"app.path": "A.exe", "app.elevated": True})
 
 
-def test_the_configured_launch_is_elevated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_the_launch_is_elevated_when_asked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     seen: list[dict[str, Any]] = []
     monkeypatch.setattr(win32, "pids_by_name", lambda name: [])
     monkeypatch.setattr(App, "launch", staticmethod(lambda path, **kw: seen.append(kw)))
-    config = load_config(tmp_path, {"app.path": "A.exe", "app.elevated": True})
+    config = load_config(tmp_path, {"app.path": "A.exe"})
     launch_app(config)
-    assert seen[0]["elevated"] is True and seen[0]["owned_only"] is True
+    launch_app(config, elevated=True)
+    assert [kwargs["elevated"] for kwargs in seen] == [False, True]
+    assert seen[1]["owned_only"] is True

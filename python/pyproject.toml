@@ -82,6 +82,8 @@ dev = [
     "twine>=7,<8",
     # Type-check and test the optional MCP server (the `mcp` extra) in the default environment.
     "mcp==2.3.0",
+    # The tests of reports of parallel runs.
+    "pytest-xdist>=3.6",
 ]
 
 [tool.ruff]
