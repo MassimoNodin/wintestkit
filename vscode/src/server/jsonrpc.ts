@@ -42,6 +42,11 @@ export class RpcError extends Error {
   }
 }
 
+/** The Python exception behind a request that failed, such as `ElevationError`. */
+export function errorType(error: unknown): unknown {
+  return error instanceof RpcError ? (error.data as { type?: unknown } | undefined)?.type : undefined;
+}
+
 export class LineSplitter {
   private readonly decoder = new StringDecoder("utf8");
   /** The pieces of the line read so far. Only new text is searched, so a long line costs its length once. */

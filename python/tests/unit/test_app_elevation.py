@@ -13,7 +13,7 @@ from wintestkit import app as app_module
 from wintestkit import runtime
 from wintestkit.app import App, _HandleProcess  # pyright: ignore[reportPrivateUsage]
 from wintestkit.config import load_config
-from wintestkit.errors import AppError, ConfigError, ElevationError
+from wintestkit.errors import AppError, ConfigError, ElevationError, LaunchDeclinedError
 from wintestkit.pytest_plugin import launch_app
 from wintestkit.uia import win32
 
@@ -94,7 +94,7 @@ def test_the_working_directory_defaults_to_the_runners(
 
 def test_a_declined_prompt_says_that_nothing_started(shell: Shell, exe: Path) -> None:
     shell.cancelled = True
-    with pytest.raises(AppError, match=r"permission prompt.*declined.*wasn.t started"):
+    with pytest.raises(LaunchDeclinedError, match=r"permission prompt.*declined.*wasn.t started"):
         App.launch(exe, elevated=True)
 
 

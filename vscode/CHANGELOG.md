@@ -145,7 +145,8 @@ Unreleased changes must be moved to a dated candidate section before a release c
 - **The `wtk` marker:** a test's own marker adds to the one of its class or file. Before, it replaced it, so `timeout=` on a test dropped the `launch=` of its file.
 - **App actions:** while the app runs, the menu has **Restart** in place of **Start another copy**, which did nothing.
 - **An app that always runs as administrator:** the message now says to start VS Code or the terminal as administrator. Before, it said to check the program's path.
-- **While the app runs as administrator** and VS Code doesn't, the sidebar and the Spy say so and what to do. **Restart** and **Close** are grey, because Windows would refuse both. `wtk doctor` reports it once. Before, setup said that a check on this machine failed, and the Spy only that it couldn't load the tree.
+- **While the app runs as administrator** and VS Code doesn't, the sidebar and the Spy say so and what to do. **Restart** and **Close** are grey, because Windows would refuse both. `wtk doctor` reports it once. Before, setup said that a check on this machine failed, and the Spy only that it couldn't load the tree. The message goes away when the app closes.
+- **Declining the Windows prompt** for administrator rights is no longer reported as an error: a short message says that the app wasn't started.
 - **The app's icon** in the sidebar is also shown when the path in the settings has forward slashes. Before, it was a blank page.
 - **The Spy** says once why its tree couldn't be loaded. Before, the same text stood in the tree and below it.
 

@@ -18,6 +18,7 @@ def setup_agent(tmp_path, monkeypatch):
     cfg = replace(load_config(tmp_path), app=AppConfig(path=tmp_path / "app.exe"))
     cfg = replace(cfg, inspector=replace(cfg.inspector, enabled=True))
     monkeypatch.setattr(doctor, "_app_pids", lambda cfg: ("app.exe", [123]))
+    monkeypatch.setattr(win32, "process_is_elevated", lambda pid: False)
     facts = SimpleNamespace(
         wpf_loaded=True,
         winforms_loaded=False,

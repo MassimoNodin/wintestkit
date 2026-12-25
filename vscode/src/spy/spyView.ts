@@ -15,7 +15,7 @@ import * as vscode from "vscode";
 import { currentProject, type Projects } from "../projects";
 import { registerWhenOn } from "../enablement";
 import { ServerManager, type Project } from "../server/serverManager";
-import { JsonRpcClient, RpcError } from "../server/jsonrpc";
+import { errorType, JsonRpcClient, RpcError } from "../server/jsonrpc";
 import type {
   AppStatusResult,
   DefinitionMatch,
@@ -134,8 +134,6 @@ const actionFailure = (error: unknown): string => error instanceof RpcError && e
 const PREVIEW_DETAILS = "\nDetails: ";
 // 2 s, 4 s, 8 s, then every 10 s: about two minutes in all.
 const DETAILS_RETRY_LIMIT = 13;
-/** The app runs as administrator and WinTestKit doesn't, so Windows refuses everything about it. */
-const isElevation = (error: object) => error instanceof RpcError && (error.data as { type?: unknown } | undefined)?.type === "ElevationError";
 /** The action that turns on Other apps: the tree and the picker then cover every app. */
 export const SHOW_OTHER_APPS = "Show Other Apps";
 /** Refused Ctrl+Clicks this soon after the last explained one are not explained again. */
@@ -168,6 +166,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private currentTour?: Extract<SpyResponse, { type: "tour" }>;
   private previewRevision = 0;
   private readonly treeLoadErrors = new WeakSet<object>();
+  /** The tree wasn't loaded because the app runs as administrator and WinTestKit doesn't. */
+  private treeBlocked = false;
   private managedSnapshot?: unknown;
   private extrasActive = false;
   private tutorialEpoch = 0;
@@ -1200,7 +1200,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         this.post({ type: "error", message: failure.title, failure: { ...failure, failureId, actionLabels: Object.fromEntries(failure.actions.map(action => [action, labelFor(action as ErrorAction)])) } });
       } else if (error && typeof error === "object" && this.treeLoadErrors.has(error)) {
         const failure = managedFailure(error);
-        Object.assign(failure, isElevation(error)
+        this.treeBlocked = errorType(error) === "ElevationError";
+        Object.assign(failure, this.treeBlocked
           ? blocked(this.appName ?? "the application")
           : { title: "Could not load the Spy tree.", nextStep: "Try again or open Details." });
         failure.actions = ["retry", "details"];
@@ -1459,6 +1460,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     return stale ? this.refresh() : Promise.resolve();
   }
   private async refreshTree(): Promise<void> {
+    this.treeBlocked = false;
     this.treeInUse = this.treeKind();
     const scopeRevision = this.scopeRevision;
     const showOtherApps = this.showOtherApps;
@@ -2134,6 +2136,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       this.currentProject()?.root.toString() === project.root.toString()
     )
       await this.safe(() => this.refresh());
+  }
+  /** The app has closed, or runs without the rights that blocked its tree. */
+  async appUnblocked(project: Project): Promise<void> {
+    if (this.treeBlocked) await this.refreshForProject(project);
   }
   /** `dropFor`: pick the object that this one is dragged onto, instead of a new selection. */
   private async startPick(dropFor?: string): Promise<void> {

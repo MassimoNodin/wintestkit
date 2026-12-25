@@ -16,7 +16,7 @@
   let model;
   let shownModel;
   let shownStep;
-  let shownError;
+  let shownMessage;
   /** The checklist row of the step to do now, to scroll to it when it changes. */
   let openRow;
   /** The Details folds the user opened, by key, so that drawing the view again keeps them open. */
@@ -661,13 +661,13 @@
       return render();
     }
     target.scrollTop = scrollTop;
-    // What changed must not be out of sight: the next step, the action that runs, or why it failed.
+    // What changed must not be out of sight: the next step, the action that runs, or what is wrong.
     if (step !== shownStep) openRow?.scrollIntoView?.({ block: "nearest" });
     shownStep = step;
     root.querySelector(".busy")?.scrollIntoView?.({ block: "nearest" });
-    const error = model.message?.tone === "error" ? model.message.text : undefined;
-    if (error && error !== shownError) notices.children[0]?.scrollIntoView?.({ block: "nearest" });
-    shownError = error;
+    const message = model.message?.text;
+    if (message && message !== shownMessage) notices.children[0]?.scrollIntoView?.({ block: "nearest" });
+    shownMessage = message;
   };
   window.addEventListener("resize", () => {
     if (model && folded === undefined && (squeezed || overflows())) {

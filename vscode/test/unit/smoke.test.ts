@@ -12,13 +12,19 @@ const mocks = vi.hoisted(() => ({
   restoreProperties: vi.fn(() => Promise.resolve()),
   showSetup: vi.fn(() => Promise.resolve()),
   recheckSetup: vi.fn(() => Promise.resolve()),
+  administratorAccepted: vi.fn(),
   refreshStatus: vi.fn(() => Promise.resolve()),
   beginTransition: vi.fn(),
   setStage: vi.fn(),
   endTransition: vi.fn(),
+  /** What the status bar tells about the app, and who listens to its changes. */
+  applicationState: vi.fn<() => { blocked?: boolean } | undefined>(),
+  applicationChanged: [] as Array<(project: unknown) => void>,
+  appUnblocked: vi.fn(() => Promise.resolve()),
   readConfig: vi.fn(),
   showError: vi.fn(),
   showWarning: vi.fn(),
+  showInformation: vi.fn(),
   serverGet: vi.fn(),
   runTerminal: vi.fn(() => Promise.resolve()),
   folder: {
@@ -50,6 +56,7 @@ vi.mock("vscode", () => ({
   window: {
     showErrorMessage: mocks.showError,
     showWarningMessage: mocks.showWarning,
+    showInformationMessage: mocks.showInformation,
     registerCustomEditorProvider: vi.fn(() => ({ dispose: vi.fn() })),
     createOutputChannel: () => mocks.log,
     registerTreeDataProvider: mocks.registerTreeDataProvider,
@@ -120,6 +127,11 @@ vi.mock("../../src/statusBar", () => ({
     beginTransition = mocks.beginTransition;
     setStage = mocks.setStage;
     endTransition = mocks.endTransition;
+    applicationState = mocks.applicationState;
+    onDidChangeApplication = (listener: (project: unknown) => void) => {
+      mocks.applicationChanged.push(listener);
+      return { dispose() {} };
+    };
     dispose() {}
   },
 }));
@@ -230,6 +242,7 @@ vi.mock("../../src/spy/insertElement", () => ({
 vi.mock("../../src/spy/spyView", () => ({
   SpyView: class {
     refreshForProject = mocks.refreshSpy;
+    appUnblocked = mocks.appUnblocked;
     restoreProperties = mocks.restoreProperties;
     constructor() {
       mocks.registerWebviewViewProvider("wintestkit.spy", {});
@@ -293,6 +306,7 @@ vi.mock("../../src/setup/monitor", () => ({
     }
     show = mocks.showSetup;
     recheck = mocks.recheckSetup;
+    administratorAccepted = mocks.administratorAccepted;
     dispose() {}
   },
 }));
@@ -326,6 +340,7 @@ describe("extension scaffold", () => {
     );
     mocks.showWarning.mockImplementation(async (_message: string, _options: unknown, action: string) => action);
     subscriptions = [];
+    mocks.applicationChanged.length = 0;
     // VS Code throws when a command id is registered twice, which fails activation outright.
     const registered = new Set<string>();
     mocks.registerCommand.mockImplementation((command: string) => {
@@ -605,18 +620,42 @@ describe("extension scaffold", () => {
         "Start as administrator",
       );
       expect(calls).toEqual([["app.launch", { elevated: true }, 137_000]]);
+      expect(mocks.administratorAccepted).toHaveBeenCalledOnce();
       expect(mocks.beginTransition).toHaveBeenCalledExactlyOnceWith(expect.anything(), "starting", undefined, "launch", "permission");
     });
     it("starts nothing when the question is dismissed", async () => {
       mocks.showWarning.mockResolvedValueOnce(undefined);
       expect(await start({ running: false, elevated: false })).toEqual([]);
       expect(mocks.beginTransition).not.toHaveBeenCalled();
+      expect(mocks.administratorAccepted).not.toHaveBeenCalled();
     });
     it("closes the running copy first, after one question", async () => {
       const calls = await start({ running: true, pids: [5], elevated: false, appElevated: false });
       expect(calls.map(([method]) => method)).toEqual(["app.close", "app.launch"]);
       expect(mocks.showWarning).toHaveBeenCalledOnce();
       expect(mocks.showWarning.mock.calls[0][0]).toBe("Restart Demo as administrator?");
+    });
+    it("doesn't treat a No to Windows as a failure", async () => {
+      mocks.readConfig.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe" });
+      mocks.request.mockImplementation(async (method: string) => {
+        if (method === "app.launch") throw new RpcError(-32603, "declined", { type: "LaunchDeclinedError" });
+        return { running: false, pids: [], owned: false, elevated: false };
+      });
+      const callback = mocks.registerCommand.mock.calls.find(([command]) => command === "wintestkit.launchAppAsAdministrator")?.[1];
+      await callback?.();
+      expect(mocks.showInformation).toHaveBeenCalledExactlyOnceWith("Demo wasn't started, because the Windows prompt was declined.");
+      expect(mocks.showError).not.toHaveBeenCalled();
+      expect(mocks.endTransition.mock.calls).toEqual([[expect.anything()]]);
+    });
+    it("lets the Spy read its tree again as soon as the app isn't blocked any more", () => {
+      const project = { name: "demo" };
+      const change = () => mocks.applicationChanged.forEach((listener) => listener(project));
+      mocks.applicationState.mockReturnValue({ blocked: true });
+      change();
+      expect(mocks.appUnblocked).not.toHaveBeenCalled();
+      mocks.applicationState.mockReturnValue({ blocked: false });
+      change();
+      expect(mocks.appUnblocked).toHaveBeenCalledExactlyOnceWith(project);
     });
     it("asks nothing when VS Code is administrator itself", async () => {
       const calls = await start({ running: false, elevated: true });

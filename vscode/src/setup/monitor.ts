@@ -122,6 +122,8 @@ export class SetupMonitor implements vscode.Disposable {
       status.onDidChangeApplication(() => {
         const running = !!this.project() && !!status.applicationState(this.project()!)?.running;
         if (running !== this.appRunning) this.schedule();
+        // Nothing is wrong with an app that has closed. The check that finds this out takes some seconds.
+        if (!running && this.announced?.step === "launch") this.closeAnnouncement();
       }),
       vscode.workspace.onDidChangeConfiguration((event) => {
         if (event.affectsConfiguration("wintestkit")) this.schedule();
@@ -351,6 +353,11 @@ export class SetupMonitor implements vscode.Disposable {
       void Promise.resolve(done).catch((error) => this.log.error(String(error)));
     });
     this.announced = { step: problem.step, notice };
+  }
+
+  /** The user agreed to start the app as administrator after reading what won't work then. */
+  administratorAccepted(): void {
+    this.tracker.told("launch");
   }
 
   private closeAnnouncement(): void {

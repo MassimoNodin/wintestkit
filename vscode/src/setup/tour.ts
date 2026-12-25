@@ -232,11 +232,12 @@ const TILE_FIXES: ReadonlySet<SetupStep> = new Set<SetupStep>(["interpreter", "p
 
 /**
  * The one problem to show in the sidebar's box when the checklist is not on screen: the first step that
- * stopped working, or that WinTestKit cannot work without.
+ * stopped working, or that WinTestKit cannot work without. The last one, an app that runs as administrator,
+ * is not among them: the sidebar has it from the app's own status, which changes as soon as the app closes.
  */
 export function setupIssue(ctx: TourContext): SetupIssue | undefined {
   const step = firstOpenStep({ ...ctx, completed: true });
-  if (!step) return undefined;
+  if (!step || step === "launch") return undefined;
   const body = openBody(ctx, step);
   const problem = (step === "interpreter" || step === "package") && !ctx.installing && !ctx.checkingInstall && !ctx.installError
     ? setupProblem(ctx.health, ctx.pythonName)

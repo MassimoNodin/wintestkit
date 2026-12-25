@@ -7,6 +7,9 @@ const mocks = vi.hoisted(() => ({
   config: vi.fn(async (): Promise<Record<string, unknown>> => ({ "app.path": "C:/Apps/Demo.exe" })),
   notices: undefined as unknown as ReturnType<typeof import("./notices").fakeNotices>,
   running: false,
+  /** What the doctor says about the privilege level. */
+  elevation: "ok",
+  applicationListeners: [] as (() => void)[],
   launchFile: "wintestkit.yaml" as string | undefined,
   hasProject: true,
   projectsLoaded: true,
@@ -16,7 +19,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("node:child_process", () => ({
   execFile: (_file: string, _args: string[], _options: unknown, callback: (error: null, stdout: string) => void) =>
-    callback(null, JSON.stringify([{ id: "platform", title: "Windows", status: "ok", detail: "ok" }])),
+    callback(null, JSON.stringify([
+      { id: "platform", title: "Windows", status: "ok", detail: "ok" },
+      { id: "elevation", title: "Privilege level", status: mocks.elevation, detail: "Demo runs as administrator." },
+    ])),
 }));
 vi.mock("node:fs", () => ({ existsSync: () => true }));
 vi.mock("../../src/python", () => ({
@@ -87,7 +93,10 @@ const make = (options: { enabled?: boolean; memento?: Record<string, unknown> } 
     onDidChange: () => ({ dispose() {} }),
   };
   const status = {
-    onDidChangeApplication: () => ({ dispose() {} }),
+    onDidChangeApplication: (listener: () => void) => {
+      mocks.applicationListeners.push(listener);
+      return { dispose() {} };
+    },
     applicationState: () => ({ running: mocks.running }),
     refresh: vi.fn(async () => {}),
   };
@@ -121,6 +130,8 @@ describe("setup monitor", () => {
     mocks.config.mockResolvedValue({ "app.path": "C:/Apps/Demo.exe" });
     mocks.execute.mockResolvedValue(undefined);
     mocks.running = false;
+    mocks.elevation = "ok";
+    mocks.applicationListeners.length = 0;
     mocks.launchFile = "wintestkit.yaml";
     mocks.hasProject = true;
     mocks.projectsLoaded = true;
@@ -172,6 +183,31 @@ describe("setup monitor", () => {
     await settle();
     expect(monitor.health?.app.detail).toBe("Configuration could not be read");
     expect(mocks.notices.shown.map((notice) => notice.text)).toEqual(['wintestkit.local.yaml: replay_fps is "fast".']);
+    monitor.dispose();
+  });
+
+  it("warns about an app that runs as administrator until it closes, and not when the user just started it so", async () => {
+    const { monitor } = make({ memento: { "wintestkit.setup.passed": ["interpreter", "package", "machine", "project", "app", "launch"], "wintestkit.tour.completed": true } });
+    await settle();
+    const change = async (running: boolean) => {
+      mocks.running = running;
+      mocks.elevation = running ? "fail" : "ok";
+      mocks.applicationListeners.forEach((listener) => listener());
+    };
+    await change(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(mocks.notices.shown.map((notice) => [notice.text, notice.closed])).toEqual([["Demo runs as administrator. Start the application and try again.", false]]);
+    // It goes with the app, before the next check has run.
+    await change(false);
+    expect(mocks.notices.shown.map((notice) => notice.closed)).toEqual([true]);
+    // It ran normally in between, so the warning is due again, but this time the user agreed to it.
+    mocks.running = true;
+    await monitor.check();
+    monitor.administratorAccepted();
+    await change(true);
+    await monitor.check();
+    expect(monitor.health?.launch.state).toBe("broken");
+    expect(mocks.notices.shown).toHaveLength(1);
     monitor.dispose();
   });
 

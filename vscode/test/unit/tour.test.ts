@@ -358,7 +358,8 @@ describe("a step that stopped working after setup", () => {
     // The app tile chooses the app again.
     expect(setupIssue(app)).toMatchObject({ step: "app", actions: [] });
     const elevated = await context({ doctor: async () => [{ id: "elevation", title: "Elevation", status: "fail", detail: "Elevated." }] }, after, allPassed);
-    expect(setupIssue(elevated)).toMatchObject({ step: "launch", actions: [{ id: "recheck", label: "Check again", tour: true }] });
+    // The sidebar has this from the app's own status.
+    expect(setupIssue(elevated)).toBeUndefined();
   });
 
   it("never says the package is missing while it installs, and says when the install failed", async () => {

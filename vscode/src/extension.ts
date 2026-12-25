@@ -1,7 +1,7 @@
 import { Preferences } from "./preferences";
 import { legacySettings, migrateSettings, migrateHighlightActions } from "./preferencesMigration";
 import { friendlyApp } from "./appName";
-import { administratorQuestion, blockedText } from "./setup/administrator";
+import { administratorQuestion, blockedText, sentence } from "./setup/administrator";
 import * as vscode from "vscode";
 import { plainFailure, setFailureOutput } from "./plainFailure";
 import { createLog } from "./log";
@@ -48,7 +48,7 @@ import { checkForUpdates } from "./updates";
 import { chooseCompanions } from "./settings/runningApps";
 import type { AppStatusResult } from "./protocol/generated";
 import { readConfiguration } from "./settings/files";
-import { RpcError } from "./server/jsonrpc";
+import { errorType, RpcError } from "./server/jsonrpc";
 
 interface CommandContribution {
   command: string;
@@ -266,7 +266,9 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     unused,
   );
   const spy = new SpyView(projects, servers, context.extensionUri, log, setupMonitor, context.workspaceState, preferences);
-  context.subscriptions.push(spy);
+  context.subscriptions.push(spy, status.onDidChangeApplication((project) => {
+    if (!status.applicationState(project)?.blocked) void spy.appUnblocked(project);
+  }));
   if (enablement.enabled) void spy.restoreProperties();
   // Test Target shows the same numbers: read them again when the Spy sees one change.
   spy.onSessionsChanged = () => void status.refresh();
@@ -407,6 +409,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
       if (asks) {
         const { message, detail, button } = administratorQuestion(name, closing, config);
         if (await vscode.window.showWarningMessage(message, { modal: true, detail }, button) !== button) return;
+        setupMonitor.administratorAccepted();
       } else if (closing) {
         const [question, button] = action === "restart"
           ? [`Restart ${name}? Its windows close and unsaved work is lost.`, "Restart"]
@@ -449,6 +452,12 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
         }
         status.endTransition(project);
       } catch (error) {
+        // The user answered No to Windows. That is a choice, not a failure.
+        if (errorType(error) === "LaunchDeclinedError") {
+          status.endTransition(project);
+          void vscode.window.showInformationMessage(`${sentence(name)} wasn't started, because the Windows prompt was declined.`);
+          return;
+        }
         status.endTransition(project, {
           action,
           message: errorText(error),

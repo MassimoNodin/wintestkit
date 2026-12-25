@@ -67,6 +67,10 @@ class ElevationError(AppError):
     """
 
 
+class LaunchDeclinedError(AppError):
+    """Someone answered No when Windows asked whether the application may run as administrator."""
+
+
 class AttachNotRunningError(AppNotRunningError):
     """A test run in ``attach`` mode found the application not running, so it was never launched."""
 

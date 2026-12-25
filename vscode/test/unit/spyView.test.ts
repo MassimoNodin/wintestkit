@@ -5285,6 +5285,23 @@ describe("Spy view bridge", () => {
         type: "error", failure: expect.objectContaining({ message: "refused", title: expect.stringMatching(title), nextStep: expect.stringMatching(nextStep), actions: ["retry", "details"] }),
       })));
     });
+    it("reads the tree again once the app that ran as administrator is gone, and only then", async () => {
+      let data: unknown = { type: "ElevationError" };
+      mocks.request.mockImplementation((method: string) => method === "inspect.roots" || method === "inspect.refresh"
+        ? Promise.reject(new RpcError(-32603, "refused", data)) : Promise.resolve(undefined));
+      const reads = () => mocks.request.mock.calls.filter(([method]) => method === "inspect.roots" || method === "inspect.refresh").length;
+      const fixture = await create();
+      fixture.receive({ type: "refresh" });
+      await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ failure: expect.objectContaining({ title: expect.stringMatching(/runs as administrator/) }) })));
+      const before = reads();
+      data = undefined;
+      await fixture.provider.appUnblocked({ root: { fsPath: "C:/demo", toString: () => "demo" }, name: "demo" } as never);
+      expect(reads()).toBeGreaterThan(before);
+      // It failed for another reason this time, which the app's rights don't change.
+      const after = reads();
+      await fixture.provider.appUnblocked({ root: { fsPath: "C:/demo", toString: () => "demo" }, name: "demo" } as never);
+      expect(reads()).toBe(after);
+    });
     it("explains a failed process or window capture instead of showing nothing", async () => {
       mocks.request.mockImplementation((method: string) =>
         method === "inspect.preview" ? Promise.reject(new Error("device lost")) : Promise.resolve(undefined));

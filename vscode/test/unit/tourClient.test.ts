@@ -885,6 +885,10 @@ describe("introduction clients", () => {
       const before = scrolled.length;
       page.send({ type: "model", model: { ...build({ running: false, failure: { action: "launch", message: "calc closed" } }), badge: "x" } });
       expect(scrolled).toHaveLength(before);
+      page.send({ type: "model", model: build({ running: true, pids: [5], blocked: true }) });
+      expect(scrolled.slice(before)).toEqual([expect.stringContaining("hint")]);
+      page.send({ type: "model", model: build({ running: true, pids: [5], blocked: true }) });
+      expect(scrolled).toHaveLength(before + 1);
     });
     it("gives the setup checklist the whole sidebar and scrolls to each new step", () => {
       const page = short();

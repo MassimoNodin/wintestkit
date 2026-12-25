@@ -25,6 +25,7 @@ from wintestkit.errors import (
     AppNotRespondingError,
     AppNotRunningError,
     ElevationError,
+    LaunchDeclinedError,
     UIAError,
     WindowNotFoundError,
 )
@@ -484,7 +485,7 @@ class App:
             )
         except OSError as exc:
             if getattr(exc, "winerror", None) == win32.ERROR_CANCELLED:
-                raise AppError(
+                raise LaunchDeclinedError(
                     f"The permission prompt for {friendly_app(exe.name)} was "
                     f"declined, so it wasn't started."
                 ) from exc
