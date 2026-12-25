@@ -708,6 +708,18 @@ def _child_window_pids(hwnd: int, exclude: int) -> list[int]:
     return found
 
 
+def window_shows(hwnd: int, process_id: int) -> bool:
+    """Whether a top-level window is one of this process.
+
+    A Store app draws inside an ``ApplicationFrameWindow``, which Windows owns through
+    ``ApplicationFrameHost.exe``: that frame counts as the window of the app it holds.
+    """
+    return window_pid(hwnd) == process_id or (
+        window_class_name(hwnd) == "ApplicationFrameWindow"
+        and process_id in _child_window_pids(hwnd, 0)
+    )
+
+
 def windowed_processes() -> list[tuple[str, list[int], str]]:
     """Running applications that show a window: ``(exe name, pids, first window title)``.
 

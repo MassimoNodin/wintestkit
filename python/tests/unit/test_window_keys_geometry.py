@@ -140,7 +140,7 @@ def test_press_refuses_a_window_of_another_process(
     world: World, window: model.BoundWindow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(win32, "window_pid", lambda hwnd: 2)
-    with pytest.raises(ActionError, match="retry"):
+    with pytest.raises(ActionError, match="belongs to another program"):
         window.press("Tab")
     assert world.log == []
 

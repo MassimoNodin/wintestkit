@@ -197,6 +197,8 @@ class RunRecorder:
                     objects = Path(event["artifactsDir"]) / "objects.json"
                     if objects.is_file():
                         test["objectsSnapshot"] = self._relative(str(objects))
+                if "windowTitle" in event:
+                    test["windowTitle"] = event["windowTitle"]
                 if "treeDiff" in event and Path(event["treeDiff"]).is_file():
                     test["treeDiff"] = self._relative(event["treeDiff"])
         elif kind == "session_end":

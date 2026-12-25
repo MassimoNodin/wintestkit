@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from wintestkit.mcp_server.short import SHORTENED
 from wintestkit.mcp_server.tools.duplicates import duplicates
 from wintestkit.mcp_server.tools.flows import flows
 from wintestkit.mcp_server.tools.lint import lint
@@ -26,10 +27,14 @@ _STRING = {"type": "string", "maxLength": 4096}
 _BASE_TOOLS = (
     Tool(
         "describe_page",
-        "Describe a page or component from source without importing project code.",
+        "Describe a page or component from source without importing project code. "
+        "limit is the most selectors and the most intents to list.",
         {
             "type": "object",
-            "properties": {"target": _STRING},
+            "properties": {
+                "target": _STRING,
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+            },
             "required": ["target"],
             "additionalProperties": False,
         },
@@ -60,7 +65,7 @@ _BASE_TOOLS = (
 )
 
 
-TOOLS = (
+_OFFLINE_TOOLS = (
     *_BASE_TOOLS,
     Tool(
         "find_usages",
@@ -236,3 +241,24 @@ LIVE_SCHEMAS["validate_locator"] = (
     },
     ("inspect", "trust"),
 )
+
+_DETAIL = {
+    "enum": ["short", "full"],
+    "default": "short",
+    "description": "short: what you need to choose the next step. full: every field, which can be "
+    "very long.",
+}
+
+
+def _with_detail(schema: dict[str, Any]) -> dict[str, Any]:
+    return {**schema, "properties": {**schema["properties"], "detail": _DETAIL}}
+
+
+TOOLS = tuple(
+    replace(tool, schema=_with_detail(tool.schema)) if tool.name in SHORTENED else tool
+    for tool in _OFFLINE_TOOLS
+)
+for _name in SHORTENED:
+    if _name in LIVE_SCHEMAS:
+        _text, _schema, _needs = LIVE_SCHEMAS[_name]
+        LIVE_SCHEMAS[_name] = (_text, _with_detail(_schema), _needs)

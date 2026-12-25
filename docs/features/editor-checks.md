@@ -34,12 +34,14 @@ Pictures stay on your PC unless you choose to share them in the project's settin
 
 ## How to repair an element that moved
 
-1. Check the element. If it is in another window, the line says so, such as `→ in EditCustomer`.
-2. Put the cursor on it and press **Ctrl+.** to open the quick fixes.
-3. Choose the one that starts with **Move**. The line goes to the page of that window, with its imports.
-4. Look at both files, then save. **Ctrl+Z** undoes the move.
+1. Check the element. If it is in another window, the result above it says so, such as **Found in EditCustomer**, and a
+   message offers **Move It There**.
+2. Choose **Move It There**. The line goes to the page of that window, with its imports. **Show in Spy** shows the
+   element where it is now instead.
+3. Look at both files, then save. **Ctrl+Z** undoes the move.
 
-The fix is offered when exactly one of your pages describes the window the element moved to. WinTestKit then says how
+If the message has gone, put the cursor on the element, press **Ctrl+.** and choose the fix that starts with **Move**.
+Moving is offered when exactly one of your pages describes the window the element moved to. WinTestKit then says how
 many places still use the old name. It doesn't change them for you.
 
 ## Without VS Code

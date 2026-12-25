@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type * as vscode from "vscode";
 import type { Project } from "../../src/server/serverManager";
+import type { TestSelection } from "../../src/testing/selection";
 
 const mocks = vi.hoisted(() => ({ warning: vi.fn(), process: vi.fn<(...args: unknown[]) => Promise<number>>().mockResolvedValue(0), debug: vi.fn<(...args: unknown[]) => Promise<number>>().mockResolvedValue(3) }));
 vi.mock("vscode", () => ({
@@ -33,11 +34,11 @@ describe("a run the environment checks blocked", () => {
       preferences: { get: () => [] },
       lastMessages: new Map(),
       log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
-    }) as { runProject(project: Project, items: vscode.TestItem[], run: vscode.TestRun, token: vscode.CancellationToken, debug: boolean, recording: boolean): Promise<void> };
+    }) as { runProject(project: Project, selection: TestSelection, run: vscode.TestRun, token: vscode.CancellationToken, debug: boolean, recording: boolean): Promise<void> };
     const run = { name: "run", errored: vi.fn(), skipped: vi.fn(), appendOutput: vi.fn() } as unknown as vscode.TestRun;
     const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) } as unknown as vscode.CancellationToken;
     const outcome = await Promise.race([
-      controller.runProject(project, [item], run, token, true, false).then(() => "ended"),
+      controller.runProject(project, { items: [item], targets: [item] }, run, token, true, false).then(() => "ended"),
       new Promise((resolve) => setTimeout(() => resolve("still waiting"), 2000)),
     ]);
     expect(mocks.warning).toHaveBeenCalledWith("WinTestKit's environment checks blocked this run.", "Check Environment");
@@ -56,18 +57,18 @@ describe("protected run arguments", () => {
       metadata: new WeakMap([[item, { project, nodeid: "test" }]]), items: new Map([[item.id, item]]),
       projects: {}, lastMessages: new Map(), log, preferences: { get: (key: string) => key === "run.extraArgs" ? extra : [] },
       startRunReport: vi.fn(async () => undefined),
-    }) as { runProject(project: Project, items: vscode.TestItem[], run: vscode.TestRun, token: vscode.CancellationToken, debug: boolean, recording: boolean): Promise<void> };
+    }) as { runProject(project: Project, selection: TestSelection, run: vscode.TestRun, token: vscode.CancellationToken, debug: boolean, recording: boolean): Promise<void> };
     const run = { name: "run", errored: vi.fn(), skipped: vi.fn(), appendOutput: vi.fn() } as unknown as vscode.TestRun;
     const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) } as unknown as vscode.CancellationToken;
     mocks.process.mockClear(); mocks.debug.mockClear();
-    await controller.runProject(project, [item], run, token, debug, recording);
+    await controller.runProject(project, { items: [item], targets: [item] }, run, token, debug, recording);
     const message = `Ignored ${blocked.join(" ")} from Additional run arguments: the Testing view needs its own report.`;
     expect(run.appendOutput).toHaveBeenCalledWith(message + "\r\n");
     expect(log.warn).toHaveBeenCalledWith(message);
     if (debug) expect(mocks.debug.mock.calls[0][7]).toEqual({ extraArgs: ["--timeout", "5", "--", "-k", "ok"] });
     else {
       const args = mocks.process.mock.calls[0][2] as string[];
-      expect(args.slice(args.indexOf("--"))).toEqual(["--", "-k", "ok", "test"]);
+      expect(args.slice(args.indexOf("--"))).toEqual(["--", "--continue-on-collection-errors", "-k", "ok", "test"]);
       expect(args).not.toContain("--highlight");
       expect(args).toContain("--timeout");
       if (recording) expect(args.indexOf("retain-on-failure")).toBeLessThan(args.indexOf("--"));

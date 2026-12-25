@@ -682,6 +682,35 @@ export type SpyInvokeArgument1 = {
 export type InspectRootsResult = NodeInfo[];
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectSearchResult".
+ */
+export type InspectSearchResult =
+  | {
+      matches: SearchMatch[];
+      /**
+       * False when there are more matches than were returned, or a part of the window was not read.
+       */
+      complete: boolean;
+    }
+  | {
+      attachRequired: true;
+      process: ManagedProcessIdentity;
+    }
+  | {
+      blocked: {
+        code: string;
+        hint: string;
+        message?: string;
+        title?: string;
+        nextStep?: string;
+        actions?: string[];
+        app?: string;
+        pid?: number;
+        details?: Record<string, never>;
+      };
+    };
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectShowPageBoxesResult".
  */
 export type InspectShowPageBoxesResult = null;
@@ -907,6 +936,10 @@ export type RunEvent =
       error?: ErrorInfo;
       screenshots: string[];
       artifactsDir?: string;
+      /**
+       * Title of the window in the failure picture: the one the test last looked in.
+       */
+      windowTitle?: string;
       treeDiff?: string;
       replay?: Replay;
     }
@@ -1272,6 +1305,8 @@ export interface ProtocolContracts {
   InspectRefreshResult?: InspectRefreshResult;
   InspectRootsParams?: InspectRootsParams;
   InspectRootsResult?: InspectRootsResult;
+  InspectSearchParams?: InspectSearchParams;
+  InspectSearchResult?: InspectSearchResult;
   InspectSessionsParams?: InspectSessionsParams;
   InspectSessionsResult?: InspectSessionsResult;
   InspectShowPageBoxesParams?: InspectShowPageBoxesParams;
@@ -1382,6 +1417,7 @@ export interface ProtocolContracts {
   ScalarString?: ScalarString;
   Scope?: Scope;
   ScrollAmount?: ScrollAmount;
+  SearchMatch?: SearchMatch;
   Session?: Session;
   ShutdownParams?: ShutdownParams;
   ShutdownResult?: ShutdownResult;
@@ -2259,6 +2295,7 @@ export interface ClrMemberEvent1 {
 export interface CollectError {
   file: string;
   message: string;
+  line?: number;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
@@ -4172,6 +4209,34 @@ export interface InspectRootsParams {
   foregroundForProcessId?: number;
 }
 /**
+ * Finds the objects of a window by a part of their AutomationId, name, text or type, also those whose rows were not listed yet.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "InspectSearchParams".
+ */
+export interface InspectSearchParams {
+  /**
+   * A window that inspect.roots listed.
+   */
+  nodeId: string;
+  text: string;
+  /**
+   * Search the inspector's objects, as in inspect.children; omit to read the window through UI Automation.
+   */
+  tree?: "visual" | "logical" | "objects";
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "SearchMatch".
+ */
+export interface SearchMatch {
+  node: NodeInfo;
+  /**
+   * The parents that have a name or a text, from the window down.
+   */
+  path: string[];
+}
+/**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "InspectSessionsParams".
  */
@@ -4918,6 +4983,10 @@ export interface TestResult {
   screenshots: string[];
   replay?: Replay;
   treeDump?: string;
+  /**
+   * Title of the window in the failure picture: the one the test last looked in.
+   */
+  windowTitle?: string;
   objectsSnapshot?: string;
   treeDiff?: string;
   stdout: string;

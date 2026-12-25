@@ -5,11 +5,17 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from contextvars import ContextVar
-from typing import Literal
+from typing import Literal, get_args
 
 from wintestkit.backends.element import TargetElement
 from wintestkit.engine.managed import instant_deadline, query_budget
-from wintestkit.errors import InspectorDeadlineError, LocatorError, UIAError, WaitTimeoutError
+from wintestkit.errors import (
+    InspectorDeadlineError,
+    InvalidStateError,
+    LocatorError,
+    UIAError,
+    WaitTimeoutError,
+)
 
 POLL_INTERVAL = 0.1
 STABLE_INTERVAL = 0.05
@@ -19,6 +25,17 @@ _clock: Callable[[], float] = time.monotonic
 _sleep: Callable[[float], None] = time.sleep
 
 State = Literal["attached", "detached", "visible", "hidden", "enabled", "disabled", "stable"]
+# What people write for a state that has another name.
+_STATE_HINTS = {
+    "gone": "detached",
+    "closed": "detached",
+    "removed": "detached",
+    "missing": "detached",
+    "exists": "attached",
+    "present": "attached",
+    "shown": "visible",
+    "invisible": "hidden",
+}
 _waker: ContextVar[list[Callable[[float], object]] | None] = ContextVar("wait_waker", default=None)
 
 
@@ -138,6 +155,25 @@ def wait_until[T](
     )
 
 
+def check_state(state: str) -> None:
+    """Refuse a state that isn't one, before anything waits for it."""
+    __tracebackhide__ = True
+    states = get_args(State)
+    if state in states:
+        return
+    from difflib import get_close_matches
+
+    word = str(state).lower()
+    meant = _STATE_HINTS.get(word) or next(iter(get_close_matches(word, states, n=1)), None)
+    raise InvalidStateError(
+        f'"{state}" isn\'t a state to wait for. '
+        + (f'Use "{meant}".' if meant else "Use one of the states below.")
+        + "\nDetails: the states are "
+        + ", ".join(states)
+        + "."
+    )
+
+
 def _attached(el: TargetElement | None) -> bool:
     __tracebackhide__ = True
     if el is None:
@@ -163,6 +199,7 @@ def _visible(el: TargetElement | None) -> bool:
 def element_state_ok(el: TargetElement | None, state: State) -> bool:
     """Whether ``el`` is currently in ``state``."""
     __tracebackhide__ = True
+    check_state(state)
     if state == "attached":
         return _attached(el)
     if state == "detached":
@@ -199,6 +236,7 @@ def wait_for_state(
     as success, because a missing element is both.
     """
     __tracebackhide__ = True
+    check_state(state)
     missing_is_ok = state in ("detached", "hidden")
 
     def check() -> tuple[TargetElement | None] | None:

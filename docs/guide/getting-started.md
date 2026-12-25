@@ -19,8 +19,10 @@ these YAML files with the configuration form.
 The starter page and test target the configured application: `pages/main.py` locates its window by the
 process name of the executable (or `app.process`). Add `--args` to record launch arguments in
 `wintestkit.local.yaml`, for example `wtk init --app "C:/Apps/Orders.exe" --args "/sandbox"`; every launch
-then passes them. Without a usable `.exe` name, `wtk init` marks the window locator `TODO` and the
-starter test fails with an explanation until you configure the app.
+then passes them. Without `--app`, the starter page takes the first window of whichever application you
+choose later, so the starter test works as soon as there is one. To add it, run `wtk init --app PATH` in the
+project, or choose the app in **Test Target** in VS Code. An application that is already in
+`wintestkit.local.yaml` is kept.
 Ignore rules do not untrack files already committed to Git.
 
 `wtk init` also writes the `wintestkit-tests` agent skill to `.claude/skills/wintestkit-tests/`. It teaches AI

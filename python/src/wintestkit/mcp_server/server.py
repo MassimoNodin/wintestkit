@@ -30,6 +30,7 @@ from wintestkit.mcp_server.live import LiveContext
 from wintestkit.mcp_server.permissions import FLAGS, Capability, Permissions
 from wintestkit.mcp_server.registry import LIVE_SCHEMAS, TOOLS
 from wintestkit.mcp_server.sanitize import Sanitizer
+from wintestkit.mcp_server.short import shorten
 from wintestkit.mcp_server.upgrade import check_version
 
 _DEADLINE = 30.0
@@ -86,6 +87,7 @@ def create_server(
         tool = registry.get(name)
         live = LIVE_SCHEMAS.get(name)
         cancelled = Event()
+        detail = "short"
         try:
             check_version()
             if tool is None and live is None:
@@ -95,6 +97,7 @@ def create_server(
                         raise permission_denied(name, missing, tuple(FLAGS[c] for c in missing))
                 raise ToolFailure("unknown-tool", "This tool is not available.")
             args = params.arguments or {}
+            detail = args.get("detail", "short")
             if name == "find_duplicates" and args.get("live") is True:
                 missing = permissions.missing(("inspect", "trust"))
                 if missing:
@@ -157,6 +160,8 @@ def create_server(
         except Exception as exc:
             doc = from_exception(name, exc).document(name)
         doc = sanitizer.document(doc)
+        if detail != "full":
+            doc = shorten(name, doc)
         return CallToolResult(
             content=[TextContent(type="text", text=json.dumps(doc, ensure_ascii=False))],
             structured_content=doc,

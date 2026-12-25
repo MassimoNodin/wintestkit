@@ -67,6 +67,7 @@ describe("debug profile", () => {
         "--timeout",
         "3600",
         "--",
+        "--continue-on-collection-errors",
         "test.py::test",
       ],
     });
@@ -91,6 +92,7 @@ describe("debug profile", () => {
       "--wtk-app",
       "C:/App.exe",
       "--",
+      "--continue-on-collection-errors",
       "test.py::test",
     ]);
   });
@@ -100,7 +102,7 @@ describe("debug profile", () => {
     const args = (mocks.start.mock.calls[0][1] as { args: string[] }).args;
     expect(args).toContain("--no-report");
     expect(args).not.toContain("--highlight");
-    expect(args.slice(args.indexOf("--"))).toEqual(["--", "-k", "demo", "node"]);
+    expect(args.slice(args.indexOf("--"))).toEqual(["--", "--continue-on-collection-errors", "-k", "demo", "node"]);
   });
   it("ends on protocol completion and disposes debug listeners", async () => {
     mocks.start.mockResolvedValue(true);

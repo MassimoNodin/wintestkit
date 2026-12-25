@@ -62,6 +62,16 @@ describe("editor lens model", () => {
       }
     },
   );
+  it("says where an element is now that its page can't find", () => {
+    const moved = {
+      status: "not_found" as const, durationMs: 1, message: "Not found",
+      diagnostic: { relocations: [{ window: "Controls", path: "p", page: { name: "ControlsPage", file: "c.py", line: 3 } }] },
+    } as unknown as ActionStatus;
+    const lenses = buildLenses(discovery, page.file, new Map([[element.id, { highlight: moved, check: moved }]]));
+    const title = (command: string) => lenses.find((item) => item.command === command && (item.args[0] as { qualname?: string }).qualname === element.qualname)?.title;
+    expect(title("wintestkit.highlightElement")).toBe("$(warning)\u00a0\u00a0Highlight: Found in ControlsPage");
+    expect(title("wintestkit.checkElement")).toBe("$(warning)\u00a0\u00a0Found in ControlsPage");
+  });
   it("shows the full check message in the lens tooltip", () => {
     const message = "Not found: `clr:Name` needs the inspector; alreadyAttached. Close the other session.";
     const check = { status: "error" as const, durationMs: 1, message, code: "alreadyAttached", hint: "Close the other session." };

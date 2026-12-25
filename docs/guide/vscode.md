@@ -95,7 +95,8 @@ is focused, and app actions refresh the visible Spy.
 
 Highlight and Check show progress and their latest result directly in the CodeLens: **Highlighting…** /
 **Checking…**, then **Highlighted** / **Found**, **Not found**, **multiple matches**, or **failed**, with how
-long ago that was, such as **Found 12 min ago**. After the app closes the result also says **app closed**.
+long ago that was, such as **Found 12 min ago**. An element that is in another window now says where, such as
+**Found in EditCustomer**, and the message has **Move It There** and **Show in Spy**. After the app closes the result also says **app closed**.
 Hover over a result for details; click it again to retry the same action. Highlight and Check keep
 separate results, and Check All Elements updates each element's Check result. Results describe the
 last attempt, not live app state. They stay when you close, save or edit a file and follow their
@@ -134,9 +135,14 @@ children. Runs stream progress, captured output and failures live; assertion mis
 expected/actual diff. Cancelling a run stops the whole test process tree. Runs of the same project
 are queued.
 
+**Run All** also runs when a test file can't be imported: that file gets the error, on the line that
+fails, with **Open File** in the notification, and the tests of the other files run. Any number of
+tests can be selected; a long selection is passed in a file.
+
 After a run with failures the report opens in an editor panel on its run overview (the failures with
 their reasons, every test with its duration, and the run's details), or a notification offers **Open Report**
-and **Show Test Results**. **WinTestKit: Open Last Report** opens the latest report later. The panel is
+and **Show Test Results**. **WinTestKit: Open Last Report** opens the latest report later, whether it is
+of a run in the Testing view or in a terminal, and also after VS Code was restarted. The panel is
 drawn straight from the run's `results.json`, so runs from the Testing view write no `index.html`.
 Every run started from the Testing view keeps its own report in `<report dir>/runs/<run time>/`, so older
 runs in the Test Results panel still have theirs. Hover over a WinTestKit test row and click
@@ -276,7 +282,7 @@ blocking UI. Start it again with **WinTestKit: Start Spy Tour**. Spy never dims 
 of the setup checklist.
 
 Initialization keeps `pages/main.py` and `MainPage`, but their window targets the application you
-configured (the starter is marked `TODO` until an application is set), not VS Code. Existing page
+configured (or whichever you choose later), not VS Code. Existing page
 files are not overwritten. The walkthrough therefore shows the VS Code content pane without a
 matching page definition under **Defined in pages**. If the VS Code window or its expected content
 pane cannot be identified, the guide explains why instead of choosing another object.
@@ -295,6 +301,14 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   (`WPFObject("HwndSource: <x:Name of the root visual, else its type>", "<title>")`) whose only child is the
   root visual, and each popup is a window node of its own. Win32 windows read `Window("<class>", "<caption>")`.
   Use **Load more** for paged children.
+- The box above the tree filters the rows that are loaded. **Enter**, or **Search the whole app** under the
+  box, searches every window of the app and its companion processes for a part of an AutomationId, `x:Name`,
+  text or type, whatever its case, and lists up to 100 objects with the named objects each one is in. Choose one to open it in the
+  tree; **Back to the results** returns to the list. With **Other apps** on, a selected row of another app
+  makes that app the one that is searched. WPF and WinForms windows are searched by the inspector, other
+  windows and native content through UI Automation, for up to five seconds a window; the list says when
+  there may be more. Objects that the app hasn't created yet, such as the content of a tab that was
+  never opened, can't be found.
   Native HWND content appears under its WPF host. UI Automation-only elements elsewhere
   outside the WPF visual tree are omitted.
   Use the **Highlight** button in the top-right corner to draw its outline above every
@@ -645,17 +659,6 @@ The Spy view title bar's **Spy View Options** controls bringing the window to th
 Choose **Don't Ask Again** on the Python test discovery prompt to remember that choice; **WinTestKit: Ask Again About Python Test Discovery** restores the prompt.
 
 Logs are in the **WinTestKit** output channel (**WinTestKit: Show Output**).
-
-For a page class, **Check after flow…** lets you explicitly associate a navigation flow with that
-class. After the flow succeeds, WinTestKit checks the class against the current screen. This is
-opt-in because flows can change application state. **Sweep project using remembered reach flows**
-reuses those associations, asks for confirmation, and requires **Start a fresh copy for each test** under **Testing tab runs**. It checks each reached class, reports failures in Problems, and writes the latest summary to
-`wtk-report/project-sweep.md`. It saves the project's unsaved Python files first, as a test run does.
-**Cancel** stops the sweep at once; a flow that is already running still finishes in the app. A flow
-that fails is reported and the sweep goes on, but when the app is no longer running the sweep offers
-to start it and retries that page, or stops and says how many pages it did not visit. Pages
-without a remembered runnable flow, and remembered flows with required parameters, appear in the
-skipped-pages section.
 
 Flows with scalar `str`, `int`, `float`, or `bool` parameters can be run from their CodeLens. WinTestKit
 prompts for required values, pre-fills defaults, validates input as a scalar, and skips the run if a

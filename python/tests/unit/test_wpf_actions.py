@@ -409,12 +409,10 @@ def test_mouse_rejects_unstable_bounds(mouse, monkeypatch):
     assert not events
 
 
-@pytest.mark.parametrize(
-    "read_only,keys,password", [(True, False, False), (False, True, False), (False, False, True)]
-)
-def test_keyboard_entry_and_clear(target, monkeypatch, read_only, keys, password):
+@pytest.mark.parametrize("keys,password", [(True, False), (False, True)])
+def test_keyboard_entry_and_clear(target, monkeypatch, keys, password):
     client, el = target
-    client.values.update(supported_patterns="Value", is_read_only=read_only, is_password=password)
+    client.values.update(supported_patterns="Value", is_password=password)
     events = []
     monkeypatch.setattr(actions, "focus", lambda el: events.append("focus"))
     monkeypatch.setattr(
@@ -428,11 +426,50 @@ def test_keyboard_entry_and_clear(target, monkeypatch, read_only, keys, password
     assert actions.type_text(el, "hello", clear=False, keys=keys) == "keys"
     assert events == ["focus", "guard", "guard", "Ctrl+End", "hello"]
     events.clear()
-    if read_only or password:
+    if password:
         actions.clear(el)
         assert events == ["focus", "guard", "Ctrl+A Delete"]
     actions.press(el, "Enter")
     assert events[-3:] == ["focus", "guard", "Enter"]
+
+
+def test_a_read_only_control_is_refused_instead_of_sent_keys(target, monkeypatch):
+    client, el = target
+    client.values.update(supported_patterns="Value", is_read_only=True)
+    events = []
+    monkeypatch.setattr(actions, "_short", lambda el: "Order number")
+    monkeypatch.setattr(actions, "focus", lambda el: None)
+    monkeypatch.setattr(
+        actions,
+        "_wpf_keyboard_target",
+        lambda el: SimpleNamespace(ref=el.ref, is_password=False),
+    )
+    monkeypatch.setattr(actions.input, "press", lambda key: events.append(key))
+    monkeypatch.setattr(actions.input, "type_text", lambda value: events.append(value))
+    with pytest.raises(ActionError, match=r"Couldn't type into Order number .* read-only") as error:
+        actions.type_text(el, "hello")
+    assert "keys=True" in str(error.value)
+    with pytest.raises(ActionError, match=r"Couldn't clear Order number .* read-only") as error:
+        actions.clear(el)
+    assert "keys=True" not in str(error.value)  # clear has no such argument
+    assert not events
+    assert actions.type_text(el, "hello", keys=True) == "keys"  # the test's own decision
+    assert events == ["Ctrl+A Delete", "hello"]
+
+
+def test_a_read_only_part_that_has_the_focus_is_refused(target, monkeypatch):
+    _client, el = target
+    part = ObjectRef("s", "part", 1, TypeInfo("T", "T", "A", "T, A", ()), "d")
+    monkeypatch.setattr(actions, "_short", lambda el: "Order number")
+    monkeypatch.setattr(actions, "focus", lambda el: None)
+    monkeypatch.setattr(
+        actions, "_wpf_keyboard_target", lambda el: SimpleNamespace(ref=part, is_password=False)
+    )
+    monkeypatch.setattr(WpfElement, "as_uia", lambda self: object())
+    monkeypatch.setattr(actions.patterns, "has_pattern", lambda el, name: name == "Value")
+    monkeypatch.setattr(actions.patterns, "is_read_only", lambda el: True)
+    with pytest.raises(ActionError, match="read-only"):
+        actions.type_text(el, "hello")
 
 
 def test_checked_does_not_converge(target, monkeypatch):
@@ -984,7 +1021,7 @@ def test_delegated_value_and_select_all(target, monkeypatch):
     )
     peer = object()
     monkeypatch.setattr(WpfElement, "as_uia", lambda self: peer)
-    monkeypatch.setattr(actions, "_can_set_value", lambda el: True)
+    monkeypatch.setattr(actions, "_can_set_value", lambda *args: True)
     values = []
     monkeypatch.setattr(actions.patterns, "set_value", lambda el, text: values.append((el, text)))
     assert actions.type_text(el, "abc") == "value"
@@ -1249,3 +1286,54 @@ def test_disabled_window_modal_candidates(
     assert ("Modal title" in str(raised.value)) == named
     if not named:
         assert "window is disabled" in str(raised.value)
+
+
+FRAME, CORE = 100, 101
+
+
+@pytest.fixture
+def store_app(monkeypatch):
+    """A Store app (process 42) inside the frame window of ApplicationFrameHost.exe (process 7)."""
+    shown = {FRAME: [42]}
+    monkeypatch.setattr(actions.win32, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(actions.win32, "IsWindowEnabled", lambda hwnd: True)
+    monkeypatch.setattr(actions.win32, "window_owner", lambda hwnd: 0)
+    monkeypatch.setattr(actions.win32, "GetForegroundWindow", lambda: FRAME)
+    monkeypatch.setattr(actions.win32, "root_window", lambda hwnd: FRAME)
+    monkeypatch.setattr(actions.win32, "WindowFromPoint", lambda point: CORE)
+    monkeypatch.setattr(actions.win32, "window_pid", lambda hwnd: 7 if hwnd == FRAME else 42)
+    monkeypatch.setattr(
+        actions.win32,
+        "window_class_name",
+        lambda hwnd: "ApplicationFrameWindow" if hwnd == FRAME else "Windows.UI.Core.CoreWindow",
+    )
+    monkeypatch.setattr(
+        actions.win32, "_child_window_pids", lambda hwnd, exclude: shown.get(hwnd, [])
+    )
+    monkeypatch.setattr(
+        actions.win32, "process_image_name", lambda pid: {7: "ApplicationFrameHost.exe"}.get(pid)
+    )
+    return shown
+
+
+def test_input_reaches_a_store_app_through_its_frame(store_app):
+    actions._window_guard(FRAME, 42, activate=True)
+    actions._validate_point(FRAME, 42, 10, 10)
+
+
+def test_the_frame_of_another_store_app_is_refused(store_app):
+    store_app[FRAME] = [99]
+    with pytest.raises(ActionError, match=r"belongs to ApplicationFrameHost\.exe") as error:
+        actions._window_guard(FRAME, 42, activate=True)
+    assert "focus" not in str(error.value)
+
+
+def test_keys_reach_a_store_app(store_app, monkeypatch):
+    from wintestkit import keyboard
+
+    app = SimpleNamespace(pids=[42], process_name="Calculator.exe")
+    monkeypatch.setattr(keyboard.runtime, "known_apps", lambda: [app])
+    keyboard._check_foreground()
+    store_app[FRAME] = [99]
+    with pytest.raises(ActionError, match="does not belong to Calculator"):
+        keyboard._check_foreground()

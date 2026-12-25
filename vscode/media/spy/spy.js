@@ -754,6 +754,7 @@
         "Connecting to your application.";
     }
     element("clear-filter").hidden = !query;
+    renderFound(query);
     // Only the selected app is shown and it isn't running: the way forward is the other apps.
     element("empty-other-apps").hidden = !(appState && appState.hasProject && !appState.appRunning && rootsLoaded && !showOtherApps);
     if (!treeHasMatches) {
@@ -779,9 +780,7 @@
           "tree",
           "search",
           "No matching objects",
-          "No loaded objects match “" +
-            query +
-            "”. Clear the filter and expand branches to load more.",
+          "No loaded objects match “" + query + "”.",
         );
       else if (rootsLoaded && appState && !appState.appRunning)
         emptyState(
@@ -820,6 +819,76 @@
     } else if (appState && !appState.hasProject)
       emptyState("details", "inspect", "Nothing to inspect yet", "Open a WinTestKit project, then pick an element.");
     else emptyState("details", "inspect", "No object selected", rootsLoaded && appState && !appState.appRunning ? "" : "Select an object in Spy or use Pick element.");
+  };
+  // -- Search of the whole app: its results take the place of the tree until one is opened -----
+  let found;
+  let foundOpen = false;
+  const canSearch = () => !tutorialView && !!appState?.hasProject && nodes.size > 0;
+  /** The app that the selected row belongs to. */
+  const selectedProcess = () => {
+    let entry = nodes.get(selected);
+    while (entry && !entry.root) entry = nodes.get(entry.parentId);
+    return entry?.node.info.processId;
+  };
+  const searchApp = () => {
+    const text = element("search").value.trim();
+    if (!text || !canSearch()) return;
+    const processId = selectedProcess();
+    post("searchApp", { text, ...(processId ? { processId } : {}) });
+  };
+  const foundTitle = ({ text, matches, complete, reason }) =>
+    reason ? "Nothing searched"
+      : !matches.length ? "Nothing in the app matches “" + text + "”"
+      : matches.length + (complete ? "" : "+") + (matches.length === 1 && complete ? " object matches “" : " objects match “") + text + "”";
+  const foundRow = ({ node, path }) => {
+    const type = (node.identity?.type || node.info.controlType || "Object").split(/[.+]/).pop();
+    const names = [node.info.name, node.identity?.xName, node.identity?.automationId || node.info.automationId].filter(Boolean);
+    const row = document.createElement("button");
+    row.className = "found-row";
+    const icon = document.createElement("span");
+    setIcon(icon, node.info.controlType, type);
+    const name = document.createElement("span");
+    name.className = "found-name";
+    const rest = document.createElement("span");
+    rest.className = "muted";
+    rest.textContent = [names.length ? type : "", ...new Set(names.slice(1))].filter((part) => part && part !== names[0]).join(" · ");
+    name.append(names[0] || type, " ", rest);
+    const place = document.createElement("span");
+    place.className = "muted";
+    place.textContent = path.length ? "in " + path.join(" › ") : "";
+    row.append(icon, name, place);
+    row.addEventListener("click", () => { foundOpen = false; element("search").value = ""; filter(); post("openFound", { nodeId: node.nodeId }); });
+    const item = document.createElement("li");
+    item.append(row);
+    return item;
+  };
+  const showFound = (open) => {
+    foundOpen = open;
+    renderStatus();
+  };
+  const setFound = (result) => {
+    found = result;
+    foundOpen = !!result;
+    element("found-list").replaceChildren(...(result?.matches || []).map(foundRow));
+    if (result) {
+      element("found-title").textContent = foundTitle(result);
+      const note = result.reason || (!result.complete ? "There may be more. Search for a longer text to find fewer."
+        : !result.matches.length ? "Only objects that the app has already created can be found. Open the screen that has it, then search again." : "");
+      element("found-note").textContent = note;
+      element("found-note").hidden = !note;
+    }
+    renderStatus();
+  };
+  /** The results, or the way to them: a search for what the box holds, or back to the last results. */
+  const renderFound = (query) => {
+    element("found").hidden = !foundOpen;
+    element("tree-region").hidden = foundOpen;
+    element("object-count").hidden ||= foundOpen;
+    element("search-app").hidden = !query || !canSearch();
+    const more = element("search-more");
+    const back = !query && !!found?.matches.length;
+    more.hidden = foundOpen || !canSearch() || !(back || (query && treeHasMatches));
+    more.textContent = back ? "Back to the results for “" + found.text + "”" : "Search the whole app for “" + query + "”";
   };
   const narrow = window.matchMedia("(max-width: 620px)");
   const setIcon = (icon, type, clrType) => {
@@ -2832,7 +2901,15 @@
     post(picking ? "stopPick" : "pick");
   });
   element("refresh").addEventListener("click", () => post("refresh"));
-  element("search").addEventListener("input", filter);
+  element("search").addEventListener("input", () => { foundOpen = false; filter(); });
+  element("search").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); searchApp(); }
+    else if (event.key === "Escape" && foundOpen) { event.preventDefault(); showFound(false); }
+  });
+  element("search-app").addEventListener("click", searchApp);
+  element("search-more").addEventListener("click", () => { if (element("search").value.trim()) searchApp(); else showFound(true); });
+  element("found-close").addEventListener("click", () => { showFound(false); element("search").focus(); });
+  element("found").addEventListener("keydown", (event) => { if (event.key === "Escape") { event.preventDefault(); showFound(false); element("search").focus(); } });
   element("clear-filter").addEventListener("click", () => {
     element("search").value = "";
     filter();
@@ -3110,6 +3187,7 @@
       renderUpgrade();
       return;
     }
+    if (message.type === "searchResults") { setFound(message); return; }
     if (message.type === "roots") element("upgrade-package").hidden = true;
     if (message.type === "propertiesVisibility") { propertiesShown = message.visible; applyOwner(); return; }
     if (message.type === "propertiesOpenFailed") { if (!propertiesView && !ownerElsewhere()) element("show-properties-error").hidden = false; return; }
@@ -3226,6 +3304,8 @@
       if (inPlace && message.refresh) { detailsError = ""; detailsFailure = undefined; element("properties-view-status").replaceChildren(); element("properties-view-status").hidden = true; }
       if (inPlace) { treeRevision = message.revision; refreshRun = undefined; }
       const before = inPlace && message.refresh ? { rows: new Set([...nodes.values()].map((entry) => entry.row)), ids: new Map([...nodes].map(([id, entry]) => [id, entry.row])) } : undefined;
+      // Another app, or the same one started again: what was found is gone.
+      if (!inPlace && found) setFound(undefined);
       if (!inPlace && !message.keep) {
       testRecoveryPlace = undefined; heldManaged = undefined;
       refreshRun = undefined;
@@ -3546,6 +3626,7 @@
       );
     } else if (message.type === "picked") {
       element("search").value = "";
+      foundOpen = false;
       const entry = nodes.get(message.node.nodeId);
       let ancestor = entry?.row.parentElement.parentElement.closest("li");
       while (ancestor) {

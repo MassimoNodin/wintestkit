@@ -8,10 +8,12 @@ import type {
   NodeCoverage,
   NodeInfo,
   ParentBox,
+  SearchMatch,
   Suggestion,
 } from "../protocol/generated";
 import type { InspectorUse } from "../inspectorUse";
 import type { TourView } from "../setup/tour";
+import { MAX_SEARCH_TEXT } from "./appSearch";
 import { isBasicKey } from "./basicProperties";
 import { MAX_PREVIEW_DATA_URL, type PreviewImages } from "./objectPreviews";
 import { parseSelectionPath, type PathSegment } from "./selectionPath";
@@ -80,6 +82,10 @@ export type SpyRequest =
   /** `path` is the route from a root window, so the selection can be found again after a reload. */
   | { type: "select"; nodeId: string; path?: PathSegment[] }
   | { type: "copy"; text: string }
+  /** Searches the app for objects, also those the tree hasn't loaded; `processId` is the app that the selected row belongs to. */
+  | { type: "searchApp"; text: string; processId?: number }
+  /** Shows an object that the last search found in the tree. */
+  | { type: "openFound"; nodeId: string }
   | { type: "generateLocator"; nodeId: string }
   /** Adds a row to the Basic view or removes it; `key` is "<group>/<row name>". */
   | { type: "basicProperty"; key: string; pinned: boolean }
@@ -173,6 +179,8 @@ export type SpyResponse =
       treeNodeId?: string;
       revealNote?: string;
     }
+  /** What a search of the app found for `text`, or the reason that nothing was searched. */
+  | { type: "searchResults"; text: string; matches: SearchMatch[]; complete: boolean; reason?: string }
   | { type: "suggestionLoading"; nodeId: string }
   | { type: "suggestion"; nodeId: string; suggestion: Suggestion }
   | { type: "suggestionUnavailable"; nodeId: string; reason: string }
@@ -274,15 +282,20 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
       ? { type: "select", nodeId: message.nodeId, path }
       : { type: "select", nodeId: message.nodeId };
   }
+  if (message.type === "searchApp") {
+    const text = typeof message.text === "string" ? message.text.trim() : "";
+    if (!text || text.length > MAX_SEARCH_TEXT) return;
+    return Number.isSafeInteger(message.processId) ? { type: "searchApp", text, processId: message.processId as number } : { type: "searchApp", text };
+  }
   if (
-    ["expand", "highlight", "generateLocator"].includes(
+    ["expand", "highlight", "generateLocator", "openFound"].includes(
       String(message.type),
     ) &&
     typeof message.nodeId === "string" &&
     message.nodeId.length <= 512
   )
     return {
-      type: message.type as "expand" | "highlight" | "generateLocator",
+      type: message.type as "expand" | "highlight" | "generateLocator" | "openFound",
       nodeId: message.nodeId,
     };
   if (

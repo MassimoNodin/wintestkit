@@ -16,6 +16,7 @@ from wintestkit.errors import (
     ElementNotFoundError,
     InspectorDeadlineError,
     InspectorError,
+    InvalidStateError,
     UIAError,
     WaitTimeoutError,
 )
@@ -410,3 +411,28 @@ def test_budget_deadline_waits_until_timeout(
     assert fake_time.now == pytest.approx(1)
     assert len(calls) > 1
     assert fake_time.sleeps
+
+
+@pytest.mark.parametrize(
+    ("state", "meant"),
+    [("gone", "detached"), ("closed", "detached"), ("Visible", "visible"), ("enable", "enabled")],
+)
+def test_an_unknown_state_is_refused_at_once(fake_time: FakeTime, state: Any, meant: str) -> None:
+    def get() -> None:
+        pytest.fail("nothing should be looked for")
+
+    with pytest.raises(InvalidStateError) as error:
+        wait_for_state(get, state, 10, "Save to be " + state)
+    message = str(error.value)
+    assert message.startswith(f'"{state}" isn\'t a state to wait for. Use "{meant}".')
+    for known in ("attached", "detached", "visible", "hidden", "enabled", "disabled", "stable"):
+        assert known in message
+    assert fake_time.now == 0
+    assert isinstance(error.value, ValueError)
+
+
+def test_a_state_that_resembles_nothing_gets_the_list() -> None:
+    with pytest.raises(
+        InvalidStateError, match=r"Use one of the states below\.\nDetails: .*stable"
+    ):
+        element_state_ok(FakeElement("Button"), "purple")  # type: ignore[arg-type]

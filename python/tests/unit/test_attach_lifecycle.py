@@ -58,8 +58,12 @@ def test_launch_policy_and_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
                 assert runtime.attach_on_launch(window, deadline=time.monotonic() + 2) == identity
             assert record.args["attach_deferred"] == code
 
-    for mode in ("manual", "on-demand"):
-        with runtime.config_scope(load_config(tmp_path, {"inspector.attach": mode})):
+    for setting in (
+        {"inspector.attach": "manual"},
+        {"inspector.attach": "on-demand"},
+        {"backend": "uia"},  # the documented way to keep the agent out of the application
+    ):
+        with runtime.config_scope(load_config(tmp_path, setting)):
             assert runtime.attach_on_launch(window, deadline=time.monotonic() + 2) is None
 
 

@@ -8,6 +8,7 @@ import type {
 } from "../protocol/generated";
 import { normalizedPath } from "../paths";
 import { failureLensText, failureTooltip } from "./flowFailure";
+import { movedElement, movedWords } from "./movedElement";
 
 export interface LensSpec {
   line: number;
@@ -66,6 +67,8 @@ function resultLabel(action: ElementAction, result: ActionStatus): string {
       (result.diagnostic?.matchCount ?? "Multiple") +
       " matches"
     );
+  const moved = movedElement(result);
+  if (moved) return "$(warning) " + (action === "highlight" ? "Highlight: " : "") + movedWords(moved);
   return (
     "$(error) " +
     (result.status === "not_found"

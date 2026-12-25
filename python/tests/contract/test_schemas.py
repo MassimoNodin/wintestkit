@@ -357,6 +357,9 @@ def definition_examples() -> dict[str, dict[str, Any]]:
         },
         "LiveActionName": "click",
         "LiveActionGroup": {"name": "Mouse", "actions": ["click", "hover"]},
+        "InspectSearchParams": {"nodeId": node["nodeId"], "text": "save", "tree": "objects"},
+        "InspectSearchResult": {"matches": [{"node": node, "path": ["Window"]}], "complete": True},
+        "SearchMatch": {"node": node, "path": ['TabItem "Details"', "Grid LayoutRoot"]},
         "InspectActionsParams": {"nodeId": node["nodeId"]},
         "InspectActionsResult": {
             "type": "Slider",

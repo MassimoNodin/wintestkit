@@ -9,6 +9,9 @@ import type { Project } from "../server/serverManager";
 import { launchArguments, type RunMode } from "./runMode";
 import { terminalText } from "./eventMapper";
 
+/** One file that can't be imported must not keep the tests in the others from running. */
+export const CONTINUE_WITHOUT_BROKEN_FILES = "--continue-on-collection-errors";
+
 export function runArguments(
   url: string,
   nodeids: string[],
@@ -34,6 +37,7 @@ export function runArguments(
     ...options,
     ...(recording ? ["--replay", "retain-on-failure"] : []),
     "--",
+    CONTINUE_WITHOUT_BROKEN_FILES,
     ...pytestArgs,
     ...nodeids,
   ];

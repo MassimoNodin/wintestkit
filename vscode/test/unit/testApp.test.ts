@@ -11,7 +11,8 @@ import {
 } from "../../src/settings/testAppModel";
 import type { ApplicationState } from "../../src/statusBar";
 import * as configurationFiles from "../../src/settings/files";
-import { initializeRunMode, pickedRunMode } from "../../src/testing/runMode";
+import * as runningApps from "../../src/settings/runningApps";
+import { initializeRunMode, pickedRunMode, setRunMode } from "../../src/testing/runMode";
 
 const mocks = vi.hoisted(() => ({
   error: vi.fn(),
@@ -1039,7 +1040,7 @@ it.each([true, false])("confirms launch mode only after a real picker choice (se
 });
 
 /** A sidebar over a stub setup monitor, for the checklist's buttons. */
-function checklistView(setup: Record<string, unknown> = {}) {
+function checklistView(setup: Record<string, unknown> = {}, servers: object = {}) {
   const root = { fsPath: "C:/work", path: "/C:/work" };
   const monitor = {
     finish: vi.fn(async () => {}),
@@ -1053,7 +1054,7 @@ function checklistView(setup: Record<string, unknown> = {}) {
   const view = new TestAppView(
     { all: [{ root, name: "demo" }], onDidChange: () => ({ dispose() {} }) } as never,
     { onDidChangeApplication: () => ({ dispose() {} }) } as never,
-    {} as never, {} as never, undefined, monitor as never,
+    servers as never, {} as never, undefined, monitor as never,
   );
   return { view, monitor, root };
 }
@@ -1098,6 +1099,34 @@ describe("the setup checklist's buttons", () => {
     expect(write).toHaveBeenCalledWith(expect.anything(), { "app.path": "C:/Apps/Notepad.exe", "app.process": undefined, launch: "per-test" });
     view.dispose();
     write.mockRestore();
+  });
+
+  describe("choosing an app when the Testing tab already has a mode", () => {
+    const choose = async (action: "browseApp" | "pickRunningApp", earlier: "attach" | "per-test") => {
+      const write = vi.spyOn(configurationFiles, "writeLocalSettings").mockResolvedValue();
+      const read = vi.spyOn(configurationFiles, "readConfiguration").mockResolvedValue({});
+      const pick = vi.spyOn(runningApps, "pickRunningApplication").mockResolvedValue({ process: "Calc.exe", path: "C:/Apps/Calc.exe" } as never);
+      mocks.openDialog.mockResolvedValueOnce([{ fsPath: "C:/Apps/Notepad.exe" }]);
+      const values = new Map<string, unknown>();
+      initializeRunMode({ get: (key: string) => values.get(key), update: async (key: string, value: unknown) => { values.set(key, value); } } as never);
+      const servers = { get: async () => ({ client: { request: async () => ({ processes: [] }) } }) };
+      const { view, monitor, root } = checklistView({}, servers);
+      await setRunMode(root as never, earlier);
+      view.handleMessage({ type: "tour", action });
+      await vi.waitFor(() => expect(monitor.check).toHaveBeenCalledOnce());
+      const saved = write.mock.calls[0][1].launch;
+      const mode = pickedRunMode(root as never);
+      view.dispose();
+      for (const spy of [write, read, pick]) spy.mockRestore();
+      return { saved, mode };
+    };
+    // Otherwise the tests would go on starting their own copy of an app that was picked because it runs.
+    it("uses a running app as it is", async () => {
+      expect(await choose("pickRunningApp", "per-test")).toEqual({ saved: "attach", mode: "attach" });
+    });
+    it("starts a chosen program for each test", async () => {
+      expect(await choose("browseApp", "attach")).toEqual({ saved: "per-test", mode: "per-test" });
+    });
   });
 
   it("Inspect the app finishes setup, then opens the Spy", async () => {

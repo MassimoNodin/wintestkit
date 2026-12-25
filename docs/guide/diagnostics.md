@@ -6,7 +6,7 @@ The extension writes a temporary folder and opens its README for review. Choose 
 
 The bundle includes version and interpreter information, compatibility policy, server and inspector state, and available last failures. Selected files can include the WinTestKit log, `doctor.json`, effective VS Code settings, `settings/wintestkit-preferences.json` and WinTestKit project configuration. The doctor command does not launch the application. Files are limited to 5 MB, retaining the end when truncated.
 
-User name, computer name, domain, home path and email addresses are replaced in collected text; settings whose keys resemble passwords, tokens, secrets, keys or credentials are also redacted. Counts and collection errors appear in the README and manifest. Automatic redaction cannot identify every sensitive value: inspect the contents, including application names and paths, before sharing. Edits made during review are included as written.
+User name, computer name, domain, home path and email addresses are replaced in every collected file. So are secrets: settings whose names resemble passwords, tokens, secrets, keys or credentials, every value in `app.env`, and, in arguments, logs, connection strings and web addresses, what follows a word such as `password`, `pwd`, `token`, `secret` or `apikey`. The README says how often each kind was hidden and what is kept, such as program paths and window titles. Collection errors are listed there too. Automatic redaction cannot identify every sensitive value: inspect the contents, including application names and paths, before sharing. Edits made during review are included as written.
 
 A maintainer can unzip the bundle and point a coding agent at `README.md`. Start with the last failure, log errors and doctor checks.
 

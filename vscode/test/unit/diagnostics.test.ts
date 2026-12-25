@@ -33,6 +33,24 @@ describe("diagnostics", () => {
       expect(await readFile(path.join(dir, 'logs/a.log'), 'utf8')).toBe('<user>');
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
+  it("hides passwords in every collected file and says what was hidden and kept", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "wtk-test-"));
+    try {
+      await collect(dir, {}, "It fails with password=Hunter2", [
+        { name: "log", run: async () => ({ "logs/wintestkit.log": "Launching orders.exe --password Hunter2", "doctor.json": '{"detail": "token=abcdef"}' }) },
+        { name: "broken", run: async () => { throw new Error("password=Hunter2"); } },
+      ], ids);
+      const read = (name: string) => readFile(path.join(dir, name), "utf8");
+      const readme = await read("README.md");
+      for (const text of [readme, await read("manifest.json"), await read("logs/wintestkit.log"), await read("doctor.json")]) {
+        expect(text).not.toContain("Hunter2");
+        expect(text).not.toContain("abcdef");
+      }
+      expect(JSON.parse(await read("doctor.json"))).toEqual({ detail: "token=<redacted>" });
+      expect(readme).toContain("- Passwords and tokens in arguments, log lines, connection strings and web addresses: 4");
+      expect(readme).toContain("Kept as they are:");
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
   it("collects and redacts the injector log, and records a missing log", async () => {
     const root = await mkdtemp(path.join(os.tmpdir(), "wtk-injector-"));
     const output = await mkdtemp(path.join(os.tmpdir(), "wtk-output-"));

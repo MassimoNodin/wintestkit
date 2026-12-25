@@ -27,8 +27,7 @@ def _check_foreground() -> None:
             "wintestkit.keyboard in a test that uses the app fixture."
         )
     hwnd = win32.GetForegroundWindow()
-    owner = win32.window_pid(hwnd) if hwnd else 0
-    if not owner or not any(owner in app.pids for app in apps):
+    if not hwnd or not any(win32.window_shows(hwnd, pid) for app in apps for pid in app.pids):
         names = " or ".join(dict.fromkeys(app.process_name for app in apps))
         raise ActionError(
             f"The active window does not belong to {names}. Activate one of its windows first."

@@ -126,6 +126,8 @@ export interface TestAppModel {
   lastRun?: {
     passed: number;
     failed: number;
+    /** Test files that couldn't be imported. */
+    unreadable?: number;
     /** When the run finished (ms since the epoch). */
     at: number;
     /** Whether there is a report to open. */
@@ -227,7 +229,7 @@ export interface TestAppInput {
   /** Program icons of running companion processes, by configured exe name. */
   companionIcons?: Record<string, string | undefined>;
   /** The last run's totals, left out once the user has dismissed them. */
-  lastRun?: { passed: number; failed: number; at: number; report?: string };
+  lastRun?: { passed: number; failed: number; unreadable?: number; at: number; report?: string };
 }
 
 /** `title` is the mode's one-sentence value (the setup checklist words it the same way); `description` is its tooltip. */
@@ -438,6 +440,7 @@ export function buildTestAppModel(input: TestAppInput): TestAppModel {
     model.lastRun = {
       passed: input.lastRun.passed,
       failed: input.lastRun.failed,
+      ...(input.lastRun.unreadable ? { unreadable: input.lastRun.unreadable } : {}),
       at: input.lastRun.at,
       report: !!input.lastRun.report,
       open: "openReport",

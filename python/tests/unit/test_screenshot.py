@@ -2,14 +2,16 @@
 
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
 from PIL import Image
 
-from wintestkit import artifacts
+from wintestkit import artifacts, runtime
 from wintestkit.engine import treedump
-from wintestkit.uia import screenshot, win32
+from wintestkit.uia import element, screenshot, win32
 from wintestkit.uia.element import Rect
 from wintestkit.uia.png import encode_png
 from wintestkit.uia.webp import encode_webp
@@ -132,3 +134,78 @@ def test_failed_window_capture_does_not_prevent_desktop_artifact(
     failure = artifacts.capture_failure(Mock(), tmp_path, screenshots_desktop=True)
     assert failure.screenshots == [tmp_path / "desktop.webp"]
     assert_image(failure.screenshots[0].read_bytes(), "WEBP")
+
+
+class Windows:
+    """Top-level windows by handle: who owns them, whose they are and whether they show."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.owner: dict[int, int] = {}
+        self.pid: dict[int, int] = {}
+        self.hidden: set[int] = set()
+        monkeypatch.setattr(win32, "root_window", lambda hwnd: hwnd)
+        monkeypatch.setattr(win32, "IsWindow", lambda hwnd: hwnd in self.pid)
+        monkeypatch.setattr(win32, "IsWindowVisible", lambda hwnd: hwnd not in self.hidden)
+        monkeypatch.setattr(win32, "window_owner", lambda hwnd: self.owner.get(hwnd, 0))
+        monkeypatch.setattr(win32, "window_pid", lambda hwnd: self.pid[hwnd])
+
+    def add(self, hwnd: int, owner: int = 0, *, pid: int = 7, hidden: bool = False) -> Any:
+        self.owner[hwnd], self.pid[hwnd] = owner, pid
+        if hidden:
+            self.hidden.add(hwnd)
+        return SimpleNamespace(native_window_handle=hwnd, name=f"Window {hwnd}")
+
+
+def test_the_evidence_is_of_the_window_the_test_looked_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    windows = Windows(monkeypatch)
+    front, used = windows.add(1), windows.add(2)
+    app = SimpleNamespace(main_window=lambda: front)
+    pictured: list[int] = []
+
+    def capture(hwnd: int) -> bytes:
+        pictured.append(hwnd)
+        return encode_webp(WIDTH, HEIGHT, PIXELS)
+
+    monkeypatch.setattr(screenshot, "capture_app_window", capture)
+    monkeypatch.setattr(
+        element, "from_handle", lambda hwnd: SimpleNamespace(native_window_handle=hwnd, name="Used")
+    )
+    monkeypatch.setattr(treedump, "dump", lambda window, **_: window.name)
+    runtime.begin_test("test_ui.py::test_one")
+    try:
+        assert artifacts.capture_failure(app, tmp_path / "a").window_title == "Window 1"
+        runtime.note_window(used)
+        failure = artifacts.capture_failure(app, tmp_path / "b")
+        assert failure.window_title == "Used"
+        assert failure.tree_dump is not None
+        assert failure.tree_dump.read_text(encoding="utf-8") == "Used"
+        with runtime.same_window():  # looking elsewhere for an explanation changes nothing
+            runtime.note_window(front)
+        assert artifacts.capture_step_screenshot(app, tmp_path / "b", 1) is not None
+        assert pictured == [1, 2, 2]
+        del windows.pid[2]  # it closed
+        assert artifacts.evidence_window(app) is front
+    finally:
+        runtime.end_test()
+    runtime.note_window(used)  # no test is running
+    assert runtime.window_in_use() is None
+
+
+def test_a_dialog_is_shown_on_the_window_that_owns_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    windows = Windows(monkeypatch)
+    windows.add(1)
+    windows.add(5, hidden=True)
+    windows.add(6, pid=8)
+    runtime.begin_test("test_ui.py::test_one")
+    try:
+        for window, shown in (
+            (windows.add(2, owner=1), 1),
+            (windows.add(3, owner=5), 3),  # WPF gives a window outside the taskbar a hidden owner
+            (windows.add(4, owner=6), 4),  # another program's window is never pictured
+        ):
+            runtime.note_window(window)
+            assert artifacts.window_in_use() == shown
+    finally:
+        runtime.end_test()

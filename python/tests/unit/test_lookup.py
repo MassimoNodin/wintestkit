@@ -108,7 +108,8 @@ def build_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pages: str = 
     monkeypatch.setattr(query, "make_condition", lambda **props: props)
     monkeypatch.setattr(common, "attach_app", lambda cfg, **kwargs: app)
     monkeypatch.setattr(inspection, "process_start", lambda pid: "2026-01-01T00:00:00Z")
-    monkeypatch.setattr(patterns, "has_pattern", lambda element, name: True)  # typed checks
+    # Typed checks pass; a button that also toggles would be a ToggleButton.
+    monkeypatch.setattr(patterns, "has_pattern", lambda element, name: name != "Toggle")
     monkeypatch.setattr(coverage_module.win32, "top_level_windows", lambda pids: [100])
     monkeypatch.setattr(coverage_module.win32, "window_class_name", lambda hwnd: "Window")
     monkeypatch.setattr(coverage_module.win32, "process_creation_time", lambda pid: 1)

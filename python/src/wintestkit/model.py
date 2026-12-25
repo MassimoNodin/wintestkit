@@ -61,8 +61,10 @@ from wintestkit.engine.waits import State
 from wintestkit.errors import (
     ActionError,
     AmbiguousElementError,
+    AppError,
     ElementNotFoundError,
     ElementTypeError,
+    EnvironmentNotReadyError,
     InspectorDeadlineError,
     InspectorError,
     InvalidLocatorError,
@@ -154,20 +156,39 @@ def can_reach_view(element: TargetElement) -> bool:
     )
 
 
+# These say why the control or its app couldn't be reached. They are raised before any input is
+# sent and never quote it.
+_NOT_REACHED = (
+    AppError,
+    ElementTypeError,
+    EnvironmentNotReadyError,
+    InvalidLocatorError,
+    LocatorError,
+    WaitTimeoutError,
+)
+
+
 def reveal_unmet(
     record: runtime.StepRecord,
     secret: bool,
     classifier: actions.PasswordClassifier,
     error: BaseException,
 ) -> None:
-    """Show an actionability failure (disabled, hidden) of an element classified as non-secret.
+    """Show why a control that takes ordinary text couldn't be used.
 
-    The message describes the element, never the input, so once the element is known not to be
-    a password field it need not be redacted; an unclassifiable element stays redacted.
+    A control that wasn't found or never became ready is described by its locator, so nothing
+    needs hiding. A failure of a resolved element (disabled, hidden) is shown once the element is
+    known not to be a password field; an unclassifiable element stays redacted. Input that the
+    test marked as secret, or a locator for a password box, keeps everything hidden.
     """
     __tracebackhide__ = True
+    if secret:
+        return
+    if isinstance(error, _NOT_REACHED):
+        record.sensitive = False
+        return
     element = getattr(error, "actionable_element", None)
-    if element is None or secret:
+    if element is None:
         return
     try:
         if not classifier.is_password(element):
@@ -1136,6 +1157,7 @@ class BoundWindow(_BoundBase):
                 )
         element = resolve_window(self.page.app, self.locator)
         runtime.record_backend(element)
+        runtime.note_window(element)
         return element
 
     @property
@@ -1231,12 +1253,23 @@ class BoundWindow(_BoundBase):
         with self._window_step("window.resize", {"width": width, "height": height}):
             actions.resize_window(self.resolve(timeout), width, height)
 
+    def _resolve_for_input(
+        self, timeout: float | None, record: runtime.StepRecord, secret: bool
+    ) -> TargetElement:
+        """The window, or the full reason it isn't there (which says nothing about the input)."""
+        __tracebackhide__ = True
+        try:
+            return self.resolve(timeout)
+        except _NOT_REACHED:
+            record.sensitive = secret
+            raise
+
     def press(self, keys: str, *, timeout: float | None = None, secret: bool = False) -> None:
         """Activate the window and press keys (``"Ctrl+S Enter"``) into whatever has focus in it."""
         __tracebackhide__ = True
         args = {"keys": keys}
         with self._window_step("press", args, secret=True) as rec:
-            element = self.resolve(timeout)
+            element = self._resolve_for_input(timeout, rec, secret)
             rec.sensitive = True
             rec.set_arguments(args, secret=secret)
             actions.press_in_window(element, keys)
@@ -1246,7 +1279,7 @@ class BoundWindow(_BoundBase):
         __tracebackhide__ = True
         args = {"text": text}
         with self._window_step("type", args, secret=True) as rec:
-            element = self.resolve(timeout)
+            element = self._resolve_for_input(timeout, rec, secret)
             rec.sensitive = True
             rec.set_arguments(args, secret=secret)
             actions.type_in_window(element, text)
@@ -1298,7 +1331,8 @@ class BoundControl(_BoundBase):
 
     def explain_relocation(self, exc: LocatorError) -> None:
         __tracebackhide__ = True
-        _explain_relocation(self, exc)
+        with runtime.same_window():
+            _explain_relocation(self, exc)
 
     def _derive(self, locator: Locator) -> Self:
         __tracebackhide__ = True
@@ -1493,6 +1527,8 @@ class BoundControl(_BoundBase):
         for attempt in range(2):
             deadline = time.monotonic() + self._timeout(timeout) if strict else None
             element = self._actionable(timeout)
+            if any(link.app_scope for link in self.locator.chain()):
+                actions.note_window_of(element)
             self._maybe_highlight(element)
             acted = effects.count()
             try:
@@ -2339,7 +2375,7 @@ class _TextEntry(_Valued):
 
             try:
                 rec.args["strategy"] = self.perform(timeout, enter)
-            except ActionError as error:
+            except WtkError as error:
                 reveal_unmet(rec, secret, classifier, error)
                 raise
 
@@ -2366,7 +2402,7 @@ class _TextEntry(_Valued):
 
             try:
                 self.perform(timeout, send)
-            except ActionError as error:
+            except WtkError as error:
                 reveal_unmet(rec, secret, classifier, error)
                 raise
 

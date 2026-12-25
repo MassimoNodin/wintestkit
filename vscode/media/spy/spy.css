@@ -345,6 +345,77 @@ summary {
 .search-box input::placeholder {
     color: var(--vscode-input-placeholderForeground, var(--muted));
 }
+.search-more {
+    align-self: flex-start;
+    max-width: calc(100% - 20px);
+    margin: -4px 10px 8px;
+    padding: 2px 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--vscode-textLink-foreground, #0066b8);
+    background: transparent;
+}
+.search-more:hover {
+    background: var(--vscode-toolbar-hoverBackground, #e6ebf2);
+}
+#found {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+}
+.found-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    padding: 0 11px 8px;
+}
+#found-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+#found-note {
+    padding: 0 11px 8px;
+}
+#found-list {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding: 0 0 12px;
+    overflow: auto;
+    list-style: none;
+}
+.found-row {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr);
+    gap: 1px 7px;
+    justify-content: stretch;
+    width: 100%;
+    padding: 5px 11px;
+    border-radius: 0;
+    text-align: left;
+    white-space: normal;
+    color: inherit;
+    background: transparent;
+}
+.found-row:hover {
+    background: var(--vscode-list-hoverBackground, #e6ebf2);
+}
+.found-row .control-icon {
+    grid-row: 1 / span 2;
+    margin-top: 1px;
+}
+.found-row > span:not(.control-icon) {
+    overflow-wrap: anywhere;
+}
+.found-name {
+    font-weight: 600;
+}
+.found-name > .muted {
+    font-weight: 400;
+}
 #tree-region {
     flex: 1;
     min-height: 0;

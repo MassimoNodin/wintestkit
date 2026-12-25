@@ -1,5 +1,6 @@
 """Tests for the pytest plugin, run with pytester and a fake application."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -598,3 +599,119 @@ def test_existing_app_is_attached_until_closed_then_fresh_app_is_owned(
     pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=3)
     assert steps.count("app.start") == 3
     assert fake_apps == ["close existing", "launch 1 FakeApp.exe", "close launched-1"]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [("--collect-only",), ("test_ui.py::test_nothing_by_this_name",), ("-k", "nothing_matches")],
+)
+def test_a_run_without_tests_keeps_the_last_report(
+    pytester: pytest.Pytester, fake_apps: list[str], arguments: tuple[str, ...]
+) -> None:
+    project(pytester, tests=TWO_TESTS)
+    pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=2)
+    report = pytester.path / "wtk-report"
+    evidence = report / "artifacts" / "kept.txt"
+    evidence.parent.mkdir(exist_ok=True)
+    evidence.write_text("kept", encoding="utf-8")
+    before = {path: path.read_bytes() for path in report.rglob("*") if path.is_file()}
+    result = pytester.runpytest("-p", "no:cacheprovider", *arguments)
+    assert {path: path.read_bytes() for path in report.rglob("*") if path.is_file()} == before
+    output = result.stdout.str()
+    assert "Report:" not in output
+    kept = "No test ran, so the report of the last run was kept." in output
+    assert kept is ("--collect-only" not in arguments)
+
+
+@pytest.mark.parametrize(
+    ("broken", "message", "line"),
+    [
+        ("import os\n\nfrom orders import page", "No module named 'orders'", 2),
+        ("import helper", "ZeroDivisionError: division by zero", 0),
+        ("import os\ndef test_x(:", "SyntaxError: invalid syntax", 1),
+    ],
+)
+def test_a_file_that_cannot_be_imported_is_reported_with_its_line(
+    pytester: pytest.Pytester, fake_apps: list[str], broken: str, message: str, line: int
+) -> None:
+    project(pytester, tests=TWO_TESTS)
+    pytester.makepyfile(helper="value = 1\n\nvalue / 0", test_broken=broken)
+    events = pytester.path / "events.jsonl"
+    result = pytester.runpytest(
+        "-p", "no:cacheprovider", f"--wtk-events={events}", "--continue-on-collection-errors"
+    )
+    # The tests of the other files still run.
+    result.assert_outcomes(passed=2, errors=1)
+    sent = [json.loads(each) for each in events.read_text(encoding="utf-8").splitlines()]
+    (error,) = next(event for event in sent if event["event"] == "collected")["errors"]
+    assert error["file"].endswith("/test_broken.py")
+    assert message in error["message"] and not error["message"].startswith("E ")
+    assert error["line"] == line
+
+
+def test_the_first_test_replaces_the_last_report(
+    pytester: pytest.Pytester, fake_apps: list[str]
+) -> None:
+    project(pytester, tests=TWO_TESTS)
+    old = pytester.path / "wtk-report" / "artifacts" / "old.txt"
+    old.parent.mkdir(parents=True)
+    old.write_text("old", encoding="utf-8")
+    result = pytester.runpytest("-p", "no:cacheprovider", "test_ui.py::test_one")
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines(["Report: *index.html"])
+    assert not old.exists()
+
+
+@pytest.mark.parametrize("scope", ["function", "session"])
+def test_a_failing_fixture_has_the_evidence_of_its_app(
+    pytester: pytest.Pytester,
+    fake_apps: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    scope: str,
+) -> None:
+    from wintestkit import artifacts
+
+    asked: list[Any] = []
+
+    def capture(app: Any, directory: Path, **_: Any) -> artifacts.ArtifactSet:
+        asked.append(app)
+        found = artifacts.ArtifactSet(directory)
+        if app is not None:
+            directory.mkdir(parents=True)
+            (directory / "window.webp").write_bytes(b"")
+            found.add_screenshot(directory / "window.webp")
+        return found
+
+    monkeypatch.setattr(artifacts, "capture_failure", capture)
+    own_app = (
+        """
+        class Own:
+            pass
+
+        @pytest.fixture(scope="session")
+        def app():
+            return Own()
+        """
+        if scope == "session"
+        else ""
+    )
+    project(pytester)
+    pytester.makepyfile(
+        test_ui=f"""
+        import pytest
+        {own_app}
+        @pytest.fixture
+        def signed_in(app):
+            raise RuntimeError("the sign-in failed")
+
+        def test_first(signed_in): pass
+        def test_second(signed_in): pass
+        def test_without_the_app():
+            assert False
+        """
+    )
+    result = pytester.runpytest("-p", "no:cacheprovider")
+    result.assert_outcomes(errors=2, failed=1)
+    assert [app is not None for app in asked] == [True, True, False]
+    # Nothing was saved for the last one, so no folder is named.
+    assert result.stdout.str().count("artifacts: ") == 2

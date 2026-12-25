@@ -116,6 +116,10 @@ class WindowNotFoundError(LocatorError):
     """No window matched the window locator."""
 
 
+class InvalidStateError(WtkError, ValueError):
+    """``wait_for`` was given a state that doesn't exist, so there is nothing to wait for."""
+
+
 class WaitTimeoutError(WtkError):
     """A wait condition did not hold before the timeout."""
 

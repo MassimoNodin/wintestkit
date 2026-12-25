@@ -278,6 +278,7 @@ _current_test: str | None = None
 _current_app: App | None = None
 _known_apps: weakref.WeakSet[App] = weakref.WeakSet()
 _seq = 0
+_window: UIAElement | None = None
 _inspector_registry: SessionRegistry | None = None
 _inspector_request_timeout: float | None = None
 _inspector_max_connections: int | None = None
@@ -552,10 +553,12 @@ def attach_on_launch(window: UIAElement, *, deadline: float) -> ProcessIdentity 
     A WinForms application is driven through UI Automation, so launching it never injects the
     agent; Spy attaches to it on demand. An attach that times out does not fail the launch: the
     application is running, and the first managed lookup tries to attach again.
+
+    ``backend: uia`` promises that the agent stays out of the application, so nothing attaches.
     """
     __tracebackhide__ = True
     config = get_config().inspector
-    if not config.enabled or config.attach != "on-launch":
+    if get_config().backend == "uia" or not config.enabled or config.attach != "on-launch":
         return None
     from wintestkit.errors import InspectorError
     from wintestkit.inspector import probe
@@ -740,23 +743,54 @@ def add_step_listener(fn: StepListener) -> Callable[[], None]:
 def begin_test(test_id: str) -> None:
     """Mark the start of a test and restart step numbering."""
     __tracebackhide__ = True
-    global _current_test, _seq
+    global _current_test, _seq, _window
     with _lock:
         _current_test = test_id
         _seq = 0
+        _window = None
 
 
 def end_test() -> None:
     __tracebackhide__ = True
-    global _current_test
+    global _current_test, _window
     with _lock:
         _current_test = None
+        _window = None
     managed = sys.modules.get("wintestkit.managed")
     if managed is not None:
         managed.release_test_objects()
     web = sys.modules.get("wintestkit.web")
     if web is not None:  # only a test that used WebView2 content has connections to close
         web.close_all()
+
+
+def note_window(window: UIAElement) -> None:
+    """Remember the window the test looks in, so its evidence shows that one."""
+    __tracebackhide__ = True
+    global _window
+    with _lock:
+        if _current_test is not None:
+            _window = window
+
+
+def window_in_use() -> UIAElement | None:
+    """The window the current test last looked in; it may have closed since."""
+    __tracebackhide__ = True
+    with _lock:
+        return _window
+
+
+@contextmanager
+def same_window() -> Generator[None]:
+    """Look in other windows (to explain a failure) without making them the one in use."""
+    __tracebackhide__ = True
+    global _window
+    before = window_in_use()
+    try:
+        yield
+    finally:
+        with _lock:
+            _window = before
 
 
 def set_current_app(app: App | None) -> None:
@@ -805,7 +839,7 @@ def current_test() -> str | None:
 def reset() -> None:
     """Forget configuration, listeners and the current test (for tests of WinTestKit itself)."""
     __tracebackhide__ = True
-    global _config, _current_test, _current_app, _seq
+    global _config, _current_test, _current_app, _seq, _window
     close_inspector_sessions()
     with _inspector_lock:
         _inspector_attached.clear()
@@ -815,6 +849,7 @@ def reset() -> None:
         _current_app = None
         _known_apps.clear()
         _seq = 0
+        _window = None
         _listeners.clear()
         _log_listeners.clear()
         _interaction_listeners.clear()

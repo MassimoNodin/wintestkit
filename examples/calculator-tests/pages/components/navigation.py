@@ -1,6 +1,6 @@
 """The navigation view: the hamburger button and the pane of modes it opens."""
 
-from wintestkit import Button, Element, ListItem, Page
+from wintestkit import BoundListItem, Button, Element, ListItem, Page
 
 
 class NavigationPane(Page):
@@ -15,15 +15,20 @@ class NavigationPane(Page):
 
     def open_standard(self) -> None:
         self._open_pane()
-        self.standard.select()
+        self._choose(self.standard)
 
     def open_scientific(self) -> None:
         self._open_pane()
-        self.scientific.select()
+        self._choose(self.scientific)
 
     def open_programmer(self) -> None:
         self._open_pane()
-        self.programmer.select()
+        self._choose(self.programmer)
+
+    def _choose(self, mode: BoundListItem) -> None:
+        """Choosing a mode closes the pane. Wait for that, or the next step finds it half closed."""
+        mode.select()
+        mode.wait_for("detached")
 
     def _open_pane(self) -> None:
         """The pane items only exist while the pane is open."""

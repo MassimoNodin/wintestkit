@@ -1183,6 +1183,32 @@ def test_disabled_target_failure_follows_its_classification(
         assert ("is disabled" in str(failure.value)) is not password
 
 
+@pytest.mark.parametrize("method", ["type", "press", "send_keys"])
+def test_a_control_that_is_not_there_is_reported_in_full(
+    page: MainPage, recorder: Recorder, runtime_setup: Any, method: str
+) -> None:
+    from wintestkit import finders
+
+    def act(**options: Any) -> None:
+        if method == "send_keys":
+            finders.send_keys(page.status, "PRIVATE", timeout=0, **options)
+        else:
+            getattr(page.status, method)("PRIVATE", timeout=0, **options)
+
+    message = "Couldn't find MainPage.status. Check its locator. (closest: Edit #Status2)"
+    recorder.error = ElementNotFoundError(Diagnostic("not_found", message, "x", "x", 0))
+    with pytest.raises(ElementNotFoundError, match="closest: Edit #Status2") as failure:
+        act()
+    record = runtime_setup[-1].to_dict()
+    assert record["error"]["type"] == "ElementNotFoundError"
+    assert record["error"]["diagnostic"]["locator"] == "x"
+    assert "PRIVATE" not in str(failure.value) and "PRIVATE" not in str(record)
+
+    recorder.error = ElementNotFoundError(Diagnostic("not_found", message, "x", "x", 0))
+    with pytest.raises(ActionError, match="details redacted"):
+        act(secret=True)
+
+
 def test_mouse_checked_state_and_unchanged_dialog(monkeypatch: pytest.MonkeyPatch) -> None:
     element = FakeElement("CheckBox", "Choice")
     state = [False]

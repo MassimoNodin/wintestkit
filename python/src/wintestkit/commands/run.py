@@ -35,7 +35,12 @@ def add_parser(subparsers: Any) -> None:
         help="run tests",
         description="Run the tests with pytest. Put raw pytest arguments after `--`.",
     )
-    parser.add_argument("tests", nargs="*", metavar="TESTS", help="test ids or paths")
+    parser.add_argument(
+        "tests",
+        nargs="*",
+        metavar="TESTS",
+        help="test ids or paths, or @FILE with one on each line",
+    )
     parser.add_argument("--launch", choices=("per-test", "attach"))
     parser.add_argument("--timeout", type=float, metavar="SECONDS")
     parser.add_argument("--app", metavar="PATH")
@@ -87,9 +92,21 @@ def build_pytest_args(args: argparse.Namespace) -> list[str]:
         argv.append("--lf")
     if os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"):
         argv += ["-p", "wintestkit.pytest_plugin"]  # the entry point will not load it
-    argv += list(args.tests)
-    argv += list(getattr(args, "pytest_args", []))
+    for value in (*args.tests, *getattr(args, "pytest_args", [])):
+        argv += _listed(value)
     return argv
+
+
+def _listed(value: str) -> list[str]:
+    """The arguments in ``@FILE``, one to a line, for a selection too long for a command line.
+
+    pytest reads such a file as well, but before Python 3.12 in the code page of the PC, which
+    breaks test ids with other characters.
+    """
+    path = Path(value[1:])
+    if not value.startswith("@") or not path.is_file():
+        return [value]
+    return [line for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
 def _check_environment(root: Path) -> bool:

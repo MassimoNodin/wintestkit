@@ -342,6 +342,12 @@ describe("extension scaffold", () => {
     } as unknown as vscode.ExtensionContext);
   });
 
+  const hidden = ["wintestkit.checkAfterFlow", "wintestkit.sweepProject"];
+
+  it("offers no command that can't be used yet", () => {
+    for (const command of hidden) expect(JSON.stringify(manifest)).not.toContain(command);
+  });
+
   it("activates, logs, and registers every contributed command and view", () => {
     expect(mocks.log.info).toHaveBeenCalledWith("WinTestKit activated");
     expect(manifest.contributes.commands.map((entry: { command: string }) => entry.command)).toEqual(expect.arrayContaining([
@@ -353,7 +359,8 @@ describe("extension scaffold", () => {
     ).toEqual(
       manifest.contributes.commands
         .map((command: { command: string }) => command.command)
-        .concat("wintestkit.launchAppStrict", "testing.clearTestResults")
+        // The last two are registered but not offered: nothing in the extension leads to them yet.
+        .concat("wintestkit.launchAppStrict", "testing.clearTestResults", ...hidden)
         .sort(),
     );
     expect(mocks.registerWebviewViewProvider).toHaveBeenCalledWith(
