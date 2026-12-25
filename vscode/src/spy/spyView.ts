@@ -31,13 +31,16 @@ import type {
   InspectParentBoxesNotification,
   InspectPropertiesResult,
   InspectRefreshResult,
+  InspectSearchResult,
   InspectShowParentsResult,
   NodeInfo,
+  SearchMatch,
   SpyHoverNotification,
   SpyOutOfScopeNotification,
   SpyPickedNotification,
   Suggestion,
 } from "../protocol/generated";
+import { searchWindow, searchWindows, windowsToSearch } from "./appSearch";
 import {
   DEFAULT_BASIC_PROPERTIES,
   MAX_BASIC_PROPERTIES,
@@ -232,6 +235,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private coveragePending = new Set<string>();
   private coverageWorker?: { generation: number; promise: Promise<void> };
   private taskId = 0;
+  /** Counts the searches of the app: only the newest one is shown. */
+  private search = 0;
+  /** What the newest search found, by node id. */
+  private readonly found = new Map<string, NodeInfo>();
   private connecting?: {
     root: string;
     scopeRevision: number;
@@ -1932,6 +1939,45 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (client === this.client && this.selectedNodeId === found.node.nodeId)
       this.loadSelectionDetails(client, found.node.nodeId, this.selection);
   }
+  /** Lists the objects of the app that match `text`, also those whose rows the tree hasn't loaded. */
+  private async searchApp({ text, processId }: Extract<SpyRequest, { type: "searchApp" }>): Promise<void> {
+    const search = ++this.search;
+    this.found.clear();
+    const { client } = await this.connect();
+    if (!client) return;
+    const isCurrent = () => !this.disposed && client === this.client && search === this.search;
+    const answer = (result: { matches: SearchMatch[]; complete: boolean; reason?: string }) => {
+      for (const { node } of result.matches) this.found.set(node.nodeId, node);
+      this.post({ type: "searchResults", text, ...result });
+    };
+    try {
+      const result = await this.loading("Searching the app", 1, async (phase) => {
+        const windows = windowsToSearch(await this.requestRoots(client), [...this.appPids, ...this.companionPids], processId);
+        if (!windows.length) return null;
+        return searchWindows(windows, (window) => phase(window.info.name || "Window", () => searchWindow({
+          request: (nodeId, inspector) => {
+            this.trace.rpc("inspect.search", nodeId);
+            return client.request<InspectSearchResult>("inspect.search", { nodeId, text, ...(inspector ? { tree: this.treeKind() } : {}) });
+          },
+          attach: async (nodeId, process) => await this.managedInspector?.attachTree(nodeId, process) ?? false,
+        }, window.nodeId)), isCurrent);
+      });
+      if (!isCurrent() || result === undefined) return;
+      answer(result ?? { matches: [], complete: false, reason: "Select the app to search in the tree first." });
+    } catch (error) {
+      if (!isCurrent()) return;
+      this.log.error("Search in the app: " + String(error));
+      answer({ matches: [], complete: false, reason: error instanceof RpcError && error.code === -32601
+        ? "Couldn't search the app. Update WinTestKit in this project's Python environment and try again."
+        : "Couldn't search the app. Make sure it is open, then try again." });
+    }
+  }
+  private async openFound(nodeId: string): Promise<void> {
+    const client = this.client, node = this.found.get(nodeId);
+    if (!client || !node) return;
+    await this.revealPicked(client, { node }, false);
+    if (client === this.client && this.selectedNodeId === nodeId) this.loadSelectionDetails(client, nodeId, this.selection);
+  }
   private sameScope(scopeRevision: number, revision: number): boolean {
     return scopeRevision === this.scopeRevision && revision === this.revision;
   }
@@ -2470,6 +2516,12 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       }
       return;
     }
+    if (message.type === "searchApp") {
+      // A long search must not hold up the messages behind this one, such as a newer search.
+      void this.searchApp(message);
+      return;
+    }
+    if (message.type === "openFound") return this.openFound(message.nodeId);
     if (message.type === "showTemplateParts") { await this.preferences.set("spy.showTemplateParts", message.enabled); return; }
     if (message.type === "showParentBoxes") { await this.preferences.set("spy.showParentBoxes", message.enabled); return; }
     if (message.type === "showPageBoxes") { await this.preferences.set("spy.showPageBoxes", message.enabled); return; }

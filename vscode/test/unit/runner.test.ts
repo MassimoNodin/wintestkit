@@ -55,13 +55,14 @@ describe("test subprocess runner", () => {
       "-k",
       "selected",
       "--",
+      "--continue-on-collection-errors",
       "tests/test.py::test_case[with space]",
     ]);
   });
   it.each([false, true])("keeps pytest arguments after the extension separator (recording %s)", (recording) => {
     const args = runArguments("url", ["node"], ["--timeout", "5", "--", "-k", "demo"], recording);
     expect(args).not.toContain("--highlight");
-    expect(args.slice(args.indexOf("--"))).toEqual(["--", "-k", "demo", "node"]);
+    expect(args.slice(args.indexOf("--"))).toEqual(["--", "--continue-on-collection-errors", "-k", "demo", "node"]);
     if (recording) expect(args.indexOf("retain-on-failure")).toBeLessThan(args.indexOf("--"));
   });
   it("enables backend replay retention for the recording profile", () => {

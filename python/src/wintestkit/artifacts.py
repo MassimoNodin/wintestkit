@@ -12,8 +12,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from wintestkit import runtime
+from wintestkit.errors import WtkError
+
 if TYPE_CHECKING:
     from wintestkit.app import App
+    from wintestkit.uia.element import UIAElement
 
 log = logging.getLogger("wintestkit.artifacts")
 
@@ -40,6 +44,13 @@ class ArtifactSet:
     tree_dump: Path | None = None
     tree_diff: Path | None = None
     objects_snapshot: Path | None = None
+    #: The title of the window in ``window.webp``.
+    window_title: str | None = None
+
+    @property
+    def saved(self) -> bool:
+        """Whether any file was captured."""
+        return bool(self.screenshots or self.tree_dump or self.objects_snapshot)
 
     def add_screenshot(self, path: Path) -> None:
         if path not in self.screenshots:
@@ -64,8 +75,50 @@ def relative_to_report(path: Path, report_dir: Path) -> str:
         return path.as_posix()
 
 
+def window_in_use() -> int | None:
+    """The top-level window the test last looked in; ``None`` when there is none or it closed.
+
+    A dialog is drawn on the window that owns it, so for a dialog this is its owner.
+    """
+    window = runtime.window_in_use()
+    if window is None:
+        return None
+    from wintestkit.uia import win32
+
+    try:
+        handle = window.native_window_handle
+        handle = win32.root_window(handle) if handle else 0
+        if not handle or not win32.IsWindow(handle) or not win32.IsWindowVisible(handle):
+            return None
+        seen = {handle}
+        while (
+            (owner := win32.window_owner(handle))
+            and owner not in seen
+            and win32.IsWindowVisible(owner)  # WPF gives some windows a hidden owner
+            and win32.window_pid(owner) == win32.window_pid(handle)
+        ):
+            seen.add(owner)
+            handle = owner
+    except (OSError, WtkError):
+        return None
+    return handle
+
+
+def evidence_window(app: App) -> UIAElement:
+    """The window that shows what a test did: the one it last looked in, else the main window."""
+    from wintestkit.uia import element
+
+    handle = window_in_use()
+    if handle is not None:
+        try:
+            return element.from_handle(handle)
+        except WtkError:
+            log.debug("the window in use closed", exc_info=True)
+    return app.main_window()
+
+
 def capture_step_screenshot(app: App | None, directory: Path, seq: int) -> Path | None:
-    """Screenshot of the application's main window and its open popups after step ``seq``.
+    """Screenshot of the window the step was in, with its open popups, after step ``seq``.
 
     Never raises.
     """
@@ -74,7 +127,7 @@ def capture_step_screenshot(app: App | None, directory: Path, seq: int) -> Path 
     try:
         from wintestkit.uia import screenshot
 
-        image = screenshot.capture_app_window(app.main_window().native_window_handle)
+        image = screenshot.capture_app_window(evidence_window(app).native_window_handle)
         if image is None:
             return None
         return screenshot.save(image, directory / "steps" / f"{seq}.webp")
@@ -88,6 +141,9 @@ def capture_failure(
 ) -> ArtifactSet:
     """Capture ``window.webp``, ``tree.txt`` and ``objects.json``, and optionally ``desktop.webp``.
 
+    The picture and the tree are of the window the test last looked in (see
+    :func:`evidence_window`).
+
     ``objects.json`` is the WPF object tree with the Spy's Basic-view rows, taken through the
     inspector sessions the test already has (none: no snapshot).
 
@@ -98,12 +154,13 @@ def capture_failure(
     window: Any = None
     if app is not None:
         try:
-            window = app.main_window()
+            window = evidence_window(app)
             from wintestkit.uia import screenshot
 
             image = screenshot.capture_app_window(window.native_window_handle)
             if image is not None:
                 artifacts.add_screenshot(screenshot.save(image, directory / "window.webp"))
+                artifacts.window_title = str(window.name or "") or None
         except Exception:
             log.warning("could not capture the window screenshot", exc_info=True)
     if screenshots_desktop:
@@ -151,7 +208,7 @@ def capture_tree_text(app: App | None) -> str | None:
         from wintestkit.engine import treedump
 
         text = treedump.dump(
-            app.main_window(),
+            evidence_window(app),
             max_depth=TREE_MAX_DEPTH,
             max_nodes=TREE_MAX_NODES,
             max_bytes=TREE_TEXT_MAX_BYTES,

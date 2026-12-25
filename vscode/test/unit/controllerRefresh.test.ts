@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type * as vscode from "vscode";
 import type { Project } from "../../src/server/serverManager";
+import type { TestSelection } from "../../src/testing/selection";
 import { EventMapper, type RunAction } from "../../src/testing/eventMapper";
 
 vi.mock("vscode", () => ({
@@ -55,9 +56,9 @@ describe("refresh during a runtime parameterized run", () => {
     const controller = Object.assign(Object.create(TestController.prototype), {
       metadata, items: new Map([[item.id, item]]), projects: {},
       lastMessages: new Map(), log: { error: vi.fn() },
-    }) as { runProject(project: Project, items: vscode.TestItem[], run: vscode.TestRun, token: vscode.CancellationToken, debug: boolean, recording: boolean): Promise<void> };
+    }) as { runProject(project: Project, selection: TestSelection, run: vscode.TestRun, token: vscode.CancellationToken, debug: boolean, recording: boolean): Promise<void> };
     const run = { skipped: vi.fn(), errored: vi.fn(), appendOutput: vi.fn() } as unknown as vscode.TestRun;
-    await controller.runProject(project, [item], run, { isCancellationRequested: false } as vscode.CancellationToken, debug, recording);
+    await controller.runProject(project, { items: [item], targets: [item] }, run, { isCancellationRequested: false } as vscode.CancellationToken, debug, recording);
     expect(saveExecutionSources).toHaveBeenCalled();
     expect(run.skipped).toHaveBeenCalledWith(item);
     expect(run.errored).not.toHaveBeenCalled();

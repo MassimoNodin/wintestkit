@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from fakes import FakeApp, FakeElement
 
-from wintestkit import Element
+from wintestkit import Button, Element
 from wintestkit.backends.element import WpfElement
 from wintestkit.engine import resolve as resolver
 from wintestkit.engine import suggest, wpf_resolve
@@ -57,6 +57,7 @@ def test_wpf_selection(monkeypatch: pytest.MonkeyPatch, mode: str, expected: str
     for index, node in enumerate((root, target, other, parent)):
         node.ref = SimpleNamespace(session_id="s", object_id=str(index), generation=1)
         node._process_id = 1  # the application's process
+        node._identity = {"control_type": "Button", "class_name": "Button"}
     info = FakeElement("Button", "Target").info()
     monkeypatch.setattr(WpfElement, "state", lambda self: SimpleNamespace(window_handle=1))
     monkeypatch.setattr(WpfElement, "info", lambda self: info)
@@ -98,13 +99,43 @@ def test_wpf_selection(monkeypatch: pytest.MonkeyPatch, mode: str, expected: str
     assert result.unique is (mode != "mismatch")
     if mode == "mismatch":
         assert result.match_count == 2
+    assert result.element_class == "Button"
     if result.helpers:
         helper = result.helpers[-1]
         assert (
             eval(
-                result.code, {"Element": Element, helper[0]: Element("AutomationId", "parent")}
+                result.code, {"Button": Button, helper[0]: Element("AutomationId", "parent")}
             ).locator()
             == result.locator
         )
     else:
-        assert eval(result.code, {"Element": Element})._own == result.locator
+        assert eval(result.code, {"Button": Button})._own == result.locator
+
+
+@pytest.mark.parametrize(
+    "control_type, class_name, patterns, expected",
+    [
+        ("Slider", "Slider", {"RangeValue"}, "Slider"),
+        ("Custom", "DatePicker", {"Value", "ExpandCollapse"}, "DatePicker"),
+        ("Group", "Expander", {"ExpandCollapse"}, "Expander"),
+        ("Button", "Button", {"Toggle"}, "ToggleButton"),
+        ("Menu", "Menu", set(), "Menu"),
+        ("CheckBox", "CheckBox", {"Toggle"}, "CheckBox"),
+        # A type whose own check would fail in a test stays a plain element.
+        ("CheckBox", "CheckBox", set(), "Element"),
+        ("Custom", "Border", set(), "Element"),
+    ],
+)
+def test_an_object_gets_the_class_that_can_do_its_actions(
+    monkeypatch: pytest.MonkeyPatch,
+    control_type: str,
+    class_name: str,
+    patterns: set[str],
+    expected: str,
+) -> None:
+    from wintestkit.uia import patterns as uia_patterns
+
+    node = object.__new__(WpfElement)
+    node._identity = {"control_type": control_type, "class_name": class_name}
+    monkeypatch.setattr(uia_patterns, "has_pattern", lambda element, name: name in patterns)
+    assert suggest._fitting_name(node) == expected

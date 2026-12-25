@@ -191,58 +191,16 @@ def _window_of(element: TargetElement) -> TargetElement | None:
 
 # -- which type an object is ----------------------------------------------------------------------
 
-_TYPES: Mapping[str, type[BoundControl]] = {
-    "Button": controls.BoundButton,
-    "CheckBox": controls.BoundCheckBox,
-    "ComboBox": controls.BoundComboBox,
-    "DataGrid": controls.BoundDataGrid,
-    # A tab, a tree node and a grid row are selected like a list item.
-    "DataItem": controls.BoundListItem,
-    "Edit": controls.BoundTextBox,
-    "Hyperlink": controls.BoundHyperlink,
-    "List": controls.BoundListBox,
-    "ListItem": controls.BoundListItem,
-    "Menu": controls.BoundMenu,
-    "MenuBar": controls.BoundMenu,
-    "ProgressBar": controls.BoundProgressBar,
-    "RadioButton": controls.BoundRadioButton,
-    "ScrollBar": controls.BoundScrollBar,
-    "Slider": controls.BoundSlider,
-    "StatusBar": controls.BoundStatusBar,
-    "Tab": controls.BoundTabControl,
-    "TabItem": controls.BoundListItem,
-    "Text": controls.BoundText,
-    "ToolBar": controls.BoundToolBar,
-    "Tree": controls.BoundTreeView,
-    "TreeItem": controls.BoundListItem,
-}
-
-_CONTEXT_MENU_CLASSES = ("ContextMenu", "#32768")
-
 
 def _type_name(bound: type[BoundControl]) -> str:
     return bound.__name__.removeprefix("Bound")
 
 
-def _candidate(element: TargetElement) -> type[BoundControl]:
-    """The typed control ``element`` looks like, before its own check."""
-    kind, cls = element.control_type, element.class_name
-    if "DatePicker" in cls and kind != "Edit":  # its text box is a DatePickerTextBox
-        return controls.BoundDatePicker
-    if kind == "Group" and cls.endswith("Expander"):
-        return controls.BoundExpander
-    if kind == "Button" and patterns.has_pattern(element, "Toggle"):
-        return controls.BoundToggleButton
-    if kind == "Menu" and cls in _CONTEXT_MENU_CLASSES:
-        return controls.BoundContextMenu
-    if kind == "Document" and "rich" in cls.lower():
-        return controls.BoundTextBox
-    return _TYPES.get(kind, BoundElement)
-
-
 def _type_of(element: TargetElement) -> type[BoundControl]:
     """The typed control a test would declare for ``element``; ``BoundElement`` for any other."""
-    bound = _candidate(element)
+    bound = controls.looks_like(element)
+    if bound is None:
+        return BoundElement
     try:
         _live(bound, element).check_type(element)
     except ElementTypeError:

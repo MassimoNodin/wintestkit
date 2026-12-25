@@ -542,11 +542,17 @@
       item.append(codicon(name === "passed" ? "pass" : "error"), el("span", "", label));
       return item;
     };
+    const unreadable = (files) => {
+      const item = el("span", "run-count failed");
+      item.append(codicon("error"), el("span", "", files + (files === 1 ? " file" : " files") + " couldn't be imported"));
+      return item;
+    };
     const text = el("span", "hint-text");
     text.append(
       el("span", "run-label", "Last run was " + when(run.at)),
       count("passed", run.passed, "passed"),
       count("failed", run.failed, "failed"),
+      ...(run.unreadable ? [unreadable(run.unreadable)] : []),
     );
     if (run.report) {
       const open = el("span", "run-report");

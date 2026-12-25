@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shlex
 import tomllib
@@ -10,6 +11,8 @@ from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path, PureWindowsPath
 from typing import Any, cast
+
+import yaml
 
 from wintestkit.commands import common
 from wintestkit.config import ensure_local_ignores, load_config
@@ -47,13 +50,66 @@ def skill_files(source: Traversable | None = None, prefix: str = "") -> dict[str
     return found
 
 
+# Starters that earlier versions wrote when the app wasn't known yet. Their test could only fail,
+# also after an app was chosen, so a copy nobody has edited is replaced.
+_UNUSABLE_STARTERS = {
+    "972eb18c99fce82262e10e2606876cfcf78fc4773446cfc0612c2c957fcbef66",
+    "41e0d0342f71ef397b7613904a426c1ab36d0717cd23ff363c953acf7671f764",
+}
+
+
+def _unusable_starter(path: Path) -> bool:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return hashlib.sha256(text.encode()).hexdigest() in _UNUSABLE_STARTERS
+
+
 def _write(path: Path, text: str, *, force: bool) -> None:
-    if path.exists() and not force:
+    exists = path.exists()
+    if exists and not force and not _unusable_starter(path):
         print(f"Skipped existing {path.name}")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
-    print(f"Created {path}")
+    print(f"{'Updated' if exists else 'Created'} {path}")
+
+
+def _save_app(path: Path, block: str) -> None:
+    """Add the application to the local settings, unless they already name one."""
+    settings: Any = yaml.safe_load(block)
+    if not path.exists():
+        _write(path, f"{_LOCAL_HEADER}{block}", force=False)
+        return
+    text = path.read_text(encoding="utf-8")
+    by_hand = f"Set the application in {path.name} yourself:\n{block}"
+    try:
+        saved: Any = yaml.safe_load(text) or {}
+    except yaml.YAMLError as error:
+        raise common.CommandError(
+            f"{path.name} has a syntax error, so wtk init cannot update it. "
+            "Fix the file and run it again.",
+            common.EXIT_USAGE,
+        ) from error
+    if isinstance(saved, dict) and "app" in saved:
+        app: Any = cast(dict[str, Any], saved)["app"]
+        current: Any = cast(dict[str, Any], app).get("path") if isinstance(app, dict) else None
+        if current == settings["app"]["path"]:
+            print(f"Skipped existing {path.name}")
+        else:
+            kept = f"its application ({current})" if current else "its app settings"
+            print(f"{path.name} keeps {kept}. To change it, edit app.path in that file.")
+        return
+    kept_lines = [line for line in text.splitlines() if line.strip() != "{}"]
+    updated = "\n".join([*kept_lines, block])
+    try:
+        valid = yaml.safe_load(updated) == {**saved, **settings}
+    except (TypeError, yaml.YAMLError):
+        valid = False
+    if not valid:
+        raise common.CommandError(
+            f"wtk init cannot add the application to {path.name}. {by_hand}", common.EXIT_USAGE
+        )
+    path.write_text(updated, encoding="utf-8")
+    print(f"Updated {path}")
 
 
 _AGENTS_START = "<!-- wintestkit:begin -->"
@@ -86,6 +142,9 @@ def _write_agents_pointer(path: Path, *, force: bool) -> None:
     if updated != original:
         path.write_bytes(updated)
         print(f"Updated {path}" if original else f"Created {path}")
+
+
+_LOCAL_HEADER = "# Machine-specific settings. Do not commit this file.\n"
 
 
 def _starter_process(root: Path, app_path: Path | None) -> str:
@@ -154,23 +213,18 @@ def run(args: argparse.Namespace) -> int:
     else:
         print("Skipped existing pyproject.toml configuration")
     process = _starter_process(root, app_path)
+    # Without a process the locator takes the window of whichever app is configured, so the
+    # starter also works when the app is chosen later.
     page = _template("main.py.tmpl").replace(
-        "__PROCESS__", json.dumps(process or "TODO: set your app process", ensure_ascii=False)
+        "__PROCESS__", f"process={json.dumps(process, ensure_ascii=False)}, " if process else ""
     )
-    note = (
-        ""
-        if process
-        else "    # TODO: set the process name of your app (for example Orders.exe).\n"
-    )
-    page = page.replace("__NOTE__", note)
-    smoke = _template("test_smoke.py.tmpl" if process else "test_smoke_todo.py.tmpl")
     for relative, content in {
         "pages/__init__.py": "",
         "pages/main.py": page,
         "flows/__init__.py": "",
         "flows/main.py": _template("flow_main.py.tmpl"),
         "tests/__init__.py": "",
-        "tests/test_smoke.py": smoke,
+        "tests/test_smoke.py": _template("test_smoke.py.tmpl"),
     }.items():
         _write(root / relative, content, force=args.force)
     for relative, text in skill_files().items():
@@ -190,23 +244,23 @@ def run(args: argparse.Namespace) -> int:
         "# Choose the backend automatically.\nbackend: auto\n",
         force=False,
     )
-    local = "# Machine-specific settings. Do not commit this file.\n" + (
-        "app:\n  path: " + json.dumps(app_path.as_posix(), ensure_ascii=False) + "\n"
-        if app_path
-        else "{}\n"
-    )
-    if app_path and args.args:
-        launch_args = [part.strip('"') for part in shlex.split(args.args, posix=False)]
-        local += "  args: " + json.dumps(launch_args, ensure_ascii=False) + "\n"
-    if args.app or "wintestkit" not in tool:
-        _write(root / "wintestkit.local.yaml", local, force=False)
+    local_path = root / "wintestkit.local.yaml"
+    if app_path:
+        block = "app:\n  path: " + json.dumps(app_path.as_posix(), ensure_ascii=False) + "\n"
+        if args.args:
+            launch_args = [part.strip('"') for part in shlex.split(args.args, posix=False)]
+            block += "  args: " + json.dumps(launch_args, ensure_ascii=False) + "\n"
+        _save_app(local_path, block)
+    elif "wintestkit" not in tool:
+        _write(local_path, f"{_LOCAL_HEADER}{{}}\n", force=False)
     if process or app_path:
         print(
             "\nNext: install wintestkit and pytest, then run wtk doctor and wtk run "
             "from the project directory."
         )
     else:
-        print("\nNext: install wintestkit and pytest, select your app in wintestkit.local.yaml and")
-        print("pages/main.py, then run wtk doctor and wtk run from the project directory.")
+        print("\nNext: install wintestkit and pytest, then select your app: run")
+        print("wtk init --app PATH here, or set app.path in wintestkit.local.yaml.")
+        print("Then run wtk doctor and wtk run from the project directory.")
     print("AI coding tools find the wintestkit-tests skill in .claude/skills/wintestkit-tests.")
     return common.EXIT_OK

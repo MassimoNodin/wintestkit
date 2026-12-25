@@ -20,8 +20,8 @@ generic actions; a
 | `scroll(clicks, x=None, y=None, horizontal=False)` | Turn the mouse wheel, one click at a time | every element |
 | `open_context_menu(mode=None)` | Open and return a context menu | every element |
 | `hover()` | Move the mouse over the element | every element |
-| `type(text, clear=True, keys=False)` | Enter text: set through the Value pattern when possible, otherwise typed on the keyboard. `clear=False` appends; `keys=True` always types key by key | `TextBox` |
-| `clear()` | Remove all text | `TextBox` |
+| `type(text, clear=True, keys=False)` | Enter text: set through the Value pattern when possible, otherwise typed on the keyboard. `clear=False` appends; `keys=True` always types key by key. A read-only control fails the action, unless `keys=True` | `TextBox` |
+| `clear()` | Remove all text; fails on a read-only control | `TextBox` |
 | `press(keys)` | Focus the element and press keys: `"Enter"`, `"Ctrl+S"`, `"Ctrl+A Delete"` (combos separated by spaces) | `TextBox` |
 | `select(item)` | Select by name, 0-based index or compiled regex; combo boxes open and close; trees also accept paths | `ComboBox`, `ListBox`, `DataGrid`, `TreeView`, `TabControl` |
 | `select(items, add=False)` / `deselect(item)` / `clear_selection()` | Select several or remove selections | `ListBox`, `DataGrid` |

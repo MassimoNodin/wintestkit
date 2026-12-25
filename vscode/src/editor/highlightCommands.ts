@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
 import type { Preferences } from "../preferences";
 import { plainFailure } from "../plainFailure";
+import { movedElement, movedMessage } from "./movedElement";
+import { MOVE_RELOCATION_COMMAND } from "./relocationActions";
 import type { Projects } from "../projects";
 import { normalizedPath } from "../projects";
 import { pageCheckTimeoutMs } from "./checkTimeout";
@@ -174,6 +176,33 @@ export class HighlightCommands implements vscode.Disposable {
       throw error;
     }
   }
+  /** Says what went wrong with the next step as a button; a moved element says where it is now. */
+  private async offerUnresolved(
+    qualname: string,
+    result: Pick<CheckResult, "status" | "diagnostic">,
+    project: Project,
+  ): Promise<void> {
+    const moved = movedElement(result);
+    const move = "Move It There", show = "Show in Spy", open = "Open Spy", details = "Details";
+    const choice = moved
+      ? await vscode.window.showWarningMessage(
+        movedMessage(qualname, moved),
+        ...(moved.page && moved.move ? [move] : []),
+        show,
+        details,
+      )
+      : await vscode.window.showWarningMessage(
+        unresolvedMessage(qualname, result.status, await configuredApp(project.root)),
+        open,
+        details,
+      );
+    if (choice === move)
+      await vscode.commands.executeCommand(MOVE_RELOCATION_COMMAND, { move: moved?.move, page: moved?.page });
+    else if (choice === show)
+      await vscode.commands.executeCommand("wintestkit.spy.revealRelocation", moved?.path);
+    else if (choice === open) await vscode.commands.executeCommand("wintestkit.spy.focus");
+    else if (choice === details) this.log.show();
+  }
   private async highlight(input?: ElementTarget): Promise<void> {
     const target = this.target(input);
     if (!target) return;
@@ -233,16 +262,7 @@ export class HighlightCommands implements vscode.Disposable {
         );
       else {
         this.log.info(result.diagnostic ? formatDiagnostic(result.diagnostic) : (result.message ?? "Element resolution failed"));
-        const choice = await vscode.window.showWarningMessage(
-          unresolvedMessage(target.qualname, result.status, await configuredApp(project.root)),
-          "Open Spy",
-          "Details",
-        );
-        if (choice === "Details") {
-          this.log.show();
-        }
-        if (choice === "Open Spy")
-          await vscode.commands.executeCommand("wintestkit.spy.focus");
+        await this.offerUnresolved(target.qualname, result, project);
       }
     } catch (error) {
       const result = {
@@ -296,13 +316,7 @@ export class HighlightCommands implements vscode.Disposable {
         vscode.window.setStatusBarMessage("$(check) Check: Found " + target.qualname, 5000);
       } else {
         this.log.info(checked.diagnostic ? formatDiagnostic(checked.diagnostic) : (checked.message ?? checked.status));
-        const choice = await vscode.window.showWarningMessage(
-          unresolvedMessage(target.qualname, checked.status, await configuredApp(project.root)), "Open Spy", "Details",
-        );
-        if (choice === "Open Spy") await vscode.commands.executeCommand("wintestkit.spy.focus");
-        if (choice === "Details") {
-          this.log.show();
-        }
+        await this.offerUnresolved(target.qualname, checked, project);
       }
     } catch (error) {
       const result = {

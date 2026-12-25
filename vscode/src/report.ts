@@ -14,17 +14,19 @@ export function resultsFile(report: string): string {
   return path.join(path.dirname(report), "results.json");
 }
 
-/** The last report that still has saved results, else the project's default report location. */
-export function reportPath(
-  last: string | undefined,
-  reportDir: string | undefined,
-  root: string,
-  exists: (file: string) => boolean = existsSync,
-): string | undefined {
-  if (last && exists(resultsFile(last))) return last;
-  if (!reportDir) return undefined;
-  const candidate = path.resolve(root, reportDir, "index.html");
-  return exists(resultsFile(candidate)) ? candidate : undefined;
+/** The report whose results were saved last, wherever its run was started. */
+export async function newestReport(
+  files: readonly (string | undefined)[],
+  modified: (file: string) => Promise<number | undefined> = async (file) =>
+    stat(file).then((info) => info.mtimeMs, () => undefined),
+): Promise<string | undefined> {
+  let newest: { file: string; at: number } | undefined;
+  for (const file of new Set(files)) {
+    if (!file) continue;
+    const at = await modified(resultsFile(file));
+    if (at !== undefined && (!newest || at > newest.at)) newest = { file, at };
+  }
+  return newest?.file;
 }
 
 export type ReportTheme = "light" | "dark";
@@ -136,6 +138,11 @@ export async function openReportArtifact(
   }
 }
 
+/** `1 file couldn't be imported`. */
+export function unreadableText(files: number): string {
+  return `${files} ${files === 1 ? "file" : "files"} couldn't be imported`;
+}
+
 export function failureMessage(failed: number): string {
   return `${failed} ${failed === 1 ? "test" : "tests"} failed.`;
 }
@@ -143,6 +150,8 @@ export function failureMessage(failed: number): string {
 export interface LastRunSummary {
   passed: number;
   failed: number;
+  /** Test files that couldn't be imported, so none of their tests ran. */
+  unreadable?: number;
   report?: string;
   at: number;
   /** The run that produced it, so clearing that run's results clears the notice. */
@@ -214,9 +223,16 @@ export class Reports {
     this.summaries.set(key, { ...summary, dismissed: true });
     this.listeners.forEach((listener) => listener());
   }
-  record(project: Project, file: string | undefined, failed: number, passed = 0, run?: string): void {
+  record(
+    project: Project,
+    file: string | undefined,
+    failed: number,
+    passed = 0,
+    run?: string,
+    unreadable = 0,
+  ): void {
     const key = project.root.toString();
-    const summary = { passed, failed, report: file, at: Date.now(), run };
+    const summary = { passed, failed, ...(unreadable ? { unreadable } : {}), report: file, at: Date.now(), run };
     this.summaries.set(key, summary);
     this.listeners.forEach((listener) => listener());
     if (file) {
@@ -388,11 +404,14 @@ export class Reports {
       const projects = Object.values(run.projects);
       const failed = projects.reduce((sum, p) => sum + (p.failed ?? 0), 0);
       const passed = projects.reduce((sum, p) => sum + (p.passed ?? 0), 0);
+      const unreadable = projects.reduce((sum, p) => sum + (p.unreadable ?? 0), 0);
       return {
-        label: `$(${failed ? "error" : "pass"}) ${new Date(run.at).toLocaleString()}`,
-        description: failed
-          ? `${failed} failed · ${passed} passed`
-          : `${passed} passed`,
+        label: `$(${failed || unreadable ? "error" : "pass"}) ${new Date(run.at).toLocaleString()}`,
+        description: [
+          ...(unreadable ? [unreadableText(unreadable)] : []),
+          ...(failed ? [`${failed} failed`] : []),
+          `${passed} passed`,
+        ].join(" · "),
         detail: projects.map((p) => p.label).join(", "),
         run,
       };
@@ -436,21 +455,24 @@ export class Reports {
     if (choice === openIt) await vscode.env.openExternal(target);
   }
 
+  /**
+   * The newest report of a project: from this window, from a stored run of an earlier one, or from a
+   * run in a terminal, which writes to the report folder itself.
+   */
   private async locate(project: Project | undefined): Promise<string | undefined> {
     const key = project?.root.toString();
-    let reportDir: string | undefined;
-    if (project && !(key && this.last.has(key))) {
-      try {
-        reportDir = (await this.servers.get(project)).initialized.config
-          .reportDir;
-      } catch (error) {
-        this.log.warn(`Cannot read the report directory: ${String(error)}`);
-      }
+    const stored = this.history.list().flatMap((run) =>
+      (key ? [run.projects[key]] : Object.values(run.projects))
+        .flatMap((entry) => (entry ? [path.join(entry.dir, "index.html")] : [])));
+    if (!project || !key) return newestReport([this.latest, ...stored]);
+    let terminal: string | undefined;
+    try {
+      const { reportDir } = (await this.servers.get(project)).initialized.config;
+      if (reportDir) terminal = path.resolve(project.root.fsPath, reportDir, "index.html");
+    } catch (error) {
+      this.log.warn(`Cannot read the report directory: ${String(error)}`);
     }
-    const summary = project && this.lastRun(project);
-    return project
-      ? reportPath(summary?.report ?? (key && this.last.get(key)), reportDir, project.root.fsPath)
-      : this.latest;
+    return newestReport([this.lastRun(project)?.report, this.last.get(key), ...stored, terminal]);
   }
 
   async open(project: Project | undefined): Promise<void> {

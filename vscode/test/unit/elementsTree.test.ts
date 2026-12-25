@@ -507,6 +507,18 @@ describe("navigation view", () => {
       checks.set({ project, page, element: page.elements[index], result: { qualname: page.elements[index].qualname, status, durationMs: 1 } } as unknown as Parameters<typeof checks.set>[0]);
     return { pages, store, discovery: { ...result, pages } as unknown as DiscoveryResult };
   }
+  it("says on the row of an element which page's window has it now", async () => {
+    const { pages, discovery } = manyPages(1);
+    const { tree, checks } = createTree(hostFor(), { result: discovery });
+    resolve(tree);
+    for (const folder of tree.getChildren()) if (folder.kind === "folder") tree.handleMessage({ type: "toggle", id: folder.id });
+    tree.handleMessage({ type: "search", query: "ok" });
+    checks.set({ project, page: pages[0], element: pages[0].elements[0], result: {
+      qualname: "A0.ok", status: "not_found", durationMs: 1,
+      diagnostic: { relocations: [{ window: "Controls", path: "p", page: { name: "ControlsPage", file: "c.py", line: 3 } }] },
+    } } as unknown as Parameters<typeof checks.set>[0]);
+    await vi.waitFor(() => expect((mocks.posted.at(-1) as { html: string }).html).toContain('<span class="checked" data-failed="true" aria-hidden="true">Found in ControlsPage</span>'));
+  });
   it("keeps a page's words current while the tree itself is reused", async () => {
     const { pages, store, discovery } = manyPages(1);
     let answered = () => {};

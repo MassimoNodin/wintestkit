@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 import type { Project } from "../server/serverManager";
 import { launchArguments, type RunMode } from "./runMode";
+import { CONTINUE_WITHOUT_BROKEN_FILES } from "./runner";
 
 /** The user's run settings, which a debug run honours like a normal one. */
 export interface DebugRunOptions {
@@ -37,6 +38,7 @@ export function debugConfiguration(
       ...launchArguments(options.mode, extraArgs),
       ...runArgs,
       "--",
+      CONTINUE_WITHOUT_BROKEN_FILES,
       ...pytestArgs,
       ...nodeids,
     ],

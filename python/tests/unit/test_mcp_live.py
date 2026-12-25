@@ -66,7 +66,9 @@ def test_live_tools_and_reference_lifetime(tmp_path: Path, monkeypatch: pytest.M
                     "validate_locator",
                     "list_open_pages",
                 } <= names
-                found = await session.call_tool("find_controls", {"automationId": "save"})
+                found = await session.call_tool(
+                    "find_controls", {"automationId": "save", "detail": "full"}
+                )
                 assert found.structured_content is not None
                 node = found.structured_content["results"][0]
                 for ref in (node["ref"], node["sessionRef"]):
@@ -263,7 +265,7 @@ def test_timeout_discards_late_result_and_worker_recovers(tmp_path: Path) -> Non
                 assert result.structured_content is not None
                 assert result.structured_content["error"]["code"] == "timeout"
                 await anyio.sleep(0.25)
-                result = await session.call_tool("inspect_window", {})
+                result = await session.call_tool("inspect_window", {"detail": "full"})
                 assert result.structured_content is not None
                 assert result.structured_content["results"][0]["name"] == "Orders"
             group.cancel_scope.cancel()
@@ -355,7 +357,7 @@ def test_cancelled_client_does_not_publish_late_result(tmp_path: Path) -> None:
                     await session.call_tool("inspect_window", {})
                 assert scope.cancel_called
                 await anyio.sleep(0.25)
-                result = await session.call_tool("inspect_window", {})
+                result = await session.call_tool("inspect_window", {"detail": "full"})
                 assert result.structured_content is not None
                 assert result.structured_content["results"][0]["name"] == "Orders"
             group.cancel_scope.cancel()
@@ -384,12 +386,14 @@ def test_managed_peerless_references(tmp_path: Path, monkeypatch: pytest.MonkeyP
             group.start_soon(server.run, *streams, server.create_initialization_options())
             async with ClientSession(*client) as session:
                 await session.initialize()
-                result = await session.call_tool("inspect_window", {"backend": "wpf"})
+                result = await session.call_tool(
+                    "inspect_window", {"backend": "wpf", "detail": "full"}
+                )
                 assert result.structured_content is not None
                 nodes = result.structured_content["results"]
                 assert nodes and nodes[0]["peerless"]
                 found = await session.call_tool(
-                    "find_controls", {"backend": "wpf", "search": "saveButton"}
+                    "find_controls", {"backend": "wpf", "search": "saveButton", "detail": "full"}
                 )
                 assert found.structured_content is not None
                 node = found.structured_content["results"][0]
@@ -452,7 +456,7 @@ def test_flow_once_invalidates_existing_references(
             group.start_soon(server.run, *streams, server.create_initialization_options())
             async with ClientSession(*client) as session:
                 await session.initialize()
-                found = await session.call_tool("inspect_window", {})
+                found = await session.call_tool("inspect_window", {"detail": "full"})
                 assert found.structured_content is not None
                 ref = found.structured_content["results"][0]["sessionRef"]
                 invalid = await session.call_tool(

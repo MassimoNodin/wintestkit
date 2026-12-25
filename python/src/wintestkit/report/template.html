@@ -738,7 +738,7 @@ const TESTS=(Array.isArray(DATA.tests)?DATA.tests:[]).map((raw,index)=>{
   return {...raw,id:raw.id||'test-'+index,index,file:(raw.id?.split('::')[0]||raw.file||'Unknown file').replace(/\\/g,'/'),status:status(raw.outcome),dur:Number(raw.duration)||0,
     line:Number(raw.line||0)+1,name:raw.name||raw.id||'Unnamed test',steps,error,diagnostic,summary,failIdx,frames,hasReplay:frames.length>0,
     acts:steps.flatMap(step=>step.acts).sort((a,b)=>a.at-b.at),
-    failureShot:raw.screenshots?.[0]||failed?.screenshot||null,skip:text(raw.message)||'No skip reason was recorded.',entries,homeless,
+    failureShot:raw.screenshots?.[0]||failed?.screenshot||null,windowTitle:text(raw.windowTitle),skip:text(raw.message)||'No skip reason was recorded.',entries,homeless,
     warnings:entries.filter(entry=>entry.level==='warning').length,errors:entries.filter(entry=>entry.level==='error').length,
     audits:steps.flatMap(step=>(step.audits||[]).map(audit=>({audit,step:step.i}))),
     out:Object.fromEntries(['stdout','stderr','log'].map(key=>[key,text(key==='log'?(raw.capturedLog||(!Array.isArray(raw.log)?raw.log:'')):raw[key]).replace(/\r\n/g,'\n').replace(/\n$/,'').split('\n').filter((line,i,all)=>line||all.length>1)]))};
@@ -1001,7 +1001,7 @@ function summaryTab(test,step,body){
           matches?el('span',{class:'links'},el('button',{class:'link',type:'button',onclick:()=>setTab('matches')},'Compare them')):null));continue}
       rows.push(el('dt',{text:label}),el('dd',{},factValue(label,value)))}
     auditRows(step,rows);
-    const facts=el('dl',{class:'facts'},...rows),shot=shotFigure(test,step,test.failureShot||step.screenshot||step.shot,'Screen when it failed');
+    const facts=el('dl',{class:'facts'},...rows),shot=shotFigure(test,step,test.failureShot||step.screenshot||step.shot,test.windowTitle?`“${test.windowTitle}” when it failed`:'Screen when it failed');
     body.append(shot?el('div',{class:'sum2'},facts,shot):facts);
     if(summary.full!==summary.headline)body.append(el('details',{class:'full'},el('summary',{text:'Full error message'}),el('pre',{text:summary.full})));
     return}

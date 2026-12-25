@@ -254,6 +254,29 @@ describe("editor highlight commands", () => {
     );
     expect(mocks.show).toHaveBeenCalledOnce();
   });
+  describe("an element that is now in another window", () => {
+    const page = { name: "ControlsPage", file: "pages/controls.py", line: 3 };
+    const move = { kind: "element", attribute: "save", owner: "Main", file: target.file, line: 7, endLine: 7 };
+    const moved = (more: object = { page }) => ({
+      status: "not_found", durationMs: 1,
+      diagnostic: { ...diagnostic, kind: "not_found", relocations: [{ kind: "element", target: "Button", window: "Controls", path: "tree/path", ...more }], move },
+    });
+    it.each(["highlightElement", "checkElement"])("is offered to be moved after %s", async (command) => {
+      mocks.request.mockResolvedValue(moved());
+      mocks.warning.mockResolvedValue("Move It There");
+      await mocks.commands.get("wintestkit." + command)?.(target);
+      expect(mocks.warning).toHaveBeenCalledExactlyOnceWith(`${target.qualname} is now in ControlsPage.`, "Move It There", "Show in Spy", "Details");
+      expect(mocks.executeCommand).toHaveBeenCalledWith("wintestkit.moveRelocation", { move, page });
+    });
+    it("can be shown where it is", async () => {
+      mocks.request.mockResolvedValue(moved({}));
+      mocks.warning.mockResolvedValue("Show in Spy");
+      await mocks.commands.get("wintestkit.highlightElement")?.(target);
+      // No page describes that window, so there is nowhere to move the line to.
+      expect(mocks.warning).toHaveBeenCalledExactlyOnceWith(`${target.qualname} is now in another window: Controls.`, "Show in Spy", "Details");
+      expect(mocks.executeCommand).toHaveBeenCalledWith("wintestkit.spy.revealRelocation", "tree/path");
+    });
+  });
   it("checks a single declaration without flashing", async () => {
     mocks.request.mockResolvedValue({ status: "found", durationMs: 1 });
     await mocks.commands.get("wintestkit.checkElement")?.(target);

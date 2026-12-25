@@ -26,20 +26,18 @@ class WindowSelectedError(WtkError):
     """The selected element is a top-level window, which has no element locator."""
 
 
-# The typed element (wintestkit.controls) declared for a control type; any other stays ``Element``.
-TYPED_ELEMENT_FOR_CONTROL = {
-    "Button": "Button",
-    "CheckBox": "CheckBox",
-    "ComboBox": "ComboBox",
-    "DataGrid": "DataGrid",
-    "Edit": "TextBox",
-    "List": "ListBox",
-    "ListItem": "ListItem",
-    "RadioButton": "RadioButton",
-    "Tab": "TabControl",
-    "Text": "Text",
-    "Tree": "TreeView",
-}
+def _typed_name(element: TargetElement) -> str:
+    """The typed element (``Slider``, ``TextBox``) to declare, or ``Element`` when none fits."""
+    from wintestkit import controls
+
+    bound = controls.looks_like(element)
+    return bound.__name__.removeprefix("Bound") if bound is not None else "Element"
+
+
+def _fitting_name(element: TargetElement) -> str:
+    """``_typed_name``, or ``Element`` when the typed declaration would fail its check in a test."""
+    name = _typed_name(element)
+    return name if name == "Element" or _fits_type(name, element) else "Element"
 
 
 @dataclass(frozen=True)
@@ -298,7 +296,7 @@ def _stable_locator(
     element: UIAElement, top: UIAElement, helper_depth: int, private: bool = False
 ) -> tuple[str, Locator, tuple[tuple[str, str, Locator], ...]] | None:
     """``private`` keeps the element's own name (not its ancestors') out of the locator."""
-    typed = helper_depth == 0 and element.control_type in TYPED_ELEMENT_FOR_CONTROL
+    typed = helper_depth == 0 and _typed_name(element) != "Element"
     candidate = _unique_candidate(element, top, typed, private)
     if candidate is not None:
         return candidate[0], candidate[1], ()
@@ -449,6 +447,7 @@ def _suggest_wpf(
         raise WtkError("Couldn't find the element's window. Select it again.")
     top = _top_window(from_handle(hwnd), owner)
     window = _window_locator(top, owner, process)
+    element_class = _fitting_name(element)
 
     @query_budget()
     def build() -> Suggestion:
@@ -495,13 +494,14 @@ def _suggest_wpf(
             name = _own_name(element.info(), private, locator)
             return Suggestion(
                 locator,
-                render_element_code(locator, helpers[-1][0] if helpers else None),
+                render_element_code(locator, helpers[-1][0] if helpers else None, element_class),
                 name,
                 helpers,
                 unique,
                 matches,
                 strategy,
                 (render_window_code(window), window),
+                element_class=element_class,
                 verified=unique,
             )
 
@@ -606,9 +606,7 @@ def suggest_locator(
         locator = replace(base, index=position, within=helpers[-1][2] if helpers else None)
         strategy = "index"
     within_name = helpers[-1][0] if helpers else None
-    element_class = TYPED_ELEMENT_FOR_CONTROL.get(el.control_type, "Element")
-    if verify and element_class != "Element" and not _fits_type(element_class, el):
-        element_class = "Element"  # the typed declaration would fail its check in a test
+    element_class = _fitting_name(el) if verify else _typed_name(el)
     verified: bool | None = None
     found_count: int | None = None
     if verify and owner is not None:
@@ -653,9 +651,7 @@ def suggest_within(
         if position is None:
             return None
         strategy, locator, helpers = "index", replace(base, index=position), ()
-    element_class = TYPED_ELEMENT_FOR_CONTROL.get(el.control_type, "Element")
-    if element_class != "Element" and not _fits_type(element_class, el):
-        element_class = "Element"
+    element_class = _fitting_name(el)
     return Suggestion(
         locator,
         render_element_code(locator, helpers[-1][0] if helpers else None, element_class),
@@ -677,13 +673,17 @@ def _wpf_within(element: WpfElement, scope: TargetElement, private: bool) -> Sug
         root = scope if isinstance(scope, WpfElement) else route(uia_of(scope), force=True)
         if not isinstance(root, WpfElement):
             return None
+        element_class = _fitting_name(element)
         candidates = _wpf_candidates(element)
         if private:
             candidates = [(strategy, replace(loc, name=None)) for strategy, loc in candidates]
 
         def described(strategy: str, locator: Locator) -> Suggestion:
             name = _own_name(element.info(), private, locator)
-            return Suggestion(locator, render_element_code(locator), name, (), True, 1, strategy)
+            code = render_element_code(locator, None, element_class)
+            return Suggestion(
+                locator, code, name, (), True, 1, strategy, element_class=element_class
+            )
 
         for strategy, locator in candidates:
             found = query(root, locator)
@@ -700,7 +700,7 @@ def _wpf_within(element: WpfElement, scope: TargetElement, private: bool) -> Sug
     return build()
 
 
-def _fits_type(element_class: str, element: UIAElement) -> bool:
+def _fits_type(element_class: str, element: TargetElement) -> bool:
     """Whether the control passes the check a typed declaration makes on every resolution."""
     from wintestkit import controls
     from wintestkit.uia import patterns
@@ -765,7 +765,6 @@ def unsupported_reason(element: TargetElement) -> str | None:
 _RESERVED_ATTRIBUTES = frozenset(
     {"window", "root", "app", "check", "declared", "elements", "children", "bound_at"}
 )
-_KNOWN_CLASSES = frozenset({*TYPED_ELEMENT_FOR_CONTROL.values(), "Element", "Window"})
 
 
 def page_attribute_name(suggestion: Suggestion) -> str:
@@ -774,11 +773,17 @@ def page_attribute_name(suggestion: Suggestion) -> str:
     return name + "_control" if name in _RESERVED_ATTRIBUTES else name
 
 
+def _classes_in(*code: str) -> set[str]:
+    """The names of wintestkit's element classes that the generated code uses."""
+    from wintestkit import controls
+
+    known = {*controls.__all__, "Element", "Window"}
+    return {name for text in code for name in re.findall(r"\b([A-Z][A-Za-z]+)\(", text)} & known
+
+
 def required_imports(*code: str) -> list[str]:
     """The import lines the given pieces of generated code need."""
-    used = {
-        name for text in code for name in re.findall(r"\b([A-Z][A-Za-z]+)\(", text)
-    } & _KNOWN_CLASSES
+    used = _classes_in(*code)
     lines: list[str] = []
     if any("re." in text for text in code):
         lines.append("import re")
@@ -806,11 +811,7 @@ def render_page_module(suggestion: Suggestion, class_name: str = "SuggestedPage"
         code.append(window_code)
     imports = required_imports(*code)
     imports = [line for line in imports if not line.startswith("from wintestkit")]
-    classes = sorted(
-        {name for text in code for name in re.findall(r"\b([A-Z][A-Za-z]+)\(", text)}
-        & _KNOWN_CLASSES
-        | {"Page"}
-    )
+    classes = sorted(_classes_in(*code) | {"Page"})
     imports.append("from wintestkit import " + ", ".join(classes))
     body: list[str] = []
     if window_code is not None:

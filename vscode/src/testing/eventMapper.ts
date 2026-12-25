@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import type { CollectedTest, RunEvent } from "../protocol/generated";
 
 export type TestEnd = Extract<RunEvent, { event: "test_end" }>;
@@ -10,9 +11,23 @@ export type RunAction =
       duration?: number;
       end?: TestEnd;
       message?: string;
+      /** The line of a file that can't be imported, counted from 0. */
+      line?: number;
     }
   | { kind: "output"; id?: string; text: string }
-  | { kind: "report"; path?: string; failed: number; passed: number };
+  | { kind: "report"; path?: string; failed: number; passed: number; unreadable: number };
+
+/** A test file that pytest couldn't import, so none of its tests ran. */
+export interface UnreadableFile {
+  file: string;
+  message: string;
+  line?: number;
+}
+
+/** `tests/test_orders.py can't be imported: No module named 'pages'`. */
+function importMessage(id: string, message: string): string {
+  return `${id} can't be imported: ${message.replace(/^(?:ModuleNotFoundError|ImportError): /, "")}`;
+}
 
 export function terminalText(text: string): string {
   return text.replace(/\r?\n/g, "\r\n");
@@ -23,8 +38,12 @@ function logPrefix(level: "info" | "warning" | "error"): string {
 export class EventMapper {
   private readonly pending = new Set<string>();
   private readonly known = new Set<string>();
+  readonly unreadable: UnreadableFile[] = [];
+  /** Whether a test ran, whatever its outcome. */
+  ran = false;
   ended = false;
-  constructor(ids: string[] = []) {
+  /** `targets` are the IDs pytest was given: a file there stands for all of its tests. */
+  constructor(ids: string[] = [], private readonly root = "", private readonly targets: readonly string[] = []) {
     ids.forEach((id) => {
       this.pending.add(id);
       this.known.add(id);
@@ -49,12 +68,7 @@ export class EventMapper {
           this.pending.add(test.id);
           actions.push({ kind: "enqueue", id: test.id });
         }
-        for (const error of event.errors)
-          actions.push({
-            kind: "errored",
-            id: error.file,
-            message: error.message,
-          });
+        for (const error of event.errors) this.unreadableFile(error, actions);
         break;
       case "test_start":
         this.ensure(event.id, actions);
@@ -88,6 +102,7 @@ export class EventMapper {
       case "test_end":
         this.ensure(event.id, actions);
         this.pending.delete(event.id);
+        this.ran = true;
         actions.push({
           kind: event.outcome === "error" ? "errored" : event.outcome,
           id: event.id,
@@ -99,8 +114,9 @@ export class EventMapper {
         this.ended = true;
         for (const id of this.pending)
           actions.push({
+            // A file that can't be imported explains why the others didn't run.
             kind:
-              event.exitCode === 0 || event.exitCode === 1
+              event.exitCode === 0 || event.exitCode === 1 || this.unreadable.length
                 ? "skipped"
                 : "errored",
             id,
@@ -111,10 +127,34 @@ export class EventMapper {
           });
         this.pending.clear();
         const failed = event.summary.failed + event.summary.errors;
-        actions.push({ kind: "report", path: event.reportPath, failed, passed: event.summary.passed });
+        actions.push({
+          kind: "report",
+          path: event.reportPath,
+          failed,
+          passed: event.summary.passed,
+          unreadable: this.unreadable.length,
+        });
         break;
     }
     return actions;
+  }
+  /**
+   * One error on the file, not one on each of its tests: they are marked as not run. A test that was
+   * chosen by itself does get the error, because that is the row the user looks at.
+   */
+  private unreadableFile(error: UnreadableFile, actions: RunAction[]): void {
+    const id = path.relative(this.root, error.file).replaceAll("\\", "/");
+    const message = importMessage(id, error.message);
+    this.unreadable.push({ file: error.file, message, line: error.line });
+    const errored = (target: string) =>
+      actions.push({ kind: "errored", id: target, message, line: error.line });
+    errored(error.file);
+    if (this.targets.includes(id)) return;
+    for (const test of [...this.pending]) {
+      if (!test.startsWith(id + "::")) continue;
+      this.pending.delete(test);
+      errored(test);
+    }
   }
   finish(code: number | null, cancelled = false): RunAction[] {
     if (this.ended) return [];

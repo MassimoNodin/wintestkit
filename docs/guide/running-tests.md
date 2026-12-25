@@ -12,6 +12,7 @@ wtk run tests/test_login.py::test_valid_login
 wtk run -k login -x                       # pytest keyword filter, stop at the first failure
 wtk run --lf                              # re-run the last failures
 wtk run --launch per-test --timeout 20    # override configuration for this run
+wtk run '@selection.txt'                  # the tests and files listed in a file, one on each line
 wtk run --junit junit.xml --report out/report
 wtk run --replay retain-on-failure --replay-fps 5 --replay-scope window
 wtk run -- -p no:cacheprovider --maxfail=3  # raw pytest arguments after --
@@ -19,7 +20,7 @@ wtk run -- -p no:cacheprovider --maxfail=3  # raw pytest arguments after --
 
 | Option | Meaning |
 |---|---|
-| `TESTS` | Test ids or paths |
+| `TESTS` | Test ids or paths, or `@FILE`: a UTF-8 file with one on each line, for more than a command line holds |
 | `--launch {per-test,attach}` | How to get the application (see below) |
 | `--timeout SECONDS` | Default auto-wait |
 | `--actionability {exists,strict}` | Before actions, wait for the element to exist, be enabled and be visible (`strict`, default), or only to exist (`exists`) |
@@ -77,7 +78,7 @@ app:
 The enabled inspector attaches when the first WPF window appears by default; set
 `inspector.attach: on-demand` to attach on the first managed query, or `manual` to attach
 explicitly. After a restart it reattaches when the new window is used. Install `wintestkit[inspector]`
-or select `backend: uia` to opt out. Agent failures never silently fall
+or select `backend: uia` to opt out; the agent is then not used at all. Agent failures never silently fall
 back to UI Automation. Security software blocking the agent causes WPF tests to fail until
 the agent is allow-listed; run `wtk doctor --agent` to diagnose it. Set `backend: uia` to
 opt out and use UI Automation. `input_mode: mouse` sends real input by default on both
@@ -250,11 +251,14 @@ otherwise actionability follows the configuration precedence above. Use ordinary
 
 ## Report
 
-Every run writes `wtk-report/index.html` (or `--report DIR`) and prints its path:
+Every run in which a test starts writes `wtk-report/index.html` (or `--report DIR`) and prints its path:
 
 ```text
 Report: C:/work/orders-tests/wtk-report/index.html
 ```
+
+A run without tests, for example because nothing matches `-k` or a file can't be imported, says so and keeps the
+report of the last run.
 
 The report is a single HTML file that opens from disk without a server. It has summary chips that
 filter by outcome, a search box, and per test: the failure message and location, the resolution
@@ -265,9 +269,11 @@ your code where it happened and the calls that led there, each with a button tha
 editor. Failure artifacts are stored under
 `wtk-report/artifacts/<test>/` (`window.webp`, `tree.txt`, `objects.json`). Set `screenshots_desktop: true` to also capture
 `desktop.webp`, which includes all applications visible on the desktop. `window.webp` and step
-screenshots show the app's main window with the windows it owns on top, such as an open drop-down
-list, menu or dialog, as window replays do; where one reaches past the main window the picture
-grows to include it, and the part no window covers is transparent. Failure and step
+screenshots show the window the test was using when it failed, else the app's main window, with the
+windows it owns on top, such as an open drop-down
+list, menu or dialog, as window replays do; where one reaches past that window the picture
+grows to include it, and the part no window covers is transparent. The report names the window when it
+isn't the main one. A test that fails in a fixture has its pictures and UI tree too. Failure and step
 screenshots, like replay frames, use lossless WebP with unchanged pixels and dimensions.
 Older PNG reports remain readable. Results are also saved
 as `wtk-report/results.json`; `tests.json` beside it lists only the ids of the tests.

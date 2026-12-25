@@ -195,25 +195,96 @@ def test_skill_links_resolve_and_sizes_are_reasonable() -> None:
         assert target in written
 
 
-def test_init_without_an_app_generates_a_todo_page_and_failing_test(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("arguments", [[], ["--app", "C:/Apps/run.bat"]])
+def test_without_a_process_name_the_starter_uses_the_configured_app(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], arguments: list[str]
 ) -> None:
-    assert main(["init", str(tmp_path)]) == 0
+    assert main(["init", str(tmp_path), *arguments]) == 0
     assert "Created " + str(tmp_path / "pyproject.toml") in capsys.readouterr().out
     page = (tmp_path / "pages/main.py").read_text(encoding="utf-8")
     ast.parse(page)
-    assert "TODO: set your app process" in page
-    assert "Code.exe" not in page
+    assert "window = Window(index=0)" in page
+    assert "TODO" not in page
     test = (tmp_path / "tests/test_smoke.py").read_text(encoding="utf-8")
     ast.parse(test)
-    assert "pytest.fail(" in test
-    assert "No application is configured" in test
+    assert "expect(MainPage(app).window).to_be_visible()" in test
 
 
-def test_init_with_an_unusable_executable_name_generates_todo(tmp_path: Path) -> None:
-    assert main(["init", str(tmp_path), "--app", "C:/Apps/run.bat"]) == 0
-    assert "TODO: set your app process" in (tmp_path / "pages/main.py").read_text(encoding="utf-8")
-    assert "pytest.fail(" in (tmp_path / "tests/test_smoke.py").read_text(encoding="utf-8")
+def _app_path(root: Path) -> Path | None:
+    app = load_config(root).app
+    return app.path if app is not None else None
+
+
+def test_the_app_can_be_chosen_with_a_second_init(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["init", str(tmp_path)]) == 0
+    page = (tmp_path / "pages/main.py").read_text(encoding="utf-8")
+    assert main(["init", str(tmp_path), "--app", "C:/App.exe", "--args", "/sandbox"]) == 0
+    local = tmp_path / "wintestkit.local.yaml"
+    assert f"Updated {local}" in capsys.readouterr().out
+    config = load_config(tmp_path)
+    assert config.app is not None
+    assert (config.app.path, config.app.args) == (Path("C:/App.exe"), ("/sandbox",))
+    assert "{}" not in local.read_text(encoding="utf-8")
+    assert (tmp_path / "pages/main.py").read_text(encoding="utf-8") == page
+
+    assert main(["init", str(tmp_path), "--app", "C:/Other.exe"]) == 0
+    assert "keeps its application (C:/App.exe)" in capsys.readouterr().out
+    assert _app_path(tmp_path) == Path("C:/App.exe")
+
+
+def test_a_second_init_keeps_other_local_settings(tmp_path: Path) -> None:
+    local = tmp_path / "wintestkit.local.yaml"
+    local.write_text("# mine\ntimeout: 25", encoding="utf-8")
+    assert main(["init", str(tmp_path), "--app", "C:/App.exe"]) == 0
+    assert local.read_text(encoding="utf-8") == '# mine\ntimeout: 25\napp:\n  path: "C:/App.exe"\n'
+    assert load_config(tmp_path).timeout == 25
+
+
+@pytest.mark.parametrize("text", ["{timeout: 25}\n", "- a list\n", "broken: [\n"])
+def test_local_settings_that_cannot_be_extended_are_left_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    local = tmp_path / "wintestkit.local.yaml"
+    local.write_text(text, encoding="utf-8")
+    assert main(["init", str(tmp_path), "--app", "C:/App.exe"]) == 2
+    assert "wintestkit.local.yaml" in capsys.readouterr().err
+    assert local.read_text(encoding="utf-8") == text
+
+
+OLD_PAGE = '''"""Starter page: adjust the window locator for your application."""
+
+from wintestkit import Page, Window
+
+
+class MainPage(Page):
+    # The main window of the configured app. Refine the locator if the app has several windows.
+    # TODO: set the process name of your app (for example Orders.exe).
+    window = Window(process="TODO: set your app process", index=0)
+'''
+OLD_TEST = """import pytest
+
+
+def test_main_window_is_visible():
+    pytest.fail(
+        "No application is configured. Set app.path in wintestkit.local.yaml (or run "
+        "`wtk init --app PATH`) and set the window locator in pages/main.py."
+    )
+"""
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_starters_of_earlier_versions_are_replaced_unless_edited(
+    tmp_path: Path, edited: bool
+) -> None:
+    page, test = tmp_path / "pages/main.py", tmp_path / "tests/test_smoke.py"
+    for path, text in ((page, OLD_PAGE), (test, OLD_TEST)):
+        path.parent.mkdir()
+        path.write_text(text + ("# mine\n" if edited else ""), encoding="utf-8")
+    assert main(["init", str(tmp_path), "--app", "C:/App.exe"]) == 0
+    assert ('Window(process="App.exe", index=0)' in page.read_text(encoding="utf-8")) is not edited
+    assert ("pytest.fail(" in test.read_text(encoding="utf-8")) is edited
 
 
 def test_init_reports_updated_for_an_existing_pyproject(

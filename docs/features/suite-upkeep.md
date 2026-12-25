@@ -28,8 +28,7 @@ No element matches Edit#Street in Window "Customer" (waited 5.0s)
   hint: move `address = AddressBox()` to EditCustomer (pages/customer.py)
 ```
 
-In VS Code, a quick fix [moves the line for you](editor-checks.md#how-to-repair-an-element-that-moved). To check every
-page in one go, use a [sweep](page-tree-and-flows.md#how-to-check-all-pages-in-one-go).
+In VS Code, a quick fix [moves the line for you](editor-checks.md#how-to-repair-an-element-that-moved).
 
 ## How to change something many tests use
 

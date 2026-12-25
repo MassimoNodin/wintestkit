@@ -6,7 +6,7 @@ import { formatDiagnostic } from "../editor/diagnostics";
 import { getInterpreter } from "../python";
 import type { Project, ServerManager } from "../server/serverManager";
 import type { TestEntry } from "../protocol/generated";
-import { EventMapper, type RunAction, type TestEnd } from "./eventMapper";
+import { EventMapper, type RunAction, type TestEnd, type UnreadableFile } from "./eventMapper";
 import { EventServer } from "./eventServer";
 import { readConfiguration } from "../settings/files";
 import { pickedRunMode } from "./runMode";
@@ -17,11 +17,12 @@ import {
 import { runArguments, runProcess, replaysByDefault, snapshotEnvironment, withSpyPaused } from "./runner";
 import { splitRunArgs, type Preferences } from "../preferences";
 import { runDebugSession } from "./debug";
-import type { Reports } from "../report";
+import { unreadableText, type Reports } from "../report";
 import { disposeRunProfiles } from "./profiles";
 import { offerDoctorForRun } from "./environment";
 import { appendRelocationAction } from "./failureActions";
 import { saveExecutionSources } from "./saveSources";
+import { selectTests, withTestTargets, type TestSelection } from "./selection";
 
 interface ItemData {
   project: Project;
@@ -263,31 +264,11 @@ export class TestController implements vscode.Disposable {
       test.range.end.character,
     );
   }
-  private selected(
-    request: vscode.TestRunRequest,
-  ): Map<Project, vscode.TestItem[]> {
-    const result = new Map<Project, vscode.TestItem[]>();
-    const seen = new Set<string>();
-    const excluded = new Set(request.exclude?.map((item) => item.id));
-    const visit = (item: vscode.TestItem): void => {
-      if (excluded.has(item.id) || seen.has(item.id)) return;
-      for (let parent = item.parent; parent; parent = parent.parent) {
-        if (excluded.has(parent.id)) return;
-      }
-      seen.add(item.id);
-      if (item.children.size) {
-        item.children.forEach(visit);
-        return;
-      }
+  private selected(request: vscode.TestRunRequest): Map<Project, TestSelection> {
+    return selectTests(request, this.controller.items, (item) => {
       const data = this.metadata.get(item);
-      if (!data?.nodeid) return;
-      const list = result.get(data.project) ?? [];
-      list.push(item);
-      result.set(data.project, list);
-    };
-    if (request.include) request.include.forEach(visit);
-    else this.controller.items.forEach(visit);
-    return result;
+      return data?.nodeid ? data.project : undefined;
+    });
   }
   async run(
     request: vscode.TestRunRequest,
@@ -323,14 +304,14 @@ export class TestController implements vscode.Disposable {
       cancellation.cancel();
     try {
       await Promise.all(
-        [...selected].map(([project, items]) => {
-          items.forEach((item) => run.enqueued(item));
+        [...selected].map(([project, selection]) => {
+          selection.items.forEach((item) => run.enqueued(item));
           const key = project.root.toString();
           const previous = this.queues.get(key) ?? Promise.resolve();
           const queued = previous
             .catch(() => {})
             .then(() =>
-              this.runProject(project, items, run, cancellation.token, debug, recording),
+              this.runProject(project, selection, run, cancellation.token, debug, recording),
             );
           this.queues.set(key, queued);
           return queued.finally(() => {
@@ -360,13 +341,15 @@ export class TestController implements vscode.Disposable {
   ): void {
     for (const action of actions) {
       if (action.kind === "report") {
-        this.reports.record(project, action.path, action.failed, action.passed, run.name);
+        this.reports.record(project, action.path, action.failed, action.passed, run.name, action.unreadable);
         this.reports.history.finish(run.name, project.root.toString(), {
           failed: action.failed,
           passed: action.passed,
+          ...(action.unreadable ? { unreadable: action.unreadable } : {}),
         });
+        const unreadable = action.unreadable ? `, ${unreadableText(action.unreadable)}` : "";
         run.appendOutput(
-          `Last run: ${action.passed} passed, ${action.failed} failed${action.path ? " · Open Last Report from the WinTestKit status menu" : ""}\r\n`,
+          `Last run: ${action.passed} passed, ${action.failed} failed${unreadable}${action.path ? " · Open Last Report from the WinTestKit status menu" : ""}\r\n`,
         );
         continue;
       }
@@ -429,6 +412,8 @@ export class TestController implements vscode.Disposable {
         if (action.end?.error?.type === "AttachNotRunningError")
           this.attachFailures?.notRunning(project);
         const messages = failureMessages(action.end, action.message, run.name);
+        if (action.line !== undefined && item.uri)
+          messages[0].location = new vscode.Location(item.uri, new vscode.Position(action.line, 0));
         this.lastMessages.set(action.id, messages);
         if (action.kind === "failed")
           run.failed(item, messages, action.duration);
@@ -482,17 +467,34 @@ export class TestController implements vscode.Disposable {
       .catch((error) => this.log.warn(String(error)));
     return dir;
   }
+  /** Says which test file couldn't be imported and opens it at the line that failed. */
+  private async offerUnreadable(files: readonly UnreadableFile[], ran: boolean): Promise<void> {
+    const [first] = files;
+    const others = files.length - 1;
+    const more = others ? ` ${others} other ${others === 1 ? "file" : "files"} can't be imported either.` : "";
+    const open = "Open File";
+    const choice = await vscode.window.showErrorMessage(
+      `${first.message.replace(/\.?$/, ".")}${more}${ran ? "" : " No test ran."}`,
+      open,
+    );
+    if (choice !== open) return;
+    const position = new vscode.Position(first.line ?? 0, 0);
+    await vscode.window.showTextDocument(vscode.Uri.file(first.file), {
+      selection: new vscode.Range(position, position),
+    });
+  }
   private async runProject(
     project: Project,
-    items: vscode.TestItem[],
+    { items, targets }: TestSelection,
     run: vscode.TestRun,
     token: vscode.CancellationToken,
     debug = false,
     recording = false,
   ): Promise<void> {
     this.attachFailures?.cleared(project);
-    const nodeids = items.map((item) => this.metadata.get(item)!.nodeid!);
-    const mapper = new EventMapper(nodeids);
+    const idOf = (item: vscode.TestItem) => this.metadata.get(item)!.nodeid!;
+    const targetIds = targets.map(idOf);
+    const mapper = new EventMapper(items.map(idOf), project.root.fsPath, targetIds);
     let ended!: () => void;
     const sessionEnded = new Promise<void>((resolve) => {
       ended = resolve;
@@ -540,21 +542,13 @@ export class TestController implements vscode.Disposable {
       const reportDir = debug
         ? undefined
         : await this.startRunReport(project, run.name);
-      const args = runArguments(
-        url,
-        nodeids,
+      const defaultReplay = replaysByDefault(
+        await readConfiguration(project.root, {}, false).catch(() => ({
+          replay: undefined,
+        })),
         extraArgs,
-        recording,
-        replaysByDefault(
-          await readConfiguration(project.root, {}, false).catch(() => ({
-            replay: undefined,
-          })),
-          extraArgs,
-        ),
-        reportDir,
-        pickedRunMode(project.root),
       );
-      const code = await withSpyPaused(
+      const execute = (nodeids: string[]) => withSpyPaused(
         () => this.spy?.pauseForTests(project) ?? Promise.resolve(async () => {}),
         async () => debug
         ? await runDebugSession(
@@ -573,13 +567,22 @@ export class TestController implements vscode.Disposable {
           : await runProcess(
               project,
               python,
-              args,
+              runArguments(
+                url,
+                nodeids,
+                extraArgs,
+                recording,
+                defaultReplay,
+                reportDir,
+                pickedRunMode(project.root),
+              ),
               token,
               (text) => run.appendOutput(text),
               snapshotEnvironment(this.preferences.get("spy.basicProperties")),
             ),
         (error) => this.log.warn(String(error)),
       );
+      const code = await withTestTargets(targetIds, execute);
       // Not awaited: the notification stays until dismissed, and the run must end meanwhile.
       if (!token.isCancellationRequested)
         void offerDoctorForRun(
@@ -594,6 +597,9 @@ export class TestController implements vscode.Disposable {
         run,
         mapper.finish(code, token.isCancellationRequested),
       );
+      if (mapper.unreadable.length && !token.isCancellationRequested)
+        void this.offerUnreadable(mapper.unreadable, mapper.ran).catch((error) =>
+          this.log.warn(String(error)));
     } catch (error) {
       this.log.error(String(error));
       run.appendOutput(String(error) + "\r\n");

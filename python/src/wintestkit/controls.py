@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import datetime
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from wintestkit import runtime
 from wintestkit.backends.element import TargetElement, WpfElement
@@ -639,3 +639,63 @@ class ToggleButton(Element[BoundToggleButton]):
 
 class ToolBar(Element[BoundToolBar]):
     """A tool bar."""
+
+
+# -- which type a control is ----------------------------------------------------------------------
+
+_BY_CONTROL_TYPE: Mapping[str, type[BoundControl]] = {
+    "Button": BoundButton,
+    "CheckBox": BoundCheckBox,
+    "ComboBox": BoundComboBox,
+    "DataGrid": BoundDataGrid,
+    # A tab, a tree node and a grid row are selected like a list item.
+    "DataItem": BoundListItem,
+    "Edit": BoundTextBox,
+    "Hyperlink": BoundHyperlink,
+    "List": BoundListBox,
+    "ListItem": BoundListItem,
+    "Menu": BoundMenu,
+    "MenuBar": BoundMenu,
+    "ProgressBar": BoundProgressBar,
+    "RadioButton": BoundRadioButton,
+    "ScrollBar": BoundScrollBar,
+    "Slider": BoundSlider,
+    "StatusBar": BoundStatusBar,
+    "Tab": BoundTabControl,
+    "TabItem": BoundListItem,
+    "Text": BoundText,
+    "ToolBar": BoundToolBar,
+    "Tree": BoundTreeView,
+    "TreeItem": BoundListItem,
+}
+
+_CONTEXT_MENU_CLASSES = ("ContextMenu", "#32768")
+
+
+def _toggles(element: TargetElement) -> bool:
+    __tracebackhide__ = True
+    try:
+        return patterns.has_pattern(element, "Toggle")
+    except Exception:  # it can't be asked now; the type's own check decides
+        return False
+
+
+def looks_like(element: TargetElement) -> type[BoundControl] | None:
+    """The typed control ``element`` looks like, or ``None`` when it has no type of its own.
+
+    This only reads what the control says it is. ``check_type`` of the returned class is the check
+    a test makes.
+    """
+    __tracebackhide__ = True
+    kind, cls = element.control_type, element.class_name
+    if "DatePicker" in cls and kind != "Edit":  # its text box is a DatePickerTextBox
+        return BoundDatePicker
+    if kind == "Group" and cls.endswith("Expander"):
+        return BoundExpander
+    if kind == "Button" and _toggles(element):
+        return BoundToggleButton
+    if kind == "Menu" and cls in _CONTEXT_MENU_CLASSES:
+        return BoundContextMenu
+    if kind == "Document" and "rich" in cls.lower():
+        return BoundTextBox
+    return _BY_CONTROL_TYPE.get(kind)

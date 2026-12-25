@@ -19,6 +19,7 @@ from wintestkit import effects, model, runtime
 from wintestkit.config import load_config
 from wintestkit.engine import resolve as resolver
 from wintestkit.engine.diagnose import Diagnostic
+from wintestkit.engine.locator import Locator
 from wintestkit.errors import (
     ActionError,
     ElementNotFoundError,
@@ -199,6 +200,7 @@ class Performer:
 
     def __init__(self) -> None:
         self.attempts = 0
+        self.locator = Locator(automation_id="status")
 
     def _actionable(self, timeout: float | None) -> Any:
         self.attempts += 1

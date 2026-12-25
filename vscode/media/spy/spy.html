@@ -109,9 +109,11 @@
                     ><input
                         id="search"
                         type="search"
-                        aria-label="Filter loaded objects"
-                        placeholder="Filter loaded objects…"
+                        maxlength="100"
+                        aria-label="Filter loaded objects. Enter searches the whole app."
+                        placeholder="Filter, or press Enter to search the whole app"
                 /></label>
+                <button id="search-more" class="search-more" hidden></button>
                 <div id="tree-stage" data-busy="false">
                     <section id="tree-region">
                         <div id="tree-empty" class="empty-state" role="status">
@@ -127,6 +129,7 @@
                             </p>
                             <button id="upgrade-package" hidden></button>
                             <button id="empty-other-apps" class="secondary" hidden><span class="codicon codicon-window" aria-hidden="true"></span> Show Other Apps</button>
+                            <button id="search-app" hidden><span class="codicon codicon-search" aria-hidden="true"></span> Search the Whole App</button>
                             <button id="clear-filter" class="secondary" hidden>
                                 Clear filter
                             </button>
@@ -136,6 +139,14 @@
                             role="tree"
                             aria-label="Application controls"
                         ></ul>
+                    </section>
+                    <section id="found" aria-label="Search results" hidden>
+                        <div class="found-heading">
+                            <strong id="found-title" role="status"></strong>
+                            <button id="found-close" class="secondary">Back to the Tree</button>
+                        </div>
+                        <p id="found-note" class="muted" hidden></p>
+                        <ul id="found-list"></ul>
                     </section>
                     <div id="tree-overlay" role="status" aria-live="polite" hidden>
                         <span class="codicon codicon-loading" aria-hidden="true"></span>

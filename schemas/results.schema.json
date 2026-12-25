@@ -193,6 +193,10 @@
         "treeDump": {
           "type": "string"
         },
+        "windowTitle": {
+          "type": "string",
+          "description": "Title of the window in the failure picture: the one the test last looked in."
+        },
         "objectsSnapshot": {
           "type": "string"
         },

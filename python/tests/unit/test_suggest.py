@@ -5,7 +5,7 @@ import re
 import pytest
 from fakes import FakeApp, FakeElement
 
-from wintestkit import Element
+from wintestkit import Element, controls
 from wintestkit.engine import query
 from wintestkit.engine.locator import Locator, WindowLocator
 from wintestkit.engine.resolve import Scope, resolve
@@ -13,8 +13,10 @@ from wintestkit.engine.suggest import (
     attribute_name_for,
     render_element_code,
     render_window_code,
+    required_imports,
     suggest_locator,
 )
+from wintestkit.uia import patterns
 
 
 @pytest.fixture(autouse=True)
@@ -187,6 +189,15 @@ def test_every_built_in_type_maps_from_its_control_type() -> None:
         ("Tree", "TreeView"),
         ("Tab", "TabControl"),
         ("Text", "Text"),
+        ("Hyperlink", "Hyperlink"),
+        ("Menu", "Menu"),
+        ("MenuBar", "Menu"),
+        ("ProgressBar", "ProgressBar"),
+        ("ScrollBar", "ScrollBar"),
+        ("Slider", "Slider"),
+        ("StatusBar", "StatusBar"),
+        ("ToolBar", "ToolBar"),
+        ("TabItem", "ListItem"),
     ]
     for control_type, typed in mapping:
         target = FakeElement(control_type, "x", automation_id="Target")
@@ -194,6 +205,33 @@ def test_every_built_in_type_maps_from_its_control_type() -> None:
         assert suggest_locator(target, app).code == f'{typed}("AutomationId", "Target")', (
             control_type
         )
+
+
+def test_types_that_the_control_type_alone_does_not_tell(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        patterns, "has_pattern", lambda element, name: name in (element.pattern_names or ())
+    )
+    cases = [
+        (FakeElement("Custom", "x", "Target", class_name="DatePicker"), "DatePicker"),
+        (FakeElement("Group", "x", "Target", class_name="Expander"), "Expander"),
+        (FakeElement("Menu", "x", "Target", class_name="ContextMenu"), "ContextMenu"),
+        (FakeElement("Button", "x", "Target", patterns=("Toggle",)), "ToggleButton"),
+        (FakeElement("Button", "x", "Target", patterns=("Invoke",)), "Button"),
+    ]
+    for target, typed in cases:
+        app = FakeApp([FakeElement("Window", "Demo", children=[target])])
+        assert suggest_locator(target, app).code == f'{typed}("AutomationId", "Target")'
+        assert required_imports(suggest_locator(target, app).code) == [
+            f"from wintestkit import {typed}"
+        ]
+
+
+def test_every_typed_element_can_be_suggested() -> None:
+    """A type added to ``controls`` has to be recognised too, or the Spy never offers it."""
+    declared = {name for name in controls.__all__ if not name.startswith("Bound")}
+    told_apart = {"ContextMenu", "DatePicker", "Expander", "ToggleButton"}
+    by_type = {bound.__name__.removeprefix("Bound") for bound in controls._BY_CONTROL_TYPE.values()}
+    assert by_type | told_apart == declared
 
 
 def test_the_control_type_stays_when_it_is_needed_for_uniqueness() -> None:

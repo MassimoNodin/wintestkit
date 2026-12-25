@@ -640,7 +640,7 @@ export class TestAppView implements vscode.Disposable {
           title: "Application to test",
         })) ?? [];
       if (picked)
-        await this.save({
+        await this.useApp(project, {
           "app.path": picked.fsPath,
           "app.process": undefined,
           launch: "per-test",
@@ -661,12 +661,23 @@ export class TestAppView implements vscode.Disposable {
       );
       const running = await pickRunningApplication(processes, current);
       if (running)
-        await this.save({
+        await this.useApp(project, {
           "app.process": running.process,
           "app.path": running.path,
           launch: "attach",
         });
     }
+  }
+  /**
+   * Saves the chosen app. A mode picked for the Testing tab earlier wins over `launch`, so it changes
+   * with the app: a running app is used as it is, a program is started for each test.
+   */
+  private async useApp(
+    project: Project,
+    changes: Record<string, unknown> & { launch: "attach" | "per-test" },
+  ): Promise<void> {
+    await this.save(changes);
+    await setRunMode(project.root, changes.launch);
   }
   dispose(): void {
     this.disposed = true;

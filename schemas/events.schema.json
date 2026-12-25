@@ -101,6 +101,10 @@
         },
         "message": {
           "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 0
         }
       },
       "required": [
@@ -367,6 +371,10 @@
             },
             "artifactsDir": {
               "type": "string"
+            },
+            "windowTitle": {
+              "type": "string",
+              "description": "Title of the window in the failure picture: the one the test last looked in."
             },
             "treeDiff": {
               "type": "string"

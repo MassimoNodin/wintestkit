@@ -114,7 +114,9 @@ def test_stdio_timeout_and_navigation(tmp_path: Path) -> None:
     (tmp_path / "flows" / "tour.py").write_text("def tour(app):\n    pass\n")
     client = Client(tmp_path)
     try:
-        node = client.call(2, "inspect_window", {})["result"]["structuredContent"]["results"][0]
+        node = client.call(2, "inspect_window", {"detail": "full"})["result"]["structuredContent"][
+            "results"
+        ][0]
         timed = client.call(3, "find_controls", {"search": "slow"})
         assert timed["result"]["structuredContent"]["error"]["code"] == "timeout"
         time.sleep(0.7)

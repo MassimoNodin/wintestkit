@@ -266,6 +266,20 @@ def test_build_pytest_args_is_pure() -> None:
     assert run.build_pytest_args(namespace) == ["a", "-q"]
 
 
+def test_run_reads_a_long_selection_from_a_file(
+    project: Path, fake_pytest: FakePytest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    ready_environment(monkeypatch)
+    listed = tmp_path / "selection.txt"
+    # Written as an editor does: UTF-8 whatever the PC's code page is.
+    listed.write_bytes("tests/test_a.py::test_a[é]\r\ntests/été.py\r\n".encode())
+    missing = f"@{tmp_path / 'none.txt'}"
+    main(["--root", str(project), "run", f"@{listed}", missing, "--", "-q", f"@{listed}"])
+    selection = ["tests/test_a.py::test_a[é]", "tests/été.py"]
+    # pytest says itself that a file is missing.
+    assert fake_pytest.calls[0][0] == [*selection, missing, "-q", *selection]
+
+
 # -- discover -------------------------------------------------------------------------------------
 
 

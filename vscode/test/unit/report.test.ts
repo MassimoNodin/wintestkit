@@ -1,35 +1,63 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import * as path from "node:path";
 vi.mock("vscode", () => ({
   window: { showErrorMessage: vi.fn(async () => undefined), showInformationMessage: vi.fn(async () => undefined) },
   env: { openExternal: vi.fn(async () => true) },
 }));
-import { failureMessage, isReportTheme, previewHtml, reportPath, Reports, resultsFile, waitForFile } from "../../src/report";
+import { failureMessage, isReportTheme, newestReport, previewHtml, Reports, resultsFile, waitForFile } from "../../src/report";
 import type { Project } from "../../src/server/serverManager";
 
 describe("report location", () => {
-  it("prefers the last report of the session when it still exists", () => {
-    expect(reportPath("C:/p/r/index.html", "x", "C:/p", () => true)).toBe(
-      "C:/p/r/index.html",
-    );
+  const saved = (times: Record<string, number>) => async (file: string) =>
+    times[file.replaceAll("\\", "/")];
+  it("takes the report whose results were saved last", async () => {
+    const files = ["/p/runs/1/index.html", "/p/runs/2/index.html", "/p/index.html"];
+    const at = (one: number, two: number, terminal: number) => saved({
+      "/p/runs/1/results.json": one, "/p/runs/2/results.json": two, "/p/results.json": terminal,
+    });
+    expect(await newestReport(files, at(1, 2, 0))).toBe(files[1]);
+    expect(await newestReport(files, at(1, 2, 3))).toBe(files[2]);
   });
-  it("only needs the saved results, not an HTML file", () => {
-    const hasResults = (file: string) => file.endsWith("results.json");
-    expect(reportPath("C:/p/r/index.html", "x", "C:/p", hasResults)).toBe("C:/p/r/index.html");
+  it("only counts a report that has saved results", async () => {
+    expect(await newestReport(["/gone/index.html", undefined], saved({}))).toBeUndefined();
+    expect(await newestReport(["/gone/index.html", "/p/index.html"], saved({ "/p/results.json": 1 }))).toBe("/p/index.html");
     expect(resultsFile("C:/p/r/index.html")).toMatch(/r.results.json$/);
-    expect(reportPath("C:/p/r/index.html", undefined, "C:/p", (file) => file.endsWith("index.html"))).toBeUndefined();
   });
-  it("falls back to <root>/<report_dir>/index.html", () => {
-    const found = (file: string) => file.endsWith("results.json");
-    const result = reportPath(undefined, "wtk-report", "/proj", found);
-    expect(result).toMatch(/wtk-report.index\.html$/);
-  });
-  it("returns undefined when nothing exists", () => {
-    expect(
-      reportPath("/gone/index.html", "wtk-report", "/proj", () => false),
-    ).toBeUndefined();
-    expect(
-      reportPath(undefined, undefined, "/proj", () => true),
-    ).toBeUndefined();
+  describe("after a restart", () => {
+    let root: string;
+    const project = () => ({ root: { fsPath: root, toString: () => "file:///p" }, name: "p" }) as unknown as Project;
+    const write = (folder: string, at: number) => {
+      mkdirSync(path.join(root, folder), { recursive: true });
+      const file = path.join(root, folder, "results.json");
+      writeFileSync(file, "{}");
+      utimesSync(file, at, at);
+    };
+    const open = async (run?: string) => {
+      const projects = { "file:///p": { label: "p", dir: path.join(root, "wtk-report", "runs", "1") } };
+      const state = { get: (key: string) => (key === "wintestkit.runHistory" && run ? { [run]: { name: run, at: 1, projects } } : undefined), update: async () => {} };
+      const servers = { get: async () => ({ initialized: { config: { reportDir: "wtk-report" } } }) };
+      const reports = new Reports(servers as never, { warn: vi.fn() } as never, state as never);
+      const shown = vi.spyOn(reports, "preview").mockResolvedValue();
+      await reports.open(project());
+      return shown.mock.calls[0]?.[0];
+    };
+    beforeEach(() => { root = mkdtempSync(path.join(tmpdir(), "wtk-report-")); });
+    afterEach(() => rmSync(root, { recursive: true, force: true }));
+    it("opens the newest stored run, not an older report from a terminal", async () => {
+      write("wtk-report", 100);
+      write("wtk-report/runs/1", 200);
+      expect(await open("WinTestKit run 1")).toBe(path.join(root, "wtk-report", "runs", "1", "index.html"));
+    });
+    it("opens the report of a later run in a terminal", async () => {
+      write("wtk-report", 300);
+      write("wtk-report/runs/1", 200);
+      expect(await open("WinTestKit run 1")).toBe(path.join(root, "wtk-report", "index.html"));
+    });
+    it("says there is no report when none is stored", async () => {
+      expect(await open()).toBeUndefined();
+    });
   });
   it("points a report's relative paths at its folder in the preview", () => {
     const base = "https://file+.vscode-resource.vscode-cdn.net/c%3A/p/report/";

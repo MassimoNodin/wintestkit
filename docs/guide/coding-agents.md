@@ -211,6 +211,15 @@ Tools are exposed only when their required permissions are granted.
 | `run_flow` | `--allow-inspect`, `--trust-project`, `--allow-run-flow` | `wtk flow run` |
 
 MCP tools have typed, bounded inputs: inspect the client tool schema for filters and limits.
+
+Answers are short by default, so that one look at a window doesn't fill the agent's context. A
+control is one line, such as `Button "Save" #btnSave ctl-48d6-264`: its type, name, automation ID,
+state and reference. `describe_page` lists each selector and intent on one line in the same way, and
+takes a `limit`. An answer stops at 20,000 characters; it is then `partial`, and the diagnostic
+`answer-cut` says how to narrow the question. For every property of one control, use
+`get_control_properties`. For the whole document that the CLI prints with `--json`, pass
+`detail: "full"`.
+
 `sessionRef` identifies a control only in the current server session. The server accepts only
 references it issued in this session (a `sessionRef` or the `ref` it returned with one); a
 `wtkref1.` ref from `wtk inspect` or an earlier session is `stale`. A portable ref can be passed

@@ -231,6 +231,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   );
   const discovery = new DiscoveryStore(projects, servers, log);
   const checks = new CheckResultsStore(discovery);
+  // Neither command is in package.json: nothing lets the user choose the flow that opens a page yet.
   const checkAfterFlow = new CheckAfterFlow(projects, discovery, context.workspaceState);
   const projectSweep = new ProjectSweep(projects, discovery, servers, context.workspaceState);
   const flows = new FlowRuns(projects, discovery, servers, log, (file, name) => checkAfterFlow.afterFlow(file, name));

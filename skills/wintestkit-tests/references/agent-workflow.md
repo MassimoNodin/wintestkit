@@ -11,7 +11,9 @@ tree. Select a unique result's `ref`; run `wtk locate --ref REF --json` and
 completeness, diagnostics, evidence and ownership. Repair broken roots first; otherwise extend the
 owning component when needed. Add a page selector only as a last resort. A failed or partial lookup
 never proves a selector is missing. Re-inspect after navigation, `wtk flow run`, or a stale ref.
-Over MCP, use only references from the same server session; a WPF app (`backend: auto`) needs the
+Over MCP, a control is one line that ends with its reference (`ctl-…`); `get_control_properties` gives
+the rest, and `detail: "full"` the whole document. When an answer says it was cut, narrow the search.
+Use only references from the same server session; a WPF app (`backend: auto`) needs the
 server started with `--allow-managed`. Before calling a control defined once, check `exclusions` in
 `wtk duplicates --live --json`: a definition that could not be compared proves nothing.
 

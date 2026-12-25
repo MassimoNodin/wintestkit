@@ -1,4 +1,5 @@
 import type { CheckResult } from "../protocol/generated";
+import { movedElement, movedWords } from "../editor/movedElement";
 import type { ElementNode } from "./elementsTreeModel";
 
 export const SECTIONS = ["pages", "flows"] as const;
@@ -550,7 +551,8 @@ export function toNavNodes(
       : checkPresentation(result?.status);
     const presence = presenceFor(node);
     const words = presenceText(node, presence?.open);
-    const checked = checkFor(node);
+    const moved = flowState ? undefined : movedElement(result);
+    const checked = checkFor(node) ?? (moved && { text: movedWords(moved), failed: true });
     const tooltip = result?.message ?? node.tooltip ?? node.description;
     const closed = node.children.length > 0 && !expanded.has(node.id);
     // A folder counts its open rows, so a collapsed one still shows where they are.

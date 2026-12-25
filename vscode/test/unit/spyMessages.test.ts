@@ -119,6 +119,14 @@ describe("Spy message contract", () => {
       expect(parseSpyRequest({ type: "basicProperty", ...request })).toBeUndefined();
     expect(parseSpyRequest({ type: "pinProperty", name: "HelpText", pinned: true })).toBeUndefined();
   });
+  it("accepts a search of the app for a text of reasonable length", () => {
+    expect(parseSpyRequest({ type: "searchApp", text: "  Save as ", processId: 42, extra: 1 })).toEqual({ type: "searchApp", text: "Save as", processId: 42 });
+    expect(parseSpyRequest({ type: "searchApp", text: "é".repeat(100) })).toEqual({ type: "searchApp", text: "é".repeat(100) });
+    expect(parseSpyRequest({ type: "searchApp", text: "a", processId: "42" })).toEqual({ type: "searchApp", text: "a" });
+    for (const text of ["", "  ", "a".repeat(101), 5, undefined]) expect(parseSpyRequest({ type: "searchApp", text })).toBeUndefined();
+    expect(parseSpyRequest({ type: "openFound", nodeId: "n1", extra: 1 })).toEqual({ type: "openFound", nodeId: "n1" });
+    expect(parseSpyRequest({ type: "openFound" })).toBeUndefined();
+  });
   it("accepts the reset request", () => {
     expect(parseSpyRequest({ type: "resetBasicProperties", extra: 1 })).toEqual({ type: "resetBasicProperties" });
   });

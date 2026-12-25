@@ -1215,6 +1215,7 @@ def _walk(scope: Scope, locator: Locator, final_all: bool) -> list[TargetElement
     else:
         node_anchor = False
         window_root = resolve_window(scope.app, locator.window or scope.window)
+        runtime.note_window(window_root)
         root = route(window_root)
         context_roots = [window_root]
         context_suffix = ""
@@ -1339,6 +1340,7 @@ def _wait_link(scope: Scope, locator: Locator, state: str) -> tuple[bool, Target
         with diagnostic_query_budget():
             return True, resolve(scope, locator)
     window = resolve_window(scope.app, locator.window or scope.window)
+    runtime.note_window(window)
     root = route(window)
     if not isinstance(root, WpfElement) or "waits" not in root.client.session.features:
         return False, None

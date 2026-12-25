@@ -23,7 +23,6 @@ from wintestkit.engine.properties import AsText
 from wintestkit.engine.resolve import Scope, resolve_all, resolve_window
 from wintestkit.engine.wpf_resolve import route, wpf_capable
 from wintestkit.errors import (
-    ActionError,
     AmbiguousElementError,
     AmbiguousMatchWarning,
     AppNotRunningError,
@@ -607,7 +606,9 @@ def _children_of_parent(parent: Parent, *, native: bool = False) -> list[objects
         window_locator = cast(Any, model).scope_window(parent)
     else:
         window_locator = parent.window
-    root = route(resolve_window(app, window_locator))
+    window = resolve_window(app, window_locator)
+    runtime.note_window(window)
+    root = route(window)
     # On a WPF window the root visual is the (only) child of the window node.
     if native:
         return objects.uia_children(uia_of(root))
@@ -1005,11 +1006,11 @@ def send_keys(
         if isinstance(target, model.BoundControl):
             try:
                 target.perform(timeout, send)
-            except ActionError as error:
+            except WtkError as error:
                 model.reveal_unmet(record, secret, classifier, error)
                 raise
         else:
-            send(target.resolve(timeout))
+            send(cast(Any, target)._resolve_for_input(timeout, record, secret))
 
 
 # -- property checks and waits of migrated suites -------------------------------------------------

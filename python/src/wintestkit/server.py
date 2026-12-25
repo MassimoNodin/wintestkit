@@ -105,6 +105,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "inspect.managed.bindings": ({"sessionId", "objectId", "generation", "memberKeys"}, set()),
     "inspect.managed.release": ({"sessionId", "objectIds"}, set()),
     "inspect.children": ({"nodeId"}, {"tree", "pageSize", "pageToken"}),
+    "inspect.search": ({"nodeId", "text"}, {"tree"}),
     "inspect.properties": ({"nodeId"}, {"full", "includeAncestors", "include"}),
     "inspect.helper": ({"nodeId", "name", "arguments"}, set()),
     "inspect.highlight": ({"nodeId"}, {"durationMs", "bringToFront"}),
@@ -315,6 +316,7 @@ _APPLICATION_READS = frozenset(
         "inspect.managed.children",
         "inspect.managed.bindings",
         "inspect.managed.spyMethods",
+        "inspect.search",
     }
 )
 _READ_WORKERS = 4
@@ -765,6 +767,11 @@ class Server:
                 if not isinstance(value, dict):
                     of = "action" if method == "inspect.act" else "flow"
                     raise RpcError(-32602, f"{of} arguments must be an object")
+            elif key == "text":
+                from wintestkit.live.window_search import MAX_TEXT
+
+                if not isinstance(value, str) or not value.strip() or len(value) > MAX_TEXT:
+                    raise RpcError(-32602, f"text must be 1 to {MAX_TEXT} characters")
             elif key == "overrides":
                 if not isinstance(value, dict):
                     raise RpcError(-32602, "overrides must map paths to source strings")
@@ -2495,13 +2502,109 @@ class Server:
             self._wpf_text[node_id] = text
         return description
 
+    def _attached_window(
+        self, node: TargetElement, node_id: str
+    ) -> tuple[Any, ObjectRef, int] | dict[str, Any]:
+        """The inspector's client and root object of a window row, or why there is none."""
+        from wintestkit import runtime
+        from wintestkit.errors import InspectorError
+        from wintestkit.inspector.probe import current_identity
+
+        assert self.cfg is not None
+        process_id = self._known_process_id(node_id, node)
+        identity = current_identity(process_id)
+        registry = runtime.inspector_sessions()
+        client = registry.get(identity)
+        if client is None:
+            session = registry.status(identity)
+            if session.state == "faulted" and session.error:
+                failure = registry.failure(identity) if hasattr(registry, "failure") else None
+                return {"blocked": self._inspector_failure(session.error, failure, process_id)}
+            return {"attachRequired": True, "process": identity.to_json()}
+        rid, hwnd = runtime.managed_element_identity(cast("UIAElement", node))
+        try:
+            mapping = client.resolve(
+                rid, hwnd, deadline=time.monotonic() + self.cfg.inspector.request_timeout
+            )
+        except InspectorError as error:
+            return {"blocked": self._inspector_failure(error.code, error, process_id)}
+        if mapping.status != "exact" or mapping.object_ref is None:
+            raise RpcError(-32005, "unknown node id: WPF window mapping is not exact")
+        return client, mapping.object_ref, process_id
+
+    def _search_window(self, node_id: str, text: str, tree: str | None) -> dict[str, Any]:
+        """The objects of a window row that ``text`` names or types, with their named parents.
+
+        ``tree`` asks for the inspector's objects, as in ``inspect.children``; without it, or for
+        a window the inspector does not show, the window is read through UI Automation.
+        """
+        from wintestkit import runtime
+        from wintestkit.backends.element import WpfElement
+        from wintestkit.live import window_search
+        from wintestkit.uia.com import ensure_com_initialized
+
+        ensure_com_initialized()
+        assert self.cfg is not None
+        with self._node_lock:
+            window = self.nodes.get(node_id)
+            managed = tree is not None and node_id in self._wpf_windows
+        if window is None or isinstance(window, WpfElement):
+            raise RpcError(-32005, "unknown node id")
+        text = text.strip()
+        matches: list[dict[str, Any]] = []
+        if not managed or tree is None:
+            result = window_search.walk_elements([window_search.Found(window, ())], text)
+            for item in result.found:
+                with contextlib.suppress(Exception):  # it closed meanwhile
+                    matches.append({"node": self._register(item.element), "path": [*item.path]})
+            return {"matches": matches, "complete": result.complete}
+        with runtime.config_scope(self.cfg):
+            attached = self._attached_window(window, node_id)
+            if isinstance(attached, dict):
+                return attached
+            client, root, process_id = attached
+            result = window_search.search_objects(client, root, text, tree=tree)
+            complete = result.complete
+            self._spy_tree = tree
+            for item in result.found:
+                node = self._tree_node(WpfElement(client, item.element, process_id))
+                if item.automation_id and "identity" in node:
+                    node["identity"]["automationId"] = item.automation_id
+                matches.append({"node": node, "path": [*item.path]})
+            hosts = [
+                window_search.Found(peer, host.path)
+                for host in window_search.hosts_of(client, root, tree=tree)
+                if (peer := self._hosted_window(client, host.element, process_id)) is not None
+            ]
+            left = window_search.DEFAULT_LIMIT - len(matches)
+            if hosts:
+                hosted = window_search.walk_elements(hosts, text, limit=left)
+                complete = complete and hosted.complete
+                for item in hosted.found:
+                    with contextlib.suppress(Exception):
+                        matches.append(
+                            {"node": self._tree_node(item.element), "path": [*item.path]}
+                        )
+        return {"matches": matches, "complete": complete}
+
+    def _hosted_window(self, client: Any, host: ObjectRef, process_id: int) -> UIAElement | None:
+        """The native window an object shows, with the object known so that its rows are found."""
+        from wintestkit.backends.element import WpfElement
+
+        element = WpfElement(client, host, process_id)
+        try:
+            peer = element.as_uia()
+            self._managed_tree_node(element)
+        except Exception:
+            log.debug("Unable to read a hosted window", exc_info=True)
+            return None
+        return peer
+
     def _wpf_children(
         self, node: TargetElement, tree: str, page_size: int, page_token: str | None, parent_id: str
     ) -> Any:
         from wintestkit import runtime
         from wintestkit.backends.element import WpfElement
-        from wintestkit.errors import InspectorError
-        from wintestkit.inspector.probe import current_identity
 
         assert self.cfg is not None
         self._spy_tree = tree
@@ -2512,33 +2615,10 @@ class Server:
                 client, ref = node.client, node.ref
                 process_id = node.process_id
             else:
-                process_id = self._known_process_id(parent_id, node)
-                identity = current_identity(process_id)
-                registry = runtime.inspector_sessions()
-                client = registry.get(identity)
-                if client is None:
-                    session = registry.status(identity)
-                    if session.state == "faulted" and session.error:
-                        return {
-                            "blocked": self._inspector_failure(
-                                session.error,
-                                registry.failure(identity)
-                                if hasattr(registry, "failure")
-                                else None,
-                                process_id,
-                            )
-                        }
-                    return {"attachRequired": True, "process": identity.to_json()}
-                rid, hwnd = runtime.managed_element_identity(cast("UIAElement", node))
-                try:
-                    mapping = client.resolve(
-                        rid, hwnd, deadline=time.monotonic() + self.cfg.inspector.request_timeout
-                    )
-                    if mapping.status != "exact" or mapping.object_ref is None:
-                        raise RpcError(-32005, "unknown node id: WPF window mapping is not exact")
-                    ref = mapping.object_ref
-                except InspectorError as error:
-                    return {"blocked": self._inspector_failure(error.code, error, process_id)}
+                window = self._attached_window(node, parent_id)
+                if isinstance(window, dict):
+                    return window
+                client, ref, process_id = window
                 self._remember_managed(client.session.session_id, ref.to_json())
             with self._managed_lock:
                 self._managed_clients[client.session.session_id] = client
@@ -3917,6 +3997,8 @@ class Server:
                         self._spy_epoch += 1
                         raise
             return None
+        if method == "inspect.search":
+            return self._search_window(params["nodeId"], params["text"], params.get("tree"))
         if method == "inspect.children":
             from wintestkit.backends.element import WpfElement
 

@@ -5,12 +5,30 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, cast
 
+from wintestkit.envelope import Truncation
 from wintestkit.inventory import build_inventory
 from wintestkit.inventory.query import FindQuery, Kind, describe_document, find_document
 
 
 def describe(root: Path, args: dict[str, Any]) -> dict[str, Any]:
-    return describe_document(build_inventory(root), args["target"])
+    doc = describe_document(build_inventory(root), args["target"])
+    limit = args.get("limit")
+    if limit is not None:
+        _limit(doc, limit)
+    return doc
+
+
+def _limit(doc: dict[str, Any], limit: int) -> None:
+    """Keep the first ``limit`` selectors and intents; ``counts`` still says how many there are."""
+    page = doc["results"][0]
+    cut = [key for key in ("selectors", "intents") if len(page[key]) > limit]
+    if not cut:
+        return
+    for key in cut:
+        page[key] = page[key][:limit]
+    doc["complete"] = False
+    doc["status"] = "partial"
+    doc.setdefault("truncated", Truncation("limit", limit).to_dict())
 
 
 def search(root: Path, args: dict[str, Any]) -> dict[str, Any]:

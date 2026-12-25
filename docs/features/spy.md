@@ -31,6 +31,14 @@ custom-drawn control, its live picture, and the value of its `Stage`.*
 
 <img src="../images/spy-suggested-locator.png" width="296" alt="The suggested locator in WinTestKit Properties, marked as a unique locator, with Copy locator and Add to another page">
 
+## How to find a control by its name
+
+1. Type a part of its name, text, AutomationId or type in the box above the tree. That filters the rows that are loaded.
+2. Press **Enter** to search the whole app, all its windows included.
+3. Choose a result. Each one says which named controls it is in. The tree opens down to it.
+
+Only what the app has created so far can be found. If a screen hasn't been open yet, open it first.
+
 ## How to read a value for a check
 
 1. Select the control and search its **Properties**, for example for `Stage`.

@@ -2347,6 +2347,83 @@ describe("Spy view bridge", () => {
     await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "childrenDiff", nodeId: "root", blocked: expect.any(Object) })));
     fixture.provider.dispose();
   });
+  describe("a search of the whole app", () => {
+    const window = (nodeId: string, name: string, processId = 42) => ({ nodeId, hasChildren: true, info: { name, controlType: "Window", processId } });
+    const main = window("main", "Main"), dialog = window("dialog", "Options"), mail = window("mail", "Mail", 7);
+    const save = { nodeId: "save", hasChildren: false, info: { name: "Save", controlType: "Button", processId: 42 } };
+    const setup = async (search: (params: { nodeId: string; text: string }) => unknown, running = true) => {
+      mocks.request.mockImplementation(async (method: string, params: { nodeId: string; text: string }) => {
+        if (method === "inspect.refresh") return { nodes: [main, dialog, mail], status: { running, pids: running ? [42] : [] } };
+        if (method === "inspect.roots") return [main, dialog, mail];
+        if (method === "inspect.children") return params.nodeId === "dialog" ? [save] : [];
+        if (method === "inspect.search") return search(params);
+        if (method === "inspect.properties") return { info: save.info, properties: {}, ancestors: [dialog] };
+        if (method === "inspect.definitions") return { definitions: [], errors: [], pageCount: 0 };
+        return undefined;
+      });
+      const fixture = await create();
+      fixture.receive({ type: "ready" });
+      await vi.waitFor(() => expect(fixture.sent.some((message) => message.type === "roots")).toBe(true));
+      const results = () => fixture.sent.filter((message) => message.type === "searchResults");
+      return { ...fixture, results };
+    };
+    it("finds an object the tree hasn't loaded and shows it there", async () => {
+      const spy = await setup(({ nodeId }) => ({ matches: nodeId === "dialog" ? [{ node: save, path: ['TabItem "Files"'] }] : [], complete: true }));
+      spy.receive({ type: "searchApp", text: "save" });
+      await vi.waitFor(() => expect(spy.results()).toEqual([{ type: "searchResults", text: "save", matches: [{ node: save, path: ['TabItem "Files"'] }], complete: true }]));
+      const asked = mocks.request.mock.calls.filter(([method]) => method === "inspect.search").map(([, params]) => params as unknown);
+      // Both windows of the app, and no other app.
+      expect(asked).toEqual([{ nodeId: "main", text: "save", tree: "objects" }, { nodeId: "dialog", text: "save", tree: "objects" }]);
+      spy.receive({ type: "openFound", nodeId: "save" });
+      await vi.waitFor(() => expect(spy.sent).toContainEqual(expect.objectContaining({ type: "selected", nodeId: "save", treeNodeId: "save" })));
+      expect(spy.sent).toContainEqual(expect.objectContaining({ type: "childrenDiff", nodeId: "dialog", nodes: [save] }));
+      await vi.waitFor(() => expect(mocks.request.mock.calls.some(([method]) => method === "inspect.definitions")).toBe(true));
+      spy.provider.dispose();
+    });
+    it("opens nothing that the last search didn't find", async () => {
+      const spy = await setup(() => ({ matches: [], complete: true }));
+      spy.receive({ type: "openFound", nodeId: "save" });
+      spy.receive({ type: "searchApp", text: "x" });
+      await vi.waitFor(() => expect(spy.results()).toHaveLength(1));
+      expect(spy.sent.some((message) => message.type === "selected")).toBe(false);
+      spy.provider.dispose();
+    });
+    it("searches the other app whose row is selected", async () => {
+      const spy = await setup(() => ({ matches: [], complete: true }));
+      spy.receive({ type: "searchApp", text: "inbox", processId: 7 });
+      await vi.waitFor(() => expect(spy.results()).toHaveLength(1));
+      expect(mocks.request.mock.calls.filter(([method]) => method === "inspect.search").map(([, params]) => (params as { nodeId: string }).nodeId)).toEqual(["mail"]);
+      spy.provider.dispose();
+    });
+    it("asks which app is meant when none is running or selected", async () => {
+      const spy = await setup(() => ({ matches: [], complete: true }), false);
+      spy.receive({ type: "searchApp", text: "x" });
+      await vi.waitFor(() => expect(spy.results()).toEqual([{ type: "searchResults", text: "x", matches: [], complete: false, reason: "Select the app to search in the tree first." }]));
+      spy.provider.dispose();
+    });
+    it("shows only the newest search", async () => {
+      let finish!: (value: unknown) => void;
+      const spy = await setup(({ text }) => text === "slow" ? new Promise((resolve) => { finish = resolve; }) : { matches: [], complete: true });
+      spy.receive({ type: "searchApp", text: "slow" });
+      await vi.waitFor(() => expect(mocks.request.mock.calls.some(([method]) => method === "inspect.search")).toBe(true));
+      spy.receive({ type: "searchApp", text: "fast" });
+      await vi.waitFor(() => expect(spy.results()).toHaveLength(1));
+      finish({ matches: [], complete: true });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(spy.results()).toEqual([expect.objectContaining({ text: "fast" })]);
+      spy.provider.dispose();
+    });
+    it.each([
+      [-32601, "Couldn't search the app. Update WinTestKit in this project's Python environment and try again."],
+      [-32000, "Couldn't search the app. Make sure it is open, then try again."],
+    ])("says so when the server answers with error %i", async (code, reason) => {
+      const spy = await setup(() => { throw new RpcError(code, "no"); });
+      spy.receive({ type: "searchApp", text: "x" });
+      await vi.waitFor(() => expect(spy.results()).toEqual([expect.objectContaining({ matches: [], reason })]));
+      expect(spy.sent.some((message) => message.type === "error")).toBe(false);
+      spy.provider.dispose();
+    });
+  });
   describe("Find in Spy", () => {
     const target = { file: "C:/demo/pages/main.py", qualname: "MainPage.save" };
     const root = { nodeId: "root", hasChildren: true, info: { name: "Main", controlType: "Window", processId: 42 } };

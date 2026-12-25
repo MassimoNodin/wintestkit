@@ -32,6 +32,7 @@ from wintestkit.errors import (
     InspectorError,
     NoUiaPeerError,
     UIAError,
+    WtkError,
 )
 from wintestkit.inspector.client import FocusResult
 from wintestkit.inspector.models import ElementState, ItemMatch
@@ -243,12 +244,18 @@ def _window_guard(hwnd: int, process_id: int, *, activate: bool = False) -> None
     """Validate the target and its owner chain before allowing global input."""
     __tracebackhide__ = True
     error = "The target window changed or lost focus. Bring it to the front and retry."
-    if not hwnd or not win32.IsWindow(hwnd) or win32.window_pid(hwnd) != process_id:
+    if not hwnd or not win32.IsWindow(hwnd):
         raise ActionError(error)
+    if not win32.window_shows(hwnd, process_id):
+        program = win32.process_image_name(win32.window_pid(hwnd)) or "another program"
+        raise ActionError(
+            f"The target window belongs to {program}, not to the app of this control, "
+            "so no input was sent. Check the locator."
+        )
     root = hwnd
     seen = {hwnd}
     while owner := win32.window_owner(root):
-        if owner in seen or not win32.IsWindow(owner) or win32.window_pid(owner) != process_id:
+        if owner in seen or not win32.IsWindow(owner) or not win32.window_shows(owner, process_id):
             raise ActionError(error)
         seen.add(owner)
         root = owner
@@ -631,6 +638,17 @@ def _top_level_hwnd(el: TargetElement) -> int:
     return 0
 
 
+def note_window_of(el: TargetElement) -> None:
+    """Remember the window of an element that was looked for in the whole application."""
+    __tracebackhide__ = True
+    if runtime.current_test() is None:
+        return
+    with contextlib.suppress(WtkError):
+        hwnd = _top_level_hwnd(el)
+        if hwnd:
+            runtime.note_window(element.from_handle(hwnd))
+
+
 def bring_to_front(el: TargetElement) -> bool:
     """Raise the owning window without clicking or focusing the control itself."""
     __tracebackhide__ = True
@@ -718,7 +736,7 @@ def activate_window(el: TargetElement) -> None:
     """Make the window the foreground window; ``ActionError`` when Windows refuses."""
     __tracebackhide__ = True
     hwnd, process_id = _window_target(el)
-    if not hwnd or not win32.IsWindow(hwnd) or win32.window_pid(hwnd) != process_id:
+    if not hwnd or not win32.IsWindow(hwnd) or not win32.window_shows(hwnd, process_id):
         raise ActionError(
             f"Couldn't activate {_short(el)} because its window is unavailable. Open it and retry."
         )
@@ -736,7 +754,7 @@ def close_window_of(el: TargetElement) -> None:
     """Ask the window that holds ``el`` to close, like its close button (``WM_CLOSE``)."""
     __tracebackhide__ = True
     hwnd, process_id = _window_target(el)
-    if not hwnd or not win32.IsWindow(hwnd) or win32.window_pid(hwnd) != process_id:
+    if not hwnd or not win32.IsWindow(hwnd) or not win32.window_shows(hwnd, process_id):
         raise ActionError(
             f"Couldn't close {_short(el)} because its window is unavailable. Check that it is open."
         )
@@ -1400,9 +1418,26 @@ class PasswordClassifier:
         return self._results[key]
 
 
-def _can_set_value(el: UIAElement) -> bool:
+def _read_only(el: TargetElement, verb: str, instead: str) -> ActionError:
+    """Keys sent to a read-only control do nothing, so the step must not pass."""
     __tracebackhide__ = True
-    return patterns.has_pattern(el, "Value") and not patterns.is_read_only(el)
+    return ActionError(
+        f"Couldn't {verb} {_short(el)} because it is read-only. "
+        f"Check what makes it editable first{instead}."
+    )
+
+
+_SEND_KEYS_ANYWAY = ", or pass keys=True to send the keys anyway"
+
+
+def _can_set_value(el: UIAElement, verb: str, instead: str = "") -> bool:
+    """Whether the Value pattern can set the text; ``ActionError`` when it says it is read-only."""
+    __tracebackhide__ = True
+    if not patterns.has_pattern(el, "Value"):
+        return False
+    if patterns.is_read_only(el):
+        raise _read_only(el, verb, instead)
+    return True
 
 
 def type_text(
@@ -1423,17 +1458,15 @@ def type_text(
                 on_password()
             if not keys and not focused.is_password:
                 try:
-                    if (
-                        focused.ref == el.ref
-                        and "Value" in _wpf_patterns(el)
-                        and not _wpf_read(el, "is_read_only", "Value")
-                    ):
+                    if focused.ref == el.ref and "Value" in _wpf_patterns(el):
+                        if _wpf_read(el, "is_read_only", "Value"):
+                            raise _read_only(el, "type into", _SEND_KEYS_ANYWAY)
                         value = text if clear else str(_wpf_read(el, "value", "Value")) + text
                         _wpf_act(el, "set_value", "Value", value)
                         return "value"
                     if focused.ref != el.ref:
                         peer = WpfElement(el.client, focused.ref, el.process_id).as_uia()
-                        if _can_set_value(peer):
+                        if _can_set_value(peer, "type into", _SEND_KEYS_ANYWAY):
                             patterns.set_value(
                                 peer, text if clear else patterns.get_value(peer) + text
                             )
@@ -1446,7 +1479,11 @@ def type_text(
             input.type_text(text)
         return "keys"
     el = uia_of(el)
-    if not keys and _can_set_value(el) and (clear or not is_password(el)):
+    if (
+        not keys
+        and _can_set_value(el, "type into", _SEND_KEYS_ANYWAY)
+        and (clear or not is_password(el))
+    ):
         try:
             patterns.set_value(el, text if clear else patterns.get_value(el) + text)
             return "value"
@@ -1467,11 +1504,9 @@ def clear(el: TargetElement) -> None:
     """Remove all text from an edit control."""
     __tracebackhide__ = True
     if isinstance(el, WpfElement):
-        if (
-            not is_password(el)
-            and "Value" in _wpf_patterns(el)
-            and not _wpf_read(el, "is_read_only", "Value")
-        ):
+        if not is_password(el) and "Value" in _wpf_patterns(el):
+            if _wpf_read(el, "is_read_only", "Value"):
+                raise _read_only(el, "clear", "")
             _wpf_act(el, "set_value", "Value", "")
             return
         focus(el)
@@ -1480,7 +1515,7 @@ def clear(el: TargetElement) -> None:
         input.press("Ctrl+A Delete")
         return
     el = uia_of(el)
-    if _can_set_value(el):
+    if _can_set_value(el, "clear"):
         try:
             patterns.set_value(el, "")
             return

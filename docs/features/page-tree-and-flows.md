@@ -48,14 +48,6 @@ Tests call it like any other function. You can run it yourself as well:
 
 If the flow stops, the line where it stopped is marked, and the message says which element wasn't found.
 
-## How to check all pages in one go
-
-1. For each page, choose **Check after flow…** and pick the flow that opens it. WinTestKit remembers it.
-2. Under **Testing tab runs**, choose **Start a fresh copy for each test**.
-3. Run **Sweep project using remembered reach flows** from the Command Palette.
-
-It runs the flows one after the other, checks each page, and writes the result to `wtk-report/project-sweep.md`.
-
 ## Good to know
 
 - WinTestKit reads your pages without running them, so the list is there before the application starts.

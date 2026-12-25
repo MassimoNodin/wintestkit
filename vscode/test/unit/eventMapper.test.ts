@@ -82,7 +82,48 @@ describe("test event mapping", () => {
       event: "session_end", time: 1, exitCode: 0,
       summary: { total: 2, passed: 2, failed: 0, errors: 0, skipped: 0, duration: 1 },
     });
-    expect(actions).toContainEqual({ kind: "report", path: undefined, failed: 0, passed: 2 });
+    expect(actions).toContainEqual({ kind: "report", path: undefined, failed: 0, passed: 2, unreadable: 0 });
+  });
+  const broken = {
+    event: "collected" as const,
+    time: 0,
+    tests: [{ id: "tests/test_good.py::test_a", name: "test_a", file: "/p/tests/test_good.py", line: 0, markers: [], parent: null }],
+    errors: [{ file: "/p/tests/test_bad.py", message: "ModuleNotFoundError: No module named 'pages'", line: 2 }],
+  };
+  const ended = (exitCode: number, passed: number) => ({
+    event: "session_end" as const, time: 1, exitCode,
+    summary: { total: passed, passed, failed: 0, errors: 0, skipped: 0, duration: 1 },
+  });
+  const ids = ["tests/test_good.py::test_a", "tests/test_bad.py::test_x", "tests/test_bad.py::test_y"];
+  it("puts an import error on the file only when all of its tests were chosen", () => {
+    const mapper = new EventMapper(ids, "/p", ["tests/test_good.py", "tests/test_bad.py"]);
+    const errored = mapper.consume(broken).filter((action) => action.kind === "errored");
+    expect(errored).toEqual([{
+      kind: "errored",
+      id: "/p/tests/test_bad.py",
+      message: "tests/test_bad.py can't be imported: No module named 'pages'",
+      line: 2,
+    }]);
+    mapper.consume({ event: "test_end", time: 1, id: ids[0], outcome: "passed", duration: 1, screenshots: [] });
+    expect(mapper.consume(ended(1, 1))).toEqual([
+      expect.objectContaining({ kind: "skipped", id: ids[1] }),
+      expect.objectContaining({ kind: "skipped", id: ids[2] }),
+      { kind: "report", path: undefined, failed: 0, passed: 1, unreadable: 1 },
+    ]);
+    expect(mapper.ran).toBe(true);
+  });
+  it("puts the import error on a test that was chosen by itself and marks the others as not run", () => {
+    const chosen = [ids[0], ids[1]];
+    const mapper = new EventMapper(chosen, "/p", chosen);
+    const errored = mapper.consume({ ...broken, tests: [] }).flatMap((action) => action.kind === "errored" ? [action.id] : []);
+    expect(errored).toEqual(["/p/tests/test_bad.py", ids[1]]);
+    // pytest stops with a usage error when one of the chosen tests can't be found.
+    expect(mapper.consume(ended(4, 0)).filter((action) => action.kind === "errored")).toEqual([]);
+    expect(mapper.ran).toBe(false);
+  });
+  it("still marks every test as errored when a run stops for another reason", () => {
+    const mapper = new EventMapper(ids, "/p", ids);
+    expect(mapper.consume(ended(4, 0)).filter((action) => action.kind === "errored")).toHaveLength(3);
   });
   it("normalizes newlines without doubling CRLF", () => {
     expect(terminalText("first\nsecond\r\n")).toBe("first\r\nsecond\r\n");
