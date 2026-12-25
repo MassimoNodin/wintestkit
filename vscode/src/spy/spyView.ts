@@ -55,6 +55,7 @@ import {
   type SpyResponse,
 } from "./messages";
 import type { SetupMonitor } from "../setup/monitor";
+import { blocked } from "../setup/administrator";
 import { readApplicationIcons } from "./appIcons";
 import { livePreviewImages } from "./objectPreviews";
 import { PreviewViewer } from "./previewViewer";
@@ -133,6 +134,8 @@ const actionFailure = (error: unknown): string => error instanceof RpcError && e
 const PREVIEW_DETAILS = "\nDetails: ";
 // 2 s, 4 s, 8 s, then every 10 s: about two minutes in all.
 const DETAILS_RETRY_LIMIT = 13;
+/** The app runs as administrator and WinTestKit doesn't, so Windows refuses everything about it. */
+const isElevation = (error: object) => error instanceof RpcError && (error.data as { type?: unknown } | undefined)?.type === "ElevationError";
 /** The action that turns on Other apps: the tree and the picker then cover every app. */
 export const SHOW_OTHER_APPS = "Show Other Apps";
 /** Refused Ctrl+Clicks this soon after the last explained one are not explained again. */
@@ -1197,8 +1200,9 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         this.post({ type: "error", message: failure.title, failure: { ...failure, failureId, actionLabels: Object.fromEntries(failure.actions.map(action => [action, labelFor(action as ErrorAction)])) } });
       } else if (error && typeof error === "object" && this.treeLoadErrors.has(error)) {
         const failure = managedFailure(error);
-        failure.title = "Could not load the Spy tree.";
-        failure.nextStep = "Try again or open Details.";
+        Object.assign(failure, isElevation(error)
+          ? blocked(this.appName ?? "the application")
+          : { title: "Could not load the Spy tree.", nextStep: "Try again or open Details." });
         failure.actions = ["retry", "details"];
         const failureId = this.registerFailure(failure, async action => {
           if (action === "retry") await this.refresh();

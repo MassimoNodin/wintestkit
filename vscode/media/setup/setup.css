@@ -395,10 +395,19 @@ p {
     text-decoration: underline;
 }
 
+/* It can't be pressed (its tooltip says why), so it has no colour of its own. */
 .tile.locked,
-.tile.locked:hover {
-    cursor: not-allowed;
+.tile.locked:hover,
+.tile.locked:has(> .tile-icon[data-tone]),
+.tile.locked:has(> .tile-icon[data-tone]):hover:not(:disabled) {
+    border-color: var(--border);
+    color: var(--muted);
     background: var(--surface);
+    cursor: not-allowed;
+}
+.tile.locked > .tile-icon[data-tone] {
+    color: var(--muted);
+    background: color-mix(in srgb, var(--vscode-foreground, #263345) 8%, transparent);
 }
 
 .tile.alert,

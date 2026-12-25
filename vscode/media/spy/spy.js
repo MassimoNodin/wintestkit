@@ -3710,7 +3710,8 @@
       if (details) detailsError = message.message || message.failure?.title || "Couldn't read this object.";
       else treeError = message.message || message.failure?.title || "Could not load the Spy tree.";
       failureTarget = undefined;
-      if (!details && !propertiesView) {
+      // An empty tree shows the failure itself, in its place.
+      if (!details && !propertiesView && !(message.failure && !nodes.size)) {
         hint(message.failure ? message.failure.title + " " + message.failure.nextStep : message.message);
         if (message.failure) { element("hint").dataset.tone = "error"; element("hint").append(" ", failureButtons(message.failure)); }
       } else hint("");

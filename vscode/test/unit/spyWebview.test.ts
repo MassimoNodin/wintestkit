@@ -794,6 +794,8 @@ it("shows and clears a structured tree failure on refresh", () => {
   expect(doc.querySelector("#tree-empty-title")?.textContent).toBe("This element is gone.");
   expect(doc.querySelector("#tree-empty-description")?.textContent).toContain("Refresh or pick it again.");
   expect([...empty.querySelectorAll(".failure-actions button")].map(button => button.textContent)).toEqual(["Refresh", "Pick again"]);
+  // The empty tree says it, so the line below the tree doesn't say it again.
+  expect(doc.querySelector<HTMLElement>("#hint")?.hidden).toBe(true);
   send({ type: "roots", nodes: [] });
   expect(empty.textContent).not.toContain("This element is gone.");
   expect(doc.querySelector("#hint")?.textContent).not.toContain("This element is gone.");

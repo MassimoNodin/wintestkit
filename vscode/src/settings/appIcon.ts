@@ -8,7 +8,8 @@ export async function executableIcon(
   file: string,
 ): Promise<vscode.Uri | undefined> {
   if (process.platform !== "win32") return;
-  const encoded = Buffer.from(file, "utf8").toString("base64");
+  // For a path with forward slashes, Windows gives the icon of a blank page.
+  const encoded = Buffer.from(path.isAbsolute(file) ? path.normalize(file) : file, "utf8").toString("base64");
   const script =
     "Add-Type -AssemblyName System.Drawing; $icon=$null; $bitmap=$null; $stream=$null; try { " +
     "$file=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" +

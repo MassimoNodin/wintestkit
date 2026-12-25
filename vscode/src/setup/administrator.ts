@@ -3,7 +3,16 @@ export const sentence = (name: string) => (name === "the application" ? "The app
 
 /** Why nothing works on an app that runs as administrator while VS Code doesn't, and what to do. */
 export function blockedText(name: string): string {
-  return `${sentence(name)} runs as administrator and VS Code doesn't, so Windows blocks the Spy, checks and tests. Start VS Code as administrator, or close ${name} and start it normally.`;
+  const { title, nextStep } = blocked(name);
+  return `${title} ${nextStep}`;
+}
+
+/** The same, for a place that shows what is wrong and what to do apart. */
+export function blocked(name: string): { title: string; nextStep: string } {
+  return {
+    title: `${sentence(name)} runs as administrator and VS Code doesn't, so Windows blocks the Spy, checks and tests.`,
+    nextStep: `Start VS Code as administrator, or close ${name} and start it normally.`,
+  };
 }
 
 /** Asked before an app starts as administrator from a VS Code that isn't. */

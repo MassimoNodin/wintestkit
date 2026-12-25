@@ -5273,6 +5273,18 @@ describe("Spy view bridge", () => {
         failure: expect.objectContaining({ actions: ["refresh", "pickAgain"], nextStep: "Refresh the Spy tree or pick the element again." }),
       })));
     });
+    it.each([
+      [{ type: "ElevationError" }, /^Demo runs as administrator and VS Code doesn't/, /^Start VS Code as administrator, or close Demo/],
+      [undefined, /^Could not load the Spy tree\.$/, /^Try again or open Details\.$/],
+    ])("says why the tree can't be read: %j", async (data, title, nextStep) => {
+      mocks.request.mockImplementation((method: string) => method === "inspect.roots" || method === "inspect.refresh"
+        ? Promise.reject(new RpcError(-32603, "refused", data)) : Promise.resolve(undefined));
+      const fixture = await create();
+      fixture.receive({ type: "refresh" });
+      await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({
+        type: "error", failure: expect.objectContaining({ message: "refused", title: expect.stringMatching(title), nextStep: expect.stringMatching(nextStep), actions: ["retry", "details"] }),
+      })));
+    });
     it("explains a failed process or window capture instead of showing nothing", async () => {
       mocks.request.mockImplementation((method: string) =>
         method === "inspect.preview" ? Promise.reject(new Error("device lost")) : Promise.resolve(undefined));

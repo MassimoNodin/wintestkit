@@ -223,6 +223,23 @@ def test_elevation(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert by_id(run_checks(cfg))["elevation"].status == "skip"
 
 
+@pytest.mark.parametrize("answer", [True, None])
+def test_an_administrator_app_is_reported_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: bool | None
+) -> None:
+    """Windows refuses the inspector too, but nothing is wrong with it or with the machine."""
+    from wintestkit.inspector import probe
+
+    monkeypatch.setattr(doctor, "_app_pids", lambda c: ("App.exe", [42]))
+    monkeypatch.setattr(win32, "current_process_is_elevated", lambda: False)
+    monkeypatch.setattr(win32, "process_is_elevated", lambda pid: answer)
+    monkeypatch.setattr(probe, "identify", lambda pid: pytest.fail("the app was probed"))
+    checks = by_id(run_checks(config_with_app(tmp_path)))
+    assert checks["elevation"].status == "fail"
+    assert checks["wpf_agent"].status == "skip"
+    assert checks["wpf_agent"].detail == "App may run as administrator, WinTestKit doesn't"
+
+
 def test_comtypes_cache_not_writable(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_comtypes_cache", lambda: ("C:/ro", False))
     check = by_id(run_checks(None))["comtypes_cache"]

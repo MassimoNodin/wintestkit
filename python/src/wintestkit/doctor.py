@@ -11,6 +11,7 @@ import struct
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from ctypes import wintypes
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -356,6 +357,19 @@ def _check_app_running(cfg: WtkConfig | None) -> Check:
     return Check("app_running", title, "ok", f"{name} (pid {', '.join(str(p) for p in pids)})")
 
 
+def _higher_rights(pids: Sequence[int]) -> tuple[int, bool | None] | None:
+    """The first of the application's processes that has administrator rights WinTestKit lacks.
+
+    With it comes what Windows said: ``None`` when it refused the question, which it does for them.
+    """
+    from wintestkit.uia import win32
+
+    if win32.current_process_is_elevated():
+        return None
+    rights = ((pid, win32.process_is_elevated(pid)) for pid in pids)
+    return next(((pid, elevated) for pid, elevated in rights if elevated is not False), None)
+
+
 def _check_elevation(cfg: WtkConfig | None) -> Check:
     title = "Privilege level matches the application"
     name, pids = _app_pids(cfg)
@@ -363,21 +377,18 @@ def _check_elevation(cfg: WtkConfig | None) -> Check:
         return Check("elevation", title, "skip", "the application is not running")
     from wintestkit.uia import win32
 
-    mine = win32.current_process_is_elevated()
-    if mine:
+    if win32.current_process_is_elevated():
         return Check("elevation", title, "ok", "WinTestKit runs elevated")
-    for pid in pids:
-        elevated = win32.process_is_elevated(pid)
-        if elevated is None or elevated:
-            reason = "access denied" if elevated is None else "elevated"
-            return Check(
-                "elevation",
-                title,
-                "fail",
-                f"{name} may be running as administrator while WinTestKit is not.",
-                f"Start VS Code as administrator, or start {name} normally.",
-                details={"pid": pid, "reason": reason},
-            )
+    if higher := _higher_rights(pids):
+        pid, elevated = higher
+        return Check(
+            "elevation",
+            title,
+            "fail",
+            f"{name} may be running as administrator while WinTestKit is not.",
+            f"Start VS Code as administrator, or start {name} normally.",
+            details={"pid": pid, "reason": "access denied" if elevated is None else "elevated"},
+        )
     return Check("elevation", title, "ok", "neither WinTestKit nor the application is elevated")
 
 
@@ -621,6 +632,11 @@ def _check_wpf_agent(cfg: WtkConfig | None, *, launch: bool = False) -> Check:
             from wintestkit.inspector.messages import friendly_app
 
             app_name = friendly_app(executable=name)
+        if _higher_rights(pids):
+            # The privilege level check fails for it and says what to do; the inspector is fine.
+            return Check(
+                check_id, title, "skip", f"{app_name} may run as administrator, WinTestKit doesn't"
+            )
         if not pids:
             if not launch:
                 return Check(
