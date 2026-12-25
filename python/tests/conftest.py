@@ -6,6 +6,8 @@ from types import ModuleType
 
 import pytest
 
+from wintestkit import hidden_text
+
 pytest_plugins = ["pytester"]
 
 
@@ -17,6 +19,13 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if item.get_closest_marker("integration") is not None:
             item.add_marker(skip_integration)
+
+
+@pytest.fixture(autouse=True)
+def no_secrets_of_earlier_tests() -> Iterator[None]:
+    """A text typed as a secret stays hidden until the process ends, also from the next tests."""
+    yield
+    hidden_text.forget()
 
 
 @pytest.fixture
