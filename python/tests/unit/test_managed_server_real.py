@@ -15,6 +15,7 @@ from live_dotnet import live_dotnet_root
 from referencing import Registry, Resource
 from test_inspector_owned_integration import FIXTURE, PAYLOAD, ROOT, _control, _hashes  # pyright: ignore[reportPrivateUsage]
 
+import wintestkit
 from wintestkit import runtime
 from wintestkit.cli import main
 from wintestkit.commands import common
@@ -597,7 +598,6 @@ def test_spy_tree_peerless_and_large_page(tmp_path: Path, monkeypatch: pytest.Mo
         from wintestkit.engine.locator import Locator
         from wintestkit.engine.resolve import Scope, resolve
         from wintestkit.engine.wpf_resolve import query, route
-        from wintestkit.model import Element
 
         app = App.attach(pid=target.pid)
         server.app = app
@@ -629,7 +629,9 @@ def test_spy_tree_peerless_and_large_page(tmp_path: Path, monkeypatch: pytest.Mo
                 assert suggestion["strategy"] == "within", suggestion
             if kind == "x_name":
                 assert suggestion["strategy"] == "x_name", suggestion
-            namespace: dict[str, Any] = {"Element": Element}
+            namespace: dict[str, Any] = {
+                name: getattr(wintestkit, name) for name in wintestkit.__all__
+            }
             for helper in suggestion["helpers"]:
                 namespace[helper["attributeName"]] = eval(helper["code"], namespace)
             declaration = eval(suggestion["code"], namespace)

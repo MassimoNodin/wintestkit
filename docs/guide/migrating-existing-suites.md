@@ -6,8 +6,8 @@ This guide helps you migrate an existing **WPF desktop test suite** to WinTestKi
 
 | Existing concept | WinTestKit |
 |---|---|
-| Project suite / project | A folder with `pyproject.toml` containing `[tool.wintestkit]` |
-| Tested Applications | `[tool.wintestkit.app]` (`path`, `args`, `cwd`, `env`) and the launch mode |
+| Project suite / project | A folder with `wintestkit.yaml` |
+| Tested Applications | The `app` settings in `wintestkit.yaml` and `wintestkit.local.yaml` (`path`, `args`, `cwd`, `env`) and the launch mode |
 | Name mapping and aliases | A `Page` per window and reusable `Page` components per movable box; page and component attributes name the controls |
 | Key strings with `^`, `!`, `~`, `[Enter]` and `[Hold]` | `finders.send_keys(el, text)` / `keyboard.keys(text)` for the desktop form; see [keys](#keys) |
 | Drag and drop | `element.drag_to(target)` / `drag_by(dx, dy)` |
@@ -115,7 +115,7 @@ First-match finders warn on ambiguity in the report and pytest; use identifying 
 | Stop on error or object-recognition error | Failures stop the test by default; use `soft` for checks that should continue and fail at the end. |
 | Unexpected-window handling | Use the [unexpected-window fixture](#unexpected-windows) to report and close new windows. |
 | Reuse an application across tests | Use the [session launcher recipe](running-tests.md#reuse-one-application-across-tests). |
-| Rerun failed test items | Install `pytest-rerunfailures` and pass `-- --reruns 2` to `wtk run`. |
+| Rerun failed test items | Install `pytest-rerunfailures` and pass `-- --reruns 2` to `wtk run`. The report shows such a test once, with [each attempt](running-tests.md#tests-that-run-again). |
 | Post a picture on error | Set `screenshots: on-failure`. |
 | Execution plan and groups | Use test files and markers, selected with `wtk run -m <marker>`. Pass a test ID more than once to run it more than once; use `-- --keep-duplicates` for duplicate directory paths. Use `@pytest.mark.skip` for disabled items. |
 | Existing routine names | Set `python_functions = ["test_*", "TC_*"]` in `[tool.pytest.ini_options]` in `pyproject.toml` to collect both patterns. |
@@ -486,7 +486,7 @@ def test_export_opens_in_the_other_tool(app, apps):
 
 | Existing suite | WinTestKit |
 |---|---|
-| The same exe with different argument sets | `App.launch(path, args=[...])` once per set (see above); `[tool.wintestkit.app] args` for the main app |
+| The same exe with different argument sets | `App.launch(path, args=[...])` once per set (see above); `app.args` in the settings for the main app |
 | A launch with administrator rights | `App.launch(path, elevated=True)`, or `elevated: true` under `app:` in the configuration |
 
 `elevated=True` uses the shell's `runas` verb and returns an `App` bound to the new process:
@@ -509,7 +509,7 @@ generic and described in [WebView2 content](webview2-content.md); install `winte
 
 | Existing suite | WinTestKit |
 |---|---|
-| The application started with WebView2 browser arguments that enable a debugging port | `App.launch(path, webview_debug_port=9223)`, or `webview_debug_port = 9223` under `[tool.wintestkit.app]`; it merges into `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and keeps what is there. An application that passes the switch itself needs only `port=9223` in `web_page` |
+| The application started with WebView2 browser arguments that enable a debugging port | `App.launch(path, webview_debug_port=9223)`, or `app.webview_debug_port: 9223` in the settings; it merges into `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` and keeps what is there. An application that passes the switch itself needs only `port=9223` in `web_page` |
 | `Page("<url>")` (wildcards) | `app.web_page("<url>")`, or the spelling `app.Page("<url>")` after `Sys.Process("x.exe")` |
 | A browser-level `Page("*")` with any URL | `app.web_page("*")` (the default): the first page |
 | Enumerating pages (find-all of objects whose type is `Page`) | `app.web_pages()`: a list of the same wrappers; filter by URL or loop over it |
@@ -552,6 +552,9 @@ is not yet a process with a window: look for the window with a finder or `app.ma
 | `Close()` on the main window | `app.request_close()` (`WM_CLOSE`, no focus needed) |
 | Wait up to 3 s for a "save changes" dialog, answer "No", wait up to 30 s for the exit | `app.close_gracefully(on_prompt=answer_no, prompt_timeout=3, exit_timeout=30)` |
 | `taskkill` when it does not close | `close_gracefully(..., kill=True)`, or `app.kill()` |
+
+Both close the application's main window: the first one it opened, even when another of its windows is in
+front. Pass `window=main.window` (or any window) to close another one.
 
 `close_gracefully` returns `"exited"`, `"killed"` or `"running"` (nothing was forced), and is one `app.close` step:
 
@@ -608,7 +611,7 @@ affected; only an object a test kept from before the drop (a raw `get` handle) m
 |---|---|
 | `Delay(ms)` | `time.sleep(ms / 1000)`. Prefer a wait on the thing you wait for (`expect`, `wait_for`, `finders.wait_property`), which ends as soon as it is true |
 | A data dictionary with a loop over its rows | `@pytest.mark.parametrize(...)`, one test per row (with `ids=` for readable names); keep large tables in a CSV/JSON file read once into the list |
-| Project variables (a Boolean such as "close the app at the end") | `[tool.wintestkit]` / `wintestkit.yaml` for what WinTestKit reads, otherwise an environment variable read by a fixture (`os.environ.get("CLOSE_APP", "1") == "1"`) or a custom pytest option (`addoption` in `conftest.py`) |
+| Project variables (a Boolean such as "close the app at the end") | `wintestkit.yaml` for what WinTestKit reads, otherwise an environment variable read by a fixture (`os.environ.get("CLOSE_APP", "1") == "1"`) or a custom pytest option (`addoption` in `conftest.py`) |
 
 ## NameMapping importer
 

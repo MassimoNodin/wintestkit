@@ -1,6 +1,7 @@
 import * as path from "node:path";
 import type { PreferenceKey } from "../preferences";
 import { parseDocument, isMap, isScalar, type Document } from "yaml";
+import { unreadableYaml } from "./unreadable";
 
 export type SettingsScope = "shared" | "local";
 export type SettingGroup =
@@ -17,7 +18,8 @@ export interface SettingField {
   label: string;
   /** What a message calls the setting, when its label doesn't read as a name. */
   name?: string;
-  kind: "string" | "number" | "boolean" | "list" | "select" | "color";
+  /** `map` is a mapping of names to text, typed as one NAME=value per line. */
+  kind: "string" | "number" | "boolean" | "list" | "map" | "select" | "color";
   description: SettingDescription;
   /** An example shown in an empty text box, worded for the file: paths differ between them. */
   placeholder?: SettingDescription;
@@ -47,7 +49,7 @@ const same = (text: string): SettingDescription => ({
 });
 export const settingFields: SettingField[] = [
   { key: "inspector.enabled", label: "Enable managed inspector", kind: "boolean", description: same("Lets WinTestKit load its inspector into a WPF app, so Spy and tests can read the app's own objects."), default: true, group: "Debugging" },
-  { key: "inspector.attach", label: "When the inspector attaches", name: "Managed inspector attachment", kind: "select", description: same("At launch means as soon as the app's first WPF window opens."), default: "on-launch", choices: ["manual", "on-demand", "on-launch"], choiceLabels: { manual: "Manually", "on-demand": "When needed", "on-launch": "At launch" }, group: "Debugging" },
+  { key: "inspector.attach", label: "When the inspector attaches", kind: "select", description: same("At launch means as soon as the app's first WPF window opens."), default: "on-launch", choices: ["manual", "on-demand", "on-launch"], choiceLabels: { manual: "Manually", "on-demand": "When needed", "on-launch": "At launch" }, group: "Debugging" },
   { key: "inspector.attach_timeout", label: "Inspector attach timeout (seconds)", kind: "number", description: same("Seconds to wait for the inspector to attach, up to 10."), default: 10, minimum: 0, maximum: 10, group: "Debugging" },
   { key: "inspector.request_timeout", label: "Inspector request timeout (seconds)", kind: "number", description: same("Seconds to wait for each answer from the inspector, up to 2."), default: 2, minimum: 0, maximum: 2, group: "Debugging" },
   { key: "inspector.max_connections", label: "Inspector connections per process", kind: "number", description: same("How many VS Code windows, test runs and MCP servers can inspect the same process at once, up to 16. Lowering it disconnects nothing."), default: 4, minimum: 1, maximum: 16, integer: true, localOnly: true, group: "Debugging" },
@@ -109,9 +111,20 @@ export const settingFields: SettingField[] = [
     group: "Application",
   },
   {
+    key: "app.env",
+    label: "Environment variables",
+    kind: "map",
+    placeholder: same("ORDERS_MODE=test"),
+    description: {
+      user: "Set for the app when WinTestKit starts it. One NAME=value per line.",
+      repository: "Set for the app when WinTestKit starts it. One NAME=value per line. Everyone with the repository can read them, so no passwords.",
+    },
+    default: {},
+    group: "Application",
+  },
+  {
     key: "launch",
     label: "How terminal and CI runs get the app",
-    name: "Application lifecycle",
     kind: "select",
     description: same("The Testing tab has its own choice, in the side bar."),
     default: "per-test",
@@ -170,7 +183,6 @@ export const settingFields: SettingField[] = [
   {
     key: "backend",
     label: "How elements are found",
-    name: "Backend",
     kind: "select",
     description: same("Automatic reads WPF windows directly and uses UI Automation elsewhere."),
     default: "auto",
@@ -191,7 +203,6 @@ export const settingFields: SettingField[] = [
   {
     key: "actionability",
     label: "Before each action, wait until the element",
-    name: "Action waiting",
     kind: "select",
     description: same("If it is only there but disabled or hidden, the action fails at once."),
     default: "strict",
@@ -202,7 +213,6 @@ export const settingFields: SettingField[] = [
   {
     key: "screenshots",
     label: "When to take screenshots",
-    name: "Screenshot policy",
     kind: "select",
     description: same("They are saved with the report."),
     default: "on-failure",
@@ -267,7 +277,6 @@ export const settingFields: SettingField[] = [
   {
     key: "replay_scope",
     label: "What a replay shows",
-    name: "Replay capture scope",
     kind: "select",
     description: same("The whole desktop can show other applications."),
     default: "window",
@@ -347,26 +356,33 @@ export const settingFields: SettingField[] = [
   { key: "run.extraArgs", preference: "run.extraArgs", label: "Additional run arguments", kind: "list", default: [], group: "Advanced", description: same("Passed to wtk run when you run tests from VS Code, for example -x. One per line. --report, --no-report, --no-html and --events are not allowed. Saved in VS Code for you, not in project files.") },
 ];
 
-const positiveInteger = (entry: unknown) => Number.isInteger(entry) && (entry as number) > 0;
 /**
  * Settings the Python loader reads that have no control on this page. They are checked like Python
  * checks them and kept as written, so a file that uses them still opens and saves.
  */
-const preservedSettings: Record<string, { valid: (entry: unknown) => boolean; message: string }> = {
-  "app.elevated": { valid: (entry) => typeof entry === "boolean", message: "app.elevated must be true or false." },
+const preservedSettings: Record<string, { description: string; problem: (key: string, entry: unknown) => string | undefined }> = {
+  "app.elevated": {
+    description: "Start the application with administrator rights.",
+    problem: (key, entry) => (typeof entry === "boolean" ? undefined : wrongValue(key, entry, "Use true or false.")),
+  },
   "app.webview_debug_port": {
-    valid: (entry) => Number.isInteger(entry) && (entry as number) >= 1 && (entry as number) <= 65535,
-    message: "app.webview_debug_port must be a port number from 1 to 65535.",
+    description: "Port for testing the application's WebView2 content.",
+    problem: (key, entry) => wholeNumber(key, entry, 1, 65535),
   },
   property_aliases: {
-    valid: (entry) =>
-      isMapping(entry) &&
-      Object.entries(entry).every(([alias, target]) => alias.length > 0 && typeof target === "string"),
-    message: "property_aliases must map alias names to property names.",
+    description: "Your own names for properties in locators and checks.",
+    problem: (key, entry) => {
+      if (!isMapping(entry)) return wrongValue(key, entry, "Use lines of alias: property name.");
+      const wrong = Object.entries(entry).find(([alias, target]) => !alias.length || typeof target !== "string");
+      return wrong && `In ${key}, ${shown(wrong[0])}: ${shown(wrong[1])} isn't an alias with a property name.`;
+    },
   },
-  replay_max_frames: { valid: positiveInteger, message: "replay_max_frames must be a positive whole number." },
-  replay_max_bytes: { valid: positiveInteger, message: "replay_max_bytes must be a positive whole number." },
+  replay_max_frames: { description: "The most frames a test replay keeps.", problem: (key, entry) => wholeNumber(key, entry, 1) },
+  replay_max_bytes: { description: "The most disk space a test replay uses, in bytes.", problem: (key, entry) => wholeNumber(key, entry, 1) },
 };
+
+/** The settings that can only be written in the files, with what each one does. */
+export const yamlOnlySettings = Object.entries(preservedSettings).map(([key, { description }]) => ({ key, description }));
 
 export interface SettingSection {
   group: SettingGroup;
@@ -404,13 +420,19 @@ export class SettingValidationError extends Error {
 
 export function parseSettings(source: string, validate = true) {
   const document = parseDocument(source, { version: "1.1", uniqueKeys: true });
-  if (document.errors.length) throw new Error(document.errors[0].message);
+  if (document.errors.length) {
+    const { line, reason } = unreadableYaml(source, document.errors[0]);
+    throw new Error(`line ${line}: ${reason}`);
+  }
   if (document.contents !== null && !isMap(document.contents))
-    throw new Error("Configuration must be a YAML mapping.");
-  // YAML 1.1 reads a bare on/off as a boolean, but `replay: on` names a mode, as Python reads it.
-  const replay = document.get("replay", true);
-  if (isScalar(replay) && typeof replay.value === "boolean" && /^(?:on|off)$/i.test(replay.source ?? ""))
-    replay.value = (replay.source as string).toLowerCase();
+    throw new Error("There are no settings in this file. Write each as name: value.");
+  // YAML 1.1 reads a bare on/off as a boolean, but `replay: on` and `screenshots: off` name a mode, as Python reads them.
+  for (const field of settingFields) {
+    if (!field.choices?.includes("off")) continue;
+    const mode = document.get(field.key, true);
+    if (isScalar(mode) && typeof mode.value === "boolean" && /^(?:on|off)$/i.test(mode.source ?? ""))
+      mode.value = (mode.source as string).toLowerCase();
+  }
   const value: unknown = document.toJS({ maxAliasCount: 50 }) ?? {};
   if (validate) validateSettings(value);
   return document;
@@ -462,71 +484,124 @@ export function isMachinePath(value: string): boolean {
   return /^(?:[a-zA-Z]:|[\\/])/.test(value);
 }
 
+/** A wrong value as a message shows it. */
+function shown(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "empty";
+  const text = typeof value === "string" ? `"${value}"` : typeof value === "object" ? JSON.stringify(value) : String(value);
+  return text.length <= 60 ? text : text.slice(0, 59) + "\u2026";
+}
+
+/** What a message says about a wrong value; `advice` says what the setting takes. */
+const wrongValue = (key: string, value: unknown, advice: string) => `${key} is ${shown(value)}. ${advice}`;
+
+function wholeNumber(key: string, value: unknown, least: number, most?: number): string | undefined {
+  if (Number.isInteger(value) && (value as number) >= least && (most === undefined || (value as number) <= most)) return undefined;
+  return wrongValue(key, value, `Use a whole number ${most === undefined ? `of ${least} or more` : `from ${least} to ${most}`}.`);
+}
+
+const pathSettings = ["app.path", "app.cwd", "report_dir"];
+
+/** What is wrong with the value of a setting this page knows, in the words the Python loader uses. */
+function fieldProblem(field: SettingField, entry: unknown): string | undefined {
+  const { key } = field;
+  const wrong = (advice: string) => wrongValue(key, entry, advice);
+  switch (field.kind) {
+    case "boolean":
+      return typeof entry === "boolean" ? undefined : wrong("Use true or false.");
+    case "number":
+      if (field.integer) return wholeNumber(key, entry, field.minimum ?? 0, field.maximum);
+      return typeof entry === "number" && Number.isFinite(entry) && entry > 0 && entry <= (field.maximum ?? Infinity)
+        ? undefined
+        : wrong(`Use a number greater than 0${field.maximum === undefined ? "" : ` and at most ${field.maximum}`}.`);
+    case "select": {
+      const choices = field.choices ?? [];
+      return choices.includes(entry as string) ? undefined : wrong(`Use ${[choices.slice(0, -1).join(", "), choices.at(-1)].filter(Boolean).join(" or ")}.`);
+    }
+    case "color":
+      // Without quotes the colour is a YAML comment, so the value is empty.
+      return typeof entry === "string" && /^#[0-9a-fA-F]{6}$/.test(entry) ? undefined : wrong("Use a colour such as '#FF0000'. The quotes are needed in YAML.");
+    case "list": {
+      const texts = Array.isArray(entry) && entry.every((item) => typeof item === "string") ? (entry as string[]) : undefined;
+      if (key === "inspector.redact_names")
+        // The names say what is secret, so the message doesn't repeat them.
+        return texts && texts.length <= 32 && texts.every((item) => item.length && item.length <= 128)
+          ? undefined
+          : `${key} isn't valid. Use a list of at most 32 names, each at most 128 characters long.`;
+      if (!texts) return wrong("Use a list of texts, one on each line after a dash.");
+      const file = key === "app.companions" ? texts.find((item) => !item.trim() || /[\\/:]/.test(item)) : undefined;
+      return file === undefined ? undefined : wrongValue(key, file, "Use program names such as Helper.exe, not paths.");
+    }
+    case "map": {
+      // A value can be a secret, so a message only gives the name.
+      if (!isMapping(entry)) return `${key} isn't valid. Put lines of NAME: 'value' below it.`;
+      const text = Object.entries(entry).find(([, value]) => typeof value !== "string");
+      return text && `${text[0]} in ${key} isn't a text. Put its value in quotes.`;
+    }
+    default:
+      if (typeof entry !== "string" || !entry.length) return wrong("Use a text, or remove the setting.");
+      return pathSettings.includes(key) && [...entry].some((character) => character < " ")
+        ? `${key} has a "\\t", "\\n" or similar in double quotes, where it isn't a folder but a special character. Use single quotes for Windows paths.`
+        : undefined;
+  }
+}
+
+/** How alike two names are, from 0 to 1: the share of their letters they have in the same order. */
+function likeness(left: string, right: string): number {
+  let row = new Array<number>(right.length + 1).fill(0);
+  for (const letter of left) {
+    const next = [0];
+    for (let index = 0; index < right.length; index++)
+      next.push(letter === right[index] ? row[index] + 1 : Math.max(row[index + 1], next[index]));
+    row = next;
+  }
+  return (2 * row[right.length]) / (left.length + right.length);
+}
+
+function unknownSetting(key: string): string {
+  const known = [...settingFields.filter((field) => !field.preference).map((field) => field.key), ...Object.keys(preservedSettings)];
+  const wanted = key.toLowerCase().replace(/-/g, "_");
+  const last = (name: string) => name.slice(name.lastIndexOf(".") + 1);
+  // The right name in the wrong group, or else the name that is nearly the same.
+  const similar =
+    known.find((name) => last(name) === last(wanted)) ??
+    known.map((name) => ({ name, like: likeness(wanted, name) })).filter(({ like }) => like >= 0.75).sort((a, b) => b.like - a.like)[0]?.name;
+  return `${key} is an unknown setting. ${similar ? `Did you mean ${similar}?` : "Check the spelling or remove it."}`;
+}
+
+export interface SettingProblem {
+  key: string;
+  message: string;
+  /** The name isn't a setting, so there is no control to correct it with. */
+  unknown?: boolean;
+}
+
+/** Everything that is wrong in the settings of one file, in the words the Python loader uses. */
+export function settingProblems(config: Record<string, unknown>): SettingProblem[] {
+  const problems: SettingProblem[] = [];
+  const add = (key: string, message: string | undefined, unknown?: boolean) => {
+    if (message) problems.push({ key, message, ...(unknown ? { unknown } : {}) });
+  };
+  const groups = ["app", "inspector"];
+  for (const key of groups)
+    if (config[key] !== undefined && !isMapping(config[key])) add(key, wrongValue(key, config[key], "Put its settings below it, indented."));
+  for (const [key, entry] of Object.entries(flattenSettings(config))) {
+    if (groups.includes(key)) continue;
+    const field = settingFields.find((candidate) => candidate.key === key && !candidate.preference);
+    if (key === "inspector.writes") add(key, wrongValue(key, entry, "Put only the list allow below it."));
+    else if (preservedSettings[key]) add(key, preservedSettings[key].problem(key, entry));
+    else if (field) add(key, fieldProblem(field, entry));
+    else add(key, unknownSetting(key), true);
+  }
+  return problems;
+}
+
 export function validateSettings(
   value: unknown,
 ): asserts value is Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error("Configuration must be a mapping.");
-  const config = value as Record<string, unknown>;
-  if (config.app !== undefined && !isMapping(config.app))
-    throw new SettingValidationError("app", "app must be a mapping.");
-  if (config.inspector !== undefined && !isMapping(config.inspector))
-    throw new SettingValidationError("inspector", "inspector must be a mapping.");
-  const flat = flattenSettings(config);
-  for (const [key, entry] of Object.entries(flat)) {
-    if (key === "app.env") {
-      if (
-        !isMapping(entry) ||
-        Object.values(entry).some((item) => typeof item !== "string")
-      )
-        throw new SettingValidationError(key, "app.env must map names to strings.");
-      continue;
-    }
-    const preserved = preservedSettings[key];
-    if (preserved) {
-      if (!preserved.valid(entry)) throw new SettingValidationError(key, preserved.message);
-      continue;
-    }
-    const field = settingFields.find((field) => field.key === key && !field.preference);
-    if (!field) throw new SettingValidationError(key, "Unknown setting: " + key);
-    if (field.kind === "boolean" && typeof entry !== "boolean")
-      throw new SettingValidationError(key, key + " must be true or false.");
-    if (
-      field.kind === "number" &&
-      (typeof entry !== "number" ||
-        !Number.isFinite(entry) ||
-        entry < (field.minimum ?? 0) ||
-        (key === "replay_fps" && entry <= 0) ||
-        ((key === "inspector.attach_timeout" || key === "inspector.request_timeout") && entry <= 0) ||
-        (field.maximum !== undefined && entry > field.maximum) ||
-        (field.integer && !Number.isInteger(entry)))
-    )
-      throw new SettingValidationError(
-        key, key +
-          " must be a valid " +
-          (field.integer ? "whole number" : "positive number") +
-          ".",
-      );
-    if (
-      (field.kind === "string" || field.kind === "select") &&
-      (typeof entry !== "string" || !entry.length)
-    )
-      throw new SettingValidationError(key, key + " must be a non-empty string.");
-    if (field.kind === "select" && !field.choices?.includes(entry as string))
-      throw new SettingValidationError(key, "Invalid " + key);
-    if (
-      field.kind === "color" &&
-      (typeof entry !== "string" || !/^#[0-9a-fA-F]{6}$/.test(entry))
-    )
-      throw new SettingValidationError(key, key + " must be a #RRGGBB colour.");
-    if (
-      field.kind === "list" &&
-      (!Array.isArray(entry) || (key === "inspector.redact_names" && entry.length > 32) || entry.some((item) => typeof item !== "string" || (key === "inspector.redact_names" && (!item.length || item.length > 128))))
-    )
-      throw new SettingValidationError(key, key === "inspector.redact_names" ? "inspector.redact_names must be a list of at most 32 non-empty strings, each at most 128 characters." : key + " must be a list of text values.");
-    if (key === "app.companions" && (entry as string[]).some((item) => !item.trim() || /[\\/:]/.test(item)))
-      throw new SettingValidationError(key, 'app.companions lists program names such as "Helper.exe", not paths.');
-  }
+    throw new Error("There are no settings in this file. Write each as name: value.");
+  const [problem] = settingProblems(value as Record<string, unknown>);
+  if (problem) throw new SettingValidationError(problem.key, problem.message);
 }
 
 export function updateSetting(
@@ -560,6 +635,8 @@ export function updateSetting(
     document.delete("app");
   if (isMap(document.get("inspector", true)) && (document.get("inspector", true) as { items: unknown[] }).items.length === 0)
     document.delete("inspector");
-  validateSettings(document.toJS({ maxAliasCount: 50 }));
+  // Another setting that is wrong doesn't stop this one from being corrected.
+  const problem = settingProblems(document.toJS({ maxAliasCount: 50 })).find((candidate) => candidate.key === key);
+  if (problem) throw new SettingValidationError(key, problem.message);
   return document.toString();
 }

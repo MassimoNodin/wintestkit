@@ -46,7 +46,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Doctor failed: $doctor" }
         $doctor = & $python -I -m wintestkit doctor --agent --json
         if ($LASTEXITCODE -ne 0) { throw "Doctor agent failed: $doctor" }
-        $checks = $doctor | ConvertFrom-Json
+        $checks = ($doctor | ConvertFrom-Json).results
         if (@($checks | Where-Object { $_.id -eq 'wpf_agent' -and $_.status -eq 'ok' }).Count -ne 1) { throw "Agent doctor did not pass: $doctor" }
         & $python -I (Join-Path $PSScriptRoot 'inspector_install_smoke.py') $fixture $root
         if ($LASTEXITCODE -ne 0) { throw 'Installed fixture smoke failed.' }

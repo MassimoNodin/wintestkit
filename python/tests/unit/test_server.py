@@ -191,6 +191,9 @@ def test_element_check_captures_single_member_without_highlight(
         {"file": "page.py", "qualname": 1},
         {"file": False, "qualname": "Main.ok"},
         {"file": "page.py", "qualname": "Main.ok", "durationMs": 0},
+        {"file": "page.py", "qualname": "Main.ok", "maxMatches": 0},
+        {"file": "page.py", "qualname": "Main.ok", "maxMatches": 101},
+        {"file": "page.py", "qualname": "Main.ok", "maxMatches": True},
     ],
 )
 def test_element_check_validates_params(tmp_path, monkeypatch, params):

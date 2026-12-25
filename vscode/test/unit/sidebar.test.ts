@@ -81,7 +81,7 @@ describe("sidebar layout", () => {
     expect(css).toMatch(/body\s*{[^}]*overflow-y:\s*hidden/);
   });
   it("gives Test Target the whole sidebar when it is the only part", () => {
-    expect(css).toMatch(/body\.solo #test-target\s*{[^}]*max-height:\s*none/);
+    expect(css).toMatch(/body\.solo #test-target,\s*body\.setting-up #test-target\s*{[^}]*max-height:\s*none/);
   });
   it("dulls only Pages & Flows during the guide", () => {
     expect(css).toMatch(/#setup-guide:empty\s*{[^}]*display:\s*none/);

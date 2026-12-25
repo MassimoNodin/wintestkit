@@ -1,6 +1,6 @@
 ---
 name: wintestkit-tests
-description: Write, migrate or fix WinTestKit (pytest-based WPF / Windows UI Automation) page objects, components, flows and tests. Use when creating or editing files under pages/, flows/ or tests/ of a project that imports `wintestkit`, when migrating a NameMapping or script to WinTestKit, when `wtk check` or a test reports "found in another window" or "No element matches", or when asked how to structure UI tests for a WPF application.
+description: Write, migrate or fix WinTestKit (pytest-based WPF / Windows UI Automation) page objects, components, flows and tests. Use when creating or editing files under pages/, flows/ or tests/ of a project that imports `wintestkit`, when migrating a NameMapping or script to WinTestKit, when `wtk check` or a test reports "Couldn't find ... Check its locator", "matches 2 elements" or "found in another window", or when asked how to structure UI tests for a WPF application.
 ---
 
 # Writing WinTestKit tests
@@ -19,7 +19,7 @@ a shared member, validate all mounts, and run lint and duplicates afterwards. MC
 ## Project layout
 
 ```text
-pyproject.toml            # [tool.wintestkit] and [tool.wintestkit.app]; pytest and pyright settings
+pyproject.toml            # pytest and pyright settings
 wintestkit.yaml           # shared settings; machine paths go in wintestkit.local.yaml (git-ignored)
 conftest.py               # fixtures: the app, a page already opened, a reset before each test
 pages/
@@ -276,7 +276,7 @@ change; see [references/fixing-breakages.md](references/fixing-breakages.md):
   `window=Window(...)` to the mount);
 - a single element found elsewhere -> declare it on the page of that window or give it `window=`;
 - found in the same window under a different container -> change the component's `root` once;
-- ambiguous (`2 elements match`) -> inspect the candidates and distinguish them by an observed
+- ambiguous (`matches 2 elements`) -> inspect the candidates and distinguish them by an observed
   property or component root.
 
 Never loosen a locator to make a test pass, never add `index=` to hide ambiguity you have not

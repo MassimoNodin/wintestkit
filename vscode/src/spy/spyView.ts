@@ -12,7 +12,8 @@ import { isManagedNodeId, isManagedSource, ManagedInspector, managedFailure } fr
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import * as vscode from "vscode";
-import type { Projects } from "../projects";
+import { currentProject, type Projects } from "../projects";
+import { registerWhenOn } from "../enablement";
 import { ServerManager, type Project } from "../server/serverManager";
 import { JsonRpcClient, RpcError } from "../server/jsonrpc";
 import type {
@@ -111,6 +112,8 @@ export async function retryRevealBusy<T>(work: () => Promise<T>, live: () => boo
 
 
 /** The only requests the Properties side panel may send; it mirrors the tree and must never drive it. */
+/** Add to page lists every page in the usual order when the pages of the window take longer than this. */
+const WINDOW_PAGES_WAIT_MS = 3000;
 const PROPERTIES_REQUESTS: ReadonlySet<string> = new Set(["copy", "basicProperty", "resetBasicProperties", "generateLocator", "addToPage", "openPreview", "retryPreview", "showProperties", "tour", "select", "highlight", "openDefinition", "upgradePackage", "openInspectorSettings", "liveActions", "liveAct", "pickDropTarget", "stopPick"]);
 /** How long Open Properties waits for the view to be visible and ready before saying it could not open it. */
 const PROPERTIES_OPEN_TIMEOUT_MS = 5000;
@@ -191,6 +194,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private companionPids: number[] = [];
   /** The companions' program names, without .exe. */
   private companionNames: string[] = [];
+  private appLaunchable = false;
   private showOtherApps = true;
   /** The server picks only from the tree's scope (spy.start includeOtherApps) and reports refused clicks. */
   private spyScope = false;
@@ -299,14 +303,14 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         webviewOptions: { retainContextWhenHidden: true },
       }),
       vscode.window.registerWebviewViewProvider("wintestkit.properties", { resolveWebviewView: (view) => this.resolvePropertiesView(view) }, { webviewOptions: { retainContextWhenHidden: true } }),
-      vscode.commands.registerCommand("wintestkit.spy.startPick", async () => {
+      registerWhenOn(projects, "wintestkit.spy.startPick", async () => {
         await vscode.commands.executeCommand("wintestkit.spy.focus");
         await this.safe(() => this.startPick());
       }),
-      vscode.commands.registerCommand("wintestkit.spy.refresh", () =>
+      registerWhenOn(projects, "wintestkit.spy.refresh", () =>
         this.safe(() => this.refresh()),
       ),
-      vscode.commands.registerCommand("wintestkit.spy.resetBasicProperties", () =>
+      registerWhenOn(projects, "wintestkit.spy.resetBasicProperties", () =>
         this.safe(() => this.resetBasicProperties()),
       ),
       vscode.commands.registerCommand(
@@ -314,10 +318,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         (path: string) => this.safe(() => this.revealRelocation(path)),
       ),
       vscode.commands.registerCommand("wintestkit.spy.revealDefinition", (target: DefinitionTarget) => this.findInSpy(target)),
-      vscode.commands.registerCommand("wintestkit.spy.startTrace", () => this.startTrace()),
-      vscode.commands.registerCommand("wintestkit.spy.stopTrace", () => this.stopTrace()),
-      vscode.commands.registerCommand("wintestkit.spy.resetGetterConsent", () => this.resetGetterConsent()),
-      vscode.commands.registerCommand("wintestkit.spy.viewOptions", () => this.viewOptions()),
+      registerWhenOn(projects, "wintestkit.spy.startTrace", () => this.startTrace()),
+      registerWhenOn(projects, "wintestkit.spy.stopTrace", () => this.stopTrace()),
+      registerWhenOn(projects, "wintestkit.spy.resetGetterConsent", () => this.resetGetterConsent()),
+      registerWhenOn(projects, "wintestkit.spy.viewOptions", () => this.viewOptions()),
       projects.onDidChange(() => {
         if (this.view?.visible) void this.safe(() => this.refreshIfStale());
       }),
@@ -345,6 +349,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         if (document.languageId !== "python") return;
         this.scheduleCoverage();
         this.syncPageBoxes(true); // it may define other elements now
+      }),
+      // The example is this window, and it could not be read while another one was in front.
+      vscode.window.onDidChangeWindowState((state) => {
+        if (state.focused && this.tutorialError && this.tutorialActive()) void this.safe(() => this.retryTutorial());
       }),
       vscode.window.onDidChangeActiveTextEditor(() => {
         if (
@@ -638,8 +646,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (!this.disposed && !this.propertiesShown()) this.post({ type: "propertiesOpenFailed" });
   }
   private currentProject(): Project | undefined {
-    const uri = vscode.window.activeTextEditor?.document.uri;
-    return (uri && this.projects.projectFor(uri)) || this.projects.all[0];
+    return currentProject(this.projects);
   }
   private postTour(): void {
     const focus = this.setup?.focus ?? { dim: false, spyLit: false };
@@ -657,7 +664,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
                 this.tutorialError ??
                 tutorial.text +
                   " Preparing the objects preview before the next step…",
-              buttons: [],
+              // Next takes the missing example again: see the "tour" message.
+              buttons: this.tutorialError ? [{ id: "next", label: "Try again", primary: true }] : [],
             }
           : tutorial,
     });
@@ -845,17 +853,14 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     const preparation = this.prepareTutorial(epoch)
       .catch((error: unknown) => {
         if (!this.tutorialCurrent(epoch)) return;
-        const recovery =
-          error instanceof RpcError &&
-          (error.code === -32601 || error.code === -32602)
-            ? "Install the Python wheel built with this extension; the installed backend does not support the tutorial's host-window lookup."
-            : "Close the tutorial, focus this VS Code window, and reopen it.";
+        this.log.error("The Spy tour's example could not be prepared: " + String(error));
+        const code = error instanceof RpcError ? error.code : undefined;
         this.tutorialError =
-          "The VS Code example could not be prepared. " +
-          String(error) +
-          " " +
-          recovery;
-        this.log.error(this.tutorialError);
+          code === -32601 || code === -32602
+            ? "The tour needs a newer WinTestKit in this project's Python. Update it in the sidebar, then press Try again."
+            : !this.currentProject()
+              ? "The tour needs a WinTestKit project. Initialize one in the sidebar, then press Try again."
+              : "The tour shows this VS Code window as its example, so the window has to be in front. Click in this window, then press Try again.";
         this.postTour();
       })
       .finally(() => {
@@ -864,6 +869,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       });
     this.tutorialPreparation = preparation;
     return preparation;
+  }
+  /** Prepares the example again after it failed. */
+  private retryTutorial(): Promise<void> {
+    this.tutorialError = undefined;
+    return this.ensureTutorial();
   }
   private tutorialCurrent(epoch: number): boolean {
     return (
@@ -995,6 +1005,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       appName: this.appName,
       appPids: this.appPids,
       companionPids: this.companionPids,
+      appLaunchable: this.appLaunchable,
       hasProject: !!this.currentProject(),
       showOtherApps: this.showOtherApps,
       showTemplateParts: this.showTemplateParts(),
@@ -1174,6 +1185,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.appName = appProcess
       ? path.win32.basename(appProcess).replace(/\.exe$/i, "")
       : undefined;
+    this.appLaunchable = !!connection.initialized.config.app?.path;
     this.companionNames = (connection.initialized.config.app?.companions ?? []).map((name) =>
       path.win32.basename(name).replace(/.exe$/i, ""),
     );
@@ -2446,7 +2458,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         case "next":
           return setup.tour.step !== "spyPick" || this.tutorialPrepared
             ? setup.next()
-            : undefined;
+            : this.tutorialError ? await this.retryTutorial() : undefined;
         case "close":
           return setup.close();
         case "skip":
@@ -2534,6 +2546,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (message.type === "showOtherApps") return this.setShowOtherApps(message.enabled);
     if (message.type === "refresh") return this.refresh();
     if (message.type === "pick") return this.startPick();
+    if (message.type === "startApp") {
+      const project = this.currentProject();
+      if (project) await vscode.commands.executeCommand("wintestkit.launchApp", { resourceUri: project.root });
+      return this.state();
+    }
     if (message.type === "stopPick") { await this.stopPick(); return; }
     if (message.type === "pickDropTarget") return this.pickDropTarget(message.nodeId);
     if (message.type === "basicProperty") {
@@ -2581,7 +2598,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       if (!suggestion || message.nodeId !== this.selectedNodeId || message.code !== suggestion.code) { this.postAddingToPage(false); return; }
       this.addingToPage = true;
       this.postAddingToPage(true);
-      try { await vscode.commands.executeCommand("wintestkit.spy.addToPage", suggestion); }
+      try { await vscode.commands.executeCommand("wintestkit.spy.addToPage", suggestion, this.pagesOfWindow(message.nodeId)); }
       finally { this.addingToPage = false; this.postAddingToPage(false); }
       return;
     }
@@ -2892,6 +2909,26 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
           : "No preview: the window couldn't be captured. Check that it's visible and try again." + PREVIEW_DETAILS + (error instanceof Error ? error.message : String(error)),
       });
     }
+  }
+  /** The ids of the pages that describe the window the object is in; none when that can't be told in time. */
+  private async pagesOfWindow(nodeId: string): Promise<ReadonlySet<string>> {
+    const pages = new Set<string>();
+    const client = this.client;
+    if (!client) return pages;
+    try {
+      const { info, ancestors } = await client.request<InspectPropertiesResult>("inspect.properties", { nodeId, includeAncestors: true }, WINDOW_PAGES_WAIT_MS);
+      // The nearest window first: a dialog inside the main window has pages of its own.
+      const windows = [...(ancestors ?? []), { nodeId, info }].filter((node) => node.info.controlType === "Window").reverse();
+      for (const window of windows) {
+        const { definitions } = await client.request<InspectDefinitionsResult>("inspect.definitions", { nodeId: window.nodeId }, WINDOW_PAGES_WAIT_MS);
+        for (const definition of definitions)
+          if (definition.kind === "window") for (const binding of definition.bindings) pages.add(binding.pageId);
+        if (pages.size) break;
+      }
+    } catch (error) {
+      this.log.debug("The pages of this window aren't known: " + String(error));
+    }
+    return pages;
   }
   // -- element definitions -----------------------------------------------------------------
   private async loadDefinitions(

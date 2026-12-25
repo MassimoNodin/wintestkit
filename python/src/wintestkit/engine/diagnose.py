@@ -61,6 +61,20 @@ def quiet_diagnostics() -> Generator[None]:
         _quiet.reset(token)
 
 
+_listed: ContextVar[int] = ContextVar("wintestkit_listed_matches", default=MAX_CANDIDATES)
+
+
+@contextmanager
+def listing_matches(limit: int) -> Generator[None]:
+    """List up to ``limit`` of the elements an ambiguous locator matches, not only the first."""
+    __tracebackhide__ = True
+    token = _listed.set(max(MAX_CANDIDATES, limit))
+    try:
+        yield
+    finally:
+        _listed.reset(token)
+
+
 @dataclass
 class _Comparisons:
     """The elements that missing ones were compared with, and what was read of them."""
@@ -285,6 +299,10 @@ class Diagnostic:
     hint: str | None = None
     declared: str | None = None
     move: Move | None = None
+    #: The first sentence when more is known than "couldn't find it"; ``{target}`` is the element.
+    headline: str | None = field(default=None, compare=False)
+    #: Waiting longer can't help once the lookup has failed like this for so many seconds.
+    settled_after: float | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         __tracebackhide__ = True
@@ -294,7 +312,7 @@ class Diagnostic:
             "locator": self.locator,
             "searchedIn": self.searched_in,
             "matchCount": self.match_count,
-            "candidates": [c.to_dict() for c in self.candidates[:MAX_CANDIDATES]],
+            "candidates": [c.to_dict() for c in self.candidates[: _listed.get()]],
         }
         if self.within is not None:
             data["within"] = self.within.to_dict()
@@ -467,7 +485,7 @@ def diagnose_window(
         budget = _PathBudget()
         shown = tuple(
             Candidate(info, 4, (), _element=w, _budget=budget)
-            for w in matches[:MAX_CANDIDATES]
+            for w in matches[: _listed.get()]
             if (info := _safe_info(w)) is not None
         )
         return Diagnostic(
@@ -729,7 +747,7 @@ def _match_candidates(
         Candidate(
             info, full_score, (), _element=m if paths else None, _budget=budget if paths else None
         )
-        for m in matches[:MAX_CANDIDATES]
+        for m in matches[: _listed.get()]
         if (info := _safe_info(m)) is not None
     )
 
@@ -792,12 +810,26 @@ def diagnose_index_out_of_range(
         searched_in=searched_in,
         match_count=len(matches),
         candidates=_match_candidates(matches, link),
+        headline=(
+            f"{{target}} has only {count_of(len(matches), 'match', 'matches')}, "
+            f"so there is none at index {link.index} (the first is 0)."
+        ),
     )
+
+
+def count_of(number: int, one: str, several: str) -> str:
+    """``1 row``, ``2 rows``, ``no rows``."""
+    __tracebackhide__ = True
+    return f"{number or 'no'} {one if number == 1 else several}"
 
 
 def diagnose_within_failed(link: Locator, inner: Diagnostic, full_locator: Locator) -> Diagnostic:
     """Wrap the failure of an ancestor link of ``full_locator``."""
     __tracebackhide__ = True
+    headline = inner.headline
+    if headline is not None and inner.kind != "app_not_running":
+        # It says what is wrong with the ancestor, not with the element looked for.
+        headline = headline.replace("{target}", link.describe_link(include_item=False))
     return Diagnostic(
         kind="within_failed",
         message=(
@@ -810,6 +842,8 @@ def diagnose_within_failed(link: Locator, inner: Diagnostic, full_locator: Locat
         match_count=inner.match_count,
         candidates=inner.candidates,
         within=inner,
+        headline=headline,
+        settled_after=inner.settled_after,
     )
 
 

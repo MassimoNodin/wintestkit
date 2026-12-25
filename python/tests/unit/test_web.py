@@ -159,7 +159,10 @@ def test_the_port_comes_from_the_call_then_the_launch_then_the_configuration(
 
 def test_no_port_anywhere_is_an_error_that_says_what_to_set(world: World, tmp_path: Path) -> None:
     runtime.set_config(load_config(tmp_path))
-    with pytest.raises(WebError, match=r"(?s)port is not set.*Details: Set webview_debug_port"):
+    with pytest.raises(
+        WebError,
+        match=r"port is not set\. Pass port= or set app\.webview_debug_port in wintestkit\.yaml",
+    ):
         App("Demo.exe").web_page()
 
 
@@ -336,12 +339,40 @@ def test_closing_the_app_closes_its_connections_and_a_later_use_connects_again(
     app.web_page()
     other.web_page()
     app.close_web()
-    assert (world.browsers_closed, world.drivers_stopped) == (1, 1)  # the other one stays
+    assert (world.browsers_closed, world.drivers_stopped) == (1, 0)  # the other one stays
     app.web_page()
     assert world.connects == 3
     app.close_web()
     app.close_web()  # idempotent
-    assert world.drivers_stopped == 2
+    assert world.drivers_stopped == 0
+    other.close_web()
+    assert world.drivers_stopped == 1
+
+
+def test_the_connections_of_a_thread_share_one_playwright(
+    world: World, app: App, page: Page
+) -> None:
+    other = App("Other.exe")
+    other.webview_debug_port = PORT
+    app.web_page()
+    other.web_page()  # Playwright refuses a second session in the same thread
+    assert (world.drivers_started, world.connects) == (1, 2)
+    app.close_web()
+    assert other.web_page().url == app.web_page().url
+    other.close_web()
+    app.close_web()
+    assert (world.drivers_started, world.drivers_stopped) == (1, 1)
+
+
+def test_an_asyncio_loop_is_named_as_the_reason(
+    world: World, app: App, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(api: Any) -> None:
+        raise FakeError("It looks like you are using Playwright Sync API inside the asyncio loop.")
+
+    monkeypatch.setattr(web._Driver, "acquire", refuse)
+    with pytest.raises(WebError, match="already runs an asyncio loop"):
+        app.web_page()
 
 
 def test_app_close_and_kill_release_the_connections(
@@ -378,9 +409,9 @@ def test_apps_release_what_they_only_attached_to(
 def test_the_end_of_a_test_closes_every_connection(world: World, app: App, page: Page) -> None:
     app.web_page()
     App("Temp.exe").web_page(port=PORT)  # a throwaway App, as ``Sys.Process(...)`` makes
-    assert world.drivers_started == 2
+    assert (world.drivers_started, world.connects) == (1, 2)
     runtime.end_test()
-    assert (world.drivers_stopped, world.browsers_closed) == (2, 2)
+    assert (world.drivers_stopped, world.browsers_closed) == (1, 2)
 
 
 def test_a_dropped_connection_is_made_again(world: World, app: App, page: Page) -> None:

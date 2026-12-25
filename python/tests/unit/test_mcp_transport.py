@@ -123,7 +123,7 @@ def test_stdio_timeout_and_navigation(tmp_path: Path) -> None:
         result = client.call(4, "run_flow", {"target": "flows/tour.py::tour", "arguments": {}})
         assert result["result"]["structuredContent"]["passed"]
         for index, ref in enumerate((node["sessionRef"], node["ref"]), 5):
-            stale = client.call(index, "get_control_properties", {"ref": ref})["result"][
+            stale = client.call(index, "get_control_properties", {"control": ref})["result"][
                 "structuredContent"
             ]
             assert (
@@ -134,7 +134,7 @@ def test_stdio_timeout_and_navigation(tmp_path: Path) -> None:
         client.close()
     second = Client(tmp_path)
     try:
-        stale = second.call(2, "get_control_properties", {"ref": node["sessionRef"]})["result"][
+        stale = second.call(2, "get_control_properties", {"control": node["sessionRef"]})["result"][
             "structuredContent"
         ]
         assert stale["error"]["code"] == "stale"

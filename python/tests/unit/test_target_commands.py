@@ -15,6 +15,8 @@ from wintestkit.engine import actions, overlay
 from wintestkit.targets import CheckResult, ElementResult, TargetError
 from wintestkit.uia.element import Rect
 
+ATTACH = common.attach_app
+
 
 @pytest.fixture
 def command_setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -69,7 +71,8 @@ def test_highlight_json_and_overlay_options(
     assert record["flashes"] == [
         ((record["info"].rect, 25), {"color": overlay.RED, "thickness": 3, "block": True})
     ]
-    assert json.loads(capsys.readouterr().out)["element"]["name"] == "OK"
+    result = json.loads(capsys.readouterr().out)
+    assert (result["found"], result["results"][0]["element"]["name"]) == (True, "OK")
     assert not record["closed"]
 
 
@@ -155,12 +158,24 @@ def test_missing_app_exits_environment(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    def absent(*args: Any, **kwargs: Any) -> None:
-        raise common.CommandError("App is not running. Start it or pass --launch.", 3)
+    from wintestkit.app import App
+    from wintestkit.errors import AppNotRunningError
 
-    monkeypatch.setattr(common, "attach_app", absent)
+    def absent(**kwargs: Any) -> None:
+        raise AppNotRunningError("Demo.exe is not running")
+
+    monkeypatch.setattr(common, "attach_app", ATTACH)
+    monkeypatch.setattr(App, "attach", staticmethod(absent))
+    # Only highlight can start the app, so only its message names --launch.
+    monkeypatch.setenv("WTK_APP_PATH", "bin/Demo.exe")
     assert invoke(command_setup, "highlight", "main.py::Main.ok") == 3
-    assert "pass --launch" in capsys.readouterr().err
+    assert "isn't running. Start it, or pass --launch." in capsys.readouterr().err
+    assert invoke(command_setup, "check", "main.py::Main.ok") == 3
+    assert "isn't running. Start it and try again." in capsys.readouterr().err
+    for command in (["highlight", "main.py::Main.ok"], ["check", "main.py"], ["inspect"]):
+        capsys.readouterr()
+        assert invoke(command_setup, *command, "--json") == 3
+        assert json.loads(capsys.readouterr().out)["error"]["code"] == "app-not-running"
 
 
 @pytest.mark.parametrize(

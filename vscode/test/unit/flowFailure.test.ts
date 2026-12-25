@@ -45,6 +45,9 @@ describe("flow failure text", () => {
     expect(failureLensText(failure({ kind: "other", summary: "tour stopped at line 9.", line: 9 }))).toBe(
       "Flow failed at line 9",
     );
+    expect(failureLensText(failure({ kind: "other", summary: 'tour stopped at line 9: A window "Print" of Orders.exe is in front of the control.', line: 9 }))).toBe(
+      'Flow failed at line 9: A window "Print" of Orders.exe is in front of the control',
+    );
   });
   it.each([
     ["element_not_found", "\u2715 stopped here: not found"],

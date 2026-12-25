@@ -17,8 +17,8 @@ scripts or test routines. Output: pages, components, flows, tests.
 | Window position, size, activation | `move`, `resize`, `rect`, `activate`, `is_active` |
 | Grid checkpoints | `expect(grid).to_have_rows(...)` |
 | Other controls | `Slider`, `ScrollBar`, `ProgressBar`, `DatePicker`, `Expander`, `ToggleButton`, `Hyperlink`, `ToolBar`, `StatusBar` |
-| Project / project suite | a folder with `pyproject.toml` containing `[tool.wintestkit]` |
-| Tested Application | `[tool.wintestkit.app]` (`path`, `args`, `cwd`, `env`, `process`) and `launch` mode |
+| Project / project suite | a folder with `wintestkit.yaml` |
+| Tested Application | the `app` settings (`path`, `args`, `cwd`, `env`, `process`) and `launch` mode |
 | A window node in NameMapping | one `Page` with `window = Window(...)` |
 | A user control / group / region node, or a box used in several windows | one component (`Page` with `root`), mounted per use |
 | A leaf (button, edit, ...) | a typed element on the page or component |

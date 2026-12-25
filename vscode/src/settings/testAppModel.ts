@@ -27,6 +27,7 @@ export type TileId =
   | "enable"
   | "saveDiagnostics"
   | "installPackage"
+  | "createVenv"
   | "updateExtension"
   | "initProject"
   | "recheck"
@@ -34,7 +35,8 @@ export type TileId =
   | "fixConfiguration"
   | "appMenu"
   | "pythonMenu"
-  | "packageSource";
+  | "packageSource"
+  | "project";
 
 /** A program that belongs to the application under test (`app.companions`), under its tile. */
 export interface CompanionRow {
@@ -57,6 +59,8 @@ export interface TileStrip {
   text: string;
   tooltip?: string;
   action?: { id: TileId; label: string };
+  /** A second way to fix it, when there is one. */
+  other?: { id: TileId; label: string };
 }
 
 /** The menu button at a tile's corner: what it is called, which tile id opens it, and its entries in order. */
@@ -106,6 +110,8 @@ export interface Tile {
 
 export interface TestAppModel {
   kind: "disabled" | "blocked" | "empty" | "untrusted" | "app";
+  /** The project everything below is about, when the workspace has more than one; `pinned` when the user chose it. */
+  project?: { name: string; path: string; pinned: boolean };
   status: { label: string; tone: Tone };
   tiles: Tile[];
   message?: {
@@ -126,6 +132,7 @@ export interface TestAppModel {
   lastRun?: {
     passed: number;
     failed: number;
+    skipped?: number;
     /** Test files that couldn't be imported. */
     unreadable?: number;
     /** When the run finished (ms since the epoch). */
@@ -229,7 +236,7 @@ export interface TestAppInput {
   /** Program icons of running companion processes, by configured exe name. */
   companionIcons?: Record<string, string | undefined>;
   /** The last run's totals, left out once the user has dismissed them. */
-  lastRun?: { passed: number; failed: number; unreadable?: number; at: number; report?: string };
+  lastRun?: { passed: number; failed: number; skipped?: number; unreadable?: number; at: number; report?: string };
 }
 
 /** `title` is the mode's one-sentence value (the setup checklist words it the same way); `description` is its tooltip. */
@@ -440,6 +447,7 @@ export function buildTestAppModel(input: TestAppInput): TestAppModel {
     model.lastRun = {
       passed: input.lastRun.passed,
       failed: input.lastRun.failed,
+      ...(input.lastRun.skipped ? { skipped: input.lastRun.skipped } : {}),
       ...(input.lastRun.unreadable ? { unreadable: input.lastRun.unreadable } : {}),
       at: input.lastRun.at,
       report: !!input.lastRun.report,

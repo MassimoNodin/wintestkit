@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { plainFailure } from "../plainFailure";
 import type { Projects } from "../projects";
+import { registerWhenOn } from "../enablement";
 import { normalizedPath } from "../projects";
 import type { DiscoveryStore } from "../discovery/store";
 import type { FlowFailure, FlowRunResult } from "../protocol/generated";
@@ -70,7 +71,7 @@ export class FlowRuns implements vscode.Disposable {
     private readonly afterPassed?: (file: string, name: string) => Promise<void>,
   ) {
     this.subscriptions = [
-      vscode.commands.registerCommand("wintestkit.runFlow", (target?: FlowTarget | FlowMenuTarget) =>
+      registerWhenOn(projects, "wintestkit.runFlow", (target?: FlowTarget | FlowMenuTarget) =>
         this.run(target),
       ),
       // Editing a flow makes its last result stale; a running flow keeps its spinner.
@@ -109,11 +110,14 @@ export class FlowRuns implements vscode.Disposable {
       this.prompting.delete(key);
     }
     if (arguments_ === undefined) return;
+    const before = this.states.get(key);
     const pending: FlowStatus = { status: "running" };
     this.set(key, pending);
     try {
       if (!(await saveExecutionSources(this.projects, project))) {
-        this.states.delete(key);
+        // Nothing ran, so the last result stands.
+        if (before) this.states.set(key, before);
+        else this.states.delete(key);
         this.changed.fire();
         return;
       }

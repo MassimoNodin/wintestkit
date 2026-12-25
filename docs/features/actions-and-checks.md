@@ -76,8 +76,10 @@ The wait is 10 seconds unless you change it for one call (`click(timeout=30)`), 
 ## Good to know
 
 - Tests need an unlocked desktop. Don't use the mouse or keyboard while they run.
-- Text typed into a password box is left out of reports. Use `secret=True` for other controls. Pictures and replays are
-  not changed, so check them before you share them.
+- Text typed into a password box is left out of its step. With `secret=True` a text is left out of the whole report,
+  the saved UI tree and the output too. Pictures and replays are not changed, so check them before you share them.
+- If the application closes, the test stops waiting after about 2 seconds and says so. If the application hangs, the
+  message says that it isn't responding, not that a control is missing.
 - `with step("Sign in"):` groups the actions below it under one heading in the report.
 
 More: [actions and assertions](../guide/actions-and-assertions.md).

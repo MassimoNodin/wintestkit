@@ -4,6 +4,8 @@ import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { buildTestAppModel } from "../../src/settings/testAppModel";
 
+/** The classes of the nodes a page scrolled to, in order. */
+const scrolled: string[] = [];
 class Node {
   id = "";
   className = "";
@@ -14,6 +16,11 @@ class Node {
   get cells(): Node[] { return this.children; }
   get nextSibling(): Node | undefined { const siblings = this.parentElement?.children ?? []; return siblings[siblings.indexOf(this) + 1]; }
   insertBefore(node: Node, before?: Node) { if (node.parentElement) node.parentElement.children = node.parentElement.children.filter((child) => child !== node); node.parentElement = this; const index = before ? this.children.indexOf(before) : -1; this.children.splice(index < 0 ? this.children.length : index, 0, node); }
+  get nextElementSibling() { return this.nextSibling; }
+  before(node: Node) { this.parentElement?.insertBefore(node, this); }
+  closest() { return this.parentElement; }
+  contains(node?: Node): boolean { return node === this || this.children.some((child) => child.contains(node)); }
+  scrollIntoView = () => { scrolled.push(this.className); };
   inert = false;
   disabled = false;
   hidden = false;
@@ -28,6 +35,7 @@ class Node {
   offsetHeight = 0;
   clientWidth = 900;
   clientHeight = 220;
+  scrollHeight = 0;
   naturalWidth = 0;
   naturalHeight = 0;
   rect?: { top: number; bottom: number; left: number; right: number };
@@ -95,6 +103,8 @@ function client(file: "setup" | "spy", viewport: { width?: number; propertiesVie
   const body = new Node();
   if (viewport.propertiesView) body.className = "properties-view";
   const scroll = new Node(); scroll.append(element("property-groups"), element("managed-panel")); element("property-groups").append(element("wpf-uia-group"), element("wpf-uia-empty"));
+  const filterRow = new Node(), filterBox = new Node(); filterBox.append(element("search")); filterRow.append(filterBox, new Node()); new Node().append(element("object-count"));
+  let resize = () => {};
   let receive = (event: { data: unknown }) => {
     void event;
   };
@@ -122,6 +132,7 @@ function client(file: "setup" | "spy", viewport: { width?: number; propertiesVie
         vscodeApi: api,
         addEventListener: (type: string, callback: typeof receive) => {
           if (type === "message") receive = callback;
+          if (type === "resize") resize = callback as unknown as typeof resize;
         },
         matchMedia: () => ({ matches: false, addEventListener() {} }),
         getComputedStyle: () => ({}),
@@ -146,7 +157,7 @@ function client(file: "setup" | "spy", viewport: { width?: number; propertiesVie
     if (!stopped) element(id).listeners[type]?.();
     return { prevented, stopped };
   };
-  return { api, body, element, posts, dispatch, send: (data: unknown) => receive({ data }) };
+  return { api, body, element, posts, dispatch, resize: () => resize(), send: (data: unknown) => receive({ data }) };
 }
 
 const tour = {
@@ -579,7 +590,7 @@ describe("introduction clients", () => {
     expect(card.querySelector(".strip-text")?.textContent).toBe("WinTestKit isn't installed");
     // The fix stays on the Python tile at every step, as well as on the checklist's card.
     expect(card.querySelector(".strip-action")?.textContent).toBe("Install WinTestKit");
-    expect(page.element("pages").hidden).toBe(false);
+    expect(page.element("pages").hidden).toBe(true);
     page.send({ type: "model", model: buildTestAppModel({ ...input, tour: { ...input.tour, step: "package" as const } } as never) });
     expect(card.querySelector(".strip-action")?.textContent).toBe("Install WinTestKit");
     page.send({ type: "model", model: buildTestAppModel({ ...input, project: { name: "demo" }, tour: { ...input.tour, step: "app" as const } } as never) });
@@ -770,6 +781,64 @@ describe("introduction clients", () => {
       expect(find(page.element("card"), "tile")).toHaveLength(5);
     });
   });
+  describe("a short window", () => {
+    const config = { "app.path": "C:/Apps/calc.exe", launch: "per-test" };
+    const build = (state: Record<string, unknown>) => buildTestAppModel({ project: { name: "demo" }, trusted: true, config, state: state as never });
+    const short = (state?: unknown) => {
+      const page = client("setup", { state });
+      page.element("test-target").scrollHeight = 400;
+      scrolled.length = 0;
+      return page;
+    };
+    it("folds the tiles by itself when they do not fit, and unfolds when they do", () => {
+      const page = short();
+      page.send({ type: "model", model: build({ running: false }) });
+      expect(find(page.element("card"), "folded")).toHaveLength(1);
+      expect(page.element("target-fold").title).toBe("Unfold Test Target");
+      // It is not the user's choice, so it is not remembered.
+      expect(page.api.state).toBeUndefined();
+      page.element("test-target").scrollHeight = 200;
+      page.resize();
+      expect(find(page.element("card"), "folded")).toHaveLength(0);
+      page.element("test-target").scrollHeight = 400;
+      page.resize();
+      expect(find(page.element("card"), "folded")).toHaveLength(1);
+    });
+    it("keeps the step to do now in sight when the window gets smaller", () => {
+      const page = short();
+      page.send({ type: "model", model: { ...build({}), tour: checklistTour } });
+      scrolled.length = 0;
+      page.resize();
+      expect(scrolled).toEqual(["check-row"]);
+    });
+    it("leaves the tiles whole for a user who unfolded them, and scrolls to the action that runs and to its error", () => {
+      const page = short();
+      page.send({ type: "model", model: build({ running: false }) });
+      page.element("target-fold").listeners.click();
+      expect(page.api.state).toEqual({ targetFolded: false });
+      expect(find(page.element("card"), "folded")).toHaveLength(0);
+      page.send({ type: "model", model: build({ running: false, transition: { action: "launch", kind: "starting" } }) });
+      expect(scrolled).toEqual(["tile busy"]);
+      page.send({ type: "model", model: build({ running: false, failure: { action: "launch", message: "calc closed" } }) });
+      expect(scrolled.at(-1)).toContain("hint");
+      const before = scrolled.length;
+      page.send({ type: "model", model: { ...build({ running: false, failure: { action: "launch", message: "calc closed" } }), badge: "x" } });
+      expect(scrolled).toHaveLength(before);
+    });
+    it("gives the setup checklist the whole sidebar and scrolls to each new step", () => {
+      const page = short();
+      page.send({ type: "model", model: { ...build({ running: false }), tour: checklistTour } });
+      expect(page.element("pages").hidden).toBe(true);
+      expect(page.body.classList.contains("setting-up")).toBe(true);
+      expect(scrolled).toEqual(["check-row"]);
+      page.send({ type: "model", model: { ...build({ running: true, pids: [4] }), tour: checklistTour } });
+      expect(scrolled).toEqual(["check-row"]);
+      page.send({ type: "model", model: { ...build({ running: false }), tour: { ...checklistTour, step: "mode" } } });
+      expect(scrolled).toEqual(["check-row", "check-row"]);
+      page.send({ type: "model", model: { ...build({ running: false }), tour: { ...checklistTour, step: "complete" } } });
+      expect(page.element("pages").hidden).toBe(false);
+    });
+  });
   it("keeps the package strip interactive and installs through its button", () => {
     const page = client("setup");
     page.send({
@@ -788,6 +857,15 @@ describe("introduction clients", () => {
     expect(card.querySelector(".strip")?.classList.contains("stacked")).toBe(true);
     expect(install?.textContent).toBe("Install");
     install?.listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "installPackage" });
+  });
+  it("shows the second way to fix the package beside the first", () => {
+    const page = client("setup");
+    const strip = { state: "missing", text: "WinTestKit isn't installed", action: { id: "createVenv", label: "Create .venv for this project" }, other: { id: "installPackage", label: "Install into Python 3.14 (shared)" } };
+    page.send({ type: "model", model: { ...model, tiles: [{ ...model.tiles[0], strip }] } });
+    const buttons = find(page.element("card"), "strip-action");
+    expect(buttons.map((button) => button.textContent)).toEqual([strip.action.label, strip.other.label]);
+    buttons[1].listeners.click();
     expect(page.posts.at(-1)).toEqual({ type: "tile", id: "installPackage" });
   });
   it("runs a setup box's step buttons as the checklist does, and spins one that is busy", () => {

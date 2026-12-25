@@ -63,7 +63,7 @@ def test_check_captures_real_project_import(tmp_path: Path, monkeypatch: Any, ca
     )
 
     def absent(*args: Any, **kwargs: Any) -> None:
-        raise common.CommandError("absent", common.EXIT_ENVIRONMENT)
+        raise common.CommandError("absent", common.EXIT_ENVIRONMENT, error="app-not-running")
 
     monkeypatch.setattr(common, "attach_app", absent)
     assert main(["--root", str(tmp_path), "check", "pages.py::Main", "--json"]) == 3
@@ -80,7 +80,7 @@ def test_legacy_offline_json_commands(tmp_path: Path, monkeypatch: Any, capsys: 
     (tmp_path / "pages.py").write_text('print("IMPORT MARKER")\n', encoding="utf-8")
     monkeypatch.setattr(doctor, "run_checks", lambda *a, **kw: [])
     monkeypatch.setattr(compare, "load_results", lambda *a, **kw: {"tests": []})
-    monkeypatch.setattr(compare, "compare", lambda *a, **kw: {})
+    monkeypatch.setattr(compare, "compare", lambda *a, **kw: {"summary": {}, "regressions": []})
     for argv in (["doctor"], ["compare", "before.json", "after.json"]):
         main(["--root", str(tmp_path), *argv, "--json"])
         json.loads(capsys.readouterr().out)
@@ -161,5 +161,47 @@ def test_highlight_captures_output_before_result(monkeypatch: Any, capsys: Any) 
     monkeypatch.setattr(highlight, "_execute", execute)
     assert main(["highlight", "pages.py::Main.order", "--json"]) == 1
     out = capsys.readouterr()
-    assert json.loads(out.out)["status"] == "not_found"
+    data = json.loads(out.out)
+    assert (data["command"], data["status"], data["found"]) == ("highlight", "ok", False)
+    assert data["results"][0]["status"] == "not_found"
     assert "project and cleanup output" in out.err
+
+
+SHARED = {"version", "command", "status", "complete", "results", "diagnostics"}
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["discover"],
+        ["doctor"],
+        ["unused"],
+        ["lint"],
+        ["duplicates"],
+        ["find", "order"],
+        ["flow", "list"],
+        ["describe", "pages.py::Main"],
+        ["usages", "pages.py::Main.order"],
+    ],
+    ids=" ".join,
+)
+def test_every_command_prints_the_shared_document(
+    argv: list[str], tmp_path: Path, capsys: Any, monkeypatch: Any
+) -> None:
+    from wintestkit import doctor
+
+    monkeypatch.setattr(doctor, "run_checks", lambda *a, **kw: [])
+    (tmp_path / "pages.py").write_text(
+        "from wintestkit import Page, Element\n"
+        "class Main(Page):\n    order = Element('Name', 'Order')\n",
+        encoding="utf-8",
+    )
+    main(["--root", str(tmp_path), *argv, "--json"])
+    data = json.loads(capsys.readouterr().out)
+    assert data.keys() >= SHARED
+    assert data["command"] == " ".join(argv[:2] if argv[0] == "flow" else argv[:1])
+
+
+def test_a_mistake_beside_json_is_a_document(capsys: Any) -> None:
+    assert main(["unused", "--json", "--nope"]) == 2
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "usage"

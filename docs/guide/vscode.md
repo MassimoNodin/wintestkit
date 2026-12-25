@@ -23,7 +23,7 @@ whether the application is running; click it for the same app actions as the app
 
 The extension requires the `wintestkit` release it shipped with, or a later one in the same minor version, and the same RPC protocol. If installed, `wintestkit-inspector` must match the core package. Prereleases are accepted on the prerelease channel; stable releases reject them.
 
-An older, newer or mismatched package blocks Spy and test runs. The sidebar, the setup guide, the status bar and a one-time pop-up all describe the problem in the same short words and offer the same buttons: **Upgrade WinTestKit**, **Install WinTestKit**, **Update inspector**, **Update extension** or **Choose Python**. The versions and the interpreter path are under **Details**. After a manual repair, use **Restart Server**.
+An older, newer or mismatched package blocks Spy and test runs. The sidebar, the setup guide, the status bar and a one-time pop-up all describe the problem in the same short words and offer the same buttons: **Upgrade WinTestKit**, **Install WinTestKit**, **Update inspector**, **Update extension** or **Choose Python**. When the chosen Python is not a virtual environment, other projects may use it too, so the buttons say **(shared)** and **Create .venv for this project** is offered as well: it makes a `.venv` in the project's folder, selects it and installs WinTestKit there. A `.venv` that already exists is used as it is. The versions and the interpreter path are under **Details**. After a manual repair, use **Restart Server**.
 
 ### Application controls
 
@@ -31,10 +31,16 @@ The **Test Target** section at the top of the sidebar is a row of tiles for the 
 test. Its title bar shows the status (**Running**, **Stopped**, **Starting…**, **Failed**) and the gear
 that opens the settings.
 
+When the workspace has several projects, a line above the tiles names the one they are about. It follows
+the file in the editor; click it to stay on one project instead, or to follow the open file again. Spy, the
+status bar and the commands work with the same project. The choice is remembered for the workspace.
+
 The chevron on the line below the tiles folds them into two rows: the application with its buttons, and
 under it the Python version, how many companion processes run and what the Testing tab does. Each part
 does what its tile does, and its tooltip has the full names. Right-click a part for its tile's menu. A
 package problem keeps its line and button while folded, and the tiles stay whole during the first setup.
+When the tiles do not fit a short window they fold by themselves, so that the application's buttons, what
+they are doing and why they failed stay in sight. Once you fold or unfold them yourself, your choice counts.
 
 - **Application** (icon and the app's process name, such as `calc`; never its window title). Click it to browse for an executable
   to launch, use a running app (programs with a window first, then background processes),
@@ -88,6 +94,8 @@ is focused, and app actions refresh the visible Spy.
   When a flow stops, the notice says where and why, for example `tour stopped at line 53:
   print_button wasn't found.`, with buttons that fit the problem: **Open definition** (the page
   that declares the missing element or window), **Open line**, **Start the app** or **Details**.
+  Something in the way is named too: `tour stopped at line 53: A window "Print" of Orders.exe is in
+  front of the control.`
   The lens reads `Flow failed at line 53: print_button wasn't found` and is followed by **Open
   definition** and **Run again**, and the line itself is marked `✕ stopped here: not found` until
   you run the flow again, edit that file or close it. A flow parameter is checked as you type it, so
@@ -96,7 +104,7 @@ is focused, and app actions refresh the visible Spy.
 Highlight and Check show progress and their latest result directly in the CodeLens: **Highlighting…** /
 **Checking…**, then **Highlighted** / **Found**, **Not found**, **multiple matches**, or **failed**, with how
 long ago that was, such as **Found 12 min ago**. An element that is in another window now says where, such as
-**Found in EditCustomer**, and the message has **Move It There** and **Show in Spy**. After the app closes the result also says **app closed**.
+**Found in EditCustomer**, and the message has **Move It There** and **Show in Spy**. After the app closes the result also says **app closed**, the mark at the end of the line and the icon in the Page Tree turn grey, and the warning leaves the Problems panel. They stay that way until you check the element again. Testing another app clears the results.
 Hover over a result for details; click it again to retry the same action. Highlight and Check keep
 separate results, and Check All Elements updates each element's Check result. Results describe the
 last attempt, not live app state. They stay when you close, save or edit a file and follow their
@@ -387,13 +395,16 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   visible with a note. Reveal details are recorded in the WinTestKit output channel.
   **Esc** cancels. **Refresh objects** reloads the tree. **Pick element** and **Refresh objects**
   stay in the Spy toolbar.
-- **Other apps** switches the tree scope, and the picker's with it. It is on when Spy starts.
+- **Other apps** switches the tree scope, and the picker's with it. It is on when Spy starts. While your app is
+  closed, a line above the tree says so and has a **Start** button.
   Turn it off to list (and pick from) only the current application's windows, followed by those of
   its [companion processes](running-tests.md#companion-processes). With it on, every other
   app's windows come after those. The application's own
   process row carries a tick, a companion's a link icon; hover the icon to read what it means. An object
   that one of your pages defines carries a small Python logo, and its tooltip names the
   definition, such as `LoginPage.sign_in`.
+- In a low panel the filter and the number of loaded objects move up beside the toolbar's buttons, which leaves
+  the height to the tree.
 - The selected object has one home at a time. While the **Properties** view (in the right sidebar by default) is open, Spy shows only the tree, at full width, and Properties shows the object above its tabs: its name, type and path, **Highlight**, **Defined in pages** (one row per file; click a row to open the definition; in a very large project the first matches show while it still says "Checking your pages…"), the **Suggested locator** with **Copy locator** and **Add to page…**, and a folded **Preview**. When Properties is closed or hidden, Spy shows the same section beside the tree, without the preview and the property tables, and ends it with **Open Properties**; if the view cannot be opened, Spy says so. Switching between the two never reads the object again. A process row has no path, Highlight, definitions or locator; a window row has Highlight and its matching page windows, but no element locator. You can drag the view elsewhere; VS Code remembers its location. The **suggested locator** is
   made only when you press **Generate suggested locator**, because it searches the whole window
   for each candidate and can take 20 seconds or more in a large application. A spinner shows
@@ -530,7 +541,8 @@ locked. Every step is one row:
 
 A step that passed collapses to a tick and its short value. Only the first step that is not done
 expands, with a sentence about it and its buttons; the steps after it show an empty circle until their
-turn. The card follows what the checks find: fixing a step moves it on, and a step that stops working
+turn. Until every step is done the checklist has the sidebar to itself: **Pages & Flows** comes back with
+the last step, or with **Skip setup**. The card follows what the checks find: fixing a step moves it on, and a step that stops working
 opens again. If Python or WinTestKit is the step in
 front of you, its row says exactly what the package strip says (the same title, sentence and buttons),
 and the versions and paths are under **Details**. **Skip setup** below the rows closes the guide without
@@ -550,7 +562,9 @@ The optional Spy tutorial starts with **WinTestKit: Start Spy Tour**. WinTestKit
 in the bottom panel and moves the tutorial there as a short card that floats over the panel beside the
 part it explains. That part is lit, the rest of the panel is dulled, and an arrow points at it. A card in
 the sidebar points the way, and **Show tutorial in bottom panel** reveals it again if you switch panel tabs.
-The sidebar and Spy stay usable throughout, so you can try the lit control as you read.
+Spy's own controls are off until you finish or close the tutorial. Its example is the VS Code window
+itself: if another window is in front when the tutorial starts, the card asks you to click in the VS Code window,
+and the tutorial goes on by itself.
 The tutorial introduces Spy, picking controls, browsing objects and toolbar tools, inspecting
 properties, copying locators and adding them to pages, finding existing definitions, organizing
 pages and flows, and running tests and reviewing reports. **Back** and **Next** navigate without
@@ -583,13 +597,17 @@ default) or **is there** (`exists`); see [auto-waiting](actions-and-assertions.m
 
 The custom YAML editor is the **Project settings** page. It shows both files at once: values in
 Git (the committed `wintestkit.yaml`, or `[tool.wintestkit]` in `pyproject.toml` below it) and
-your own values (the ignored `wintestkit.local.yaml`, or VS Code for editor preferences). Every
-setting is shown at once, grouped as **Application** (starting with **Application executable** and
+your own values (the ignored `wintestkit.local.yaml`, or VS Code for editor preferences). The
+settings are shown at once, grouped as **Application** (starting with **Application executable** and
 its **Browse…** button), **Test runs**, **Evidence**, **Reporting**, **Debugging**, **Editor** and
 **Advanced**. A line under each setting's name says what it does. The page words choices plainly, such
 as **Start a fresh copy** for `per-test`; the files keep their own values. A setting that takes a list,
-such as **Companion processes**, has one item per line. The file names in the header open them
-as raw YAML, for settings the page does not show.
+such as **Companion processes**, has one item per line; **Environment variables** (`app.env`) has one
+`NAME=value` per line. The file names in the header open them as raw YAML.
+
+Five settings can only be written in YAML: `app.elevated`, `app.webview_debug_port`, `property_aliases`,
+`replay_max_frames` and `replay_max_bytes`. The last part of the page, **Only in YAML**, shows the ones the
+project sets, with their value and a link to the line in the file, and names the others.
 
 Each setting has two tabs on the edges of its card: yours (a person) on the left and Git (the Git
 logo) on the right. The larger, filled tab is the value in use; an outlined tab holds a value that

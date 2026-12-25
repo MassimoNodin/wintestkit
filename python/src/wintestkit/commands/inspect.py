@@ -115,8 +115,14 @@ def add_parser(subparsers: Any) -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--window", type=_title, metavar="TITLE|/REGEX/")
-    selection.add_argument("--all-windows", action="store_true")
+    selection.add_argument(
+        "--window",
+        type=_title,
+        metavar="TITLE|/REGEX/",
+        help="the window to inspect (default: the main window; a filter without a match there "
+        "searches the others too)",
+    )
+    selection.add_argument("--all-windows", action="store_true", help="inspect every window")
     selection.add_argument("--at", type=_point, metavar="X,Y")
     parser.add_argument("--depth", type=_depth, default=None, metavar="N")
     parser.add_argument(
@@ -137,8 +143,13 @@ def add_parser(subparsers: Any) -> None:
     parser.add_argument(
         "--nodes",
         action="store_true",
-        help="list controls with ancestors and refs instead of printing the tree "
-        "(implied by the filters)",
+        help="list controls with ancestors instead of printing the tree (implied by the filters)",
+    )
+    parser.add_argument(
+        "--refs",
+        action="store_true",
+        help="also print the reference of each listed control, for the --ref of other commands "
+        "(always part of --json)",
     )
     add_filter_arguments(parser)
     parser.add_argument("--json", action="store_true", help="print inspection data as JSON")
@@ -325,6 +336,22 @@ def _select(app: Any, args: argparse.Namespace) -> list[UIAElement]:
         raise common.CommandError(str(exc)) from exc
 
 
+def _name_other_windows(app: Any, windows: list[UIAElement]) -> None:
+    """Tell a person who sees one window that the application has others."""
+    from wintestkit.live.inspection import other_windows, window_context, window_titles
+    from wintestkit.uia import win32
+
+    shown = {window_context(window).handle for window in windows}
+    others = [window_context(window) for window in other_windows(app, shown)]
+    # A window that the shown one owns is part of its tree.
+    titles = window_titles(
+        (item.title for item in others if win32.window_owner(item.handle) not in shown),
+        joined="and",
+    )
+    if titles:
+        print(f"The app also has {titles}; pass --window or --all-windows.", file=sys.stderr)
+
+
 def _quote(text: str) -> str:
     return text if re.fullmatch(r"[\w./:\\=-]+", text) else '"' + text.replace('"', '\\"') + '"'
 
@@ -341,6 +368,8 @@ def _command_line(args: argparse.Namespace, overrides: dict[str, int]) -> str:
         parts.append("--json")
     if args.nodes:
         parts.append("--nodes")
+    if args.refs:
+        parts.append("--refs")
     if args.all_windows:
         parts.append("--all-windows")
     if args.window is not None:
@@ -411,16 +440,19 @@ def _ancestor_text(ancestor: dict[str, str]) -> str:
     return f"{kind} {quote(name)}" if name else kind
 
 
-def _print_nodes(result: InspectionResult) -> None:
-    """The text form of a node list: one control per block, with where it sits and its ref."""
+def _print_nodes(result: InspectionResult, *, refs: bool) -> None:
+    """The text form of a node list: one control per block, with where it sits (and its ref)."""
+    from wintestkit.live.inspection import searched_windows
+
     for node in result.nodes:
         print(_node_line(node))
         place = " > ".join(_ancestor_text(ancestor) for ancestor in node.ancestors)
         if place:
             print(f"  in: {place}")
-        print(f"  ref: {node.ref}")
+        if refs:
+            print(f"  ref: {node.ref}")
     if not result.nodes and result.complete:
-        print("No control matched.")
+        print(f"No control matched in {searched_windows(result)}.")
     if result.advice is not None:
         print(f"... {result.advice}")
 
@@ -429,21 +461,25 @@ def _inspect_nodes(
     args: argparse.Namespace, filters: NodeFilter, cfg: WtkConfig
 ) -> InspectionResult:
     from wintestkit import runtime
-    from wintestkit.live.inspection import inspect_windows
+    from wintestkit.live.inspection import WindowSelectionError, search_windows
 
     app = common.attach_app(cfg)
-    windows = _select(app, args)
     depth = args.depth if args.depth is not None else (8 if args.objects else 12)
     with runtime.config_scope(cfg):
-        return inspect_windows(
-            app,
-            windows,
-            backend="wpf" if args.objects else "uia",
-            filters=filters,
-            max_depth=depth,
-            max_nodes=args.max_nodes,
-            max_results=args.limit,
-        )
+        try:
+            return search_windows(
+                app,
+                args.window,
+                all_windows=args.all_windows,
+                default_all=args.objects,
+                backend="wpf" if args.objects else "uia",
+                filters=filters,
+                max_depth=depth,
+                max_nodes=args.max_nodes,
+                max_results=args.limit,
+            )
+        except WindowSelectionError as exc:
+            raise common.CommandError(str(exc)) from exc
 
 
 def _agent_document(args: argparse.Namespace, filters: NodeFilter) -> tuple[dict[str, Any], int]:
@@ -493,7 +529,7 @@ def _run_legacy(args: argparse.Namespace, filters: NodeFilter) -> int | dict[str
         for item in result.windows:
             if item.status != "ok":
                 print(f'wtk: window "{item.window.title}": {item.reason}', file=sys.stderr)
-        _print_nodes(result)
+        _print_nodes(result, refs=args.refs)
         return common.EXIT_OK
     if args.managed:
         from wintestkit import runtime
@@ -581,4 +617,6 @@ def _run_legacy(args: argparse.Namespace, filters: NodeFilter) -> int | dict[str
         if managed is not None:
             print("Managed metadata:")
             common.print_json(managed if args.all_windows else managed[0], pretty=True)
+        if args.window is None and not args.all_windows:
+            _name_other_windows(app, windows)
     return common.EXIT_OK

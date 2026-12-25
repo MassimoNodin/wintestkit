@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Generator, Iterator, Sequence
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from wintestkit import runtime
@@ -225,19 +226,64 @@ def _blocking_window(hwnd: int, target: int, process_id: int, details: str) -> A
                 with contextlib.suppress(Exception):
                     title = element.from_handle(hwnd).name
             description = (
-                f"A window {quote(title)} ({cls}) of {program}"
+                f"A window {quote(title)} of {program}"
                 if title
                 else f"An untitled window ({cls}) of {program}"
             )
         else:
             description = f"A window of {program} ({cls})"
         return ActionError(
-            f"{description} is in front of the target. "
+            f"{description} is in front of the control. "
             f"Close it or handle it in a fixture.\nDetails: {details}; window handle {hwnd:#x}, "
-            f"process ID {pid}."
+            f"class {cls}, process ID {pid}."
         )
     except (OSError, ValueError):
         return None
+
+
+def _bring_forward(hwnd: int, accepted: tuple[int, ...], process_id: int) -> None:
+    """Make ``hwnd`` the foreground window; ``ActionError`` with the reason when Windows refuses.
+
+    Nothing has been clicked or typed yet, so another program that is in front for a moment is
+    waited for until the action's own deadline, as a control that isn't ready is.
+    """
+    __tracebackhide__ = True
+    started = time.monotonic()
+    deadline = _reveal_deadline.get()
+    while True:
+        raised = win32.bring_to_foreground(hwnd)
+        foreground = win32.GetForegroundWindow()
+        if raised or foreground in accepted:
+            return
+        own = bool(foreground) and win32.window_pid(foreground) == process_id
+        if own or deadline is None or time.monotonic() >= deadline or not win32.IsWindow(hwnd):
+            break
+        time.sleep(waits.STABLE_INTERVAL)
+    if own:
+        blocker = _blocking_window(foreground, hwnd, process_id, "Activation failed")
+        if blocker is not None:
+            raise blocker
+    title = win32.window_text(hwnd)
+    waited = time.monotonic() - started
+    pid = win32.window_pid(foreground) if foreground else 0
+    program = win32.process_image_name(pid) if pid else None
+    raise ActionError(
+        f"Windows didn't let WinTestKit bring {quote(title) if title else 'the window'} "
+        "to the front"
+        + (f" for {waited:.0f} s. " if waited >= 1 else ". ")
+        + (
+            f"{program or 'Another program'} is in front. Close it, or don't use the mouse and "
+            "keyboard while tests run."
+            if foreground
+            else "The screen may be locked. Unlock it and retry."
+        )
+        + "\nDetails: Activation failed"
+        + (
+            f"; {win32.window_class_name(foreground)} window {foreground:#x}, process ID {pid}."
+            if foreground
+            else "."
+        )
+    )
 
 
 def _window_guard(hwnd: int, process_id: int, *, activate: bool = False) -> None:
@@ -278,14 +324,8 @@ def _window_guard(hwnd: int, process_id: int, *, activate: bool = False) -> None
         raise ActionError("The target window is disabled. Enable it and retry.")
     foreground = win32.GetForegroundWindow()
     if activate and foreground not in (hwnd, root):
-        raised = win32.bring_to_foreground(root)
+        _bring_forward(root, (hwnd, root), process_id)
         foreground = win32.GetForegroundWindow()
-        if not raised and foreground not in (hwnd, root):
-            raise _blocking_window(
-                foreground, root, process_id, "Activation failed"
-            ) or ActionError(
-                "Couldn't activate the target window. Bring it to the front and retry."
-            )
     if foreground not in (hwnd, root):
         raise _blocking_window(
             foreground, root, process_id, "Foreground window changed"
@@ -345,13 +385,14 @@ def wpf_input_guard(el: WpfElement, on_password: Callable[[], None] | None = Non
 
 # -- visibility and focus -------------------------------------------------------------------------
 
-#: Until when a mouse action may wait for its element to get a visible area; ``None``: no waiting.
+#: Until when an action may wait for its window to come to the front and for its element to get a
+#: visible area; ``None``: no waiting.
 _reveal_deadline: ContextVar[float | None] = ContextVar("wintestkit_reveal_deadline", default=None)
 
 
 @contextlib.contextmanager
 def revealing(deadline: float | None) -> Generator[None]:
-    """Let mouse actions inside wait until ``deadline`` for their element to become visible.
+    """Let actions inside wait until ``deadline`` for their window and element to be in view.
 
     An element can exist with no visible area for a moment: a drop-down entry while its popup
     slides open, an item a scroll is still bringing in. ``actionability: strict`` sets the action's
@@ -742,12 +783,7 @@ def activate_window(el: TargetElement) -> None:
         )
     if win32.GetForegroundWindow() == hwnd:
         return
-    raised = win32.bring_to_foreground(hwnd)
-    foreground = win32.GetForegroundWindow()
-    if not raised and foreground != hwnd:
-        raise _blocking_window(foreground, hwnd, process_id, "Activation failed") or ActionError(
-            f"Couldn't bring {_short(el)} to the front. Bring its window to the front and retry."
-        )
+    _bring_forward(hwnd, (hwnd,), process_id)
 
 
 def close_window_of(el: TargetElement) -> None:
@@ -1578,7 +1614,8 @@ def get_value(el: TargetElement) -> str:
     if is_password(el):
         raise ActionError(
             f"Couldn't read the password in {_short(el)}. "
-            f"Check the result without reading the password."
+            f"Check the result without reading the password.",
+            code="passwordValue",
         )
     if isinstance(el, WpfElement):
         return str(_wpf_read(el, "value", "Value"))
@@ -1761,7 +1798,9 @@ def _grid_selection(
     """Group selected rows and cells by row identity without reading every cell."""
     __tracebackhide__ = True
     row_elements: dict[str, UIAElement] = {}
-    known = rows is None and _data_range(el, patterns.grid_size(el)[0]) is not None
+    known = rows is None and (
+        _is_long_grid(el) or _data_range(el, patterns.grid_size(el)[0]) is not None
+    )
     if not known:
         for row in rows if rows is not None else grid_data_rows(el):
             row_elements[row.element.runtime_id] = row.element
@@ -1808,9 +1847,7 @@ def selected_items(el: TargetElement) -> list[str]:
             str(_wpf_read(el, f"selection_name_{index}", "Selection")) for index in range(count)
         ]
     if _is_grid(el):
-        from wintestkit.engine.table import MAX_TABLE_ROWS
-
-        if patterns.grid_size(el)[0] > MAX_TABLE_ROWS:
+        if _is_long_grid(el):
             return [item.name for item in patterns.selection(el)]
         rows = grid_data_rows(el)
         selected = _grid_selection(el, rows)
@@ -1820,6 +1857,10 @@ def selected_items(el: TargetElement) -> list[str]:
         return [item.name for item in patterns.selection(el)]
     if patterns.has_pattern(el, "SelectionItem"):
         return [el.name] if patterns.is_selected(el) else []
+    if el.control_type == "ComboBox" and patterns.has_pattern(el, "Value"):
+        # Windows Forms: the combo box says only what it shows.
+        shown = patterns.get_value(el)
+        return [shown] if shown else []
     raise ActionError(
         f"Couldn't read the selection in {_short(el)}. Check that it supports selection."
     )
@@ -1982,9 +2023,16 @@ def _find_listed_item(el: UIAElement, item: str | re.Pattern[str]) -> UIAElement
     if isinstance(item, str) and patterns.has_pattern(el, "ItemContainer"):
         found = patterns.find_item_by_property(el, None, "Name", item)
         if found is not None:
-            patterns.realize(found)
+            _realize_found(found)
             return found
     return None
+
+
+def _realize_found(item: UIAElement) -> None:
+    """Have a virtualized container make the item it named, unless it has done so already."""
+    __tracebackhide__ = True
+    if patterns.has_pattern(item, "VirtualizedItem"):
+        patterns.realize(item)
 
 
 def _item_by_index(el: UIAElement, index: int) -> UIAElement | None:
@@ -2180,17 +2228,40 @@ def _resolve_item(el: TargetElement, item: Item, mode: InputMode) -> TargetEleme
     return chosen
 
 
+@dataclass(frozen=True)
+class _Entry:
+    """An item of a selection: what tells it from the others and what a person calls it.
+
+    Items are told apart by their names, which is the text of the cells for a grid row. In a long
+    grid only the selected rows can be read, so its rows are told apart by their runtime ids.
+    """
+
+    key: str
+    name: str = field(compare=False)
+
+
+def _is_long_grid(el: TargetElement) -> bool:
+    """Whether the grid has too many rows to read them all."""
+    __tracebackhide__ = True
+    from wintestkit.engine.table import MAX_TABLE_ROWS
+
+    return _is_grid(el) and patterns.grid_size(uia_of(el))[0] > MAX_TABLE_ROWS
+
+
 def _resolve_named_item(
     el: TargetElement, item: Item, mode: InputMode
-) -> tuple[TargetElement, str]:
-    """The element of one item and its name in the selection (the text of a grid row)."""
+) -> tuple[TargetElement, _Entry]:
+    """The element of one item and what stands for it in the selection."""
     __tracebackhide__ = True
     if _is_grid(el):
         found = _resolve_grid_row(el, item)
         element = _row_element(found)
-        return element, found.text if isinstance(found, GridRow) else _grid_row_text(el, element)
+        if _is_long_grid(el):
+            return element, _Entry(element.runtime_id, element.name)
+        name = found.text if isinstance(found, GridRow) else _grid_row_text(el, element)
+        return element, _Entry(name, name)
     chosen = _resolve_item(el, item, mode)
-    return chosen, chosen.name
+    return chosen, _Entry(chosen.name, chosen.name)
 
 
 def _scroll_item(chosen: TargetElement) -> None:
@@ -2251,30 +2322,46 @@ def _toggle_off(container: TargetElement, chosen: TargetElement, mode: InputMode
     patterns.remove_from_selection(chosen)
 
 
-def _selected_names(el: TargetElement) -> list[str]:
-    """The selected items by the names that ``_resolve_named_item`` gives them.
+def _selected_rows(el: TargetElement) -> list[UIAElement]:
+    """The rows of a grid that are selected or have a selected cell, without the other rows."""
+    __tracebackhide__ = True
+    rows: list[UIAElement] = []
+    for items in _grid_selection(el).values():
+        item = uia_of(items[0])
+        row = item if item.control_type == "DataItem" else item.parent()
+        if row is not None:
+            rows.append(row)
+    return rows
+
+
+def _selected_entries(el: TargetElement) -> list[_Entry]:
+    """The selected items as ``_resolve_named_item`` describes them.
 
     That is the text of the cells for a grid row. The object tree names a selected row after its
     data object instead, so a grid is read through UI Automation, where its rows are found too.
     """
     __tracebackhide__ = True
-    return selected_items(uia_of(el) if isinstance(el, WpfElement) and _is_grid(el) else el)
+    source = uia_of(el) if isinstance(el, WpfElement) and _is_grid(el) else el
+    if _is_long_grid(source):
+        return [_Entry(row.runtime_id, row.name) for row in _selected_rows(source)]
+    return [_Entry(name, name) for name in selected_items(source)]
 
 
-def _verify_selection(el: TargetElement, expected: Counter[str], timeout: float) -> None:
+def _verify_selection(el: TargetElement, expected: Counter[_Entry], timeout: float) -> None:
     """Wait for the selection to equal ``expected``; ``ActionError`` naming both otherwise."""
     __tracebackhide__ = True
     try:
         waits.wait_until(
-            lambda: Counter(_selected_names(el)) == expected or None,
+            lambda: Counter(_selected_entries(el)) == expected or None,
             timeout,
             description=f"the selection of {_short(el)}",
         )
     except waits.WaitTimeoutError:
-        actual = _selected_names(el)
+        actual = [entry.name for entry in _selected_entries(el)]
+        wanted = [entry.name for entry in expected.elements()]
         raise ActionError(
             f"Couldn't set the selection in {_short(el)}. Check the available items and retry.\n"
-            f"Details: selected {actual}, expected {list(expected.elements())}."
+            f"Details: selected {actual}, expected {wanted}."
         ) from None
 
 
@@ -2296,15 +2383,15 @@ def select_items(
     if not unique:
         raise ActionError("Give select() at least one item. Use clear_selection() to select none.")
     _multi_container(el, len(unique))
-    expected = Counter(_selected_names(el)) if add else Counter[str]()
+    expected = Counter(_selected_entries(el)) if add else Counter[_Entry]()
     for position, item in enumerate(unique):
-        chosen, name = _resolve_named_item(el, item, mode)
+        chosen, entry = _resolve_named_item(el, item, mode)
         if position == 0 and not add:
             _select_only(el, chosen, mode)
-            expected = Counter({name: 1})
+            expected = Counter({entry: 1})
         elif not is_selected(chosen):
             _toggle_on(el, chosen, mode)
-            expected[name] += 1
+            expected[entry] += 1
     _verify_selection(el, expected, timeout)
 
 
@@ -2355,11 +2442,11 @@ def deselect_items(
             "Give deselect() at least one item. Use clear_selection() to clear the selection."
         )
     _multi_container(el, 1)
-    expected = Counter(_selected_names(el))
+    expected = Counter(_selected_entries(el))
     grid = _is_grid(el)
     selected = _grid_selection(el, for_removal=True) if grid and mode != "mouse" else {}
     for item in unique:
-        chosen, name = _resolve_named_item(el, item, mode)
+        chosen, entry = _resolve_named_item(el, item, mode)
         if grid and mode == "mouse":
             removed = False
             previous: tuple[str, ...] | None = None
@@ -2374,7 +2461,7 @@ def deselect_items(
                 _toggle_off(el, chosen, mode)
                 removed = True
             if removed:
-                expected[name] -= 1
+                expected[entry] -= 1
         else:
             targets = (
                 selected.pop(chosen.runtime_id, [])
@@ -2384,7 +2471,7 @@ def deselect_items(
             for target in targets:
                 _toggle_off(el, target, mode)
             if targets:
-                expected[name] -= 1
+                expected[entry] -= 1
     _verify_selection(el, +expected, timeout)
 
 
@@ -2398,9 +2485,13 @@ def clear_selection(
         previous: tuple[str, ...] | None = None
         for _ in range(_MOUSE_DESELECT_LIMIT):
             if _is_grid(el):
-                rows = grid_data_rows(el)
+                rows = None if _is_long_grid(el) else grid_data_rows(el)
                 selected = _grid_selection(el, rows, for_removal=True)
-                chosen_items = [row.element for row in rows if row.element.runtime_id in selected]
+                chosen_items = (
+                    _selected_rows(el)
+                    if rows is None
+                    else [row.element for row in rows if row.element.runtime_id in selected]
+                )
                 current = tuple(
                     value
                     for row in chosen_items
@@ -2430,7 +2521,7 @@ def clear_selection(
             except UIAError as exc:
                 if not exc.element_gone:
                     raise
-    _verify_selection(el, Counter[str](), timeout)
+    _verify_selection(el, Counter[_Entry](), timeout)
 
 
 # -- grid contents --------------------------------------------------------------------------------
@@ -2851,6 +2942,115 @@ def grid_data_rows(el: TargetElement, limit: int | None = None) -> list[GridRow]
     return list(_iter_grid_data_rows(el, limit))
 
 
+#: How many values the inspector reads in one request.
+_VALUES_AT_ONCE = 32
+
+
+#: Values that a text column shows as they are.
+_SHOWN_AS_IS = frozenset(
+    f"System.{name}" for name in ("String", "Int16", "Int32", "Int64", "Byte", "Boolean", "Guid")
+)
+
+
+def _texts_behind(
+    el: TargetElement, column: int, rows: Sequence[int], deadline: float
+) -> list[str] | None:
+    """The texts of a WPF text column in the grid's ``rows``, read without showing the rows.
+
+    ``None`` when the application can't tell, or when a converter, a format or another kind of
+    column makes a different text of the values.
+    """
+    __tracebackhide__ = True
+    if not (isinstance(el, WpfElement) or wpf_capable(el)):
+        return None
+
+    def path(*names: str) -> tuple[PathSegment, ...]:
+        __tracebackhide__ = True
+        return tuple(PathSegment("property", name) for name in names)
+
+    try:
+        managed = el if isinstance(el, WpfElement) else to_managed(uia_of(el))
+
+        def read(paths: list[tuple[PathSegment, ...]]) -> list[Any]:
+            __tracebackhide__ = True
+            values, _ = managed.client.read(
+                managed.ref.object_id, managed.ref.generation, paths, deadline=operation_deadline(2)
+            )
+            return [item.value for item in values]
+
+        one = f"Columns[{column}]"
+        shown_by, bound_to, *changed_by = read(
+            [
+                path(one),
+                path(one, "Binding", "Path", "Path"),
+                path(one, "Binding", "Converter"),
+                path(one, "Binding", "StringFormat"),
+            ]
+        )
+        kind = shown_by.object_ref.type.full_name if shown_by.object_ref is not None else ""
+        member = str(bound_to.scalar)
+        if (
+            kind != "System.Windows.Controls.DataGridTextColumn"
+            or bound_to.status != "ok"
+            or not re.fullmatch(r"\w+(\.\w+)*", member)
+            or not all(_is_null(value) for value in changed_by)
+        ):
+            return None
+        found: list[str] = []
+        for start in range(0, len(rows), _VALUES_AT_ONCE):
+            if time.monotonic() >= deadline:
+                return None
+            for value in read(
+                [
+                    path(f"Items[{row}]", *member.split("."))
+                    for row in rows[start : start + _VALUES_AT_ONCE]
+                ]
+            ):
+                if _is_null(value):
+                    found.append("")
+                elif value.status == "ok" and value.runtime_type in _SHOWN_AS_IS:
+                    found.append(str(value.scalar))
+                else:
+                    return None
+        return found
+    except (InspectorError, UIAError, ActionError, ValueError, TypeError):
+        return None
+
+
+def _is_null(value: Any) -> bool:
+    __tracebackhide__ = True
+    return value.status == "ok" and value.scalar is None and value.object_ref is None
+
+
+def find_grid_row(
+    el: TargetElement, column: int, matches: Callable[[str], bool], limit: int, seconds: float
+) -> int | None:
+    """The index among the data rows of the first one whose cell ``matches``; ``None`` if none.
+
+    In a long WPF grid the values behind the cells are read first, which takes a hundredth of
+    the time that showing every row does. The cell of the row found that way is still read.
+    """
+    __tracebackhide__ = True
+    deadline = time.monotonic() + seconds
+    if _is_long_grid(el) and _data_range(el, patterns.grid_size(el)[0]) is not None:
+        rows = grid_data_rows(el, limit)
+        texts = _texts_behind(el, column, [row.raw_index for row in rows], deadline)
+        if texts is not None:
+            likely = next((index for index, text in enumerate(texts) if matches(text)), None)
+            if likely is None or matches(get_text(rows[likely].cell(column))):
+                return likely
+    for index, row in enumerate(_iter_grid_data_rows(el, limit)):
+        if matches(get_text(row.cell(column))):
+            return index
+        if time.monotonic() >= deadline:
+            raise ActionError(
+                f"Couldn't search all rows of {_short(el)} in {seconds:g} s. "
+                "Filter the grid first, use row(i), or wait longer with timeout=.\n"
+                f"Details: read {index + 1} of {patterns.grid_size(el)[0]} rows."
+            )
+    return None
+
+
 def _resolve_grid_row(
     el: TargetElement, item: Item, *, single: bool = False
 ) -> GridRow | UIAElement:
@@ -2868,7 +3068,7 @@ def _resolve_grid_row(
     ):
         found = patterns.find_item_by_property(grid, None, "Name", item)
         if found is not None:
-            patterns.realize(found)
+            _realize_found(found)
             return found
     limit = item + 1 if isinstance(item, int) and item >= 0 else count + 1
     rows: list[GridRow] = []

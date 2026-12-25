@@ -49,6 +49,20 @@ describe("refresh during a runtime parameterized run", () => {
     expect(run.passed).toHaveBeenCalledWith(child, 200);
     expect(controller.rebuildPending).toBe(true);
   });
+  it("creates no run, and so keeps the last results, when the save question is cancelled", async () => {
+    const project = { root: { fsPath: "/project" } } as Project;
+    const createTestRun = vi.fn();
+    const newName = vi.fn();
+    const controller = Object.assign(Object.create(TestController.prototype), {
+      projects: {}, controller: { createTestRun }, reports: { history: { newName } },
+      selected: () => new Map([[project, { items: [], targets: [] }]]),
+    }) as TestController;
+    vi.mocked(saveExecutionSources).mockClear();
+    await controller.run({} as vscode.TestRunRequest, { isCancellationRequested: false } as vscode.CancellationToken);
+    expect(saveExecutionSources).toHaveBeenCalledOnce();
+    expect(createTestRun).not.toHaveBeenCalled();
+    expect(newName).not.toHaveBeenCalled();
+  });
   it.each([[false, false], [true, false], [false, true]])("blocks execution without source-save consent (debug %s, recording %s)", async (debug, recording) => {
     const project = { root: { fsPath: "/project" } } as Project;
     const item = { id: "/project|test" } as vscode.TestItem;

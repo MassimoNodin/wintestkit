@@ -49,8 +49,8 @@ a small change. `DatePicker.value` is text, `.date` is a date or None, and `set_
 uses the system short date format and verifies it; month/day names are unsupported. `Expander` has
 `expand`, `collapse`, `is_expanded`; `ToggleButton` has click and check/toggle actions. `ToolBar`
 has `click_button(name, mode=None)` by name, automation ID or regex; `StatusBar.texts()` returns
-item texts. `Hyperlink` actions need UIA for WPF content elements because the WPF inspector lacks
-their geometry and automation peer. Menu validates Menu/MenuBar; ContextMenu validates Menu;
+item texts. `Hyperlink` works for WPF content elements with every backend. A Windows Forms `ComboBox`
+is accepted without the Selection pattern; `selected` is the text it shows. Menu validates Menu/MenuBar; ContextMenu validates Menu;
 range controls, Hyperlink, ToolBar and StatusBar validate their control types. DatePicker checks
 its class name contains DatePicker; Expander requires Group and a class ending in Expander;
 ToggleButton requires Button plus Toggle pattern.
@@ -154,21 +154,21 @@ Prefer `expect` to `assert` for anything asynchronous. Window targets: `expect(d
 windows also have `close()`, `maximize()`, `minimize()`, `restore()`, `title`.
 
 Timeout precedence: call `timeout=` > `Element(timeout=)` > `@pytest.mark.wtk(timeout=...)` >
-`wtk run --timeout` > `WTK_TIMEOUT` > `timeout` in `[tool.wintestkit]` > 10 s.
+`wtk run --timeout` > `WTK_TIMEOUT` > `timeout` in `wintestkit.yaml` > 10 s.
 
 ## Application and fixtures
 
 `App.attach(process="X.exe")`, `App.launch(path, process=...)`, `app.close()`, `app.launched`,
 `app.main_window(timeout=...)`. The plugin provides the fixtures `app` (launch mode from
-`[tool.wintestkit] launch = "attach" | "per-test"`), `page`, `apps` and `wtk_config`.
+`launch: attach | per-test` in `wintestkit.yaml`), `page`, `apps` and `wtk_config`.
 
 Several apps in one test: `apps.launch(path, args=[...], elevated=False)` / `apps.attach("x.exe")` (the `apps` fixture, or
 `with Apps() as apps:`) return an `App`; bind a page to each (`ToolPage(tool)`), and the group closes or releases them at the end.
 `finders.process("x.exe")` (raises `AppNotRunningError`), `finders.wait_process("x.exe", ms)` (`App` or `None`, `0` checks once) and
 `finders.Sys.Process` / `Sys.WaitProcess` find a running process; `"x"` and `"x.exe"` are the same. `App.launch(..., elevated=True)` and
-`app.elevated` in `[tool.wintestkit.app]` start it with `runas`; a non-elevated runner cannot drive that app (`ElevationError`).
+`app.elevated: true` in the settings start it with `runas`; a non-elevated runner cannot drive that app (`ElevationError`).
 Closing: `app.request_close("wm_close" | "alt_f4")`, `app.close_gracefully(on_prompt=fn, prompt_timeout=3, exit_timeout=30, kill=False, force=False)`
-returns `"exited" | "killed" | "running"`, `app.kill()` (all processes of the exe), `app.wait_for_exit(s)`.
+returns `"exited" | "killed" | "running"`; both close the first window the app opened, or `window=page.window`; `app.kill()` (all processes of the exe), `app.wait_for_exit(s)`.
 `close()` and `close_gracefully()` refuse an app attached to the Windows shell (`explorer.exe`: they would close every shell window) unless `force=True`.
 Clipboard: `from wintestkit import clipboard`; `clipboard.get_text(secret=False, timeout=2)`, `set_text(text)`, `clear()`; report steps,
 `ClipboardError` when there is no text or the clipboard stays locked.
@@ -176,7 +176,7 @@ Clipboard: `from wintestkit import clipboard`; `clipboard.get_text(secret=False,
 ## WebView2 content (`pip install "wintestkit[web]"`)
 
 Web pages hosted in the app, through its remote debugging port (Playwright attaches to the running WebView2; no browser download).
-Open the port: `App.launch(path, webview_debug_port=9223)` or `webview_debug_port = 9223` in `[tool.wintestkit.app]` (merged into
+Open the port: `App.launch(path, webview_debug_port=9223)` or `app.webview_debug_port: 9223` in the settings (merged into
 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`; an app that passes `--remote-debugging-port` itself needs only `port=` below). Loopback only, but any
 local process can drive the page while it is open: test machines only.
 `page = app.web_page(url="*", *, port=None, timeout=None)` (wildcards `*` `?`, any case, or a compiled regex; first match; waits) and
@@ -233,7 +233,7 @@ nested groups, `log.message(text, **details)`, `log.warning(text, **details)`,
 `log.checkpoint(text)` (a passed check) and `log.picture(target=None, name="picture")`. Warnings do not fail tests.
 `from wintestkit import soft`: `soft.continue_on_error()` makes every `expect` in a block soft, `@pytest.mark.wtk(soft=True)` a whole
 test or module; `soft.errors()` lists the recorded errors.
-Use `secret=True` to redact all step or message details; sensitive picture
+Use `secret=True` to redact all step or message details; the text is then `***` in every report file and output (not in pictures); sensitive picture
 targets are skipped.
 
 `wintestkit.finders.send_keys(target, text, secret=False, timeout=None)` sends migrated key strings (`^` Ctrl, `~` Alt, `!` Shift; for example `^a[Del]hello[Enter]`, `[Hold]^[Hold]~[F8]`); `keyboard.keys(text, secret=False)` sends the same grammar to the foreground window; `parse_keys(text)` parses segments and `to_keys(text)` converts key-only strings to `press()` syntax.

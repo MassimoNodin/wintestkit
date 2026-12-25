@@ -33,9 +33,49 @@ def test_tree_selection(
     assert len(windows) == 2
     assert all(not window["children"] for window in windows)
     assert main(["--root", str(root), "inspect", "--window", "Missing"]) == 1
-    assert "No application window matched" in capsys.readouterr().err
+    assert capsys.readouterr().err == (
+        'wtk: No window is titled "Missing". Open windows: "Demo", "Other".\n'
+    )
     assert main(["--root", str(root), "inspect", "--window", "/.*/"]) == 1
-    assert "More than one window matched" in capsys.readouterr().err
+    assert capsys.readouterr().err == (
+        'wtk: More than one window title matches /.*/: "Demo", "Other". '
+        "Use a more specific title.\n"
+    )
+
+
+def test_the_tree_of_one_window_names_the_others(
+    inspection: tuple[Path, FakeElement], capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, _ = inspection
+    note = 'The app also has "Other"; pass --window or --all-windows.\n'
+    assert main(["--root", str(root), "inspect"]) == 0
+    printed = capsys.readouterr()
+    assert note not in printed.out and printed.err == note
+    for options in (["--window", "Demo"], ["--all-windows"], ["--json"]):
+        assert main(["--root", str(root), "inspect", *options]) == 0
+        assert capsys.readouterr().err == ""
+
+
+def test_a_filter_finds_a_control_of_another_window(
+    inspection: tuple[Path, FakeElement], capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, _ = inspection
+    app = common.attach_app(None)  # type: ignore[arg-type]
+    app.windows[1].children_list.append(FakeElement("Button", "Save"))
+    app.windows[1].children_list[0].parent_element = app.windows[1]
+    app.windows[1].native_window_handle = 7
+    assert main(["--root", str(root), "inspect", "--name", "Save"]) == 0
+    assert '  in: Window "Other"' in capsys.readouterr().out
+    assert main(["--root", str(root), "inspect", "--name", "Save", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [item["title"] for item in data["windows"]] == ["Demo", "Other"]
+    assert [item["window"]["title"] for item in data["results"]] == ["Other"]
+    assert data["traversal"]["visited"] == 4 and data["traversal"]["emitted"] == 1
+    # Naming a window keeps the search in it.
+    assert main(["--root", str(root), "inspect", "--name", "Save", "--window", "Demo"]) == 0
+    assert capsys.readouterr().out == 'No control matched in "Demo".\n'
+    assert main(["--root", str(root), "inspect", "--name", "Nothing"]) == 0
+    assert capsys.readouterr().out == 'No control matched in "Demo" or "Other".\n'
 
 
 def test_point_and_process_scope(
@@ -166,16 +206,18 @@ def test_search_text_output(form: Path, capsys: pytest.CaptureFixture[str]) -> N
     assert _run(form, "--automation-id", "item1") == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith('Button "Item 1" [class=Button]') and out[0].endswith("id=item1")
-    assert out[1] == '  in: Window "Demo"' and out[2].startswith("  ref: wtkref1.")
+    assert out[1:] == ['  in: Window "Demo"']
+    assert _run(form, "--automation-id", "item1", "--refs") == 0
+    assert capsys.readouterr().out.splitlines()[2].startswith("  ref: wtkref1.")
     assert _run(form, "--search", "no such control") == 0
-    assert capsys.readouterr().out.strip() == "No control matched."
+    assert capsys.readouterr().out == 'No control matched in "Demo" or "Other".\n'
 
 
 def test_agent_failures_are_json_documents(form: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert _run(form, "--json", "--search", "x", "--window", "Missing") == 1
     data = json.loads(capsys.readouterr().out)
     assert data["status"] == "error" and data["error"]["code"] == "failure"
-    assert "No application window matched" in data["error"]["message"]
+    assert data["error"]["message"].startswith('No window is titled "Missing". Open windows:')
     assert _run(form, "--json", "--search", "x", "--at", "1,2") == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "usage"
 
@@ -204,7 +246,7 @@ def test_legacy_json_reports_real_selection_and_attachment_failures(
     assert _run(form, "--json", "--window", "Missing") == 1
     data = json.loads(capsys.readouterr().out)
     assert data["command"] == "inspect" and data["error"]["code"] == "failure"
-    assert "No application window matched" in data["error"]["message"]
+    assert data["error"]["message"].startswith('No window is titled "Missing". Open windows:')
 
     def absent(*args: object, **kwargs: object) -> None:
         raise common.CommandError("Application is not running.", common.EXIT_ENVIRONMENT)

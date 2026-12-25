@@ -67,9 +67,7 @@ def _check(args: argparse.Namespace) -> None:
 
 
 def _report(args: argparse.Namespace) -> UsageReport:
-    from wintestkit.inventory import build_inventory
-
-    inventory = build_inventory(common.resolve_root(args))
+    inventory = common.read_project(args)
     target = resolve_target(inventory, args.target)
     return find_usages(inventory, target, limit=args.limit, max_depth=args.max_depth)
 

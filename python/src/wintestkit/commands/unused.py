@@ -9,10 +9,19 @@ from collections.abc import Collection, Iterator
 from pathlib import Path
 from typing import Any
 
+from wintestkit import envelope
 from wintestkit.commands import common
-from wintestkit.discovery import DiscoveryResult, PageEntry, discover, read_source, walk
+from wintestkit.discovery import (
+    DiscoveryResult,
+    ElementEntry,
+    PageEntry,
+    discover,
+    read_source,
+    walk,
+)
 
 _SKIP = {".git", ".venv", "venv", "node_modules", "build", "dist", "__pycache__", ".tox"}
+_LABEL = "Static estimate; dynamic references may be missed."
 _BY_NAME = {"getattr", "setattr", "delattr", "vars"}
 
 
@@ -34,7 +43,8 @@ class _Sources:
 
     def __init__(self, names: Collection[str]) -> None:
         self._names = names
-        #: Where each name is mentioned. Two places are enough: only one can be its declaration.
+        #: Where each name of an element or page is mentioned. Two places are enough: only one can
+        #: be its declaration.
         self.mentions: dict[str, set[tuple[str, int]]] = {}
         #: Per file, the first class with each name and the plain names it calls.
         self.classes: dict[str, dict[str, ast.ClassDef]] = {}
@@ -97,21 +107,30 @@ def _used(result: DiscoveryResult, sources: _Sources) -> set[tuple[str, str]]:
     return used
 
 
+def _holds_page(page: PageEntry, element: ElementEntry, sources: _Sources) -> bool:
+    """Whether ``element`` is the ``window`` or ``root`` of a page that is needed.
+
+    Nobody writes ``page.window``, but the other elements of the page are looked up in it.
+    """
+    return (element.kind == "window" or element.name == "root") and (
+        len(page.elements) > 1 or page.name in sources.mentions
+    )
+
+
 def add_parser(subparsers: Any) -> None:
     parser = subparsers.add_parser("unused", help="estimate unused page definitions (static)")
-    parser.add_argument("--json", action="store_true", help="print JSON")
+    common.add_json_arguments(parser)
     parser.set_defaults(handler=run)
 
 
 def run(args: argparse.Namespace) -> int:
     root = common.resolve_root(args).resolve()
     result = discover(root)
-    from wintestkit.inventory import build_inventory
-
-    inventory = build_inventory(root)
+    inventory = common.read_project(args)
     # Any source syntax/encoding error suppresses positive findings, since a missed reference
     # would otherwise create a false unused marker.
-    sources = _Sources({element.name for page in result.pages for element in page.elements})
+    names = {element.name for page in result.pages for element in page.elements}
+    sources = _Sources(names | {page.name for page in result.pages})
     errors: list[dict[str, str]] = []
     for path in _python_sources(root, errors):
         rel = path.relative_to(root).as_posix()
@@ -125,29 +144,40 @@ def run(args: argparse.Namespace) -> int:
             errors.append({"file": rel, "message": message})
         else:
             sources.add(source.path.as_posix(), source.tree)
+
+    def relative(path: str) -> str:
+        return common.relative_path(path, root)
+
     complete = not (errors or not inventory.complete or inventory.unknowns or sources.dynamic)
     used = _used(result, sources) if complete else None
-    candidates = [
+    candidates: list[dict[str, Any]] = [
         {"name": element.name, "file": page.file, "line": element.name_range.start.line + 1}
         for page in result.pages
         for element in page.elements
-        if used is not None and (page.file, element.name) not in used
+        if used is not None
+        and (page.file, element.name) not in used
+        and not _holds_page(page, element, sources)
     ]
-    if args.json or not common.is_tty():
-        common.print_json(
-            {
-                "complete": complete,
-                "status": "ok" if complete else "partial",
-                "estimate": True,
-                "label": "Static estimate; dynamic references may be missed.",
-                "errors": errors,
-                "unused": candidates,
-            }
+    if args.json:
+        envelope.emit(
+            envelope.document(
+                "unused",
+                results=[{**item, "file": relative(item["file"])} for item in candidates],
+                complete=complete,
+                diagnostics=[
+                    envelope.Diagnostic(
+                        "unreadable-file", error["message"], "error", relative(error["file"])
+                    )
+                    for error in errors
+                ],
+                estimate=True,
+                label=_LABEL,
+            )
         )
     else:
         print("Unused definitions (static estimate; dynamic references may be missed)")
         for item in candidates:
-            print(f"  {item['name']}  {item['file']}:{item['line']}")
+            print(f"  {item['name']}  {relative(item['file'])}:{item['line']}")
         if not complete:
             print("Analysis incomplete; dynamic references or unreadable files may hide uses.")
     return common.EXIT_OK

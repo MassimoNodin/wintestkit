@@ -46,6 +46,36 @@ def test_version_bump_updates_compatibility_bounds(tmp_path: Path) -> None:
     RELEASE["validate_compatibility"](changed, "0.4.0", "0.4.0", 1, 1)
 
 
+def test_version_bump_keeps_the_two_packages_pinned_to_each_other(tmp_path: Path) -> None:
+    root = Path(__file__).resolve().parents[3]
+    pinned = ("python/pyproject.toml", "inspector-payload/pyproject.toml", "python/uv.lock")
+    for name in (
+        "scripts/bump_version.py",
+        "python/src/wintestkit/__init__.py",
+        "inspector-payload/src/wintestkit_inspector/__init__.py",
+        "vscode/package.json",
+        "vscode/package-lock.json",
+        "vscode/src/compatibility.json",
+        *pinned,
+    ):
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, target)
+    helpers = runpy.run_path(str(tmp_path / "scripts/bump_version.py"))
+    before = [(tmp_path / name).read_text(encoding="utf-8") for name in pinned]
+    helpers["bump"]("0.9.0rc1", "0.9.1")
+    found = {name.replace("\\", "/"): value for name, value in helpers["current"]().items()}
+    assert [found[name] for name in pinned] == ["0.9.0rc1"] * 3
+    for name, old in zip(pinned, before, strict=True):
+        new = (tmp_path / name).read_text(encoding="utf-8")
+        changed = [
+            line
+            for line, was in zip(new.splitlines(), old.splitlines(), strict=True)
+            if line != was
+        ]
+        assert len(changed) == 1 and "0.9.0rc1" in changed[0], name
+
+
 def test_invalid_compatibility_bounds() -> None:
     cases = [
         ("minimum", "0.2.0", "minimum must be below"),

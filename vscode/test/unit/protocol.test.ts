@@ -256,6 +256,17 @@ const results = {
     errors: 0,
     duration: 0.5,
   },
+  exitCode: 1,
+  collected: 2,
+  collectErrors: [
+    {
+      file: "../tests/test_orders.py",
+      absoluteFile: "C:/wtk/examples/demo-tests/tests/test_orders.py",
+      message: "ModuleNotFoundError: No module named 'orders'",
+      line: 0,
+    },
+  ],
+  stoppedIn: "tests/test_login.py::test_sign_out",
   tests: [
     {
       id: "tests/test_login.py::test_sign_in[admin-secret]",
@@ -264,6 +275,20 @@ const results = {
       name: "test_sign_in[admin-secret]",
       outcome: "passed",
       duration: 0.2,
+      attempts: [
+        {
+          outcome: "failed",
+          duration: 0.1,
+          message: "the total was 0",
+          location: { file: "../tests/test_login.py", line: 4, function: "test_sign_in" },
+          steps: [],
+          screenshots: [],
+          stdout: "",
+          stderr: "",
+          log: [],
+          capturedLog: "",
+        },
+      ],
       steps: [
         {
           seq: 1,

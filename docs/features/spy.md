@@ -26,7 +26,7 @@ custom-drawn control, its live picture, and the value of its `Stage`.*
 2. Choose **Pick element**.
 3. Hold **Ctrl** and click the control in your application. Press **Esc** if you change your mind.
 4. In **WinTestKit Properties**, open **Suggested locator** and choose **Generate suggested locator**.
-5. Choose **Add to page…** and pick a page, or a new file. The line is added with its imports, but not saved, so you
+5. Choose **Add to page…** and pick a page, or a new file. The pages of the control's window come first. The line is added with its imports, but not saved, so you
    can look at it first. **Copy locator** copies it instead.
 
 <img src="../images/spy-suggested-locator.png" width="296" alt="The suggested locator in WinTestKit Properties, marked as a unique locator, with Copy locator and Add to another page">

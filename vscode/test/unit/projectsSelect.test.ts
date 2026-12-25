@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const found = vi.hoisted(() => ({
   files: [] as { fsPath: string }[],
   workspaceRoot: "C:/work/",
+  active: undefined as string | undefined,
   findFiles: vi.fn(),
 }));
 vi.mock("vscode", () => {
@@ -21,6 +22,11 @@ vi.mock("vscode", () => {
   return {
     EventEmitter,
     Uri: { file: (fsPath: string) => ({ fsPath, toString: () => fsPath }) },
+    window: {
+      get activeTextEditor() {
+        return found.active ? { document: { uri: { fsPath: found.active } } } : undefined;
+      },
+    },
     commands: { executeCommand: async () => undefined },
     workspace: {
       createFileSystemWatcher: () => ({
@@ -42,10 +48,14 @@ vi.mock("vscode", () => {
     },
   };
 });
-import { Projects } from "../../src/projects";
+import { currentProject, Projects } from "../../src/projects";
 
-describe("selecting the project views fall back to", () => {
-  const make = async () => {
+beforeEach(() => {
+  found.active = undefined;
+});
+
+describe("staying on one project", () => {
+  const make = async (memento?: { get: () => unknown; update: () => Promise<void> }) => {
     found.workspaceRoot = "C:/work/";
     found.files = [
       { fsPath: "C:/work/alpha/wintestkit.yaml" },
@@ -54,24 +64,34 @@ describe("selecting the project views fall back to", () => {
     const projects = new Projects({
       debug: vi.fn(),
       error: vi.fn(),
-    } as never);
+    } as never, undefined, memento as never);
     await projects.refresh();
     return projects;
   };
-  it("puts the chosen project first and tells listeners", async () => {
+  it("follows the open file, or the first project, until one is chosen", async () => {
     const projects = await make();
-    expect(projects.all.map((project) => project.name)).toEqual([
-      "alpha",
-      "beta",
-    ]);
+    expect(currentProject(projects)?.name).toBe("alpha");
+    found.active = "C:/work/beta/pages/main.py";
+    expect(currentProject(projects)?.name).toBe("beta");
     const changed = vi.fn();
     projects.onDidChange(changed);
-    projects.select(projects.all[1]);
-    expect(projects.all.map((project) => project.name)).toEqual([
-      "beta",
-      "alpha",
-    ]);
+    await projects.pin(projects.all[0]);
+    expect(currentProject(projects)?.name).toBe("alpha");
     expect(changed).toHaveBeenCalledOnce();
+    await projects.pin(undefined);
+    expect(currentProject(projects)?.name).toBe("beta");
+  });
+  it("remembers the choice for the workspace, and follows the file again when that project is gone", async () => {
+    let stored: unknown;
+    const memento = { get: () => stored, update: async (...args: unknown[]) => void (stored = args[1]) };
+    const first = await make(memento);
+    await first.pin(first.all[1]);
+    const next = await make(memento);
+    expect(next.pinned?.name).toBe("beta");
+    found.files.pop();
+    await next.refresh();
+    expect(next.pinned).toBeUndefined();
+    expect(currentProject(next)?.name).toBe("alpha");
   });
   it("is not loaded until the projects have been found, and again while it looks", async () => {
     found.workspaceRoot = "C:/work/";
@@ -129,9 +149,9 @@ describe("selecting the project views fall back to", () => {
   });
   it("keeps the choice when the projects are discovered again", async () => {
     const projects = await make();
-    projects.select(projects.all[1]);
+    await projects.pin(projects.all[1]);
     await projects.refresh();
-    expect(projects.all[0].name).toBe("beta");
+    expect(currentProject(projects)?.name).toBe("beta");
   });
   it("ignores projects beneath dot-prefixed workspace folders", async () => {
     const projects = await make();

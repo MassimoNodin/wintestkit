@@ -15,7 +15,7 @@ from wintestkit.commands.common import attach_app
 from wintestkit.config import load_config
 from wintestkit.errors import WtkError
 from wintestkit.inventory import build_inventory, source_revision
-from wintestkit.live.inspection import app_pids, inspect_windows, process_start, select_windows
+from wintestkit.live.inspection import app_pids, inspect_windows, process_start, search_windows
 from wintestkit.live.nodes import (
     Backend,
     NodeFilter,
@@ -248,7 +248,7 @@ class LiveContext:
         reason = service.not_runnable_reason(flow)
         if reason:
             raise ToolFailure("not-runnable", reason)
-        check = service.validate_flow_arguments(flow, args["arguments"])
+        check = service.validate_flow_arguments(flow, args.get("arguments", {}))
         if not check.ok:
             raise ToolFailure(
                 "invalid-arguments",
@@ -324,6 +324,7 @@ class LiveContext:
                 max_nodes=args.get("maxNodes", 2000),
                 max_depth=args.get("maxDepth", 20),
                 max_seconds=budget,
+                everything=args.get("all", False),
             )
             doc = report.to_document(limit=args.get("limit", 500))
             if not cancelled.is_set():
@@ -382,11 +383,10 @@ class LiveContext:
         if name == "find_controls" and not filters.active:
             raise ToolFailure("invalid-arguments", "Provide at least one control filter.")
         backend = cast(Backend, args.get("backend", "uia"))
-        windows = select_windows(self.app, matcher("window"))
         with runtime.config_scope(self.cfg):
-            result = inspect_windows(
+            result = search_windows(
                 self.app,
-                windows,
+                matcher("window"),
                 backend=backend,
                 filters=filters,
                 max_nodes=args.get("maxNodes", 2000),
@@ -403,7 +403,7 @@ class LiveContext:
         return doc
 
     def properties(self, args: dict[str, Any]) -> dict[str, Any]:
-        text = args["ref"]
+        text = args["control"]
         entry = (
             self.session.lookup_ref(text)
             if text.startswith(REF_PREFIX)

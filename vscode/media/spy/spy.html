@@ -114,6 +114,11 @@
                         placeholder="Filter, or press Enter to search the whole app"
                 /></label>
                 <button id="search-more" class="search-more" hidden></button>
+                <div id="app-closed" role="status" hidden>
+                    <span class="codicon codicon-circle-slash" aria-hidden="true"></span>
+                    <span id="app-closed-text"></span>
+                    <button id="start-app" class="secondary" type="button" hidden>Start</button>
+                </div>
                 <div id="tree-stage" data-busy="false">
                     <section id="tree-region">
                         <div id="tree-empty" class="empty-state" role="status">

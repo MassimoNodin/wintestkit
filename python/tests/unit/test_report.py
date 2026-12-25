@@ -177,10 +177,12 @@ def test_tree_is_embedded_without_mutating_saved_results(tmp_path: Path) -> None
     tree.parent.mkdir()
     content = 'Window "App"\n  Button "</script><script>bad()</script>" id=save disabled'
     tree.write_bytes(content.encode("utf-8"))
-    results = {"tests": [{"id": "test", "treeDump": "artifacts/tree.txt"}]}
+    results: dict[str, Any] = {"tests": [{"id": "test", "treeDump": "artifacts/tree.txt"}]}
+    results["tests"][0]["attempts"] = [{"treeDump": "artifacts/tree.txt"}]
     report = write_report(tmp_path, results)
     embedded = embedded_results(report.read_text(encoding="utf-8"))
     assert embedded["tests"][0]["treeText"] == content
+    assert embedded["tests"][0]["attempts"][0]["treeText"] == content
     assert embedded["tests"][0]["treeTextTruncated"] is False
     assert "treeText" not in results["tests"][0]
     assert json.loads((tmp_path / "results.json").read_text(encoding="utf-8")) == results

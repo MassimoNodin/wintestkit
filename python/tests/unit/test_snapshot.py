@@ -42,6 +42,8 @@ def _value(scalar: Any, status: str = "ok", kind: str = "string") -> Any:
 class FakeClient:
     """Answers the agent calls a snapshot makes, and counts them."""
 
+    id_prefix = "o"
+
     def __init__(self, *roots: Obj, slow: float = 0.0, clock: list[float] | None = None) -> None:
         self.roots_list = list(roots)
         self.objects: dict[str, Obj] = {}
@@ -55,7 +57,7 @@ class FakeClient:
             self.clock[0] += self.slow
 
     def _node(self, obj: Obj) -> Any:
-        object_id = f"o{len(self.objects) + 1}"
+        object_id = f"{self.id_prefix}{len(self.objects) + 1}"
         self.objects[object_id] = obj
         full = obj.type_name if "." in obj.type_name else f"App.{obj.type_name}"
         info = TypeInfo(full.rsplit(".", 1)[-1], full, "A", "A", obj.bases)
@@ -298,6 +300,51 @@ def test_write_snapshot_uses_only_the_sessions_the_test_has(
     monkeypatch.setattr(snapshot, "app_sessions", lambda _: [])
     assert snapshot.write_snapshot(app, tmp_path / "none.json") is None  # type: ignore[arg-type]
     assert not (tmp_path / "none.json").exists()
+
+
+def _info(runtime_id: str, process_id: int = 7) -> Any:
+    return SimpleNamespace(runtime_id=runtime_id, process_id=process_id)
+
+
+def test_the_objects_of_a_failed_lookups_candidates_are_named() -> None:
+    """Three texts "Price" look alike; only the object that was a candidate may be marked."""
+
+    class Resolving(FakeClient):
+        id_prefix = "s:7:"  # as the agent's: an ID with colons in it
+
+        def __init__(self, *roots: Obj) -> None:
+            super().__init__(*roots)
+            self.asked: list[tuple[tuple[int, ...], int | None]] = []
+
+        def resolve(self, runtime_id: tuple[int, ...], hwnd: int | None, *, deadline: float) -> Any:
+            self.asked.append((runtime_id, hwnd))
+            found = {(7, 7, 1): "s:7:4", (42, 99): "s:7:1"}.get(runtime_id)
+            if runtime_id == (7, 7, 9):
+                raise RuntimeError("no such element")
+            info = TypeInfo("TextBlock", "App.TextBlock", "A", "A", ())
+            ref = ObjectRef("s", found, 1, info, "d") if found else None
+            return SimpleNamespace(object_ref=ref)
+
+    def ids(node: dict[str, Any]) -> list[Any]:
+        return [node.get("r"), *(found for child in node.get("c", []) for found in ids(child))]
+
+    client = Resolving(app_tree())
+    asked = [
+        _info("7.7.1"),
+        _info("wpf:s:s:7:6:1"),
+        _info("42.99"),
+        _info("7.7.2"),  # an element without an object
+        _info("7.7.9"),
+        _info("7.7.1", process_id=8),  # a process without a session
+        _info(""),
+    ]
+    result = snapshot.snapshot([(client, 7, "Demo.exe")], candidates=asked)  # type: ignore[list-item]
+    assert client.asked == [((7, 7, 1), None), ((42, 99), 99), ((7, 7, 2), None), ((7, 7, 9), None)]
+    root = result["processes"][0]["roots"][0]
+    assert ids(root) == ["42.99", None, None, "7.7.1", None, "wpf:s:s:7:6:1", None]
+    assert root["c"][0]["c"][1]["x"] == "Price"
+    assert result["candidates"] == ["7.7.1", "wpf:s:s:7:6:1", "42.99"]
+    assert "candidates" not in snapshot.snapshot([(client, 7, "Demo.exe")])  # type: ignore[list-item]
 
 
 def test_app_sessions_never_attach(monkeypatch: pytest.MonkeyPatch) -> None:

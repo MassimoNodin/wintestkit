@@ -34,6 +34,10 @@ const probes = (overrides: Partial<HealthProbes> = {}): HealthProbes => ({
 describe("doctor output", () => {
   it("reads the checks even though doctor exits non-zero", () => {
     expect(parseDoctor(JSON.stringify([check("uia", "fail")]))).toEqual([check("uia", "fail")]);
+    const document = { version: 1, command: "doctor", status: "ok", complete: true, results: [check("uia", "fail")], diagnostics: [] };
+    expect(parseDoctor(JSON.stringify(document))).toEqual([check("uia", "fail")]);
+    const failed = { ...document, status: "error", results: [], error: { code: "usage", message: "no" } };
+    expect(parseDoctor(JSON.stringify(failed))).toBeUndefined();
     expect(parseDoctor("not json")).toBeUndefined();
     expect(parseDoctor('{"id":"x"}')).toBeUndefined();
     expect(parseDoctor(JSON.stringify([{ nope: 1 }, check("uia", "ok")]))).toEqual([check("uia", "ok")]);

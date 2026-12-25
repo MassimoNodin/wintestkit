@@ -240,6 +240,40 @@ def test_anything_else_names_the_flow_and_line_not_the_exception(tmp_path: Path)
     assert "secret detail" not in failure.summary
 
 
+def test_an_error_of_wintestkit_gives_its_first_sentence_and_the_next_step(tmp_path: Path) -> None:
+    failure = failure_of(
+        tmp_path,
+        """
+        from wintestkit.errors import ActionError
+
+        def tour(app):
+            raise ActionError(
+                'A window "Print" of Orders.exe is in front of the control. '
+                "Close it or handle it in a fixture.\\nDetails: window handle 0x1f."
+            )
+        """,
+    )
+    assert failure.kind == "other"
+    assert failure.summary == (
+        f"tour stopped at line {failure.line}: "
+        'A window "Print" of Orders.exe is in front of the control.'
+    )
+    assert failure.next == "Close it or handle it in a fixture."
+
+
+def test_a_long_reason_is_cut_after_argument_values_are_hidden(tmp_path: Path) -> None:
+    body = """
+        from wintestkit.errors import ActionError
+
+        def tour(app, password: str):
+            raise ActionError("word " * 17 + password + " more" * 20)
+        """
+    result = run(tmp_path, write_flow(tmp_path, body), arguments={"password": "hunter22 and 7"})
+    assert result.failure is not None
+    assert "hunter" not in result.failure.summary
+    assert len(result.failure.summary) <= 121
+
+
 def test_the_innermost_project_frame_wins(tmp_path: Path) -> None:
     (tmp_path / "flows").mkdir()
     (tmp_path / "flows" / "helpers.py").write_text(

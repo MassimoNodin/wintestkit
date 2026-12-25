@@ -42,6 +42,16 @@ describe("test event mapping", () => {
     });
     expect(mapper.finish(0)).toEqual([]);
   });
+  it("keeps a test that fails and runs again going, with the reason in its output", () => {
+    const mapper = new EventMapper(["test"]);
+    const end = { time: 1, id: "test", duration: 1, screenshots: [] };
+    expect(mapper.consume({ event: "test_rerun", ...end, outcome: "failed", message: "the total was 0\nassert 0" })).toEqual([
+      { kind: "output", id: "test", text: "Failed, so it runs again: the total was 0\r\n" },
+    ]);
+    expect(mapper.consume({ event: "test_start", time: 2, id: "test" })).toEqual([{ kind: "started", id: "test" }]);
+    expect(mapper.consume({ event: "test_end", ...end, outcome: "passed" }).map((action) => action.kind)).toEqual(["passed"]);
+    expect(mapper.finish(0)).toEqual([]);
+  });
   it("reports setup errors, skips cancellations and errors on unexpected exit", () => {
     const mapper = new EventMapper(["test"]);
     expect(
@@ -80,9 +90,9 @@ describe("test event mapping", () => {
   it("emits last-run totals for successful runs without an HTML report", () => {
     const actions = new EventMapper().consume({
       event: "session_end", time: 1, exitCode: 0,
-      summary: { total: 2, passed: 2, failed: 0, errors: 0, skipped: 0, duration: 1 },
+      summary: { total: 5, passed: 2, failed: 0, errors: 0, skipped: 3, duration: 1 },
     });
-    expect(actions).toContainEqual({ kind: "report", path: undefined, failed: 0, passed: 2, unreadable: 0 });
+    expect(actions).toContainEqual({ kind: "report", path: undefined, failed: 0, passed: 2, skipped: 3, unreadable: 0 });
   });
   const broken = {
     event: "collected" as const,
@@ -108,7 +118,7 @@ describe("test event mapping", () => {
     expect(mapper.consume(ended(1, 1))).toEqual([
       expect.objectContaining({ kind: "skipped", id: ids[1] }),
       expect.objectContaining({ kind: "skipped", id: ids[2] }),
-      { kind: "report", path: undefined, failed: 0, passed: 1, unreadable: 1 },
+      { kind: "report", path: undefined, failed: 0, passed: 1, skipped: 0, unreadable: 1 },
     ]);
     expect(mapper.ran).toBe(true);
   });

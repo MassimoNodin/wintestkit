@@ -10,7 +10,8 @@ reaches the agent.
 Error codes (``error.code``):
 
 ``permission-denied``  the server was not started with the flag the tool needs (``error.flag``)
-``invalid-arguments``  the arguments do not match the tool's input schema (``error.details``)
+``invalid-arguments``  the arguments do not match the tool's input schema; the message names them
+                       and ``error.details`` has one ``argument`` and ``message`` for each
 ``timeout``            the call ran out of time (the per-call deadline)
 ``cancelled``          the client cancelled the call
 ``busy``               an earlier call still holds the desktop worker
@@ -22,6 +23,7 @@ Error codes (``error.code``):
                        this server session never issued (including one from ``wtk inspect`` or
                        an earlier session), one evicted to make room, one past its age limit, and
                        one issued before navigation, a source change or an application restart
+``no-project``         the server was started in a folder without a WinTestKit project
 ``app-not-running`` ``no-app-configured`` ``environment``
                        the application or the desktop is not available
 ``invalid-target`` ``unknown-target`` ``not-an-element`` ``outside-project`` ``project-error``
@@ -144,6 +146,12 @@ def from_exception(tool: str, exc: BaseException) -> ToolFailure:
     if isinstance(exc, WtkError) and getattr(exc, "code", None) == "managedNotAllowed":
         return permission_denied(tool, ("managed",), ("--allow-managed",))
     if isinstance(exc, CommandError):
+        if exc.error == "no-project":
+            return ToolFailure(
+                "no-project",
+                "There is no WinTestKit project in the folder this server reads.",
+                recovery="Start the server with --root and the project's folder.",
+            )
         return ToolFailure(
             "app-not-running",
             "The application is not running.",

@@ -7,19 +7,23 @@ import type { Projects } from "../projects";
 import { companionList, userCompanionsSetting } from "./companions";
 import {
   configurationLayers,
+  configurationNames,
   configurationProblemMessage,
   ensureLocalIgnores,
   openConfigurationProblem,
-  readConfiguration,
   readConfigurationState,
   readOptional,
+  settingLine,
+  usableConfiguration,
 } from "./files";
+import { configurationSetupProblem, correctedInFile } from "../setup/problem";
 import {
   parseSettings,
   repositoryPath,
   settingFields,
   settingSections,
   updateSetting,
+  yamlOnlySettings,
 } from "./model";
 
 export const settingsEditorId = "wintestkit.configuration";
@@ -112,7 +116,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       root = vscode.Uri.file(path.dirname(root.fsPath));
     if (!root) {
       const active = vscode.window.activeTextEditor?.document.uri;
-      const project = active ? this.projects.projectFor(active) : undefined;
+      const project = this.projects.pinned ?? (active ? this.projects.projectFor(active) : undefined);
       const choices = this.projects.all;
       root = project?.root;
       if (!root && choices.length === 1) root = choices[0].root;
@@ -262,9 +266,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         const layers = await configurationLayers(root, sources);
         const diagnosis = await readConfigurationState(root, sources);
         const problem = diagnosis.state === "invalid" ? diagnosis.problem : undefined;
-        const overrides = { ...sources };
-        if (problem) overrides[problem.file] = problem.file.endsWith(".toml") ? "" : "{}\n";
-        const effective = await readConfiguration(root, overrides);
+        const effective = await usableConfiguration(root, sources);
         // How many settings each side changes against the files on disk.
         const disk = await configurationLayers(root);
         const changes = (name: string) => differences(disk, layers, name);
@@ -291,7 +293,17 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
           user: layers[LOCAL_FILE] ?? {},
           localToml: layers["wintestkit.local.toml"] ?? {},
           parked: this.parkedFor(page.folder),
-          problem: problem && { ...problem, message: configurationProblemMessage(problem) },
+          problems: (problem ? [problem, ...(problem.more ?? [])] : []).map((each) => ({
+            ...each, more: undefined, inFile: correctedInFile(each), message: configurationProblemMessage(each),
+            title: each.key && each.label ? each.label : configurationSetupProblem(each).title,
+          })),
+          yamlOnly: yamlOnlySettings.map((setting) => ({
+            ...setting,
+            used: Object.entries(layers).flatMap(([file, values]) =>
+              Object.hasOwn(values, setting.key)
+                ? [{ file, value: values[setting.key], line: sources[file] && settingLine(file, sources[file], setting.key) }]
+                : []),
+          })),
           effective,
           ...(focus ? { focus } : {}),
         });
@@ -316,7 +328,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
       return open ?? (await vscode.workspace.openTextDocument(uri));
     };
     const save = async (target: vscode.TextDocument) => {
-      parseSettings(target.getText());
+      parseSettings(target.getText(), false);
       if (sameFile(target.uri, LOCAL_FILE)) await ensureLocalIgnores(root);
       if (!(await target.save()))
         throw new Error("Configuration was not saved.");
@@ -428,7 +440,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
         if (text !== undefined) sources[name] = text;
       }
       const layers = await configurationLayers(root, sources);
-      return { layers, effective: await readConfiguration(root, sources) };
+      return { layers, effective: await usableConfiguration(root, sources) };
     };
     // Your value for a setting: a VS Code preference, or wintestkit.local.yaml.
     const setMine = async (key: string, value: unknown) => {
@@ -494,8 +506,22 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
     const handle = async (data: Record<string, unknown>) => {
       const side: Side = data.side === "git" ? "git" : "user";
       if (data.type === "openProblem") {
-        const result = await readConfigurationState(root, { [bound]: document.getText() });
-        if (result.state === "invalid") await openConfigurationProblem(root, result.problem);
+        const sources: Record<string, string> = {};
+        for (const name of [SHARED_FILE, LOCAL_FILE]) {
+          const text = await textOf(name);
+          if (text !== undefined) sources[name] = text;
+        }
+        const result = await readConfigurationState(root, sources);
+        const all = result.state === "invalid" ? [result.problem, ...(result.problem.more ?? [])] : [];
+        const problem = all.find((each) => each.file === data.file && each.key === data.key) ?? all[0];
+        if (problem) await openConfigurationProblem(root, problem);
+      } else if (data.type === "openLine" && typeof data.file === "string" && configurationNames.includes(data.file)) {
+        const target = openDocument(data.file) ?? (await vscode.workspace.openTextDocument(vscode.Uri.joinPath(root, data.file)));
+        const line = Math.max(0, (settingLine(data.file, target.getText(), String(data.key)) ?? 1) - 1);
+        // The page is the editor of the YAML files, so the text has to be asked for by name.
+        await vscode.commands.executeCommand("vscode.openWith", target.uri, "default", {
+          selection: new vscode.Range(line, 0, line, 0),
+        });
       } else if (data.type === "source") {
         const name = data.file === LOCAL_FILE ? LOCAL_FILE : SHARED_FILE;
         const uri = vscode.Uri.joinPath(root, name);
@@ -538,7 +564,7 @@ export class ConfigurationEditor implements vscode.CustomTextEditorProvider {
           const sources: Record<string, string> = { [LOCAL_FILE]: "{}\n" };
           const shared = await textOf(SHARED_FILE);
           if (shared !== undefined) sources[SHARED_FILE] = shared;
-          const inherited = await readConfiguration(root, sources);
+          const inherited = await usableConfiguration(root, sources);
           const value = userCompanionsSetting(chosen, companionList(inherited["app.companions"]));
           await commit(LOCAL_FILE, "app.companions", value ?? [], value === undefined);
           await this.setParked(page.folder, "app.companions", undefined);

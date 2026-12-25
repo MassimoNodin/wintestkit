@@ -176,7 +176,7 @@ def run_json(command: str, body: Callable[[], tuple[dict[str, Any], int]]) -> in
     try:
         data, exit_code = body()
     except common.CommandError as exc:
-        code = {
+        code = exc.error or {
             common.EXIT_USAGE: "usage",
             common.EXIT_ENVIRONMENT: "environment",
         }.get(exc.code, "failure")
@@ -193,7 +193,7 @@ def run_json(command: str, body: Callable[[], tuple[dict[str, Any], int]]) -> in
             error_document(
                 command,
                 code="app-not-running",
-                message="The application is not running. Start it and try again.",
+                message="The app isn't running. Start it and try again.",
             )
         )
         return common.EXIT_ENVIRONMENT

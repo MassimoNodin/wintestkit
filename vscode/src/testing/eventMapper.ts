@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import type { CollectedTest, RunEvent } from "../protocol/generated";
 
-export type TestEnd = Extract<RunEvent, { event: "test_end" }>;
+export type TestEnd = Extract<RunEvent, { event: "test_end" | "test_rerun" }>;
 export type RunAction =
   | { kind: "createChild"; id: string; parent?: string; test?: CollectedTest }
   | { kind: "enqueue" | "started" | "skipped"; id: string }
@@ -15,7 +15,7 @@ export type RunAction =
       line?: number;
     }
   | { kind: "output"; id?: string; text: string }
-  | { kind: "report"; path?: string; failed: number; passed: number; unreadable: number };
+  | { kind: "report"; path?: string; failed: number; passed: number; skipped: number; unreadable: number };
 
 /** A test file that pytest couldn't import, so none of its tests ran. */
 export interface UnreadableFile {
@@ -99,6 +99,13 @@ export class EventMapper {
           text: terminalText(event.text),
         });
         break;
+      case "test_rerun":
+        actions.push({
+          kind: "output",
+          id: event.id,
+          text: terminalText(`Failed, so it runs again: ${(event.message ?? "no message").split("\n")[0]}\n`),
+        });
+        break;
       case "test_end":
         this.ensure(event.id, actions);
         this.pending.delete(event.id);
@@ -132,6 +139,7 @@ export class EventMapper {
           path: event.reportPath,
           failed,
           passed: event.summary.passed,
+          skipped: event.summary.skipped,
           unreadable: this.unreadable.length,
         });
         break;

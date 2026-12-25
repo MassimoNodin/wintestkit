@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { plainFailure } from "../plainFailure";
 import type { Projects } from "../projects";
+import { registerWhenOn } from "../enablement";
 import { normalizedPath } from "../projects";
 import type { DiscoveryStore } from "../discovery/store";
 import type { AppStatusResult, PagePresence, PagePresenceResult } from "../protocol/generated";
@@ -85,7 +86,7 @@ export class PagePresenceStore implements vscode.Disposable {
         if (state?.running) running.add(key);
         else if (state && !state.error && running.delete(key)) this.forget(key);
       })] : []),
-      vscode.commands.registerCommand("wintestkit.checkOpenPages", () => this.toggle()),
+      registerWhenOn(projects, "wintestkit.checkOpenPages", () => this.toggle()),
     ];
   }
   get progress(): PresenceProgress {

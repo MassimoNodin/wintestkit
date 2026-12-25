@@ -7,7 +7,6 @@ from typing import Any
 
 from wintestkit import envelope
 from wintestkit.commands import common
-from wintestkit.inventory import build_inventory
 from wintestkit.inventory.duplicates import duplicates
 from wintestkit.inventory.lint import lint
 
@@ -24,7 +23,7 @@ def add_parser(subparsers: Any) -> None:
 
 
 def _report(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
-    inv = build_inventory(common.resolve_root(args))
+    inv = common.read_project(args)
     repeated = duplicates(inv)
     findings = lint(inv, repeated)
     _, exclusions, complete = repeated

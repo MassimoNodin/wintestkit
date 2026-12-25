@@ -9,14 +9,16 @@ locator or self-heal. Open the relevant window and state before checking, and ve
 ## Read the diagnostic
 
 ```text
-No element matches Edit#Street in Window "Customer" (waited 5.0s)
+Couldn't find Home.address.street in Orders. Check its locator or open the Spy to see what's there.
+...
   -> found in another window: Window "Edit Customer" > Group #AddressBox "Address" > Edit #Street "Street"
   -> the component root Home.address.root (AddressBox) was found in: Window "Edit Customer"
   hint: the box moved - move `address = AddressBox()` (pages/home.py:12) to the page for that window, or set its window
   declared: pages/components/address.py:9
 ```
 
-- First line: what was searched and where (the page's window).
+- First line: the element, by its name in the page, and the application. The details after it (`...` here) have the
+  locator, the window that was searched and the closest element.
 - `found in another window`: the element's own locator (ignoring `within=` and the window) matched in
   another top-level window, with a short ancestor path. At most five matches are listed. Nothing
   found this way is ever used for an action; the test still fails.
@@ -44,7 +46,7 @@ before changing the locator.
 | member found in the same window under a different container | The container locator is stale: update the component's `root` (file:line in the hint) or the element's `within=` chain. |
 | root found in the same window, member not found | The box layout changed: fix the member's locator (compare the closest candidates in the message). |
 | root not found, nothing found elsewhere | The box's root locator changed: Spy it, change the component's `root` once. |
-| `2 elements match ... add within= or index=` | Add a distinguishing property; else a component root or `within=` one level; `index=` only as a last resort. |
+| `... matches 2 elements in ... Make its locator more specific.` | Add a distinguishing property; else a component root or `within=` one level; `index=` only as a last resort. |
 | `... is declared as ComboBox but matched control type ...` | Fix the locator, declare the right type or plain `Element`, or `validate=False` for an odd control. |
 | timed out waiting for enabled/visible | Something keeps the control disabled or covered; fix the precondition in the intent method (do not add sleeps). |
 

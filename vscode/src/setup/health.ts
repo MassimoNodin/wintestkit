@@ -16,6 +16,8 @@ export type StepState = "ok" | "pending" | "broken";
 export interface StepResult {
   state: StepState;
   detail: string;
+  /** On the interpreter step, when it is not a virtual environment: what to call it, such as `Python 3.14`. */
+  shared?: string;
   /** The installed wintestkit version, on the package step. */
   version?: string;
   inspectorVersion?: string;
@@ -79,11 +81,16 @@ const ok = (detail: string): StepResult => ({ state: "ok", detail });
 const pending = (detail: string): StepResult => ({ state: "pending", detail });
 const broken = (detail: string): StepResult => ({ state: "broken", detail });
 
-/** `wtk doctor --json` prints the checks even when it exits non-zero, so read stdout either way. */
+/**
+ * `wtk doctor --json` prints the checks even when it exits non-zero, so read stdout either way.
+ * The checks are the document's `results`; wintestkit 0.4.0rc6 and earlier print the bare list.
+ */
 export function parseDoctor(stdout: string): DoctorCheck[] | undefined {
   try {
-    const value: unknown = JSON.parse(stdout);
-    if (!Array.isArray(value)) return undefined;
+    const document: unknown = JSON.parse(stdout);
+    const failed = !!document && typeof document === "object" && "error" in document;
+    const value: unknown = Array.isArray(document) ? document : (document as { results?: unknown } | null)?.results;
+    if (failed || !Array.isArray(value)) return undefined;
     return value.filter(
       (entry): entry is DoctorCheck =>
         !!entry && typeof entry.id === "string" && typeof entry.status === "string",

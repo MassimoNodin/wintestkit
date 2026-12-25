@@ -28,6 +28,9 @@ put into exactly one category:
   unresolved          a fitting definition could not be evaluated (broken root or window, error)
   unavailable         the control could not be read, or a needed provider is missing
 
+The title bar, scroll bars and parts of a control's template (PART_...) are left out unless a
+definition reaches them; --all counts them too.
+
 The counts are about the inspected controls only, never about the whole application: controls past
 a traversal limit, items a virtualized list has not created and unreadable windows are reported
 apart and never counted as uncovered.
@@ -45,6 +48,30 @@ _DEFAULT_LIMIT = 500
 #: Controls that are not covered shown as text.
 _TEXT_EXAMPLES = 10
 _MAX_BUDGET = 600.0
+#: Control types a user clicks, types into or chooses from.
+_INTERACTIVE = frozenset(
+    {
+        "Button",
+        "Calendar",
+        "CheckBox",
+        "ComboBox",
+        "DataGrid",
+        "Document",
+        "Edit",
+        "Hyperlink",
+        "List",
+        "ListItem",
+        "MenuItem",
+        "RadioButton",
+        "Slider",
+        "Spinner",
+        "SplitButton",
+        "Tab",
+        "TabItem",
+        "Tree",
+        "TreeItem",
+    }
+)
 
 
 def _positive(value: str) -> int:
@@ -137,6 +164,16 @@ def add_parser(subparsers: Any) -> None:
         metavar="N",
         help="list at most N controls with --json (default: 500); the counts stay complete",
     )
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="also count the title bar, scroll bars and template parts (PART_...)",
+    )
+    parser.add_argument(
+        "--refs",
+        action="store_true",
+        help="also print the reference of each listed control (always part of --json)",
+    )
     parser.add_argument("--json", action="store_true", help="print one JSON document")
     parser.set_defaults(handler=run)
 
@@ -189,6 +226,7 @@ def _report(args: argparse.Namespace) -> CoverageReport:
             max_nodes=DEFAULT_MAX_NODES if args.max_nodes is None else args.max_nodes,
             max_depth=DEFAULT_COVERAGE_DEPTH if args.depth is None else args.depth,
             max_seconds=DEFAULT_EVALUATE_SECONDS if args.budget is None else args.budget,
+            everything=args.all,
         )
 
 
@@ -211,6 +249,8 @@ def _command_line(args: argparse.Namespace, **changes: Any) -> str:
         "depth": args.depth,
         "budget": args.budget,
         "limit": args.limit,
+        "all": args.all,
+        "refs": args.refs,
         "json": args.json,
     }
     values.update(changes)
@@ -270,7 +310,14 @@ def _where(report: CoverageReport) -> str:
     return f"{kind} {titles}" if len(report.windows) == 1 else f"windows {titles}"
 
 
-def _control_lines(item: CoverageNode) -> list[str]:
+def _order(item: CoverageNode) -> tuple[bool, int]:
+    """Controls a user works with come first, then those a selector can name."""
+    view = item.node.view
+    named = 0 if view.automation_id else 1 if view.name else 2
+    return (view.control_type or view.type_name) not in _INTERACTIVE, named
+
+
+def _control_lines(item: CoverageNode, *, refs: bool) -> list[str]:
     view = item.node.view
     kind = view.control_type or view.type_name or "Control"
     name = f' "{view.name}"' if view.name else ""
@@ -280,7 +327,8 @@ def _control_lines(item: CoverageNode) -> list[str]:
         place = f"  {entry['file']}:{entry['line']}" if "file" in entry else ""
         if "id" in entry:
             lines.append(f"    {entry['reason']}: {entry['id']}{place}")
-    lines.append(f"    ref: {item.node.ref}")
+    if refs:
+        lines.append(f"    ref: {item.node.ref}")
     return lines
 
 
@@ -294,6 +342,11 @@ def _text(args: argparse.Namespace, report: CoverageReport) -> str:
         f"Among them: hidden or off screen {report.hidden}, without a UI Automation peer "
         f"{report.peerless}."
     )
+    if report.left_out:
+        lines.append(
+            f"Left out: {report.left_out} parts of the title bar, scroll bars and templates "
+            "(--all counts them)."
+        )
     if report.unexpanded or report.virtualized or report.traversal.unreadable:
         lines.append(
             f"Not inspected: {report.unexpanded} unexpanded branches ({report.virtualized} of "
@@ -301,14 +354,11 @@ def _text(args: argparse.Namespace, report: CoverageReport) -> str:
         )
     missing = [item for item in report.nodes if item.category != "covered"]
     if missing:
-        # Controls a selector can name come first.
-        missing.sort(
-            key=lambda item: 0 if item.node.view.automation_id else 1 if item.node.view.name else 2
-        )
+        missing.sort(key=_order)
         shown = missing[:_TEXT_EXAMPLES]
         lines.append(f"Not covered ({len(shown)} of {len(missing)} shown):")
         for item in shown:
-            lines.extend(_control_lines(item))
+            lines.extend(_control_lines(item, refs=args.refs))
     if not report.complete:
         lines.append("This report is partial, so a missing match proves nothing.")
     continuation = _continuation(args, report, report.inspected or 1)
@@ -319,6 +369,9 @@ def _text(args: argparse.Namespace, report: CoverageReport) -> str:
         lines.append(
             f"Drill down into {report.drill_down.control} "
             f"({report.drill_down.not_covered} not covered): {drill}"
+            if args.refs
+            else f"{report.drill_down.not_covered} of them are in {report.drill_down.control}; "
+            "--refs prints the command that looks only there."
         )
     return "\n".join(lines)
 

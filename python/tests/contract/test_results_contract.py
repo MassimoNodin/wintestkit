@@ -129,6 +129,51 @@ def test_skip(): pass
     runtime.reset()
 
 
+def test_an_incomplete_run_matches_the_schema(
+    pytester: pytest.Pytester, validate: Callable[[str, str, Any], None]
+) -> None:
+    runtime.reset()
+    pytester.makepyprojecttoml("[tool.wintestkit]\n")
+    pytester.makepyfile(
+        test_broken="import nosuchmodule",
+        test_ok="def test_one(): pass\ndef test_two(): raise KeyboardInterrupt",
+    )
+    pytester.runpytest("--continue-on-collection-errors", no_reraise_ctrlc=True)
+    results = json.loads((pytester.path / "wtk-report/results.json").read_text(encoding="utf-8"))
+    validate("results.schema.json", "Results", results)
+    assert {"exitCode", "collected", "collectErrors", "stoppedIn"} <= set(results)
+    runtime.reset()
+
+
+def test_the_attempts_of_a_test_match_the_schema(
+    pytester: pytest.Pytester, validate: Callable[[str, str, Any], None]
+) -> None:
+    from wintestkit.report.results import RunRecorder
+
+    recorder = RunRecorder(pytester.path)
+    test = {"id": "a", "file": str(pytester.path / "a.py"), "line": 0, "name": "a", "parent": None}
+    end = {"time": 1.0, "id": "a", "duration": 0.5, "screenshots": []}
+    step = {"seq": 1, "action": "step", "target": "one", "locator": "", "args": {}}
+    step |= {"start": 1.0, "duration": 0.1, "status": "failed"}
+    location = {"file": str(pytester.path / "a.py"), "line": 2}
+    events: list[dict[str, Any]] = [
+        {"event": "collected", "time": 1.0, "tests": [test], "errors": []},
+        {"event": "step", "time": 1.0, "id": "a", "step": step},
+        {"event": "test_output", "time": 1.0, "id": "a", "stream": "stdout", "text": "one"},
+        {"event": "test_rerun", **end, "outcome": "failed", "message": "no", "location": location},
+        {"event": "test_end", **end, "outcome": "passed"},
+    ]
+    for event in events:
+        validate("events.schema.json", "RunEvent", event)
+        recorder.record(event)
+    (result,) = recorder.results()["tests"]
+    validate("results.schema.json", "TestResult", result)
+    (attempt,) = result["attempts"]
+    assert (attempt["outcome"], attempt["stdout"], len(attempt["steps"])) == ("failed", "one", 1)
+    assert (result["outcome"], result["stdout"], result["steps"]) == ("passed", "", [])
+    assert "location" in attempt and "location" not in result
+
+
 def test_no_report_preserves_existing_outputs(pytester: pytest.Pytester) -> None:
     pytester.makepyprojecttoml('[tool.wintestkit]\nscreenshots = "off"\n')
     pytester.makepyfile("def test_ok(): pass")

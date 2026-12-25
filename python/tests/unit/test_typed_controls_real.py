@@ -165,11 +165,7 @@ def test_toggle_button(controls, backend, mode):
 def test_hyperlink_click(controls, backend, mode):
     page, path = controls
     with runtime.config_scope(settings(path, backend, mode)):
-        if backend == "auto":
-            # The agent has neither geometry nor an automation peer for a hyperlink.
-            with pytest.raises(ActionError, match="Cannot act on"):
-                page.help.click()
-            return
+        # With backend "auto" too, though the agent knows no position for a hyperlink.
         page.help.click()
         expect(page.effect, timeout=5).to_have_text("Link clicked")
 

@@ -7,10 +7,16 @@ controls; [running tests](running-tests.md) covers `wtk run` and reports, and
 
 ## Find and reuse existing code
 
-See [working with coding agents](coding-agents.md) for a complete workflow and JSON evidence.
+See [working with coding agents](coding-agents.md) for a complete workflow, and for
+[the document that every `--json` prints](coding-agents.md#results-and-limits).
 `wtk describe FILE::Page --json`, `wtk find TEXT --json` and `wtk flow list --json` read
 source offline without imports. `find` accepts `--automation-id`, `--name`, `--type`, `--page`,
 `--component`, `--intent`, `--kind`, `--limit` and `--max-bindings`.
+
+The commands that read source, such as `wtk lint` and `wtk find`, look for the project in the current
+folder and the folders above it, or in the folder given with `--root`. In a folder without settings and
+pages they stop with exit code 2 and "No WinTestKit project here", so a build step that runs in the
+wrong folder fails.
 
 `wtk inspect --nodes --json` returns live controls and references; add `--objects` for the WPF
 tree or filter with `--window`, `--search`, `--automation-id`, `--name`, `--type` and
@@ -21,6 +27,8 @@ again; `--max-seconds` limits lookup and `suggest --new` requests a suggestion e
 `wtk coverage --json` imports pages and reports coverage of inspected controls; `--page`, `--ref`,
 `--objects`, `--depth`, `--max-nodes`, `--budget` and `--limit` scope or bound it. `--page` and
 `--ref` still read the whole window first, so a large window can make a scoped answer partial.
+Coverage leaves out the title bar, scroll bars and template parts (`PART_…`) that no definition
+reaches; `--all` counts them too, and `leftOut` in the JSON says how many there are.
 
 `wtk flow run FILE::name --arg NAME=VALUE --json` executes trusted project code and drives the
 app. Re-inspect after running a flow. Defaults of password-like parameters are never shown, and a
@@ -57,7 +65,9 @@ without restarting anything.
 
 ## Inspect the application
 
-`wtk inspect` prints the configured app's main window as a UI Automation tree.
+`wtk inspect` prints the configured app's main window as a UI Automation tree. The main window is the
+one that was used last, unless another window owns it; when the app has more windows, a line at the
+end names them.
 
 ```powershell
 wtk inspect --window "Contoso Orders" --depth 6
@@ -67,6 +77,10 @@ wtk inspect --at 400,300 --json
 
 - `--window TITLE` or `--window /REGEX/` selects a window, and `--all-windows` inspects every
   window of the app. `--depth N` bounds the tree (0 to 50, default 12).
+- With a filter, such as `--automation-id` or `--search`, and no `--window`, a control that isn't in
+  the main window is searched in the app's other windows too. `wtk locate` and `wtk suggest` do the
+  same. When nothing matches, the message names the windows that were searched.
+- `--refs` adds the reference of each listed control, for the `--ref` option of other commands.
 - Unfiltered `--json` prints a tree object, or a `windows` array with `--all-windows`.
   With `--nodes`, `--objects` or a filter it prints a flat agent document with references.
 - `--at X,Y` reports the element at a point and its ancestors, nearest first, with their supported

@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import sys
 import types
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
-from wintestkit import runtime
+from wintestkit import hidden_text, runtime
 from wintestkit import soft as _soft
 from wintestkit.backends.element import TargetElement
 from wintestkit.engine import actions, conditions, pseudo, table, waits
+from wintestkit.engine.diagnose import count_of
 from wintestkit.engine.resolve import wait_link
 from wintestkit.errors import (
     AmbiguousElementError,
+    AppNotRespondingError,
     ExpectationError,
     InspectorDeadlineError,
     LocatorError,
@@ -27,7 +30,11 @@ from wintestkit.model import (
     BoundControl,
     BoundElements,
     BoundWindow,
+    Element,
+    PageObject,
+    Window,
     _scope,  # pyright: ignore[reportPrivateUsage]
+    class_member_hint,
     describe_target,
     is_password_locator,
 )
@@ -88,6 +95,101 @@ def _text_matches(expected: str | re.Pattern[str], actual: str) -> bool:
     return expected.search(actual) is not None
 
 
+#: The first line of a failure is a headline in reports and the editor: long values are cut there.
+_HEADLINE_VALUE = 80
+
+
+def _short(value: str) -> str:
+    __tracebackhide__ = True
+    if len(value) <= _HEADLINE_VALUE:
+        return value
+    end = value[-1] if value[-1] in "\"'" else ""
+    return value[: _HEADLINE_VALUE - 1] + "…" + end
+
+
+#: ``(what it wasn't, what it still was)`` for the checks of a state.
+_STATES = {
+    "to_be_visible": ("wasn't visible", "was still visible"),
+    "to_be_hidden": ("was still visible", "was still hidden"),
+    "to_be_enabled": ("wasn't enabled", "was still enabled"),
+    "to_be_disabled": ("was still enabled", "was still disabled"),
+    "to_be_checked": ("wasn't checked", "was still checked"),
+    "to_be_selected": ("wasn't selected", "was still selected"),
+}
+
+
+def _headline(
+    name: str,
+    method: str,
+    outcome: _Outcome,
+    expected: Any,
+    *,
+    negate: bool,
+    waited: float,
+    condition: conditions.Condition | None = None,
+    attribute: str = "",
+) -> str:
+    """What the check found and what it expected, in one sentence."""
+    __tracebackhide__ = True
+    after = f" after {waited:g} s" if waited else ""
+    wait = f" (waited {waited:g} s)" if waited else ""
+    actual = _short(outcome.actual.split("\n", 1)[0])
+    wanted = "" if expected is _NO_ARGUMENT else _short(_describe(expected))
+    pattern = isinstance(expected, re.Pattern)
+    if method == "to_exist":
+        if negate:
+            return f"{name} is still there{after}."
+        return f"{name} didn't appear within {waited:g} s." if waited else f"{name} isn't there."
+    if outcome.missing:
+        return f"{name} wasn't there{wait}."
+    if method in _STATES:
+        return f"{name} {_STATES[method][negate]}{after}."
+    if method == "to_have_count":
+        found = f"{count_of(int(outcome.actual), 'match', 'matches')}"
+        if negate:
+            return f"{name} still had {found}{after}."
+        return f"{name} had {found}, expected {wanted}{wait}."
+    if method == "to_have_rows":
+        if negate:
+            rows = count_of(len(expected), "row", "rows")
+            return f"{name} still had the given {rows}{after}."
+        return f"{name}: {actual}{wait}."
+    if method == "to_contain_text":
+        if negate:
+            return f"{name} was {actual} and still contained {wanted}{after}."
+        return f"{name} was {actual}, expected it to contain {wanted}{wait}."
+    if method == "to_have_property":
+        name = f"{name}'s {attribute}"
+        if condition is not None and condition != "==":
+            words = {
+                "contains": "it to contain",
+                "not contains": "it not to contain",
+                "!=": "anything but",
+            }.get(condition, condition)
+            if negate:
+                return f"{name} was {actual}, still {condition} {wanted}{after}."
+            return f"{name} was {actual}, expected {words} {wanted}{wait}."
+    if method == "to_have_value":
+        name = f"{name}'s value"
+    if pattern:
+        if negate:
+            return f"{name} was {actual} and still matched {wanted}{after}."
+        return f"{name} was {actual}, expected a match for {wanted}{wait}."
+    if negate:
+        return f"{name} was still {actual}{after}."
+    return f"{name} was {actual}, expected {wanted}{wait}."
+
+
+def _reason(error: LocatorError, waited: float) -> str:
+    """Why the element wasn't found, with the time it was waited for in the first sentence."""
+    __tracebackhide__ = True
+    line = error.diagnostic.message.split("\n", 1)[0]
+    if not waited:
+        return line
+    said, check, step = line.partition(". Check")
+    return f"{said.removesuffix('.')} (waited {waited:g} s).{check[1:]}{step}"
+
+
 class Expectation:
     """Assertions about one target. Each assertion polls until it holds or times out."""
 
@@ -107,6 +209,7 @@ class Expectation:
         self._secret = secret
         self._soft = soft
         self._locator_error: LocatorError | None = None
+        self._silent: AppNotRespondingError | None = None
 
     @property
     def not_(self) -> Expectation:
@@ -187,6 +290,8 @@ class Expectation:
             isinstance(target, BoundControl) and is_password_locator(target.locator)
         )
         args = {**(extra or {}), "expected": expected} if has_argument else {}
+        if self._secret and isinstance(expected, str):
+            hidden_text.hide(expected)
         latest: list[_Outcome] = []
         classifier = actions.PasswordClassifier()
 
@@ -195,6 +300,7 @@ class Expectation:
             nonlocal secret
             previous_error = self._locator_error
             self._locator_error = None
+            self._silent = None
             try:
                 element = None
                 agent_states = {
@@ -230,6 +336,10 @@ class Expectation:
                 if method != "to_exist":
                     raise
                 outcome = _Outcome(True, "exists")  # several matches still means it exists
+            except AppNotRespondingError as exc:
+                # Nobody can tell then, so neither the check nor its opposite holds.
+                self._silent = exc
+                outcome = _Outcome(False, "<the app isn't responding>", missing=True)
             except UIAError as exc:
                 if not exc.element_gone:
                     raise
@@ -245,25 +355,35 @@ class Expectation:
             args,
             secret=secret,
         ) as record:
+            waited = budget
             try:
-                waits.wait_until(poll, budget, description=call, retry_on=())
+                waits.wait_until(
+                    poll,
+                    budget,
+                    description=call,
+                    retry_on=(),
+                    problem=lambda: self._locator_error,
+                )
                 return
-            except WaitTimeoutError:
-                pass
+            except WaitTimeoutError as timeout:
+                if timeout.waited < budget:  # it was clear that waiting longer couldn't help
+                    waited = round(timeout.waited, 1)
             outcome = latest[0] if latest else _Outcome(False, _NOT_FOUND, missing=True)
             expectation = wanted if wanted is not None else shown
-            condition = expectation or method.removeprefix("to_").replace("_", " ")
-            if self._negate:
-                condition = "not " + condition
-            if method == "to_be_visible" and not self._negate:
-                first = (
-                    f"{qualname} wasn't visible after {budget:g} s. "
-                    "Check that it's shown, or wait longer with timeout=."
-                )
+            if self._silent is not None:
+                first = str(self._silent)
+            elif self._locator_error is not None and method != "to_have_count":
+                first = _reason(self._locator_error, waited)
             else:
-                first = (
-                    f"{qualname} didn't satisfy {condition} after {budget:g} s. "
-                    "Check the element, or wait longer with timeout=."
+                first = _headline(
+                    qualname,
+                    method,
+                    outcome,
+                    expected,
+                    negate=self._negate,
+                    waited=waited,
+                    condition=(extra or {}).get("condition"),
+                    attribute=str((extra or {}).get("name", "")),
                 )
             lines = [first, f"  Check: {call}"]
             if expectation:
@@ -500,7 +620,52 @@ def expect(
     instead of raising; see ``wintestkit.soft``.
     """
     __tracebackhide__ = True
+    _check_target(target)
     return Expectation(target, timeout, secret=secret, soft=soft)
+
+
+def _check_target(target: Any) -> None:
+    """Refuse what isn't an element or window of a page, saying what to write instead."""
+    __tracebackhide__ = True
+    if isinstance(target, Element | Window):
+        hint = class_member_hint(cast("Element | Window", target))
+        raise TypeError(f"expect() needs an element of a page. {hint}")
+    if inspect.isclass(target) and issubclass(target, PageObject):
+        name = target.__name__
+        raise TypeError(
+            f"expect() needs one element, not the page class {name}. "
+            f"Create the page and pass one of its elements: expect({name}(app).title)"
+        )
+    if isinstance(target, PageObject):
+        name = type(target).__name__
+        raise TypeError(
+            f"expect() needs one element, not the whole page {name}. "
+            "Pass one of its elements, or its window: expect(page.window)"
+        )
+    if hasattr(target, "qualname"):
+        return
+    owner: Any = getattr(target, "__self__", None)
+    if inspect.ismethod(target) and hasattr(owner, "qualname"):
+        method = getattr(target, "__name__", "the method")
+        raise TypeError(
+            f"expect() needs the element {owner.qualname}, not its method {method}. "
+            f"Leave out .{method}."
+        )
+    if type(target).__module__ == "wintestkit.web":
+        raise TypeError(
+            "expect() doesn't work with web pages and their elements. "
+            'Use assert: assert element.text == "Saved"'
+        )
+    if isinstance(target, str):
+        raise TypeError(
+            "expect() needs an element of a page, not text. Pass the element itself: "
+            'expect(page.title).to_have_text("Orders")'
+        )
+    shown = "nothing (None)" if target is None else f"a value of type {type(target).__name__}"
+    raise TypeError(
+        f"expect() needs an element of a page, not {shown}. "
+        "Pass the element itself, or use assert for a plain value."
+    )
 
 
 class _CallableModule(types.ModuleType):

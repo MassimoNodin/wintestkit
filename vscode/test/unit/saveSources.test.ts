@@ -10,10 +10,11 @@ const mocks = vi.hoisted(() => ({
     save: ReturnType<typeof vi.fn>;
   }>,
   prompt: vi.fn(),
+  error: vi.fn(),
 }));
 vi.mock("vscode", () => ({
   workspace: { get textDocuments() { return mocks.documents; } },
-  window: { showWarningMessage: mocks.prompt },
+  window: { showWarningMessage: mocks.prompt, showErrorMessage: mocks.error },
 }));
 import { saveExecutionSources } from "../../src/testing/saveSources";
 
@@ -28,7 +29,7 @@ function document(file = "/project/test.py", languageId = "python", scheme = "fi
   mocks.documents.push(source);
   return source;
 }
-beforeEach(() => { mocks.documents = []; mocks.prompt.mockReset(); });
+beforeEach(() => { mocks.documents = []; mocks.prompt.mockReset(); mocks.error.mockReset(); });
 
 describe("execution source consent", () => {
   it("does not prompt for clean projects, unrelated projects or non-Python buffers", async () => {
@@ -42,7 +43,11 @@ describe("execution source consent", () => {
     const source = document();
     expect(await saveExecutionSources(projects, project)).toBe(false);
     expect(source.save).not.toHaveBeenCalled();
-    expect(mocks.prompt).toHaveBeenCalledWith(expect.stringContaining("from disk"), { modal: true }, "Save and Run");
+    expect(mocks.prompt).toHaveBeenCalledWith("1 Python file has unsaved changes. Save it and run?", { modal: true }, "Save and Run");
+    expect(mocks.error).not.toHaveBeenCalled();
+    document("/project/other.py");
+    await saveExecutionSources(projects, project);
+    expect(mocks.prompt).toHaveBeenLastCalledWith("2 Python files have unsaved changes. Save them and run?", { modal: true }, "Save and Run");
   });
   it("saves all project Python dependencies only after explicit consent", async () => {
     const source = document();
@@ -64,5 +69,7 @@ describe("execution source consent", () => {
       return true;
     });
     expect(await saveExecutionSources(projects, project)).toBe(false);
+    const file = mode === "new dirty source" ? "new.py" : "test.py";
+    expect(mocks.error).toHaveBeenCalledWith(`Nothing was run: ${file} couldn't be saved. Save it yourself, then run again.`);
   });
 });

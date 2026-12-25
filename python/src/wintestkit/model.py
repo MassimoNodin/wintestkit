@@ -40,7 +40,7 @@ from typing import (
     overload,
 )
 
-from wintestkit import effects, runtime
+from wintestkit import effects, hidden_text, runtime
 from wintestkit.app import App
 from wintestkit.backends.element import TargetElement, WpfElement
 from wintestkit.engine import actions, overlay, relocate, waits
@@ -61,7 +61,9 @@ from wintestkit.engine.waits import State
 from wintestkit.errors import (
     ActionError,
     AmbiguousElementError,
+    AppClosedError,
     AppError,
+    AppNotRespondingError,
     ElementNotFoundError,
     ElementTypeError,
     EnvironmentNotReadyError,
@@ -130,6 +132,8 @@ else:
     B = TypeVar("B", bound="BoundControl", covariant=True)
 InputMode = Literal["pattern", "mouse"]
 _MAX_FIND_ROW_ROWS = 10_000
+#: How long a grid of more than a few hundred rows is searched at least.
+_FIND_ROW_SECONDS = 60.0
 _PASSWORD_CLASS = "PasswordBox"
 # An ambiguous locator is a mistake in the test, not a transient state: fail immediately instead
 # of retrying it until the timeout.
@@ -288,6 +292,34 @@ def describe_target(target: Any) -> str:
     return cast("str", target.locator.describe(kind_name(target)))
 
 
+def class_member_hint(definition: _AnyElement | Window) -> str:
+    """What to write instead when a page's class was used where a page object is needed."""
+    __tracebackhide__ = True
+    owner = definition.__dict__.get("owner")
+    name = definition.__dict__.get("name")
+    if owner is None or name is None:
+        return "This only describes an element. Declare it on a page and create the page first."
+    page = owner.__name__
+    return (
+        f"{page}.{name} belongs to the class, not to a page of the running app. "
+        f"Create the page first: {page}(app).{name}"
+    )
+
+
+def _missing_attribute(
+    definition: _AnyElement | Window, bound: type[Any], name: str
+) -> AttributeError:
+    """The error for ``MainPage.save.click()``, which needs a page object instead of the class."""
+    __tracebackhide__ = True
+    if name.startswith("_") or not hasattr(bound, name):
+        return AttributeError(
+            f"{type(definition).__name__!r} object has no attribute {name!r}",
+            name=name,
+            obj=definition,
+        )
+    return AttributeError(f"{class_member_hint(definition)}.{name}")
+
+
 class Window:
     """Describes a top-level window of the application under test."""
 
@@ -346,6 +378,12 @@ class Window:
     def __repr__(self) -> str:
         __tracebackhide__ = True
         return f"<Window {self.qualname} {self.locator.describe()}>"
+
+    if not TYPE_CHECKING:
+
+        def __getattr__(self, name: str) -> Any:
+            __tracebackhide__ = True
+            raise _missing_attribute(self, BoundWindow, name)
 
 
 class PageObject:
@@ -942,6 +980,23 @@ def _mouse_options(
     return offset, keys, args
 
 
+def _once_answered[T](look: Callable[[float], T], timeout: float, patience: float) -> T:
+    """``look(timeout)``, again for up to ``patience`` seconds when the application didn't respond.
+
+    A question like "is it there?" has no answer while the application is busy, and "no" would be
+    a guess.
+    """
+    __tracebackhide__ = True
+    started = time.monotonic()
+    try:
+        return look(timeout)
+    except AppNotRespondingError:
+        left = patience - (time.monotonic() - started)
+        if left <= 0:
+            raise
+    return look(left)
+
+
 class _BoundBase:
     """Shared resolution logic of bound single elements and windows."""
 
@@ -1002,14 +1057,22 @@ class _BoundBase:
         return read(self.resolve(timeout))
 
     def exists(self, timeout: float = 0) -> bool:
-        """Whether the element is found (``timeout`` > 0 waits for it to appear)."""
+        """Whether the element is found (``timeout`` > 0 waits for it to appear).
+
+        While the application doesn't respond nobody can tell: the answer is waited for up to the
+        usual timeout, and ``AppNotRespondingError`` raised when none comes.
+        """
         __tracebackhide__ = True
         try:
-            waits.wait_until(
-                self.resolve_once,
+            _once_answered(
+                lambda budget: waits.wait_until(
+                    self.resolve_once,
+                    budget,
+                    description=f"{self._description()} to exist",
+                    retry_on=_RETRY_ON,
+                ),
                 timeout,
-                description=f"{self._description()} to exist",
-                retry_on=_RETRY_ON,
+                self._timeout(None),
             )
         except (ElementNotFoundError, WindowNotFoundError, WaitTimeoutError):
             return False
@@ -1018,12 +1081,31 @@ class _BoundBase:
         return True
 
     def is_visible(self) -> bool:
-        """Whether the element exists and is on screen (a single attempt, no waiting)."""
+        """Whether the element exists and is on screen (a single attempt, no waiting).
+
+        Only an application that doesn't respond is waited for, as :meth:`exists` does.
+        """
         __tracebackhide__ = True
-        try:
-            return waits.element_state_ok(self.resolve_once(), "visible")
-        except (LocatorError, UIAError):
-            return False
+
+        def look() -> bool:
+            __tracebackhide__ = True
+            try:
+                return waits.element_state_ok(self.resolve_once(), "visible")
+            except AppNotRespondingError:
+                raise
+            except (LocatorError, UIAError):
+                return False
+
+        return _once_answered(
+            lambda budget: waits.wait_until(
+                lambda: (look(),),
+                budget,
+                description=f"{self._description()} to be visible",
+                retry_on=(AppNotRespondingError,),
+            )[0],
+            0,
+            self._timeout(None),
+        )
 
     def info(self) -> ElementInfo:
         __tracebackhide__ = True
@@ -1228,8 +1310,14 @@ class BoundWindow(_BoundBase):
     def activate(self, *, timeout: float | None = None) -> None:
         """Bring the window to the foreground (``ActionError`` if Windows refuses)."""
         __tracebackhide__ = True
-        with self._window_step("window.activate"):
+        with self._window_step("window.activate"), self._patiently(timeout):
             actions.activate_window(self.resolve(timeout))
+
+    def _patiently(self, timeout: float | None) -> AbstractContextManager[None]:
+        """Let the window take the rest of the timeout to come to the front, as ``perform`` does."""
+        __tracebackhide__ = True
+        strict = runtime.get_config().actionability == "strict"
+        return actions.revealing(time.monotonic() + self._timeout(timeout) if strict else None)
 
     def is_active(self) -> bool:
         """Whether the window (or a window it owns) is the foreground window; no waiting."""
@@ -1268,7 +1356,9 @@ class BoundWindow(_BoundBase):
         """Activate the window and press keys (``"Ctrl+S Enter"``) into whatever has focus in it."""
         __tracebackhide__ = True
         args = {"keys": keys}
-        with self._window_step("press", args, secret=True) as rec:
+        if secret:
+            hidden_text.hide_keys(keys)
+        with self._window_step("press", args, secret=True) as rec, self._patiently(timeout):
             element = self._resolve_for_input(timeout, rec, secret)
             rec.sensitive = True
             rec.set_arguments(args, secret=secret)
@@ -1278,7 +1368,9 @@ class BoundWindow(_BoundBase):
         """Activate the window and type text into whatever has focus in it."""
         __tracebackhide__ = True
         args = {"text": text}
-        with self._window_step("type", args, secret=True) as rec:
+        if secret:
+            hidden_text.hide(text)
+        with self._window_step("type", args, secret=True) as rec, self._patiently(timeout):
             element = self._resolve_for_input(timeout, rec, secret)
             rec.sensitive = True
             rec.set_arguments(args, secret=secret)
@@ -1387,7 +1479,7 @@ class BoundControl(_BoundBase):
         __tracebackhide__ = True
         try:
             element = resolve(_scope(self.page), self.locator)
-        except (ElementNotFoundError, AmbiguousElementError) as error:
+        except (ElementNotFoundError, AmbiguousElementError, AppClosedError) as error:
             raise self.named_error(error) from None
         except InvalidLocatorError as error:
             raise InvalidLocatorError(
@@ -1423,7 +1515,9 @@ class BoundControl(_BoundBase):
                 else self.qualname
             )
             first = (
-                f"Couldn't find {target_name}{location}. "
+                diagnostic.headline.replace("{target}", target_name)
+                if diagnostic.headline is not None
+                else f"Couldn't find {target_name}{location}. "
                 "Check its locator or open the Spy "
                 "to see what's there."
             )
@@ -2345,6 +2439,8 @@ class _TextEntry(_Valued):
     ) -> None:
         """Type text; password controls and explicit secrets hide input and failure details."""
         __tracebackhide__ = True
+        if secret:
+            hidden_text.hide(text)
         secret = secret or is_password_locator(self.locator)
         classifier = actions.PasswordClassifier()
         args = {"text": text, "clear": clear, "keys": keys}
@@ -2387,6 +2483,8 @@ class _TextEntry(_Valued):
     def press(self, keys: str, *, timeout: float | None = None, secret: bool = False) -> None:
         """Press keys; use secret=True to hide sensitive input on non-password controls."""
         __tracebackhide__ = True
+        if secret:
+            hidden_text.hide_keys(keys)
         secret = secret or is_password_locator(self.locator)
         classifier = actions.PasswordClassifier()
         with self.step("press", {"keys": keys}, secret=True) as rec:
@@ -2556,15 +2654,17 @@ class _GridControl(BoundControl):
     def find_row(
         self, column: int | str, value: Matcher, *, timeout: float | None = None
     ) -> BoundElement:
-        """The first data row whose ``column`` cell equals (or matches) ``value``."""
+        """The first data row whose ``column`` cell equals (or matches) ``value``.
+
+        It searches grids of up to 10,000 rows, whether the row is shown or not.
+        """
         __tracebackhide__ = True
         grid = self.resolve(timeout)
-        data_rows = actions.grid_data_rows(grid)
-        rows, columns = len(data_rows), patterns.grid_size(grid)[1]
+        rows, columns = patterns.grid_size(grid)
         if rows > _MAX_FIND_ROW_ROWS:
             raise ActionError(
-                f"Cannot search all rows in {self.qualname}. Narrow the grid or use row(i).\n"
-                f"Details: {rows} rows; limit {_MAX_FIND_ROW_ROWS}."
+                f"{self.qualname} has {rows:,} rows; find_row() reads up to "
+                f"{_MAX_FIND_ROW_ROWS:,}. Filter the grid first, or use row(i)."
             )
         if isinstance(column, str):
             names = actions.grid_headers(grid)
@@ -2583,10 +2683,15 @@ class _GridControl(BoundControl):
                 f"Column {column!r} is out of range for {self.qualname}. Check the column index.\n"
                 f"Details: {columns} columns."
             )
-        for index, row in enumerate(data_rows):
-            cell = row.cell(column_index)
-            if match_value(value, actions.get_text(cell)):
-                return self.row(index)
+        found = actions.find_grid_row(
+            grid,
+            column_index,
+            lambda text: match_value(value, text),
+            _MAX_FIND_ROW_ROWS,
+            max(_FIND_ROW_SECONDS, self._timeout(timeout)),
+        )
+        if found is not None:
+            return self.row(found)
         shown = value if isinstance(value, str) else f"/{value.pattern}/"
         raise ElementNotFoundError(_find_row_diagnostic(self, column, shown, rows))
 
@@ -2664,10 +2769,14 @@ class BoundElements:
         __tracebackhide__ = True
         try:
             return len(
-                waits.wait_until(
-                    lambda: self.resolve_all() or None,
+                _once_answered(
+                    lambda budget: waits.wait_until(
+                        lambda: self.resolve_all() or None,
+                        budget,
+                        description=f"{self._description()} to exist",
+                    ),
                     timeout,
-                    description=f"{self._description()} to exist",
+                    _default_timeout(self.definition, None),
                 )
             )
         except (WaitTimeoutError, ElementNotFoundError, WindowNotFoundError):
@@ -3015,6 +3124,13 @@ class Element(Generic[B]):  # noqa: UP046  (a type-parameter default needs Pytho
     def __repr__(self) -> str:
         __tracebackhide__ = True
         return f"<{type(self).__name__} {self.qualname} {self.locator().describe(kind_name(self))}>"
+
+    if not TYPE_CHECKING:
+
+        def __getattr__(self, name: str) -> Any:
+            __tracebackhide__ = True
+            bound = BoundElements if isinstance(self, Elements) else type(self)._bound
+            raise _missing_attribute(self, bound, name)
 
 
 class Elements(Element[BoundElement]):

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   trusted: true,
   showError: vi.fn(async (): Promise<string | undefined> => undefined),
   showInfo: vi.fn(() => Promise.resolve(undefined)),
+  notices: undefined as unknown as ReturnType<typeof import("./notices").fakeNotices>,
 }));
 vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
 vi.mock("../../src/python", () => ({
@@ -18,7 +19,10 @@ vi.mock("../../src/python", () => ({
   getInterpreter: mocks.interpreter,
   describeInterpreter: async () => ({ name: "venv", path: "python.exe" }),
 }));
-vi.mock("vscode", () => ({
+vi.mock("vscode", async () => {
+  mocks.notices = (await import("./notices")).fakeNotices();
+  return {
+  ProgressLocation: mocks.notices.ProgressLocation,
   EventEmitter: class {
     event = () => ({ dispose() {} });
     fire() {}
@@ -33,12 +37,14 @@ vi.mock("vscode", () => ({
   window: {
     showErrorMessage: mocks.showError,
     showInformationMessage: mocks.showInfo,
+    withProgress: mocks.notices.withProgress,
   },
-  commands: { executeCommand: vi.fn() },
-}));
+  commands: { executeCommand: vi.fn(), registerCommand: mocks.notices.registerCommand },
+  };
+});
 import { ServerManager, type Project } from "../../src/server/serverManager";
 import { ALLOW_PRERELEASE, PYTHON_REQUIREMENT } from "../../src/compatibility";
-import { problemNotices } from "../../src/setup/problemNotice";
+import { problemNotices, registerNoticeActions } from "../../src/setup/problemNotice";
 
 class Child extends EventEmitter {
   stdin = new PassThrough();
@@ -83,6 +89,8 @@ let manager: ServerManager;
 beforeEach(() => {
   vi.clearAllMocks();
   problemNotices.reset();
+  registerNoticeActions();
+  mocks.notices.shown.length = 0;
   mocks.trusted = true;
   mocks.interpreter.mockResolvedValue("python.exe");
   mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
@@ -166,7 +174,7 @@ describe("server manager", () => {
     await vi.advanceTimersByTimeAsync(60000);
     await expect(manager.get(project)).rejects.toThrow("Selected interpreter: python.exe");
     expect(mocks.spawn).not.toHaveBeenCalled();
-    expect(mocks.showError).toHaveBeenCalledOnce();
+    expect(mocks.notices.shown).toHaveLength(1);
     expect(manager.state(project)).toBe("error");
   });
   it.each([
@@ -186,7 +194,7 @@ describe("server manager", () => {
     expect(child.requests.map((request) => request.method)).toEqual(["initialize"]);
     expect(child.kill).toHaveBeenCalledOnce();
     expect(mocks.spawn).toHaveBeenCalledOnce();
-    expect(mocks.showError).toHaveBeenCalledOnce();
+    expect(mocks.notices.shown).toHaveLength(1);
     expect(log.error).not.toHaveBeenCalledWith(expect.stringContaining("stopped unexpectedly"));
   });
   it.each([
@@ -195,17 +203,17 @@ describe("server manager", () => {
     ["0.5.0", "Choose Python", "wintestkit.selectInterpreter"],
   ])("with %s, routes the %s recovery action", async (version, choice, command) => {
     mocks.installed.mockResolvedValue({ installed: true, version });
-    mocks.showError.mockResolvedValueOnce(choice);
     await expect(manager.get(project)).rejects.toThrow(version === "0.5.0" ? "too new" : "too old");
+    mocks.notices.shown[0].choose(choice);
     await vi.waitFor(() => expect(commands.executeCommand).toHaveBeenCalledWith(
       command, ...(choice === "Update extension" ? [] : [project.root]),
     ));
   });
   it("words the pop-up like the sidebar and writes the details to the log on request", async () => {
     mocks.installed.mockResolvedValue({ installed: true, version: "0.1.0" });
-    mocks.showError.mockResolvedValueOnce("Details");
     await expect(manager.get(project)).rejects.toThrow("too old");
-    const [message, ...buttons] = mocks.showError.mock.calls[0] as unknown as string[];
+    const { text: message, buttons } = mocks.notices.shown[0];
+    mocks.notices.shown[0].choose("Details");
     expect(message).toContain("WinTestKit 0.1.0 in venv is too old for this extension");
     expect(message).not.toContain("python.exe");
     expect(message).not.toContain(PYTHON_REQUIREMENT);
@@ -219,11 +227,11 @@ describe("server manager", () => {
     await expect(manager.get(project)).rejects.toThrow("too old");
     await manager.restart(project).catch(() => undefined);
     await manager.get(project).catch(() => undefined);
-    expect(mocks.showError).toHaveBeenCalledOnce();
+    expect(mocks.notices.shown).toHaveLength(1);
     mocks.installed.mockResolvedValue({ installed: true, version: "0.5.0" });
     await manager.restart(project).catch(() => undefined);
     await manager.get(project).catch(() => undefined);
-    expect(mocks.showError).toHaveBeenCalledTimes(2);
+    expect(mocks.notices.shown.map((notice) => notice.closed)).toEqual([true, false]);
   });
   it("recovers after repairing the package in the selected interpreter", async () => {
     mocks.installed.mockResolvedValue({ installed: true, version: "0.1.0" });
@@ -231,6 +239,7 @@ describe("server manager", () => {
     mocks.installed.mockResolvedValue({ installed: true, version: "0.4.0" });
     await manager.restartUsingInterpreter("python.exe");
     expect(manager.state(project)).toBe("ready");
+    expect(mocks.notices.open()).toEqual([]);
   });
   it("recovers from incompatibility after changing interpreters", async () => {
     mocks.installed.mockResolvedValueOnce({ installed: true, version: "0.5.0" });

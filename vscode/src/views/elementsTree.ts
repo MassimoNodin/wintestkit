@@ -1,7 +1,7 @@
 ﻿import * as vscode from "vscode";
 import { plainFailure } from "../plainFailure";
 import { Coalesced } from "../coalesce";
-import type { Projects } from "../projects";
+import { currentProject, type Projects } from "../projects";
 import type { Project } from "../server/serverManager";
 import type { DiscoveryStore } from "../discovery/store";
 import type { CheckResultsStore } from "../editor/decorations";
@@ -427,6 +427,9 @@ export class ElementsTree implements vscode.Disposable {
       },
       (node) => this.presenceOf(node),
       checked ? (node) => this.pageCheck(node) : undefined,
+      (node) => this.checks.scopedResults.has(node.id)
+        ? this.checks.isOld(node.id)
+        : !!node.elementId && this.checks.isOld(node.elementId),
     );
     const selectedId = this.session.focus[this.session.section];
     const selected = selectedId ? findNode(source, selectedId) : undefined;
@@ -563,7 +566,6 @@ export class ElementsTree implements vscode.Disposable {
     };
   }
   private currentProject(): Project | undefined {
-    const uri = vscode.window.activeTextEditor?.document.uri;
-    return (uri && this.projects.projectFor(uri)) || this.projects.all[0];
+    return currentProject(this.projects);
   }
 }

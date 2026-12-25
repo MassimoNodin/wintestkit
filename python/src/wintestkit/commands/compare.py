@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +19,7 @@ def add_parser(subparsers: Any) -> None:
         action="store_true",
         help="identify expected managed-key failures in the UIA baseline",
     )
-    parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    common.add_json_arguments(parser)
     parser.set_defaults(handler=run)
 
 
@@ -126,7 +125,12 @@ def run(args: argparse.Namespace) -> int:
             common.EXIT_USAGE,
         ) from exc
     if args.json:
-        print(json.dumps(result, indent=2))
+        from wintestkit import envelope
+
+        changed = any(result["summary"].values())
+        envelope.emit(
+            envelope.document("compare", results=result, status="ok" if changed else "empty")
+        )
     else:
         print(
             "Summary: "

@@ -1505,7 +1505,7 @@ def test_phase3_hidden_actions_parity(owned, mode, monkeypatch):
                 errors = []
                 for action in (
                     lambda: page.hidden.click(timeout=2),
-                    lambda: page.hidden.type("hidden", timeout=2),
+                    lambda: page.hidden.type("Contoso", timeout=2),
                 ):
                     start = time.monotonic()
                     with pytest.raises(WtkError) as error:
@@ -1518,10 +1518,11 @@ def test_phase3_hidden_actions_parity(owned, mode, monkeypatch):
                         )
                     )
                 outcomes.append(errors)
-    assert outcomes[0][0][0] == "ElementNotFoundError", "UIA omits collapsed descendants"
-    assert outcomes[1][0][0] == "WaitTimeoutError"
-    assert "to be visible" in outcomes[1][0][1]
-    assert outcomes[0][1] == outcomes[1][1]
+    for action in range(2):
+        assert outcomes[0][action][0] == "ElementNotFoundError", "UIA omits collapsed descendants"
+        assert outcomes[1][action][0] == "WaitTimeoutError"
+        assert "to be visible" in outcomes[1][action][1]
+    assert "Contoso" not in repr(outcomes)
 
 
 @pytest.mark.parametrize("mode", ["pattern", "mouse"])
@@ -1945,7 +1946,7 @@ def test_live_getter_error_message(owned):
 def test_every_wheel_click_scrolls_large_content_one_step(owned):
     """WPF scrolls one step for a wheel event, however many clicks the event stands for."""
     from wintestkit.engine import actions, waits
-    from wintestkit.uia import patterns
+    from wintestkit.uia import input, patterns
     from wintestkit.uia.constants import TreeScope
 
     scope, path = owned
@@ -1962,7 +1963,12 @@ def test_every_wheel_click_scrolls_large_content_one_step(owned):
         )
 
         def scrolled(clicks: int) -> float:
-            """How far these clicks scroll, once the content stands still."""
+            """How far these clicks scroll, once the content stands still.
+
+            The pointer comes from outside the window, where WPF used to drop the first click.
+            """
+            input.move_mouse(3, 3)
+            time.sleep(0.2)
             before = patterns.scroll_percent(viewer)[1]
             actions.scroll(viewer, clicks)
             readings = [before]

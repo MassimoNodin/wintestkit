@@ -637,3 +637,30 @@ def test_every_builtin_is_exported_and_listed() -> None:
         "StatusBar",
     }
     assert {"Menu", "ContextMenu"} <= set(controls.__all__)
+
+
+# -- the combo box of Windows Forms ---------------------------------------------------------------
+
+
+def test_a_combo_box_without_the_selection_pattern_is_accepted(
+    page: Typed, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.element = FakeElement("ComboBox", "Country", class_name="WindowsForms10.COMBOBOX")
+    world.supported = {"ExpandCollapse", "Value"}
+    monkeypatch.setattr(patterns, "get_value", lambda el: "Norway")
+    assert page.country.resolve() is world.element
+    assert (page.country.selected, page.country.selected_items()) == ("Norway", ["Norway"])
+    monkeypatch.setattr(patterns, "get_value", lambda el: "")
+    assert page.country.selected is None
+
+
+def test_something_else_without_the_selection_pattern_is_no_combo_box(
+    page: Typed, world: World
+) -> None:
+    world.supported = {"ExpandCollapse"}
+    with pytest.raises(ElementTypeError, match="Selection"):
+        page.country.resolve()
+    world.element = FakeElement("ComboBox", "Country")
+    world.supported = {"Value"}
+    with pytest.raises(ElementTypeError):
+        page.country.resolve()

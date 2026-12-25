@@ -12,6 +12,7 @@ import difflib
 import importlib
 import importlib.util
 import inspect
+import re
 import sys
 import time
 import traceback
@@ -27,6 +28,7 @@ from wintestkit.config import WtkConfig
 from wintestkit.discovery import EXCLUDED_DIRS, PageEntry, discover, python_files
 from wintestkit.errors import (
     AmbiguousElementError,
+    AppNotRespondingError,
     AppNotRunningError,
     ElementNotFoundError,
     ExpectationError,
@@ -726,6 +728,8 @@ def resolve_bound(
         return result
     except AmbiguousElementError as exc:
         return ElementResult("ambiguous", elapsed(), diagnostic=exc.diagnostic, message=str(exc))
+    except AppNotRespondingError:
+        return ElementResult("not_responding", elapsed(), message=_NOT_RESPONDING)
     except LocatorError as exc:
         if app is not None and _not_responding(app):
             return ElementResult("not_responding", elapsed(), message=_NOT_RESPONDING)
@@ -1016,7 +1020,7 @@ def is_open(app: App, page_class: type[Page], anchor: str | None) -> bool:
             (bound.first() if isinstance(bound, BoundElements) else bound).resolve_once()
     except AmbiguousElementError:
         return True  # more than one match is still on screen
-    except LocatorError:
+    except (LocatorError, AppNotRespondingError):
         return False
     return True
 
@@ -1136,6 +1140,10 @@ def _first_sentence_line(text: str) -> str:
     return text.split("Details:", 1)[0].strip().split("\n", 1)[0].strip()
 
 
+#: Between two sentences; not the dots of a file name, a version or an abbreviation.
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+
+
 def _shorten(text: str, limit: int = _MAX_SUMMARY) -> str:
     if len(text) <= limit:
         return text
@@ -1162,7 +1170,7 @@ def _classify(exc: Exception, app: Any, flow_name: str, line: int | None) -> Flo
         count = diagnostic.match_count if diagnostic else 0
         summary = f"{shown} matches {count} elements." if count else f"{shown} matches several."
         return FlowFailure("ambiguous", summary, "Narrow its locator.", subject)
-    if isinstance(exc, WindowNotFoundError):
+    if isinstance(exc, WindowNotFoundError) and not isinstance(exc, AppNotRunningError):
         page = subject.split(".", 1)[0] if subject else None
         summary = (
             f"The {page} window wasn't found."
@@ -1173,7 +1181,7 @@ def _classify(exc: Exception, app: Any, flow_name: str, line: int | None) -> Flo
         return FlowFailure("window_not_found", summary, None, subject)
     if isinstance(exc, (ExpectationError, AssertionError)):
         first = str(exc).strip().split("\n", 1)[0].strip()
-        return FlowFailure("check_failed", _shorten(first) if first else "A check failed.")
+        return FlowFailure("check_failed", first or "A check failed.")
     if isinstance(exc, AppNotRunningError):
         from wintestkit.inspector.messages import friendly_app
 
@@ -1187,13 +1195,21 @@ def _classify(exc: Exception, app: Any, flow_name: str, line: int | None) -> Flo
         return FlowFailure(
             "bad_argument", str(exc), "Change the flow's arguments and run it again."
         )
-    return FlowFailure(
-        "other", f"{flow_name} stopped at line {line}." if line else f"{flow_name} stopped."
-    )
+    stopped = f"{flow_name} stopped at line {line}" if line else f"{flow_name} stopped"
+    if isinstance(exc, WtkError):
+        # WinTestKit's own errors say in plain words what was in the way; any other exception's text
+        # is the project's or a library's, so it stays in the details.
+        reason, _, step = _SENTENCE_END.sub("\n", _first_sentence_line(str(exc)), 1).partition("\n")
+        if reason:
+            return FlowFailure("other", f"{stopped}: {reason}", step or None)
+    return FlowFailure("other", f"{stopped}.")
 
 
 def _redacted(failure: FlowFailure, arguments: dict[str, Any]) -> FlowFailure:
-    """``failure`` with every long text argument value removed from its strings."""
+    """``failure`` with every long text argument value removed from its strings.
+
+    Long text is cut only afterwards: a value cut in two would no longer be recognised.
+    """
     secrets = sorted(
         {v for v in arguments.values() if isinstance(v, str) and len(v) >= 4}, key=len, reverse=True
     )
@@ -1204,8 +1220,10 @@ def _redacted(failure: FlowFailure, arguments: dict[str, Any]) -> FlowFailure:
         return text
 
     failure.summary = clean(failure.summary)
+    if failure.kind in ("check_failed", "other"):
+        failure.summary = _shorten(failure.summary)
     if failure.next is not None:
-        failure.next = clean(failure.next)
+        failure.next = _shorten(clean(failure.next))
     if failure.element is not None:
         failure.element = clean(failure.element)
     if failure.file is not None:

@@ -288,10 +288,31 @@ def test_select_windows_defaults_and_errors() -> None:
     assert select_windows(app, None, default_all=True) == [one, two]
     assert select_windows(app, "Orders") == [one]
     assert select_windows(app, parse_matcher("/Orders/", "window"), all_windows=True) == [one, two]
-    with pytest.raises(inspection.WindowSelectionError, match="More than one"):
+    with pytest.raises(inspection.WindowSelectionError, match="More than one window title"):
         select_windows(app, parse_matcher("/Orders/", "window"))
-    with pytest.raises(inspection.WindowSelectionError, match="No application window"):
+    with pytest.raises(inspection.WindowSelectionError, match='No window is titled "Missing"'):
         select_windows(app, "Missing")
+    with pytest.raises(inspection.WindowSelectionError, match="2 windows are titled"):
+        select_windows(FakeApp([one, one]), "Orders")
+    with pytest.raises(inspection.WindowSelectionError, match="no open window"):
+        select_windows(FakeApp([]), "Orders")
+
+
+def test_a_dialog_that_two_windows_show_counts_once() -> None:
+    main = stabilize(FakeElement("Window", "Orders"), 100)
+    dialog = FakeElement("Window", "Dialog", children=[FakeElement("Button", "OK")])
+    owner = stabilize(FakeElement("Window", "Settings", children=[dialog]), 200)
+    dialog.native_window_handle = 300
+    app = FakeApp([main, dialog, owner])
+    result = inspection.search_windows(app, None, filters=NodeFilter(name="OK"))
+    assert len(result.nodes) == 1 and result.complete
+    _reconciles(result)
+
+
+def test_window_titles_in_a_message() -> None:
+    assert inspection.window_titles(["A", "", "B", "A"]) == '"A", "B"'
+    assert inspection.window_titles(["A", "B", "C"], joined="or") == '"A", "B" or "C"'
+    assert inspection.window_titles(map(str, range(8))).endswith('"5" and 2 more')
 
 
 def _objects(monkeypatch: pytest.MonkeyPatch, *roots: Node) -> ObjectApp:

@@ -903,7 +903,10 @@ export type RunEvent =
       text: string;
     }
   | {
-      event: "test_end";
+      /**
+       * test_rerun ends an attempt that failed: the same test starts again.
+       */
+      event: "test_end" | "test_rerun";
       time: number;
       id: string;
       outcome: TestOutcome;
@@ -1456,11 +1459,14 @@ export interface ProtocolContracts {
   SuggestLocatorResult?: SuggestLocatorResult;
   Suggestion?: Suggestion;
   Summary?: Summary;
+  TestAttempt?: TestAttempt;
   TestEntry?: TestEntry;
+  TestLocation?: TestLocation;
   TestOutcome?: TestOutcome;
   TestResult?: TestResult;
   TypeInfo?: TypeInfo;
   TypeName?: TypeName;
+  UnloadedFile?: UnloadedFile;
   Value?: Value;
   WaitCondition?: WaitCondition;
   WaitResult?: WaitResult;
@@ -2091,15 +2097,9 @@ export interface Diagnostic {
   searchedIn: string;
   matchCount: number;
   /**
-   * @maxItems 5
+   * @maxItems 100
    */
-  candidates:
-    | []
-    | [Candidate]
-    | [Candidate, Candidate]
-    | [Candidate, Candidate, Candidate]
-    | [Candidate, Candidate, Candidate, Candidate]
-    | [Candidate, Candidate, Candidate, Candidate, Candidate];
+  candidates: Candidate[];
   within?: Diagnostic;
   /**
    * @maxItems 5
@@ -2510,6 +2510,10 @@ export interface DiscoveryResult {
 export interface ElementCheckParams {
   file: string;
   qualname: string;
+  /**
+   * How many of the elements an ambiguous locator matches to list as candidates; 5 when left out.
+   */
+  maxMatches?: number;
 }
 export interface ElementCheckResult {
   status: "found" | "not_found" | "ambiguous" | "error" | "not_responding";
@@ -4925,6 +4929,22 @@ export interface Results {
     };
   };
   summary: Summary;
+  /**
+   * The exit code of pytest. Older results don't have it.
+   */
+  exitCode?: number;
+  /**
+   * How many tests were due. A run that was stopped has fewer in tests.
+   */
+  collected?: number;
+  /**
+   * The id of the test that was running when the run was stopped.
+   */
+  stoppedIn?: string;
+  /**
+   * Test files that couldn't be loaded, so none of their tests ran.
+   */
+  collectErrors?: UnloadedFile[];
   tests: TestResult[];
 }
 /**
@@ -4941,6 +4961,16 @@ export interface Summary {
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "UnloadedFile".
+ */
+export interface UnloadedFile {
+  file: string;
+  absoluteFile?: string;
+  message: string;
+  line?: number;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
  * via the `definition` "TestResult".
  */
 export interface TestResult {
@@ -4952,32 +4982,12 @@ export interface TestResult {
   markers?: string[];
   outcome: TestOutcome;
   duration: number;
+  /**
+   * The earlier attempts of a test that ran again, oldest first. The test itself holds the last one.
+   */
+  attempts?: TestAttempt[];
   message?: string;
-  location?: {
-    file: string;
-    absoluteFile?: string;
-    line: number;
-    function?: string;
-    code?: string;
-    /**
-     * @maxItems 6
-     */
-    frames?:
-      | []
-      | [SourceFrame]
-      | [SourceFrame, SourceFrame]
-      | [SourceFrame, SourceFrame, SourceFrame]
-      | [SourceFrame, SourceFrame, SourceFrame, SourceFrame]
-      | [SourceFrame, SourceFrame, SourceFrame, SourceFrame, SourceFrame]
-      | [
-          SourceFrame,
-          SourceFrame,
-          SourceFrame,
-          SourceFrame,
-          SourceFrame,
-          SourceFrame
-        ];
-  };
+  location?: TestLocation;
   error?: ErrorInfo;
   steps: StepEvent[];
   screenshots: string[];
@@ -4993,6 +5003,62 @@ export interface TestResult {
   stderr: string;
   log: LogEntry[];
   capturedLog: string;
+}
+/**
+ * An earlier attempt of a test that failed and ran again.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "TestAttempt".
+ */
+export interface TestAttempt {
+  outcome: TestOutcome;
+  duration: number;
+  message?: string;
+  location?: TestLocation;
+  error?: ErrorInfo;
+  steps: StepEvent[];
+  screenshots: string[];
+  replay?: Replay;
+  treeDump?: string;
+  /**
+   * Title of the window in the failure picture: the one the test last looked in.
+   */
+  windowTitle?: string;
+  objectsSnapshot?: string;
+  treeDiff?: string;
+  stdout: string;
+  stderr: string;
+  log: LogEntry[];
+  capturedLog: string;
+}
+/**
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "TestLocation".
+ */
+export interface TestLocation {
+  file: string;
+  absoluteFile?: string;
+  line: number;
+  function?: string;
+  code?: string;
+  /**
+   * @maxItems 6
+   */
+  frames?:
+    | []
+    | [SourceFrame]
+    | [SourceFrame, SourceFrame]
+    | [SourceFrame, SourceFrame, SourceFrame]
+    | [SourceFrame, SourceFrame, SourceFrame, SourceFrame]
+    | [SourceFrame, SourceFrame, SourceFrame, SourceFrame, SourceFrame]
+    | [
+        SourceFrame,
+        SourceFrame,
+        SourceFrame,
+        SourceFrame,
+        SourceFrame,
+        SourceFrame
+      ];
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

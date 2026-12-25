@@ -242,7 +242,7 @@ def test_absolute_paths_are_kept(tmp_path: Path) -> None:
 
 def test_unknown_top_level_key(tmp_path: Path) -> None:
     write_pyproject(tmp_path, "[tool.wintestkit]\nbogus = 1\n")
-    with pytest.raises(ConfigError, match=r"unknown setting: bogus") as exc_info:
+    with pytest.raises(ConfigError, match=r"line 2: bogus is an unknown setting") as exc_info:
         load_config(tmp_path)
     assert exc_info.value.key == "bogus"
 
@@ -272,7 +272,7 @@ def test_bad_companions(tmp_path: Path) -> None:
         ("[C:/Tools/Helper.exe]", "not paths"),
         ("[bin\\\\Helper.exe]", "not paths"),
         ('["  "]', "not paths"),
-        ("Helper.exe", "list of strings"),
+        ("Helper.exe", "Use a list of texts"),
         ("[main]", "lists the application itself"),
     ]
     for companions, message in cases:
@@ -298,22 +298,24 @@ def test_the_removed_per_session_launch_mode_means_a_fresh_app_per_test(tmp_path
 
 def test_bad_values_name_the_key(tmp_path: Path) -> None:
     cases = [
-        ('launch = "sometimes"', "launch", "'per-test', 'attach'"),
-        ('input_mode = "touch"', "input_mode", "'pattern', 'mouse'"),
-        ('actionability = "lazy"', "actionability", "'exists', 'strict'"),
-        ('screenshots = "always"', "screenshots", "'off', 'on-failure', 'every-step'"),
+        ('launch = "sometimes"', "launch", "Use per-test or attach."),
+        ('input_mode = "touch"', "input_mode", "Use pattern or mouse."),
+        ('actionability = "lazy"', "actionability", "Use exists or strict."),
+        ('screenshots = "always"', "screenshots", "Use off, on-failure or every-step."),
         ("timeout = 0", "timeout", "greater than 0"),
-        ('timeout = "fast"', "timeout", "expected a number"),
-        ("timeout = true", "timeout", "expected a number"),
-        ("slow_mo_ms = -1", "slow_mo_ms", "non-negative integer"),
-        ("slow_mo_ms = 1.5", "slow_mo_ms", "non-negative integer"),
+        ('timeout = "fast"', "timeout", 'timeout is "fast". Use a number'),
+        ("timeout = true", "timeout", "timeout is true. Use a number"),
+        ("slow_mo_ms = -1", "slow_mo_ms", "slow_mo_ms is -1. Use a whole number of 0 or more."),
+        ("slow_mo_ms = 1.5", "slow_mo_ms", "Use a whole number"),
+        ("replay_fps = 60", "replay_fps", "Use a number greater than 0 and at most 30."),
+        ("highlight_thickness = 21", "highlight_thickness", "Use a whole number from 1 to 20."),
         ('highlight_actions = "yes"', "highlight_actions", "true or false"),
-        ('highlight_color = "red"', "highlight_color", "colour like '#FF0000'"),
-        ('highlight_color = "#FFF"', "highlight_color", "colour like '#FF0000'"),
-        ("highlight_color = 16711680", "highlight_color", "colour like '#FF0000'"),
-        ('replay_color = "blue"', "replay_color", "colour like '#FF0000'"),
-        ("python_paths = [1]", "python_paths", "list of strings"),
-        ('report_dir = ""', "report_dir", "non-empty string"),
+        ('highlight_color = "red"', "highlight_color", "colour such as '#FF0000'"),
+        ('highlight_color = "#FFF"', "highlight_color", "colour such as '#FF0000'"),
+        ("highlight_color = 16711680", "highlight_color", "colour such as '#FF0000'"),
+        ('replay_color = "blue"', "replay_color", "colour such as '#FF0000'"),
+        ("python_paths = [1]", "python_paths", "Use a list of texts"),
+        ('report_dir = ""', "report_dir", "report_dir is empty."),
     ]
     for body, key, fragment in cases:
         write_pyproject(tmp_path, f"[tool.wintestkit]\n{body}\n")
@@ -321,13 +323,14 @@ def test_bad_values_name_the_key(tmp_path: Path) -> None:
             load_config(tmp_path)
         assert exc_info.value.key == key, body
         assert fragment in str(exc_info.value), body
-        assert f"setting {key}" in str(exc_info.value), body
+        assert str(exc_info.value).startswith(f"pyproject.toml, line 2: {key} is "), body
 
 
 def test_bad_app_values(tmp_path: Path) -> None:
     cases = [
         ('args = "x"', "app.args"),
         ("env = { A = 1 }", "app.env"),
+        ("env = 1", "app.env"),
         ("startup_timeout = -3", "app.startup_timeout"),
         ('path = ""', "app.path"),
     ]
@@ -340,7 +343,7 @@ def test_bad_app_values(tmp_path: Path) -> None:
 
 def test_app_must_be_a_table(tmp_path: Path) -> None:
     write_pyproject(tmp_path, '[tool.wintestkit]\napp = "x"\n')
-    with pytest.raises(ConfigError, match="expected a table"):
+    with pytest.raises(ConfigError, match=r'line 2: app is "x"\. Put its settings below it'):
         load_config(tmp_path)
 
 
@@ -350,7 +353,7 @@ def test_bad_environment_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         load_config(tmp_path)
     monkeypatch.setenv("WTK_TIMEOUT", "3")
     monkeypatch.setenv("WTK_LAUNCH", "maybe")
-    with pytest.raises(ConfigError, match="launch"):
+    with pytest.raises(ConfigError, match=r'^WTK_LAUNCH is "maybe"\. Use per-test or attach\.$'):
         load_config(tmp_path)
 
 

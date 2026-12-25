@@ -1,7 +1,9 @@
+import * as path from "node:path";
 import * as vscode from "vscode";
 import type { Projects } from "../projects";
 import type { Project } from "../server/serverManager";
 
+/** Asks to save what a run would otherwise read from disk without the user's changes; false when nothing should run. */
 export async function saveExecutionSources(
   projects: Projects,
   project: Project,
@@ -15,18 +17,23 @@ export async function saveExecutionSources(
   const documents = dirtySources();
   if (!documents.length) return true;
   const choice = await vscode.window.showWarningMessage(
-    "WinTestKit executes Python source from disk. Save this project's unsaved Python files before running?",
+    documents.length === 1
+      ? "1 Python file has unsaved changes. Save it and run?"
+      : `${documents.length} Python files have unsaved changes. Save them and run?`,
     { modal: true },
     "Save and Run",
   );
   if (choice !== "Save and Run") return false;
   for (const document of documents) {
-    try {
-      if (!(await document.save())) return false;
-    } catch {
-      return false;
-    }
+    if (await Promise.resolve(document.save()).catch(() => false)) continue;
+    notSaved(document);
+    return false;
   }
-  if (dirtySources().length) return false;
-  return true;
+  const [left] = dirtySources();
+  if (left) notSaved(left);
+  return !left;
+}
+
+function notSaved(document: vscode.TextDocument): void {
+  void vscode.window.showErrorMessage(`Nothing was run: ${path.basename(document.uri.fsPath)} couldn't be saved. Save it yourself, then run again.`);
 }

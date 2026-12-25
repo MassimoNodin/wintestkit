@@ -944,6 +944,10 @@ def _failure_label(exc: BaseException) -> str:
     return ""
 
 
+#: Codes of errors that say why a step on a password failed and never hold its value.
+_SAYS_NO_VALUE = frozenset({"focusUnclassified", "focusOutsideTarget", "passwordValue"})
+
+
 class _StepContext:
     """Context manager behind :func:`step`.
 
@@ -982,9 +986,7 @@ class _StepContext:
             record.status = "failed"
             if record.sensitive:
                 record.args = _redact(record.args, True)
-                if isinstance(exc, ActionError) and (
-                    exc.code == "focusUnclassified" or exc.code == "focusOutsideTarget"
-                ):
+                if isinstance(exc, ActionError) and exc.code in _SAYS_NO_VALUE:
                     record.error = _error_info(exc)
                     _notify(record)
                     return

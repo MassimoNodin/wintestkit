@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   flattenSettings,
   parseSettings,
+  settingProblems,
   isMachinePath,
   repositoryPath,
   settingFields,
@@ -22,7 +23,7 @@ describe("YAML configuration editing", () => {
     expect(settingSections("shared").flatMap((section) => section.fields).some((field) => field.preference)).toBe(false);
     for (const field of prefs) {
       expect(sections.find((section) => section.group === field.group)?.fields).toContain(field);
-      expect(() => parseSettings(JSON.stringify({ [field.key]: field.default }))).toThrow("Unknown setting");
+      expect(() => parseSettings(JSON.stringify({ [field.key]: field.default }))).toThrow("unknown setting");
       for (const scope of ["local", "shared"] as const)
         expect(() => updateSetting("{}", scope, field.key, field.default, false)).toThrow();
     }
@@ -151,6 +152,41 @@ describe("YAML configuration editing", () => {
     expect(parseSettings("replay: Off\n").toJS()).toEqual({ replay: "off" });
     const edited = updateSetting("replay: on\n", "shared", "timeout", 5, false);
     expect(parseSettings(edited).toJS()).toEqual({ replay: "on", timeout: 5 });
+    expect(parseSettings("screenshots: off\n").toJS()).toEqual({ screenshots: "off" });
+    // Quotes make it a text, and these settings take true or false.
+    expect(() => parseSettings("highlight_actions: 'on'\n")).toThrow("Use true or false.");
+  });
+  it("corrects one setting while another one is still wrong", () => {
+    const source = "launch: sometimes\ntimeot: 5\nreplay_fps: 99\n";
+    const edited = updateSetting(source, "shared", "launch", "attach", false);
+    expect(parseSettings(edited, false).toJS()).toEqual({ launch: "attach", timeot: 5, replay_fps: 99 });
+    expect(() => updateSetting(source, "shared", "launch", "never", false)).toThrow('launch is "never". Use per-test or attach.');
+  });
+  it("says what every setting takes, in the words of the Python loader", () => {
+    const messages = (config: Record<string, unknown>) => settingProblems(config).map((problem) => problem.message);
+    expect(messages({ launch: "sometimes", timeout: "ten", replay_fps: 99, slow_mo_ms: 1.5, highlight_thickness: 40, screenshots_desktop: "yes" })).toEqual([
+      'launch is "sometimes". Use per-test or attach.',
+      'timeout is "ten". Use a number greater than 0.',
+      "replay_fps is 99. Use a number greater than 0 and at most 30.",
+      "slow_mo_ms is 1.5. Use a whole number of 0 or more.",
+      "highlight_thickness is 40. Use a whole number from 1 to 20.",
+      'screenshots_desktop is "yes". Use true or false.',
+    ]);
+    expect(messages({ app: { path: "C:\temp\App.exe".replace("\\t", "\t"), companions: ["C:/x/Helper.exe"], args: "--demo", process: "" } })).toEqual([
+      expect.stringContaining("Use single quotes for Windows paths."),
+      'app.companions is "C:/x/Helper.exe". Use program names such as Helper.exe, not paths.',
+      'app.args is "--demo". Use a list of texts, one on each line after a dash.',
+      "app.process is empty. Use a text, or remove the setting.",
+    ]);
+    // A wrong value that can be a secret isn't repeated.
+    expect(messages({ app: { env: { TOKEN: 12345 } }, inspector: { redact_names: ["Salary", ""] } }).join()).not.toMatch(/12345|Salary/);
+  });
+  it.each([
+    ["timeot", "timeout"], ["time_out", "timeout"], ["process", "app.process"], ["app.launch", "launch"], ["report-directory", "report_dir"], ["app.eleveted", "app.elevated"], ["colour_scheme", undefined],
+  ])("suggests the setting that %s probably means", (key, meant) => {
+    const [group, name] = key.split(".");
+    const [problem] = settingProblems(name ? { [group]: { [name]: 1 } } : { [key]: 1 });
+    expect(problem).toEqual({ key, unknown: true, message: `${key} is an unknown setting. ${meant ? `Did you mean ${meant}?` : "Check the spelling or remove it."}` });
   });
   it("accepts only whole numbers where Python reads an integer", () => {
     expect(() => updateSetting("{}", "local", "highlight_thickness", 2.5, false)).toThrow("whole number");
@@ -257,7 +293,7 @@ describe("YAML configuration editing", () => {
     expect(source).toMatch(/highlight_color: ["']#1E90FF["']/);
     for (const bad of ["red", "#FFF", "1E90FF", "#GG0000", 16711680])
       expect(() => updateSetting("{}", "local", "highlight_color", bad, false)).toThrow(
-        /#RRGGBB/,
+        /Use a colour such as '#FF0000'/,
       );
     expect(() => updateSetting("{}", "shared", "highlight_color", "#1E90FF", false)).toThrow(
       /yours only/,

@@ -16,17 +16,20 @@ from wintestkit.coverage import DEFAULT_EVALUATE_SECONDS, _failure, _SnapshotApp
 from wintestkit.engine.managed import query_budget
 from wintestkit.engine.resolve import shared_missing_scopes
 from wintestkit.envelope import Diagnostic, Truncation, document
-from wintestkit.errors import AppNotRunningError, WtkError
+from wintestkit.errors import AppNotRunningError, UIAError, WtkError
 from wintestkit.live.coverage_report import _binding, _definition_id
 from wintestkit.live.inspection import (
     DEFAULT_MAX_NODES,
     MAX_NODES_CEILING,
     InspectedNode,
     inspect_windows,
+    other_windows,
     select_windows,
+    window_context,
 )
 from wintestkit.live.lookup import project_path
 from wintestkit.live.nodes import is_sensitive_text
+from wintestkit.uia import win32
 
 if TYPE_CHECKING:
     from wintestkit.app import App
@@ -65,11 +68,13 @@ class _Outcome:
     ``hits`` maps a snapshot control (process id, runtime id) to how it was reached: ``uia``
     directly, ``uia-peer`` through the automation peer of a WPF object. ``reason`` is the
     exclusion to report (the resolution was incomplete or failed), ``None`` when it was not.
+    ``elsewhere`` is a control it reached outside the snapshot.
     """
 
     hits: dict[tuple[int, str], str] = field(default_factory=lambda: {})
     reason: str | None = None
     sensitive: bool = False
+    elsewhere: Any = None
 
 
 def _peer_key(element: WpfElement) -> tuple[tuple[int, str] | None, str | None]:
@@ -101,6 +106,23 @@ def _sensitive(element: WpfElement) -> bool:
         )
     except (WtkError, OSError):
         return True
+
+
+def _window_handle(element: Any) -> int:
+    """The top-level window ``element`` is in; 0 when that cannot be read."""
+    try:
+        if isinstance(element, WpfElement):
+            return win32.root_window(element.managed_window_handle)
+        for _level in range(50):
+            handle = int(element.native_window_handle or 0)
+            if handle:
+                return win32.root_window(handle)
+            element = element.parent()
+            if element is None:
+                break
+    except (WtkError, UIAError, OSError, ValueError):
+        pass
+    return 0
 
 
 def _evaluate(
@@ -153,6 +175,7 @@ def _evaluate(
         candidates = index.get(key, [])
         if not candidates:
             absent = True
+            outcome.elsewhere = element
             continue
         if len(candidates) != 1 or key[0] <= 0:
             uncertain = True
@@ -212,6 +235,13 @@ def find_live_duplicates(
         evidence: dict[tuple[int, str], set[str]] = {}
         sensitive: set[tuple[int, str]] = set()
         exclusions: list[dict[str, Any]] = []
+        others = {
+            context.handle: context.title
+            for context in map(
+                window_context,
+                other_windows(app, (item.window.handle for item in inspection.windows)),
+            )
+        }
         pending = 0
         denied = False
         outcomes: dict[Any, _Outcome] = {}
@@ -228,7 +258,12 @@ def find_live_duplicates(
                 outcomes[key] = _evaluate(snapshot, binding, index, deadline, stopped, peers)
             outcome = outcomes[key]
             if outcome.reason is not None:
-                exclusions.append({"target": target, "reason": outcome.reason})
+                exclusion = {"target": target, "reason": outcome.reason}
+                if outcome.reason == "not-inspected" and others:
+                    title = others.get(_window_handle(outcome.elsewhere))
+                    if title:
+                        exclusion["window"] = title
+                exclusions.append(exclusion)
                 denied |= outcome.reason == "permission-denied"
             for node_key, how in outcome.hits.items():
                 overlaps.setdefault(node_key, {}).setdefault(binding.definition_id, []).append(

@@ -307,8 +307,8 @@ def test_an_alias_cannot_shadow_a_uia_or_spy_name(tmp_path):
         with pytest.raises(ConfigError) as caught:
             load_config(tmp_path, overrides={"property_aliases": {alias: "ItemStatus"}})
         assert str(caught.value) == (
-            f"The setting property_aliases is invalid: '{alias}' is a UI Automation or Spy "
-            "property name and cannot be used as an alias. Check the setting and try again."
+            f"In property_aliases, '{alias}' is a UI Automation or Spy "
+            "property name and cannot be used as an alias."
         )
 
 

@@ -217,3 +217,68 @@ def test_leaving_a_launched_shell_app_does_not_raise_or_close_it(world: World) -
     with world.app:
         pass
     assert world.posted == [] and world.killed == 0 and world.running
+
+
+# -- which window is closed -----------------------------------------------------------------------
+
+
+class Windows(World):
+    """An application with several unowned windows; the first of the list is in front."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        super().__init__(monkeypatch)
+        self.owners: dict[int, int] = {}
+        monkeypatch.setattr(win32, "window_owner", lambda h: self.owners.get(h, 0))
+        monkeypatch.setattr(win32, "IsWindow", lambda h: h in self.windows)
+        monkeypatch.setattr(win32, "IsWindowVisible", lambda h: h in self.windows)
+        monkeypatch.setattr(win32, "window_text", lambda h: f"Window {h}")
+
+    def main(self) -> Any:
+        return SimpleNamespace(native_window_handle=self.windows[0])
+
+    def look(self) -> None:
+        self.app._note_main_window(self.windows)
+
+
+def test_the_first_window_is_closed_while_another_is_in_front(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = Windows(monkeypatch)
+    world.look()
+    world.windows = [300, MAIN]
+    world.look()
+    world.app.request_close()
+    assert world.app.close_gracefully(exit_timeout=0) == "running"
+    assert [hwnd for hwnd, _ in world.posted] == [MAIN, MAIN]
+    assert world.steps[-1].args["window"] == "Window 100"
+
+
+def test_the_window_after_a_splash_screen_is_the_main_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Windows(monkeypatch)
+    world.windows = [50]
+    world.look()
+    world.windows = [MAIN, 150]
+    world.owners = {150: MAIN}
+    world.look()
+    world.windows = [300, 150, MAIN]
+    world.app.request_close()
+    assert world.posted[0][0] == MAIN
+
+
+def test_the_window_in_front_is_closed_when_the_first_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    world = Windows(monkeypatch)
+    world.windows = [300, MAIN]
+    world.look()
+    world.app.request_close()
+    assert world.posted[0][0] == 300
+
+
+def test_a_given_window_is_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Windows(monkeypatch)
+    world.look()
+    chosen: Any = SimpleNamespace(resolve=lambda: SimpleNamespace(native_window_handle=300))
+    world.app.request_close(window=chosen)
+    world.app.close_gracefully(window=chosen, exit_timeout=0)
+    assert [hwnd for hwnd, _ in world.posted] == [300, 300]

@@ -15,11 +15,11 @@ function sources(dir: string): string[] {
   });
 }
 
-/** Commands named in a `registerCommand("…")` call, with the file of each call. */
+/** Commands named in a `registerCommand("…")` or `registerWhenOn(projects, "…")` call, with the file of each call. */
 function literalRegistrations(): Map<string, string[]> {
   const found = new Map<string, string[]>();
   for (const file of sources(root))
-    for (const match of readFileSync(file, "utf8").matchAll(/registerCommand\(\s*"([^"]+)"/g))
+    for (const match of readFileSync(file, "utf8").matchAll(/(?:registerCommand\(|registerWhenOn\(\s*projects,)\s*"([^"]+)"/g))
       found.set(match[1], [...(found.get(match[1]) ?? []), path.relative(root, file)]);
   return found;
 }

@@ -135,7 +135,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if getattr(args, "json", False):
             from wintestkit import envelope
 
-            envelope.emit(envelope.error_document(args.command, code="usage", message=str(exc)))
+            code = exc.error or "usage"
+            envelope.emit(envelope.error_document(args.command, code=code, message=str(exc)))
             return exc.code
         print(f"wtk: {exc}", file=sys.stderr)
         return exc.code
@@ -158,7 +159,7 @@ def _report_exception(exc: Exception, log_level: str) -> int:
         print(f"wtk: {exc}", file=sys.stderr)
         return common.EXIT_USAGE
     if isinstance(exc, AppNotRunningError):
-        print("wtk: The application is not running. Start it and try again.", file=sys.stderr)
+        print("wtk: The app isn't running. Start it and try again.", file=sys.stderr)
         return common.EXIT_ENVIRONMENT
     if isinstance(exc, EnvironmentNotReadyError):
         print("wtk: The environment is not ready. Run wtk doctor to check it.", file=sys.stderr)

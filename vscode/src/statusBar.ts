@@ -11,6 +11,8 @@ export type StartStage = "process" | "window";
 
 export interface ApplicationState {
   running: boolean;
+  /** The app the project is set to test, to tell when that changes. */
+  app?: string;
   /** The last test run failed because attach mode found the app not running. */
   attachFailure?: { at: number };
   owned?: boolean;
@@ -135,6 +137,7 @@ export class StatusBar implements vscode.Disposable {
       const previous = this.applications.get(project.root.toString());
       this.applications.set(project.root.toString(), {
         running,
+        app: configuration.state === "valid" ? `${configuration.config["app.path"] ?? ""}|${configuration.config["app.process"] ?? ""}` : "",
         owned: status.owned,
         pids: status.pids,
         companions: status.companions,

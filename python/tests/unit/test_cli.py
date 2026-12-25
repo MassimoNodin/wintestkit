@@ -283,14 +283,39 @@ def test_run_reads_a_long_selection_from_a_file(
 # -- discover -------------------------------------------------------------------------------------
 
 
-def test_discover_prints_json_when_piped(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["--root", str(project), "discover"]) == 0
+def test_discover_json_is_the_shared_document(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["--root", str(project), "discover", "--json"]) == 0
     out = capsys.readouterr().out
     assert out.count("\n") == 1  # a single line
     data = json.loads(out)
-    assert data["version"] == 1
-    assert [t["id"] for t in data["tests"]] == ["tests/test_a.py::test_a"]
-    assert data["pages"][0]["name"] == "Main"
+    assert (data["version"], data["command"], data["status"]) == (1, "discover", "ok")
+    assert data["complete"] is True and data["diagnostics"] == []
+    assert [t["id"] for t in data["results"]["tests"]] == ["tests/test_a.py::test_a"]
+    assert data["results"]["pages"][0]["name"] == "Main"
+    assert data["results"]["flows"] == []
+
+
+def test_discover_json_names_the_files_it_could_not_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "test_bad.py").write_text("def broken(:\n", encoding="utf-8")
+    assert main(["--root", str(tmp_path), "discover", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["status"] == "partial" and data["complete"] is False
+    (problem,) = data["diagnostics"]
+    assert (problem["code"], problem["file"]) == ("parse-error", "test_bad.py")
+    assert problem["range"]["start"]["line"] == 0
+
+
+def test_a_piped_command_prints_text_unless_json_is_asked_for(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["--root", str(project), "discover"]) == 0
+    assert capsys.readouterr().out.startswith("Tests (1)\n")
+    assert main(["--root", str(project), "unused"]) == 0
+    assert capsys.readouterr().out.startswith("Unused definitions")
 
 
 def test_discover_pretty_and_json_flags(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -302,10 +327,7 @@ def test_discover_pretty_and_json_flags(project: Path, capsys: pytest.CaptureFix
     assert capsys.readouterr().out.count("\n") == 1
 
 
-def test_discover_human_tree_on_a_terminal(
-    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(common, "is_tty", lambda stream=None: True)
+def test_discover_human_tree(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--root", str(project), "discover"]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "Tests (1)"
@@ -318,17 +340,16 @@ def test_discover_human_tree_on_a_terminal(
 
 
 def test_discover_restricts_to_paths(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["--root", str(project), "discover", str(project / "pages")]) == 0
-    data = json.loads(capsys.readouterr().out)
+    assert main(["--root", str(project), "discover", "--json", str(project / "pages")]) == 0
+    data = json.loads(capsys.readouterr().out)["results"]
     assert data["tests"] == []
     assert len(data["pages"]) == 1
 
 
 def test_discover_human_output_shows_errors(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "test_bad.py").write_text("def broken(:\n", encoding="utf-8")
-    monkeypatch.setattr(common, "is_tty", lambda stream=None: True)
     assert main(["--root", str(tmp_path), "discover"]) == 0
     assert "error: test_bad.py:1:" in capsys.readouterr().out
 
@@ -367,10 +388,10 @@ def test_doctor_json(
     monkeypatch.setattr(
         doctor_module, "run_checks", lambda cfg, **kw: [Check("a", "Alpha", "ok", "fine")]
     )
+    checks = [{"id": "a", "title": "Alpha", "status": "ok", "detail": "fine"}]
     assert main(["--root", str(project), "doctor", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == [
-        {"id": "a", "title": "Alpha", "status": "ok", "detail": "fine"}
-    ]
+    data = json.loads(capsys.readouterr().out)
+    assert (data["command"], data["status"], data["results"]) == ("doctor", "ok", checks)
 
 
 def test_doctor_reports_a_broken_config(
@@ -464,3 +485,56 @@ def test_streams_are_reconfigured_to_utf8_when_piped(monkeypatch: pytest.MonkeyP
     piped.flush()
     assert raw.getvalue().decode("utf-8").strip() == "\u2713 \u2717 \u2192 \u203a"
     assert piped.errors == "replace"
+
+
+STATIC_COMMANDS = [
+    ["lint"],
+    ["duplicates"],
+    ["unused"],
+    ["find", "save"],
+    ["flow", "list"],
+    ["discover"],
+    ["describe", "pages.py::Main"],
+    ["usages", "pages.py::Main.save"],
+]
+
+
+@pytest.mark.parametrize("command", STATIC_COMMANDS, ids=" ".join)
+def test_a_folder_without_a_project_is_an_error(
+    command: list[str],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert main(command) == 2
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert printed.err == (
+        "wtk: No WinTestKit project here. Run this in your project's folder or pass --root.\n"
+    )
+    assert main(["--root", str(tmp_path / "typo"), *command]) == 2
+    assert f"No WinTestKit project in {tmp_path / 'typo'}. Check --root." in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", STATIC_COMMANDS[:6], ids=" ".join)
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("wintestkit.yaml", ""),
+        ("wintestkit.local.yaml", ""),
+        ("pyproject.toml", "[tool.wintestkit]\n"),
+        ("pages.py", "from wintestkit import Page\nclass Main(Page):\n    pass\n"),
+    ],
+)
+def test_settings_or_a_page_are_enough_for_a_project(
+    command: list[str],
+    name: str,
+    text: str,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert main(command) == 0, capsys.readouterr().err

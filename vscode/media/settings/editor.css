@@ -235,6 +235,35 @@ h3 {
     opacity: 0.5;
     cursor: default;
 }
+/* The settings that can only be written in the files: what they are, their value, and the line that sets it. */
+.yaml-only .yaml-key,
+.yaml-rest code {
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 12px;
+}
+.yaml-only .yaml-key {
+    font-weight: 600;
+}
+.yaml-only .controls {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 0;
+}
+.yaml-value {
+    max-width: 100%;
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+}
+.yaml-rest {
+    margin: 0;
+    padding: 14px 16px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.6;
+}
 /* What a setting does. */
 .description {
     margin: 4px 0 0;
@@ -1139,6 +1168,8 @@ input.invalid:focus {
 .configuration-problem { border: 1px solid var(--vscode-inputValidation-errorBorder); border-left: 4px solid var(--vscode-errorForeground); background: var(--vscode-inputValidation-errorBackground); padding: 12px; margin: 12px 0; }
 .configuration-problem p { margin: 0 0 8px; }
 .configuration-problem-title { font-weight: 600; }
+.configuration-problem button + .configuration-problem-title { margin-top: 14px; }
+.configuration-problem .configuration-problem-effect { margin: 12px 0 0; }
 .setting.setting-invalid { background: var(--vscode-inputValidation-errorBackground); border-left: 4px solid var(--vscode-errorForeground); }
 .configuration-invalid { outline: 1px solid var(--vscode-inputValidation-errorBorder); }
 .configuration-guidance, .configuration-raw { color: var(--vscode-errorForeground); margin: 6px 0 0; }

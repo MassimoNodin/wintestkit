@@ -20,6 +20,7 @@ from typing import Any, Literal, cast
 
 from wintestkit import __version__
 from wintestkit.errors import InspectorUnavailableError
+from wintestkit.inspector.messages import INSTALL_INSPECTOR, REPAIR_INSPECTOR
 from wintestkit.inspector.mutex import named_mutex
 
 
@@ -28,7 +29,20 @@ def _mismatch(message: str) -> InspectorUnavailableError:
         message,
         code="payloadMismatch",
         title="The inspector files don't match what was installed.",
-        next_step="Reinstall the inspector.",
+        next_step=f"Run {REPAIR_INSPECTOR}.",
+    )
+
+
+def _other_version(found: object) -> InspectorUnavailableError:
+    """The package was upgraded without the inspector, or the other way round."""
+    shown = (
+        found if isinstance(found, str) and re.fullmatch(r"[\w.+!-]{1,40}", found) else "unknown"
+    )
+    return InspectorUnavailableError(
+        f"Inspector version mismatch: {shown}, expected {__version__}",
+        code="payloadMismatch",
+        title=f"The inspector is version {shown}, but WinTestKit is {__version__}.",
+        next_step=f"Run {INSTALL_INSPECTOR}.",
     )
 
 
@@ -223,9 +237,7 @@ def load_payload() -> Payload:
             },
         )
         if manifest["inspectorVersion"] != __version__:
-            raise _mismatch(
-                f"Inspector version mismatch; reinstall wintestkit[inspector]=={__version__}"
-            )
+            raise _other_version(manifest["inspectorVersion"])
         if (
             type(manifest["schemaVersion"]) is not int
             or manifest["schemaVersion"] != 1

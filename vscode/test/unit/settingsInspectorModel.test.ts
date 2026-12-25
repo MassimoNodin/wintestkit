@@ -28,7 +28,7 @@ describe("pyproject.toml settings", () => {
   });
   it("still refuses an app that is not a table", () => {
     const parsed = parseToml('[tool.wintestkit]\napp = "calc"') as { tool: { wintestkit: Record<string, unknown> } };
-    expect(() => validateSettings(parsed.tool.wintestkit)).toThrow("app must be a mapping.");
+    expect(() => validateSettings(parsed.tool.wintestkit)).toThrow('app is "calc". Put its settings below it, indented.');
   });
 });
 
@@ -64,8 +64,8 @@ describe("inspector settings", () => {
     expect(parsed).toEqual({ inspector: { enabled: true, writes: { allow: entries } } });
     expect(flattenSettings(parsed)["inspector.writes.allow"]).toEqual(entries);
     expect(parseSettings(updateSetting(edited, "shared", "inspector.writes.allow", null, true)).toJS()).toEqual({ inspector: { enabled: true } });
-    expect(() => validateSettings({ inspector: { writes: { allow: [1] } } })).toThrow("list of text values");
-    expect(() => validateSettings({ inspector: { writes: { other: [] } } })).toThrow("Unknown setting");
+    expect(() => validateSettings({ inspector: { writes: { allow: [1] } } })).toThrow("Use a list of texts");
+    expect(() => validateSettings({ inspector: { writes: { other: [] } } })).toThrow("unknown setting");
   });
   it("keeps the connection limit in User Settings, as a whole number from 1 to 16", () => {
     const key = "inspector.max_connections";
@@ -79,7 +79,7 @@ describe("inspector settings", () => {
   });
   it("validates types, bounds and messages", () => {
     validateSettings({ inspector: { enabled: true, attach: "on-demand", attach_timeout: 10, request_timeout: 2, redact_names: ["x".repeat(128)] } });
-    for (const [key, value, message] of [["enabled", 1, "true or false"], ["attach", "auto", "Invalid"], ["attach_timeout", 0, "positive number"], ["attach_timeout", 10.1, "positive number"], ["request_timeout", 0, "positive number"], ["request_timeout", 2.1, "positive number"], ["redact_names", [""], "at most 32"], ["redact_names", ["x".repeat(129)], "128 characters"], ["redact_names", Array(33).fill("x"), "at most 32"]] as const) {
+    for (const [key, value, message] of [["enabled", 1, "true or false"], ["attach", "auto", "Use manual, on-demand or on-launch."], ["attach_timeout", 0, "greater than 0 and at most 10"], ["attach_timeout", 10.1, "greater than 0 and at most 10"], ["request_timeout", 0, "greater than 0 and at most 2"], ["request_timeout", 2.1, "greater than 0 and at most 2"], ["redact_names", [""], "at most 32"], ["redact_names", ["x".repeat(129)], "128 characters"], ["redact_names", Array(33).fill("x"), "at most 32"]] as const) {
       expect(() => validateSettings({ inspector: { [key]: value } })).toThrow(message);
     }
   });

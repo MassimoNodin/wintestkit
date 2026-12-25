@@ -13,11 +13,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from wintestkit import runtime
-from wintestkit.errors import WtkError
+from wintestkit.errors import LocatorError, WtkError
+from wintestkit.hidden_text import scrub
 
 if TYPE_CHECKING:
     from wintestkit.app import App
-    from wintestkit.uia.element import UIAElement
+    from wintestkit.uia.element import ElementInfo, UIAElement
 
 log = logging.getLogger("wintestkit.artifacts")
 
@@ -136,8 +137,20 @@ def capture_step_screenshot(app: App | None, directory: Path, seq: int) -> Path 
         return None
 
 
+def _candidates(error: BaseException | None) -> list[ElementInfo]:
+    """The elements that a failed lookup lists as candidates or matches."""
+    diagnostic = error.diagnostic if isinstance(error, LocatorError) else None
+    while diagnostic is not None and not diagnostic.candidates:
+        diagnostic = diagnostic.within
+    return [candidate.info for candidate in diagnostic.candidates] if diagnostic else []
+
+
 def capture_failure(
-    app: App | None, directory: Path, *, screenshots_desktop: bool = False
+    app: App | None,
+    directory: Path,
+    *,
+    screenshots_desktop: bool = False,
+    error: BaseException | None = None,
 ) -> ArtifactSet:
     """Capture ``window.webp``, ``tree.txt`` and ``objects.json``, and optionally ``desktop.webp``.
 
@@ -145,7 +158,8 @@ def capture_failure(
     :func:`evidence_window`).
 
     ``objects.json`` is the WPF object tree with the Spy's Basic-view rows, taken through the
-    inspector sessions the test already has (none: no snapshot).
+    inspector sessions the test already has (none: no snapshot). The candidates of ``error``, a
+    failed lookup, are marked in it.
 
     Every artifact is captured independently and best effort: one failing does not stop the
     others, and nothing here ever raises.
@@ -160,7 +174,7 @@ def capture_failure(
             image = screenshot.capture_app_window(window.native_window_handle)
             if image is not None:
                 artifacts.add_screenshot(screenshot.save(image, directory / "window.webp"))
-                artifacts.window_title = str(window.name or "") or None
+                artifacts.window_title = scrub(str(window.name or "")) or None
         except Exception:
             log.warning("could not capture the window screenshot", exc_info=True)
     if screenshots_desktop:
@@ -186,7 +200,7 @@ def capture_failure(
             )
             tree_path = directory / "tree.txt"
             tree_path.parent.mkdir(parents=True, exist_ok=True)
-            tree_path.write_text(text, encoding="utf-8")
+            tree_path.write_text(scrub(text), encoding="utf-8")
             artifacts.tree_dump = tree_path
         except Exception:
             log.warning("could not dump the UI tree", exc_info=True)
@@ -194,7 +208,9 @@ def capture_failure(
         try:
             from wintestkit.engine import snapshot
 
-            artifacts.objects_snapshot = snapshot.write_snapshot(app, directory / "objects.json")
+            artifacts.objects_snapshot = snapshot.write_snapshot(
+                app, directory / "objects.json", candidates=_candidates(error)
+            )
         except Exception:
             log.warning("could not take the WPF object snapshot", exc_info=True)
     return artifacts
@@ -213,7 +229,7 @@ def capture_tree_text(app: App | None) -> str | None:
             max_nodes=TREE_MAX_NODES,
             max_bytes=TREE_TEXT_MAX_BYTES,
         )
-        return _stable_tree(text)
+        return scrub(_stable_tree(text))
     except Exception:
         log.warning("could not capture the UI tree baseline", exc_info=True)
         return None

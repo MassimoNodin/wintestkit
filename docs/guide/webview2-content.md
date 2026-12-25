@@ -31,10 +31,10 @@ configuration:
 app = App.launch(path, webview_debug_port=9223)
 ```
 
-```toml
-[tool.wintestkit.app]
-path = "bin/Debug/Host.exe"
-webview_debug_port = 9223
+```yaml
+app:
+  path: bin/Debug/Host.exe
+  webview_debug_port: 9223
 ```
 
 The launched process gets `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9223`.
@@ -103,7 +103,8 @@ The wrapper has these members:
 The connection is made on first use, once per `App` and port, and reused by every page and element
 of that application. It is closed with `app.close()`, `app.kill()` and `app.close_gracefully()`, by
 `app.close_web()`, and at the end of each test, whatever `App` objects the test made. Closing it
-never closes the application's WebView2.
+never closes the application's WebView2. A test can use the pages of several applications at the
+same time.
 
 A wrapper remembers *which page* it is, not the Playwright object. When the page is reloaded the
 object stays; when the application replaces its WebView (or the connection drops), the wrapper
@@ -199,7 +200,8 @@ a password field's `text`.
 
 ## Limits
 
-- The API is synchronous and must be used from the test's thread, like the rest of WinTestKit.
+- The API is synchronous and must be used from the test's thread, like the rest of WinTestKit. It can't
+  be used in an `async` test, or next to a Playwright session that the test started itself.
 - Only pages (targets of type page) of the WebView2 content are visible; the desktop controls
   around them keep using the regular locators.
 - `set_text` types key by key after clearing. For a field that rejects typed input, use the

@@ -93,6 +93,20 @@ describe("setup problems", () => {
     expect(setupProblem(health)!.message).toMatch(/^The selected Python has WinTestKit 0\.1\.1rc1/);
     expect(setupProblem(health, "pythoncore-3.14")!.message).toMatch(/^pythoncore-3\.14 has WinTestKit/);
   });
+  it("offers a .venv before writing into a Python that other projects share", async () => {
+    const health = await gatherHealth(probes());
+    health.interpreter.shared = "Python 3.14";
+    const missing = setupProblem(health, "Python314")!;
+    expect(missing.message).toBe("Python 3.14 doesn't have WinTestKit yet, and your other projects may use it too. A .venv keeps WinTestKit inside this project.");
+    expect(missing.actions.map((action) => [action.label, action.command])).toEqual([
+      ["Create .venv for this project", "createVenv"], ["Install into Python 3.14 (shared)", "installPackage"], ["Choose Python", "interpreter"],
+    ]);
+    const old = await gatherHealth(probes("0.1.1rc1"));
+    old.interpreter.shared = "Python 3.14";
+    expect(setupProblem(old, "Python314")!.actions.map((action) => action.label)).toEqual([
+      "Upgrade in Python 3.14 (shared)", "Create .venv for this project", "Choose Python",
+    ]);
+  });
   it("asks for a Python when none can be used", async () => {
     const none = (await problemFor(undefined, undefined, { interpreter: async () => undefined }))!;
     expect(none).toMatchObject({ kind: "noPython", title: "Choose Python" });
@@ -108,9 +122,22 @@ describe("setup problems", () => {
     expect(await problemFor("0.4.0rc6", "0.4.0rc6")).toBeUndefined();
   });
   it("words an invalid setting with the same shape", () => {
-    const problem = configurationSetupProblem({ key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber", detail: "bad value" });
-    expect(problem).toMatchObject({ kind: "invalidSetting", message: "Replay capture rate in wintestkit.local.yaml isn't a number.", actions: [{ label: "Go to setting", command: "fixConfiguration" }] });
-    expect(problem.details).toEqual(["File: wintestkit.local.yaml", "Setting: replay_fps", "bad value"]);
+    const fps = { key: "replay_fps", label: "Replay capture rate (FPS)", file: "wintestkit.local.yaml", kind: "notANumber" as const, line: 3, detail: 'replay_fps is "fast". Use a number.' };
+    const problem = configurationSetupProblem(fps);
+    expect(problem).toMatchObject({ kind: "invalidSetting", title: "replay_fps isn't valid", message: 'wintestkit.local.yaml, line 3: replay_fps is "fast". Use a number.', actions: [{ label: "Go to setting", command: "fixConfiguration" }] });
+    expect(problem.notice).toBeUndefined();
+    expect(problem.details).toEqual(["File: wintestkit.local.yaml", "Setting: replay_fps", "On the settings page: Replay capture rate (FPS)"]);
+    // Moving the setting to another line doesn't make it a new problem.
+    expect(configurationSetupProblem({ ...fps, line: 9 }).signature).toBe(problem.signature);
+    // A setting that the page has no control for is corrected in its file.
+    const unknown = { key: "timeot", label: "", file: "wintestkit.yaml", kind: "unknown" as const, line: 1, detail: "timeot is an unknown setting. Did you mean timeout?" };
+    expect(configurationSetupProblem(unknown)).toMatchObject({ title: "timeot is an unknown setting", actions: [{ label: "Open YAML" }] });
+    expect(configurationSetupProblem({ ...fps, file: "pyproject.toml" }).actions[0].label).toBe("Open TOML");
+    // Several problems are listed together; the pop-up has the first one.
+    const both = configurationSetupProblem({ ...fps, more: [unknown] });
+    expect(both.message).toBe('The settings have 2 problems:\n\u2022 wintestkit.local.yaml, line 3: replay_fps is "fast". Use a number.\n\u2022 wintestkit.yaml, line 1: timeot is an unknown setting. Did you mean timeout?');
+    expect(both.notice).toBe('wintestkit.local.yaml, line 3: replay_fps is "fast". Use a number. There is 1 more problem in the settings.');
+    expect(both.signature).toBe(problem.signature);
     const parse = configurationSetupProblem({ key: "", label: "", file: "wintestkit.yaml", kind: "parseError", line: 2, column: 1, detail: "x" });
     expect(parse.actions[0].label).toBe("Open YAML");
   });

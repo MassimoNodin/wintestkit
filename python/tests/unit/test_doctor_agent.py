@@ -66,7 +66,7 @@ def test_ok_and_closed(setup_agent):
         ("blockedByPolicy", "IT team"),
         ("unsupportedTarget", "64-bit Python"),
         ("agentVersionMismatch", "start it again"),
-        ("payloadMismatch", "Reinstall"),
+        ("payloadMismatch", "pip install --force-reinstall"),
         ("attachFailed", "Try again"),
     ],
 )

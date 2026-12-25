@@ -36,7 +36,8 @@
   ],
   "main": "./dist/extension.js",
   "activationEvents": [
-    "workspaceContains:**/pyproject.toml"
+    "workspaceContains:**/pyproject.toml",
+    "workspaceContains:**/wintestkit.yaml"
   ],
   "contributes": {
     "commands": [
@@ -102,6 +103,11 @@
       {
         "command": "wintestkit.restartServer",
         "title": "Restart Server",
+        "category": "WinTestKit"
+      },
+      {
+        "command": "wintestkit.createVenv",
+        "title": "Create .venv for This Project",
         "category": "WinTestKit"
       },
       {
@@ -420,21 +426,139 @@
         },
         {
           "command": "wintestkit.spy.startTrace",
-          "when": "!wintestkit.spyTracing"
+          "when": "wintestkit.enabled && !wintestkit.spyTracing"
         },
         {
           "command": "wintestkit.spy.stopTrace",
-          "when": "wintestkit.spyTracing"
+          "when": "wintestkit.enabled && wintestkit.spyTracing"
         },
         {
           "command": "wintestkit.spy.resetGetterConsent",
-          "when": "wintestkit.spyGettersAllowed"
+          "when": "wintestkit.enabled && wintestkit.spyGettersAllowed"
         },
         {
-          "command": "wintestkit.spy.viewOptions"
+          "command": "wintestkit.spy.viewOptions",
+          "when": "wintestkit.enabled"
         },
         {
-          "command": "wintestkit.resetPytestPrompt"
+          "command": "wintestkit.resetPytestPrompt",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.checkPage",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.checkOpenPages",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.launchApp",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.closeApp",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.restartApp",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.refreshApp",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.restartServer",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.createVenv",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.installCompatiblePackage",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.selectInterpreter",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.openTesting",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.chooseApp",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.chooseCompanions",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.openSetup",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.startSpyTour",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.enable",
+          "when": "!wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.disable",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.setup.recheck",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.openReport",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.exportReport",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.openPreviousReport",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.runDoctor",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.spy.startPick",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.spy.refresh",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.spy.resetBasicProperties",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.spy.revealRelocation",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.elements.refresh",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.openSettings",
+          "when": "wintestkit.enabled"
+        },
+        {
+          "command": "wintestkit.mcpPrompt",
+          "when": "wintestkit.enabled"
         }
       ],
       "explorer/context": [

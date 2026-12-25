@@ -16,6 +16,7 @@ import { initializeRunMode, pickedRunMode, setRunMode } from "../../src/testing/
 
 const mocks = vi.hoisted(() => ({
   error: vi.fn(),
+  useInterpreter: vi.fn(async () => undefined),
   request: vi.fn(),
   getServer: vi.fn(),
   statusItem: { hide: vi.fn(), show: vi.fn(), dispose: vi.fn(), text: "", tooltip: "" },
@@ -38,6 +39,8 @@ vi.mock("vscode", () => ({
     }
   },
   StatusBarAlignment: { Left: 1 },
+  QuickPickItemKind: { Separator: -1 },
+  Uri: { joinPath: () => ({ fsPath: "C:/no/python.svg" }) },
   RelativePattern: class {
     constructor(readonly base: unknown, readonly pattern: string) {}
   },
@@ -46,6 +49,7 @@ vi.mock("vscode", () => ({
       return true;
     },
     findFiles: mocks.findFiles,
+    asRelativePath: (uri: { fsPath: string }) => uri.fsPath.replace("C:/work/", ""),
   },
   window: {
     showQuickPick: vi.fn(),
@@ -70,7 +74,9 @@ vi.mock("../../src/python", () => ({
   describeInterpreter: vi.fn(async () => undefined),
   onDidChangeInterpreter: vi.fn(async () => ({ dispose() {} })),
 }));
+vi.mock("../../src/setup/venv", () => ({ useInterpreter: mocks.useInterpreter }));
 import { StatusBar } from "../../src/statusBar";
+import { describeInterpreter } from "../../src/python";
 import { parseTestAppMessage, TestAppView } from "../../src/settings/testApp";
 import { packageCompatibility } from "../../src/compatibility";
 import { gatherHealth } from "../../src/setup/health";
@@ -239,7 +245,7 @@ describe("Test Target tiles", () => {
     expect(build(launchable, { running: false }, { pythonIcon: logo }).tiles[0].icon).toBe(logo);
     expect(buildTestAppModel({ blocker: { title: "x", detail: "y" }, pythonIcon: logo, trusted: true }).tiles[0].icon).toBe(logo);
     expect(parseTestAppMessage({ type: "tile", id: "interpreter" })).toEqual({ type: "tile", id: "interpreter" });
-    expect(parseTestAppMessage({ type: "tile", id: "project" })).toBeUndefined();
+    expect(parseTestAppMessage({ type: "tile", id: "nothing" })).toBeUndefined();
   });
   it("shows pids on the app tile and restart and close when running", () => {
     const model = build(launchable, {
@@ -763,6 +769,39 @@ describe("Test Target messages and manifest", () => {
     });
     view.dispose();
   });
+  describe("several projects in the workspace", () => {
+    const noop = () => ({ dispose() {} });
+    const make = (names: string[]) => {
+      const all = names.map((name) => ({ name, root: { fsPath: "C:/work/" + name, toString: () => "C:/work/" + name } }));
+      const projects = {
+        onDidChange: noop, all, pinned: undefined as unknown, projectFor: () => undefined,
+        pin: vi.fn(async (project: unknown) => void (projects.pinned = project)),
+      };
+      const status = { onDidChangeApplication: noop, applicationState: () => undefined, refresh: vi.fn(async () => undefined) };
+      vi.spyOn(configurationFiles, "readConfiguration").mockResolvedValue({});
+      return { projects, status, view: new TestAppView(projects as never, status as never, { problem: () => undefined } as never, {} as never) };
+    };
+    it("names the project only when there is more than one", async () => {
+      expect((await make(["alpha"]).view.model()).project).toBeUndefined();
+      expect((await make(["alpha", "beta"]).view.model()).project).toEqual({ name: "alpha", path: "C:/work/alpha", pinned: false });
+    });
+    it("stays on the project the user chooses, and follows the open file again on request", async () => {
+      const { projects, status, view } = make(["alpha", "beta"]);
+      const pick = vi.mocked(vscode.window.showQuickPick);
+      pick.mockImplementationOnce(async (items) => (await items).at(-1));
+      view.handleMessage({ type: "tile", id: "project" });
+      await vi.waitFor(() => expect(status.refresh).toHaveBeenCalledOnce());
+      expect((await view.model()).project).toMatchObject({ name: "beta", pinned: true });
+      pick.mockImplementationOnce(async (items) => (await items)[0]);
+      view.handleMessage({ type: "tile", id: "project" });
+      await vi.waitFor(() => expect(status.refresh).toHaveBeenCalledTimes(2));
+      expect(projects.pinned).toBeUndefined();
+      pick.mockResolvedValueOnce(undefined);
+      view.handleMessage({ type: "tile", id: "project" });
+      await vi.waitFor(() => expect(pick).toHaveBeenCalledTimes(3));
+      expect(projects.pin).toHaveBeenCalledTimes(2);
+    });
+  });
   describe("development package controls", () => {
     const strip = { state: "ok" as const, text: "wintestkit 0.1.1" };
     const python = (devPackages?: { source: "remote" | "local"; wheel?: string }, extra: NonNullable<InterpreterView["strip"]> = strip) =>
@@ -919,11 +958,11 @@ describe("Application status transitions", () => {
     return status;
   };
   it("shows the invalid setting and restores status after it is fixed", async () => {
-    vi.mocked(configurationFiles.readConfigurationState).mockResolvedValue({ state: "invalid", problem: { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber", detail: "bad" } });
+    vi.mocked(configurationFiles.readConfigurationState).mockResolvedValue({ state: "invalid", problem: { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber", line: 2, detail: "replay_fps is empty." } });
     const status = make();
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.statusItem.text).toContain("WTK: invalid setting");
-    expect(mocks.statusItem.tooltip).toBe("Replay capture rate in wintestkit.local.yaml isn't a number.");
+    expect(mocks.statusItem.tooltip).toBe("wintestkit.local.yaml, line 2: replay_fps is empty.");
     vi.mocked(configurationFiles.readConfigurationState).mockResolvedValue({ state: "missing" });
     await status.refresh();
     expect(mocks.statusItem.text).toContain("app stopped");
@@ -1066,6 +1105,26 @@ describe("the setup checklist's buttons", () => {
     mocks.showDocument.mockClear();
   });
 
+  it("creates a .venv, selects it and installs WinTestKit into it, not into the Python it came from", async () => {
+    vi.mocked(describeInterpreter).mockResolvedValue({ name: "Python314", path: "C:/Python314/python.exe", overridden: false, shared: true });
+    const installer = { createVenv: vi.fn(async (): Promise<string | undefined> => "C:/work/.venv/python.exe"), install: vi.fn(async () => true), error: undefined as string | undefined };
+    const servers = { restartUsingInterpreter: vi.fn(async () => undefined) };
+    const { view, monitor, root } = checklistView({ installer }, servers);
+    view.handleMessage({ type: "tile", id: "createVenv" });
+    await vi.waitFor(() => expect(monitor.check).toHaveBeenCalledOnce());
+    expect(installer.createVenv).toHaveBeenCalledWith(root, "C:/Python314/python.exe");
+    expect(mocks.useInterpreter).toHaveBeenCalledWith(root, "C:/work/.venv/python.exe");
+    expect(installer.install).toHaveBeenCalledWith(root, "C:/work/.venv/python.exe", true);
+    expect(servers.restartUsingInterpreter).toHaveBeenCalledWith("C:/work/.venv/python.exe");
+    mocks.error.mockReset().mockResolvedValue(undefined);
+    installer.createVenv.mockResolvedValueOnce(undefined);
+    installer.error = "No module named venv";
+    view.handleMessage({ type: "tour", action: "createVenv" });
+    await vi.waitFor(() => expect(mocks.error).toHaveBeenCalledWith("The .venv couldn't be created: No module named venv", "Try again", "Show Output"));
+    expect(installer.install).toHaveBeenCalledOnce();
+    vi.mocked(describeInterpreter).mockResolvedValue(undefined);
+    view.dispose();
+  });
   it("Continue accepts the launch mode that is set without changing any file", async () => {
     const write = vi.spyOn(configurationFiles, "writeLocalSettings").mockResolvedValue();
     const { view, monitor } = checklistView();
@@ -1206,9 +1265,9 @@ it.each(["launch", "restart", "refresh"] as const)("shows a plain %s failure wit
 });
 
 it("shows only the invalid setting card and the correct action", () => {
-  const problem = { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber" as const, detail: "bad" };
+  const problem = { key: "replay_fps", label: "Replay capture rate", file: "wintestkit.local.yaml", kind: "notANumber" as const, line: 2, detail: "replay_fps is empty." };
   const model = buildTestAppModel({ trusted: true, configurationProblem: problem, blocker: { title: "bad", detail: "bad" } });
   expect(model.tiles).toEqual([]);
-  expect(model.message).toMatchObject({ text: "Replay capture rate in wintestkit.local.yaml isn't a number.", actions: [{ id: "fixConfiguration", label: "Go to setting" }] });
+  expect(model.message).toMatchObject({ text: "wintestkit.local.yaml, line 2: replay_fps is empty.", actions: [{ id: "fixConfiguration", label: "Go to setting" }] });
   expect(buildTestAppModel({ trusted: true, configurationProblem: { ...problem, kind: "parseError" } }).message?.actions?.[0].label).toBe("Open YAML");
 });

@@ -203,9 +203,67 @@ def test_text_speaks_of_inspected_controls_only(
     code, text = _text(tmp_path, capsys)
     assert code == 0
     assert 'Coverage of 7 inspected controls (window "Demo", UI Automation)' in text
-    assert "no verified match" in text and "ref: wtkref1." in text
+    assert "no verified match" in text and "wtkref1." not in text
     assert "hidden or off screen 1," in text
     assert "%" not in text and "of the application" not in text
+
+
+def test_references_are_printed_on_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _project(tmp_path, monkeypatch, PAGES, _demo())
+    assert "    ref: wtkref1." in _text(tmp_path, capsys, "--refs")[1]
+
+
+def _framed() -> RpcElement:
+    bar = RpcElement(
+        "ScrollBar", automation_id="VerticalScrollBar", children=[RpcElement("Button", "Line up")]
+    )
+    frame = RpcElement("TitleBar", children=[RpcElement("Button", "Minimize")])
+    grip = RpcElement("Thumb", automation_id="PART_RightHeaderGripper")
+    return RpcElement(
+        "Window",
+        "Demo",
+        children=[
+            frame,
+            bar,
+            RpcElement("Text", "A label", automation_id="label"),
+            grip,
+            RpcElement("Button", "OK"),
+            RpcElement("CheckBox", "Later"),
+        ],
+    )
+
+
+def test_window_and_template_parts_are_left_out_unless_asked_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _project(tmp_path, monkeypatch, PAGES, _framed())
+    _code, document = _run(tmp_path, capsys)
+    _reconciles(document)
+    assert [item["name"] for item in document["results"]] == ["Demo", "A label", "OK", "Later"]
+    assert document["leftOut"] == 5
+    _code, everything = _run(tmp_path, capsys, "--all")
+    _reconciles(everything)
+    assert everything["denominator"] == {"inspectedControls": 9} and everything["leftOut"] == 0
+
+    text = _text(tmp_path, capsys)[1].splitlines()
+    assert any(line.startswith("Left out: 5 parts") for line in text)
+    # The check box comes before the label, although only the label has an AutomationId.
+    first = text.index("Not covered (2 of 2 shown):") + 1
+    assert text[first].startswith('  CheckBox "Later"')
+
+
+def test_a_part_that_a_definition_reaches_is_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pages = PAGES.replace(
+        'Button("Name", "OK", validate=False)', 'Button("Name", "Minimize", validate=False)'
+    )
+    _project(tmp_path, monkeypatch, pages, _framed())
+    _code, document = _run(tmp_path, capsys)
+    assert "Minimize" in [item["name"] for item in document["results"]]
+    assert document["leftOut"] == 4
 
 
 def _group(automation_id: str, label: str = "Scoped suggestion") -> RpcElement:
@@ -431,7 +489,7 @@ def test_the_application_not_running_is_one_document_and_exit_3(
     code, document = _run(tmp_path, capsys)
     assert code == 3
     assert document["status"] == "error" and document["complete"] is False
-    assert document["error"]["code"] == "environment"
+    assert document["error"]["code"] == "app-not-running"
     code, _output = _text(tmp_path, capsys)
     assert code == 3
 

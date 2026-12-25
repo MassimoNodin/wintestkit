@@ -246,7 +246,7 @@ def test_create_a_customer(customer: CustomerPage) -> None:
 | `DatePicker` | `BoundDatePicker` | `value`, `date`, `set_date(date)` |
 | `Expander` | `BoundExpander` | `expand()`, `collapse()`, `is_expanded()` |
 | `ToggleButton` | `BoundToggleButton` | `click()`, `double_click()`, `right_click()`, `check()`, `uncheck()`, `toggle()`, `is_checked()` |
-| `Hyperlink` | `BoundHyperlink` | `click()`, `double_click()`, `right_click()`; use UIA for WPF content hyperlinks |
+| `Hyperlink` | `BoundHyperlink` | `click()`, `double_click()`, `right_click()` |
 | `ToolBar` | `BoundToolBar` | `click_button(name)` |
 | `StatusBar` | `BoundStatusBar` | `texts()` |
 
@@ -255,8 +255,8 @@ These types validate the resolved control as follows: `Menu` accepts Menu or Men
 check their corresponding control type. `DatePicker` requires a class name containing
 `DatePicker`; `Expander` requires a Group whose class ends in `Expander`; `ToggleButton` requires
 a Button with the Toggle pattern. A context menu returned by `open_context_menu()` is anchored to
-its owner. WPF content hyperlinks need the UIA backend because the WPF inspector cannot supply the
-geometry or automation peer needed to act on them. See [Actions and assertions](actions-and-assertions.md)
+its owner. A `ComboBox` of Windows Forms has no Selection pattern; it is accepted by its control
+type, and `selected` is the text it shows. See [Actions and assertions](actions-and-assertions.md)
 for modes and limits.
 
 Every typed element, and the plain `Element`, also has the **common** members: `resolve()`,
@@ -284,9 +284,8 @@ falling back to the control type where there is no pattern (`TreeView`: `Tree`; 
 `Edit` or `Document`). A mismatch fails at once, without waiting, and names everything you need:
 
 ```text
-CustomerPage.country is declared as ComboBox but matched control type 'Edit' (class 'TextBox',
-name 'Country'), which does not support the ExpandCollapse and Selection pattern. Fix the locator,
-declare it as the right type or as a plain Element, or pass validate=False
+Home.country matched the wrong kind of control. Check the locator or declared type.
+Details: Home.country is declared as ComboBox but matched control type 'Edit' (class 'TextBox', name 'Country'), which does not support the ExpandCollapse and Selection pattern. You can also pass validate=False.
 ```
 
 `wtk check` and `Page.check()` report the same message as a failure. For an odd control that
@@ -482,7 +481,8 @@ statically visible source reference. Treat it as a review aid, never as coverage
 The analyzer parses each in-scope Python file once. It excludes common dependency and build trees
 such as `node_modules`, `.venv`, `build`, and `dist`. It counts loaded names, attributes and string
 references, and conservatively counts inherited page members and mounted component members as
-used. A Python encoding or syntax error suppresses all unused findings and is reported under
+used. A page's `window` and a component's `root` count as used while the page has another element
+or is named anywhere, because its other elements are looked up in them. A Python encoding or syntax error suppresses all unused findings and is reported under
 `errors`; the analyzer does not guess around files it could not read or parse.
 
 Reflection, external consumers and references generated outside the scanned project can still be

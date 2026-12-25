@@ -100,17 +100,26 @@ Filtered `inspect --json`, `--nodes --json` and `--objects --json` return the ag
 flat results and ordered ancestors. Unfiltered `inspect --json` retains its nested tree shape;
 `--at X,Y` reports a point and ancestors. Coordinates are physical screen pixels. Inspect bounds
 the walk with `--depth`, `--max-nodes`, `--limit` and a time budget; narrow the search or repeat
-with appropriate limits when truncated. `locate` and `suggest` use `--max-seconds`; pending work
+with appropriate limits when truncated. Without `--window`, a filter, `locate` or `suggest` that
+finds nothing in the main window searches the app's other windows; `windows` lists those it read. `locate` and `suggest` use `--max-seconds`; pending work
 makes their evidence incomplete. `coverage --json` imports pages and reads the app, categorizing
 only inspected controls; `--page`, `--ref`, `--objects`, `--depth`, `--max-nodes`, `--budget` and
 `--limit` scope or bound it. `--page` and `--ref` still read the whole window before narrowing, so
 on a large window a scoped answer can come back partial; raise `--max-nodes` and repeat. Hidden and
-unrealized controls are not proof of missing coverage.
+unrealized controls are not proof of missing coverage. The title bar, scroll bars and template parts
+(`PART_…`) that no definition reaches aren't counted: `leftOut` says how many there are, and `--all`
+counts them.
 
 References beginning `wtkref1.` are opaque and expire after 15 minutes. They are validated against
 process, window and control identity, including fingerprints; wrong-window, recycled, disappeared
 or stale controls are rejected. Re-inspect after navigation or any `flow run`. Do not treat an
 editor node ID as a portable reference.
+
+Every command with `--json` prints one document of the same shape: `version`, `command`, `status`
+(`ok`, `empty`, `partial` or `error`), `complete`, `results` and `diagnostics`, plus `error` with a
+`code` and a `message` when the command could not run. `status` says whether the command finished, not
+whether a control was found or a check passed: read `results` and the exit code for that. Output is
+JSON only with `--json`, also when it is piped.
 
 Generally, agent commands exit 0 for a completed query including empty results, 2 for invalid
 targets or usage, 3 for an unavailable app or environment, 1 for other failures and 4 for an
@@ -210,7 +219,11 @@ Tools are exposed only when their required permissions are granted.
 | `coverage` | `--allow-inspect`, `--trust-project` | `wtk coverage` |
 | `run_flow` | `--allow-inspect`, `--trust-project`, `--allow-run-flow` | `wtk flow run` |
 
-MCP tools have typed, bounded inputs: inspect the client tool schema for filters and limits.
+The server explains itself to the agent: a short text on where to start, one line about every
+argument, and which tools only read. Only `run_flow` acts on the application, so a client that asks
+before such a tool asks for that one. A call with a wrong argument answers which one and how to give
+it, such as `"target" is missing. Give the page member as FILE::Page.member, such as
+pages/main.py::MainPage.save.`
 
 Answers are short by default, so that one look at a window doesn't fill the agent's context. A
 control is one line, such as `Button "Save" #btnSave ctl-48d6-264`: its type, name, automation ID,
@@ -223,8 +236,9 @@ takes a `limit`. An answer stops at 20,000 characters; it is then `partial`, and
 `sessionRef` identifies a control only in the current server session. The server accepts only
 references it issued in this session (a `sessionRef` or the `ref` it returned with one); a
 `wtkref1.` ref from `wtk inspect` or an earlier session is `stale`. A portable ref can be passed
-between CLI processes and revalidated; neither is a persistent identifier. `validate_locator`
-returns a reference when it finds exactly one live control or WPF object, and otherwise sets
+between CLI processes and revalidated; neither is a persistent identifier. Every tool takes a
+reference as `control`.
+`validate_locator` returns a reference when it finds exactly one live control or WPF object, and otherwise sets
 `referenceUnavailable`. Both can become
 stale before the 15-minute limit after source or application changes. A restart, vanished window,
 recycled process or control, or flow navigation requires a fresh inspection.
@@ -239,7 +253,8 @@ test code; WinTestKit does not edit it.
 | Error or result | What to do |
 |---|---|
 | `permission-denied` | Restart the server with the required flag shown in `error.flag`, if the project and action are trusted. |
-| `invalid-arguments` | Check the tool schema, required fields and filters. |
+| `invalid-arguments` | Correct the arguments that the message names; `error.details` lists each one. |
+| `no-project` | Start the server with `--root` and the project's folder. |
 | `timeout`, `cancelled` | Wait for any continuing desktop call; inspect again, especially after a flow. |
 | `busy` | Wait for the earlier desktop operation to finish, then retry. |
 | `shutting-down` | Restart the server and inspect again. |

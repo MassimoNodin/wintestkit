@@ -5,6 +5,12 @@ from __future__ import annotations
 import ntpath
 import re
 
+from wintestkit import __version__
+
+#: The command that brings the inspector to this version, and the one that restores its files.
+INSTALL_INSPECTOR = f'pip install "wintestkit[inspector]=={__version__}"'
+REPAIR_INSPECTOR = f'pip install --force-reinstall "wintestkit[inspector]=={__version__}"'
+
 CATALOGUE: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "agentVersionMismatch": (
         "{app} is using the inspector from a different WinTestKit version.",
@@ -72,7 +78,7 @@ CATALOGUE: dict[str, tuple[str, str, tuple[str, ...]]] = {
     ),
     "payloadMismatch": (
         "The inspector files are incomplete or changed.",
-        "Reinstall the inspector.",
+        f"Run {REPAIR_INSPECTOR}.",
         ("reinstallInspector",),
     ),
     "injectionFailed": (

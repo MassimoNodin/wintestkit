@@ -24,11 +24,13 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from wintestkit import labels
+from wintestkit.hidden_text import scrub_data
 
 if TYPE_CHECKING:
     from wintestkit.app import App
     from wintestkit.inspector.client import InspectorClient
-    from wintestkit.inspector.models import ManagedNode
+    from wintestkit.inspector.models import ManagedNode, ObjectRef
+    from wintestkit.uia.element import ElementInfo
 
 log = logging.getLogger("wintestkit.snapshot")
 
@@ -66,6 +68,8 @@ MAX_TEXT = 1024
 _TIMES = chr(0xD7)  # the multiplication sign the Spy writes between width and height
 _MAX_PATHS = 32
 _RELEASE_BATCH = 200
+#: The runtime ID of a window's own element is this number and the window handle.
+_WINDOW_ID = 42
 _KEY = re.compile(r"^(Standard|Extended|\.NET|Win32 Window|UI Automation)/([^\x00-\x1f]{1,200})$")
 _MEMBER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _SENSITIVE = (
@@ -252,6 +256,9 @@ class _Walk:
     pending: list[Any] = field(default_factory=lambda: [])
     window_reader: Any = None
     clock: Callable[[], float] = time.monotonic
+    #: The objects that a failed lookup listed: (session, object, generation) -> the runtime ID
+    #: by which its diagnosis knows them.
+    listed: dict[tuple[str, str, int], str] = field(default_factory=lambda: {})
 
     def out_of_budget(self) -> bool:
         if self.objects >= self.max_objects:
@@ -495,6 +502,8 @@ def _node(
         node["n"] = found.name
     if found.name_text:
         node["x"] = found.name_text[:MAX_TEXT]
+    if runtime_id := walk.listed.get((ref.session_id, ref.object_id, ref.generation)):
+        node["r"] = runtime_id
     children, listed = _children(client, found.managed, walk)
     values["Standard/ChildCount"] = len(children) if listed else None
     if not listed:
@@ -586,16 +595,53 @@ def snapshot_process(
     return {"pid": pid, "process": process, "roots": trees}
 
 
+def _find_listed(
+    sessions: Sequence[tuple[InspectorClient, int, str]],
+    candidates: Iterable[ElementInfo],
+    walk: _Walk,
+) -> list[ObjectRef]:
+    """Look up which object each candidate of a failed lookup is, into ``walk.listed``.
+
+    Returns the references to hold during the walk: an object keeps its ID as long as one is held.
+    """
+    held: list[ObjectRef] = []
+    for info in candidates:
+        try:
+            if info.runtime_id.startswith("wpf:"):  # an object without a UI Automation peer
+                # wpf:SESSION:OBJECT:GENERATION, where the object's ID has colons of its own.
+                session_id, _, rest = info.runtime_id.removeprefix("wpf:").partition(":")
+                object_id, _, generation = rest.rpartition(":")
+                walk.listed[session_id, object_id, int(generation)] = info.runtime_id
+                continue
+            client = next((c for c, pid, _ in sessions if pid == info.process_id), None)
+            if client is None or not info.runtime_id:
+                continue
+            parts = tuple(int(part) for part in info.runtime_id.split("."))
+            window = parts[1] if len(parts) == 2 and parts[0] == _WINDOW_ID else None
+            ref = client.resolve(parts, window, deadline=walk.call_deadline()).object_ref
+        except Exception:
+            log.debug("no object for the candidate %s", info.runtime_id, exc_info=True)
+            continue
+        if ref is not None:
+            walk.listed[ref.session_id, ref.object_id, ref.generation] = info.runtime_id
+            held.append(ref)
+    return held
+
+
 def snapshot(
     sessions: Sequence[tuple[InspectorClient, int, str]],
     keys: Iterable[str] = DEFAULT_PROPERTIES,
     *,
+    candidates: Iterable[ElementInfo] = (),
     budget: float = TIME_BUDGET,
     max_objects: int = MAX_OBJECTS,
     clock: Callable[[], float] = time.monotonic,
     window_reader: Any = None,
 ) -> dict[str, Any]:
     """Snapshot the WPF object trees reachable through ``sessions`` (client, pid, process name).
+
+    ``candidates`` are the elements that a failed lookup listed. The object of each carries its
+    runtime ID (``r``), and ``candidates`` in the result names those whose object is known.
 
     ``window_reader`` reads a native window's facts (``uia.native_window``; the real one when
     ``None``).
@@ -604,6 +650,7 @@ def snapshot(
     started = clock()
     walk = _Walk(plan, started + budget, max_objects, window_reader=window_reader, clock=clock)
     processes: list[dict[str, Any]] = []
+    held = _find_listed(sessions, candidates, walk)
     for client, pid, process in sessions:
         if walk.out_of_budget():
             break
@@ -612,6 +659,7 @@ def snapshot(
         except Exception:
             walk.errors += 1
             log.debug("snapshot of process %s failed", pid, exc_info=True)
+    del held
     result: dict[str, Any] = {
         "version": SNAPSHOT_VERSION,
         "columns": plan.columns,
@@ -622,6 +670,8 @@ def snapshot(
     }
     if walk.truncated:
         result["reason"] = walk.reason
+    if walk.listed:
+        result["candidates"] = list(walk.listed.values())
     if plan.skipped:
         result["notCaptured"] = plan.skipped
     if walk.errors:
@@ -664,6 +714,7 @@ def write_snapshot(
     path: Path,
     keys: Iterable[str] | None = None,
     *,
+    candidates: Iterable[ElementInfo] = (),
     budget: float = TIME_BUDGET,
     max_objects: int = MAX_OBJECTS,
 ) -> Path | None:
@@ -674,12 +725,13 @@ def write_snapshot(
     result = snapshot(
         sessions,
         properties_from_env() if keys is None else keys,
+        candidates=candidates,
         budget=budget,
         max_objects=max_objects,
     )
     if not any(process["roots"] for process in result["processes"]):
         return None
-    text = json.dumps(result, ensure_ascii=False, separators=(",", ":"), default=str)
+    text = json.dumps(scrub_data(result), ensure_ascii=False, separators=(",", ":"), default=str)
     if len(text.encode("utf-8")) > MAX_BYTES:
         log.warning("the object snapshot is larger than %d bytes; not saved", MAX_BYTES)
         return None

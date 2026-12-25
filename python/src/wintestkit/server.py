@@ -55,6 +55,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("wintestkit.server")
 
+#: How many matches of one ambiguous element the editor's comparison can ask for.
+MAX_LISTED_MATCHES = 100
 _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "initialize": ({"root"}, set()),
     "shutdown": (set(), set()),
@@ -64,7 +66,7 @@ _PARAMS: dict[str, tuple[set[str], set[str]]] = {
     "app.close": (set(), set()),
     "app.processes": (set(), {"background"}),
     "element.highlight": ({"file", "qualname"}, {"durationMs"}),
-    "element.check": ({"file", "qualname"}, set()),
+    "element.check": ({"file", "qualname"}, {"maxMatches"}),
     "element.locate": ({"file", "qualname"}, {"tree"}),
     "page.check": ({"file", "page"}, set()),
     "page.presence": ({"pages"}, set()),
@@ -690,6 +692,9 @@ class Server:
                     or value < 0
                 ):
                     raise RpcError(-32602, "durationMs must be a finite nonnegative number")
+            elif key == "maxMatches":
+                if type(value) is not int or not 1 <= value <= MAX_LISTED_MATCHES:
+                    raise RpcError(-32602, f"maxMatches must be 1 to {MAX_LISTED_MATCHES}")
             elif key == "foregroundForProcessId":
                 if type(value) is not int or value <= 0:
                     raise RpcError(-32602, "foregroundForProcessId must be a positive integer")
@@ -3634,9 +3639,12 @@ class Server:
                     ]
                 }
             if method == "element.check":
-                return resolve_target(
-                    app, self.loader, Target(file, params["qualname"]), timeout=0, capture=True
-                ).to_dict()
+                from wintestkit.engine.diagnose import MAX_CANDIDATES, listing_matches
+
+                with listing_matches(params.get("maxMatches", MAX_CANDIDATES)):
+                    return resolve_target(
+                        app, self.loader, Target(file, params["qualname"]), timeout=0, capture=True
+                    ).to_dict()
             result = resolve_target(app, self.loader, Target(file, params["qualname"]), timeout=0)
             response = result.to_dict()
             if method == "element.locate":

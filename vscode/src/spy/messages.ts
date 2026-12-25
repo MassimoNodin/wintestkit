@@ -59,7 +59,7 @@ export type SpyRequest =
   | { type: "treeMore"; nodeId: string; pageToken: string }
   | { type: "tour"; action: (typeof SPY_TOUR_ACTIONS)[number] }
   | {
-      type: "pick" | "stopPick" | "refresh" | "chooseApp";
+      type: "pick" | "stopPick" | "refresh" | "chooseApp" | "startApp";
     }
   /** Adds the suggested locator to a page; `nodeId` and `code` name the selection and suggestion the user saw, so a stale request is refused. */
   | { type: "addToPage"; nodeId: string; code: string }
@@ -147,6 +147,8 @@ export type SpyResponse =
       appPids?: number[];
       /** Processes of the app's companions (app.companions): their windows belong to the selected app. */
       companionPids?: number[];
+      /** The project says how to start the app, so the tree can offer it while the app is closed. */
+      appLaunchable?: boolean;
       hasProject: boolean;
       showOtherApps: boolean;
       /** The full visual tree is shown, template parts included; labels read in it cannot be pasted into code. */
@@ -261,10 +263,10 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
       ? { type: "pageBoxesColor", color: message.color }
       : undefined;
   if (
-    ["pick", "stopPick", "refresh", "chooseApp"].includes(String(message.type))
+    ["pick", "stopPick", "refresh", "chooseApp", "startApp"].includes(String(message.type))
   )
     return {
-      type: message.type as "pick" | "stopPick" | "refresh" | "chooseApp",
+      type: message.type as "pick" | "stopPick" | "refresh" | "chooseApp" | "startApp",
     };
   if (message.type === "disclosure")
     return typeof message.nodeId === "string" && message.nodeId.length > 0 && message.nodeId.length <= 512 &&

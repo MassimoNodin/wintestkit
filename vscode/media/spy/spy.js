@@ -754,6 +754,14 @@
         "Connecting to your application.";
     }
     element("clear-filter").hidden = !query;
+    // Without this the windows of other apps read as if one of them were the app under test.
+    const closed = !!appState?.appName && appState.hasProject && !appState.appRunning && rootsLoaded && showOtherApps && !tutorialView && !reloading;
+    element("app-closed").hidden = !closed;
+    if (closed) {
+      element("app-closed-text").textContent = appState.appName + " isn't running." + (nodes.size ? " These are other apps." : "");
+      element("start-app").hidden = !appState.appLaunchable;
+      element("start-app").setAttribute("aria-label", "Start " + appState.appName);
+    }
     renderFound(query);
     // Only the selected app is shown and it isn't running: the way forward is the other apps.
     element("empty-other-apps").hidden = !(appState && appState.hasProject && !appState.appRunning && rootsLoaded && !showOtherApps);
@@ -891,6 +899,25 @@
     more.textContent = back ? "Back to the results for “" + found.text + "”" : "Search the whole app for “" + query + "”";
   };
   const narrow = window.matchMedia("(max-width: 620px)");
+  // The panel VS Code opens at the bottom is this low: the filter and the count go up beside the buttons, and the
+  // heading goes, so that the height is left to the objects.
+  const low = window.matchMedia("(max-height: 340px)");
+  const filterBox = element("search").closest(".search-box");
+  const countPlace = element("object-count").parentElement;
+  const filterPlace = filterBox.nextElementSibling;
+  const fitHeight = () => {
+    const active = document.activeElement;
+    document.body.classList.toggle("low", low.matches);
+    if (low.matches) document.querySelector(".toolbar").append(filterBox, element("object-count"));
+    else {
+      filterPlace.before(filterBox);
+      countPlace.append(element("object-count"));
+    }
+    // Moving the box takes the focus from it.
+    if (filterBox.contains(active)) active.focus();
+  };
+  low.addEventListener("change", fitHeight);
+  fitHeight();
   const setIcon = (icon, type, clrType) => {
     icon.className = "control-icon codicon codicon-" + WtkTreeLabels.iconFor(type, clrType);
     icon.dataset.kind =
@@ -2922,6 +2949,10 @@
     renderStatus();
     post("showOtherApps", { enabled: true });
   });
+  element("start-app").addEventListener("click", () => {
+    element("start-app").disabled = true;
+    post("startApp");
+  });
   element("collapse").addEventListener("click", () => {
     element("search").value = "";
     for (const entry of nodes.values()) entry.open = false;
@@ -3268,6 +3299,7 @@
       renderPageBoxes();
     } else if (message.type === "state") {
       appState = message;
+      element("start-app").disabled = false;
       updateCounts();
       applyBasicState(message);
       if (typeof message.treeWidth === "number") restoreTreeWidth(message.treeWidth);

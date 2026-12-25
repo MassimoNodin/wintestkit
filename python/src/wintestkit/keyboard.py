@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Generator
 from contextlib import contextmanager
 
-from wintestkit import runtime
+from wintestkit import hidden_text, runtime
 from wintestkit.errors import ActionError
 from wintestkit.uia import input, win32
 
@@ -38,6 +38,8 @@ def press(keys: str, *, secret: bool = False) -> None:
     """Press key combinations such as ``"Ctrl+S Enter"`` in the foreground window."""
     __tracebackhide__ = True
     args = {"keys": keys}
+    if secret:
+        hidden_text.hide_keys(keys)
     with runtime.step("press", _TARGET, _LOCATOR, args, secret=True) as record:
         record.sensitive = True
         record.set_arguments(args, secret=secret)
@@ -58,6 +60,8 @@ def keys(text: str, *, secret: bool = False) -> None:
 
     segments = parse_keys(text)
     args = {"keys": text}
+    if secret:
+        hidden_text.hide_key_segments(text)
     with runtime.step("keys", _TARGET, _LOCATOR, args, secret=True) as record:
         record.sensitive = True
         record.set_arguments(args, secret=secret)
@@ -69,6 +73,8 @@ def type(text: str, *, secret: bool = False) -> None:
     """Type text into the foreground window."""
     __tracebackhide__ = True
     args = {"text": text}
+    if secret:
+        hidden_text.hide(text)
     with runtime.step("type", _TARGET, _LOCATOR, args, secret=True) as record:
         record.sensitive = True
         record.set_arguments(args, secret=secret)

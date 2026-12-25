@@ -320,6 +320,25 @@ summary {
     display: flex;
     flex-direction: column;
 }
+body.low .toolbar {
+    gap: 5px 6px;
+    padding: 5px 10px;
+}
+body.low .toolbar .search-box {
+    flex: 1 1 200px;
+    margin: 0;
+}
+body.low #tree-pane {
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+body.low #tree-pane > .pane-heading {
+    display: none;
+}
+body.low #app-closed {
+    margin-top: 6px;
+}
 .search-box {
     display: flex;
     align-items: center;
@@ -955,6 +974,24 @@ pre {
     }
 }
 
+#app-closed {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 7px;
+    margin: 0 10px 6px;
+    font-size: 12px;
+}
+#app-closed .codicon {
+    color: var(--muted);
+}
+#app-closed-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+#start-app {
+    padding: 2px 9px;
+}
 #tree-stage {
     position: relative;
     display: flex;

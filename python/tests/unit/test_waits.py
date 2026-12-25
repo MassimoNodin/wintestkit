@@ -436,3 +436,49 @@ def test_a_state_that_resembles_nothing_gets_the_list() -> None:
         InvalidStateError, match=r"Use one of the states below\.\nDetails: .*stable"
     ):
         element_state_ok(FakeElement("Button"), "purple")  # type: ignore[arg-type]
+
+
+# -- when waiting longer can't help ----------------------------------------------------------------
+
+
+def settled(headline: str = "has ended") -> ElementNotFoundError:
+    return ElementNotFoundError(
+        Diagnostic("not_found", "gone", "x", "W", 0, headline=headline, settled_after=2.0)
+    )
+
+
+def test_a_reason_that_waiting_cannot_mend_ends_the_wait_early(fake_time: FakeTime) -> None:
+    def fail() -> None:
+        raise settled()
+
+    with pytest.raises(ElementNotFoundError, match=r"waited 2\.\ds") as caught:
+        wait_until(fail, 30, description="x to exist")
+    assert 2.0 <= fake_time.now < 2.5
+    assert caught.value.waited == fake_time.now
+
+
+def test_only_the_same_reason_over_the_whole_time_counts(fake_time: FakeTime) -> None:
+    def fail() -> None:
+        raise settled(f"reason {int(fake_time.now)}") if fake_time.now % 3 < 2.9 else not_found()
+
+    with pytest.raises(ElementNotFoundError, match=r"waited 10\.0s"):
+        wait_until(fail, 10, description="x to exist")
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ("detached", "Main.save is still there after 1 s."),
+        ("hidden", "Main.save is still visible after 1 s."),
+        ("enabled", "Main.save isn't enabled after 1 s."),
+        ("attached", "Main.save didn't appear within 1 s."),
+    ],
+)
+def test_the_wait_for_a_state_says_what_did_not_happen(
+    fake_time: FakeTime, state: Any, expected: str
+) -> None:
+    with pytest.raises(WaitTimeoutError) as caught:
+        wait_until(
+            lambda: None, 1, description=f'Main.save Button[AutomationId="Save"] to be {state}'
+        )
+    assert str(caught.value).startswith(expected)

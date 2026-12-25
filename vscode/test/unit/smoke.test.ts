@@ -122,6 +122,7 @@ vi.mock("../../src/statusBar", () => ({
   },
 }));
 vi.mock("../../src/projects", () => ({
+  currentProject: (projects: { all: unknown[] }) => projects.all[0],
   Projects: class {
     all = [{ root: mocks.folder.uri, name: mocks.folder.name }];
     projectFor(uri?: vscode.Uri) {
@@ -359,8 +360,8 @@ describe("extension scaffold", () => {
     ).toEqual(
       manifest.contributes.commands
         .map((command: { command: string }) => command.command)
-        // The last two are registered but not offered: nothing in the extension leads to them yet.
-        .concat("wintestkit.launchAppStrict", "testing.clearTestResults", ...hidden)
+        // A link in a pop-up runs noticeAction. The last two are registered but not offered: nothing in the extension leads to them yet.
+        .concat("wintestkit.launchAppStrict", "testing.clearTestResults", "wintestkit.noticeAction", ...hidden)
         .sort(),
     );
     expect(mocks.registerWebviewViewProvider).toHaveBeenCalledWith(

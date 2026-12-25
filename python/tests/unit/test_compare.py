@@ -42,7 +42,9 @@ def test_compare_categories_and_json(tmp_path: Path, capsys):
     baseline.write_text(json.dumps(before), encoding="utf-8")
     candidate.write_text(json.dumps(after), encoding="utf-8")
     assert main(["compare", str(baseline), str(candidate), "--baseline-uia", "--json"]) == 1
-    result = json.loads(capsys.readouterr().out)
+    document = json.loads(capsys.readouterr().out)
+    assert (document["command"], document["status"]) == ("compare", "ok")
+    result = document["results"]
     assert result["summary"] == {
         "regressions": 1,
         "fixes": 2,
@@ -55,6 +57,7 @@ def test_compare_categories_and_json(tmp_path: Path, capsys):
     assert result["regressions"][0]["failure"] == {"type": "RuntimeError", "message": "broken"}
     assert result["durations"]["total"]["slowdown"]
     assert next(t for t in result["durations"]["tests"] if t["id"] == "regression")["slowdown"]
+    assert main(["compare", str(baseline), str(baseline), "--json"]) == 0
     assert main(["compare", str(baseline), str(candidate)]) == 1
     assert "expected under uia" not in capsys.readouterr().out
 

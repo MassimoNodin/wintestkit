@@ -8,6 +8,8 @@ dynamic = ["version"]
 description = "Optional Windows WPF inspector payload for WinTestKit"
 readme = "README.md"
 requires-python = ">=3.12"
+# The controller refuses an inspector of another version, so pip has to notice one.
+dependencies = ["wintestkit==0.4.0rc6"]
 
 [tool.hatch.version]
 path = "src/wintestkit_inspector/__init__.py"

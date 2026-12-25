@@ -1484,3 +1484,9 @@ dev = [
 [[package]]
 name = "wintestkit-inspector"
 source = { directory = "../inspector-payload" }
+dependencies = [
+    { name = "wintestkit" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "wintestkit", specifier = "==0.4.0rc6" }]

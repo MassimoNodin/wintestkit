@@ -4,10 +4,11 @@ import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
 import { plainFailure } from "../plainFailure";
-import type { Projects } from "../projects";
+import { currentProject, type Projects } from "../projects";
 import type { Enablement } from "../enablement";
 import type { Reports } from "../report";
 import { describeInterpreter, onDidChangeInterpreter } from "../python";
+import { useInterpreter } from "../setup/venv";
 import { chooseWorkspaceFolder, initializeProject } from "../init";
 import { setupProblem } from "../setup/problem";
 import type { SetupMonitor } from "../setup/monitor";
@@ -52,6 +53,7 @@ const TILES = new Set<string>([
   "enable",
   "saveDiagnostics",
   "installPackage",
+  "createVenv",
   "updateExtension",
   "initProject",
   "recheck",
@@ -59,6 +61,7 @@ const TILES = new Set<string>([
   "appMenu",
   "pythonMenu",
   "packageSource",
+  "project",
 ]);
 const TOUR = new Set<string>(TOUR_ACTIONS);
 
@@ -162,10 +165,42 @@ export class TestAppView implements vscode.Disposable {
     await this.run("app");
   }
   private currentProject() {
-    const active = vscode.window.activeTextEditor?.document.uri;
-    return (active && this.projects.projectFor(active)) || this.projects.all[0];
+    return currentProject(this.projects);
   }
   async model(): Promise<TestAppModel> {
+    const model = await this.projectModel();
+    // One project needs no name: everything in the sidebar is about it.
+    const project = this.projects.all.length > 1 ? this.currentProject() : undefined;
+    return project
+      ? { ...model, project: { name: project.name, path: project.root.fsPath, pinned: !!this.projects.pinned } }
+      : model;
+  }
+  /** With several projects in the workspace: stay on one of them, or follow the open file. */
+  private async pickProject(): Promise<void> {
+    const pinned = this.projects.pinned?.root.toString();
+    const follow: vscode.QuickPickItem & { project?: Project } = {
+      label: "$(file-code)" + ICON_GAP + "Follow the open file",
+      description: pinned ? undefined : "current",
+      detail: "Shows the project of the file in the editor",
+    };
+    const choice = await vscode.window.showQuickPick(
+      [
+        follow,
+        { label: "Always show", kind: vscode.QuickPickItemKind.Separator },
+        ...this.projects.all.map((project) => ({
+          label: "$(folder)" + ICON_GAP + project.name,
+          description:
+            vscode.workspace.asRelativePath(project.root, false) + (project.root.toString() === pinned ? " (current)" : ""),
+          project,
+        })),
+      ],
+      { title: "Project", placeHolder: "Which project should WinTestKit show?" },
+    );
+    if (!choice) return;
+    await this.projects.pin(choice.project);
+    await this.status.refresh();
+  }
+  private async projectModel(): Promise<TestAppModel> {
     if (this.enablement && !this.enablement.enabled) return buildTestAppModel({ enabled: false, trusted: true });
     const project = this.currentProject();
     if (this.setup?.configurationProblem) return buildTestAppModel({ trusted: true, configurationProblem: this.setup.configurationProblem });
@@ -290,11 +325,13 @@ export class TestAppView implements vscode.Disposable {
     const health = this.setup?.health;
     const installer = this.setup?.installer;
     if (!health || health.interpreter.state !== "ok") return undefined;
-    if (installer?.busy) return { state: "busy", text: "Installing wintestkit…" };
+    if (installer?.busy) return { state: "busy", text: installer.creatingVenv ? "Creating .venv…" : "Installing wintestkit…" };
     const problem = setupProblem(health, this.setup?.interpreterName);
     // A failed install says so only while the package is still not usable: another Python may be fine.
     if (problem && installer?.error)
-      return { state: "error", text: "Install failed", tooltip: installer.error, action: { id: "installPackage", label: "Try again" } };
+      return installer.creatingVenv
+        ? { state: "error", text: ".venv couldn't be created", tooltip: installer.error, action: { id: "createVenv", label: "Try again" } }
+        : { state: "error", text: "Install failed", tooltip: installer.error, action: { id: "installPackage", label: "Try again" } };
     // A version only the server can tell apart is still the package's problem, fixed here like the others.
     const project = this.currentProject();
     const shown = problem ?? (project ? this.servers.problem(project) : undefined);
@@ -303,6 +340,10 @@ export class TestAppView implements vscode.Disposable {
       text: shown.title,
       tooltip: shown.message,
       action: { id: shown.actions[0].command, label: shown.actions[0].label },
+      // The tile itself chooses another Python; any other second way needs a button here.
+      ...(shown.actions[1] && shown.actions[1].command !== "interpreter"
+        ? { other: { id: shown.actions[1].command, label: shown.actions[1].label } }
+        : {}),
     };
     return { state: "ok", text: "wintestkit " + (health.package.version ?? "installed") };
   }
@@ -351,6 +392,8 @@ export class TestAppView implements vscode.Disposable {
       switch (id) {
         case "app":
           return await this.pickApp();
+        case "project":
+          return await this.pickProject();
         case "companions":
           return await this.pickCompanions();
         case "mode":
@@ -395,6 +438,8 @@ export class TestAppView implements vscode.Disposable {
           return;
         case "installPackage":
           return await this.installPackage();
+        case "createVenv":
+          return await this.createVenv();
         case "updateExtension":
           return void (await vscode.commands.executeCommand("wintestkit.updateExtension"));
         case "dismissRun":
@@ -418,17 +463,33 @@ export class TestAppView implements vscode.Disposable {
       await plainFailure(verb ? `Couldn't ${verb} ${name}. Check the details and try again.` : "Couldn't complete that setup action. Try again.", error, this.log);
     }
   }
-  /** Installs or updates wintestkit in the selected interpreter, then looks again. */
-  async installPackage(target?: vscode.Uri, upgrade = false): Promise<void> {
+  /** Gives the project a `.venv` of its own, selects it and installs wintestkit into it. */
+  async createVenv(target?: vscode.Uri): Promise<void> {
     const setup = this.setup;
     const folder = target ?? this.interpreterFolder();
     if (!setup || !folder) return;
     const python = await describeInterpreter(folder);
     if (!python) return;
-    const done = await setup.installer.install(folder, python.path, upgrade || setup.health?.package.issue?.kind === "older");
+    const created = await setup.installer.createVenv(folder, python.path);
+    if (created) {
+      await useInterpreter(folder, created);
+      await this.installPackage(folder, true, created);
+    } else if (setup.installer.error)
+      void vscode.window
+        .showErrorMessage("The .venv couldn't be created: " + setup.installer.error, "Try again", "Show Output")
+        .then((choice) => choice === "Try again" ? this.createVenv(folder) : choice === "Show Output" ? vscode.commands.executeCommand("wintestkit.showOutput") : undefined);
+  }
+  /** Installs or updates wintestkit in the selected interpreter (or in `python`), then looks again. */
+  async installPackage(target?: vscode.Uri, upgrade = false, python?: string): Promise<void> {
+    const setup = this.setup;
+    const folder = target ?? this.interpreterFolder();
+    if (!setup || !folder) return;
+    const executable = python ?? (await describeInterpreter(folder))?.path;
+    if (!executable) return;
+    const done = await setup.installer.install(folder, executable, upgrade || setup.health?.package.issue?.kind === "older");
     if (done) {
       try {
-        await this.servers.restartUsingInterpreter(python.path);
+        await this.servers.restartUsingInterpreter(executable);
       } finally {
         await setup.check();
       }
@@ -459,6 +520,8 @@ export class TestAppView implements vscode.Disposable {
           return await this.pickInterpreter();
         case "installPackage":
           return await this.installPackage();
+        case "createVenv":
+          return await this.createVenv();
         case "recheck":
           return await setup.check();
         case "showDetails":

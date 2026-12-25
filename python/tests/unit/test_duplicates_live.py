@@ -515,3 +515,48 @@ def test_stopping_mid_collection_keeps_verified_groups(managed, monkeypatch):
     assert result.completeness["pendingBindings"] > 0 or any(
         e["reason"] == "partial" for e in result.exclusions
     )
+
+
+def _live_text(project: Any, capsys: Any, *options: str) -> list[str]:
+    from wintestkit.cli import main
+
+    capsys.readouterr()
+    assert main(["--root", str(project.root), "duplicates", "--live", *options]) == 0
+    return capsys.readouterr().out.splitlines()
+
+
+def test_the_text_says_what_was_compared_and_what_was_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    pages = """
+from wintestkit import Page, Element, Window
+class Home(Page):
+    window = Window("Name", "Orders")
+    save = Element("AutomationId", "saveButton")
+    twice = Element("Name", "Twice")
+class Settings(Page):
+    window = Window("Name", "Other")
+    ok = Element("Name", "OK")
+"""
+    from fakes import FakeElement
+
+    project = build_project(tmp_path, monkeypatch, pages)
+    other = FakeElement("Window", "Other", children=[FakeElement("Button", "OK")])
+    other.native_window_handle = 900
+    project.app.windows = [*project.app.windows[:1], other]
+    lines = _live_text(project, capsys)
+    assert lines == [
+        'No duplicates among the 2 elements in "Orders".',
+        "2 elements weren't compared because their window wasn't searched; use --window \"Other\".",
+        "1 element wasn't compared because it matches more than one control.",
+        "--json lists them.",
+    ]
+    result = find_live_duplicates(project.app, project.coverage())
+    assert {item.get("window") for item in result.exclusions} == {"Other", None}
+    runtime.reset()
+
+
+def test_the_text_counts_overlaps(project: Any, capsys: Any) -> None:
+    lines = _live_text(project, capsys)
+    assert any(line.startswith("Duplicate: ") for line in lines)
+    assert any(" overlaps among the " in line for line in lines)

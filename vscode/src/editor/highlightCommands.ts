@@ -4,6 +4,7 @@ import { plainFailure } from "../plainFailure";
 import { movedElement, movedMessage } from "./movedElement";
 import { MOVE_RELOCATION_COMMAND } from "./relocationActions";
 import type { Projects } from "../projects";
+import { registerWhenOn } from "../enablement";
 import { normalizedPath } from "../projects";
 import { pageCheckTimeoutMs } from "./checkTimeout";
 import type { DiscoveryStore, LocatedElement } from "../discovery/store";
@@ -17,7 +18,7 @@ import type {
 import { ServerManager, type Project } from "../server/serverManager";
 import { RpcError } from "../server/jsonrpc";
 import { pageCheckProgress, summarizeChecks } from "./checkStatus";
-import { showCheckResults } from "./checkResults";
+import { MOST_MATCHES, showCheckResults } from "./checkResults";
 import { CheckResultsStore } from "./decorations";
 import { formatDiagnostic, shortElement } from "./diagnostics";
 import type { ActionStatus } from "./lensModel";
@@ -118,15 +119,18 @@ export class HighlightCommands implements vscode.Disposable {
     private readonly preferences: Preferences,
   ) {
     this.subscriptions = [
-      vscode.commands.registerCommand(
+      registerWhenOn(
+        projects,
         "wintestkit.highlightElement",
         (target?: ElementTarget) => this.safe(() => this.highlight(target), `Couldn't highlight ${this.target(target)?.qualname ?? "the page element"}. Try again.`),
       ),
-      vscode.commands.registerCommand(
+      registerWhenOn(
+        projects,
         "wintestkit.checkElement",
         (target?: ElementTarget) => this.safe(() => this.checkElement(target), `Couldn't check ${this.target(target)?.qualname ?? "the page element"}. Try again.`),
       ),
-      vscode.commands.registerCommand(
+      registerWhenOn(
+        projects,
         "wintestkit.checkPage",
         (target?: PageTarget) => this.safe(() => this.checkPage(target), `Couldn't check ${target?.page ?? "the page"}. Try again.`),
       ),
@@ -445,7 +449,11 @@ export class HighlightCommands implements vscode.Disposable {
                 editor.selection = new vscode.Selection(position, position);
                 editor.revealRange(new vscode.Range(position, position), vscode.TextEditorRevealType.InCenter);
               }
-            });
+            }, (item) => this.request<ElementCheckResult>(project, "element.check", {
+              file: target.file,
+              qualname: item.qualname,
+              maxMatches: MOST_MATCHES,
+            }));
           }
         }
       }

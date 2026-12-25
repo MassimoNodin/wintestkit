@@ -70,7 +70,7 @@ vi.mock("vscode", () => ({
   },
 }));
 
-import { Reports } from "../../src/report";
+import { Reports, runOutcome } from "../../src/report";
 
 const TEMPLATE =
   '<html><head></head><body><script type="application/json" id="wtk-data">__WTK_DATA__</script></body></html>';
@@ -413,6 +413,16 @@ describe("report panel", () => {
     expect(items[1].label).toContain("$(error)");
     expect(items[0].detail).toBe("project");
     expect(mocks.panel?.webview.html).toContain('"id":"t.py::first"');
+  });
+
+  it.each([
+    [{ failed: 0, passed: 0, skipped: 2 }, "circle-slash", "2 skipped"],
+    [{ failed: 0, passed: 0, unreadable: 1 }, "error", "Couldn't start: 1 file couldn't be imported"],
+    [{ failed: 0, passed: 3, skipped: 1, unreadable: 2 }, "error", "2 files couldn't be imported · 3 passed · 1 skipped"],
+    [{ failed: 0, passed: 3, skipped: 1 }, "pass", "3 passed · 1 skipped"],
+    [{}, "circle-slash", "No test ran"],
+  ] as const)("gives the tick only to a run in which a test passed: %o", (counts, icon, text) => {
+    expect(runOutcome([{ label: "p", dir: "d", ...counts }])).toEqual({ icon, text });
   });
 
   it("says so when no earlier run is stored", async () => {

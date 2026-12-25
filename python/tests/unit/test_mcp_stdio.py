@@ -110,7 +110,7 @@ def test_stdio_static_permissions_and_eof(tmp_path: Path) -> None:
                 ("coverage", {}),
                 ("run_flow", {"target": "poison", "arguments": {}}),
                 ("find_controls", {"name": "x"}),
-                ("get_control_properties", {"ref": "invalid"}),
+                ("get_control_properties", {"control": "invalid"}),
                 ("list_open_pages", {}),
             ),
             10,

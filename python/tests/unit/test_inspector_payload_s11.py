@@ -82,6 +82,22 @@ def test_missing_manifest(tree):
         payload.load_payload()
 
 
+def test_an_inspector_of_another_version_names_both_and_the_command(tree, tmp_path, monkeypatch):
+    from wintestkit.config import load_config
+    from wintestkit.doctor import _check_inspector  # pyright: ignore[reportPrivateUsage]
+
+    tree.manifest["inspectorVersion"] = "0.3.0rc9"
+    tree.write()
+    title = f"The inspector is version 0.3.0rc9, but WinTestKit is {__version__}."
+    step = f'Run pip install "wintestkit[inspector]=={__version__}".'
+    with pytest.raises(InspectorUnavailableError) as raised:
+        payload.load_payload()
+    assert raised.value.code == "payloadMismatch"
+    assert str(raised.value) == f"{title} {step}"
+    check = _check_inspector(load_config(tmp_path))
+    assert (check.status, check.detail, check.hint) == ("warn", title, step)
+
+
 @pytest.mark.parametrize("change", ["unknown", "malformed", "version", "traversal", "absolute"])
 def test_invalid_manifest(tree, change):
     if change == "unknown":

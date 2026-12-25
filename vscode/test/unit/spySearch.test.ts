@@ -10,6 +10,8 @@ const label = { nodeId: "label", source: "uia", hasChildren: false, info: info("
 describe("the Spy's search of the whole app", () => {
   let dom: JSDOM;
   let posts: Post[];
+  let resized = () => {};
+  const low = { matches: false, addEventListener: (_event: string, listener: () => void) => { resized = listener; } };
   const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => dom.window.document.getElementById(id) as T;
   const type = (text: string) => {
@@ -22,7 +24,7 @@ describe("the Spy's search of the whole app", () => {
   beforeEach(() => {
     posts = [];
     dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "spy-view"), { runScripts: "outside-only" });
-    Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: Post) => posts.push(message), getState: () => undefined, setState: () => undefined }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
+    Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: Post) => posts.push(message), getState: () => undefined, setState: () => undefined }), matchMedia: (query: string) => query.includes("max-height") ? low : ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
     dom.window.eval(readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8"));
     send({ type: "state", hasProject: true, appRunning: true, appPids: [42], targetName: "Orders", picking: false, showOtherApps: false });
     send({ type: "roots", nodes: [{ nodeId: "window", source: "wpf", hasChildren: true, info: info("Window", "Orders") }] });
@@ -36,6 +38,39 @@ describe("the Spy's search of the whole app", () => {
     expect($("search-more").textContent).toBe("Search the whole app for “orders”");
     $("search-more").click();
     expect(searches()).toEqual([{ type: "searchApp", text: "orders" }]);
+  });
+  it("moves up beside the buttons in a low panel, with the count, and back", () => {
+    const place = () => [$("search").closest(".toolbar") !== null, $("object-count").closest(".toolbar") !== null];
+    expect(place()).toEqual([false, false]);
+    const order = [...$("tree-pane").children].map((child) => child.id || child.className);
+    type("ord");
+    $("search").focus();
+    low.matches = true;
+    resized();
+    expect(place()).toEqual([true, true]);
+    expect(dom.window.document.body.classList.contains("low")).toBe(true);
+    expect(dom.window.document.activeElement?.id).toBe("search");
+    expect($<HTMLInputElement>("search").value).toBe("ord");
+    low.matches = false;
+    resized();
+    expect(place()).toEqual([false, false]);
+    expect([...$("tree-pane").children].map((child) => child.id || child.className)).toEqual(order);
+  });
+  it("says that the app is closed above the windows of other apps, and starts it", () => {
+    const state = (more: object) => send({ type: "state", hasProject: true, appRunning: false, appName: "Orders", appLaunchable: true, targetName: "Orders", picking: false, showOtherApps: true, ...more });
+    expect($("app-closed").hidden).toBe(true);
+    state({});
+    expect($("app-closed").hidden).toBe(false);
+    expect($("app-closed-text").textContent).toBe("Orders isn't running. These are other apps.");
+    $("start-app").click();
+    expect(posts.at(-1)).toEqual({ type: "startApp" });
+    expect($<HTMLButtonElement>("start-app").disabled).toBe(true);
+    state({ appLaunchable: false });
+    expect($("start-app").hidden).toBe(true);
+    state({ appRunning: true });
+    expect($("app-closed").hidden).toBe(true);
+    state({ showOtherApps: false });
+    expect($("app-closed").hidden).toBe(true);
   });
   it("is the way on when no loaded row matches", () => {
     type("save");
