@@ -8,6 +8,7 @@ import { isStarterAppPath } from "../setup/health";
 import { inspectorUse, type InspectorUse } from "../inspectorUse";
 import type { ApplicationState, StartStage } from "../statusBar";
 import type { ConfigurationProblem } from "./files";
+import type { FoundProject, FoundWorkspace } from "./welcome";
 
 export type Tone = "ok" | "busy" | "warn" | "error" | "idle";
 
@@ -113,13 +114,41 @@ export interface Tile {
   tooltip?: string;
 }
 
+/** What WinTestKit is, what turning it on does, and the projects in the open folders. */
+export interface Welcome {
+  title: string;
+  text: string;
+  /** Under the Enable button: what it does and what it leaves alone. */
+  note: string;
+  workspace: {
+    title: string;
+    /** The folders are still being read. */
+    reading?: boolean;
+    cards: WelcomeCard[];
+  };
+  features: { title: string; items: { codicon: string; title: string; text: string }[] };
+}
+
+/** A project, or what to know when there is none. */
+export interface WelcomeCard {
+  title: string;
+  /** Where the project is, unless its name already says so. */
+  folder?: string;
+  text: string;
+  /** The app's icon (a PNG data URI), shown instead of the codicon when known. */
+  icon?: string;
+  codicon: string;
+  /** How many files the project has of each kind; the kinds it has none of are left out. */
+  counts: { codicon: string; text: string }[];
+}
+
 export interface TestAppModel {
   kind: "disabled" | "blocked" | "empty" | "untrusted" | "app";
   /** The project everything below is about, when the workspace has more than one; `pinned` when the user chose it. */
   project?: { name: string; path: string; pinned: boolean };
   status: { label: string; tone: Tone };
-  /** Lines above the tiles while WinTestKit is off: what it is and what turning it on does. */
-  intro?: string[];
+  /** The page while WinTestKit is off, around its Enable button. */
+  welcome?: Welcome;
   tiles: Tile[];
   message?: {
     tone: Tone;
@@ -231,8 +260,11 @@ export interface TestAppInput {
   tour?: TourView;
   /** What is wrong, for the setup box while the checklist is not shown. */
   issue?: SetupIssue;
-  /** False until the user enables WinTestKit for this workspace; then the view is one button. */
+  /** False until the user enables WinTestKit for this workspace; then the view is what it is, one button and the projects found. */
   enabled?: boolean;
+  /** While it is off: what the open folders hold (undefined while they are read), and the apps' icons by `appSource`. */
+  found?: FoundWorkspace;
+  projectIcons?: Record<string, string | undefined>;
   project?: { name: string };
   trusted: boolean;
   /** Flat settings as read from the project's configuration files. */
@@ -435,15 +467,71 @@ function initializing(tour: TourView): TourView {
   return { ...tour, checklist: { ...tour.checklist, rows } };
 }
 
+const files = (count: number, kind: string) => `${count} ${kind} ${count === 1 ? "file" : "files"}`;
+
+function projectCard(project: FoundProject, icons: Record<string, string | undefined>): WelcomeCard {
+  return {
+    title: project.name,
+    folder: project.folder,
+    text: project.invalid
+      ? "Its settings file has a mistake in it"
+      : project.app
+        ? `Tests ${project.app}`
+        : "No app chosen yet",
+    icon: project.appSource && icons[project.appSource],
+    codicon: project.invalid ? "warning" : "window",
+    counts: [
+      { count: project.pages, kind: "page", codicon: "list-tree" },
+      { count: project.flows, kind: "flow", codicon: "run-all" },
+      { count: project.tests, kind: "test", codicon: "beaker" },
+    ]
+      .filter(({ count }) => count)
+      .map(({ count, kind, codicon }) => ({ codicon, text: files(count, kind) })),
+  };
+}
+
+/** The card that stands in for the projects when the open folders have none. */
+function noProjectCard(folders: string[]): WelcomeCard {
+  if (!folders.length)
+    return { title: "No folder is open", text: "Open the folder for your tests first.", codicon: "folder-opened", counts: [] };
+  return {
+    title: folders.length === 1 ? folders[0] : `${folders.length} folders`,
+    text: folders.length === 1
+      ? "No UI tests here yet. The setup creates the first one."
+      : "No UI tests here yet. The setup creates the first one in the folder you choose.",
+    codicon: "folder",
+    counts: [],
+  };
+}
+
+function welcome(found: FoundWorkspace | undefined, icons: Record<string, string | undefined> = {}): Welcome {
+  const projects = found?.projects ?? [];
+  return {
+    title: "WinTestKit",
+    text: "UI tests for Windows desktop apps, written in Python.",
+    note: "This checks your Python and starts WinTestKit's server. It installs nothing and changes no files. You can turn it off again in the \u22ef menu above.",
+    workspace: {
+      title: projects.length > 1 ? `${projects.length} projects in this workspace` : "In this workspace",
+      ...(found ? {} : { reading: true }),
+      cards: !found ? [] : projects.length ? projects.map((project) => projectCard(project, icons)) : [noProjectCard(found.folders)],
+    },
+    features: {
+      title: "What you can do with it",
+      items: [
+        { codicon: "inspect", title: "Spy", text: "Point at a control to see its properties and use it in a test." },
+        { codicon: "list-tree", title: "Pages and flows", text: "Describe a window once and use it in every test." },
+        { codicon: "beaker", title: "Runs and reports", text: "Run from the Testing tab and see a picture of every action." },
+      ],
+    },
+  };
+}
+
 export function buildTestAppModel(input: TestAppInput): TestAppModel {
   if (input.enabled === false)
     return {
       kind: "disabled",
       status: { label: "Off", tone: "idle" },
-      intro: [
-        "WinTestKit runs UI tests of Windows desktop apps, written in Python.",
-        "Enabling it checks your Python and starts WinTestKit's server for this folder. It installs nothing and changes no files. You can turn it off again in the \u22ef menu above.",
-      ],
+      welcome: welcome(input.found, input.projectIcons),
       tiles: [
         {
           id: "enable",

@@ -115,14 +115,118 @@ p {
     white-space: nowrap;
 }
 /* While WinTestKit is off: what it is and what the button below does. */
-.intro {
+/* The page while WinTestKit is off: what it is, the button that turns it on, and the projects in the open folders. */
+.welcome {
     display: grid;
-    gap: 6px;
-    padding: 12px 12px 2px;
+    gap: 12px;
+    padding: 16px 12px;
     line-height: 1.45;
 }
-.intro p + p {
+.welcome-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.welcome-logo {
+    flex-shrink: 0;
+    width: 48px;
+    height: 50px;
+}
+.welcome-intro {
+    min-width: 0;
+}
+.welcome h1,
+.welcome h2,
+.welcome p {
+    margin: 0;
+}
+.welcome h1 {
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.3;
+}
+.welcome h2 {
+    font-size: 12px;
+    font-weight: 600;
+}
+.welcome-intro p,
+.welcome-note,
+.welcome-text,
+.welcome-folder,
+.welcome-reading,
+.welcome-counts {
     color: var(--muted);
+}
+.welcome-note,
+.welcome-text,
+.welcome-folder,
+.welcome-reading,
+.welcome-counts {
+    font-size: 12px;
+}
+.welcome-enable {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 6px 12px;
+    border: 1px solid var(--vscode-button-border, transparent);
+    border-radius: 4px;
+    font: inherit;
+    font-weight: 600;
+    color: var(--vscode-button-foreground, #fff);
+    background: var(--vscode-button-background, #0078d4);
+    cursor: pointer;
+}
+.welcome-enable:hover {
+    background: var(--vscode-button-hoverBackground, #026ec1);
+}
+.welcome-enable:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: 2px;
+}
+.welcome-section {
+    display: grid;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+}
+.welcome-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--surface);
+}
+.welcome-folder {
+    overflow-wrap: anywhere;
+}
+.welcome-counts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+    gap: 2px 4px;
+    margin-top: 4px;
+}
+.welcome-count,
+.welcome-reading {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+.welcome-count .codicon {
+    font-size: 14px;
+}
+.welcome-feature {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+}
+.welcome-name {
+    font-weight: 600;
 }
 #tiles {
     display: grid;

@@ -507,6 +507,99 @@
     return row;
   };
 
+  /** The logo of `activity.svg` in its own blues. Its K has the text's colour, so it shows on any theme. */
+  const LOGO = [
+    ["#0a9ffa", "M657.9 192.5 993 377.4 876.9 443.5 795.1 398.3 572.5 524.9 401.1 430.3 623.7 303.7 541.8 258.5Z"],
+    ["#0057ec", "M223 407 328 463 328 697 223 824Z"],
+    ["#004ad5", "M223 824 413 588 414 760 315 876Z"],
+    ["#0039b7", "M315 876 414 760 414 792 345 892Z"],
+    ["#006bf9", "M493 552 601 607 601 1030 493 973 493 749Z"],
+    ["#0085fe", "M413 588 421 591 493 749 493 973 484 968 414 792Z"],
+    ["#0043d6", "M493 749 601 948 601 1030 493 973Z"],
+    ["currentColor", "M763 775 871 682 1031 790 1031 822 904 893Z"],
+    ["currentColor", "M763 672 893 477 1032 403 1032 521 775 779 763 775Z"],
+    ["currentColor", "M656 609 763 551 763 972 656 1031Z"],
+  ];
+  const logo = () => {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "welcome-logo");
+    svg.setAttribute("viewBox", "213 182 830 859");
+    svg.setAttribute("aria-hidden", "true");
+    for (const [fill, d] of LOGO) {
+      const path = document.createElementNS(ns, "path");
+      path.setAttribute("fill", fill);
+      path.setAttribute("d", d);
+      svg.append(path);
+    }
+    return svg;
+  };
+  /** An icon on a soft square, or a picture (the app's icon) in a frame. */
+  const badge = (name, picture) => {
+    const node = el("span", "tile-icon");
+    if (picture && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(picture)) {
+      const image = el("img");
+      image.alt = "";
+      image.src = picture;
+      node.classList.add("has-image");
+      node.append(image);
+    } else node.append(codicon(name));
+    return node;
+  };
+  const welcomeCard = (spec) => {
+    const card = el("div", "welcome-card");
+    const text = el("div", "tile-text");
+    text.append(el("span", "tile-title", spec.title));
+    if (spec.folder) text.append(el("span", "welcome-folder", spec.folder));
+    text.append(el("span", "welcome-text", spec.text));
+    if (spec.counts.length) {
+      const counts = el("div", "welcome-counts");
+      for (const count of spec.counts) {
+        const item = el("span", "welcome-count");
+        item.append(codicon(count.codicon), el("span", "", count.text));
+        counts.append(item);
+      }
+      text.append(counts);
+    }
+    card.append(badge(spec.codicon, spec.icon), text);
+    return card;
+  };
+  /** The page while WinTestKit is off: what it is, the button that turns it on, and the projects in the open folders. */
+  const welcome = (spec, enable) => {
+    const page = el("div", "welcome");
+    const head = el("div", "welcome-head");
+    const intro = el("div", "welcome-intro");
+    intro.append(el("h1", "", spec.title), el("p", "", spec.text));
+    head.append(logo(), intro);
+    const button = el("button", "welcome-enable");
+    button.dataset.area = enable.id;
+    button.title = enable.tooltip;
+    button.append(codicon(enable.codicon), el("span", "", enable.title));
+    button.addEventListener("click", () => press(enable.id));
+    page.append(head, button, el("p", "welcome-note", spec.note));
+
+    const workspace = el("section", "welcome-section");
+    workspace.append(el("h2", "", spec.workspace.title));
+    if (spec.workspace.reading) {
+      const reading = el("p", "welcome-reading");
+      reading.append(codicon("loading codicon-modifier-spin"), el("span", "", "Looking for projects\u2026"));
+      workspace.append(reading);
+    }
+    for (const card of spec.workspace.cards) workspace.append(welcomeCard(card));
+
+    const features = el("section", "welcome-section");
+    features.append(el("h2", "", spec.features.title));
+    for (const feature of spec.features.items) {
+      const row = el("div", "welcome-feature");
+      const text = el("div", "tile-text");
+      text.append(el("span", "welcome-name", feature.title), el("span", "welcome-text", feature.text));
+      row.append(badge(feature.codicon), text);
+      features.append(row);
+    }
+    page.append(workspace, features);
+    return page;
+  };
+
   const drawFolder = () => {
     const label = isFolded() ? "Unfold Test Target" : "Fold Test Target";
     folder.title = label;
@@ -545,16 +638,12 @@
     drawFolder();
     if (model.project) root.append(projectRow(model.project));
     let grid;
-    if (foldable && isFolded()) root.append(foldedTarget(model.tiles, model.status?.label === "Stopped" ? "Not running" : model.status?.label));
+    if (model.welcome) root.append(welcome(model.welcome, model.tiles[0]));
+    else if (foldable && isFolded()) root.append(foldedTarget(model.tiles, model.status?.label === "Stopped" ? "Not running" : model.status?.label));
     else if (model.tiles.length) {
       grid = el("div");
       grid.id = "tiles";
       if (solo) grid.classList.add("solo");
-      if (model.intro?.length) {
-        const intro = el("div", "intro");
-        for (const line of model.intro) intro.append(el("p", "", line));
-        root.append(intro);
-      }
       for (const spec of model.tiles) grid.append(tileGroup(spec));
       root.append(grid);
     }

@@ -538,9 +538,11 @@ overriding it.
 
 ### Guided setup
 
-WinTestKit does nothing in a workspace until you enable it there. Until then the WinTestKit sidebar says
-what enabling does above a single **Enable for this workspace** button: no projects are read, no server
-starts and no checks run. Pressing it starts the guided setup.
+WinTestKit stays off in a workspace until you enable it there. Until then the WinTestKit sidebar shows what
+WinTestKit is, one **Enable for this workspace** button with what it does, and a card for every project in
+the open folders: its name, its folder, the application it tests with that application's icon, and how many
+page, flow and test files it has. All of that comes from the files in the folders: no server starts, no
+checks run and nothing is changed. Pressing the button starts the guided setup.
 
 The guide is one checklist card in the sidebar, titled **Set up WinTestKit**, with how many of the seven
 steps are done (such as `4 of 7`) on the right. The tiles above it stay as they are: nothing is dimmed or

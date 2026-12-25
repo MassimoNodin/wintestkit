@@ -124,6 +124,7 @@ function client(file: "setup" | "spy", viewport: { width?: number; propertiesVie
         body,
         getElementById: element,
         createElement: () => new Node(),
+        createElementNS: () => new Node(),
         addEventListener: (type: string, listener: (event: unknown) => void) => captures.set(type, [...(captures.get(type) ?? []), listener]),
       },
       window: {
@@ -223,6 +224,34 @@ const withRows = (rows: Record<string, Record<string, unknown>>, extra: Record<s
     ...(extra.checklist as object | undefined),
     rows: checklistTour.checklist.rows.map((row) => (rows[row.step] ? { ...row, ...rows[row.step] } : row)),
   },
+});
+
+describe("the page before WinTestKit is enabled", () => {
+  it("has the logo, one button, the projects and what WinTestKit does", () => {
+    const page = client("setup");
+    const icon = "data:image/png;base64,AA==";
+    const project = { name: "orders", folder: "apps/orders", app: "Orders", appSource: "Orders.exe", pages: 3, flows: 0, tests: 1 };
+    const found = { folders: ["work"], projects: [project, { ...project, name: "stock", appSource: undefined }] };
+    page.send({ type: "model", model: buildTestAppModel({ enabled: false, trusted: true, found, projectIcons: { "Orders.exe": icon } }) });
+    const card = page.element("card");
+    expect(find(card, "welcome-head")[0].children[0].children).toHaveLength(10);
+    const cards = find(card, "welcome-card");
+    expect(cards.map((node) => find(node, "tile-title")[0].textContent)).toEqual(["orders", "stock"]);
+    expect(find(cards[0], "tile-icon")[0].children[0].src).toBe(icon);
+    expect(find(cards[1], "codicon-window")).toHaveLength(1);
+    expect(find(cards[0], "welcome-count").map((node) => node.children[1].textContent)).toEqual(["3 page files", "1 test file"]);
+    expect(find(card, "welcome-feature")).toHaveLength(3);
+    expect(find(card, "tile")).toHaveLength(0);
+    find(card, "welcome-enable")[0].listeners.click();
+    expect(page.posts).toContainEqual({ type: "tile", id: "enable" });
+    expect(page.element("pages").hidden).toBe(true);
+  });
+  it("shows that it is looking while the folders are read", () => {
+    const page = client("setup");
+    page.send({ type: "model", model: buildTestAppModel({ enabled: false, trusted: true }) });
+    expect(find(page.element("card"), "welcome-reading")[0].children[1].textContent).toBe("Looking for projects\u2026");
+    expect(find(page.element("card"), "welcome-card")).toHaveLength(0);
+  });
 });
 
 describe("introduction clients", () => {

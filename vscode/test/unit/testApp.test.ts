@@ -76,6 +76,8 @@ vi.mock("../../src/python", () => ({
 }));
 vi.mock("../../src/setup/venv", () => ({ useInterpreter: mocks.useInterpreter }));
 import { StatusBar } from "../../src/statusBar";
+import * as appIcon from "../../src/settings/appIcon";
+import * as welcome from "../../src/settings/welcome";
 import { describeInterpreter } from "../../src/python";
 import { parseTestAppMessage, TestAppView } from "../../src/settings/testApp";
 import { packageCompatibility } from "../../src/compatibility";
@@ -417,7 +419,7 @@ describe("Test Target tiles", () => {
     const tour = { step: "app" as const, phase: "setup" as const, kind: "attention" as const, title: "x", text: "y", checklist: { title: "x", done: 4, total: 7, rows: [] }, lit: [], panel: false, buttons: [], canBack: false, canNext: false };
     expect(build(launchable, { running: false }, { issue, tour }).message).toBeUndefined();
   });
-  it("is a single Enable button, and nothing else, until the workspace is enabled", () => {
+  it("offers only the Enable button until the workspace is enabled, and says what it does", () => {
     const model = buildTestAppModel({
       enabled: false,
       trusted: true,
@@ -427,12 +429,49 @@ describe("Test Target tiles", () => {
     expect(model.kind).toBe("disabled");
     expect(model.tiles.map((tile) => tile.id)).toEqual(["enable"]);
     expect(model.tiles[0].title).toBe("Enable for this workspace");
-    expect(model.intro?.[0]).toBe("WinTestKit runs UI tests of Windows desktop apps, written in Python.");
-    expect(model.intro?.[1]).toContain("It installs nothing and changes no files.");
+    expect(model.welcome).toMatchObject({ title: "WinTestKit", text: "UI tests for Windows desktop apps, written in Python." });
+    expect(model.welcome?.note).toContain("It installs nothing and changes no files.");
+    expect(model.welcome?.features.items.map((item) => item.title)).toEqual(["Spy", "Pages and flows", "Runs and reports"]);
     expect(model.message).toBeUndefined();
     expect(model.lastRun).toBeUndefined();
     expect(parseTestAppMessage({ type: "tile", id: "enable" })).toEqual({ type: "tile", id: "enable" });
-    expect(build(launchable, { running: false }, { enabled: true }).kind).toBe("app");
+    const on = build(launchable, { running: false }, { enabled: true });
+    expect(on.kind).toBe("app");
+    expect(on.welcome).toBeUndefined();
+  });
+  it("shows the projects in the open folders before it is enabled", () => {
+    const workspace = (found?: Parameters<typeof buildTestAppModel>[0]["found"], projectIcons = {}) =>
+      buildTestAppModel({ enabled: false, trusted: true, found, projectIcons }).welcome!.workspace;
+    expect(workspace()).toEqual({ title: "In this workspace", reading: true, cards: [] });
+    const orders = { name: "orders", app: "Orders", appSource: "C:/Apps/Orders.exe", pages: 12, flows: 1, tests: 0 };
+    expect(workspace({ folders: ["orders"], projects: [orders] }, { "C:/Apps/Orders.exe": "data:image/png;base64,AA==" })).toEqual({
+      title: "In this workspace",
+      cards: [{
+        title: "orders", folder: undefined, text: "Tests Orders", icon: "data:image/png;base64,AA==", codicon: "window",
+        counts: [{ codicon: "list-tree", text: "12 page files" }, { codicon: "run-all", text: "1 flow file" }],
+      }],
+    });
+    const several = workspace({
+      folders: ["work"],
+      projects: [
+        { ...orders, folder: "apps/orders" },
+        { name: "new", folder: "apps/new", pages: 0, flows: 0, tests: 0 },
+        { name: "old", folder: "apps/old", invalid: true, pages: 0, flows: 0, tests: 0 },
+      ],
+    });
+    expect(several.title).toBe("3 projects in this workspace");
+    expect(several.cards.map((card) => [card.folder, card.text, card.codicon])).toEqual([
+      ["apps/orders", "Tests Orders", "window"],
+      ["apps/new", "No app chosen yet", "window"],
+      ["apps/old", "Its settings file has a mistake in it", "warning"],
+    ]);
+  });
+  it("says what the setup does when the open folders have no project", () => {
+    const card = (folders: string[]) =>
+      buildTestAppModel({ enabled: false, trusted: true, found: { folders, projects: [] } }).welcome!.workspace.cards;
+    expect(card(["shop"])).toMatchObject([{ title: "shop", text: "No UI tests here yet. The setup creates the first one." }]);
+    expect(card(["shop", "tools"])).toMatchObject([{ title: "2 folders", text: expect.stringContaining("in the folder you choose") }]);
+    expect(card([])).toMatchObject([{ title: "No folder is open", text: "Open the folder for your tests first." }]);
   });
   it("is the interpreter and the setup box while WinTestKit cannot work and the checklist is not shown", () => {
     const blocker = { title: "The wintestkit package", detail: "It is not installed in C:/py/python.exe" };
@@ -1156,6 +1195,41 @@ function checklistView(setup: Record<string, unknown> = {}, servers: object = {}
   );
   return { view, monitor, root };
 }
+
+describe("the sidebar while WinTestKit is off", () => {
+  it("shows the page at once, fills in the projects, and reads them again only when they may have changed", async () => {
+    const found = { folders: ["shop"], projects: [{ name: "shop", app: "Shop", appSource: "Shop.exe", pages: 1, flows: 0, tests: 2 }] };
+    const read = vi.spyOn(welcome, "readWorkspace").mockResolvedValue(found);
+    const icon = vi.spyOn(appIcon, "executableIcon").mockResolvedValue({ toString: () => "data:image/png;base64,AA==" } as never);
+    const changed = new vscode.EventEmitter<void>();
+    const shown = new vscode.EventEmitter<void>();
+    const postMessage = vi.fn();
+    const view = new TestAppView(
+      { all: [], onDidChange: changed.event } as never,
+      { onDidChangeApplication: () => ({ dispose() {} }) } as never,
+      {} as never, {} as never, undefined, undefined, { enabled: false, onDidChange: () => ({ dispose() {} }) } as never,
+    );
+    view.attach({ visible: true, webview: { postMessage }, onDidChangeVisibility: shown.event, onDidDispose: () => ({ dispose() {} }) } as never);
+    const cards = () => postMessage.mock.lastCall?.[0].model.welcome.workspace;
+    view.handleMessage({ type: "ready" });
+    await vi.waitFor(() => expect(postMessage).toHaveBeenCalled());
+    expect(postMessage.mock.calls[0][0].model.welcome.workspace).toMatchObject({ reading: true, cards: [] });
+    await vi.waitFor(() => expect(cards()).toMatchObject({ cards: [{ title: "shop", icon: "data:image/png;base64,AA==" }] }));
+    expect(icon).toHaveBeenCalledExactlyOnceWith("Shop.exe");
+    view.refresh();
+    view.refresh();
+    expect(read).toHaveBeenCalledOnce();
+    read.mockResolvedValue({ folders: ["shop"], projects: [] });
+    changed.fire();
+    await vi.waitFor(() => expect(cards()).toMatchObject({ cards: [{ title: "shop", codicon: "folder" }] }));
+    expect(read).toHaveBeenCalledTimes(2);
+    shown.fire();
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    view.dispose();
+    read.mockRestore();
+    icon.mockRestore();
+  });
+});
 
 describe("the setup checklist's buttons", () => {
   beforeEach(() => {

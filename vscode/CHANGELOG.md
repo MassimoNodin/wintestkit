@@ -112,7 +112,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 - **The app's console:** an app started from a terminal no longer prints about eleven lines each time WinTestKit connects to it. It needs this version of the `wintestkit-inspector` package.
 - **`wtk` marker:** a wrong `timeout` or `launch` in `@pytest.mark.wtk(...)` says what to write. Before, a wrong timeout ended in a Python traceback.
 - **`wtk flow run`:** the text output no longer ends with advice meant for coding agents.
-- **Before you enable WinTestKit**, the sidebar says what WinTestKit is and what enabling does: it checks your Python and starts the server for this folder, installs nothing and changes no files. Before, there was only a button.
+- **Before you enable WinTestKit**, the sidebar introduces it: what it is, what you can do with it, and what enabling does (it checks your Python and starts the server, installs nothing and changes no files). It also lists the projects in the open folders, each with the app it tests and how many page, flow and test files it has. Before, there was only a button.
 - **Setup: installing WinTestKit** stays on "Checking that it works…" until the checks have looked at the new package. Before, the step showed the Install button again for some seconds, as if the install had failed.
 - **Setup: a missing or old package** shows once, at its step in the checklist. Before, the Python tile above repeated the same text and button.
 - **Setup: the last button** is called **Hide guide**, and "Nothing runs until you launch" goes away once the app runs. Before, it was called Close, right under the Close that closes the app.
