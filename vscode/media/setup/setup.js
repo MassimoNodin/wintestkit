@@ -7,11 +7,18 @@
   const guide = document.getElementById("setup-guide");
   const notices = document.getElementById("target-notices");
   const folder = document.getElementById("target-fold");
-  /** Test Target folded to two rows. The page's state is shared with the Preview's fold, so it is merged. */
-  let folded = vscode.getState?.()?.targetFolded === true;
+  /** Test Target folded to two rows: what the user chose, undefined until then. The page's state is shared with the Preview's fold, so it is merged. */
+  let folded = vscode.getState?.()?.targetFolded;
+  /** Folded because the tiles, their action or a message do not fit the window; only while the user has not chosen. */
+  let squeezed = false;
+  const isFolded = () => folded ?? squeezed;
+  const overflows = () => target.clientHeight > 0 && target.scrollHeight > target.clientHeight + 1;
   let model;
   let shownModel;
   let shownStep;
+  let shownError;
+  /** The checklist row of the step to do now, to scroll to it when it changes. */
+  let openRow;
   /** The Details folds the user opened, by key, so that drawing the view again keeps them open. */
   const openFolds = new Set();
 
@@ -193,6 +200,11 @@
       const button = el("button", "strip-action", spec.action.label);
       button.addEventListener("click", () => press(spec.action.id));
       node.append(button);
+    }
+    if (spec.other) {
+      const other = el("button", "strip-action strip-other", spec.other.label);
+      other.addEventListener("click", () => press(spec.other.id));
+      node.append(other);
     }
     return node;
   };
@@ -414,7 +426,10 @@
     item.dataset.step = row.step;
     const state = row.attention ? "attention" : row.state;
     item.dataset.state = state;
-    if (row.state === "open") item.setAttribute("aria-current", "step");
+    if (row.state === "open") {
+      item.setAttribute("aria-current", "step");
+      openRow = item;
+    }
     const mark = codicon(MARKS[state] ?? MARKS.waiting);
     mark.classList.add("check-mark");
     const main = el("div", "check-main");
@@ -466,16 +481,27 @@
     return box;
   };
 
+  /** Above the tiles, with several projects in the workspace: which one they are about. Pressing it changes that. */
+  const projectRow = (project) => {
+    const row = el("button", "project-row");
+    const how = project.pinned ? "Always this project" : "Follows the open file";
+    row.title = project.path + "\nChoose which project WinTestKit shows";
+    row.setAttribute("aria-label", "Project " + project.name + ", " + how);
+    row.append(codicon("folder"), el("span", "project-name", project.name), el("span", "project-how", how), codicon("chevron-down"));
+    row.addEventListener("click", () => press("project"));
+    return row;
+  };
+
   const drawFolder = () => {
-    const label = folded ? "Unfold Test Target" : "Fold Test Target";
+    const label = isFolded() ? "Unfold Test Target" : "Fold Test Target";
     folder.title = label;
     folder.setAttribute("aria-label", label);
-    folder.setAttribute("aria-expanded", String(!folded));
+    folder.setAttribute("aria-expanded", String(!isFolded()));
     folder.replaceChildren();
-    folder.append(codicon(folded ? "chevron-down" : "chevron-up"));
+    folder.append(codicon(isFolded() ? "chevron-down" : "chevron-up"));
   };
   folder.addEventListener("click", () => {
-    folded = !folded;
+    folded = !isFolded();
     vscode.setState?.({ ...(vscode.getState?.() || {}), targetFolded: folded });
     render();
   });
@@ -492,15 +518,19 @@
       : undefined;
     const solo = model.kind === "disabled" || model.kind === "blocked";
     document.body.classList.toggle("solo", solo);
-    pages.hidden = solo;
+    // Until the checklist is done there is nothing to do in Pages & Flows: its room goes to the steps.
+    const settingUp = !!model.tour?.checklist && model.tour.step !== "complete";
+    document.body.classList.toggle("setting-up", settingUp);
+    pages.hidden = solo || settingUp;
     // The checklist points at the tiles, so they stay whole while it is on screen.
     const foldable = model.kind === "app" && !model.tour?.checklist && model.tiles.some((spec) => spec.id === "app");
     folder.hidden = !foldable;
     document.body.classList.toggle("foldable", foldable);
-    document.body.classList.toggle("target-folded", foldable && folded);
+    document.body.classList.toggle("target-folded", foldable && isFolded());
     drawFolder();
+    if (model.project) root.append(projectRow(model.project));
     let grid;
-    if (foldable && folded) root.append(foldedTarget(model.tiles, model.status?.label === "Stopped" ? "Not running" : model.status?.label));
+    if (foldable && isFolded()) root.append(foldedTarget(model.tiles, model.status?.label === "Stopped" ? "Not running" : model.status?.label));
     else if (model.tiles.length) {
       grid = el("div");
       grid.id = "tiles";
@@ -508,6 +538,7 @@
       for (const spec of model.tiles) grid.append(tileGroup(spec));
       root.append(grid);
     }
+    openRow = undefined;
     if (model.tour) {
       const box = model.tour.phase === "extras" ? handoff() : checklist(model.tour);
       guide.append(box);
@@ -515,9 +546,27 @@
     }
     if (model.message) notices.append(messageHint(model.message));
     if (model.lastRun) notices.append(lastRunNotice(model.lastRun));
+    // In a short window the action and its messages would be below the edge: fold the tiles instead.
+    if (foldable && !isFolded() && folded === undefined && overflows()) {
+      squeezed = true;
+      return render();
+    }
     target.scrollTop = scrollTop;
+    // What changed must not be out of sight: the next step, the action that runs, or why it failed.
+    if (step !== shownStep) openRow?.scrollIntoView?.({ block: "nearest" });
     shownStep = step;
+    root.querySelector(".busy")?.scrollIntoView?.({ block: "nearest" });
+    const error = model.message?.tone === "error" ? model.message.text : undefined;
+    if (error && error !== shownError) notices.children[0]?.scrollIntoView?.({ block: "nearest" });
+    shownError = error;
   };
+  window.addEventListener("resize", () => {
+    if (model && folded === undefined && (squeezed || overflows())) {
+      squeezed = false;
+      render();
+    }
+    openRow?.scrollIntoView?.({ block: "nearest" });
+  });
 
   /** "Today at 1:09 PM", "Yesterday at 4:30 PM", or the date for anything older. */
   const when = (at) => {
@@ -539,7 +588,7 @@
     const count = (name, value, noun) => {
       const label = value + " " + (value === 1 ? "test" : "tests") + " " + noun;
       const item = el("span", "run-count " + name);
-      item.append(codicon(name === "passed" ? "pass" : "error"), el("span", "", label));
+      item.append(codicon({ passed: "pass", failed: "error", skipped: "circle-slash" }[name]), el("span", "", label));
       return item;
     };
     const unreadable = (files) => {
@@ -550,8 +599,11 @@
     const text = el("span", "hint-text");
     text.append(
       el("span", "run-label", "Last run was " + when(run.at)),
-      count("passed", run.passed, "passed"),
-      count("failed", run.failed, "failed"),
+      // Two zeros would hide what did happen: every test was skipped, or none could be read.
+      ...(run.passed || run.failed || !(run.skipped || run.unreadable)
+        ? [count("passed", run.passed, "passed"), count("failed", run.failed, "failed")]
+        : []),
+      ...(run.skipped ? [count("skipped", run.skipped, "skipped")] : []),
       ...(run.unreadable ? [unreadable(run.unreadable)] : []),
     );
     if (run.report) {

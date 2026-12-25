@@ -279,6 +279,9 @@ export class TestController implements vscode.Disposable {
     // Each run gets a unique name so a button on one of its test rows can tell VS Code's history
     // which run it belongs to; debug runs write no report and need none.
     const selected = this.selected(request);
+    // Asked before the run exists: creating one clears the results of its tests, which Cancel must keep.
+    for (const project of selected.keys())
+      if (!(await saveExecutionSources(this.projects, project))) return;
     const name = debug ? undefined : this.reports.history.newName();
     const run = this.controller.createTestRun(request, name);
     if (name) this.activeRunNames.add(name);
@@ -341,15 +344,16 @@ export class TestController implements vscode.Disposable {
   ): void {
     for (const action of actions) {
       if (action.kind === "report") {
-        this.reports.record(project, action.path, action.failed, action.passed, run.name, action.unreadable);
+        this.reports.record(project, action.path, action.failed, action.passed, run.name, action.unreadable, action.skipped);
         this.reports.history.finish(run.name, project.root.toString(), {
           failed: action.failed,
           passed: action.passed,
+          ...(action.skipped ? { skipped: action.skipped } : {}),
           ...(action.unreadable ? { unreadable: action.unreadable } : {}),
         });
         const unreadable = action.unreadable ? `, ${unreadableText(action.unreadable)}` : "";
         run.appendOutput(
-          `Last run: ${action.passed} passed, ${action.failed} failed${unreadable}${action.path ? " · Open Last Report from the WinTestKit status menu" : ""}\r\n`,
+          `Last run: ${action.passed} passed, ${action.failed} failed${action.skipped ? `, ${action.skipped} skipped` : ""}${unreadable}${action.path ? " · Open Last Report from the WinTestKit status menu" : ""}\r\n`,
         );
         continue;
       }
@@ -523,6 +527,7 @@ export class TestController implements vscode.Disposable {
       }
       if (this.servers) await this.servers.get(project);
       const python = await getInterpreter(project.root);
+      // Files can change again while the run waits for an earlier one.
       if (!(await saveExecutionSources(this.projects, project))) {
         this.apply(project, run, mapper.finish(null, true));
         return;

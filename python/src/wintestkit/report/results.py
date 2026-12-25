@@ -114,6 +114,23 @@ def _delete(directories: list[Path]) -> None:
         shutil.rmtree(directory, ignore_errors=True)
 
 
+def _nothing_yet() -> dict[str, Any]:
+    """What is known about an attempt before it runs."""
+    return {
+        "outcome": "skipped",
+        "duration": 0.0,
+        "steps": [],
+        "screenshots": [],
+        "stdout": "",
+        "stderr": "",
+        "log": [],
+        "capturedLog": "",
+    }
+
+
+_IDENTITY = frozenset({"id", "file", "absoluteFile", "line", "markers", "name", "attempts"})
+
+
 class RunRecorder:
     """One event-driven source of truth for persisted results."""
 
@@ -124,6 +141,11 @@ class RunRecorder:
         self.started = 0.0
         self.finished = 0.0
         self.summary: dict[str, Any] = {}
+        #: Test files that couldn't be loaded, the tests that were due, and how the run ended.
+        self.collect_errors: list[dict[str, Any]] = []
+        self.collected: int | None = None
+        self.running: str | None = None
+        self.exit_code: int | None = None
         self.root: str | None = None
         self.command: str | None = None
 
@@ -137,6 +159,15 @@ class RunRecorder:
             self.root = event.get("root")
             self.command = event.get("command")
         elif kind == "collected":
+            self.collected = len(event["tests"])
+            self.collect_errors = [
+                {
+                    **error,
+                    "file": self._relative(error["file"]),
+                    "absoluteFile": str(Path(error["file"]).resolve()),
+                }
+                for error in event.get("errors", [])
+            ]
             for item in event["tests"]:
                 self.tests[item["id"]] = {
                     "id": item["id"],
@@ -145,16 +176,11 @@ class RunRecorder:
                     "line": item["line"],
                     "markers": copy.deepcopy(item.get("markers", [])),
                     "name": item["name"],
-                    "outcome": "skipped",
-                    "duration": 0.0,
-                    "steps": [],
-                    "screenshots": [],
-                    "stdout": "",
-                    "stderr": "",
-                    "log": [],
-                    "capturedLog": "",
+                    **_nothing_yet(),
                 }
-        elif kind in ("step", "log", "test_output", "test_end"):
+        elif kind == "test_start":
+            self.running = event["id"]
+        elif kind in ("step", "log", "test_output", "test_end", "test_rerun"):
             test = self.tests.get(event["id"])
             if test is None:
                 return
@@ -172,7 +198,9 @@ class RunRecorder:
                 key = "capturedLog" if event["stream"] == "log" else event["stream"]
                 test[key] += event["text"]
             else:
-                self.completed.append(event["id"])
+                if kind == "test_end":
+                    self.running = None
+                    self.completed.append(event["id"])
                 for key in ("outcome", "duration", "message", "error", "location"):
                     if key in event:
                         test[key] = copy.deepcopy(event[key])
@@ -201,12 +229,18 @@ class RunRecorder:
                     test["windowTitle"] = event["windowTitle"]
                 if "treeDiff" in event and Path(event["treeDiff"]).is_file():
                     test["treeDiff"] = self._relative(event["treeDiff"])
+                if kind == "test_rerun":
+                    # The test stays one entry: this attempt moves aside for the next one.
+                    attempt = {key: test.pop(key) for key in list(test) if key not in _IDENTITY}
+                    test.setdefault("attempts", []).append(attempt)
+                    test.update(_nothing_yet())
         elif kind == "session_end":
             self.finished = event["time"]
             self.summary = copy.deepcopy(event["summary"])
+            self.exit_code = event.get("exitCode")
 
     def results(self) -> dict[str, Any]:
-        return {
+        results: dict[str, Any] = {
             "version": 1,
             "startedAt": self.started,
             "finishedAt": self.finished,
@@ -217,3 +251,12 @@ class RunRecorder:
             "command": self.command,
             "tests": [self.tests[test_id] for test_id in self.completed],
         }
+        if self.exit_code is not None:
+            results["exitCode"] = self.exit_code
+        if self.collected is not None:
+            results["collected"] = self.collected
+        if self.collect_errors:
+            results["collectErrors"] = self.collect_errors
+        if self.running is not None:
+            results["stoppedIn"] = self.running
+        return results

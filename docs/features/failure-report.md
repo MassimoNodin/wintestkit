@@ -18,7 +18,8 @@ Every run writes a report. When a test fails, it says what broke, on which line,
 
 1. Open the report. In VS Code it opens by itself after a failure. In a terminal, run `wtk report --open`.
 2. The overview lists the failures first. Choose one.
-3. Read the **Summary**. **Open** beside **Where** takes you to the line of your test.
+3. Read the **Summary**. **Open** beside **Where** takes you to the line of your test. When a control's name or ID is
+   almost the one your locator asks for, **Closest** asks whether you meant that one.
 4. If an element wasn't found, open **Candidates**. It compares what your locator wants with the controls that were there.
 
 ![Candidates: the closest button is Save order, and its name is not the Discard that the locator wants](../images/report-candidates.png)
@@ -35,6 +36,12 @@ Every run writes a report. When a test fails, it says what broke, on which line,
 
 The overview lists every test with its time and every failure with its reason. **Copy rerun command** on a test gives you
 the command to run it again.
+
+If the run isn't complete, the top of the overview says why: a test file that couldn't be loaded, with the reason and
+a link to the line, or after how many tests the run was stopped.
+
+If you let failed tests run again, with `pytest-rerunfailures`, a test that passed on a later attempt is under
+**Passed after a rerun**. Open it to compare its attempts: each has its own steps, pictures and output.
 
 ## How to share a report
 

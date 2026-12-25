@@ -9,6 +9,12 @@ const mocks = vi.hoisted(() => ({
   styleOptions: [] as object[],
 }));
 vi.mock("vscode", () => ({
+  EventEmitter: class {
+    private readonly listeners = new Set<(value: unknown) => void>();
+    event = (listener: (value: unknown) => void) => { this.listeners.add(listener); return { dispose: () => this.listeners.delete(listener) }; };
+    fire(value: unknown) { this.listeners.forEach((listener) => listener(value)); }
+    dispose() {}
+  },
   languages: { createDiagnosticCollection: () => ({ clear: vi.fn(), set: mocks.problems, dispose: vi.fn() }) },
   Uri: { file: (fsPath: string) => ({ fsPath }) },
   workspace: { asRelativePath: (p: string) => p },
@@ -33,7 +39,7 @@ vi.mock("vscode", () => ({
     onDidChangeVisibleTextEditors: () => ({ dispose: vi.fn() }),
   },
 }));
-import { CheckDecorations } from "../../src/editor/decorations";
+import { CheckDecorations, CheckResultsStore } from "../../src/editor/decorations";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -43,11 +49,13 @@ const entry = (status: string, extra: object = {}) => ({
   element: { range: { start: { line: 4 } }, nameRange: { start: { line: 4, character: 0 }, end: { line: 4, character: 6 } } },
   result: { status, ...extra },
 });
+let old = false;
 const create = (...entries: ReturnType<typeof entry>[]) => {
   let refresh = () => {};
   const decorations = new CheckDecorations({
     entries: new Map(entries.map((item, index) => [String(index), item])),
     scopedEntries: new Map(),
+    isOld: () => old,
     onDidChange: (listener: () => void) => { refresh = listener; return { dispose: vi.fn() }; },
   } as never);
   refresh();
@@ -67,6 +75,45 @@ describe("Windows backend editor paths", () => {
   });
 });
 
+describe("results from an app that has closed", () => {
+  it("dims the line-end text and leaves Problems", () => {
+    mocks.decorate.mockClear(); mocks.problems.mockClear();
+    old = true;
+    const decorations = create(entry("not_found"), entry("ambiguous", { diagnostic: { matchCount: 3 } }));
+    old = false;
+    const shown = mocks.decorate.mock.calls.flatMap(([, list]) => list.map((item: { renderOptions: { after: { contentText: string } } }) => item.renderOptions.after.contentText));
+    expect(shown).toEqual(["  was not found before the app closed", "  had 3 matches before the app closed"]);
+    expect(mocks.problems).not.toHaveBeenCalled();
+    decorations.dispose();
+  });
+  it("is old once the app closes, also after a new start, until the element is checked again", () => {
+    const project = { root: { toString: () => "p" } };
+    let state: { running: boolean; app?: string; error?: string } = { running: true, app: "a.exe|" };
+    let changed: (project: unknown) => void = () => {};
+    const store = new CheckResultsStore(
+      { onDidChange: () => ({ dispose() {} }) } as never,
+      { applicationState: () => state, onDidChangeApplication: (listener: typeof changed) => { changed = listener; return { dispose() {} }; } } as never,
+    );
+    const located = { project, page: { file: "a.py" }, element: { id: "e" }, result: { status: "not_found" } } as never;
+    const to = (next: typeof state) => { vi.advanceTimersByTime(10); state = next; changed(project); };
+    to(state);
+    store.set(located);
+    store.setScopedResults(new Map([["row", { status: "not_found" } as never]]), new Map([["row", located]]));
+    expect(store.isOld("e")).toBe(false);
+    to({ running: false, error: "server error" });
+    expect(store.isOld("e")).toBe(false);
+    to({ running: false, app: "a.exe|" });
+    expect([store.isOld("e"), store.isOld("row"), store.isOld("other")]).toEqual([true, true, false]);
+    to({ running: true, app: "a.exe|" });
+    expect(store.isOld("e")).toBe(true);
+    vi.advanceTimersByTime(10);
+    store.set(located);
+    expect(store.isOld("e")).toBe(false);
+    to({ running: false, app: "b.exe|" });
+    expect([store.results.size, store.entries.size, store.scopedResults.size, store.scopedEntries.size]).toEqual([0, 0, 0, 0]);
+    store.dispose();
+  });
+});
 describe("check decorations", () => {
   it("shows the check message in the hover", () => {
     mocks.decorate.mockClear();
@@ -168,7 +215,7 @@ describe("relocated elements", () => {
   it("draws the results of a whole page once", () => {
     mocks.decorate.mockClear(); mocks.problems.mockClear(); mocks.styles.length = 0;
     const entries = new Map<string, unknown>(); let changed = () => {};
-    const decorations = new CheckDecorations({ entries, scopedEntries: new Map(), onDidChange: (listener: () => void) => { changed = listener; return { dispose() {} }; } } as never);
+    const decorations = new CheckDecorations({ entries, scopedEntries: new Map(), isOld: () => false, onDidChange: (listener: () => void) => { changed = listener; return { dispose() {} }; } } as never);
     for (let index = 0; index < 50; index++) { entries.set(String(index), entry("not_found")); changed(); }
     vi.runAllTimers();
     expect(mocks.decorate).toHaveBeenCalledTimes(mocks.styles.length);
@@ -184,7 +231,7 @@ describe("relocated elements", () => {
     const second = moved(); Object.assign(second.element, { name: "city", qualname: "Address.city" });
     second.page.file = item.page.file;
     let refresh = () => {};
-    const decorations = new CheckDecorations({ entries: new Map(), scopedEntries: new Map([["a", item], ["b", second]]), onDidChange: (listener: () => void) => { refresh = listener; return { dispose() {} }; } } as never);
+    const decorations = new CheckDecorations({ entries: new Map(), scopedEntries: new Map([["a", item], ["b", second]]), isOld: () => false, onDidChange: (listener: () => void) => { refresh = listener; return { dispose() {} }; } } as never);
     refresh();
     vi.runAllTimers();
     const options = mocks.decorate.mock.calls.flatMap(([, list]) => list);

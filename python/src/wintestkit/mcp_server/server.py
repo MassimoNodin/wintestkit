@@ -16,24 +16,36 @@ from threading import Event
 from typing import Any, cast
 
 import anyio
-import jsonschema
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
-from mcp.types import CallToolRequestParams, CallToolResult, ListToolsResult, TextContent
+from mcp.types import (
+    CallToolRequestParams,
+    CallToolResult,
+    ListToolsResult,
+    TextContent,
+    ToolAnnotations,
+)
 from mcp.types import Tool as McpTool
 
 from wintestkit import __version__
 from wintestkit.inventory.query import QueryError
 from wintestkit.live.refs import REF_PREFIX
+from wintestkit.mcp_server.arguments import check_arguments
 from wintestkit.mcp_server.failures import ToolFailure, from_exception, permission_denied
 from wintestkit.mcp_server.live import LiveContext
 from wintestkit.mcp_server.permissions import FLAGS, Capability, Permissions
-from wintestkit.mcp_server.registry import LIVE_SCHEMAS, TOOLS
+from wintestkit.mcp_server.registry import INSTRUCTIONS, LIVE_SCHEMAS, TOOLS
 from wintestkit.mcp_server.sanitize import Sanitizer
 from wintestkit.mcp_server.short import shorten
 from wintestkit.mcp_server.upgrade import check_version
 
 _DEADLINE = 30.0
+
+
+def _annotations(tool: str) -> ToolAnnotations:
+    """Only a flow acts on the application; a client may ask the user before such a tool."""
+    acts = tool == "run_flow"
+    return ToolAnnotations(read_only_hint=not acts, destructive_hint=acts)
 
 
 def create_server(
@@ -62,8 +74,8 @@ def create_server(
         from wintestkit.uia.com import ensure_com_initialized
 
         ensure_com_initialized()
-        if name == "get_control_properties" or ("control" in args):
-            value = cast(str, args["control"] if "control" in args else args["ref"])
+        if "control" in args:
+            value = cast(str, args["control"])
             entry = (
                 context.session.lookup_ref(value)
                 if value.startswith(REF_PREFIX)
@@ -75,11 +87,24 @@ def create_server(
 
     async def list_tools(_context: Any, _params: Any) -> ListToolsResult:
         items = [
-            McpTool(name=t.name, description=t.description, input_schema=t.schema) for t in TOOLS
+            McpTool(
+                name=t.name,
+                description=t.description,
+                input_schema=t.schema,
+                annotations=_annotations(t.name),
+            )
+            for t in TOOLS
         ]
         for name, (description, schema, needs) in LIVE_SCHEMAS.items():
             if not permissions.missing(cast(tuple[Capability, ...], needs)):
-                items.append(McpTool(name=name, description=description, input_schema=schema))
+                items.append(
+                    McpTool(
+                        name=name,
+                        description=description,
+                        input_schema=schema,
+                        annotations=_annotations(name),
+                    )
+                )
         return ListToolsResult(tools=items)
 
     async def call_tool(_context: Any, params: CallToolRequestParams) -> CallToolResult:
@@ -102,7 +127,7 @@ def create_server(
                 missing = permissions.missing(("inspect", "trust"))
                 if missing:
                     raise permission_denied(name, missing, tuple(FLAGS[c] for c in missing))
-                jsonschema.validate(args, registry[name].schema)
+                check_arguments(registry[name].schema, args, name)
                 until = time.monotonic() + deadline
                 future = desktop.submit(desktop_call, "live_duplicates", args, until, cancelled)
             elif live is not None:
@@ -112,7 +137,7 @@ def create_server(
                     raise permission_denied(name, missing, tuple(FLAGS[c] for c in missing))
                 if args.get("backend") == "wpf" and not permissions.managed:
                     raise permission_denied(name, ("managed",), (FLAGS["managed"],))
-                jsonschema.validate(args, live[1])
+                check_arguments(live[1], args, name)
                 if name == "validate_locator" and "locator" in args and not permissions.managed:
                     from wintestkit.mcp_server.locator import candidate_locator
 
@@ -123,14 +148,10 @@ def create_server(
                 future = desktop.submit(desktop_call, name, args, until, cancelled)
             else:
                 assert tool is not None
-                jsonschema.validate(args, tool.schema)
+                check_arguments(tool.schema, args, name)
                 future = static.submit(tool.handler, root, args)
             with anyio.fail_after(deadline):
                 doc = await asyncio.wrap_future(future)
-        except jsonschema.ValidationError:
-            doc = ToolFailure(
-                "invalid-arguments", "Arguments do not match the tool schema."
-            ).document(name)
         except ToolFailure as exc:
             doc = exc.document(name)
         except QueryError as exc:
@@ -169,7 +190,11 @@ def create_server(
         )
 
     server: Server[Any] = Server(
-        "wintestkit", version=__version__, on_list_tools=list_tools, on_call_tool=call_tool
+        "wintestkit",
+        version=__version__,
+        instructions=INSTRUCTIONS,
+        on_list_tools=list_tools,
+        on_call_tool=call_tool,
     )
 
     def close() -> None:

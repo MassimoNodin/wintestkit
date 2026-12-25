@@ -66,7 +66,8 @@ Windows have `close()`, `maximize()`, `minimize()`, `restore()`, `activate()`, `
 Move and resize use Transform when available or the native window handle; sizes must be positive.
 `window.press(keys, secret=False)` and `window.type(text, secret=False)` activate the window and
 send input to its focused control. `wintestkit.finders.send_keys` also accepts a window target and
-activates it. Foreground activation can fail; input is refused if the target loses foreground.
+activates it. When another window holds the front, WinTestKit asks for it again until the timeout
+ends, then says which program is in the way. Input is refused if the target loses the foreground.
 
 ### Keyboard outside an element
 
@@ -106,17 +107,23 @@ a small change. Slider mouse mode clicks its thumb and moves by keys; pattern mo
 `increase` and `decrease` send arrow keys and require at least one step. Scrollbar `set_value`
 requires pattern mode. A date picker writes the system short date format, commits and verifies it;
 formats using month or day names are unsupported. Expander actions verify the state, using its header
-button for UIA mouse mode and the relevant action/pattern on WPF. Hyperlink actions require the UIA
-backend when the WPF inspector cannot act on the content element.
+button for UIA mouse mode and the relevant action/pattern on WPF. A WPF hyperlink is part of a text
+and has no position of its own in the object tree, so its actions find the place through UI
+Automation, by its AutomationId or its text.
 
 Built-in typing, key presses and assertions redact recorded arguments and failure
 details for resolved controls reporting UI Automation `IsPassword`, as well as
 `PasswordBox` locators. For sensitive controls that do not identify themselves, use
 `main.token.type(value, secret=True)`, `main.token.press(keys, secret=True)` or
 `expect(main.token, secret=True).to_have_value(value)`. Custom steps accept
-`self.step(name, args, secret=True)`. This does not redact your source code,
-application output, screenshots or replay pixels: do not hard-code credentials,
-and review artifacts before sharing them.
+`self.step(name, args, secret=True)`.
+
+A text used with `secret=True` is shown as `***` in every file of the report from then on: in steps
+and messages, the saved UI tree and object values, the captured output of the test, and the failure
+pytest prints. This holds until the run ends, wherever the application shows the text. Screenshots
+and replay pictures are not changed, and neither are names of tests or files. Text typed into a
+password box without `secret=True` is left out of its own step only. Do not hard-code credentials,
+and review pictures before sharing them.
 
 ```python
 # pseudo-code
@@ -340,6 +347,21 @@ expect(main.orders).to_have_rows(
 )
 ```
 
+## When the application closes or stops responding
+
+Actions and checks tell three cases apart:
+
+- **The application closed.** When an application that WinTestKit started has ended, waiting stops after
+  about 2 seconds with an `AppClosedError` that gives the exit code. If it handed over to another
+  process, or one of its `companions` still runs, the wait goes on as usual. An application that you
+  attached to may be started again, so WinTestKit waits the full time for it.
+- **The application isn't responding.** While its window doesn't answer, WinTestKit keeps waiting.
+  If it still doesn't answer when the time is over, the error is an `AppNotRespondingError`.
+  `exists()`, `is_visible()` and `count` wait too, because a window that doesn't answer isn't a
+  missing one. For the same reason `not_.to_exist()` and `wait_for("detached")` fail then.
+- **The element isn't there.** Everything else is reported as described under
+  [Element not found](troubleshooting.md#element-not-found).
+
 ## Timeouts
 
 The time an action or assertion waits is, from highest to lowest precedence:
@@ -348,7 +370,7 @@ The time an action or assertion waits is, from highest to lowest precedence:
 2. `timeout=` on the `Element` definition.
 3. `@pytest.mark.wtk(timeout=...)` on the test.
 4. The project timeout: `wtk run --timeout`, then the `WTK_TIMEOUT` environment variable, then
-   `timeout` in `[tool.wintestkit]`, then the default of **10 seconds**.
+   `timeout` in `wintestkit.yaml`, then the default of **10 seconds**.
 
 ```python
 # pseudo-code
@@ -365,7 +387,7 @@ def test_a_slow_test(main: MainPage) -> None:
     expect(main.data_loaded).to_be_visible()
 ```
 
-Application start-up has its own limit, `startup_timeout` in `[tool.wintestkit.app]` (30 seconds
+Application start-up has its own limit, `app.startup_timeout` in `wintestkit.yaml` (30 seconds
 by default).
 
 

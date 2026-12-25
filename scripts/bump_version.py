@@ -18,6 +18,16 @@ INIT = ROOT / "python/src/wintestkit/__init__.py"
 INSPECTOR_INIT = ROOT / "inspector-payload/src/wintestkit_inspector/__init__.py"
 PYPROJECT = ROOT / "python/pyproject.toml"
 EXTRA_VERSION = re.compile(r'wintestkit-inspector==([^"\]]+)')
+INSPECTOR_PROJECT = ROOT / "inspector-payload/pyproject.toml"
+CORE_VERSION = re.compile(r'"wintestkit==([^"]+)"')
+UV_LOCK = ROOT / "python/uv.lock"
+LOCKED_CORE = re.compile(r'\{ name = "wintestkit", specifier = "==([^"]+)" \}')
+#: The files that pin one of the two Python packages to the exact version of the other.
+PINS = (
+    (PYPROJECT, EXTRA_VERSION, "wintestkit-inspector=={}"),
+    (INSPECTOR_PROJECT, CORE_VERSION, '"wintestkit=={}"'),
+    (UV_LOCK, LOCKED_CORE, '{{ name = "wintestkit", specifier = "=={}" }}'),
+)
 PACKAGE = ROOT / "vscode/package.json"
 LOCK = ROOT / "vscode/package-lock.json"
 POLICY = ROOT / "vscode/src/compatibility.json"
@@ -48,7 +58,7 @@ def expected_versions(version: str, extension_version: str | None = None) -> dic
         in {
             str(INIT.relative_to(ROOT)),
             str(INSPECTOR_INIT.relative_to(ROOT)),
-            str(PYPROJECT.relative_to(ROOT)),
+            *(str(path.relative_to(ROOT)) for path, _pattern, _text in PINS),
         }
         else numeric
         for name in current()
@@ -68,7 +78,8 @@ def current() -> dict[str, str]:
             "extensionVersion"
         ],
     }
-    for path, pattern in ((INSPECTOR_INIT, INIT_VERSION), (PYPROJECT, EXTRA_VERSION)):
+    pins = ((path, pattern) for path, pattern, _text in PINS)
+    for path, pattern in ((INSPECTOR_INIT, INIT_VERSION), *pins):
         if path.exists():
             found = pattern.search(path.read_text(encoding="utf-8"))
             versions[str(path.relative_to(ROOT))] = found.group(1) if found else "<missing>"
@@ -98,13 +109,10 @@ def bump(version: str, extension_version: str | None = None) -> None:
             encoding="utf-8",
             newline="",
         )
-    if PYPROJECT.exists():
-        project = PYPROJECT.read_text(encoding="utf-8")
-        PYPROJECT.write_text(
-            EXTRA_VERSION.sub(f"wintestkit-inspector=={version}", project, count=1),
-            encoding="utf-8",
-            newline="",
-        )
+    for path, pattern, text in PINS:
+        if path.exists():
+            pinned = pattern.sub(text.format(version), path.read_text(encoding="utf-8"), count=1)
+            path.write_text(pinned, encoding="utf-8", newline="")
     _set_json_version(PACKAGE, numeric, lock=False)
     _set_json_version(LOCK, numeric, lock=True)
     policy = json.loads(POLICY.read_text(encoding="utf-8"))

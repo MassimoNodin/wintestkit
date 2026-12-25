@@ -121,6 +121,11 @@ describe("the setup checklist", () => {
     const installing = rowFor(planTour(await context(missing, { installing: true })), "package");
     expect(installing.text).toContain("being installed");
     expect(installing.buttons).toEqual([expect.objectContaining({ id: "installPackage", disabled: true, busy: true })]);
+    const venv = rowFor(planTour(await context(missing, { installing: true, creatingVenv: true })), "package");
+    expect(venv?.buttons).toMatchObject([{ id: "createVenv", busy: true, disabled: true }]);
+    const venvFailed = rowFor(planTour(await context(missing, { installError: "no venv", creatingVenv: true })), "package");
+    expect(venvFailed?.text).toBe("The .venv couldn't be created. Try again, or choose another Python.");
+    expect(venvFailed?.buttons[0]).toMatchObject({ id: "createVenv", label: "Try again" });
     const failed = planTour(await context(missing, { installError: "no network" }));
     expect(failed?.kind).toBe("attention");
     expect(rowFor(failed, "package")).toMatchObject({ attention: true, details: ["no network"] });
@@ -237,11 +242,11 @@ describe("the Spy tour", () => {
     const spy = planTour({ ...base, extra: "spy" });
     expect(spy).toMatchObject({ step: "spy", phase: "extras", lit: ["spy"], progress: { index: 1, total: EXTRA_STEPS.length } });
     expect(spy?.buttons.map((button) => button.id)).toEqual(["next"]);
-    expect(spy?.text).toContain("Only tutorial navigation works");
+    expect(spy?.text).toContain("work again when you finish or close it");
     const test = planTour({ ...base, extra: "test" });
     expect(test).toMatchObject({ step: "test", progress: { index: EXTRA_STEPS.length, total: EXTRA_STEPS.length } });
     expect(test?.buttons.map((button) => button.id)).toEqual(["finish"]);
-    expect(test?.text).toContain("Check Test Target for the result");
+    expect(test?.text).toContain("Test Target in the WinTestKit sidebar then shows the result");
     expect(test?.text).toContain("Testing tab ($(beaker))");
     for (const [index, extra] of EXTRA_STEPS.entries()) {
       const view = planTour({ ...base, extra });
@@ -263,7 +268,7 @@ describe("the Spy tour", () => {
       ["spyDefinitions", "Find existing definitions", "definitions-group"],
       ["spyLocators", "Create a locator", "locator-panel"],
       ["spyProperties", "Inspect Properties", "properties-pane"],
-      ["test", "Run your first test", undefined],
+      ["test", "Run your tests", undefined],
     ] as const;
     expect(EXTRA_STEPS).toEqual(expected.map(([step]) => step));
     for (const [extra, title, spyTarget] of expected) {
@@ -271,9 +276,8 @@ describe("the Spy tour", () => {
       expect(view?.title).toBe(title);
       expect(view?.spyTarget).toBe(spyTarget);
     }
-    expect(planTour({ ...base, extra: "spyPick" })?.text).toContain("The two adjacent buttons");
-    expect(planTour({ ...base, extra: "spyPick" })?.text).toContain("collapse all branches");
-    expect(planTour({ ...base, extra: "spyBrowse" })?.text).toContain("then select an object to inspect");
+    // Spy's controls are off during the tour, so no card tells the user to use one.
+    for (const extra of EXTRA_STEPS) expect(planTour({ ...base, extra })?.text).not.toMatch(/(?:^|[.!] )(?:Click|Expand|Select|Press|Use|Open|Check) /);
   });
 
 

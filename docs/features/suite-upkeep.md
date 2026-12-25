@@ -23,9 +23,11 @@ wtk check pages/orders.py
 3. For an element that has moved to another window, the result says where it is and which line to move:
 
 ```text
-No element matches Edit#Street in Window "Customer" (waited 5.0s)
-  → found in another window: Window "Edit Customer" › Group #AddressBox "Address" › Edit #Street "Street"
+Couldn't find Home.address.street in Orders. Check its locator or open the Spy to see what's there.
+…
+  → found in another window: Window "Edit Customer" › Group #AddressBox "Address" › Edit #Street "Street" …
   hint: move `address = AddressBox()` to EditCustomer (pages/customer.py)
+  …
 ```
 
 In VS Code, a quick fix [moves the line for you](editor-checks.md#how-to-repair-an-element-that-moved).

@@ -174,17 +174,21 @@ def test_selected_grid_rows_are_checked_by_their_cells(target, monkeypatch):
         supported_patterns="Selection", selection_count=1, selection_name_0="{ Name = First }"
     )
     client.values["control_type"] = "DataGrid"
+
+    def chosen(name):
+        return actions.Counter([actions._Entry(name, name)])
+
     peer = SimpleNamespace(control_type="DataGrid", name="grid")
     row = SimpleNamespace(element=SimpleNamespace(runtime_id="1"), text="First One")
     monkeypatch.setattr(actions, "uia_of", lambda element: peer)
     monkeypatch.setattr(actions.patterns, "grid_size", lambda element: (1, 2))
     monkeypatch.setattr(actions, "grid_data_rows", lambda element: [row])
     monkeypatch.setattr(actions, "_grid_selection", lambda element, rows: {"1": [row.element]})
-    actions._verify_selection(el, actions.Counter(["First One"]), 0)
+    actions._verify_selection(el, chosen("First One"), 0)
     with pytest.raises(ActionError, match="selected \\['First One'\\], expected \\['Other'\\]"):
-        actions._verify_selection(el, actions.Counter(["Other"]), 0)
+        actions._verify_selection(el, chosen("Other"), 0)
     client.values.update(control_type="List", selection_name_0="Red")
-    actions._verify_selection(el, actions.Counter(["Red"]), 0)
+    actions._verify_selection(el, chosen("Red"), 0)
 
 
 @pytest.mark.parametrize("code", ["timeout", "objectStale"])
@@ -1126,16 +1130,16 @@ def test_blocking_window_is_named(monkeypatch):
     monkeypatch.setattr(actions.win32, "process_image_name", lambda pid: "Orders.exe")
     monkeypatch.setattr(actions.win32, "window_text", lambda hwnd: "Save changes?")
     monkeypatch.setattr(actions.win32, "window_class_name", lambda hwnd: "#32770")
-    with pytest.raises(ActionError, match=r"(?s)Save changes.*#32770.*Orders.exe.*Details:"):
+    with pytest.raises(ActionError, match=r"(?s)Save changes.*Orders.exe.*Details:.*#32770"):
         actions._window_guard(100, 42, activate=True)
 
 
 @pytest.mark.parametrize(
     ("caption", "uia_name", "expected"),
     [
-        ("", "Save changes?", 'A window "Save changes?" (Dialog) of Orders.exe'),
+        ("", "Save changes?", 'A window "Save changes?" of Orders.exe'),
         ("", "", "An untitled window (Dialog) of Orders.exe"),
-        ("Caption", "UIA title", 'A window "Caption" (Dialog) of Orders.exe'),
+        ("Caption", "UIA title", 'A window "Caption" of Orders.exe'),
     ],
 )
 def test_blocking_window_title(monkeypatch, caption, uia_name, expected):
@@ -1153,8 +1157,8 @@ def test_blocking_window_title(monkeypatch, caption, uia_name, expected):
 
     error = actions._blocking_window(200, 100, 42, "Activation failed")
     assert str(error) == (
-        f"{expected} is in front of the target. Close it or handle it in a fixture.\n"
-        "Details: Activation failed; window handle 0xc8, process ID 42."
+        f"{expected} is in front of the control. Close it or handle it in a fixture.\n"
+        "Details: Activation failed; window handle 0xc8, class Dialog, process ID 42."
     )
     assert calls == ([] if caption else [200])
 
@@ -1190,7 +1194,9 @@ def test_blocking_window_privacy(monkeypatch, blocker_pid, path):
     )
     titles = []
     monkeypatch.setattr(
-        actions.win32, "window_text", lambda hwnd: titles.append(hwnd) or "Private title"
+        actions.win32,
+        "window_text",
+        lambda hwnd: titles.append(hwnd) or ("Orders" if hwnd == 100 else "Private title"),
     )
     monkeypatch.setattr(actions.win32, "window_class_name", lambda hwnd: "Dialog")
     monkeypatch.setattr(actions.win32, "WindowFromPoint", lambda point: 200)
@@ -1205,7 +1211,7 @@ def test_blocking_window_privacy(monkeypatch, blocker_pid, path):
             actions._window_guard(100, 42, activate=path == "activation")
     message = str(caught.value)
     assert ("Private title" in message) == (blocker_pid == 42)
-    assert titles == ([200] if blocker_pid == 42 else [])
+    assert (200 in titles) == (blocker_pid == 42)  # the title of another program stays unread
     assert ("Orders.exe" if blocker_pid == 42 else "Other.exe") in message
     assert "Dialog" in message and "0xc8" in message and str(blocker_pid) in message
 
@@ -1216,11 +1222,14 @@ def test_blocking_window_unavailable_falls_back(monkeypatch, hwnd):
     monkeypatch.setattr(actions.win32, "window_pid", lambda handle: 42)
     monkeypatch.setattr(actions.win32, "window_owner", lambda handle: 0)
     monkeypatch.setattr(actions.win32, "GetForegroundWindow", lambda: hwnd)
+    monkeypatch.setattr(actions.win32, "window_text", lambda handle: "")
     monkeypatch.setattr(actions.win32, "bring_to_foreground", lambda handle: False)
     if hwnd == 100:
         assert actions._blocking_window(hwnd, 100, 42, "test") is None
     else:
-        with pytest.raises(ActionError, match="Couldn't activate the target window"):
+        with pytest.raises(
+            ActionError, match="Windows didn't let WinTestKit bring the window to the front"
+        ):
             actions._window_guard(100, 42, activate=True)
 
 
@@ -1235,7 +1244,7 @@ def test_disabled_window_reports_modal_or_disabled(monkeypatch, popup):
     monkeypatch.setattr(actions.win32, "process_image_name", lambda pid: "Orders.exe")
     monkeypatch.setattr(actions.win32, "window_text", lambda hwnd: "Options")
     monkeypatch.setattr(actions.win32, "window_class_name", lambda hwnd: "Dialog")
-    with pytest.raises(ActionError, match="Options.*Dialog" if popup else "window is disabled"):
+    with pytest.raises(ActionError, match="(?s)Options.*Dialog" if popup else "window is disabled"):
         actions._window_guard(100, 42)
 
 

@@ -5,6 +5,7 @@ import { checkWintestkit, describeInterpreter, installArguments, installedExtras
 import { CompatibilityError, packageCompatibility, PYTHON_REQUIREMENT } from "../compatibility";
 import { DevPackages } from "./devPackages";
 import { compatibilityProblem } from "./problem";
+import { createVenv } from "./venv";
 
 declare const __WTK_DEV__: boolean;
 
@@ -69,6 +70,7 @@ export class PackageInstaller implements vscode.Disposable {
   readonly onDidChange = this.changed.event;
   private working = false;
   private failure?: string;
+  private venv = false;
   readonly development?: DevPackages;
   constructor(private readonly log: vscode.LogOutputChannel, state?: vscode.Memento) {
     if (typeof __WTK_DEV__ !== "undefined" && __WTK_DEV__ && state)
@@ -80,6 +82,31 @@ export class PackageInstaller implements vscode.Disposable {
   /** Why the last attempt failed, until the next one starts. */
   get error(): string | undefined {
     return this.failure;
+  }
+  /** The last thing started was the project's `.venv`, not the package: `busy` and `error` are about it. */
+  get creatingVenv(): boolean {
+    return this.venv;
+  }
+  /** Creates the project's `.venv` and returns its Python, or undefined when that failed (see `error`). */
+  async createVenv(folder: vscode.Uri, python: string): Promise<string | undefined> {
+    if (this.working) return undefined;
+    if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before creating a .venv.");
+    this.working = true;
+    this.venv = true;
+    this.failure = undefined;
+    this.changed.fire();
+    try {
+      const created = await createVenv(folder.fsPath, python);
+      this.log.info(`Using ${created}`);
+      return created;
+    } catch (error) {
+      this.failure = error instanceof Error ? error.message : String(error);
+      this.log.info(`Creating .venv failed: ${this.failure}`);
+      return undefined;
+    } finally {
+      this.working = false;
+      this.changed.fire();
+    }
   }
   async selectSource(folder: vscode.Uri, source: "remote" | "local"): Promise<void> {
     if (!(typeof __WTK_DEV__ !== "undefined" && __WTK_DEV__) || !this.development || this.working) return;
@@ -99,6 +126,7 @@ export class PackageInstaller implements vscode.Disposable {
     if (this.working) return false;
     if (!vscode.workspace.isTrusted) throw new Error("Trust the workspace before installing WinTestKit.");
     this.working = true;
+    this.venv = false;
     this.failure = undefined;
     this.changed.fire();
     try {

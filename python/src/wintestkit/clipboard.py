@@ -18,7 +18,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Protocol
 
-from wintestkit import runtime
+from wintestkit import hidden_text, runtime
 from wintestkit.errors import ClipboardError
 
 if TYPE_CHECKING:
@@ -242,6 +242,8 @@ def get_text(*, secret: bool = False, timeout: float = DEFAULT_TIMEOUT) -> str:
         if text is None:
             raise ClipboardError("The clipboard holds no text. Copy text in the app first.")
         record.args["length"] = len(text)
+        if secret:
+            hidden_text.hide(text)
         record.args["text"] = _preview(text, secret)
         return text
 
@@ -256,6 +258,8 @@ def set_text(text: str, *, secret: bool = False, timeout: float = DEFAULT_TIMEOU
         raise TypeError(f"clipboard text must be a str, not {type(text).__name__}")
     if "\0" in text:
         raise ValueError("clipboard text cannot contain a NUL character")
+    if secret:
+        hidden_text.hide(text)
     args = {"length": len(text), "text": _preview(text, secret)}
     with runtime.step("clipboard.set_text", "clipboard", "", args), _opened(timeout) as backend:
         try:

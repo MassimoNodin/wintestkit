@@ -1,5 +1,6 @@
 """Resolve child controls to their owning window, then highlight the restored bounds."""
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -199,3 +200,105 @@ def test_flash_runs_after_when_the_outline_is_done(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(overlay, "Overlay", lambda color, thickness: Shown())
     overlay.flash(Rect(0, 0, 5, 5), 60, block=True, after=lambda: done.append("after"))
     assert done[-2:] == ["hidden", "after"]
+
+
+# -- Windows refuses for a while ------------------------------------------------------------------
+
+
+class Refusal:
+    """Another program's window is in front until ``given_up`` requests were refused."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, given_up: int) -> None:
+        self.requests = 0
+        self.now = 0.0
+        self.front = 999
+        self.given_up = given_up
+        monkeypatch.setattr(win32, "IsWindow", lambda hwnd: True)
+        monkeypatch.setattr(win32, "IsWindowEnabled", lambda hwnd: True)
+        monkeypatch.setattr(win32, "window_shows", lambda hwnd, pid: True)
+        monkeypatch.setattr(win32, "window_owner", lambda hwnd: 0)
+        monkeypatch.setattr(win32, "window_pid", lambda hwnd: 42 if hwnd == 100 else 7)
+        monkeypatch.setattr(win32, "window_text", lambda hwnd: "Orders")
+        monkeypatch.setattr(win32, "window_class_name", lambda hwnd: "Shell_TrayWnd")
+        monkeypatch.setattr(win32, "process_image_name", lambda pid: "explorer.exe")
+        monkeypatch.setattr(win32, "GetForegroundWindow", lambda: self.front)
+        monkeypatch.setattr(win32, "bring_to_foreground", self.bring)
+        clock = SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep)
+        monkeypatch.setattr(actions, "time", clock)
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def bring(self, hwnd: int) -> bool:
+        self.requests += 1
+        self.now += 0.5
+        if self.requests > self.given_up:
+            self.front = hwnd
+        return self.front == hwnd
+
+
+def test_a_window_in_front_for_a_moment_is_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    refusal = Refusal(monkeypatch, given_up=3)
+    with actions.revealing(10.0):
+        actions._window_guard(100, 42, activate=True)
+    assert refusal.requests == 4
+
+
+def test_a_lasting_refusal_names_the_window_and_the_program(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    Refusal(monkeypatch, given_up=1000)
+    with actions.revealing(10.0), pytest.raises(ActionError) as caught:
+        actions._window_guard(100, 42, activate=True)
+    first, details = str(caught.value).splitlines()
+    assert first == (
+        'Windows didn\'t let WinTestKit bring "Orders" to the front for 10 s. '
+        "explorer.exe is in front. Close it, or don't use the mouse and keyboard while tests run."
+    )
+    assert "Shell_TrayWnd" in details
+
+
+def test_without_a_deadline_it_is_asked_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    refusal = Refusal(monkeypatch, given_up=1000)
+    with pytest.raises(ActionError, match=r"to the front\. explorer.exe is in front"):
+        actions._window_guard(100, 42, activate=True)
+    assert refusal.requests == 1
+
+
+def test_a_window_of_the_app_itself_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    refusal = Refusal(monkeypatch, given_up=1000)
+    monkeypatch.setattr(win32, "window_pid", lambda hwnd: 42)
+    with (
+        actions.revealing(10.0),
+        pytest.raises(ActionError, match=r'"Orders" .* is in front of the control'),
+    ):
+        actions._window_guard(100, 42, activate=True)
+    assert refusal.requests == 1
+
+
+def test_windows_is_asked_again_while_it_refuses(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+    asked: list[float] = []
+    monkeypatch.setattr(
+        win32,
+        "time",
+        SimpleNamespace(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s)),
+    )
+    monkeypatch.setattr(win32, "IsIconic", lambda hwnd: False)
+    monkeypatch.setattr(win32, "GetForegroundWindow", lambda: 100 if len(asked) == 3 else 999)
+    monkeypatch.setattr(win32, "_ask_for_foreground", lambda hwnd: asked.append(now[0]))
+    assert win32.bring_to_foreground(100, timeout=2)
+    assert len(asked) == 3 and 0.2 < asked[1] - asked[0] < 0.4
+
+
+def test_the_input_of_a_hung_window_is_not_shared(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(win32, "IsIconic", lambda hwnd: False)
+    monkeypatch.setattr(win32, "GetForegroundWindow", lambda: 999)
+    monkeypatch.setattr(win32, "AllowSetForegroundWindow", lambda *args: True)
+    monkeypatch.setattr(win32, "SetForegroundWindow", lambda *args: False)
+    monkeypatch.setattr(win32, "BringWindowToTop", lambda *args: False)
+    monkeypatch.setattr(win32, "is_hung_window", lambda hwnd: True)
+    monkeypatch.setattr(
+        win32, "AttachThreadInput", lambda *args: pytest.fail("would wait for the hung window")
+    )
+    assert not win32.bring_to_foreground(100, timeout=0)

@@ -88,6 +88,8 @@ CATEGORIES: tuple[Category, ...] = (
 )
 #: Depth walked by default: deeper than a plain inspection, because unread controls are not counted.
 DEFAULT_COVERAGE_DEPTH = 50
+#: Controls that Windows and the scroll bars add to every window, with everything below them.
+_FRAME_TYPES = frozenset({"TitleBar", "ScrollBar"})
 #: Bindings listed under one definition of a control (``pathCount`` stays exact).
 MAX_PATHS_LISTED = 10
 #: Definitions listed as the reason a control is not covered.
@@ -172,6 +174,8 @@ class CoverageReport:
     #: 0 unless no window could be inspected (see :attr:`InspectionResult.exit_code`).
     exit_code: int = 0
     notes: tuple[str, ...] = ()
+    #: Title bar, scroll bar and template parts that no definition reaches; not among ``nodes``.
+    left_out: int = 0
 
     @property
     def inspected(self) -> int:
@@ -235,6 +239,7 @@ class CoverageReport:
             "listed": len(listed),
             "hidden": self.hidden,
             "peerless": self.peerless,
+            "leftOut": self.left_out,
             "notInspected": {
                 "unexpanded": self.unexpanded,
                 "virtualized": self.virtualized,
@@ -294,12 +299,15 @@ def coverage_report(
     max_nodes: int = DEFAULT_MAX_NODES,
     max_depth: int = DEFAULT_COVERAGE_DEPTH,
     max_seconds: float = DEFAULT_EVALUATE_SECONDS,
+    everything: bool = False,
 ) -> CoverageReport:
     """Read the selected controls of ``app`` once and classify each of them.
 
     Without ``page`` or ``ref`` the main window is measured (``window`` picks another,
     ``all_windows`` takes every one). ``page`` is a page or component target; ``ref`` comes from
     an inspection and names its own backend. ``max_seconds`` bounds resolving definitions.
+    The title bar, scroll bars and template parts (``PART_…``) are left out unless a definition
+    reaches them or ``everything`` is set.
     This imports the project's pages. Raises :class:`CoverageScopeError` when the selection
     cannot be found.
     """
@@ -355,6 +363,9 @@ def coverage_report(
                 str(item.match["id"]) for item in evaluation.candidates if item.reason == "pending"
             )
             classified.append(_classify(node, query[1], evaluation, doubts, static, blind, root))
+    inspected = len(classified)
+    if not everything:
+        classified = _without_parts(classified)
     page_errors = tuple(
         {
             "file": project_path(error.get("file", ""), root),
@@ -382,6 +393,7 @@ def coverage_report(
         ui_epoch=batch.epoch,
         exit_code=inspection.exit_code,
         notes=_notes(selection.backend, page_errors),
+        left_out=inspected - len(classified),
     )
 
 
@@ -607,6 +619,35 @@ def _queries(
             queries.append(None)
             unreadable[position] = "unreadable"
     return queries, unreadable
+
+
+def _is_part(node: InspectedNode) -> bool:
+    view = node.view
+    return (view.control_type or view.type_name) in _FRAME_TYPES or (
+        view.automation_id or ""
+    ).startswith("PART_")
+
+
+def _without_parts(items: list[CoverageNode]) -> list[CoverageNode]:
+    """Leave out what belongs to the window or to a control's template, not to the application.
+
+    That is the title bar and every scroll bar with what is below them, and template parts. A
+    part that a definition reaches stays, and so does everything when a part was asked for.
+    """
+    if items and _is_part(items[0].node):
+        return items
+    kept: list[CoverageNode] = []
+    frame: int | None = None  # the depth of the title bar or scroll bar the walk is in
+    for item in items:
+        view = item.node.view
+        if frame is not None and view.depth <= frame:
+            frame = None
+        if frame is None and (view.control_type or view.type_name) in _FRAME_TYPES:
+            frame = view.depth
+        reached = item.category in ("covered", "candidate-only")
+        if reached or not (frame is not None or _is_part(item.node)):
+            kept.append(item)
+    return kept
 
 
 # -- classifying ---------------------------------------------------------------------------------

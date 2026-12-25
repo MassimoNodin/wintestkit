@@ -80,7 +80,7 @@ def test_invalid_signed_payload_warns(tmp_path: Path, monkeypatch: pytest.Monkey
     assert "signature verification failed" in check.details["description"]
 
 
-def test_extra_redaction_gap_is_visible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_redaction_names_are_no_problem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(probe, "controller_supported", lambda: True)
     monkeypatch.setattr(
         payload,
@@ -88,14 +88,14 @@ def test_extra_redaction_gap_is_visible(tmp_path: Path, monkeypatch: pytest.Monk
         lambda: {
             "installed": True,
             "matches": True,
-            "version": "1",
+            "version": "1.0rc1",
             "signed": False,
             "controller_architecture": "AMD64",
         },
     )
     cfg = load_config(tmp_path, {"inspector.enabled": True, "inspector.redact_names": ["private"]})
     check = _check_inspector(cfg)
-    assert check.status == "warn" and "redaction" in (check.hint or "").lower()
+    assert check.status == "ok" and check.hint is None
 
 
 def test_unsigned_development_payload_is_not_reported_as_signed(
@@ -141,7 +141,7 @@ def test_installed_version_mismatch_is_distinct_from_missing_payload(
     check = _check_inspector(load_config(tmp_path))
     assert check.status == "warn" and check.details["status"]["installed"] is True
     assert check.details["status"]["error"] == "payloadMismatch"
-    assert "Reinstall" in (check.hint or "")
+    assert "pip install --force-reinstall" in (check.hint or "")
 
 
 def test_controller_emulation_is_not_reported_as_supported(

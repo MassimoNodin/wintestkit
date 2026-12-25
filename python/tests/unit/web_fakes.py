@@ -299,9 +299,12 @@ class World:
         for browser in self.browsers:
             browser.connected = False
 
+    def driver(self) -> Driver:
+        return Driver(self)
+
     def api(self) -> web.PlaywrightApi:
         return web.PlaywrightApi(
-            sync_playwright=lambda: Driver(self), error=FakeError, timeout_error=FakeTimeout
+            sync_playwright=self.driver, error=FakeError, timeout_error=FakeTimeout
         )
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:

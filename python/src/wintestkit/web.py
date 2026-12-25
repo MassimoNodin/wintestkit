@@ -21,9 +21,9 @@ import threading
 import time
 from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast
 
-from wintestkit import runtime
+from wintestkit import hidden_text, runtime
 from wintestkit.engine.diagnose import Diagnostic
 from wintestkit.engine.locator import describe_matcher, match_value
 from wintestkit.errors import (
@@ -181,8 +181,9 @@ def resolve_port(app: App, port: int | None) -> int:
     if settings is not None and settings.webview_debug_port is not None:
         return settings.webview_debug_port
     raise WebError(
-        "The web page debugging port is not set. Pass port= or set it in the app settings.\n"
-        "Details: Set webview_debug_port in [tool.wintestkit.app] or App.launch; "
+        "The web page debugging port is not set. Pass port= or set "
+        f"{runtime.get_config().place('app.webview_debug_port')}.\n"
+        "Details: App.launch also takes webview_debug_port=; "
         "the app must also enable its debugging port."
     )
 
@@ -255,6 +256,43 @@ _open: list[Connection] = []
 _open_lock = threading.Lock()
 
 
+class _Driver:
+    """Playwright as one thread uses it. It allows only one per thread, so every connection made
+    there shares it; the last one to close stops it."""
+
+    _running: ClassVar[list[_Driver]] = []
+
+    def __init__(self, api: PlaywrightApi) -> None:
+        __tracebackhide__ = True
+        self.api = api
+        self.thread = threading.get_ident()
+        self.users = 1
+        self.playwright = api.sync_playwright().start()
+
+    @classmethod
+    def acquire(cls, api: PlaywrightApi) -> _Driver:
+        __tracebackhide__ = True
+        thread = threading.get_ident()
+        with _open_lock:
+            for driver in cls._running:
+                if driver.thread == thread and driver.api.sync_playwright == api.sync_playwright:
+                    driver.users += 1
+                    return driver
+        driver = cls(api)
+        with _open_lock:
+            cls._running.append(driver)
+        return driver
+
+    def release(self) -> None:
+        __tracebackhide__ = True
+        with _open_lock:
+            self.users -= 1
+            if self.users:
+                return
+            _Driver._running.remove(self)
+        self.playwright.stop()
+
+
 class Connection:
     """The lazy CDP connection to one port: connects on first use, reconnects when it dropped."""
 
@@ -264,7 +302,7 @@ class Connection:
         self.api = api
         self.endpoint = f"http://{HOST}:{port}"
         self.closed = False
-        self._driver: Any = None
+        self._driver: _Driver | None = None
         self._browser: PwBrowser | None = None
         with _open_lock:
             _open.append(self)
@@ -282,8 +320,14 @@ class Connection:
             self._browser = None
         if self._driver is None:
             try:
-                self._driver = self.api.sync_playwright().start()
+                self._driver = _Driver.acquire(self.api)
             except self.api.error as exc:
+                if "asyncio" in str(exc):
+                    raise WebError(
+                        "Couldn't start web support, because this test already runs an asyncio "
+                        "loop. Use web pages in a test without async, and without another "
+                        f"Playwright session.\nDetails: {_first_line(exc)}"
+                    ) from exc
                 raise WebError(
                     f"Couldn't start web support. Check that it is installed and try "
                     f"again.\nDetails: {_first_line(exc)}"
@@ -291,7 +335,7 @@ class Connection:
         while True:
             budget = max(1.0, deadline - _clock())
             try:
-                self._browser = self._driver.chromium.connect_over_cdp(
+                self._browser = self._driver.playwright.chromium.connect_over_cdp(
                     self.endpoint, timeout=budget * 1000
                 )
                 self.closed = False
@@ -340,7 +384,7 @@ class Connection:
         driver, self._driver = self._driver, None
         if driver is not None:
             try:
-                driver.stop()
+                driver.release()
             except Exception as exc:
                 log.debug("stopping Playwright for port %d: %s", self.port, exc)
         self.closed = True
@@ -827,6 +871,8 @@ class WebElement(_Scope):
         """
         __tracebackhide__ = True
         args = {"text": text}
+        if secret:
+            hidden_text.hide(text)
         with self._step("web.set_text", args, secret=True) as record:
             deadline = _clock() + _timeout(timeout)
             try:

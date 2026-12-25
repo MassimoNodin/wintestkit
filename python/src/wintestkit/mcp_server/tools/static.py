@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 from typing import Any, cast
 
+from wintestkit.commands.common import read_project
 from wintestkit.envelope import Truncation
-from wintestkit.inventory import build_inventory
 from wintestkit.inventory.query import FindQuery, Kind, describe_document, find_document
 
 
 def describe(root: Path, args: dict[str, Any]) -> dict[str, Any]:
-    doc = describe_document(build_inventory(root), args["target"])
+    doc = describe_document(read_project(argparse.Namespace(root=str(root))), args["target"])
     limit = args.get("limit")
     if limit is not None:
         _limit(doc, limit)
@@ -43,4 +44,4 @@ def search(root: Path, args: dict[str, Any]) -> dict[str, Any]:
         limit=args.get("limit", 50),
         max_bindings=args.get("maxBindings", 25),
     )
-    return find_document(build_inventory(root), query)
+    return find_document(read_project(argparse.Namespace(root=str(root))), query)

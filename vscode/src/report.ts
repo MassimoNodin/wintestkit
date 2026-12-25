@@ -6,7 +6,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import { buildReportHtml, readResults } from "./reportPage";
 import { ReportedTests } from "./reportedTests";
-import { RUN_NAME_PREFIX, RunHistory, type RunEntry } from "./runHistory";
+import { RUN_NAME_PREFIX, RunHistory, type RunEntry, type RunProject } from "./runHistory";
 import type { Project, ServerManager } from "./server/serverManager";
 
 /** `results.json` next to a report path (which names `index.html`, written or not). */
@@ -143,6 +143,25 @@ export function unreadableText(files: number): string {
   return `${files} ${files === 1 ? "file" : "files"} couldn't be imported`;
 }
 
+/** How an earlier run ended. Only a run in which a test passed gets the tick: one that ran nothing isn't a success. */
+export function runOutcome(projects: readonly RunProject[]): { icon: "error" | "pass" | "circle-slash"; text: string } {
+  const total = (count: "failed" | "passed" | "skipped" | "unreadable") =>
+    projects.reduce((sum, project) => sum + (project[count] ?? 0), 0);
+  const failed = total("failed");
+  const passed = total("passed");
+  const skipped = total("skipped");
+  const unreadable = total("unreadable");
+  return {
+    icon: failed || unreadable ? "error" : passed ? "pass" : "circle-slash",
+    text: [
+      ...(unreadable ? [(failed || passed ? "" : "Couldn't start: ") + unreadableText(unreadable)] : []),
+      ...(failed ? [`${failed} failed`] : []),
+      ...(passed ? [`${passed} passed`] : []),
+      ...(skipped ? [`${skipped} skipped`] : []),
+    ].join(" · ") || "No test ran",
+  };
+}
+
 export function failureMessage(failed: number): string {
   return `${failed} ${failed === 1 ? "test" : "tests"} failed.`;
 }
@@ -150,6 +169,7 @@ export function failureMessage(failed: number): string {
 export interface LastRunSummary {
   passed: number;
   failed: number;
+  skipped?: number;
   /** Test files that couldn't be imported, so none of their tests ran. */
   unreadable?: number;
   report?: string;
@@ -230,9 +250,10 @@ export class Reports {
     passed = 0,
     run?: string,
     unreadable = 0,
+    skipped = 0,
   ): void {
     const key = project.root.toString();
-    const summary = { passed, failed, ...(unreadable ? { unreadable } : {}), report: file, at: Date.now(), run };
+    const summary = { passed, failed, ...(skipped ? { skipped } : {}), ...(unreadable ? { unreadable } : {}), report: file, at: Date.now(), run };
     this.summaries.set(key, summary);
     this.listeners.forEach((listener) => listener());
     if (file) {
@@ -402,16 +423,10 @@ export class Reports {
     }
     const picks = runs.map((run) => {
       const projects = Object.values(run.projects);
-      const failed = projects.reduce((sum, p) => sum + (p.failed ?? 0), 0);
-      const passed = projects.reduce((sum, p) => sum + (p.passed ?? 0), 0);
-      const unreadable = projects.reduce((sum, p) => sum + (p.unreadable ?? 0), 0);
+      const { icon, text } = runOutcome(projects);
       return {
-        label: `$(${failed || unreadable ? "error" : "pass"}) ${new Date(run.at).toLocaleString()}`,
-        description: [
-          ...(unreadable ? [unreadableText(unreadable)] : []),
-          ...(failed ? [`${failed} failed`] : []),
-          `${passed} passed`,
-        ].join(" · "),
+        label: `$(${icon}) ${new Date(run.at).toLocaleString()}`,
+        description: text,
         detail: projects.map((p) => p.label).join(", "),
         run,
       };

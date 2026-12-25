@@ -211,8 +211,8 @@ through Actions artifacts and GitHub Release assets, including artifact uploads 
 ## Optional inspector distribution
 
 The core `wintestkit` wheel is platform-independent; `wintestkit-inspector` is a separate
-Windows x64 payload wheel. Their versions and the core `inspector` extra pin move in lockstep
-via `scripts/bump_version.py`. Run `python scripts/check_release.py inspector` and the core
+Windows x64 payload wheel that requires the core wheel of the same version. Their versions and these
+two pins, also in `python/uv.lock`, move in lockstep via `scripts/bump_version.py`. Run `python scripts/check_release.py inspector` and the core
 wheel check (`./scripts/check_wheel.ps1`) before release. Run
 `./scripts/check_inspector_reproducible.ps1` to force two unsigned Release rebuilds and compare
 all staged files, the inspector wheel, and the core sdist and wheel. It fixes

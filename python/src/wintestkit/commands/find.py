@@ -104,10 +104,7 @@ def _kinds(args: argparse.Namespace) -> tuple[str, ...]:
 
 
 def run(args: argparse.Namespace) -> int:
-    from wintestkit.inventory import build_inventory
     from wintestkit.inventory.query import FindQuery, Kind, QueryError, find_document
-
-    root = common.resolve_root(args)
 
     def body() -> tuple[dict[str, Any], int]:
         query = FindQuery(
@@ -122,7 +119,7 @@ def run(args: argparse.Namespace) -> int:
             max_bindings=args.max_bindings,
         )
         try:
-            return find_document(build_inventory(root), query), common.EXIT_OK
+            return find_document(common.read_project(args), query), common.EXIT_OK
         except QueryError as exc:
             return exc.document("find"), common.EXIT_USAGE
 

@@ -39,10 +39,14 @@ def test_an_ambiguous_locator_fails_fast_with_a_clear_message(main: MainPage) ->
 
     with pytest.raises(AmbiguousElementError) as error:
         Ambiguous(main.app).either_ok.click()
-    assert str(error.value) == (
-        '2 elements match Button[Name="OK"] in Window "WTK Demo"; '
-        "add within= or index= to pick one"
-    )
+    assert "matches 2 elements in" in str(error.value)
+```
+
+The message names the element, and its details the locator and the window:
+
+```text
+Home.ok matches 2 elements in Orders. Make its locator more specific.
+Details: Button[Name="OK"] in Window "Customer"; add within= or index= to pick one
 ```
 
 There is no "self-healing". A locator that silently picks the first of several matches, or the
@@ -83,7 +87,8 @@ and `Window[Name="Orders", process="app.exe"]`.
 A not-found failure lists the closest candidates and how each differs:
 
 ```text
-No element matches Button[Name="Sign In"] in Window "WTK Demo" (closest: Button "Sign in" — name differs) (waited 1.0s)
+Couldn't find Home.save_order in Orders. Check its locator or open the Spy to see what's there.
+Details: locator Button[Name="Save Order"]; searched in Window "Customer"; searched 4 elements (closest: Button "Save order" — name differs) (waited 1.0s)
 ```
 
 The HTML report and the VS Code test results show the full diagnostic as a table (candidate,
@@ -176,7 +181,9 @@ the single match when needed, rather than realizing every row. Ask the container
 - `select(item)` on a list, combo box, tree, tab or grid finds the item by name, index or regular
   expression, realizing it if necessary.
 - `row(i)` and `cell(row, column)` address grid items by index; `column` may be a header name.
-- `find_row(column, value)` scans a grid for the first row whose cell matches.
+- `find_row(column, value)` finds the first row whose cell matches, in grids of up to 10,000 rows, whether
+  the row is on screen or not. Filter a larger grid first, or use `row(i)`.
+  With `backend: uia` the rows are read one by one, about 1,300 in a minute, and the search stops then.
 - `row_count()` and `column_count()` read the grid size. The empty row for a new item isn't counted,
   and neither are groups when the grid's items are groups themselves.
 

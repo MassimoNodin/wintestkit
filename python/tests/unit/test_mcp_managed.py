@@ -97,7 +97,7 @@ def test_duplicate_references_are_issued_once_and_usable(orders) -> None:
     assert {group["kind"] for group in save} == {"duplicate", "containment"}
     (control,) = {group["node"]["sessionRef"] for group in save}
     assert {group["node"]["ref"] for group in save} == {context.session.lookup(control).portable}
-    properties = _call(context, "get_control_properties", {"ref": control})
+    properties = _call(context, "get_control_properties", {"control": control})
     assert properties["status"] == "ok"
 
 
@@ -169,7 +169,7 @@ def test_a_wpf_definition_gets_a_reference_that_round_trips(fixture_app: LiveCon
     control = evidence["sessionRef"]
     assert fixture_app.session.lookup(control).portable == evidence["ref"]
     assert fixture_app.session.lookup(control).ref.backend == "wpf"  # from the object tree
-    properties = _call(fixture_app, "get_control_properties", {"ref": control})
+    properties = _call(fixture_app, "get_control_properties", {"control": control})
     assert properties["status"] == "ok"
     found = _call(fixture_app, "find_existing_definitions", {"control": control})
     bindings = [b["target"] for e in found["results"][0]["exact"] for b in e["bindings"]]

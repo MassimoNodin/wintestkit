@@ -110,15 +110,21 @@ def test_wheel_events(sent: list[list[Any]]) -> None:
         assert flat(sent) == [("move",), *([("mouse", flag, data)] * abs(clicks))], clicks
 
 
-def test_the_window_can_scroll_between_two_wheel_clicks(
+def test_the_window_sees_the_pointer_before_the_wheel_and_can_scroll_between_two_clicks(
     sent: list[list[Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     order: list[str] = []
-    monkeypatch.setattr(input, "_send", lambda events: order.append("send"))
+    kinds = {win32.MOUSEEVENTF_WHEEL: "wheel"}
+    monkeypatch.setattr(
+        input,
+        "_send",
+        lambda events: order.extend(kinds.get(e.mi.dwFlags, "move") for e in events),
+    )
     monkeypatch.setattr(input.time, "sleep", lambda seconds: order.append("pause"))
     monkeypatch.setattr(win32, "await_answer", lambda hwnd, timeout: order.append("answer"))
-    input.scroll_wheel(10, 10, -3)
-    assert order == ["send", "pause", "answer", "send", "pause", "answer", "send", "pause"]
+    input.scroll_wheel(10, 10, -2)
+    turn = ["pause", "answer", "wheel"]
+    assert order == ["move", *turn, *turn, "pause"]
 
 
 def test_drag_sequence(sent: list[list[Any]]) -> None:

@@ -28,117 +28,61 @@ def test_sign_in(app):
     expect(main.status).to_have_text("Welcome, admin")
 ```
 
-## WPF inspection
-
-Install `wintestkit[inspector]` in the selected Python environment for the default WPF backend.
-In a trusted workspace, select an element in Spy and confirm attachment before reading managed
-members. Injection is not zero-impact: getters execute application code and can hang the target;
-timeouts do not stop them. Restart the target to unload the agent.
-
 ## Features
 
-- **Test Target and YAML configuration.** See the application's icon, name and live status
-  (including start-up progress) above Pages & Flows and use its gear to open a custom settings editor. Every setting is shown
-  at once, grouped as **Application** (including the executable, with **Browse…**), **Test runs**,
-  **Evidence** and **Debugging**, with a Git slot and a personal slot beside each value to follow
-  Git, override it, or go back to the default. Shared defaults live in `wintestkit.yaml`; the executable may be a
-  project-relative path there, while absolute paths and other machine-specific values stay in Git-ignored `wintestkit.local.yaml`. Changes wait for **Save** (or Ctrl+S) in a bar along
-  the bottom of the page, and saving restarts the backend while the page waits; open raw YAML for settings the form does not show.
+Each feature has [a page of its own](https://github.com/MassimoNodin/wintestkit/tree/master/docs/features) that
+shows it step by step.
 
-- **Highlight and check elements from the editor.** CodeLens actions above every `Element`
-  definition flash the matching control on screen or report why it can't be found (no match,
-  several matches, closest candidates). **Check All Elements** verifies a whole page at once;
-  results appear in the gutter and as editor warnings.
-- **Test Explorer.** Tests are discovered from your project and run with live progress,
-  captured output, parameterized cases and failure details including expected/actual diffs.
-  Run and Debug profiles are in the Testing view; debugging uses the Python Debugger with
-  normal breakpoints.
-- **Pages & Flows.** Search page, element, and flow names in each tab. Shares the sidebar with
-  **Test Target**, with minimum section heights and independent scrolling. **Spy** lives in the
-  separate **WinTestKit Spy** bottom panel. A **Page Tree | Flows** control remembers the
-  selected tab. Browse pages with their child pages and elements nested by `within`
-  containers, and reusable flow functions grouped by file; both are grouped by folder when they
-  live in more than one. **Check open pages** says which pages are open in the running app and which flows
-  start on one. **Recheck** looks again; the adjacent **Open** filter counts open pages and
-  filters both tabs. **Clear checks** clears what is open, the Open filter and saved element checks
-  and highlights without affecting the unused scan. Jump to definitions,
-  highlight/check page elements, open a found element with **Find in Spy**, or run flows that only need `app` inline. Use the beaker action in the view header to open VS Code's Testing view and run or debug tests.
-  Select an element in **Page Tree** to see its most recent Check exists capture in the bottom-pinned
-  **Preview** section. Switch between **Element** and **In window**, or open the image to zoom
-  and pan. Keyboard selection updates the preview too. Captures are not live; run Check exists again
-  to refresh them. Empty states distinguish no selection from an element without a saved check image.
-- **Spy.** Explore the live WPF or UI Automation tree. **Pick element** and **Refresh objects** stay in
-  the Spy toolbar. Hold **Ctrl** and click a control, or press **Esc** to cancel. The Spy shows
-  properties and supported patterns. **Generate suggested locator** (on request: it can take
-  20 seconds or more in large apps) makes a locator, and **Add to page…** inserts it into a page
-  class for you.
-- **Reports.** Every run writes a self-contained HTML report with steps, screenshots and failure
-  diagnostics. After a failing run, a notification opens it; **WinTestKit: Open Last Report** opens
-  it any time.
+**Look at your application**
 
-### Spy object browser
+- **[Spy](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/spy.md).** Hold **Ctrl** and click a control in the running application: the Spy opens its tree down
+  to it, and **WinTestKit Properties** shows its values, a live picture and the actions a test can use on it.
+  **Generate suggested locator** finds a locator and says whether it is unique, and **Add to page…** writes it into
+  one of your pages, with the pages of the control's window first.
+- **[Page boxes and parent boxes](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/boxes.md).** See on the application itself which controls your pages define, or
+  what a control sits in.
+- **[Inside WPF and WinForms](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/inside-your-app.md).** Find and check controls that UI Automation can't see, by
+  their .NET type and properties.
 
-The Spy displays the WPF visual tree for WPF windows and UI Automation for other windows. Use
-**WPF tree** to switch between visual and logical trees; the choice is remembered per workspace.
-WPF nodes show their type and `x:Name` (or AutomationId). Large trees
-load in pages via **Load more**. When required, select **Attach** and confirm instrumentation; the
-confirmation is remembered for that process run. A blocked inspector shows its error and guidance;
-run `wtk doctor --agent` for diagnostics rather than falling back to UI Automation. The picker
-uses the selected WPF tree mode. If attachment is required on a pick, confirm it and pick again;
-Spy restarts the picker after a successful attachment. Picked nodes are revealed through their
-ancestors, loading additional pages as necessary.
+**Write tests**
 
-WPF Identity includes the CLR class, `x:Name`, AutomationId, peer name and control type. Managed
-members are the primary property view; mapped UI Automation properties appear in a collapsed
-secondary group. Suggested locators that could not be verified unique remain copyable and are
-labelled unverified.
+- **[Page classes](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/page-classes.md)**, **[actions and checks](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/actions-and-checks.md)** and
+  **[web pages in your app](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/web-pages.md)**: what you write in the test files themselves.
+- **[Checks in the editor](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/editor-checks.md).** Above every element are **Highlight element** and **Check
+  exists**, and above every page class **Check all elements in this class exist**. An element that isn't found is
+  underlined, with the closest controls and how they differ. One that moved to another window can be moved to the
+  right page in one step.
+- **[Page Tree and flows](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/page-tree-and-flows.md).** All your pages, elements and flows in the sidebar.
+  **Check pages** says which pages are open now, **Find in Spy** opens an element in the Spy, and **Run** runs a flow.
+  **Find unused definitions** lists definitions that nothing seems to use; it is an estimate, so look before you delete.
 
-The Spy uses control-type icons, chevrons and dotted branch guides to make the live
-hierarchy easier to navigate. A wide view places the object tree beside the inspector;
-a narrow view stacks them vertically. Drag the divider, or focus it and use the
-arrow keys, to resize the panes. Colours follow your VS Code theme.
+**Run them**
 
-Use **Filter loaded objects** to search names, control types, classes and automation
-IDs. Filtering retains matching ancestors but only searches controls already loaded;
-expand branches to load more. **Collapse all** clears the filter and closes branches.
-After **Show**, the **Other apps** switch lists every app's windows after the current
-application's own (on, the default) or only the current application's windows (off). **Pick
-element** picks from the same scope: a Ctrl+Click in an app the tree does not show
-picks nothing and offers to show other apps. **Pick element** and **Refresh objects** stay in this toolbar.
+- **[Set up a project](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/setup.md).** A checklist takes you from an empty folder to a running application, and offers
+  a `.venv` when the Python you chose is shared with other projects.
+- **[Testing view and debugging](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/testing-view.md).** Run and debug tests in VS Code's Testing view, against a fresh
+  copy of the application or the one that is running.
+- **[Command line and CI](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/command-line-and-ci.md).** The same runs from a terminal or a build server.
+- **[Project settings](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/project-settings.md).** One page for what the team shares in Git and what is only yours. It
+  opens with the gear in the title of the WinTestKit sidebar. Nothing is written until you choose **Save**. The few
+  settings that can only be written in YAML are listed at its end.
 
-The inspector groups properties into Identity, State, Geometry and Automation, with
-every property under **All properties**, sorted by name, where nested values (arrays, UI
-Automation elements) open in place. In the Properties view, pin a row to its Basic view with the pin
-beside its name. The extension keeps your pins for you, outside VS Code settings and project files. Locator quality is
-beside **Suggested locator**.
-Selection first reads only the essential identity, state and geometry information and displays
-it before locator generation finishes; the complete property list and supported patterns follow
-on their own, with nothing to press. A control with a window handle also shows its **Win32
-Window** facts (class, control ID, text, handle, decoded styles and more) right away.
-Ancestor collection is reserved for revealing picked objects.
+**Find out what went wrong**
 
-Root windows show their application's executable icon when Windows permits access
-to the process, with control-type icons as a fallback. Icons load separately so the
-object tree remains usable while they are retrieved. Loading indicators show the
-current phases for connection, refresh, icon loading, expansion, inspection, picking
-and application launch inside the existing pane headers, without shifting either
-pane. Header bars count completed phases and are indeterminate before the first
-phase completes. Expanding controls also show an inline loading indicator. Empty
-panes explain missing projects, stopped apps, missing windows, filters with no
-matches, unselected objects and loading or inspection failures. Existing content
-stays visible during refresh; selecting another object replaces stale properties
-with an in-place loading state. No estimated percentages are used for UI Automation calls.
+- **[Failure report](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/failure-report.md).** Every run writes a report with the steps, pictures and what was found
+  instead. It opens by itself after a failure; **WinTestKit: Open Last Report** opens it any time.
+- **[Test replay](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/test-replay.md).** Watch the run again, with every action marked.
 
-Selecting an object inspects it without highlighting. Press **Highlight** in the
-top-right corner to draw its outline. When **Bring window to front when highlighting**
-is enabled, Spy also asks the Python backend to bring the control's owning application
-window to the foreground before drawing its outline.
-Child controls raise their containing window; minimized windows are restored. This
-does not click the control or explicitly change its keyboard focus. Activation is
-best-effort: if Windows denies it, highlighting still proceeds. CodeLens **Highlight**,
-`wtk highlight` and `Element.highlight()` use the same foreground step. This requires the
-updated Python package as well as the extension; after updating, run
-**WinTestKit: Restart Server**.
+**Look after a suite**
+
+- **[Keep a suite healthy](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/suite-upkeep.md)**, **[let a coding agent use it](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/coding-agents.md)**, or
+  **[move an existing suite](https://github.com/MassimoNodin/wintestkit/blob/master/docs/features/moving-a-suite.md)** to WinTestKit.
+
+### Reading WPF applications from the inside
+
+For WPF windows, install `wintestkit[inspector]` in the Python environment. The Spy loads an inspector into the
+application to read its own objects. Reading properties runs the application's own code, which can hang it, so the
+Spy asks before it does that. Restart the application to unload the inspector.
 
 ## Requirements
 
@@ -153,23 +97,18 @@ An older, newer or mismatched package blocks Spy and tests. The sidebar, the set
 
 ## Quick start
 
-1. Open a folder and select a Python interpreter.
-2. Click **Initialize project** in the WinTestKit sidebar (or run `wtk init` in a terminal) to
-   create `wintestkit.yaml`, a starter page and a smoke test. Then choose your application's
-   executable in **Test Target**.
-3. Run **WinTestKit: Launch App**, open the **Spy** view and pick controls to build your pages.
-4. Use the **Highlight Element** CodeLens to confirm each locator.
-5. Run tests from the Test Explorer or `wtk run` in a terminal.
+1. Open the folder for your tests, open the WinTestKit sidebar and choose **Enable for this workspace**.
+2. Follow the checklist: Python, the WinTestKit package, this machine, the project, your application, and how tests
+   get it.
+3. Choose **Launch**, then **Inspect the app** to open the Spy. Pick controls and add them to your pages.
+4. Choose **Highlight element** or **Check exists** above an element to try its locator.
+5. Run tests from the Testing view, or with `wtk run` in a terminal.
 
 WinTestKit detects projects containing `wintestkit.yaml` or a legacy `pyproject.toml`
 `[tool.wintestkit]` table, including nested projects and multi-root workspaces.
 
-The optional Spy tutorial is read-only: it selects the second direct child of the hosting
-VS Code window and holds the object tree and selection fixed. Hover effects, tooltips,
-scrolling, and tutorial navigation still work; normal Spy actions unlock when you leave.
-The generated `pages/main.py` keeps the `MainPage` name and defines this VS Code pane as
-`content`, so a fresh project's **Defined in pages** section shows a real match. Adapt
-these example locators before using the starter tests with a different application.
+**WinTestKit: Start Spy Tour** shows you around the Spy. Its example is the VS Code window itself, and the Spy's own
+controls are off until you finish or close it.
 
 ## Commands
 
@@ -183,6 +122,7 @@ these example locators before using the starter tests with a different applicati
 | WinTestKit: Open Setup Guide | Show the setup checklist in the sidebar again, after it was finished, skipped or closed |
 | WinTestKit: Start Spy Tour | Start the optional Spy walkthrough in the bottom panel; it never starts by itself |
 | WinTestKit: Enable / Disable for This Workspace | WinTestKit does nothing in a workspace until it is enabled there |
+| WinTestKit: Create .venv for This Project | Create a `.venv` in the project's folder, select it and install WinTestKit in it |
 | WinTestKit: Check Setup | Re-run the checks behind the guided setup |
 | WinTestKit: Open Report from a Previous Run… | Pick any earlier Testing-view run whose report is still stored |
 | WinTestKit: Check Environment (doctor) | Run `wtk doctor` in a terminal |
@@ -196,7 +136,7 @@ these example locators before using the starter tests with a different applicati
 | `wintestkit.pythonPath` | `""` | Python interpreter to use. Empty uses the Python extension's selection. |
 | `wintestkit.server.logLevel` | `"info"` | Log level of the Python server (shown in **Show Output**). |
 
-**Personal preferences:** On the WinTestKit Project settings page, these settings are yours only and saved in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** takes one argument per line (none by default) and is used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
+**Personal preferences:** These settings on the Project settings page are yours only and saved in VS Code, not in project files. **Editor > CodeLens** offers All, Classes only or Off. **Debugging > Highlight duration (milliseconds)** defaults to 1500 (200-10000). **Reporting** controls **Reports to retain** (default 20) and **Open report on failure** (on by default). **Advanced > Additional run arguments** takes one argument per line (none by default) and is used for Run and Debug. Arguments that change the report or event stream (`--report`, `--no-report`, `--no-html`, `--events` and their `--wtk-` forms) are rejected on the page; if already present, runs ignore them and say so in the run output.
 
 Use **Flash elements during test runs** on the Project settings page (`highlight_actions` in `wintestkit.local.yaml`) to flash elements for VS Code Run and Debug and command-line runs.
 
@@ -217,12 +157,4 @@ locator strategies, CI setup and migrating an existing suite.
 
 ## Development
 
-Run `npm ci`, then `npm run build`, `npm run typecheck`, `npm run lint` and `npm test`. Use the
-repository's **Run Extension** launch configuration for an Extension Development Host.
-No example application is bundled. The end-to-end suite checks static discovery and CodeLens
-against the Calculator example without launching an app; see the repository's
-[development guide](https://github.com/MassimoNodin/wintestkit/blob/master/docs/development.md).
-
-## Unused definition estimates
-
-The Page Tree offers **Find unused definitions** as an on-demand static estimate. It asks VS Code's Python reference provider for each discovered definition. A result with no references beyond its declaration is marked **possibly unused (static estimate)**. After a scan, **Rescan** refreshes the estimate and the adjacent **Unused** filter shows the count and narrows the Page Tree to possible matches. Dynamic access, reflection, inheritance, mounted definitions, and providers with incomplete knowledge can produce false positives; results are not coverage and must not drive automatic removal. If the reference provider is unavailable or errors for a definition, that definition remains unknown and is not marked unused. Editing Python, changing discovery, or changing projects invalidates results.
+See the repository's [development guide](https://github.com/MassimoNodin/wintestkit/blob/master/docs/development.md).

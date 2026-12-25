@@ -90,9 +90,7 @@ def add_parser(subparsers: Any) -> None:
 
 
 def _inventory(args: argparse.Namespace) -> Inventory:
-    from wintestkit.inventory import build_inventory
-
-    return build_inventory(common.resolve_root(args))
+    return common.read_project(args)
 
 
 def _list_document(args: argparse.Namespace) -> dict[str, Any]:
@@ -274,13 +272,9 @@ def _json_run(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     try:
         run = _execute(args, plan)
     except common.CommandError as exc:
-        if exc.code != common.EXIT_ENVIRONMENT:
+        if exc.error != "app-not-running":
             raise
-        document = envelope.error_document(
-            "flow run",
-            code="app-not-running",
-            message="The application is not running. Start it and try again.",
-        )
+        document = envelope.error_document("flow run", code=exc.error, message=str(exc))
         document["flow"] = plan.flow.id
         return document, common.EXIT_ENVIRONMENT
     document = envelope.document(
@@ -316,13 +310,6 @@ def run_run(args: argparse.Namespace) -> int:
         plan = _plan(args)
     except _Rejected as rejected:
         raise common.CommandError(rejected.text(), common.EXIT_USAGE) from None
-    try:
-        run = _execute(args, plan)
-    except common.CommandError as exc:
-        if exc.code == common.EXIT_ENVIRONMENT:
-            raise common.CommandError(
-                "The application is not running. Start it and try again.", common.EXIT_ENVIRONMENT
-            ) from None
-        raise
+    run = _execute(args, plan)
     _print_run(run)
     return _exit_code(run)

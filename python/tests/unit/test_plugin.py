@@ -168,7 +168,7 @@ def test_bad_config_is_a_usage_error(pytester: pytest.Pytester) -> None:
     pytester.makepyfile("def test_x(): pass")
     result = pytester.runpytest("-p", "no:cacheprovider")
     assert result.ret == pytest.ExitCode.USAGE_ERROR
-    result.stderr.fnmatch_lines(["*setting launch*invalid value*"])
+    result.stderr.fnmatch_lines(["*pyproject.toml, line 2: launch is *Use per-test or attach.*"])
 
 
 def test_per_test_launches_and_closes_each_time(
@@ -623,6 +623,36 @@ def test_a_run_without_tests_keeps_the_last_report(
     assert kept is ("--collect-only" not in arguments)
 
 
+def test_tests_and_conftest_import_from_python_paths(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    before = list(sys.path)
+    pytester.path.joinpath("wintestkit.yaml").write_text("python_paths: [src]\n", encoding="utf-8")
+    pages = pytester.mkpydir("src").joinpath("wtk_pages_in_src.py")
+    pages.write_text("NAME = 'from src'\n", encoding="utf-8")
+    pytester.makeconftest("from wtk_pages_in_src import NAME\n")
+    pytester.makepyfile(
+        "from wtk_pages_in_src import NAME\ndef test_name():\n    assert NAME == 'from src'\n"
+    )
+    pytester.runpytest("-p", "no:cacheprovider", "--wtk-no-report").assert_outcomes(passed=1)
+    assert str(pytester.path / "src") not in sys.path
+    assert sys.path[-3:] == before[-3:]
+
+
+def test_the_header_names_a_setting_that_has_no_effect(pytester: pytest.Pytester) -> None:
+    pytester.path.joinpath("wintestkit.yaml").write_text("timeout: 4\n", encoding="utf-8")
+    pytester.path.joinpath("wintestkit.local.yaml").write_text(
+        "object_previews_share: true\n", encoding="utf-8"
+    )
+    result = pytester.runpytest("-p", "no:cacheprovider")
+    result.stdout.fnmatch_lines(
+        ["WinTestKit settings: wintestkit.local.yaml, line 1: object_previews_share has no effect*"]
+    )
+
+
 @pytest.mark.parametrize(
     ("broken", "message", "line"),
     [
@@ -647,6 +677,134 @@ def test_a_file_that_cannot_be_imported_is_reported_with_its_line(
     assert error["file"].endswith("/test_broken.py")
     assert message in error["message"] and not error["message"].startswith("E ")
     assert error["line"] == line
+
+
+def _results(pytester: pytest.Pytester) -> dict[str, Any]:
+    return json.loads((pytester.path / "wtk-report/results.json").read_text(encoding="utf-8"))
+
+
+def test_a_file_that_cannot_be_loaded_gets_a_report_without_a_test(
+    pytester: pytest.Pytester, fake_apps: list[str]
+) -> None:
+    project(pytester, tests=TWO_TESTS)
+    pytester.makepyfile(test_broken="import nosuchmodule")
+    kept = pytester.runpytest("-p", "no:cacheprovider", "--collect-only")
+    assert not (pytester.path / "wtk-report").exists(), kept.stdout.str()
+    result = pytester.runpytest("-p", "no:cacheprovider")
+    result.assert_outcomes(errors=1)
+    result.stdout.fnmatch_lines(["Report: *index.html"])
+    results = _results(pytester)
+    assert (results["tests"], results["collected"], results["exitCode"]) == ([], 2, 2)
+    (error,) = results["collectErrors"]
+    assert error == {
+        "file": "../test_broken.py",
+        "absoluteFile": str(pytester.path / "test_broken.py"),
+        "message": "ModuleNotFoundError: No module named 'nosuchmodule'",
+        "line": 0,
+    }
+    assert "nosuchmodule" in (pytester.path / "wtk-report/index.html").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("second", "arguments", "exit_code", "stopped_in"),
+    [
+        ("raise KeyboardInterrupt", (), 2, "test_ui.py::test_two"),
+        ("assert False", ("-x",), 1, None),
+    ],
+)
+def test_the_results_say_that_a_run_was_stopped(
+    pytester: pytest.Pytester,
+    second: str,
+    arguments: tuple[str, ...],
+    exit_code: int,
+    stopped_in: str | None,
+) -> None:
+    pytester.makepyprojecttoml("[tool.wintestkit]\n")
+    pytester.makepyfile(
+        test_ui=f"def test_one(): pass\ndef test_two(): {second}\ndef test_three(): pass"
+    )
+    # Without the option, the interrupt would stop this run too.
+    pytester.runpytest("-p", "no:cacheprovider", *arguments, no_reraise_ctrlc=True)
+    results = _results(pytester)
+    assert results["collected"] == 3 and results["exitCode"] == exit_code
+    assert len(results["tests"]) == 3 - (2 if stopped_in else 1)
+    assert results.get("stoppedIn") == stopped_in
+
+
+#: Runs a failed test again, up to two times, with the hook calls of pytest-rerunfailures. Its older
+#: versions stop at the report of the failure, so the teardown of that attempt is never reported.
+RERUNS = """
+from _pytest.runner import runtestprotocol
+
+def pytest_runtest_protocol(item, nextitem):
+    for attempt in (1, 2, 3):
+        item.ihook.pytest_runtest_logstart(nodeid=item.nodeid, location=item.location)
+        again = False
+        for report in runtestprotocol(item, nextitem=nextitem, log=False):
+            if report.failed and attempt < 3:
+                report.outcome = "rerun"
+                again = True
+            item.ihook.pytest_runtest_logreport(report=report)
+            if again and {older}:
+                break
+        item.ihook.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)
+        if not again:
+            return True
+"""
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_a_test_that_runs_again_is_one_test_with_its_attempts(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, older: bool
+) -> None:
+    from wintestkit import artifacts
+
+    def capture(app: Any, directory: Path, **_: Any) -> artifacts.ArtifactSet:
+        directory.mkdir(parents=True, exist_ok=True)
+        found = artifacts.ArtifactSet(directory)
+        (directory / "window.webp").write_bytes(b"")
+        found.add_screenshot(directory / "window.webp")
+        return found
+
+    monkeypatch.setattr(artifacts, "capture_failure", capture)
+    pytester.makepyprojecttoml("[tool.wintestkit]\n")
+    pytester.makeconftest(RERUNS.format(older=older))
+    pytester.makepyfile(
+        test_ui="""
+        from wintestkit import step
+        tries = []
+        def test_flaky():
+            tries.append(1)
+            print("attempt", len(tries))
+            with step(f"try {len(tries)}"):
+                assert len(tries) == 2, "not yet"
+        def test_broken():
+            with step("save"):
+                assert False, "never"
+        def test_good(): pass
+        """
+    )
+    events = pytester.path / "events.jsonl"
+    pytester.runpytest("-p", "no:cacheprovider", f"--wtk-events={events}")
+    results = _results(pytester)
+    counts = {key: results["summary"][key] for key in ("total", "passed", "failed", "errors")}
+    assert counts == {"total": 3, "passed": 2, "failed": 1, "errors": 0}
+    flaky, broken, good = results["tests"]
+    assert [test["outcome"] for test in (flaky, broken, good)] == ["passed", "failed", "passed"]
+    assert "attempts" not in good
+    (first,) = flaky["attempts"]
+    assert (first["outcome"], first["message"].splitlines()[0]) == ("failed", "not yet")
+    assert [step["target"] for step in first["steps"]] == ["try 1"]
+    assert [step["target"] for step in flaky["steps"]] == ["try 2"]
+    assert flaky["stdout"] == "attempt 2\n" and "message" not in flaky
+    assert not flaky["screenshots"]
+    # Each attempt keeps its own pictures.
+    pictures = [test["screenshots"][0] for test in (*broken["attempts"], broken)]
+    assert len(set(pictures)) == 3
+    assert all((pytester.path / "wtk-report" / picture).is_file() for picture in pictures)
+    sent = [json.loads(each) for each in events.read_text(encoding="utf-8").splitlines()]
+    ends = [event["event"] for event in sent if event["event"] in ("test_end", "test_rerun")]
+    assert ends == ["test_rerun", "test_end", "test_rerun", "test_rerun", "test_end", "test_end"]
 
 
 def test_the_first_test_replaces_the_last_report(
@@ -715,3 +873,40 @@ def test_a_failing_fixture_has_the_evidence_of_its_app(
     assert [app is not None for app in asked] == [True, True, False]
     # Nothing was saved for the last one, so no folder is named.
     assert result.stdout.str().count("artifacts: ") == 2
+
+
+def test_a_secret_is_in_no_file_of_the_report_and_not_in_the_output(
+    pytester: pytest.Pytester, fake_apps: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from wintestkit import hidden_text
+    from wintestkit.engine import treedump
+
+    monkeypatch.setattr(treedump, "dump", lambda *a, **k: 'Edit #Token "s3cret token"\n')
+    project(
+        pytester,
+        tests="""
+        import logging
+        from wintestkit import hidden_text
+
+        def test_login(app):
+            token = "s3cret token"
+            hidden_text.hide(token)
+            print("typed", token)
+            logging.getLogger("demo").warning("sent %s", token)
+            assert token == "another one"
+        """,
+    )
+    try:
+        result = pytester.runpytest(
+            "-p", "no:cacheprovider", "--showlocals", "--wtk-events", "events.jsonl"
+        )
+    finally:
+        hidden_text.forget()
+    result.assert_outcomes(failed=1)
+    output = result.stdout.str()
+    # The line of the test's own source that holds the text is hidden too.
+    assert "s3cret" not in output and "typed ***" in output
+    files = [p for p in pytester.path.rglob("*") if p.is_file() and p.suffix not in (".py", ".pyc")]
+    assert {"results.json", "events.jsonl"} <= {p.name for p in files}
+    for path in files:
+        assert b"s3cret" not in path.read_bytes(), path

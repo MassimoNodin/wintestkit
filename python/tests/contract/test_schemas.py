@@ -538,6 +538,9 @@ def definition_examples() -> dict[str, dict[str, Any]]:
         "results.schema.json": {
             "Results": results,
             "TestResult": results["tests"][0],
+            "UnloadedFile": results["collectErrors"][0],
+            "TestAttempt": results["tests"][0]["attempts"][0],
+            "TestLocation": results["tests"][0]["attempts"][0]["location"],
             "Replay": {
                 "startedAt": 1.0,
                 "duration": 0.5,
@@ -736,7 +739,10 @@ def test_recursive_diagnostic(validate: Validate) -> None:
     outer["kind"] = "within_failed"
     outer["within"] = diagnostic
     validate("common.schema.json", "Diagnostic", outer)
-    outer["candidates"] = diagnostic["candidates"] * 3
+    # "Compare matches" asks for up to 100 of them.
+    outer["candidates"] = (diagnostic["candidates"] * 101)[:100]
+    validate("common.schema.json", "Diagnostic", outer)
+    outer["candidates"] = (diagnostic["candidates"] * 101)[:101]
     with pytest.raises(ValidationError):
         validate("common.schema.json", "Diagnostic", outer)
 

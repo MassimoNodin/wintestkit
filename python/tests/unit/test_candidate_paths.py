@@ -4,7 +4,12 @@ from typing import Any
 
 from fakes import FakeApp, FakeElement
 
-from wintestkit.engine.diagnose import Candidate, diagnose_ambiguous, diagnose_window
+from wintestkit.engine.diagnose import (
+    Candidate,
+    diagnose_ambiguous,
+    diagnose_window,
+    listing_matches,
+)
 from wintestkit.engine.locator import Locator, WindowLocator
 
 
@@ -72,3 +77,14 @@ def test_paths_are_lazy_cached_and_share_budget(monkeypatch: Any) -> None:
     now[0] = 3.0
     assert "path" not in diagnostic.candidates[1].to_dict()
     assert Candidate.from_dict(first_data).to_dict() == first_data
+
+
+def test_the_comparison_can_list_more_than_the_first_matches() -> None:
+    locator = Locator(name="Item")
+    matches = [FakeElement("ListItem", "Item") for _ in range(8)]
+    with listing_matches(100):
+        listed = diagnose_ambiguous(matches, locator, "window", locator).to_dict()  # type: ignore[arg-type]
+    assert len(listed["candidates"]) == 8
+    short = diagnose_ambiguous(matches, locator, "window", locator).to_dict()  # type: ignore[arg-type]
+    assert len(short["candidates"]) == 5
+    assert short["matchCount"] == 8

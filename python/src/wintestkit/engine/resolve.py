@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable, Generator
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from difflib import SequenceMatcher
+from difflib import SequenceMatcher, get_close_matches
 from typing import Any, cast
 
 from wintestkit import labels, runtime
@@ -22,6 +22,7 @@ from wintestkit.backends.element import TargetElement, WpfElement, uia_of
 from wintestkit.engine.diagnose import (
     Diagnostic,
     compared_elements,
+    count_of,
     diagnose_ambiguous,
     diagnose_index_out_of_range,
     diagnose_no_has_match,
@@ -69,6 +70,7 @@ from wintestkit.engine.wpf_resolve import (
 from wintestkit.engine.wpf_resolve import query as wpf_query
 from wintestkit.errors import (
     AmbiguousElementError,
+    AppNotRunningError,
     ElementNotFoundError,
     InspectorDeadlineError,
     InspectorError,
@@ -83,7 +85,7 @@ from wintestkit.errors import (
     is_stale,
 )
 from wintestkit.inspector.models import WaitCondition
-from wintestkit.uia import patterns
+from wintestkit.uia import patterns, win32
 from wintestkit.uia.element import UIAElement
 
 __all__ = ["Scope", "query_all", "resolve", "resolve_all", "resolve_window"]
@@ -99,6 +101,8 @@ class Scope:
     window: WindowLocator | None = None
 
 
+#: How long a grid must lack a column before a misspelt name is reported without waiting longer.
+_MISSPELT_SECONDS = 3.0
 #: How old a window may be within ``shared_windows``.
 _WINDOW_SECONDS = 1.0
 #: By application and locator: when the window was looked for, and it or why it was not found.
@@ -146,7 +150,7 @@ def resolve_window(app: App, wl: WindowLocator | None) -> UIAElement:
 def _find_window(app: App, wl: WindowLocator | None) -> UIAElement:
     __tracebackhide__ = True
     if wl is None or wl.is_empty():
-        return app.main_window()
+        return _main_window(app)
     constraints = resolve_where(wl.where, wl.describe(), wl.taken(), wl.written)
     uia = [c for c in constraints if isinstance(c, Condition)]
     managed = [c for c in constraints if not isinstance(c, Condition)]
@@ -161,7 +165,7 @@ def _find_window(app: App, wl: WindowLocator | None) -> UIAElement:
         and not constraints
     )
     if only_process:
-        return source.main_window()
+        return _main_window(source)
 
     candidates = source.top_level_windows()
 
@@ -204,12 +208,44 @@ def _find_window(app: App, wl: WindowLocator | None) -> UIAElement:
     if wl.index is not None:
         if wl.index < len(matches):
             return matches[wl.index]
-        raise WindowNotFoundError(diagnose_window(source, wl, [], candidates, managed_types))
+        raise _missing_window(source, wl, candidates, managed_types)
     if len(matches) == 1:
         return matches[0]
     if not matches:
-        raise WindowNotFoundError(diagnose_window(source, wl, [], candidates, managed_types))
+        raise _missing_window(source, wl, candidates, managed_types)
     raise AmbiguousElementError(diagnose_window(source, wl, matches, candidates))
+
+
+def _main_window(app: App) -> UIAElement:
+    __tracebackhide__ = True
+    try:
+        return app.main_window()
+    except AppNotRunningError:
+        closed = app.closed()
+        if closed is not None:
+            raise closed from None
+        raise
+
+
+def _missing_window(
+    app: App, wl: WindowLocator, candidates: list[UIAElement], managed_types: dict[int, str]
+) -> WtkError:
+    """Why no window matched: the application has ended, doesn't answer, or has no such window."""
+    __tracebackhide__ = True
+
+    def could_match(hwnd: int) -> bool:
+        __tracebackhide__ = True
+        return (wl.title is None or match_value(wl.title, win32.window_text(hwnd))) and (
+            wl.class_name is None or match_value(wl.class_name, win32.window_class_name(hwnd))
+        )
+
+    silent = app.not_responding(could_match)
+    if silent is not None:
+        return silent
+    closed = app.closed(wl) if not candidates else None
+    if closed is not None:
+        return closed
+    return WindowNotFoundError(diagnose_window(app, wl, [], candidates, managed_types))
 
 
 def _popup_matches(
@@ -327,7 +363,6 @@ def _window_query(
 ) -> list[TargetElement]:
     """Search HWND descendants, then convert matching handles to ordinary UIA peers."""
     __tracebackhide__ = True
-    from wintestkit.uia import win32
     from wintestkit.uia.element import from_handle
 
     if link.any_of or link.has is not None:
@@ -1401,7 +1436,9 @@ def resolve_all(scope: Scope, locator: Locator) -> list[TargetElement]:
 # -- grid rows and cells --------------------------------------------------------------------------
 
 
-def _item_error(message: str, searched_in: str, full: Locator, count: int) -> ElementNotFoundError:
+def _item_error(
+    message: str, searched_in: str, full: Locator, count: int, headline: str
+) -> ElementNotFoundError:
     __tracebackhide__ = True
     return ElementNotFoundError(
         Diagnostic(
@@ -1410,8 +1447,26 @@ def _item_error(message: str, searched_in: str, full: Locator, count: int) -> El
             locator=full.describe(),
             searched_in=searched_in,
             match_count=count,
+            headline=headline,
         )
     )
+
+
+def _missing_column(column: str, headers: list[str]) -> tuple[str, float | None]:
+    """The first sentence for a column that isn't there, and when to stop waiting for it.
+
+    A grid may still be adding its columns, so only what is clearly a misspelt name of one that
+    is there ends the wait early.
+    """
+    __tracebackhide__ = True
+    if not headers:
+        return f"{{target}} has no column {quote(column)}. It has no columns with a name.", None
+    names = ", ".join(quote(name) for name in headers)
+    said = f"{{target}} has no column {quote(column)}. Its columns are {names}."
+    close = get_close_matches(column.casefold(), [name.casefold() for name in headers], 1, 0.7)
+    digits = re.sub(r"\D", "", column)
+    typo = bool(close) and re.sub(r"\D", "", close[0]) == digits
+    return said, _MISSPELT_SECONDS if typo else None
 
 
 def _apply_item(
@@ -1432,10 +1487,16 @@ def _apply_item(
     grid_target = element
     element = uia_of(element)
     rows, columns = len(data_rows), patterns.grid_size(element)[1]
+    columns_shown = columns
     short = element.info().short()
     if item.row >= rows:
         raise _item_error(
-            f"row={item.row} is out of range: {short} has {rows} rows", searched_in, full, rows
+            f"row={item.row} is out of range: {short} has {rows} rows",
+            searched_in,
+            full,
+            rows,
+            f"{{target}} has {count_of(rows, 'row', 'rows')}, "
+            f"so there is no row {item.row} (the first is 0).",
         )
     if item.kind == "row":
         row = data_rows[item.row].element
@@ -1445,7 +1506,9 @@ def _apply_item(
     if isinstance(column, str):
         column_index = grid_header_index(grid_target, column)
         if column_index is None:
-            listed = ", ".join(grid_headers(grid_target)) or "none"
+            headers = grid_headers(grid_target)
+            listed = ", ".join(headers) or "none"
+            headline, settled_after = _missing_column(column, [name for name in headers if name])
             raise ElementNotFoundError(
                 Diagnostic(
                     kind="not_found",
@@ -1453,6 +1516,8 @@ def _apply_item(
                     locator=full.describe(),
                     searched_in=searched_in,
                     match_count=0,
+                    headline=headline,
+                    settled_after=settled_after,
                 )
             )
         column = column_index
@@ -1460,12 +1525,15 @@ def _apply_item(
         assert column is not None
         visible = grid_visible_columns(grid_target)
         column = visible[column] if 0 <= column < len(visible) else columns
+        columns_shown = len(visible)
     assert column is not None
     if column >= columns:
         raise _item_error(
-            f"column={column} is out of range: {short} has {columns} columns",
+            f"column={item.column} is out of range: {short} has {columns_shown} columns",
             searched_in,
             full,
-            columns,
+            columns_shown,
+            f"{{target}} has {count_of(columns_shown, 'column', 'columns')}, "
+            f"so there is no column {item.column} (the first is 0).",
         )
     return data_rows[item.row].cell(column).as_live()

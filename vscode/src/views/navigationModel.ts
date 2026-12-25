@@ -542,6 +542,8 @@ export function toNavNodes(
   ) => "running" | "passed" | "failed" | undefined = () => undefined,
   presenceFor: (node: ElementNode) => RowPresence | undefined = () => undefined,
   checkFor: (node: ElementNode) => RowCheck | undefined = () => undefined,
+  /** Whether the app has closed since the row's result was read: its icon then loses its colour. */
+  isOld: (node: ElementNode) => boolean = () => false,
 ): NavNode[] {
   return nodes.map((node) => {
     const result = resultFor(node);
@@ -552,8 +554,10 @@ export function toNavNodes(
     const presence = presenceFor(node);
     const words = presenceText(node, presence?.open);
     const moved = flowState ? undefined : movedElement(result);
-    const checked = checkFor(node) ?? (moved && { text: movedWords(moved), failed: true });
-    const tooltip = result?.message ?? node.tooltip ?? node.description;
+    const old = !flowState && !!result && isOld(node);
+    const checked = checkFor(node) ?? (moved && { text: movedWords(moved), failed: !old });
+    const found = result?.message ?? node.tooltip ?? node.description;
+    const tooltip = old ? [found, "Checked before the app closed."].filter(Boolean).join("\n") : found;
     const closed = node.children.length > 0 && !expanded.has(node.id);
     // A folder counts its open rows, so a collapsed one still shows where they are.
     const opened = node.kind === "folder" ? node.children.filter((child) => presenceFor(child)?.open).length : 0;
@@ -566,10 +570,10 @@ export function toNavNodes(
       icon: presentation?.icon ?? node.icon,
       ...(words ? { presence: words } : {}),
       ...(checked ? { checked } : {}),
-      color: presentation?.color,
+      color: old ? undefined : presentation?.color,
       context: menuContext(node),
       actions: actionsFor(node, result?.status),
-      children: closed ? [] : toNavNodes(node.children, expanded, resultFor, flowStateFor, presenceFor, checkFor),
+      children: closed ? [] : toNavNodes(node.children, expanded, resultFor, flowStateFor, presenceFor, checkFor, isOld),
       ...(closed ? { closed } : {}),
     };
   });

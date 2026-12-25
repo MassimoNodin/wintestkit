@@ -1,5 +1,6 @@
 """COM bootstrap tests without invoking native COM initialization."""
 
+import subprocess
 import sys
 import threading
 
@@ -33,7 +34,6 @@ def test_existing_apartment_only_ignores_changed_mode(
 ) -> None:
     local = threading.local()
     monkeypatch.setattr(com, "_local", local)
-    monkeypatch.setattr(com, "_warned_sta", False)
     calls: list[int] = []
 
     def initialize(flags: int) -> None:
@@ -54,3 +54,11 @@ def test_existing_apartment_only_ignores_changed_mode(
                 com.ensure_com_initialized()
         assert not getattr(local, "initialized", False)
         assert calls == [0, 0]
+
+
+@pytest.mark.parametrize("module", ["wintestkit.uia.element", "wintestkit.app"])
+def test_the_main_thread_is_multithreaded_whatever_is_imported_first(module: str) -> None:
+    # CoInitializeEx fails when the thread already uses the other kind of apartment.
+    code = f"import {module}, comtypes; comtypes.CoInitializeEx(0)"
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stderr) == (0, "")

@@ -138,7 +138,7 @@ def test_corrupt_baseline_does_not_abort_pytest(pytester, monkeypatch):
     )
     monkeypatch.setattr(artifacts, "capture_tree_text", lambda app: "Window\n")
 
-    def capture_failure(app, directory, *, screenshots_desktop=False):
+    def capture_failure(app, directory, *, screenshots_desktop=False, error=None):
         directory.mkdir(parents=True, exist_ok=True)
         current = directory / "tree.txt"
         current.write_text("Changed window\n", encoding="utf-8")

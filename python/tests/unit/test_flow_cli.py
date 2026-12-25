@@ -654,7 +654,7 @@ def test_application_not_running_is_one_document_with_exit_3(
     project: Project, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def not_running(cfg: object, **kwargs: object) -> None:
-        raise common.CommandError("App is not running. Start it or pass --launch.", 3)
+        raise common.CommandError("Demo isn't running.", 3, error="app-not-running")
 
     monkeypatch.setattr(common, "attach_app", not_running)
     code, document = project.json(capsys, "run", f"{TOUR}tour")
@@ -663,7 +663,7 @@ def test_application_not_running_is_one_document_with_exit_3(
     assert document["flow"] == f"{TOUR}tour"
     assert "flows" not in sys.modules  # the project was not imported
     code, out, err = project.run(capsys, "run", f"{TOUR}tour")
-    assert code == 3 and out == "" and "The application is not running" in err
+    assert code == 3 and out == "" and "Demo isn't running." in err
 
 
 # -- sanitizing and help ---------------------------------------------------------------------------

@@ -41,7 +41,7 @@ export function resolveFailure(failure: FlowFailure, root: string): FlowFailure 
 
 /** The notice text: where the flow stopped, why, and what to do next. */
 export function failureMessage(flow: string, failure: FlowFailure): string {
-  // The generic summary already says "<flow> stopped at line N."
+  // The generic summary already says "<flow> stopped at line N", with the reason when it is known.
   const lead =
     failure.kind === "other"
       ? failure.summary
@@ -76,8 +76,11 @@ export function shortSummary(summary: string, limit = LENS_SUMMARY_LIMIT): strin
 /** The failed flow's CodeLens text, without its icon. */
 export function failureLensText(failure: FlowFailure): string {
   const where = failure.line ? ` at line ${failure.line}` : "";
-  // The generic summary only repeats where the flow stopped.
-  if (failure.kind === "other") return `Flow failed${where}`;
+  if (failure.kind === "other") {
+    // The generic summary repeats where the flow stopped, and only sometimes says why after a colon.
+    const reason = / stopped(?: at line \d+)?: (.+)$/s.exec(failure.summary)?.[1];
+    return `Flow failed${where}` + (reason ? `: ${shortSummary(reason)}` : "");
+  }
   return `Flow failed${where}: ${shortSummary(failure.summary)}`;
 }
 

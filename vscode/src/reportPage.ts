@@ -48,38 +48,38 @@ function inside(root: string, relative: unknown): string | undefined {
   return within.startsWith("..") || path.isAbsolute(within) ? undefined : source;
 }
 
-/** Adds each test's UI tree text and WPF object snapshot, read from inside `dir` only, as the Python report does. */
+/** Adds the UI tree text and WPF object snapshot of each test and of its earlier attempts, read from inside `dir` only, as the Python report does. */
 async function withTrees(results: Json, dir: string): Promise<Json> {
   const root = path.resolve(dir);
   const tests = Array.isArray(results.tests) ? (results.tests as Json[]) : [];
-  const embedded = await Promise.all(
-    tests.map(async (test) => {
-      let result = test;
-      const tree = inside(root, test?.treeDump);
-      if (tree)
-        try {
-          const content = await readLimited(tree, TREE_TEXT_LIMIT);
-          result = {
-            ...result,
-            treeText: content.subarray(0, TREE_TEXT_LIMIT).toString("utf8"),
-            treeTextTruncated: content.length > TREE_TEXT_LIMIT,
-          };
-        } catch {
-          // No tree text: the panel says so.
-        }
-      const objects = inside(root, test?.objectsSnapshot);
-      if (objects)
-        try {
-          const content = await readLimited(objects, OBJECTS_LIMIT);
-          if (content.length <= OBJECTS_LIMIT)
-            result = { ...result, objectsTree: JSON.parse(content.toString("utf8")) as unknown };
-        } catch {
-          // A missing or damaged snapshot leaves the WPF view out.
-        }
-      return result;
-    }),
-  );
-  return { ...results, tests: embedded };
+  const withTree = async (test: Json): Promise<Json> => {
+    let result = test;
+    const tree = inside(root, test?.treeDump);
+    if (tree)
+      try {
+        const content = await readLimited(tree, TREE_TEXT_LIMIT);
+        result = {
+          ...result,
+          treeText: content.subarray(0, TREE_TEXT_LIMIT).toString("utf8"),
+          treeTextTruncated: content.length > TREE_TEXT_LIMIT,
+        };
+      } catch {
+        // No tree text: the panel says so.
+      }
+    const objects = inside(root, test?.objectsSnapshot);
+    if (objects)
+      try {
+        const content = await readLimited(objects, OBJECTS_LIMIT);
+        if (content.length <= OBJECTS_LIMIT)
+          result = { ...result, objectsTree: JSON.parse(content.toString("utf8")) as unknown };
+      } catch {
+        // A missing or damaged snapshot leaves the WPF view out.
+      }
+    if (Array.isArray(test?.attempts))
+      result = { ...result, attempts: await Promise.all((test.attempts as Json[]).map(withTree)) };
+    return result;
+  };
+  return { ...results, tests: await Promise.all(tests.map(withTree)) };
 }
 
 /** JSON that can sit inside a `<script>` element without ever ending it. */

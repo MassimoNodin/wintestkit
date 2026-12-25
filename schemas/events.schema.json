@@ -318,7 +318,8 @@
           "type": "object",
           "properties": {
             "event": {
-              "const": "test_end"
+              "enum": ["test_end", "test_rerun"],
+              "description": "test_rerun ends an attempt that failed: the same test starts again."
             },
             "time": {
               "type": "number"

@@ -39,7 +39,7 @@ def add_parser(subparsers: Any) -> None:
 
 
 def _report(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
-    inv = build_inventory(common.resolve_root(args))
+    inv = common.read_project(args)
     results, exclusions, complete = duplicates(inv)
     return envelope.document(
         "duplicates",
@@ -77,6 +77,82 @@ def _live_report(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     return report.to_document(), report.exit_code
 
 
+#: Why a definition was not compared, for a person: one definition, several.
+_NOT_COMPARED = {
+    "ambiguous": ("it matches more than one control", "they match more than one control"),
+    "unresolved": ("it isn't on the screen", "they aren't on the screen"),
+    "root-unresolved": (
+        "it is in a part that isn't on the screen",
+        "they are in a part that isn't on the screen",
+    ),
+    "window-unresolved": (
+        "it is in a window that isn't open",
+        "they are in a window that isn't open",
+    ),
+    "type-mismatch": (
+        "it has another type than its definition says",
+        "they have another type than their definitions say",
+    ),
+    "unavailable": (
+        "it can't be compared through UI Automation",
+        "they can't be compared through UI Automation",
+    ),
+    "partial": ("it couldn't be compared in time", "they couldn't be compared in time"),
+    "not-loaded": (
+        "it couldn't be read from the page files",
+        "they couldn't be read from the page files",
+    ),
+    "permission-denied": (
+        "it needs the inspector, which isn't allowed",
+        "they need the inspector, which isn't allowed",
+    ),
+}
+
+
+def _live_summary(data: dict[str, Any]) -> str:
+    """What was compared, what was found and what was left out, one sentence each."""
+    from collections import Counter
+
+    from wintestkit.live.inspection import window_titles
+
+    seen = data["completeness"]
+    where = window_titles((item["title"] for item in seen["windows"]), joined="and")
+    compared = seen["resolvedDefinitions"]
+    count = len(data["results"])
+    found = f"{count} overlap{'' if count == 1 else 's'}" if count else "No duplicates"
+    lines = [f"{found} among the {_elements(compared)} in {where or 'the window'}."]
+    left = [item for item in data["exclusions"] if "target" in item]
+    elsewhere = [item for item in left if item["reason"] == "not-inspected"]
+    if elsewhere:
+        titles = window_titles((item.get("window", "") for item in elsewhere), joined="or")
+        lines.append(
+            f"{_elements(len(elsewhere))} {_were(len(elsewhere))} compared because "
+            f"{'its' if len(elsewhere) == 1 else 'their'} window wasn't searched"
+            + (f"; use --window {titles}." if titles else ".")
+        )
+    for reason, count in sorted(Counter(item["reason"] for item in left).items()):
+        if reason != "not-inspected":
+            fallback = (
+                f"it couldn't be resolved ({reason})",
+                f"they couldn't be resolved ({reason})",
+            )
+            why = _NOT_COMPARED.get(reason, fallback)[count != 1]
+            lines.append(f"{_elements(count)} {_were(count)} compared because {why}.")
+    if data.get("truncated") or not seen["traversalComplete"]:
+        lines.append("The window wasn't read in full, so there may be more.")
+    if left:
+        lines.append("--json lists them.")
+    return "\n".join(lines)
+
+
+def _elements(count: int) -> str:
+    return f"{count} element{'' if count == 1 else 's'}"
+
+
+def _were(count: int) -> str:
+    return "wasn't" if count == 1 else "weren't"
+
+
 def run(args: argparse.Namespace) -> int:
     if args.live:
         if args.json:
@@ -90,10 +166,7 @@ def run(args: argparse.Namespace) -> int:
                 + ", ".join(item["definition"]["id"] for item in group["declarations"])
             )
             print("  " + group["explanation"])
-        if not data["complete"]:
-            print("Analysis incomplete; see exclusions with --json.")
-        elif not data["results"]:
-            print("No overlapping definitions found in the inspected state.")
+        print(_live_summary(data))
         return code
     if args.json:
         return envelope.run_json("duplicates", lambda: _report(args))

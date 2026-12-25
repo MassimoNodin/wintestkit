@@ -266,6 +266,14 @@ def test_query_matching_several_controls_is_ambiguous_with_the_count() -> None:
 def test_query_matching_nothing_is_not_found_only_when_the_search_was_complete() -> None:
     resolved = resolve_target(_orders(), TargetSpec(filter=NodeFilter(name="Delete")))
     assert resolved.status == "not-found" and resolved.count == 0
+    assert resolved.message == (
+        'No control matches in "Orders" or "Other". It may be off screen or not created yet.'
+    )
+    assert "wtk inspect --json --all-windows" in (resolved.recovery or "")
+    named = resolve_target(_orders(), TargetSpec(window="Orders", filter=NodeFilter(name="Delete")))
+    assert named.message == (
+        'No control matches in "Orders". It may be off screen, in another window or not created yet.'
+    )
     truncated = resolve_target(_orders(), TargetSpec(filter=NodeFilter(name="Delete")), max_nodes=2)
     assert truncated.status == "partial" and truncated.count_is_lower_bound
     assert "may" in truncated.message
@@ -283,14 +291,15 @@ def test_query_window_selection_errors() -> None:
     missing = resolve_target(
         _orders(), TargetSpec(window="Missing", filter=NodeFilter(name="Save"))
     )
-    assert missing.status == "not-found" and "No application window" in missing.message
+    assert missing.status == "not-found"
+    assert missing.message.startswith('No window is titled "Missing". Open windows: "Orders"')
     from wintestkit.live.nodes import parse_matcher
 
     many = resolve_target(
         _orders(),
         TargetSpec(window=parse_matcher("/./", "window"), filter=NodeFilter(name="Save")),
     )
-    assert many.status == "ambiguous" and "More than one window" in many.message
+    assert many.status == "ambiguous" and "More than one window title" in many.message
 
 
 # -- argparse helpers ---------------------------------------------------------------------------

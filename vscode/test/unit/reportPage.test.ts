@@ -93,10 +93,11 @@ describe("report page built from results.json", () => {
         { id: "b", treeDump: "artifacts/big.txt" },
         { id: "c", treeDump: "../outside.txt" },
         { id: "d", treeDump: "artifacts/missing.txt" },
-        { id: "e" },
+        { id: "e", attempts: [{ treeDump: "artifacts/tree.txt" }] },
       ],
     });
     const tests = embedded(await buildReportHtml(dir, "<script type=\"application/json\" id=\"wtk-data\">__WTK_DATA__</script>")).tests;
+    expect(tests[4].attempts).toMatchObject([{ treeText: 'Window "App"\n' }]);
     expect(tests[0]).toMatchObject({ treeText: 'Window "App"\n', treeTextTruncated: false });
     expect(tests[1].treeTextTruncated).toBe(true);
     expect((tests[1].treeText as string).length).toBe(TREE_TEXT_LIMIT);

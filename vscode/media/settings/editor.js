@@ -272,6 +272,7 @@
       }
       if (!remove && field.kind === "boolean") value = raw === "true";
       if (!remove && field.kind === "list") value = raw.split("\n").map((line) => line.trim()).filter(Boolean);
+      if (!remove && field.kind === "map") value = readMap(raw);
       const input = document.getElementById(field.key);
       if (input && renderedValues.has(input)) renderedValues.set(input, raw);
       // Shown at once; the setting is held until the save is confirmed.
@@ -283,6 +284,22 @@
       showError(String(error), field.key);
     }
   }
+  // A mapping is typed as one NAME=value per line; the value is everything after the first =.
+  function readMap(text) {
+    const map = {};
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      const at = line.indexOf("=");
+      const name = line.slice(0, at).trim();
+      if (at < 0 || !name) throw new Error("Write one NAME=value per line. “" + line.trim() + "” has no " + (at < 0 ? "= sign." : "name."));
+      if (Object.hasOwn(map, name)) throw new Error(name + " is there twice. Keep one of them.");
+      map[name] = line.slice(at + 1).trim();
+    }
+    return map;
+  }
+  function mapLines(value) {
+    return Object.entries(value ?? {}).map(([name, text]) => name + "=" + text);
+  }
   function element(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -292,9 +309,17 @@
   function display(value) {
     return typeof value === "object" ? JSON.stringify(value) : String(value);
   }
+  // What is wrong in the settings files, and which of it belongs to one setting.
+  function problems() {
+    return state.problems || [];
+  }
+  function problemOf(field) {
+    return problems().find((problem) => problem.kind !== "parseError" && problem.key === field.key);
+  }
   // A value in the words the page uses for it, for tooltips and messages.
   function words(field, value) {
     if (Array.isArray(value)) return value.length ? value.join(", ") : "none";
+    if (field.kind === "map") return Object.keys(value ?? {}).join(", ") || "none";
     if (typeof value === "boolean") return value ? "on" : "off";
     return field.choiceLabels?.[value] ?? display(value);
   }
@@ -476,13 +501,18 @@
     };
     return [input, input];
   }
-  // A list is typed one item to a line, and the box grows with it.
+  // A list is typed one item to a line, and the box grows with it. A mapping is one NAME=value to a line.
   function listControl(field, view) {
+    const map = field.kind === "map";
+    const lines = view.blank ? [] : map ? mapLines(view.value) : (view.value ?? []);
     const input = document.createElement("textarea");
     input.id = field.key;
     input.spellcheck = false;
-    input.disabled = view.locked;
-    input.value = view.blank ? "" : (view.value ?? []).join("\n");
+    // A value of several lines has no place in a box that is read line by line.
+    const several = map && lines.some((line) => /[\r\n]/.test(line));
+    input.disabled = view.locked || several;
+    if (several) input.title = "A value has several lines. Edit it in the file.";
+    input.value = lines.join("\n");
     if (field.placeholder) input.placeholder = field.placeholder[view.side === "git" ? "repository" : "user"];
     if (invalid.has(field.key) && !view.locked) markInvalid(input, field.key);
     renderedValues.set(input, input.value);
@@ -491,7 +521,7 @@
     input.onchange = () => {
       // An emptied box that would only repeat the default takes your value away; else it is an empty list.
       const mine = view.side === "user" && !gitValue(field) && [USER_FILE, "VS Code"].includes(userValue(field)?.file);
-      const remove = !input.value.trim() && mine && !field.default?.length;
+      const remove = !input.value.trim() && mine && !(map ? Object.keys(field.default ?? {}) : field.default ?? []).length;
       change(field, input.value, remove, view.side);
     };
     return [input, input];
@@ -504,7 +534,7 @@
     const config = sliders[field.key];
     const input = document.createElement("input");
     input.id = field.key;
-    input.type = state.problem?.key === field.key ? "text" : "number";
+    input.type = problemOf(field) ? "text" : "number";
     input.min = String(field.minimum ?? 0);
     if (field.maximum !== undefined) input.max = String(field.maximum);
     input.step = field.integer ? "1" : "any";
@@ -657,7 +687,7 @@
     if (field.kind === "number") return numberControl(field, view);
     if (field.kind === "select") return choiceControl(field, view);
     if (field.kind === "boolean") return switchControl(field, view);
-    if (field.kind === "list") return listControl(field, view);
+    if (field.kind === "list" || field.kind === "map") return listControl(field, view);
     return textControl(field, view);
   }
 
@@ -823,7 +853,7 @@
   }
   function returnToDefault(field) {
     if (!gitValue(field)) switchSide(field, "clear", "user");
-    else change(field, field.kind === "list" ? field.default.join("\n") : String(field.default), false, "user");
+    else change(field, field.kind === "list" ? field.default.join("\n") : field.kind === "map" ? mapLines(field.default).join("\n") : String(field.default), false, "user");
   }
   // The two slots, Git then yours: flaps on the card edge beside each setting.
   function slot(field, side) {
@@ -1004,14 +1034,14 @@
       info.append(description);
     }
     const [node, primary] = control(field, view);
-    const problem = state.problem;
+    const problem = problemOf(field);
     const problemNotes = [];
-    if (problem && problem.kind !== "parseError" && problem.key === field.key) {
+    if (problem) {
       row.className += " setting-invalid";
       primary.className += (primary.className ? " " : "") + "configuration-invalid";
       primary.setAttribute("aria-invalid", "true");
       const rule = problem.rule || {};
-      let guidance = field.kind === "number" ? "Enter a number" : field.kind === "select" ? "Choose one of: " + (rule.choices || []).map((choice) => words(field, choice)).join(", ") + "." : field.kind === "boolean" ? "Choose on or off." : field.kind === "list" ? "Enter one item per line." : "Enter text.";
+      let guidance = field.kind === "number" ? "Enter a number" : field.kind === "select" ? "Choose one of: " + (rule.choices || []).map((choice) => words(field, choice)).join(", ") + "." : field.kind === "boolean" ? "Choose on or off." : field.kind === "list" ? "Enter one item per line." : field.kind === "map" ? "Enter one NAME=value per line." : "Enter text.";
       if (field.kind === "number") {
         if (rule.minimum !== undefined && rule.maximum !== undefined) guidance += " from " + rule.minimum + " to " + rule.maximum;
         else if (rule.minimum !== undefined) guidance += " of at least " + rule.minimum;
@@ -1105,6 +1135,43 @@
     box.append(...rows);
     return box;
   }
+  // The settings this page has no control for: the ones in use, each with its line in the file, then the names of the rest.
+  function yamlOnly() {
+    const settings = state.yamlOnly ?? [];
+    if (!settings.length) return [];
+    const section = element("section", "group");
+    section.setAttribute("aria-labelledby", "group-yaml-only");
+    const title = element("h3", "", "Only in YAML");
+    title.id = "group-yaml-only";
+    const rows = settings.flatMap((setting) => setting.used.map((use) => {
+      const row = element("div", "setting yaml-only");
+      const info = element("div", "info");
+      const name = element("div", "title");
+      name.append(element("span", "yaml-key", setting.key));
+      info.append(name, element("p", "description", setting.description));
+      const place = element("div", "controls");
+      const link = element("button", "link", use.file + (use.line ? ", line " + use.line : ""));
+      link.id = "yaml-" + setting.key + "-" + use.file;
+      link.setAttribute("aria-label", "Open " + setting.key + " in " + link.textContent);
+      link.onclick = () => post({ type: "openLine", file: use.file, key: setting.key });
+      place.append(element("span", "yaml-value", display(use.value)), link);
+      row.append(info, place);
+      return row;
+    }));
+    const rest = settings.filter((setting) => !setting.used.length);
+    if (rest.length) {
+      const note = element("p", "yaml-rest", rows.length ? "Not set in this project: " : "These settings have no control here, and this project doesn't set them. Write them in the YAML file: ");
+      rest.forEach((setting, index) => {
+        const name = element("code", "", setting.key);
+        name.title = setting.description;
+        note.append(...(index ? [document.createTextNode(", ")] : []), name);
+      });
+      note.append(document.createTextNode("."));
+      rows.push(note);
+    }
+    section.append(title, card(rows));
+    return [section];
+  }
   function groups() {
     return state.sections.map((group) => {
       const section = element("section", "group");
@@ -1150,8 +1217,8 @@
     const selection = ["text", "textarea"].includes(active?.type)
       ? [active.selectionStart, active.selectionEnd, active.selectionDirection]
       : undefined;
-    const broken = state.problem?.kind === "parseError" && (state.problem.file === GIT_FILE || state.problem.file === USER_FILE);
-    fields.replaceChildren(...(broken ? [element("p", "unreadable", "Open YAML to fix " + state.problem.file + " before editing settings.")] : groups()));
+    const broken = problems().find((problem) => problem.kind === "parseError" && (problem.file === GIT_FILE || problem.file === USER_FILE));
+    fields.replaceChildren(...(broken ? [element("p", "unreadable", "Open YAML to fix " + broken.file + " before editing settings.")] : [...groups(), ...yamlOnly()]));
     slideChoices();
     const target = focused && fields.querySelector("[id='" + focused + "']");
     if (target && !target.disabled) {
@@ -1224,21 +1291,27 @@
     status.hidden = true;
     let banner = document.getElementById("configuration-problem");
     if (banner) banner.remove();
-    if (state.problem) {
+    if (problems().length) {
       banner = element("div", "configuration-problem");
       banner.id = "configuration-problem";
       banner.setAttribute("role", "alert");
-      const title = element("p", "configuration-problem-title", state.problem.message);
-      title.id = "configuration-problem-title";
-      banner.append(title);
-      if (state.problem.kind !== "parseError") banner.append(element("p", "", "Tests and the app won't start until it's fixed. The rest of your settings are fine."));
-      const button = element("button", "", state.problem.kind === "parseError" ? "Open YAML" : "Go to setting");
-      button.id = "configuration-problem-action";
-      button.onclick = () => {
-        if (state.problem.kind === "parseError") post({ type: "openProblem" });
-        else reveal(state.problem.key);
-      };
-      banner.append(button);
+      problems().forEach((problem, index) => {
+        const suffix = index ? "-" + (index + 1) : "";
+        const title = element("p", "configuration-problem-title", problem.title);
+        title.id = "configuration-problem-title" + suffix;
+        const text = element("p", "", problem.message);
+        text.id = "configuration-problem-text" + suffix;
+        const button = element("button", "", problem.inFile ? (problem.file.endsWith(".toml") ? "Open TOML" : "Open YAML") : "Go to setting");
+        button.id = "configuration-problem-action" + suffix;
+        button.setAttribute("aria-describedby", title.id);
+        button.onclick = () => {
+          if (problem.inFile) post({ type: "openProblem", file: problem.file, key: problem.key });
+          else reveal(problem.key);
+        };
+        banner.append(title, text, button);
+      });
+      if (!problems().some((problem) => problem.kind === "parseError"))
+        banner.append(element("p", "configuration-problem-effect", "Tests and the app won't start until " + (problems().length > 1 ? "these are" : "it's") + " fixed. The rest of your settings are fine."));
       fields.before(banner);
     }
     render();

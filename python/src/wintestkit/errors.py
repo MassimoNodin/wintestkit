@@ -38,11 +38,13 @@ class ExpectationError(WtkError, AssertionError):
 
 
 class ConfigError(WtkError):
-    """Invalid ``[tool.wintestkit]`` configuration or command-line flag."""
+    """An invalid setting: in a settings file, an environment variable or a command-line option."""
 
     def __init__(self, message: str, key: str | None = None) -> None:
         super().__init__(message)
         self.key = key
+        #: The file and line of the setting, when it comes from a file.
+        self.where: tuple[str, int] | None = None
 
 
 class EnvironmentNotReadyError(WtkError):
@@ -116,6 +118,14 @@ class WindowNotFoundError(LocatorError):
     """No window matched the window locator."""
 
 
+class AppClosedError(AppNotRunningError, WindowNotFoundError):
+    """The application has ended, so nothing of it can be found.
+
+    It is a ``LocatorError`` too: a wait for something to disappear holds, and ``exists()`` is
+    ``False``, like for anything else that isn't there.
+    """
+
+
 class InvalidStateError(WtkError, ValueError):
     """``wait_for`` was given a state that doesn't exist, so there is nothing to wait for."""
 
@@ -165,6 +175,13 @@ class UIAError(WtkError):
         self.hresult = hresult
         self.element_gone = element_gone
         self.read_status: str | None = None
+
+
+class AppNotRespondingError(AppError, UIAError):
+    """The application's window is open but doesn't answer: the application is busy or hangs.
+
+    What the window holds can't be known then, so this never counts as "not there".
+    """
 
 
 def is_stale(error: BaseException) -> bool:

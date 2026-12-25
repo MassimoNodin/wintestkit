@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Candidate, CheckResult, Diagnostic } from "../../src/protocol/generated";
-const mocks = vi.hoisted(() => ({ execute: vi.fn(), receive: undefined as undefined | ((message: unknown) => void), accept: undefined as undefined | (() => void), button: undefined as undefined | ((event: unknown) => void), picker: {} as Record<string, unknown> }));
+const mocks = vi.hoisted(() => ({ execute: vi.fn(), receive: undefined as undefined | ((message: unknown) => void), accept: undefined as undefined | (() => void), button: undefined as undefined | ((event: unknown) => void), picker: {} as Record<string, unknown>, panel: undefined as undefined | { title: string; webview: { html: string; onDidReceiveMessage: unknown }; onDidDispose: unknown } }));
 vi.mock("vscode", () => ({
   QuickPickItemKind: { Separator: -1 }, ThemeIcon: class { constructor(public id: string) {} }, ViewColumn: { Active: 1 },
   commands: { executeCommand: mocks.execute },
   window: {
     createQuickPick: () => { const picker = { items: [], selectedItems: [], show: vi.fn(), hide: vi.fn(), dispose: vi.fn(), onDidAccept: (fn: () => void) => { mocks.accept = fn; }, onDidTriggerItemButton: (fn: (event: unknown) => void) => { mocks.button = fn; }, onDidHide: vi.fn() }; mocks.picker = picker; return picker; },
-    createWebviewPanel: () => ({ webview: { html: "", onDidReceiveMessage: (fn: (message: unknown) => void) => { mocks.receive = fn; } } }),
+    createWebviewPanel: () => (mocks.panel = { title: "", onDidDispose: vi.fn(), webview: { html: "", onDidReceiveMessage: (fn: (message: unknown) => void) => { mocks.receive = fn; } } }),
   },
 }));
 import { compareHtml, resultItems, showCheckResults, showComparison } from "../../src/editor/checkResults";
@@ -38,7 +38,7 @@ describe("check results", () => {
     const candidates = [candidate('<script>&"', "Window \u203a Panel \u203a One"), candidate("Two")];
     const html = compareHtml("<bad>", candidates, 2, "nonce");
     expect(html).toContain("Only the Name differs"); expect(html).not.toContain("<th>AutomationId</th>");
-    expect(html).toContain("&lt;script&gt;&amp;"); expect(html).toContain("&lt;bad&gt;"); expect(html).toContain("Panel \u203a One");
+    expect(html).toContain("&lt;script&gt;&amp;"); expect(html).toContain("&lt;bad&gt;"); expect(html).toContain("<td>Window \u203a Panel</td>"); expect(html).not.toContain("Showing the first");
     showComparison(result("ambiguous", { diagnostic: diagnostic({ candidates: [candidates[0], candidates[1]] }) }));
     mocks.receive?.({ type: "showInSpy", index: 0 });
     expect(mocks.execute).toHaveBeenCalledWith("wintestkit.spy.revealRelocation", "Window \u203a Panel \u203a One");
@@ -61,6 +61,31 @@ describe("check results", () => {
     expect(html).toContain("These values differ"); expect(html).toContain("<th>Name</th>"); expect(html).toContain("<th>ClassName</th>");
     expect(html).toContain("<td>&quot;&quot;</td>"); expect(html.match(/Show in Spy/g)).toHaveLength(1);
     expect(html).toContain("Add a Name or index= to pick one.");
+  });
+  it("says how many matches are left out, and lists them all when asked", async () => {
+    const all = Array.from({ length: 29 }, (_, index) => candidate("Item " + index));
+    const again = vi.fn(async () => result("ambiguous", { matchCount: 29, diagnostic: diagnostic({ matchCount: 29, candidates: all }) }));
+    showComparison(result("ambiguous", { matchCount: 29, diagnostic: diagnostic({ candidates: all.slice(0, 5) }) }), again);
+    expect(mocks.panel!.webview.html).toContain("Showing the first 5 of 29."); expect(mocks.panel!.webview.html).toContain(">Show all</button>");
+    mocks.receive?.({ type: "showAll" });
+    expect(mocks.panel!.webview.html).toContain("Loading\u2026");
+    await vi.waitFor(() => expect(mocks.panel!.webview.html).toContain("Item 28"));
+    expect(mocks.panel!.webview.html).not.toContain("Showing the first");
+    again.mockResolvedValueOnce(result("found")); mocks.receive?.({ type: "showAll" });
+    await vi.waitFor(() => expect(mocks.panel!.webview.html).toContain("Item 28"));
+  });
+  it("keeps what it shows when the other matches can't be read", async () => {
+    showComparison(result("ambiguous", { matchCount: 200, diagnostic: diagnostic({ candidates: [candidate("A"), candidate("B")] }) }), async () => { throw new Error("gone"); });
+    expect(mocks.panel!.webview.html).toContain("Show the first 100");
+    mocks.receive?.({ type: "showAll" });
+    await vi.waitFor(() => expect(mocks.panel!.webview.html).toContain("couldn\u2019t be read. Check the element again."));
+    expect(mocks.panel!.webview.html).toContain("Showing the first 2 of 200.");
+  });
+  it("points to a parent or an index when no value differs", () => {
+    const html = compareHtml("ok", [candidate("A", "W \u203a P \u203a A"), candidate("A", "W \u203a Q \u203a A")], 2, "n");
+    expect(html).toContain("These controls have the same values. Use a parent or an index to tell them apart.");
+    expect(html).not.toContain("differ"); expect(html).not.toContain("Add a Name");
+    expect(html).toContain("<td>W \u203a P</td>"); expect(html).toContain("<td>W \u203a Q</td>");
   });
   it("ignores unexpected messages from the compare panel", () => {
     mocks.execute.mockClear();

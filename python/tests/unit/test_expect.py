@@ -14,6 +14,7 @@ from wintestkit.engine import actions, waits
 from wintestkit.engine.diagnose import Diagnostic
 from wintestkit.engine.locator import Locator
 from wintestkit.errors import (
+    ActionError,
     AmbiguousElementError,
     ElementNotFoundError,
     InspectorDeadlineError,
@@ -379,7 +380,7 @@ def test_failure_message_is_exact(
     with pytest.raises(AssertionError) as exc_info:
         expect(page.status).to_have_text("Welcome, admin")
     assert str(exc_info.value) == (
-        'MainPage.status didn\'t satisfy "Welcome, admin" after 2 s. Check the element, or wait longer with timeout=.\n'
+        'MainPage.status was "Invalid credentials", expected "Welcome, admin" (waited 2 s).\n'
         '  Check: expect(MainPage.status).to_have_text("Welcome, admin")\n'
         '  Expected: "Welcome, admin"\n'
         '  Actual: "Invalid credentials"\n'
@@ -394,9 +395,9 @@ def test_failure_after_custom_timeout(
     page: MainPage, world: World, steps: list[runtime.StepRecord]
 ) -> None:
     world.text = "no"
-    with pytest.raises(AssertionError, match=r"after 0\.5 s"):
+    with pytest.raises(AssertionError, match=r"waited 0\.5 s"):
         expect(page.status, timeout=0.5).to_have_text("yes")
-    with pytest.raises(AssertionError, match=r"after 1 s"):
+    with pytest.raises(AssertionError, match=r"waited 1 s"):
         expect(page.slow).to_have_text("yes")  # Element(timeout=1.0)
 
 
@@ -419,7 +420,7 @@ def test_negation_waits_for_the_opposite(
     with pytest.raises(AssertionError) as exc_info:
         expect(page.status).not_.to_have_text("Loading")
     assert str(exc_info.value).startswith(
-        'MainPage.status didn\'t satisfy not "Loading" after 2 s. Check the element, or wait longer with timeout=.\n'
+        'MainPage.status was still "Loading" after 2 s.\n'
         '  Check: expect(MainPage.status).not_.to_have_text("Loading")\n'
         '  Expected: not "Loading"'
     )
@@ -518,7 +519,7 @@ def test_count_assertion(page: MainPage, world: World, steps: list[runtime.StepR
     with pytest.raises(AssertionError) as exc_info:
         expect(page.oks, timeout=0).to_have_count(3)
     assert str(exc_info.value) == (
-        "MainPage.oks didn't satisfy 3 after 0 s. Check the element, or wait longer with timeout=.\n"
+        "MainPage.oks had 2 matches, expected 3.\n"
         "  Check: expect(MainPage.oks).to_have_count(3)\n"
         "  Expected: 3\n"
         "  Actual: 2\n"
@@ -724,6 +725,120 @@ def test_wait_and_expect_name_missing_element_once(
     with pytest.raises(AssertionError) as expect_error:
         expect(page.status, timeout=0).to_be_visible()
     message = str(expect_error.value)
-    assert message.splitlines()[0].startswith("MainPage.status wasn't visible after 0 s.")
+    assert message.splitlines()[0].startswith("Couldn't find MainPage.status in DemoApp.")
     assert message.count("Details:") == 1
     assert message.count("Locator:") == 1
+
+
+# -- the first line of a failure ------------------------------------------------------------------
+
+
+def headline(check: Any) -> str:
+    with pytest.raises(AssertionError) as caught:
+        check()
+    return str(caught.value).splitlines()[0]
+
+
+def test_the_headline_says_what_the_element_had(
+    page: MainPage, world: World, steps: list[runtime.StepRecord]
+) -> None:
+    world.text = "Two"
+    check = expect(page.status)
+    assert headline(lambda: check.to_contain_text("ee")) == (
+        'MainPage.status was "Two", expected it to contain "ee" (waited 2 s).'
+    )
+    assert headline(lambda: check.not_.to_contain_text("wo")) == (
+        'MainPage.status was "Two" and still contained "wo" after 2 s.'
+    )
+    assert headline(lambda: check.to_have_text(re.compile("^x"))) == (
+        'MainPage.status was "Two", expected a match for /^x/ (waited 2 s).'
+    )
+    assert headline(lambda: check.not_.to_have_text(re.compile("^T"))) == (
+        'MainPage.status was "Two" and still matched /^T/ after 2 s.'
+    )
+    assert headline(lambda: check.to_have_value("w")) == (
+        'MainPage.status\'s value was "v", expected "w" (waited 2 s).'
+    )
+    assert headline(lambda: check.not_.to_exist()) == "MainPage.status is still there after 2 s."
+    assert headline(lambda: check.to_be_disabled()) == (
+        "MainPage.status was still enabled after 2 s."
+    )
+    assert headline(lambda: expect(page.oks).to_have_count(1)) == (
+        "MainPage.oks had 2 matches, expected 1 (waited 2 s)."
+    )
+
+
+def test_the_headline_names_the_property_and_the_comparison(
+    page: MainPage, world: World, steps: list[runtime.StepRecord]
+) -> None:
+    check = expect(page.status)
+    assert headline(lambda: check.to_have_property("Name", "Busy")) == (
+        'MainPage.status\'s Name was "Ready", expected "Busy" (waited 2 s).'
+    )
+    assert headline(lambda: check.to_have_property("Name", "x", op="contains")) == (
+        'MainPage.status\'s Name was "Ready", expected it to contain "x" (waited 2 s).'
+    )
+
+
+def test_a_long_value_is_cut_in_the_headline_only(
+    page: MainPage, world: World, steps: list[runtime.StepRecord]
+) -> None:
+    world.text = "a" * 300
+    with pytest.raises(AssertionError) as caught:
+        expect(page.status).to_have_text("b")
+    first, *rest = str(caught.value).splitlines()
+    assert len(first) < 160 and '…", expected "b"' in first
+    assert "a" * 300 in "\n".join(rest)
+
+
+def test_a_missing_element_is_the_headline(
+    page: MainPage, world: World, steps: list[runtime.StepRecord]
+) -> None:
+    world.error = not_found("Couldn't find the element. Check its locator.\nDetails: locator x")
+    assert headline(lambda: expect(page.status).to_have_text("x")).startswith(
+        "Couldn't find MainPage.status in DemoApp (waited 2 s). Check its locator"
+    )
+
+
+# -- what expect() doesn't take --------------------------------------------------------------------
+
+
+def test_expect_says_what_to_write_instead(page: MainPage) -> None:
+    wrong: list[tuple[Any, str]] = [
+        ("Ready", r"not text\. Pass the element itself"),
+        (True, "not a value of type bool"),
+        (None, r"not nothing \(None\)"),
+        (MainPage.status, r"Create the page first: MainPage\(app\)\.status"),
+        (MainPage.window, r"Create the page first: MainPage\(app\)\.window"),
+        (MainPage, "not the page class MainPage"),
+        (page, "not the whole page MainPage"),
+        (page.status.is_visible, r"not its method is_visible\. Leave out \.is_visible\."),
+    ]
+    for target, message in wrong:
+        with pytest.raises(TypeError, match=message):
+            expect(target)
+
+
+def test_a_declared_element_says_to_create_the_page_first() -> None:
+    with pytest.raises(
+        AttributeError, match=r"Create the page first: MainPage\(app\)\.status\.click"
+    ):
+        MainPage.status.click()  # type: ignore[attr-defined]
+    with pytest.raises(AttributeError, match=r"MainPage\(app\)\.oks\.count"):
+        MainPage.oks.count()  # type: ignore[attr-defined]
+    with pytest.raises(AttributeError, match=r"MainPage\(app\)\.window\.close"):
+        MainPage.window.close()  # type: ignore[attr-defined]
+    with pytest.raises(AttributeError, match="'Element' object has no attribute 'nosuch'"):
+        _ = MainPage.status.nosuch  # type: ignore[attr-defined]
+    assert not hasattr(MainPage.status, "_missing")
+
+
+def test_a_password_that_cannot_be_checked_says_so(
+    page: MainPage, world: World, monkeypatch: pytest.MonkeyPatch, steps: list[runtime.StepRecord]
+) -> None:
+    monkeypatch.undo()
+    monkeypatch.setattr(model, "resolve", lambda scope, locator: world.element)
+    monkeypatch.setattr(actions, "is_password", lambda el: True)
+    with pytest.raises(ActionError, match="Couldn't read the password") as caught:
+        expect(page.password, timeout=0).to_have_value("hunter2")
+    assert "hunter2" not in str(caught.value) + str(steps)

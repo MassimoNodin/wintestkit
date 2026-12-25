@@ -335,11 +335,11 @@ def test_application_not_running_gives_one_document_and_exit_three(
         assert code == 3
         assert document["status"] == "error" and document["results"] == []
         assert document["error"]["code"] == "app-not-running"
-        assert "not running" in document["error"]["message"]
+        assert "isn't running. Start it and try again." in document["error"]["message"]
         assert document["target"] == target
     assert document["targetKind"] == "page"
     code, out, err = project.run(capsys, f"{STANDARD}StandardPage.operators.plus")
-    assert code == 3 and out == "" and "App is not running" in err
+    assert code == 3 and out == "" and "isn't running" in err
 
 
 def test_page_and_file_targets_keep_their_results_and_text(

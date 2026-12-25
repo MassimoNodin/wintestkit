@@ -83,6 +83,20 @@ back to UI Automation. Security software blocking the agent causes WPF tests to 
 the agent is allow-listed; run `wtk doctor --agent` to diagnose it. Set `backend: uia` to
 opt out and use UI Automation. `input_mode: mouse` sends real input by default on both
 backends; set `input_mode: pattern` to opt out or override `mode` on individual actions.
+`python_paths` lists the folders your tests, checks, flows and the Spy import from, relative to the
+project directory; with pages in `src/pages`, use `python_paths: [src]`. The default is the project
+directory itself.
+
+A wrong setting stops the run, and the message says which one, where, and what to write instead:
+
+```text
+The settings have 2 problems:
+- wintestkit.local.yaml, line 3: launch is "sometimes". Use per-test or attach.
+- wintestkit.local.yaml, line 4: timeot is an unknown setting. Did you mean timeout?
+```
+
+Write Windows paths without quotes or in single quotes. In double quotes, YAML reads `\` as the start
+of a special character, such as `\n` for a new line.
 
 Local `wintestkit.local.yaml` (do not commit this):
 
@@ -102,7 +116,8 @@ in shared YAML. An absolute path there is accepted, but it only works on machine
 in exactly that place, so teammates and CI fail to start the application unless they override it in
 local YAML; the VS Code Configuration page warns about it. Keep machine-specific paths in local YAML.
 Legacy paths remain supported; move machine-specific ones from `pyproject.toml` to local YAML. Keep secrets out of shared
-configuration; advanced `app.env` settings accept string values in local YAML.
+configuration; `app.env` sets environment variables for the application, as text values, and belongs in local YAML when
+one of them is a secret.
 Relative paths resolve from the project directory. Environment variables include
 `WTK_APP_PATH`, `WTK_LAUNCH`, `WTK_TIMEOUT`, `WTK_ACTIONABILITY`, `WTK_INPUT_MODE`, `WTK_SCREENSHOTS`, `WTK_REPLAY`,
 `WTK_REPLAY_FPS`, `WTK_REPLAY_SCOPE`, and `WTK_OBJECT_PREVIEWS`; `WTK_LOG`
@@ -278,14 +293,33 @@ screenshots, like replay frames, use lossless WebP with unchanged pixels and dim
 Older PNG reports remain readable. Results are also saved
 as `wtk-report/results.json`; `tests.json` beside it lists only the ids of the tests.
 
+`results.json` also says whether the run was complete: `exitCode` is pytest's exit code, `collected` is
+how many tests were due, `collectErrors` lists the test files that couldn't be loaded, each with its
+message and line, and `stoppedIn` is the test that was running when the run was stopped. Its schema is
+[results.schema.json](../../schemas/results.schema.json).
+
+### Tests that run again
+
+`pytest-rerunfailures` runs a failed test again (`wtk run -- --reruns 2`). The report has one entry for
+such a test, with the outcome of its last attempt, such as **Passed after 1 rerun**. The overview lists
+the tests that passed only after a rerun, and the test's page switches between the attempts, each with
+its own steps, pictures, replay and output. In `results.json`, `attempts` holds the earlier ones, oldest
+first; the files of later attempts are in `attempt-2`, `attempt-3` and so on inside the test's artifact
+folder. The event stream ends an attempt that runs again with `test_rerun` instead of `test_end`.
+
+### WPF objects of a failure
+
 For a WPF application with an inspector session, a failure also saves `objects.json`: the WPF
 object tree (the tree `WPFObject` steps and `tree="objects"` locators search) with the rows of your
 Spy **Basic view** for every object, such as `WPFControlText`, `WPFControlName`, the label, size
 and state. The failing step's **UI Tree** tab shows it as **WPF objects**, marks the object the failed
-lookup searched in, and shows the selected object's rows. Runs started from VS Code use your
-saved Spy Basic view rows; other runs use the default Basic view, or the JSON list
-of row keys in the `WTK_SNAPSHOT_PROPERTIES` environment variable. The snapshot reuses the test's
-inspector session (it never attaches one), stops after 8 seconds or 3,000 objects and then says it
+lookup searched in and the candidates it listed, and shows the selected object's rows. In the file,
+`candidates` has the `runtimeId` of each candidate whose object is known, and that object has the same
+ID as `r`; in the UI Automation tree, a candidate is only marked when nothing else looks like it.
+
+Runs started from VS Code use your saved Spy Basic view rows; other runs use the default Basic view, or
+the JSON list of row keys in the `WTK_SNAPSHOT_PROPERTIES` environment variable. The snapshot reuses the
+test's inspector session (it never attaches one), stops after 8 seconds or 3,000 objects and then says it
 is truncated, never keeps the text of an object named like a password or secret, and leaves out UI
 Automation rows.
 
@@ -298,7 +332,8 @@ With reports enabled, failure capture can include the whole desktop, including
 when a failing test has no `app` fixture; keep reports private and review them.
 
 WinTestKit clears only the files it created in the report directory (`index.html`,
-`results.json`, `tests.json`, `artifacts/`) at the start of a run. To regenerate `index.html` from
+`results.json`, `tests.json`, `artifacts/`) when the first test starts, or when a test file can't be
+loaded. A run without any result keeps the last report. To regenerate `index.html` from
 `results.json`, or open it:
 
 ```powershell
@@ -558,6 +593,8 @@ entries marked **Breaking**, and pin exact versions in requirements or lock file
 Python package and VS Code extension together; `wintestkit` and `wintestkit-inspector` must match
 exactly. The extension checks the installed Python package against its supported version range and
 release channel, checks that the inspector version matches, and checks the backend protocol version.
+Upgrade with `pip install -U --pre "wintestkit[inspector]"`: without `[inspector]` the inspector stays
+at its old version, which `wtk doctor` and `pip check` report.
 It reports incompatible versions and suggests an update or compatible package.
 
 ## Exit codes

@@ -292,9 +292,10 @@ def test_problem_checks_use_plain_messages(tmp_path: Path, monkeypatch: pytest.M
         r"\\b(?:agent|payload|session|handle|pipe|uia|rpc|params|node|pid)\\b", re.I
     )
     for check in problems:
-        assert check.hint
+        assert check.hint or check.id == "config"  # its message says what to change
         assert not banned.search(check.title), check
         assert not banned.search(check.detail), check
         # A logged-in user session is a familiar Windows term in the prescribed advice.
-        assert not banned.search(check.hint.replace("user session", "user desktop")), check
-        assert check.to_dict()["hint"] == check.hint
+        hint = (check.hint or "").replace("user session", "user desktop")
+        assert not banned.search(hint), check
+        assert check.to_dict().get("hint") == check.hint

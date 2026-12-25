@@ -3,6 +3,7 @@ import type { DiscoveryStore, LocatedElement } from "../discovery/store";
 import type { CheckResult } from "../protocol/generated";
 import { Coalesced } from "../coalesce";
 import { normalizedPath } from "../projects";
+import type { StatusBar } from "../statusBar";
 import { pageKey, type ActionFeedback, type ActionStatus, type ElementAction } from "./lensModel";
 
 /** VS Code clamps a column past the end of a line to the end of that line. */
@@ -27,6 +28,12 @@ export class CheckResultsStore implements vscode.Disposable {
   readonly scopedEntries = new Map<string, CheckedElement>();
   private readonly feedbackLocations = new Map<string, LocatedElement>();
   private readonly runningPages = new Set<string>();
+  /** When each stored result was read, by the id it is stored under. */
+  private readonly storedAt = new Map<string, number>();
+  /** When each project's app last closed. It stays after a new start: the results are still from the old one. */
+  private readonly lastClosed = new Map<string, number>();
+  /** The app each project was last seen with, and whether it was closed. */
+  private readonly apps = new Map<string, { app?: string; closed: boolean }>();
   private readonly changed = new vscode.EventEmitter<void>();
   readonly onDidChange = this.changed.event;
   private readonly subscriptions: vscode.Disposable[];
@@ -34,10 +41,44 @@ export class CheckResultsStore implements vscode.Disposable {
    * Results outlive file closes, saves and edits. Only a window reload (this store lives in memory)
    * or `clear()` discards them; a rediscovery just moves each result to where its element now is.
    */
-  constructor(private readonly discovery: DiscoveryStore) {
+  constructor(
+    private readonly discovery: DiscoveryStore,
+    private readonly status?: Pick<StatusBar, "applicationState" | "onDidChangeApplication">,
+  ) {
     this.subscriptions = [
       discovery.onDidChange((project) => this.relocate(project)),
+      ...(status ? [status.onDidChangeApplication((project) => this.appChanged(project))] : []),
     ];
+  }
+  /** Marks results as old when their app closes, and drops them when the project tests another app. */
+  private appChanged(project: LocatedElement["project"]): void {
+    const state = this.status?.applicationState(project);
+    if (!state || state.error) return;
+    const key = project.root.toString();
+    const before = this.apps.get(key);
+    const closed = !state.running;
+    this.apps.set(key, { app: state.app ?? before?.app, closed });
+    if (before?.app !== undefined && state.app !== undefined && before.app !== state.app) this.clearProject(key);
+    if (!closed || before?.closed) return;
+    this.lastClosed.set(key, Date.now());
+    if (this.results.size || this.scopedResults.size) this.changed.fire();
+  }
+  private clearProject(key: string): void {
+    const own = (entry: LocatedElement) => entry.project.root.toString() === key;
+    for (const [id, entry] of [...this.entries, ...this.feedbackLocations]) if (own(entry)) this.drop(id);
+    for (const [id, entry] of [...this.scopedEntries]) {
+      if (!own(entry)) continue;
+      this.scopedEntries.delete(id);
+      this.scopedResults.delete(id);
+      this.storedAt.delete(id);
+    }
+    this.changed.fire();
+  }
+  /** Whether the app has closed since a stored result was read, so it says nothing about the screen any more. */
+  isOld(id: string): boolean {
+    const entry = this.scopedEntries.get(id) ?? this.entries.get(id);
+    const at = this.storedAt.get(id);
+    return !!entry && at !== undefined && at <= (this.lastClosed.get(entry.project.root.toString()) ?? -1);
   }
   private relocate(project: LocatedElement["project"]): void {
     const discovered = this.discovery.get(project);
@@ -70,10 +111,14 @@ export class CheckResultsStore implements vscode.Disposable {
     this.feedbackLocations.delete(id);
     this.results.delete(id);
     this.entries.delete(id);
+    this.storedAt.delete(id);
   }
   setScopedResults(results: ReadonlyMap<string, CheckResult>, entries?: ReadonlyMap<string, CheckedElement>): void {
     if (entries) for (const [id, entry] of entries) this.scopedEntries.set(id, entry);
-    for (const [id, result] of results) this.scopedResults.set(id, result);
+    for (const [id, result] of results) {
+      this.scopedResults.set(id, result);
+      this.storedAt.set(id, Date.now());
+    }
     this.changed.fire();
   }
   setPageRunning(file: string, qualname: string, running: boolean): void {
@@ -101,6 +146,7 @@ export class CheckResultsStore implements vscode.Disposable {
     this.entries.clear();
     this.feedback.clear();
     this.readAt.clear();
+    this.storedAt.clear();
     this.feedbackLocations.clear();
     this.changed.fire();
   }
@@ -143,6 +189,7 @@ export class CheckResultsStore implements vscode.Disposable {
   set(entry: CheckedElement): void {
     this.entries.set(entry.element.id, entry);
     this.results.set(entry.element.id, entry.result);
+    this.storedAt.set(entry.element.id, Date.now());
     this.changed.fire();
   }
   remove(id: string): void {
@@ -183,6 +230,8 @@ function relocationHover(entry: CheckedElement, document: vscode.TextDocument): 
 /** A stored result that isn't a success. */
 interface Problem {
   entry: CheckedElement;
+  /** Its app has closed since: it stays as a dimmed note on the line, and is no longer a problem. */
+  old: boolean;
   /** Where the box was found instead. */
   found: Relocation | undefined;
   /** The mount to move, when the whole component belongs to another page. */
@@ -193,7 +242,7 @@ interface Problem {
 type Move = NonNullable<NonNullable<CheckResult["diagnostic"]>["move"]>;
 type Relocation = NonNullable<NonNullable<CheckResult["diagnostic"]>["relocations"]>[number];
 
-function problemOf(entry: CheckedElement, scoped: boolean): Problem | undefined {
+function problemOf(entry: CheckedElement, scoped: boolean, old: boolean): Problem | undefined {
   const { status, diagnostic } = entry.result;
   if (status === "found" || status === "not_responding") return undefined;
   const move = diagnostic?.move;
@@ -202,7 +251,7 @@ function problemOf(entry: CheckedElement, scoped: boolean): Problem | undefined 
     ? { ...move, key: `${normalizedPath(move.file)}:${move.line}:${move.endLine}` } : undefined;
   // A component's own rows repeat under every page that mounts it, so only a wrong mount is marked.
   if (scoped && !mount) return undefined;
-  return { entry, found, mount, marked: scoped ? mount : undefined };
+  return { entry, old, found, mount, marked: scoped ? mount : undefined };
 }
 
 export class CheckDecorations implements vscode.Disposable {
@@ -235,8 +284,8 @@ export class CheckDecorations implements vscode.Disposable {
     const groupedMounts = new Set<string>();
     const problems: Problem[] = [];
     const inFile = new Map<string, Problem[]>();
-    const add = (entry: CheckedElement, scoped: boolean) => {
-      const problem = problemOf(entry, scoped);
+    const add = (id: string, entry: CheckedElement, scoped: boolean) => {
+      const problem = problemOf(entry, scoped, this.results.isOld(id));
       if (!problem) return;
       problems.push(problem);
       const file = normalizedPath(problem.marked?.file ?? entry.page.file);
@@ -244,9 +293,10 @@ export class CheckDecorations implements vscode.Disposable {
       if (list) list.push(problem);
       else inFile.set(file, [problem]);
     };
-    for (const entry of this.results.entries.values()) add(entry, false);
-    for (const entry of this.results.scopedEntries.values()) add(entry, true);
-    for (const { entry, found, mount } of problems) {
+    for (const [id, entry] of this.results.entries) add(id, entry, false);
+    for (const [id, entry] of this.results.scopedEntries) add(id, entry, true);
+    for (const { entry, old, found, mount } of problems) {
+      if (old) continue;
       const move = entry.result.diagnostic?.move;
       if (mount && groupedMounts.has(mount.key)) continue;
       if (mount) groupedMounts.add(mount.key);
@@ -275,19 +325,21 @@ export class CheckDecorations implements vscode.Disposable {
       const mounted = new Set<string>();
       for (const [status, style] of Object.entries(this.styles)) {
         const options: vscode.DecorationOptions[] = [];
-        for (const { entry, found, marked: mount } of shown) {
+        for (const { entry, old, found, marked: mount } of shown) {
           if (entry.result.status !== status) continue;
           if (mount && mounted.has(mount.key)) continue;
           if (mount) mounted.add(mount.key);
           const line = mount ? mount.line - 1 : entry.element.range.start.line;
-          const text = found ? `  \u2192 in ${found.page?.name ?? "another window"}` : status === "ambiguous"
-            ? "  \u26a0 " + entry.result.diagnostic?.matchCount + " matches"
-            : "  \u2717 not found";
+          const place = found?.page?.name ?? "another window";
+          const matches = entry.result.diagnostic?.matchCount + " matches";
+          const text = old
+            ? `  ${found ? "was in " + place : status === "ambiguous" ? "had " + matches : "was not found"} before the app closed`
+            : found ? `  \u2192 in ${place}` : status === "ambiguous" ? "  \u26a0 " + matches : "  \u2717 not found";
           const position = !mount && editor.document.lineAt(line).text.length > 100 ? entry.element.nameRange.end : { line, character: END_OF_LINE };
           options.push({
             range: new vscode.Range(position.line, position.character, position.line, position.character),
             hoverMessage: relocationHover(entry, editor.document) ?? entry.result.message ?? entry.result.diagnostic?.message,
-            renderOptions: { after: { contentText: text } },
+            renderOptions: { after: { contentText: text, ...(old ? { color: new vscode.ThemeColor("disabledForeground") } : {}) } },
           });
         }
         editor.setDecorations(style, options);

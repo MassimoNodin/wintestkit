@@ -37,7 +37,7 @@ checks marked *quick* before every run.
 | Local session | warns in a Remote Desktop session | Don't minimize or disconnect the RDP window; use `tscon` ([CI](ci.md#remote-desktop)) |
 | UI Automation is available *(quick)* | the UI Automation client can't be created | Check `comtypes` is installed and the session is interactive |
 | Display scaling | warns when monitors use different scales | Use one scale for reproducible screenshots |
-| WinTestKit configuration | `[tool.wintestkit]` is invalid (fails) or missing (warns) | Fix `pyproject.toml` or run `wtk init` |
+| WinTestKit configuration | a setting is wrong (fails), has no effect where it is, or there are no settings (warns) | The message names the file, the line and what to write; without settings, go to your project's folder or run `wtk init` |
 | Application executable | `app.path` doesn't exist | Fix the path or build the application |
 | Application is running | warns when it isn't | Nothing to do for `per-test`; start it for `attach` |
 | Privilege level matches the application | the application is elevated and WinTestKit isn't | Run the terminal, VS Code or the CI agent as administrator |
@@ -45,10 +45,12 @@ checks marked *quick* before every run.
 
 ## Element not found
 
-The failure message lists the closest candidates and which property differs:
+The failure message names the element and the application. Its details have the locator, the window that was searched, and
+the closest element with the property that differs:
 
 ```text
-No element matches Button[Name="Sign In"] in Window "WTK Demo" (closest: Button "Sign in" — name differs) (waited 1.0s)
+Couldn't find Home.save_order in Orders. Check its locator or open the Spy to see what's there.
+Details: locator Button[Name="Save Order"]; searched in Window "Customer"; searched 4 elements (closest: Button "Save order" — name differs) (waited 1.0s)
 ```
 
 - Compare the locator with the closest candidate; names are case-sensitive and must match exactly
@@ -62,16 +64,28 @@ No element matches Button[Name="Sign In"] in Window "WTK Demo" (closest: Button 
 - Open `tree.txt` in the failure artifacts, or use the Spy, to see what the UI tree actually
   contains.
 
+## The application closed or isn't responding
+
+`Orders isn't running any more …` means the application ended while the test was using it. Look at the exit code in the
+message, the application's own log and the Windows event log. If it closes right after it was started, start it by
+hand to see why.
+
+`Orders is open but hasn't responded …` means its window didn't answer until the time was over. The application is busy or
+stuck, and the locator isn't the cause. If the work only takes long, wait longer with `timeout=`.
+See [when the application closes or stops responding](actions-and-assertions.md#when-the-application-closes-or-stops-responding).
+
 ## Found in another window
 
 The most common breakage is a box, dialog or input that moved to a different window of the
 application. Its own properties (class name, control name) still match; only its container
 changed. When an element is not found, WinTestKit therefore looks for the element's own locator
 (ignoring `within=` and the window) in every top-level window of the application, and says where
-it found it. Nothing found there is ever used for the action: the test still fails.
+it found it. Nothing found there is ever used for the action: the test still fails. The lines about
+the search itself are left out here (`…`):
 
 ```text
-No element matches Edit#Street in Window "Customer" (waited 5.0s)
+Couldn't find Home.address.street in Orders. Check its locator or open the Spy to see what's there.
+…
   → found in another window: Window "Edit Customer" › Group #AddressBox "Address" › Edit #Street "Street" (the EditCustomer page describes that window)
   → the component root Home.address.root (AddressBox) was found in: Window "Edit Customer" (the EditCustomer page describes that window)
   hint: move `address = AddressBox()` to EditCustomer (pages/customer.py)
@@ -92,7 +106,8 @@ No element matches Edit#Street in Window "Customer" (waited 5.0s)
   the window:
 
   ```text
-  No element matches Edit#Street in Window "Customer" (waited 5.0s)
+  Couldn't find Home.address.street in Orders. Check its locator or open the Spy to see what's there.
+  …
     → found in the same window under a different container: Group #Other "Box" › Edit #Street "Street"
     hint: the component root locator no longer matches the container of this element — update `root` at pages/components/address.py:5
     declared: pages/components/address.py:9
@@ -125,7 +140,7 @@ of one check run share a ten second budget.
 
 ## Ambiguous element
 
-`2 elements match … add within= or index= to pick one` means the locator matches several controls.
+`Home.ok matches 2 elements in Orders. Make its locator more specific.` means the locator matches several controls.
 Add a property, scope it with `within=`, or use `index=` as a last resort. See
 [strict matching](locators-for-wpf.md#strict-matching).
 

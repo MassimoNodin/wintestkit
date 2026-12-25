@@ -9,7 +9,7 @@ import { onDidChangeInterpreter, runTerminal } from "./python";
 import { initializeRunMode } from "./testing/runMode";
 import { ServerManager, type Project } from "./server/serverManager";
 import { StatusBar } from "./statusBar";
-import { Projects } from "./projects";
+import { currentProject as projectInUse, Projects } from "./projects";
 import { ConfigChanges } from "./configChanges";
 import { ConfigReload } from "./configReload";
 import { DiscoveryStore } from "./discovery/store";
@@ -24,9 +24,10 @@ import { CheckAfterFlow } from "./editor/checkAfterFlow";
 import { ProjectSweep } from "./editor/projectSweep";
 import { TestController } from "./testing/controller";
 import { registerClearResults } from "./testing/clearResults";
-import { Enablement } from "./enablement";
+import { Enablement, offerEnable, WORKS_WHILE_OFF } from "./enablement";
 import { PackageInstaller } from "./setup/install";
 import { SetupMonitor } from "./setup/monitor";
+import { registerNoticeActions } from "./setup/problemNotice";
 import { registerDevReset } from "./setup/devReset";
 import { PytestConflict } from "./pytestConflict";
 import { ElementsTree } from "./views/elementsTree";
@@ -92,12 +93,12 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   initializeRunMode(context.workspaceState);
   const log = createLog();
   const preferences = new Preferences(context.globalState, context.workspaceState);
-  context.subscriptions.push(log, preferences);
+  context.subscriptions.push(log, preferences, registerNoticeActions());
   void migrateSettings(preferences, legacySettings, context.globalState, context.workspaceState, log).catch((error) => log.error(String(error)));
   log.info("WinTestKit activated");
   const enablement = new Enablement(context.workspaceState);
   context.subscriptions.push(enablement);
-  const projects = new Projects(log, enablement);
+  const projects = new Projects(log, enablement, context.workspaceState);
   const servers = new ServerManager(log, (project) =>
     projects.all.some((candidate) => candidate.root.toString() === project.root.toString()));
   activeServers = servers;
@@ -112,10 +113,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   };
   migrateHighlights();
   context.subscriptions.push(projects.onDidChange(migrateHighlights), vscode.workspace.onDidGrantWorkspaceTrust(migrateHighlights));
-  const currentProject = (): Project | undefined => {
-    const document = vscode.window.activeTextEditor?.document.uri;
-    return (document && projects.projectFor(document)) || projects.all[0];
-  };
+  const currentProject = (): Project | undefined => projectInUse(projects);
   setFailureOutput(log);
   const status = new StatusBar(servers, currentProject);
   // Projects whose settings page is saving: the file watcher leaves their restart to the save.
@@ -230,7 +228,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     configReload,
   );
   const discovery = new DiscoveryStore(projects, servers, log);
-  const checks = new CheckResultsStore(discovery);
+  const checks = new CheckResultsStore(discovery, status);
   // Neither command is in package.json: nothing lets the user choose the flow that opens a page yet.
   const checkAfterFlow = new CheckAfterFlow(projects, discovery, context.workspaceState);
   const projectSweep = new ProjectSweep(projects, discovery, servers, context.workspaceState);
@@ -459,6 +457,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
       await vscode.commands.executeCommand("wintestkit.spy.focus");
     },
     "wintestkit.setup.recheck": () => setupMonitor.recheck(),
+    "wintestkit.createVenv": (target: unknown) => setup.createVenv(target instanceof vscode.Uri ? target : undefined),
     "wintestkit.installCompatiblePackage": (target: unknown) => setup.installPackage(target instanceof vscode.Uri ? target : undefined, true),
     "wintestkit.selectInterpreter": (target: unknown) => setup.pickInterpreter(target instanceof vscode.Uri ? target : undefined),
     "wintestkit.updateExtension": () => vscode.commands.executeCommand(
@@ -556,7 +555,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   for (const contribution of manifest.contributes.commands) {
     const handler = implemented[contribution.command];
     if (!handler) continue;
-    context.subscriptions.push(vscode.commands.registerCommand(contribution.command, handler));
+    context.subscriptions.push(vscode.commands.registerCommand(contribution.command, (target?: vscode.TreeItem, ...args: unknown[]) =>
+      enablement.enabled || WORKS_WHILE_OFF.has(contribution.command) ? handler(target, ...args) : offerEnable()));
   }
 
   void vscode.commands.executeCommand(

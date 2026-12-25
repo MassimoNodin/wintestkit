@@ -31,6 +31,7 @@ export const TOUR_ACTIONS = [
   "skip",
   "pickInterpreter",
   "installPackage",
+  "createVenv",
   "recheck",
   "showDetails",
   "initProject",
@@ -134,6 +135,8 @@ export interface TourContext {
   launchedBefore: boolean;
   /** Why the package could not be installed, from the last attempt. */
   installError?: string;
+  /** The .venv for this project is being created, or that is what failed. */
+  creatingVenv?: boolean;
 }
 
 const LABELS: Record<SetupStep, string> = {
@@ -304,15 +307,19 @@ function openBody(ctx: TourContext, step: SetupStep): Body {
         attention,
       };
     case "package":
+      if (ctx.installing && ctx.creatingVenv)
+        return { text: "The project's .venv is being created. WinTestKit is installed into it next.", buttons: [{ id: "createVenv", label: "Creating .venv\u2026", primary: true, disabled: true, busy: true }] };
       if (ctx.installing)
         return { text: "WinTestKit is being installed. This takes a moment.", buttons: [{ id: "installPackage", label: "Installing\u2026", primary: true, disabled: true, busy: true }] };
       if (ctx.installError)
         return {
           attention: true,
-          text: "WinTestKit couldn't be installed. Try again, or choose another Python.",
+          text: ctx.creatingVenv
+            ? "The .venv couldn't be created. Try again, or choose another Python."
+            : "WinTestKit couldn't be installed. Try again, or choose another Python.",
           details: [ctx.installError],
           buttons: [
-            { id: "installPackage", label: "Try again", primary: true },
+            { id: ctx.creatingVenv ? "createVenv" : "installPackage", label: "Try again", primary: true },
             { id: "pickInterpreter", label: "Choose Python" },
           ],
         };
@@ -401,41 +408,41 @@ function extraView(extra: ExtraStep): TourView {
   const content: Record<ExtraStep, { title: string; text: string; spyTarget?: SpyTourTarget }> = {
     spy: {
       title: "Meet Spy",
-      text: "Spy helps you find application elements, inspect their properties, and create reusable locators for your tests. Spy's controls are disabled during this walkthrough. Only tutorial navigation works.",
+      text: "Spy shows the controls of your application, their properties, and the locators your tests can use for them. This tour only shows you around: the buttons of Spy work again when you finish or close it.",
     },
     spyPick: {
       title: "Pick a control",
-      text: "Click Pick element, then Ctrl+Click an element in the application. Spy reveals and selects it in Objects. Press Esc to stop picking.\n\nThe two adjacent buttons refresh Objects and collapse all branches below.",
+      text: "Pick element takes a control straight from the application: Ctrl+Click selects it there, and Spy shows it in the tree. Esc stops picking.\n\nThe two buttons beside it read the tree again and fold all of it.",
       spyTarget: "pick",
     },
     spyBrowse: {
       title: "Explore Objects",
-      text: "Discover elements and their hierarchy. Expand or collapse branches, then select an object to inspect it's attributes. Use the filter to search loaded objects.",
+      text: "The tree holds every window of the application and the controls inside it. Selecting an object shows its properties. The filter searches the objects read so far.",
       spyTarget: "tree-pane",
     },
     spySelection: {
       title: "Confirm your selection",
-      text: "Check the selected object's name and type. Use Highlight to outline it in the application and confirm you have the right element.",
+      text: "The name and type of the selected object are shown here. Highlight outlines it in the application, so you can see that it is the right one.",
       spyTarget: "selection-summary",
     },
     spyProperties: {
       title: "Inspect Properties",
-      text: "The Properties view follows your selection in the right sidebar, with its preview, properties, fields and methods. While it is open, Spy shows only the tree. After the tour, use Open Properties here if the view is closed.",
+      text: "The Properties view follows your selection in the right sidebar, with its preview, properties, fields and methods. While it is open, Spy shows only the tree. When it is closed, Open Properties in Spy opens it again.",
       spyTarget: "properties-pane",
     },
     spyDefinitions: {
       title: "Find existing definitions",
-      text: "Avoid defining the same control twice. Defined in pages shows matching definitions. In the object tree, a control your pages already define has its page name beside it, such as LoginPage.sign_in.",
+      text: "Defined in pages lists where your pages already define the selected control, so you don't define it twice. In the tree such a control has the Python logo beside it; point at the logo to see the definition's name.",
       spyTarget: "definitions-group",
     },
     spyLocators: {
       title: "Create a locator",
-      text: "Turn your selection into Python code. Check the locator's uniqueness status, then use Copy locator or Add to page to reuse it in your tests.",
+      text: "The suggested locator is the Python code that finds the selected control, and Spy says whether it finds only that one. Copy locator copies it, and Add to page writes it into one of your pages.",
       spyTarget: "locator-panel",
     },
     test: {
-      title: "Run your first test",
-      text: "Click Finish to enable Spy's controls. Open the Testing tab ($(beaker)) in the Activity Bar and run the generated smoke test. Check Test Target for the result and open the report when available.",
+      title: "Run your tests",
+      text: "Your tests are listed in the Testing tab ($(beaker)) in the Activity Bar, and the play button beside a test runs it. Test Target in the WinTestKit sidebar then shows the result, with a link to the report.",
     },
   };
   return {

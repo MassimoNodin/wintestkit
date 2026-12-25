@@ -16,7 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from wintestkit.config import WtkConfig
+from wintestkit.config import WtkConfig, choose_app_advice
 from wintestkit.errors import ConfigError
 
 Status = Literal["ok", "warn", "fail", "skip"]
@@ -294,9 +294,8 @@ def _check_config(cfg: WtkConfig | None, error: ConfigError | None) -> Check:
             "config",
             title,
             "fail",
-            # Configuration errors are written for the user and say what to change.
+            # Configuration errors are written for the user: they name the file and what to change.
             str(error),
-            "The settings are in pyproject.toml under [tool.wintestkit].",
             details={"error": str(error)},
         )
     if cfg is None or not cfg.found:
@@ -305,22 +304,25 @@ def _check_config(cfg: WtkConfig | None, error: ConfigError | None) -> Check:
             title,
             "warn",
             "No WinTestKit project settings were found.",
-            "Run `wtk init` or add [tool.wintestkit] to pyproject.toml.",
+            "Run this in your project's folder, or create a project with `wtk init`.",
         )
+    if cfg.ignored:
+        return Check("config", title, "warn", "\n".join(cfg.ignored))
     return Check("config", title, "ok", f"project root {cfg.root}")
 
 
 def _check_app_path(cfg: WtkConfig | None) -> Check:
     title = "Application executable"
     if cfg is None or cfg.app is None or cfg.app.path is None:
-        return Check("app_path", title, "skip", "no application path configured")
+        hint = choose_app_advice(cfg.root) if cfg and cfg.found and cfg.app is None else None
+        return Check("app_path", title, "skip", "no application path configured", hint)
     if not cfg.app.path.is_file():
         return Check(
             "app_path",
             title,
             "fail",
             f"The application file {cfg.app.path.name} was not found.",
-            "Fix `path` in [tool.wintestkit.app] or build the application.",
+            f"Fix {cfg.place('app.path')}, or build the application.",
             details={"path": str(cfg.app.path)},
         )
     return Check("app_path", title, "ok", str(cfg.app.path))
@@ -444,6 +446,7 @@ foreach ($path in $paths) {
 
 def _check_inspector(cfg: WtkConfig | None) -> Check:
     """Report payload and controller facts without attaching to a target."""
+    mismatch: InspectorUnavailableError | None = None
     try:
         from wintestkit.errors import InspectorUnavailableError
         from wintestkit.inspector.payload import load_payload, payload_status
@@ -456,6 +459,7 @@ def _check_inspector(cfg: WtkConfig | None) -> Check:
                 if error.code == "payloadMismatch":
                     status["installed"] = True
                     status["error"] = error.code
+                    mismatch = error
     except Exception as exc:
         status = {"installed": False, "error": str(exc)}
     enabled = cfg is not None and cfg.inspector.enabled
@@ -499,26 +503,28 @@ def _check_inspector(cfg: WtkConfig | None) -> Check:
         and (bool(signer) if status.get("signed") else prerelease)
         and supported
     )
+    from wintestkit.inspector.messages import REPAIR_INSPECTOR
+
+    problem = "The inspector is not ready."
     hint = None
-    if not status.get("installed"):
+    if mismatch is not None:
+        problem, hint = mismatch.title, mismatch.next_step
+    elif not status.get("installed"):
         hint = 'Install the inspector with pip install "wintestkit[inspector]".'
     elif not status.get("matches"):
-        hint = "Reinstall the inspector to repair its files."
+        hint = f"Its files are incomplete or changed. Run {REPAIR_INSPECTOR}."
     elif status.get("signature_error"):
         hint = "Reinstall the inspector from a trusted source."
     elif not supported:
         hint = "Use native 64-bit x64 Python for managed inspection."
     elif not status.get("signed"):
         hint = "Reinstall the inspector from a trusted source."
-    if cfg is not None and cfg.inspector.redact_names:
-        healthy = False
-        hint = "Remove extra redaction names from the inspector settings."
     if not healthy:
         return Check(
             "inspector",
             "Managed inspector",
             "warn",
-            "The inspector is not ready.",
+            problem,
             hint,
             details={"status": status, "description": detail},
         )

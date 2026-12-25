@@ -23,9 +23,24 @@ export function pickProject(
     )[0];
 }
 
+/** The workspace-state key of the project the user chose to stay on. */
+const PINNED_KEY = "wintestkit.pinnedProject";
+
+/**
+ * The project the sidebar, Spy and the status bar work with: the one the user chose, else the one the
+ * open file belongs to, else the first.
+ */
+export function currentProject(
+  projects: Pick<Projects, "all" | "projectFor"> & { readonly pinned?: Project },
+): Project | undefined {
+  if (projects.pinned) return projects.pinned;
+  const active = vscode.window.activeTextEditor?.document.uri;
+  return (active && projects.projectFor(active)) || projects.all[0];
+}
+
 export class Projects implements vscode.Disposable {
   private projects: Project[] = [];
-  private preferredRoot?: string;
+  private pinnedRoot?: string;
   private revision = 0;
   private loadedProjects = false;
   private disposed = false;
@@ -35,7 +50,9 @@ export class Projects implements vscode.Disposable {
   constructor(
     private readonly log: vscode.LogOutputChannel,
     private readonly enablement?: Enablement,
+    private readonly memento?: Pick<vscode.Memento, "get" | "update">,
   ) {
+    this.pinnedRoot = memento?.get<string>(PINNED_KEY);
     const watcher = vscode.workspace.createFileSystemWatcher(
       "**/{pyproject.toml,wintestkit.yaml,wintestkit.local.yaml,wintestkit.local.toml}",
     );
@@ -60,25 +77,23 @@ export class Projects implements vscode.Disposable {
   }
   /** No projects at all until WinTestKit is enabled for the workspace, so nothing else starts. */
   get all(): readonly Project[] {
-    return this.enablement && !this.enablement.enabled ? [] : this.projects;
+    return this.off ? [] : this.projects;
   }
-  /**
-   * Makes ``project`` the one views fall back to (``all[0]``) when no open file belongs to a
-   * project, for example when the user picks a project in the Test Target card.
-   */
-  select(project: Project): void {
-    this.preferredRoot = normalizedPath(project.root.fsPath);
-    this.projects = this.prefer(this.projects);
-    this.changed.fire(this.projects);
+  /** WinTestKit isn't enabled for the workspace. */
+  get off(): boolean {
+    return !!this.enablement && !this.enablement.enabled;
   }
-  private prefer(projects: Project[]): Project[] {
-    if (!this.preferredRoot) return projects;
-    const preferred = projects.find(
-      (project) => normalizedPath(project.root.fsPath) === this.preferredRoot,
-    );
-    return preferred
-      ? [preferred, ...projects.filter((project) => project !== preferred)]
-      : projects;
+  /** The project the user chose to stay on, while it is in the workspace; undefined follows the open file. */
+  get pinned(): Project | undefined {
+    return this.pinnedRoot === undefined
+      ? undefined
+      : this.all.find((project) => normalizedPath(project.root.fsPath) === this.pinnedRoot);
+  }
+  /** Stays on ``project`` whichever file is open, or follows the open file again when it is undefined. */
+  async pin(project: Project | undefined): Promise<void> {
+    this.pinnedRoot = project && normalizedPath(project.root.fsPath);
+    this.changed.fire(this.all);
+    await this.memento?.update(PINNED_KEY, this.pinnedRoot);
   }
   projectFor(uri: vscode.Uri): Project | undefined {
     const root = pickProject(
@@ -137,10 +152,8 @@ export class Projects implements vscode.Disposable {
         }
       }
       if (this.disposed || revision !== this.revision) return;
-      this.projects = this.prefer(
-        projects.sort((first, second) =>
-          first.root.fsPath.localeCompare(second.root.fsPath),
-        ),
+      this.projects = projects.sort((first, second) =>
+        first.root.fsPath.localeCompare(second.root.fsPath),
       );
       await vscode.commands.executeCommand(
         "setContext",

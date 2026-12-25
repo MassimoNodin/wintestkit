@@ -34,7 +34,7 @@ def add_parser(subparsers: Any) -> None:
     parser.add_argument("--duration", type=nonnegative_milliseconds, default=1500, metavar="MS")
     parser.add_argument("--timeout", type=nonnegative_seconds, default=0.0, metavar="S")
     parser.add_argument("--launch", action="store_true", help="launch the app if it is not running")
-    parser.add_argument("--json", action="store_true", help="print the result as JSON")
+    common.add_json_arguments(parser)
     parser.set_defaults(handler=run)
 
 
@@ -60,7 +60,13 @@ def run(args: argparse.Namespace) -> int:
         def body() -> tuple[dict[str, Any], int]:
             with contextlib.redirect_stdout(sys.stderr):
                 result, code = _execute(args)
-            return result.to_dict(), code
+            document = envelope.document(
+                "highlight",
+                results=[result.to_dict()],
+                target=args.target,
+                found=result.status == "found",
+            )
+            return document, code
 
         return envelope.run_json("highlight", body)
     result, code = _execute(args)

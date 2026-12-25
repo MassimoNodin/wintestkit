@@ -449,7 +449,7 @@
           "items": {
             "$ref": "common.schema.json#/$defs/Candidate"
           },
-          "maxItems": 5
+          "maxItems": 100
         },
         "within": {
           "$ref": "common.schema.json#/$defs/Diagnostic"

@@ -11,7 +11,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any, cast
 
-from wintestkit import labels, log, model, runtime
+from wintestkit import hidden_text, labels, log, model, runtime
 from wintestkit.app import App
 from wintestkit.backends.element import TargetElement, WpfElement, uia_of
 from wintestkit.engine import actions, conditions, objects, pseudo, waits
@@ -971,6 +971,8 @@ def send_keys(
     """Focus a bound target and send a migration key string as one report step."""
     segments = parse_keys(text)
     classifier = actions.PasswordClassifier()
+    if secret:
+        hidden_text.hide_key_segments(text)
     if isinstance(target, model.BoundControl):
         secret = secret or model.is_password_locator(target.locator)
     with runtime.step(

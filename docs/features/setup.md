@@ -18,6 +18,7 @@ shows what your tests run with.
 1. Install the **WinTestKit** extension and choose **Switch to Pre-Release Version**.
 2. Open the folder for your tests, open the WinTestKit sidebar and choose **Enable for this workspace**.
 3. Follow the steps: Python, the WinTestKit package, the machine, the project, your application, and how tests get it.
+   If the Python you chose is shared with other projects, setup offers to create a `.venv` for this one.
 4. Choose **Launch**, or start the application yourself if tests use the running one. When the last row says **You're set up**, choose **Inspect the app** to open the [Spy](spy.md).
 
 ## How to set up in a terminal

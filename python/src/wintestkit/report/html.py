@@ -21,7 +21,8 @@ def render(results: dict[str, Any], directory: Path | None = None) -> str:
     if directory is not None:
         results = copy.deepcopy(results)
         root = directory.resolve()
-        for test in results.get("tests", []):
+        tests = results.get("tests", [])
+        for test in [each for entry in tests for each in (entry, *entry.get("attempts", []))]:
             if test.get("treeDump"):
                 try:
                     source = _inside(root, test["treeDump"])

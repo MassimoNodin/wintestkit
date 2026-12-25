@@ -3,7 +3,7 @@ import type { ConfigurationProblem } from "../settings/files";
 import type { Health } from "./health";
 
 /** What a setup problem's button does. The sidebar, the status bar and the pop-up each run it their own way. */
-export type SetupActionId = "installPackage" | "updateExtension" | "interpreter" | "fixConfiguration";
+export type SetupActionId = "installPackage" | "createVenv" | "updateExtension" | "interpreter" | "fixConfiguration";
 
 export interface SetupAction {
   label: string;
@@ -32,28 +32,40 @@ export interface SetupProblem {
 
 const CHOOSE_PYTHON: SetupAction = { label: "Choose Python", command: "interpreter" };
 
-/** What a setting problem says, in a sentence. */
-export function configurationProblemMessage(problem: ConfigurationProblem): string {
-  if (problem.kind === "parseError") return `${problem.file} can't be read: line ${problem.line}, column ${problem.column}.`;
-  const prefix = `${problem.label} in ${problem.file}`;
-  if (problem.kind === "notANumber") return `${prefix} isn't a number.`;
-  if (problem.kind === "notAllowed") return `${prefix} isn't one of the allowed values.`;
-  if (problem.kind === "outOfRange" && problem.rule?.minimum !== undefined && problem.rule.maximum !== undefined) return `${prefix} is outside ${problem.rule.minimum}–${problem.rule.maximum}.`;
-  return `${prefix} isn't valid.`;
+/** Whether a setting problem is corrected in its file: it can't be read, or the settings page has no control for it. */
+export function correctedInFile(problem: ConfigurationProblem): boolean {
+  return problem.kind === "parseError" || !problem.label || problem.file.endsWith(".toml");
 }
 
-/** An invalid setting or unreadable settings file. */
+/** What is wrong with one setting: where it is, its value, and what to write instead. */
+export function configurationProblemMessage(problem: ConfigurationProblem): string {
+  return `${problem.file}${problem.line ? `, line ${problem.line}` : ""}: ${problem.detail}`;
+}
+
+/** Everything that is wrong in the project's settings, so that it can be corrected in one go. */
 export function configurationSetupProblem(problem: ConfigurationProblem): SetupProblem {
-  const parse = problem.kind === "parseError";
+  const all = [problem, ...(problem.more ?? [])];
+  const others = all.length - 1;
+  const title = problem.kind === "parseError" ? `${problem.file} can't be read` : problem.kind === "unknown" ? `${problem.key} is an unknown setting` : `${problem.key} isn't valid`;
   return {
     kind: "invalidSetting",
-    signature: JSON.stringify(problem),
-    title: parse ? `${problem.file} can't be read` : `${problem.label} isn't valid`,
-    cardTitle: parse ? `${problem.file} can't be read` : `${problem.label} isn't valid`,
-    message: configurationProblemMessage(problem),
+    // Without the line: moving the setting doesn't make it another problem.
+    signature: ["invalidSetting", problem.file, problem.key, problem.detail].join("|"),
+    title,
+    cardTitle: title,
+    message: others
+      ? `The settings have ${all.length} problems:\n${all.map((each) => `\u2022 ${configurationProblemMessage(each)}`).join("\n")}`
+      : configurationProblemMessage(problem),
+    notice: others
+      ? `${configurationProblemMessage(problem)} There ${others === 1 ? "is 1 more problem" : `are ${others} more problems`} in the settings.`
+      : undefined,
     tone: "error",
-    actions: [{ label: parse ? "Open YAML" : "Go to setting", command: "fixConfiguration" }],
-    details: [`File: ${problem.file}`, ...(parse ? [] : [`Setting: ${problem.key}`]), problem.detail],
+    actions: [{ label: correctedInFile(problem) ? `Open ${problem.file.endsWith(".toml") ? "TOML" : "YAML"}` : "Go to setting", command: "fixConfiguration" }],
+    details: all.flatMap((each) => [
+      `File: ${each.file}`,
+      ...(each.key ? [`Setting: ${each.key}`] : []),
+      ...(each.key && each.label ? [`On the settings page: ${each.label}`] : []),
+    ]),
   };
 }
 
@@ -62,7 +74,11 @@ interface Where {
   python?: string;
   /** The interpreter's path: details only. */
   path: string;
+  /** Set when other projects use this Python too: what to call it, such as `Python 3.14`. */
+  shared?: string;
 }
+
+const CREATE_VENV: SetupAction = { label: "Create .venv for this project", command: "createVenv" };
 
 const named = (python?: string) => python || "the selected Python";
 /** The environment name, as it starts a sentence. */
@@ -116,7 +132,11 @@ export function compatibilityProblem(issue: CompatibilityIssue, where: Where): S
       kind: "tooOld", signature: signature("tooOld"), tone: "error", title: `WinTestKit ${shown} is too old`, cardTitle: "WinTestKit needs an upgrade",
       message: `${subject(where.python)} has WinTestKit ${shown}, which this extension can't use. Upgrade it to ${PYTHON_MINIMUM}, or choose another Python.`,
       notice: `WinTestKit ${shown} in ${python} is too old for this extension. Upgrade it, or choose another Python.`,
-      actions: [{ label: "Upgrade WinTestKit", command: "installPackage" }, CHOOSE_PYTHON], details,
+      // A shared Python that has WinTestKit was chosen for it, so the upgrade stays the first button.
+      actions: where.shared
+        ? [{ label: `Upgrade in ${where.shared} (shared)`, command: "installPackage" }, CREATE_VENV, CHOOSE_PYTHON]
+        : [{ label: "Upgrade WinTestKit", command: "installPackage" }, CHOOSE_PYTHON],
+      details,
     };
   return {
     kind: "unsupported", signature: signature("unsupported"), tone: "error", title: version ? `WinTestKit ${version} can't be used` : "WinTestKit can't be used", cardTitle: "WinTestKit can't be used",
@@ -129,8 +149,12 @@ export function compatibilityProblem(issue: CompatibilityIssue, where: Where): S
 export function notInstalledProblem(where: Where, inspectorVersion?: string): SetupProblem {
   return {
     kind: "notInstalled", signature: `notInstalled|${where.path}`, tone: "warn", title: "WinTestKit isn't installed", cardTitle: "Install WinTestKit",
-    message: `${subject(where.python)} doesn't have WinTestKit yet. Install it, or choose another Python.`,
-    actions: [{ label: "Install WinTestKit", command: "installPackage" }, CHOOSE_PYTHON],
+    message: where.shared
+      ? `${where.shared} doesn't have WinTestKit yet, and your other projects may use it too. A .venv keeps WinTestKit inside this project.`
+      : `${subject(where.python)} doesn't have WinTestKit yet. Install it, or choose another Python.`,
+    actions: where.shared
+      ? [CREATE_VENV, { label: `Install into ${where.shared} (shared)`, command: "installPackage" }, CHOOSE_PYTHON]
+      : [{ label: "Install WinTestKit", command: "installPackage" }, CHOOSE_PYTHON],
     details: packageDetails(where, undefined, inspectorVersion),
   };
 }
@@ -150,7 +174,7 @@ export function noPythonProblem(gone: boolean, detail: string): SetupProblem {
 export function setupProblem(health: Health, pythonName?: string): SetupProblem | undefined {
   const interpreter = health.interpreter;
   if (interpreter.state !== "ok") return noPythonProblem(/no longer exists/.test(interpreter.detail), interpreter.detail);
-  const where = { python: pythonName, path: interpreter.detail };
+  const where = { python: pythonName, path: interpreter.detail, shared: interpreter.shared };
   const pkg = health.package;
   if (pkg.state === "ok") return undefined;
   if (pkg.issue) return compatibilityProblem(pkg.issue, where);

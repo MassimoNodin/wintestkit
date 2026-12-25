@@ -145,6 +145,35 @@ describe("report failure summary", () => {
     expect(several.texts(".dbody .sec")).toEqual(["2 elements matched"]);
   });
 
+  it("asks about a near miss instead of saying that nothing is close", () => {
+    const candidate = (info: object, ...mismatches: [string, string, string][]) => ({ info, score: 0, mismatches: mismatches.map(([property, expected, actual]) => ({ property, expected, actual })) });
+    const id = "FancyAutomationIdd";
+    const near = candidate({ name: "Fancy action", controlType: "Button", className: "Button", automationId: "FancyAutomationId" }, ["id", `"${id}"`, '"FancyAutomationId"']);
+    const far = candidate({ name: "Ready", controlType: "Text", className: "TextBlock", automationId: "ActionEffect" }, ["id", `"${id}"`, '"ActionEffect"']);
+    const show = (candidates: object[], hint?: string, tab = "") => {
+      const message = `Couldn't find Main.fancy.\nDetails: locator Element; searched in Demo; searched 144 elements`;
+      const error = { type: "ElementNotFoundError", message, diagnostic: { kind: "not_found", locator: `Element[AutomationId="${id}"]`, searchedIn: "Demo", matchCount: 0, candidates, ...(hint ? { hint } : {}) } };
+      return page({ ...failedTest([step(1, { status: "failed", error })]), message, error }, false, "#t=" + encodeURIComponent("tests/test_a.py::test_a") + tab);
+    };
+    const hint = 'did you mean Element("AutomationId", "FancyAutomationId") in window "Demo"?';
+    const { texts } = show([near, far], hint);
+    expect(texts(".closest-line")).toEqual(['Button "Fancy action" has the AutomationId "FancyAutomationId". Did you mean that one?Compare all 2 candidates']);
+    expect(texts("dt")).not.toContain("Hint");
+    // The Candidates tab opens the one it is about.
+    expect(show([far, near], hint, "&tab=matches").texts(".cand.on .cmp .v")).toEqual([`id "${id}"`, 'id "FancyAutomationId"']);
+
+    // A hint about something that isn't among the candidates, such as an element of another window.
+    const elsewhere = 'did you mean Element("AutomationId", "FancyAutomationId") in window "Settings"?';
+    const none = show([far], elsewhere);
+    expect(none.texts(".closest-line")).toEqual(["None is close to your locatorSee the candidate"]);
+    expect(none.texts(".facts dd").at(-1)).toBe(elsewhere);
+
+    // The name instead of the ID, and texts that differ only in a number, which are no typo.
+    const named = candidate({ name: "Save order", controlType: "Button", className: "Button", automationId: "Save" }, ["name", '"Save ordr"', '"Save order"']);
+    expect(show([named]).texts(".closest-line")[0]).toContain('Button #Save has the Name "Save order". Did you mean that one?');
+    expect(show([candidate({ name: "Row 2", controlType: "Button" }, ["name", '"Row 1"', '"Row 2"'])]).texts(".closest-line")[0]).toContain("None is close");
+  });
+
   it("adds the failure as the last step for an older run that did not record it", () => {
     const { texts } = page(failedTest([step(1), step(2)], { file: "../pages/home.py", line: 21 }));
     const rows = texts(".step.failed");
@@ -594,6 +623,27 @@ describe("report UI tree with a WPF object snapshot", () => {
     (document.querySelectorAll(".treebar .seg button")[1] as HTMLButtonElement).click();
     expect(document.querySelector(".treeabout")?.textContent).toContain("UI Automation tree");
     expect(document.querySelector('.uitree[data-kind="wpf"]')).toBeNull();
+  });
+
+  it("marks an object only when it is the candidate", () => {
+    const text = (extra: object = {}) => ({ t: "TextBlock", l: 'WPFObject("TextBlock", "Ready")', x: "Ready", v: [], ...extra });
+    const info = (runtimeId: string, name: string, className = "TextBlock", controlType = "Text") => ({ runtimeId, name, className, controlType, automationId: "" });
+    const marked = (roots: object[], infos: object[], changes: object = {}, candidates?: string[]) => {
+      const diagnostic = { ...DIAGNOSTIC, searchedIn: "Demo", candidates: infos.map((one, i) => ({ info: one, score: i ? 0 : 1, mismatches: [{ property: "id", expected: '"Total"', actual: '"Other"' }] })), ...changes };
+      const objectsTree = { ...OBJECTS, truncated: false, processes: [{ pid: 7, process: "Demo.exe", roots: [{ t: "MainWindow", l: "", v: [], c: roots }] }], ...(candidates ? { candidates } : {}) };
+      const { document } = page({ ...failedTest([]), objectsTree, error: { ...ERROR, diagnostic } }, false, TREE);
+      return [...document.querySelectorAll(".uitree .trow")].map((row, i) => [i, /closest|candidate \d|match \d/.exec(row.textContent ?? "")?.[0]]).filter(([, mark]) => mark);
+    };
+    const button = { t: "FancyButton", l: "", x: "Fancy action", v: [], r: "7.1" };
+    // The snapshot says which object it is, although three of them look alike and the button has a type of its own.
+    expect(marked([text(), text({ r: "7.2" }), text(), button], [info("7.1", "Fancy action", "Button", "Button"), info("7.2", "Ready")], {}, ["7.1", "7.2"]))
+      .toEqual([[2, "candidate 2"], [4, "closest"]]);
+    // An object that the snapshot knows but didn't reach isn't replaced by one that looks like it.
+    expect(marked([text()], [info("7.2", "Ready")], {}, ["7.2"])).toEqual([]);
+    // An older report has no such names: a mark when only one can be meant, else none.
+    expect(marked([text(), text(), text()], [info("7.2", "Ready")])).toEqual([]);
+    expect(marked([text({ x: "Total" }), text()], [info("7.2", "Ready")])).toEqual([[2, "closest"]]);
+    expect(marked([text(), text()], [info("7.2", "Ready"), info("7.3", "Ready")], { kind: "ambiguous", matchCount: 2 })).toEqual([[1, "match 1"], [2, "match 2"]]);
   });
 
   it("keeps the tree on the failing step and says so on the others", () => {

@@ -41,8 +41,9 @@ body {
     max-height: max(80px, calc(100% - var(--pages-min)));
     overflow-y: auto;
 }
-/* Before the workspace is set up there is no Pages & Flows, and Test Target has the whole sidebar. */
-body.solo #test-target {
+/* Until the workspace is set up there is no Pages & Flows, and Test Target has the whole sidebar. */
+body.solo #test-target,
+body.setting-up #test-target {
     flex: 1 1 auto;
     min-height: 0;
     max-height: none;
@@ -70,6 +71,48 @@ p {
 .muted {
     color: var(--muted);
     font-size: 11px;
+}
+/* With several projects: the one everything below is about. */
+.project-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 5px 12px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    color: inherit;
+    text-align: left;
+    background: transparent;
+    cursor: pointer;
+}
+.project-row:hover {
+    background: var(--vscode-list-hoverBackground, #edf2f8);
+}
+.project-row:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+}
+.project-row > .codicon {
+    flex-shrink: 0;
+    color: var(--muted);
+    font-size: 14px;
+}
+.project-name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.project-how {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 11px;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 #tiles {
     display: grid;
@@ -262,6 +305,8 @@ p {
 .hint-text {
     flex: 1;
     min-width: 0;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
 }
 .hint-icon {
     flex-shrink: 0;
@@ -621,6 +666,13 @@ p {
 }
 .strip-action:hover {
     background: var(--vscode-button-hoverBackground, #026ec1);
+}
+.strip-action.strip-other {
+    color: var(--vscode-button-secondaryForeground, inherit);
+    background: var(--vscode-button-secondaryBackground, rgba(128, 128, 128, 0.25));
+}
+.strip-action.strip-other:hover {
+    background: var(--vscode-button-secondaryHoverBackground, rgba(128, 128, 128, 0.35));
 }
 
 #setup-guide {
@@ -1096,7 +1148,10 @@ body.foldable:not(:has(#target-notices:empty)) .folded {
 .folded .strip-text {
     white-space: normal;
 }
-.folded .strip-action {
+.folded .strip {
+    flex-wrap: wrap;
+}
+.folded .strip .strip-action {
     padding: 0;
     color: var(--vscode-textLink-foreground, #3794ff);
     background: transparent;

@@ -96,15 +96,21 @@ def test_failure_artifacts_include_the_wpf_object_snapshot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from wintestkit.engine import snapshot
+    from wintestkit.engine.diagnose import Candidate, Diagnostic
+    from wintestkit.errors import ElementNotFoundError
 
     app = Mock()
     app.main_window.return_value.native_window_handle = 42
+    near, listed = Mock(), []
+    inner = Diagnostic("not_found", "", "", "", 0, (Candidate(near, 0, ()),))
+    error = ElementNotFoundError(Diagnostic("within_failed", "", "", "", 0, within=inner))
     monkeypatch.setattr(screenshot, "capture_app_window", lambda hwnd: None)
     monkeypatch.setattr(treedump, "dump", lambda *args, **kwargs: "Window")
     taken: list[Path] = []
 
-    def write(target: object, path: Path) -> Path:
+    def write(target: object, path: Path, *, candidates: list[object]) -> Path:
         assert target is app
+        listed.append(candidates)
         taken.append(path)
         path.write_text("{}", encoding="utf-8")
         return path
@@ -112,8 +118,11 @@ def test_failure_artifacts_include_the_wpf_object_snapshot(
     monkeypatch.setattr(snapshot, "write_snapshot", write)
     failure = artifacts.capture_failure(app, tmp_path)
     assert failure.objects_snapshot == tmp_path / "objects.json" == taken[0]
+    artifacts.capture_failure(app, tmp_path, error=error)
+    artifacts.capture_failure(app, tmp_path, error=AssertionError())
+    assert listed == [[], [near], []]
 
-    def broken(target: object, path: Path) -> Path:
+    def broken(target: object, path: Path, *, candidates: object) -> Path:
         raise RuntimeError("inspector gone")
 
     monkeypatch.setattr(snapshot, "write_snapshot", broken)

@@ -16,6 +16,7 @@ export interface RunProject {
   dir: string;
   failed?: number;
   passed?: number;
+  skipped?: number;
   /** Test files that couldn't be imported. */
   unreadable?: number;
 }
@@ -178,7 +179,7 @@ export class RunHistory {
   finish(
     name: string | undefined,
     projectKey: string,
-    counts: { failed: number; passed: number; unreadable?: number },
+    counts: { failed: number; passed: number; skipped?: number; unreadable?: number },
   ): void {
     const project = name
       ? this.entries.get(name)?.projects[projectKey]

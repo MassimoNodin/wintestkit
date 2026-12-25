@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import * as vscode from "vscode";
-import { PYTHON_MINIMUM } from "./compatibility";
+import { packageCompatibility, PYTHON_MINIMUM } from "./compatibility";
 import { describeInterpreter } from "./python";
 
 export interface McpState {
@@ -21,16 +21,23 @@ export function checkMcp(python: string): Promise<McpState> {
   });
 }
 
+/** Whether the installed package is one this extension asks to upgrade: the prompt must not keep it at that version. */
+function needsUpgrade({ version }: McpState): boolean {
+  const issue = version ? packageCompatibility(version) : undefined;
+  return !!issue && issue.kind !== "newer";
+}
+
 /** What the user pastes into a coding agent: the agent installs the server if needed, and adds it to its own MCP list. */
 export function mcpPrompt(state: McpState, python: string, root: string): string {
-  const requirement = state.version ? `wintestkit[mcp]==${state.version}` : `wintestkit[inspector,mcp]==${PYTHON_MINIMUM}`;
+  const upgrade = needsUpgrade(state);
+  const requirement = state.version && !upgrade ? `wintestkit[mcp]==${state.version}` : `wintestkit[inspector,mcp]==${PYTHON_MINIMUM}`;
   const inspect = "--allow-inspect --allow-managed --trust-project";
   const steps = [
-    ...(state.installed
+    ...(state.installed && !upgrade
       ? []
       : [
           [
-            "Install it in the Python environment this project uses:",
+            upgrade ? `Upgrade WinTestKit from ${state.version} in the Python environment this project uses:` : "Install it in the Python environment this project uses:",
             `"${python}" -m pip install "${requirement}"`,
             `If that environment has no pip: uv pip install --python "${python}" "${requirement}"`,
           ],
@@ -50,7 +57,7 @@ export function mcpPrompt(state: McpState, python: string, root: string): string
     ["Check that the server starts and lists its tools. Then tell me if I have to approve it or restart you."],
   ];
   return [
-    `${state.installed ? "Add" : "Install"} the WinTestKit MCP server for yourself, so you can use its tools in this project.`,
+    `${state.installed && !upgrade ? "Add" : "Install"} the WinTestKit MCP server for yourself, so you can use its tools in this project.`,
     "",
     ...steps.map(([first, ...rest], index) => [`${index + 1}. ${first}`, ...rest.map((line) => `   ${line}`)].join("\n")),
   ].join("\n");
@@ -67,12 +74,15 @@ export async function showMcpPrompt(folder: vscode.Uri): Promise<void> {
   }
   const state = await vscode.window.withProgress({ location: { viewId: "wintestkit.sidebar" } }, () => checkMcp(python.path));
   const prompt = mcpPrompt(state, python.path, folder.fsPath);
+  const upgrade = needsUpgrade(state);
   const copy = await vscode.window.showInformationMessage(
-    state.installed ? "Add the MCP server to your coding agent" : "Install the MCP server with your coding agent",
+    state.installed && !upgrade ? "Add the MCP server to your coding agent" : "Install the MCP server with your coding agent",
     {
       modal: true,
       detail:
-        (state.installed
+        (upgrade
+          ? `${python.name} has WinTestKit ${state.version}, and this extension needs ${PYTHON_MINIMUM}. Paste this prompt into your agent, and it upgrades WinTestKit and adds the server to its MCP list.`
+          : state.installed
           ? `The server is installed in ${python.name}. Paste this prompt into your agent, and it adds the server to its MCP list.`
           : `The server isn't installed in ${python.name} yet. Paste this prompt into your agent, and it installs the server and adds it to its MCP list.`) +
         `\n\n${prompt}`,

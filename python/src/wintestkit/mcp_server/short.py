@@ -115,6 +115,8 @@ def _coverage(doc: Mapping[str, Any]) -> dict[str, Any]:
     if not answer["completeness"]:
         del answer["completeness"]
     left = {key: value for key, value in _dict(doc.get("notInspected")).items() if value}
+    if doc.get("leftOut"):
+        left["windowAndTemplateParts"] = doc["leftOut"]
     if left:
         answer["notInspected"] = left
     else:

@@ -16,11 +16,13 @@ from pathlib import Path
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from wintestkit.engine.diagnose import diagnose_window
+from wintestkit.engine.diagnose import Diagnostic, diagnose_window
 from wintestkit.engine.locator import WindowLocator
 from wintestkit.errors import (
     ActionError,
+    AppClosedError,
     AppError,
+    AppNotRespondingError,
     AppNotRunningError,
     ElevationError,
     UIAError,
@@ -31,7 +33,7 @@ from wintestkit.uia import element, patterns, win32
 from wintestkit.uia.element import UIAElement
 
 if TYPE_CHECKING:
-    from wintestkit.model import BoundElement
+    from wintestkit.model import BoundElement, BoundWindow
     from wintestkit.web import Connection, WebPage
 
 log = logging.getLogger("wintestkit.app")
@@ -94,6 +96,39 @@ class _HandleProcess:
             win32.TerminateProcess(self._handle, 1)  # refused for a process we cannot touch
 
 
+#: How long an application that WinTestKit started must be gone before a wait for something in it
+#: ends early. One that was attached to is waited for in full: whoever started it may do so again.
+_GONE_SECONDS = 2.0
+#: How long a program that failed at once is given to be replaced by another one.
+_FAILED_START_SECONDS = 2.0
+#: An answer that took this long may not have come from the window itself.
+_SLOW_ANSWER = 1.0
+#: UI Automation gave up waiting for the window's thread.
+_UIA_TIMEOUT = 0x80131505
+#: Processes that outlive an application without going on with its work.
+_NOT_SUCCESSORS = frozenset(
+    {"conhost.exe", "crashpad_handler.exe", "msedgewebview2.exe", "werfault.exe"}
+)
+_KNOWN_EXIT_CODES = {
+    0xE0434352: "an error in the app that nothing handled",
+    0xC0000005: "a memory access error",
+    0xC0000374: "damaged memory",
+    0xC0000409: "a fatal error in the app",
+    0xC00000FD: "a stack overflow",
+    0xC0000135: "a missing DLL or .NET runtime",
+}
+
+
+def _exit_code_text(code: int) -> str:
+    """``exit code 1``; a Windows error also in hexadecimal and, when it's common, in words."""
+    __tracebackhide__ = True
+    code &= 0xFFFFFFFF
+    if code < 0x80000000:
+        return f"exit code {code}"
+    known = _KNOWN_EXIT_CODES.get(code)
+    return f"exit code 0x{code:08X}" + (f" ({known})" if known else "")
+
+
 #: Every launched or attached application, to tell the processes of several instances apart.
 _APPS: weakref.WeakSet[App] = weakref.WeakSet()
 
@@ -136,6 +171,18 @@ def _companion_processes(
     for pids in found.values():
         pids.sort()
     return found
+
+
+def _is_silent(hwnd: int, error: UIAError) -> bool:
+    """Whether a window that couldn't be read is still open and just doesn't answer."""
+    __tracebackhide__ = True
+    if not win32.IsWindow(hwnd) or not win32.IsWindowVisible(hwnd):
+        return False
+    return (
+        (error.hresult is not None and error.hresult & 0xFFFFFFFF == _UIA_TIMEOUT)
+        or win32.is_hung_window(hwnd)
+        or not win32.await_answer(hwnd, 200)
+    )
 
 
 def _companion_pids(names: Sequence[str]) -> set[int]:
@@ -227,6 +274,10 @@ class App:
         self._known_pids: set[int] = set()
         self._inspector_identities: set[Any] = set()
         self._startup_complete = False
+        #: Windows that were open but gave no answer when they were last listed, and since when.
+        self._silent_windows: dict[int, float] = {}
+        #: The window that closing the application closes; see :meth:`_note_main_window`.
+        self._main_hwnd: int | None = None
         self._drivable: set[int] = set()
         self.elevated = False
         #: The WebView2 debugging port this launch opened (see :meth:`launch`); ``None`` otherwise.
@@ -290,16 +341,14 @@ class App:
                 resolved = shutil.which(str(path))
                 if resolved is None:
                     raise AppError(
-                        f"Couldn't find the program to start {process or path}. Check the path in "
-                        f"[tool.wintestkit.app].\nDetails: searched "
-                        f"{path} in the current folder and PATH."
+                        f"Couldn't find the program to start {process or path}. Check its path.\n"
+                        f"Details: searched {path} in the current folder and PATH."
                     )
                 exe = Path(resolved)
             else:
                 raise AppError(
                     f"Couldn't find the program to start {friendly_app(process or exe.name)}. "
-                    "Check the path in "
-                    f"[tool.wintestkit.app].\nDetails: searched {exe}."
+                    f"Check its path.\nDetails: searched {exe}."
                 )
         process_name = process or exe.name
         baseline = frozenset(win32.pids_by_name(process_name))
@@ -651,14 +700,129 @@ class App:
             return []
         self.ensure_drivable()
         windows: list[UIAElement] = []
-        for hwnd in win32.top_level_windows(pids):
+        handles = win32.top_level_windows(pids)
+        self._note_main_window(handles)
+        for hwnd in handles:
             if self.new_windows_only and hwnd in self._baseline_windows:
                 continue
-            try:
-                windows.append(element.from_handle(hwnd))
-            except UIAError:
-                continue  # the window closed while enumerating
+            window = self._answering_window(hwnd)
+            if window is not None:
+                windows.append(window)
+        self._forget_closed_windows()
         return windows
+
+    def _note_main_window(self, handles: Sequence[int]) -> None:
+        """Remember the application's first window, for :meth:`close_gracefully`.
+
+        Later windows come and go in front of it. When it has closed (a splash screen, a login),
+        the next window that is alone takes its place.
+        """
+        __tracebackhide__ = True
+        if self._main_hwnd in handles:
+            return
+        alone = [
+            hwnd
+            for hwnd in handles
+            if win32.window_owner(hwnd) == 0
+            and not (self.new_windows_only and hwnd in self._baseline_windows)
+        ]
+        if len(alone) == 1:
+            self._main_hwnd = alone[0]
+        elif self._main_hwnd is not None and not win32.IsWindow(self._main_hwnd):
+            self._main_hwnd = None
+
+    def _window_to_close(self, window: BoundWindow | None) -> int:
+        """The window to close: the given one, else the application's first, else the front one."""
+        __tracebackhide__ = True
+        if window is not None:
+            return int(window.resolve().native_window_handle)
+        front = int(self.main_window().native_window_handle)
+        main = self._main_hwnd
+        return main if main is not None and win32.IsWindowVisible(main) else front
+
+    def _answering_window(self, hwnd: int) -> UIAElement | None:
+        """The window's element; ``None`` when it closed meanwhile or doesn't answer."""
+        __tracebackhide__ = True
+        since = self._silent_windows.get(hwnd)
+        if since is not None and win32.is_hung_window(hwnd):
+            return None  # asking again would only wait for another two seconds
+        asked = time.monotonic()
+        try:
+            window = element.from_handle(hwnd)
+        except UIAError as error:
+            if _is_silent(hwnd, error):
+                self._silent_windows.setdefault(hwnd, asked)
+            else:
+                self._silent_windows.pop(hwnd, None)
+            return None
+        # When the window's thread doesn't answer in time, UI Automation may describe the window
+        # from outside, without its AutomationId and with nothing in it.
+        slow = time.monotonic() - asked >= _SLOW_ANSWER
+        if win32.is_hung_window(hwnd) or (slow and not win32.await_answer(hwnd, 200)):
+            self._silent_windows.setdefault(hwnd, asked)
+            return None
+        self._silent_windows.pop(hwnd, None)
+        return window
+
+    def _forget_closed_windows(self) -> None:
+        __tracebackhide__ = True
+        for hwnd in list(self._silent_windows):
+            if not win32.IsWindow(hwnd) or not win32.IsWindowVisible(hwnd):
+                del self._silent_windows[hwnd]
+
+    def not_responding(
+        self, could_be: Callable[[int], bool] = lambda hwnd: True
+    ) -> AppNotRespondingError | None:
+        """The error for a window that wasn't found while one that ``could_be`` it (by handle)
+        was open but didn't answer; ``None`` when every such window answered."""
+        __tracebackhide__ = True
+        since = [start for hwnd, start in self._silent_windows.items() if could_be(hwnd)]
+        if not since:
+            return None
+        seconds = max(1, round(time.monotonic() - min(since)))
+        return AppNotRespondingError(
+            f"{friendly_app(self.process_name)} is open but hasn't responded for {seconds} s. "
+            "It may be busy or hanging. Check what it's doing, or wait longer with timeout=."
+        )
+
+    def closed(self, looked_for: WindowLocator | None = None) -> AppClosedError | None:
+        """The error for a window that wasn't found because the application has ended.
+
+        ``None`` while a process of it or a companion runs, or one that it started and that may
+        go on with its work (a launcher, an updater).
+        """
+        __tracebackhide__ = True
+        if self.pids or self.companion_pids or self._successors():
+            return None
+        name = friendly_app(self.process_name)
+        ended = "isn't running any more" if self.launched or self._known_pids else "isn't running"
+        code = self._popen.poll() if self._popen is not None else None
+        described = (looked_for or WindowLocator()).describe()
+        return AppClosedError(
+            Diagnostic(
+                kind="app_not_running",
+                message=(
+                    f"{name} {ended}. Check whether it was closed or crashed.\nDetails: "
+                    + (f"it ended with {_exit_code_text(code)}; " if code is not None else "")
+                    + f"looking for {described}"
+                ),
+                locator=described,
+                searched_in=f"Application {self.process_name}",
+                match_count=0,
+                headline=f"{name} {ended}, so {{target}} can't be found. "
+                "Check whether it was closed or crashed.",
+                settled_after=_GONE_SECONDS if self.launched else None,
+            )
+        )
+
+    def _successors(self) -> dict[int, str]:
+        """Running processes that the application started and that may carry on for it."""
+        __tracebackhide__ = True
+        started = win32.started_by(
+            self._known_pids | ({self._popen.pid} if self._popen is not None else set()),
+            self._launch_time,
+        )
+        return {pid: name for pid, name in started.items() if name.lower() not in _NOT_SUCCESSORS}
 
     def _wait_for_window_change(self, deadline: float) -> None:
         __tracebackhide__ = True
@@ -685,13 +849,17 @@ class App:
                     "Start it before looking for its window."
                 )
             self.ensure_drivable()
-            for hwnd in win32.top_level_windows(set(self.pids)):
+            handles = win32.top_level_windows(set(self.pids))
+            self._note_main_window(handles)
+            for hwnd in handles:
                 if self.new_windows_only and hwnd in self._baseline_windows:
                     continue
                 if win32.window_owner(hwnd) != 0:
                     continue
+                window = self._answering_window(hwnd)
+                if window is None:
+                    continue
                 try:
-                    window = element.from_handle(hwnd)
                     if window.control_type == "Window":
                         if self._startup_complete:
                             from wintestkit.inspector.probe import current_identity
@@ -708,6 +876,9 @@ class App:
             if time.monotonic() >= deadline:
                 break
             self._wait_for_window_change(deadline)
+        silent = self.not_responding(lambda hwnd: win32.window_owner(hwnd) == 0)
+        if silent is not None:
+            raise silent
         windows = self.top_level_windows()
         raise WindowNotFoundError(diagnose_window(self, WindowLocator(), [], windows))
 
@@ -785,8 +956,13 @@ class App:
         else:
             log.warning("%s did not exit within %.1fs", names, timeout)
 
-    def request_close(self, method: CloseMethod = "wm_close") -> None:
+    def request_close(
+        self, method: CloseMethod = "wm_close", *, window: BoundWindow | None = None
+    ) -> None:
         """Ask the main window to close and return at once, without waiting for the app to exit.
+
+        The main window is the one the application showed first, also when another one is in front
+        of it. ``window=main.window`` closes a window of your choice instead.
 
         ``"wm_close"`` posts ``WM_CLOSE`` to the main window, which works without the window being
         in front. ``"alt_f4"`` activates the window and presses Alt+F4, as a user would; it
@@ -795,7 +971,9 @@ class App:
         :meth:`close_gracefully`.
         """
         __tracebackhide__ = True
-        self._post_close(self.main_window().native_window_handle, method)
+        hwnd = self._window_to_close(window)
+        log.info("asking %r of %s to close", win32.window_text(hwnd), self.process_name)
+        self._post_close(hwnd, method)
 
     def _post_close(self, hwnd: int, method: CloseMethod) -> None:
         __tracebackhide__ = True
@@ -820,6 +998,7 @@ class App:
         self,
         *,
         method: CloseMethod = "wm_close",
+        window: BoundWindow | None = None,
         on_prompt: Callable[[App], None] | None = None,
         prompt_timeout: float = 3.0,
         exit_timeout: float = 30.0,
@@ -828,7 +1007,8 @@ class App:
     ) -> CloseOutcome:
         """Close the application the way a user does, answering a prompt it raises, then wait.
 
-        The main window is asked to close (``method``, see :meth:`request_close`). With
+        The main window is asked to close (``method`` and ``window``, see :meth:`request_close`);
+        the step in the report names it. With
         ``on_prompt``, the call waits up to ``prompt_timeout`` seconds for a window that was not
         there before ("save changes?") and calls ``on_prompt(app)`` once it shows; the callback
         answers it with the usual pages and clicks. Then it waits up to ``exit_timeout`` seconds
@@ -848,7 +1028,11 @@ class App:
         args = {"method": method, "prompt_timeout": prompt_timeout, "exit_timeout": exit_timeout}
         with runtime.step("app.close", self.process_name, method, args) as record:
             self.close_web()
-            hwnd = self.main_window().native_window_handle
+            hwnd = self._window_to_close(window)
+            title = win32.window_text(hwnd)
+            if title:
+                record.args["window"] = title
+            log.info("asking %r of %s to close", title, self.process_name)
             before = set(win32.top_level_windows(set(self.pids)))
             self._post_close(hwnd, method)
             if on_prompt is not None:
@@ -949,6 +1133,7 @@ class App:
         if progress is not None:
             progress("window")
         seen_windows: dict[int, tuple[str, str]] = {}
+        failed_since: float | None = None
         while True:
             exited = self._popen.poll() is not None
             new_pids: set[int] = set()
@@ -973,7 +1158,7 @@ class App:
                 return
             except AppNotRunningError:
                 pass
-            except WindowNotFoundError:
+            except (WindowNotFoundError, AppNotRespondingError):
                 pass
             if exited and not new_pids and not self.new_windows_only and self._pinned_pid is None:
                 names = dict(win32.list_processes())
@@ -1005,6 +1190,17 @@ class App:
                     self._pinned_pid = pid
                     self._by_name = False
                     continue
+            code = self._popen.poll()
+            if code and not new_pids and self._failed_at_once():
+                failed_since = failed_since or time.monotonic()
+                if time.monotonic() - failed_since >= _FAILED_START_SECONDS:
+                    raise AppError(
+                        f"{friendly_app(self.process_name)} closed right after it started. "
+                        "Start it by hand to see why.\n"
+                        f"Details: {_exit_code_text(code)}."
+                    )
+            else:
+                failed_since = None
             if time.monotonic() >= deadline:
                 if exited:
                     details = (
@@ -1023,6 +1219,18 @@ class App:
                     f"Details: waited {startup_timeout:g}s."
                 )
             self._wait_for_window_change(deadline)
+
+    def _failed_at_once(self) -> bool:
+        """Whether nothing is left of a launch: no copy of the application that ran before it and
+        may open its window, no program that it started and none of its companions."""
+        __tracebackhide__ = True
+        return not (
+            self.new_windows_only
+            or self._pinned_pid is not None
+            or self._baseline
+            or self.companion_pids
+            or self._successors()
+        )
 
     def _attach_window(self, window: UIAElement, deadline: float) -> None:
         __tracebackhide__ = True

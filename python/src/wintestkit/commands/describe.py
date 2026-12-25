@@ -46,15 +46,13 @@ def add_parser(subparsers: Any) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
-    from wintestkit.inventory import build_inventory
     from wintestkit.inventory.query import QueryError, describe_document
 
-    root = common.resolve_root(args)
     target: str = args.target
 
     def body() -> tuple[dict[str, Any], int]:
         try:
-            return describe_document(build_inventory(root), target), common.EXIT_OK
+            return describe_document(common.read_project(args), target), common.EXIT_OK
         except QueryError as exc:
             return exc.document("describe"), common.EXIT_USAGE
 

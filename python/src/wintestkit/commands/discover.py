@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from wintestkit import envelope
 from wintestkit.commands import common
 
 if TYPE_CHECKING:
@@ -20,8 +21,8 @@ def add_parser(subparsers: Any) -> None:
         description="Statically discover tests and page definitions (no user code is imported).",
     )
     parser.add_argument("paths", nargs="*", metavar="PATHS", help="files or folders to report")
-    parser.add_argument("--json", action="store_true", help="print JSON (default when piped)")
-    parser.add_argument("--pretty", action="store_true", help="indent the JSON output")
+    common.add_json_arguments(parser)
+    parser.add_argument("--pretty", action="store_true", help="print the JSON document indented")
     parser.set_defaults(handler=run)
 
 
@@ -39,14 +40,33 @@ def describe_element(entry: ElementEntry) -> str:
     return f"{text} (dynamic)" if entry.dynamic else text
 
 
+def _document(result: DiscoveryResult) -> dict[str, Any]:
+    found = result.to_dict()
+    kinds = {kind: found[kind] for kind in ("tests", "pages", "flows")}
+    diagnostics: list[envelope.Diagnostic] = []
+    for error in result.errors:
+        at = {"line": error.line, "character": 0}
+        file = common.relative_path(error.file, Path(result.root))
+        diagnostics.append(
+            envelope.Diagnostic(
+                "parse-error", error.message, "error", file, {"start": at, "end": at}
+            )
+        )
+    return envelope.document(
+        "discover",
+        results=kinds,
+        status=None if any(kinds.values()) or diagnostics else "empty",
+        complete=not diagnostics,
+        diagnostics=diagnostics,
+        root=result.root,
+    )
+
+
 def format_human(result: DiscoveryResult) -> str:
     root = Path(result.root)
 
     def relative(path: str) -> str:
-        try:
-            return Path(path).relative_to(root).as_posix()
-        except ValueError:
-            return path
+        return common.relative_path(path, root)
 
     lines = [f"Tests ({len(result.tests)})"]
     width = max((len(t.id) for t in result.tests), default=0)
@@ -71,8 +91,10 @@ def run(args: argparse.Namespace) -> int:
     root = common.resolve_root(args)
     paths = [Path(p) if Path(p).is_absolute() else Path.cwd() / p for p in args.paths] or None
     result = discover(root, paths=paths)
-    if args.json or args.pretty or not common.is_tty():
-        common.print_json(result.to_dict(), pretty=args.pretty)
+    if paths is None and not (result.tests or result.pages or result.flows or result.errors):
+        common.need_project(args, root)
+    if args.json or args.pretty:
+        envelope.emit(_document(result), pretty=args.pretty)
     else:
         sys.stdout.write(format_human(result) + "\n")
     return common.EXIT_OK

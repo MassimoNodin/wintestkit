@@ -65,6 +65,13 @@ describe("MCP prompt", () => {
     expect(prompt).toContain(`"${python}" -m pip install "wintestkit[mcp]==0.4.0"`);
     expect(prompt).toContain("4. Check that the server starts");
   });
+  it.each([true, false])("upgrades a package the extension calls incompatible (server installed: %s)", (installed) => {
+    const prompt = mcpPrompt({ version: "0.1.1rc1", installed }, python, root);
+    expect(prompt).toMatch(/^Install the WinTestKit MCP server/);
+    expect(prompt).toContain("1. Upgrade WinTestKit from 0.1.1rc1 in the Python environment this project uses:");
+    expect(prompt).toContain(`-m pip install "wintestkit[inspector,mcp]==${PYTHON_MINIMUM}"`);
+    expect(prompt).not.toContain("==0.1.1rc1");
+  });
   it("installs the package too when it is missing", () => {
     expect(mcpPrompt({ installed: false }, python, root)).toContain(`"wintestkit[inspector,mcp]==${PYTHON_MINIMUM}"`);
   });
@@ -95,6 +102,12 @@ describe("MCP button", () => {
     expect(mocks.info.mock.calls[0][0]).toBe("Install the MCP server with your coding agent");
     expect(mocks.info.mock.calls[0][1].detail).toContain("isn't installed in .venv yet");
     expect(mocks.copy).not.toHaveBeenCalled();
+  });
+  it("says that an old package is upgraded first", async () => {
+    mocks.output = { error: null, stdout: "0.1.1rc1\r\nmcp\r\n" };
+    await showMcpPrompt(folder);
+    expect(mocks.info.mock.calls[0][0]).toBe("Install the MCP server with your coding agent");
+    expect(mocks.info.mock.calls[0][1].detail).toContain(`.venv has WinTestKit 0.1.1rc1, and this extension needs ${PYTHON_MINIMUM}.`);
   });
   it("asks for an interpreter first, and runs nothing in an untrusted workspace", async () => {
     mocks.python = undefined;

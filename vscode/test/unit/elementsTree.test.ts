@@ -774,6 +774,13 @@ describe("navigation view", () => {
       const opened = toNavNodes(nodes, new Set([first.id]), resultFor);
       expect(opened[0].children.map((node) => node.id)).toEqual(first.children.map((node) => node.id));
     });
+    it("takes the colour from a result whose app has closed", () => {
+      const nodes = buildTree([withStart]);
+      const none = () => undefined;
+      const draw = (old: boolean) => toNavNodes(nodes, new Set(), () => ({ qualname: "x", status: "not_found", durationMs: 1, message: "Not found." }), none, none, none, () => old)[0];
+      expect(draw(false)).toMatchObject({ icon: "error", color: "testing.iconFailed", tooltip: "Not found." });
+      expect(draw(true)).toMatchObject({ icon: "error", color: undefined, tooltip: "Not found.\nChecked before the app closed." });
+    });
     it("says which pages are open and which flows start on one", () => {
       const presence = presenceStub(["Main"]);
       const { tree } = createTree(hostFor(), { result: withStart, presence });

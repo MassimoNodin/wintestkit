@@ -190,6 +190,12 @@ class FakeApp:
     def is_running(self) -> bool:
         return True
 
+    def not_responding(self, could_be: Any = None) -> None:
+        """Every window of the fake answers."""
+
+    def closed(self, looked_for: Any = None) -> None:
+        """The fake never ends."""
+
     def matches_process(self, name: str) -> bool:
         from wintestkit.app import _same_exe
 

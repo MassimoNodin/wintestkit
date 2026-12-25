@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
@@ -23,7 +24,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 from _pytest._code.code import ReprFileLocation, TerminalRepr
 
-from wintestkit import __version__, runtime
+from wintestkit import __version__, hidden_text, runtime
 from wintestkit import artifacts as artifact_files
 from wintestkit.config import (
     ACTIONABILITY_MODES,
@@ -31,6 +32,7 @@ from wintestkit.config import (
     LAUNCH_MODES,
     SCREENSHOT_MODES,
     WtkConfig,
+    choose_app_advice,
     find_project_root,
     load_config,
 )
@@ -133,14 +135,13 @@ def launch_app(config: WtkConfig, progress: Callable[[str], None] | None = None)
     """
     from wintestkit.app import App
     from wintestkit.errors import AppNotRunningError
+    from wintestkit.inspector.messages import friendly_app
     from wintestkit.uia import win32
 
     settings = config.app
     if settings is None or settings.path is None:
         raise ConfigError(
-            "No application is set to launch. Set the app path in the project settings "
-            "or pass --wtk-app.\nDetails: [tool.wintestkit.app] path is missing.",
-            key="app.path",
+            f"No application is set to launch. {choose_app_advice(config.root)}", key="app.path"
         )
     name = settings.process or Path(settings.path).name
     if win32.pids_by_name(name):
@@ -156,19 +157,27 @@ def launch_app(config: WtkConfig, progress: Callable[[str], None] | None = None)
                 raise AppError(
                     f"{name} did not close. Resolve its prompt before launching it again."
                 )
-    return App.launch(
-        settings.path,
-        args=settings.args,
-        cwd=settings.cwd,
-        env=settings.env,
-        process=settings.process,
-        startup_timeout=settings.startup_timeout,
-        progress=progress,
-        owned_only=True,
-        elevated=settings.elevated,
-        webview_debug_port=settings.webview_debug_port,
-        companions=settings.companions,
-    )
+    try:
+        return App.launch(
+            settings.path,
+            args=settings.args,
+            cwd=settings.cwd,
+            env=settings.env,
+            process=settings.process,
+            startup_timeout=settings.startup_timeout,
+            progress=progress,
+            owned_only=True,
+            elevated=settings.elevated,
+            webview_debug_port=settings.webview_debug_port,
+            companions=settings.companions,
+        )
+    except AppError:
+        if settings.path.is_file():
+            raise
+        raise AppError(
+            f"Couldn't find the program to start {friendly_app(name)}. "
+            f"Check {config.place('app.path')}.\nDetails: searched {settings.path}."
+        ) from None
 
 
 # -- options and configuration --------------------------------------------------------------------
@@ -240,7 +249,8 @@ def _overrides(config: pytest.Config) -> dict[str, Any]:
 
 def _load(config: pytest.Config) -> WtkConfig:
     try:
-        return load_config(config.rootpath, _overrides(config))
+        options = {key: f"--{name.replace('_', '-')}" for name, key in _OPTION_TO_KEY.items()}
+        return load_config(config.rootpath, _overrides(config), options=options)
     except ConfigError as exc:
         raise pytest.UsageError(str(exc)) from exc
 
@@ -257,6 +267,22 @@ def _is_wintestkit_run(config: pytest.Config) -> bool:
 
 CONTROLLER_KEY = pytest.StashKey["_Controller"]()
 _EXISTING_APP = pytest.StashKey["App"]()
+_ADDED_PATHS = pytest.StashKey[list[str]]()
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_load_initial_conftests(early_config: pytest.Config) -> None:
+    """Let tests and conftest files import from the folders in ``python_paths``, as checks do."""
+    try:
+        config = load_config(early_config.rootpath)
+    except ConfigError:
+        return  # reported by pytest_configure
+    if not config.found:
+        return
+    paths = [str(path.resolve()) for path in config.python_paths]
+    added = [path for path in paths if path not in sys.path]
+    sys.path[:0] = added
+    early_config.stash[_ADDED_PATHS] = added
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -274,6 +300,9 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
+    for path in config.stash.get(_ADDED_PATHS, None) or ():
+        if path in sys.path:
+            sys.path.remove(path)
     controller = config.stash.get(CONTROLLER_KEY, None)
     if controller is not None:
         controller.close()
@@ -362,6 +391,13 @@ class _Run:
     #: What the ``app`` fixture gave this test. pytest hands the fixtures over only when all of
     #: them have succeeded, so a test that fails in a later one can't be asked for it.
     app: Any = None
+    #: A test that fails can run again (pytest-rerunfailures): the number of this attempt, and
+    #: whether another one follows it.
+    attempt: int = 1
+    rerun: bool = False
+    ended: bool = False
+    #: Everything the attempts so far wrote: pytest hands it over again with the next one.
+    written: dict[str, str] = field(default_factory=lambda: {})
 
 
 @dataclass
@@ -420,15 +456,19 @@ class _Controller:
 
     # -- events ---------------------------------------------------------------------------------
 
-    def pytest_report_header(self) -> str | None:
-        if not self.config.inspector.enabled:
-            return None
-        if self.config.backend == "uia":
-            return "WinTestKit managed inspector: off (backend: uia)"
-        return f"WinTestKit managed inspector: {self.config.inspector.attach}"
+    def pytest_report_header(self) -> list[str]:
+        lines = [f"WinTestKit settings: {text}" for text in self.config.ignored]
+        if self.config.inspector.enabled:
+            state = (
+                "off (backend: uia)"
+                if self.config.backend == "uia"
+                else self.config.inspector.attach
+            )
+            lines.append(f"WinTestKit managed inspector: {state}")
+        return lines
 
     def _emit(self, event: dict[str, Any]) -> None:
-        event = {**event, "time": time.time()}
+        event = {**hidden_text.scrub_data(event), "time": time.time()}
         self.recorder.record(event)
         if self.sink is not None:
             self.sink.emit(event)
@@ -487,13 +527,17 @@ class _Controller:
         self._emit({"event": "collected", "tests": tests, "errors": list(self.collect_errors)})
 
     def _start_report(self) -> None:
-        """Clear the last report now that a test runs: a run without one leaves it alone."""
+        """Clear the last report now that a test runs: a run without a result leaves it alone."""
         if self.report_enabled and not self.report_started:
             self.report_started = True
             prepare_directory(self.config.report_dir)
 
     def pytest_runtest_logstart(self, nodeid: str, location: tuple[str, int | None, str]) -> None:
         self._start_report()
+        previous = self.runs.get(nodeid)
+        if previous is not None and previous.rerun and not previous.ended:
+            # Older versions of pytest-rerunfailures don't report the teardown of this attempt.
+            self._end_test(previous)
         self._emit({"event": "test_start", "id": nodeid})
 
     def _on_step(self, record: runtime.StepRecord) -> None:
@@ -510,7 +554,7 @@ class _Controller:
             and self.current is not None
         ):
             app = self._app(self.current)
-            directory = artifact_files.artifacts_dir(self.config.report_dir, test_id)
+            directory = self._artifacts_dir(test_id)
             path = artifact_files.capture_step_screenshot(app, directory, record.seq)
             if path is not None:
                 record.screenshot = artifact_files.relative_to_report(path, self.config.report_dir)
@@ -549,6 +593,12 @@ class _Controller:
         elif window is None or not win32.IsWindow(window):
             self._replay_window(replay, app)
 
+    def _artifacts_dir(self, nodeid: str) -> Path:
+        """Where this attempt of the test keeps its files; the first uses the test's own folder."""
+        directory = artifact_files.artifacts_dir(self.config.report_dir, nodeid)
+        run = self.runs.get(nodeid)
+        return directory / f"attempt-{run.attempt}" if run and run.attempt > 1 else directory
+
     def _app(self, item: pytest.Item) -> Any:
         """The app of a test, also while its fixtures are being set up or after one failed."""
         app = _funcarg(item, "app")
@@ -575,10 +625,15 @@ class _Controller:
         self._start_report()
         runtime.begin_test(item.nodeid)
         self.current = item
-        self.runs[item.nodeid] = _Run(item.nodeid)
+        previous = self.runs.get(item.nodeid)
+        run = _Run(item.nodeid)
+        if previous is not None and previous.rerun:
+            run.attempt = previous.attempt + 1
+            run.written = previous.written
+        self.runs[item.nodeid] = run
         if self.report_enabled and self.config.replay != "off":
             replay = ReplayRecorder(
-                artifact_files.artifacts_dir(self.config.report_dir, item.nodeid),
+                self._artifacts_dir(item.nodeid),
                 self.config.report_dir,
                 fps=self.config.replay_fps,
                 scope=self.config.replay_scope,
@@ -677,6 +732,7 @@ class _Controller:
             run.exceptions[report.when or "call"] = call.excinfo
             if report.failed and report.when in ("setup", "call"):
                 self._report_unstepped_failure(item.nodeid, call)
+        hidden_text.scrub_report(report)
         tree_diff_enabled = bool(self.pytest_config.getoption("wtk_ui_tree_diff", False))
         evidence_enabled = self.report_enabled and self.config.screenshots != "off"
         if report.when == "call" and report.passed and tree_diff_enabled and evidence_enabled:
@@ -686,9 +742,12 @@ class _Controller:
         )
         if not evidence_enabled or not report.failed or report.when == "teardown":
             return
-        directory = artifact_files.artifacts_dir(self.config.report_dir, item.nodeid)
+        directory = self._artifacts_dir(item.nodeid)
         captured = artifact_files.capture_failure(
-            self._app(item), directory, screenshots_desktop=self.config.screenshots_desktop
+            self._app(item),
+            directory,
+            screenshots_desktop=self.config.screenshots_desktop,
+            error=call.excinfo.value if call.excinfo is not None else None,
         )
         if tree_diff_enabled and evidence_enabled and captured.tree_dump is not None:
             diff_path = directory / "tree-diff.txt"
@@ -730,8 +789,15 @@ class _Controller:
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         run = self.runs.setdefault(report.nodeid, _Run(report.nodeid))
         run.reports[report.when or "call"] = report
-        if report.when != "teardown":
-            return
+        if report.outcome == _RERUN:
+            run.rerun = True
+        if report.when == "teardown":
+            self._end_test(run)
+
+    def _end_test(self, run: _Run) -> None:
+        run.ended = True
+        nodeid = run.nodeid
+        report = list(run.reports.values())[-1]
         outcome = _outcome(run)
         if (
             outcome == "passed"
@@ -740,13 +806,14 @@ class _Controller:
             and self.pytest_config.getoption("wtk_ui_tree_diff", False)
         ):
             baseline = artifact_files.baseline_path(
-                self.config.report_dir, repr(self.config.app), report.nodeid
+                self.config.report_dir, repr(self.config.app), nodeid
             )
             artifact_files.store_tree_text(run.tree_baseline, baseline)
             self.baselines_stored = self.baselines_stored or run.tree_baseline is not None
         run.tree_baseline = None
         duration = sum(r.duration for r in run.reports.values())
-        self.finished.append(_Finished(report.nodeid, outcome, duration))
+        if not run.rerun:
+            self.finished.append(_Finished(nodeid, outcome, duration))
         # pytest accumulates captured sections on the item, so the teardown report already
         # contains the output of the setup and call phases.
         for stream, text in (
@@ -754,14 +821,14 @@ class _Controller:
             ("stderr", report.capstderr),
             ("log", report.caplog),
         ):
-            if text:
-                self._emit(
-                    {"event": "test_output", "id": report.nodeid, "stream": stream, "text": text}
-                )
+            own = text.removeprefix(run.written.get(stream, ""))
+            run.written[stream] = text
+            if own:
+                self._emit({"event": "test_output", "id": nodeid, "stream": stream, "text": own})
         paths = (run.artifacts.screenshots if run.artifacts else []) + run.step_screenshots
         event: dict[str, Any] = {
-            "event": "test_end",
-            "id": report.nodeid,
+            "event": "test_rerun" if run.rerun else "test_end",
+            "id": nodeid,
             "outcome": outcome,
             "duration": duration,
             "screenshots": [self._posix(p) for p in paths],
@@ -797,6 +864,9 @@ class _Controller:
         self._emit(event)
 
     def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
+        if self.collect_errors and not self.pytest_config.option.collectonly:
+            # A test file that can't be loaded is a result too, also when no test ran.
+            self._start_report()
         counts = {"passed": 0, "failed": 0, "skipped": 0, "error": 0}
         for finished in self.finished:
             counts[finished.outcome] += 1
@@ -819,7 +889,8 @@ class _Controller:
             event["junitPath"] = self._posix(Path(str(junit)).resolve())
         self._emit(event)
         if self.report_started:
-            write_report(self.config.report_dir, self.recorder.results(), html=self.write_html)
+            results = hidden_text.scrub_data(self.recorder.results())
+            write_report(self.config.report_dir, results, html=self.write_html)
             if self.baselines_stored:
                 artifact_files.prune_baselines(self.config.report_dir)
             self.report_path = str(event["reportPath"])
@@ -849,17 +920,25 @@ class _Controller:
 ARTIFACTS_KEY = pytest.StashKey[artifact_files.ArtifactSet]()
 
 
+#: What pytest-rerunfailures calls the outcome of a phase that failed, when the test runs again.
+_RERUN: str = "rerun"
+
+
+def _failed(report: pytest.TestReport) -> bool:
+    return report.failed or report.outcome == _RERUN
+
+
 def _outcome(run: _Run) -> str:
     setup, call, teardown = (run.reports.get(name) for name in ("setup", "call", "teardown"))
-    if setup is not None and setup.failed:
+    if setup is not None and _failed(setup):
         return "error"
     if setup is not None and setup.skipped:
         return "skipped"
     if call is None:
         return "skipped"
-    if call.failed:
+    if _failed(call):
         return "failed"
-    if teardown is not None and teardown.failed:
+    if teardown is not None and _failed(teardown):
         return "error"
     return "skipped" if call.skipped else "passed"
 
@@ -868,7 +947,7 @@ def _failure_exception(run: _Run) -> BaseException | None:
     for phase in ("setup", "call", "teardown"):
         report = run.reports.get(phase)
         info = run.exceptions.get(phase)
-        if report is not None and report.failed and info is not None:
+        if report is not None and _failed(report) and info is not None:
             return info.value
     return None
 
@@ -949,7 +1028,7 @@ def _location(run: _Run, root: Path) -> dict[str, Any] | None:
     for phase in ("setup", "call", "teardown"):
         report = run.reports.get(phase)
         info = run.exceptions.get(phase)
-        if report is None or not report.failed or info is None:
+        if report is None or not _failed(report) or info is None:
             continue
         frames = _project_frames(info, root)
         if frames:
@@ -993,9 +1072,7 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
     if mode == "attach":
         if config.app is None:
             raise ConfigError(
-                "No application is set to attach to. Set the app in the project settings.\n"
-                "Details: [tool.wintestkit.app] is missing.",
-                key="app",
+                f"No application is set to attach to. {choose_app_advice(config.root)}", key="app"
             )
         with runtime.step("app.attach", config.app.process_name, config.app.process_name):
             try:

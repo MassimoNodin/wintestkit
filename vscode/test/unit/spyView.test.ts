@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   activeEditor: undefined as
     { document: { uri: { fsPath: string; toString(): string } } } | undefined,
   editorListeners: [] as Array<() => void>,
+  windowState: new Set<(state: { focused: boolean }) => void>(),
   markers: true,
   bringToFront: false,
   templateParts: false,
@@ -110,6 +111,10 @@ vi.mock("vscode", () => ({
     registerWebviewViewProvider: (...args: unknown[]) => {
       mocks.providerRegistrations.push(args);
       return { dispose() {} };
+    },
+    onDidChangeWindowState: (callback: (state: { focused: boolean }) => void) => {
+      mocks.windowState.add(callback);
+      return { dispose: () => mocks.windowState.delete(callback) };
     },
     onDidChangeActiveTextEditor: (callback: () => void) => {
       mocks.editorListeners.push(callback);
@@ -1517,16 +1522,28 @@ describe("Spy view bridge", () => {
       expect(fixture.sent.at(-1)).toMatchObject({
         type: "tour",
         tutorial: {
-          text: expect.stringContaining("second child"),
-          buttons: [],
+          text: "The tour shows this VS Code window as its example, so the window has to be in front. Click in this window, then press Try again.",
+          buttons: [{ id: "next", label: "Try again", primary: true }],
         },
       }),
     );
+    // Neither the button nor coming back to the window moves on without the example; both read it again.
+    const reads = () => mocks.request.mock.calls.filter(([method]) => method === "inspect.children").length;
+    const before = reads();
     fixture.receive({ type: "tour", action: "next" });
+    await vi.waitFor(() => expect(reads()).toBe(before + 1));
+    await vi.waitFor(() => expect(fixture.sent.at(-1)).toMatchObject({ tutorial: { buttons: [{ label: "Try again" }] } }));
     expect(next).not.toHaveBeenCalled();
+    mocks.windowState.forEach((listener) => listener({ focused: false }));
+    expect(reads()).toBe(before + 1);
     expect(fixture.sent.some((message) => message.type === "selected")).toBe(
       false,
     );
+    mocks.request.mockImplementation(respond);
+    mocks.windowState.forEach((listener) => listener({ focused: true }));
+    await vi.waitFor(() => expect(fixture.sent.some((message) => message.type === "selected")).toBe(true));
+    fixture.receive({ type: "tour", action: "next" });
+    await vi.waitFor(() => expect(next).toHaveBeenCalledOnce());
     fixture.provider.dispose();
   });
 
@@ -2693,7 +2710,7 @@ describe("Spy view bridge", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
       expect(adds()).toHaveLength(0);
       props.receive({ type: "addToPage", nodeId: "control", code: suggestion.code });
-      await vi.waitFor(() => expect(adds()).toEqual([["wintestkit.spy.addToPage", suggestion]]));
+      await vi.waitFor(() => expect(adds()).toEqual([["wintestkit.spy.addToPage", suggestion, expect.any(Promise)]]));
       fixture.receive({ type: "select", nodeId: "other" });
       await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ type: "selected", nodeId: "other" })));
       props.receive({ type: "addToPage", nodeId: "control", code: suggestion.code });

@@ -10,6 +10,7 @@ import pytest
 from fakes import FakeApp, FakeElement
 
 from wintestkit import model, runtime
+from wintestkit.backends.element import WpfElement
 from wintestkit.config import load_config
 from wintestkit.controls import (
     DatePicker,
@@ -559,6 +560,41 @@ def test_hyperlink_clicks(page: Widgets, world: World, monkeypatch: pytest.Monke
     monkeypatch.setattr(actions, "click", lambda el, **k: log.append(k["mode"]) or "invoke")
     page.link.click(mode="mouse")
     assert log == ["mouse"]
+
+
+def test_a_wpf_hyperlink_without_a_position_is_found_through_ui_automation(
+    page: Widgets, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class ContentElement(WpfElement):
+        """What the inspector returns for a hyperlink: it knows no place for it."""
+
+        def __init__(self, automation_id: str, name: str) -> None:
+            self.known = {"automation_id": automation_id, "name": name}
+
+        rect = property(lambda self: None)  # type: ignore[assignment]
+        automation_id = property(lambda self: self.known["automation_id"])  # type: ignore[assignment]
+        name = property(lambda self: self.known["name"])  # type: ignore[assignment]
+        control_type = property(lambda self: "Hyperlink")  # type: ignore[assignment]
+
+    shown = FakeElement("Hyperlink", "Help", class_name="Hyperlink")
+    asked: list[tuple[str, str]] = []
+    inside = ContentElement("Link", "Help")
+
+    def resolve(scope: Any, locator: Any) -> Any:
+        backend = runtime.get_config().backend
+        asked.append((backend, locator.describe()))
+        return shown if backend == "uia" else inside
+
+    monkeypatch.setattr(model, "resolve", resolve)
+    clicked: list[Any] = []
+    monkeypatch.setattr(actions, "click", lambda el, **k: clicked.append(el) or "mouse")
+    page.link.click()
+    assert clicked == [shown]
+    assert asked[-1] == ("uia", 'Hyperlink[AutomationId="Link"]')
+    inside.known["automation_id"] = ""
+    page.link.click()
+    assert asked[-1] == ("uia", 'Hyperlink[Name="Help"]')
+    assert runtime.get_config().backend == "auto"
 
 
 def toolbar(world: World) -> FakeElement:

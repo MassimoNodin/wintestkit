@@ -1,11 +1,49 @@
 import * as vscode from "vscode";
 import { plainFailure } from "../plainFailure";
 import * as path from "node:path";
-import type { Projects } from "../projects";
+import { normalizedPath, type Projects } from "../projects";
 import type { DiscoveryStore } from "../discovery/store";
 import type { PageEntry, Suggestion } from "../protocol/generated";
 import type { Project } from "../server/serverManager";
 import { computeInsertion, validIdentifier } from "./insertionModel";
+
+interface PageChoice extends vscode.QuickPickItem {
+  project?: Project;
+  page?: PageEntry;
+}
+
+/** The pages to add to, most likely first: those of the control's window, those in the open file, then the others. */
+export function pageChoices(
+  pages: readonly { project: Project; page: PageEntry }[],
+  windowPages: ReadonlySet<string>,
+  openFile?: string,
+): PageChoice[] {
+  const groups: [string, (page: PageEntry) => boolean][] = [
+    ["Pages for this window", (page) => windowPages.has(page.id)],
+    ["Open in the editor", (page) => openFile !== undefined && normalizedPath(page.file) === normalizedPath(openFile)],
+    ["Other pages", () => true],
+  ];
+  const listed = groups.map(([label]) => ({ label, choices: [] as PageChoice[] }));
+  for (const { project, page } of pages)
+    listed[groups.findIndex(([, belongs]) => belongs(page))].choices.push({
+      label: page.name,
+      description: path.relative(project.root.fsPath, page.file),
+      detail: project.name,
+      project,
+      page,
+    });
+  const shown = listed.filter(({ choices }) => choices.length);
+  // One group alone needs no heading, unless it says something about the pages.
+  const headed = shown.length > 1 || (shown.length === 1 && shown[0] !== listed[2]);
+  return [
+    ...shown.flatMap(({ label, choices }) => [
+      ...(headed ? [{ label, kind: vscode.QuickPickItemKind.Separator }] : []),
+      ...choices,
+    ]),
+    ...(headed ? [{ label: "", kind: vscode.QuickPickItemKind.Separator }] : []),
+    { label: "$(add) New page…" },
+  ];
+}
 
 export function registerInsertElement(
   projects: Projects,
@@ -14,25 +52,18 @@ export function registerInsertElement(
 ): vscode.Disposable {
   return vscode.commands.registerCommand(
     "wintestkit.spy.addToPage",
-    async (suggestion: Suggestion) => {
+    async (suggestion: Suggestion, windowPages?: Promise<ReadonlySet<string>>) => {
       let elementName = "the element";
       try {
         if (!vscode.workspace.isTrusted)
           throw new Error("Trust the workspace before adding page elements.");
         if (!suggestion || typeof suggestion.code !== "string") return;
-        const choices: (vscode.QuickPickItem & {
-          project?: Project;
-          page?: PageEntry;
-        })[] = projects.all.flatMap((project) =>
-          (discovery.get(project)?.pages ?? []).map((page) => ({
-            label: page.name,
-            description: path.relative(project.root.fsPath, page.file),
-            detail: project.name,
-            project,
-            page,
-          })),
+        const openFile = vscode.window.activeTextEditor?.document.uri.fsPath;
+        const pages = projects.all.flatMap((project) =>
+          (discovery.get(project)?.pages ?? []).map((page) => ({ project, page })),
         );
-        choices.push({ label: "$(add) New page…" });
+        // The list opens at once and shows that it is loading until the pages of the window are known.
+        const choices = Promise.resolve(windowPages).then((known) => pageChoices(pages, known ?? new Set(), openFile));
         const choice = await vscode.window.showQuickPick(choices, {
           placeHolder: "Add the picked element to a page",
         });

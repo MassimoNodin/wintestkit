@@ -665,11 +665,33 @@ def host_window(process_id: int) -> int | None:
     return None
 
 
-def _ancestry(process_id: int) -> list[int]:
-    """The running process, its parent, and so on; empty when that cannot be read."""
+def started_by(processes: Collection[int], since: float = 0.0) -> dict[int, str]:
+    """The running processes that ``processes`` started, and those that these started, with their
+    names. The starters may have ended. ``since`` (Unix seconds) leaves out older processes, whose
+    parent only had the same id."""
+    if not processes:
+        return {}
+    parents = _parents()
+    found: set[int] = set()
+    grew = True
+    while grew:
+        grew = False
+        for pid, parent in parents.items():
+            if pid in found or pid in processes or not (parent in processes or parent in found):
+                continue
+            created = process_creation_time(pid)
+            if created is not None and created >= since:
+                found.add(pid)
+                grew = True
+    names = dict(list_processes()) if found else {}
+    return {pid: names[pid] for pid in sorted(found) if pid in names}
+
+
+def _parents() -> dict[int, int]:
+    """Each running process with the id of the one that started it; empty when unreadable."""
     snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snapshot is None or snapshot == INVALID_HANDLE_VALUE:
-        return []
+        return {}
     parents: dict[int, int] = {}
     try:
         entry = PROCESSENTRY32W()
@@ -680,6 +702,12 @@ def _ancestry(process_id: int) -> list[int]:
             available = Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         CloseHandle(snapshot)
+    return parents
+
+
+def _ancestry(process_id: int) -> list[int]:
+    """The running process, its parent, and so on; empty when that cannot be read."""
+    parents = _parents()
     found: list[int] = []
     while process_id in parents and process_id not in found:
         found.append(process_id)
@@ -1240,18 +1268,42 @@ def move_resize_window(
     return bool(SetWindowPos(hwnd, 0, x or 0, y or 0, width or 0, height or 0, flags))
 
 
+#: How long a request for the foreground is given before it is made again.
+_FOREGROUND_RETRY = 0.25
+
+
 def bring_to_foreground(hwnd: int, timeout: float = 0.5) -> bool:
-    """Make ``hwnd`` the foreground window; returns whether it succeeded."""
+    """Make ``hwnd`` the foreground window; returns whether it succeeded.
+
+    Windows may refuse for a moment, after a key press in another program for example, so it is
+    asked again until ``timeout`` seconds have passed.
+    """
     if IsIconic(hwnd):
         ShowWindow(hwnd, SW_RESTORE)
     if GetForegroundWindow() == hwnd:
         return True
+    _ask_for_foreground(hwnd)
+    asked = time.monotonic()
+    deadline = asked + timeout
+    while (now := time.monotonic()) < deadline:
+        if GetForegroundWindow() == hwnd:
+            return True
+        if now - asked >= _FOREGROUND_RETRY:
+            _ask_for_foreground(hwnd)
+            asked = now
+        time.sleep(0.02)
+    return GetForegroundWindow() == hwnd
+
+
+def _ask_for_foreground(hwnd: int) -> None:
     AllowSetForegroundWindow(ASFW_ANY)
     SetForegroundWindow(hwnd)
     BringWindowToTop(hwnd)
     # When another process owns the foreground, Windows can deny the request.
     # Temporarily join its input queue so SetForegroundWindow can transfer focus.
     foreground = GetForegroundWindow()
+    if foreground == hwnd or (foreground and is_hung_window(foreground)):
+        return  # sharing the input queue of a window that hangs would make this process hang too
     foreground_thread = GetWindowThreadProcessId(foreground, None) if foreground else 0
     current_thread = GetCurrentThreadId()
     attached = bool(
@@ -1266,9 +1318,3 @@ def bring_to_foreground(hwnd: int, timeout: float = 0.5) -> bool:
     finally:
         if attached:
             AttachThreadInput(current_thread, foreground_thread, False)
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if GetForegroundWindow() == hwnd:
-            return True
-        time.sleep(0.02)
-    return GetForegroundWindow() == hwnd

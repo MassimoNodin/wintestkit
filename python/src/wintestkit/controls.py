@@ -25,12 +25,15 @@ from __future__ import annotations
 
 import datetime
 import re
+import time
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 
 from wintestkit import runtime
 from wintestkit.backends.element import TargetElement, WpfElement
 from wintestkit.engine import actions, navigate, widgets
-from wintestkit.errors import ActionError
+from wintestkit.engine.locator import Locator
+from wintestkit.errors import ActionError, ElementTypeError, InvalidLocatorError, LocatorError
 from wintestkit.model import (
     BoundControl,
     Element,
@@ -177,6 +180,17 @@ class BoundComboBox(_Valued, _Expandable, _Choice):
     ``collapse`` and ``value``."""
 
     required_patterns = ("ExpandCollapse", "Selection")
+
+    def check_type(self, element: TargetElement) -> None:
+        __tracebackhide__ = True
+        try:
+            super().check_type(element)
+        except ElementTypeError:
+            # The combo box of Windows Forms opens and holds a value, but has no Selection pattern.
+            if element.control_type != "ComboBox" or not patterns.has_pattern(
+                element, "ExpandCollapse"
+            ):
+                raise
 
     def _choose(self, element: TargetElement, item: str | int | re.Pattern[str]) -> None:
         __tracebackhide__ = True
@@ -511,14 +525,55 @@ class BoundHyperlink(_Clickable):
 
     def _actionable(self, timeout: float | None) -> TargetElement:
         __tracebackhide__ = True
+        started = time.monotonic()
+        budget = self._timeout(timeout)
         element = self.resolve(timeout)
-        if isinstance(element, WpfElement) and element.rect is None:
-            # A hyperlink is a content element: the agent has neither geometry nor an automation
-            # peer for it, so it can neither click it nor invoke it.
-            raise ActionError(
-                f"Cannot act on {self._description()}. Use backend 'uia' for hyperlinks."
-            )
-        return super()._actionable(timeout)
+        if not isinstance(element, WpfElement) or element.rect is not None:
+            return super()._actionable(timeout)
+        # A WPF hyperlink is a part of a text: it has no position of its own in the object tree.
+        # UI Automation knows where it is shown.
+        locator = self._shown_as(element)
+        shown = type(self)(self.page, self.definition, locator)
+        with runtime.config_scope(replace(runtime.get_config(), backend="uia")):
+            try:
+                return super(BoundHyperlink, shown)._actionable(
+                    max(0.0, budget - (time.monotonic() - started))
+                )
+            except (LocatorError, InvalidLocatorError) as error:
+                raise ActionError(
+                    f"Couldn't find where {self.qualname} is shown. Check that it's in view, or "
+                    "give its AutomationId or Name in the locator.\n"
+                    f"Details: looked for {locator.describe()}; {error}"
+                ) from error
+
+    def _shown_as(self, element: WpfElement) -> Locator:
+        """The locator for the same hyperlink in UI Automation: its id, else its text."""
+        __tracebackhide__ = True
+        own = self.locator
+        identity = element.automation_id
+        text = None if identity else element.name
+        if not identity and not text:
+            return own
+        return Locator(
+            automation_id=identity or None,
+            name=text or None,
+            control_type="Hyperlink",
+            index=own.index,
+            window=own.window,
+        )
+
+    def scroll_into_view(self, *, timeout: float | None = None) -> None:
+        __tracebackhide__ = True
+        with self.step("scroll_into_view"):
+
+            def scroll(element: TargetElement) -> None:
+                __tracebackhide__ = True
+                actions.note_action(element, "scrollIntoView")
+                if patterns.has_pattern(element, "ScrollItem"):
+                    patterns.scroll_into_view(element)
+                actions.ensure_visible(element)
+
+            self.perform(timeout, scroll)
 
 
 class BoundToolBar(BoundControl):

@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as vscode from "vscode";
+import { parse } from "yaml";
 
 // Open text documents by path, which the page reads and edits like VS Code would.
 const store = vi.hoisted(() => ({
@@ -39,7 +41,10 @@ vi.mock("vscode", () => {
       joinPath: (base: { fsPath: string }, ...parts: string[]) =>
         uri([base.fsPath, ...parts].join("/")),
     },
-    Range: class {},
+    Range: class {
+      start: { line: number; character: number };
+      constructor(line: number, character: number) { this.start = { line, character }; }
+    },
     RelativePattern: class {},
     WorkspaceEdit,
     workspace: {
@@ -84,7 +89,10 @@ vi.mock("../../src/settings/files", async () => {
   const defaults = Object.fromEntries(
     model.settingFields.filter((field) => field.default !== undefined).map((field) => [field.key, field.default]),
   );
+  const { configurationNames, settingLine } = await vi.importActual<typeof import("../../src/settings/files")>("../../src/settings/files");
   return {
+    configurationNames,
+    settingLine,
     ensureLocalIgnores: async () => undefined,
     configurationLayers: async (root: { fsPath: string }, sources: Record<string, string> = {}) => ({
       "pyproject.toml": {},
@@ -92,7 +100,7 @@ vi.mock("../../src/settings/files", async () => {
       "wintestkit.local.toml": {},
       "wintestkit.local.yaml": layer(sources["wintestkit.local.yaml"] ?? store.disk.get(root.fsPath + "/wintestkit.local.yaml")),
     }),
-    readConfiguration: async (_root: unknown, sources: Record<string, string> = {}) => ({
+    usableConfiguration: async (_root: unknown, sources: Record<string, string> = {}) => ({
       ...defaults,
       ...layer(sources["wintestkit.yaml"]),
       ...layer(sources["wintestkit.local.yaml"]),
@@ -197,6 +205,32 @@ describe("configuration pages", () => {
     expect(lastState().repository).toEqual({ timeout: 15, "app.process": "Orders.exe" });
     expect(lastState().user).toEqual({ timeout: 30 });
     expect(lastState().effective).toMatchObject({ timeout: 30, "app.process": "Orders.exe" });
+  });
+
+  it("lists the settings that can only be written in the files, and opens the line that sets one", async () => {
+    const { send, lastState } = await project("timeout: 15\napp:\n  process: Orders.exe\n  elevated: true\n", "# mine\nreplay_max_frames: 500\n");
+    const used = Object.fromEntries((lastState().yamlOnly as unknown as { key: string; used: unknown[] }[]).map((setting) => [setting.key, setting.used]));
+    expect(used).toEqual({
+      "app.elevated": [{ file: "wintestkit.yaml", value: true, line: 4 }],
+      "app.webview_debug_port": [],
+      property_aliases: [],
+      replay_max_frames: [{ file: "wintestkit.local.yaml", value: 500, line: 2 }],
+      replay_max_bytes: [],
+    });
+    const open = vi.mocked(vscode.commands.executeCommand);
+    open.mockClear();
+    await send({ type: "openLine", file: "wintestkit.yaml", key: "app.elevated" });
+    expect(open).toHaveBeenCalledWith("vscode.openWith", expect.objectContaining({ fsPath: "C:/work/app/wintestkit.yaml" }), "default", { selection: expect.objectContaining({ start: { line: 3, character: 0 } }) });
+    await send({ type: "openLine", file: "../secrets.txt", key: "x" });
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("writes environment variables as a mapping of text", async () => {
+    const { send, text } = await project("{}\n", "{}\n");
+    await send({ type: "change", side: "user", key: "app.env", value: { MODE: "test", PORT: "8080" }, remove: false });
+    expect(parse(text("wintestkit.local.yaml"))).toEqual({ app: { env: { MODE: "test", PORT: "8080" } } });
+    await send({ type: "change", side: "user", key: "app.env", value: {}, remove: true });
+    expect(text("wintestkit.local.yaml")).not.toContain("env");
   });
 
   it("writes a change to the file of the side the row edits", async () => {

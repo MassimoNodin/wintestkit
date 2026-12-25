@@ -1,22 +1,17 @@
 # pyright: basic
 """COM bootstrap for UI Automation.
 
-WinTestKit uses the COM multithreaded apartment (MTA) everywhere. ``sys.coinit_flags`` is set
-before ``comtypes`` is imported because comtypes reads it at import time.
+WinTestKit uses the COM multithreaded apartment (MTA) everywhere. ``wintestkit.uia`` sets
+``sys.coinit_flags`` before ``comtypes`` is imported, because comtypes reads it at import time.
 """
 
 from __future__ import annotations
 
 import functools
 import logging
-import sys
 import threading
 from collections.abc import Callable
 from typing import Any, ParamSpec, TypeVar
-
-# Must happen before the first ``import comtypes`` anywhere in the process.
-if "comtypes" not in sys.modules:
-    sys.coinit_flags = 0  # COINIT_MULTITHREADED  # type: ignore[attr-defined]
 
 import comtypes
 import comtypes.client
@@ -44,13 +39,11 @@ _T = TypeVar("_T")
 _local = threading.local()
 _uia_lock = threading.Lock()
 _uia: Any = None
-_warned_sta = False
 
 
 def ensure_com_initialized() -> None:
     """Initialise COM for the calling thread as MTA (once per thread)."""
     __tracebackhide__ = True
-    global _warned_sta
     if getattr(_local, "initialized", False):
         return
     try:
@@ -58,9 +51,8 @@ def ensure_com_initialized() -> None:
     except OSError as exc:
         if getattr(exc, "winerror", None) not in (-2147417850, 2147549446):
             raise
-        if not _warned_sta:
-            _warned_sta = True
-            log.warning("calling thread already uses another COM apartment; using that apartment")
+        # Another library was first, such as pywin32 in a test. UI Automation works there too.
+        log.debug("calling thread already uses another COM apartment; using that apartment")
     _local.initialized = True
 
 

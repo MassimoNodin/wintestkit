@@ -106,6 +106,26 @@
         "summary": {
           "$ref": "events.schema.json#/$defs/Summary"
         },
+        "exitCode": {
+          "type": "integer",
+          "description": "The exit code of pytest. Older results don't have it."
+        },
+        "collected": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many tests were due. A run that was stopped has fewer in tests."
+        },
+        "stoppedIn": {
+          "type": "string",
+          "description": "The id of the test that was running when the run was stopped."
+        },
+        "collectErrors": {
+          "type": "array",
+          "description": "Test files that couldn't be loaded, so none of their tests ran.",
+          "items": {
+            "$ref": "results.schema.json#/$defs/UnloadedFile"
+          }
+        },
         "tests": {
           "type": "array",
           "items": {
@@ -122,6 +142,100 @@
         "summary",
         "tests"
       ],
+      "additionalProperties": false
+    },
+    "UnloadedFile": {
+      "type": "object",
+      "properties": {
+        "file": { "type": "string" },
+        "absoluteFile": { "type": "string" },
+        "message": { "type": "string" },
+        "line": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["file", "message"],
+      "additionalProperties": false
+    },
+    "TestLocation": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "absoluteFile": { "type": "string" },
+        "line": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "function": { "type": "string" },
+        "code": { "type": "string" },
+        "frames": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/SourceFrame" },
+          "maxItems": 6
+        }
+      },
+      "required": ["file", "line"],
+      "additionalProperties": false
+    },
+    "TestAttempt": {
+      "type": "object",
+      "description": "An earlier attempt of a test that failed and ran again.",
+      "properties": {
+        "outcome": {
+          "$ref": "events.schema.json#/$defs/TestOutcome"
+        },
+        "duration": {
+          "type": "number",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        },
+        "location": { "$ref": "results.schema.json#/$defs/TestLocation" },
+        "error": {
+          "$ref": "common.schema.json#/$defs/ErrorInfo"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "step.schema.json#/$defs/StepEvent"
+          }
+        },
+        "screenshots": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "replay": { "$ref": "results.schema.json#/$defs/Replay" },
+        "treeDump": {
+          "type": "string"
+        },
+        "windowTitle": {
+          "type": "string",
+          "description": "Title of the window in the failure picture: the one the test last looked in."
+        },
+        "objectsSnapshot": {
+          "type": "string"
+        },
+        "treeDiff": {
+          "type": "string"
+        },
+        "stdout": {
+          "type": "string"
+        },
+        "stderr": {
+          "type": "string"
+        },
+        "log": {
+          "type": "array",
+          "items": { "$ref": "events.schema.json#/$defs/LogEntry" }
+        },
+        "capturedLog": {
+          "type": "string"
+        }
+      },
+      "required": ["outcome", "duration", "steps", "screenshots", "stdout", "stderr", "log", "capturedLog"],
       "additionalProperties": false
     },
     "TestResult": {
@@ -149,31 +263,15 @@
           "type": "number",
           "minimum": 0
         },
+        "attempts": {
+          "type": "array",
+          "description": "The earlier attempts of a test that ran again, oldest first. The test itself holds the last one.",
+          "items": { "$ref": "results.schema.json#/$defs/TestAttempt" }
+        },
         "message": {
           "type": "string"
         },
-        "location": {
-          "type": "object",
-          "properties": {
-            "file": {
-              "type": "string"
-            },
-            "absoluteFile": { "type": "string" },
-            "line": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "function": { "type": "string" },
-            "code": { "type": "string" },
-            "frames": {
-              "type": "array",
-              "items": { "$ref": "common.schema.json#/$defs/SourceFrame" },
-              "maxItems": 6
-            }
-          },
-          "required": ["file", "line"],
-          "additionalProperties": false
-        },
+        "location": { "$ref": "results.schema.json#/$defs/TestLocation" },
         "error": {
           "$ref": "common.schema.json#/$defs/ErrorInfo"
         },

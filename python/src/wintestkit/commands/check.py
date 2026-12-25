@@ -181,13 +181,9 @@ def _json_body(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
     try:
         app = common.attach_app(plan.cfg)
     except common.CommandError as exc:
-        if exc.code != common.EXIT_ENVIRONMENT:
+        if exc.error != "app-not-running":
             raise
-        document = envelope.error_document(
-            "check",
-            code="app-not-running",
-            message="The application is not running. Start it and try again.",
-        )
+        document = envelope.error_document("check", code=exc.error, message=str(exc))
         document.update(target=plan.canonical, targetKind=plan.kind)
         return document, common.EXIT_ENVIRONMENT
     checked = _check(plan, app)

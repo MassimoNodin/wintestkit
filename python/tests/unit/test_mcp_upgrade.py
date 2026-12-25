@@ -51,4 +51,5 @@ def test_answers_while_the_version_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(wintestkit, "__file__", str(tmp_path / "missing.py"))
+    (tmp_path / "wintestkit.yaml").write_text("", encoding="utf-8")
     assert "error" not in _call(tmp_path, "list_flows")

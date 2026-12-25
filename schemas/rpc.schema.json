@@ -436,6 +436,12 @@
         },
         "qualname": {
           "type": "string"
+        },
+        "maxMatches": {
+          "description": "How many of the elements an ambiguous locator matches to list as candidates; 5 when left out.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
         }
       },
       "required": ["file", "qualname"],

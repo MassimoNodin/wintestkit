@@ -72,7 +72,7 @@ def test_live_tools_and_reference_lifetime(tmp_path: Path, monkeypatch: pytest.M
                 assert found.structured_content is not None
                 node = found.structured_content["results"][0]
                 for ref in (node["ref"], node["sessionRef"]):
-                    props = await session.call_tool("get_control_properties", {"ref": ref})
+                    props = await session.call_tool("get_control_properties", {"control": ref})
                     assert props.structured_content is not None
                     assert props.structured_content["results"][0]["automationId"] == "save"
                 for tool, arguments in (
@@ -138,7 +138,7 @@ def test_live_tools_and_reference_lifetime(tmp_path: Path, monkeypatch: pytest.M
                     (tmp_path / "pages.py").read_text() + "\n# changed\n"
                 )
                 for ref in (node["sessionRef"], node["ref"]):
-                    stale = await session.call_tool("get_control_properties", {"ref": ref})
+                    stale = await session.call_tool("get_control_properties", {"control": ref})
                     assert stale.structured_content is not None
                     assert stale.structured_content["error"]["code"] == "stale"
             group.cancel_scope.cancel()
@@ -398,7 +398,7 @@ def test_managed_peerless_references(tmp_path: Path, monkeypatch: pytest.MonkeyP
                 assert found.structured_content is not None
                 node = found.structured_content["results"][0]
                 for ref in (node["ref"], node["sessionRef"]):
-                    props = await session.call_tool("get_control_properties", {"ref": ref})
+                    props = await session.call_tool("get_control_properties", {"control": ref})
                     assert props.structured_content is not None
                     assert props.structured_content["results"][0]["peerless"]
             group.cancel_scope.cancel()
@@ -470,7 +470,7 @@ def test_flow_once_invalidates_existing_references(
                     "run_flow", {"target": "flows/tour.py::tour", "arguments": {"count": 2}}
                 )
                 assert result.structured_content is not None and result.structured_content["passed"]
-                stale = await session.call_tool("get_control_properties", {"ref": ref})
+                stale = await session.call_tool("get_control_properties", {"control": ref})
                 assert (
                     stale.structured_content is not None
                     and stale.structured_content["error"]["code"] == "stale"

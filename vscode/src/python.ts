@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { PythonExtension } from "@vscode/python-extension";
 import * as vscode from "vscode";
@@ -25,6 +26,8 @@ export interface InterpreterInfo {
   version?: string;
   /** `wintestkit.pythonPath` is set, so it wins over the Python extension's selection. */
   overridden: boolean;
+  /** Not a virtual environment: other projects use it too. */
+  shared?: boolean;
 }
 
 /** The interpreter WinTestKit uses for a folder, in words a person recognises. */
@@ -51,6 +54,9 @@ export async function describeInterpreter(
       path.basename(executable),
     version: version?.major !== undefined ? `${version.major}.${version.minor}.${version.micro}` : undefined,
     overridden: !!configured,
+    shared:
+      !resolved?.environment &&
+      ![path.dirname(executable), path.dirname(path.dirname(executable))].some((root) => existsSync(path.join(root, "pyvenv.cfg"))),
   };
 }
 

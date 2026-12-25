@@ -49,10 +49,10 @@ from wintestkit.live.inspection import (
     WindowSelectionError,
     WpfAdapter,
     app_pids,
-    inspect_windows,
     make_node,
     object_roots,
-    select_windows,
+    search_windows,
+    searched_windows,
     window_context,
 )
 from wintestkit.live.nodes import (
@@ -217,7 +217,7 @@ def add_target_arguments(parser: argparse.ArgumentParser, *, window: bool = True
             "--window",
             type=_matcher_argument("window"),
             metavar="TITLE|/REGEX/",
-            help="the window to search (default: the main window)",
+            help="the window to search (default: the main window, then the others)",
         )
     add_filter_arguments(parser)
     parser.add_argument(
@@ -279,8 +279,8 @@ def _quote(text: str) -> str:
     return '"' + text.replace('"', '\\"') + '"'
 
 
-def _recovery(title: str | None, *, backend: Backend = "uia") -> str:
-    scope = f" --window {_quote(title)}" if title else ""
+def _recovery(title: str | None, *, backend: Backend = "uia", all_windows: bool = False) -> str:
+    scope = " --all-windows" if all_windows else f" --window {_quote(title)}" if title else ""
     objects = " --objects" if backend == "wpf" else ""
     return (
         f"Inspect the window again (wtk inspect --json{objects}{scope}) "
@@ -305,22 +305,27 @@ def resolve_query(
 ) -> Resolution:
     """Run the one-shot query: it must match exactly one control in exactly one window."""
     try:
-        windows = select_windows(app, spec.window)
+        result = search_windows(
+            app,
+            spec.window,
+            backend=spec.backend,
+            filters=spec.filter,
+            max_depth=QUERY_MAX_DEPTH,
+            max_nodes=max_nodes,
+            max_results=QUERY_MAX_RESULTS,
+            wall_clock=(lambda: now) if now is not None else time.time,
+        )
     except WindowSelectionError as exc:
         status: ResolutionStatus = "ambiguous" if exc.code == "ambiguous-window" else "not-found"
         return Resolution(status, str(exc), _recovery(None, backend=spec.backend))
-    result = inspect_windows(
-        app,
-        windows,
+    seen = {node.window.handle: node.window.title for node in result.nodes} or {
+        item.window.handle: item.window.title for item in result.windows
+    }
+    recovery = _recovery(
+        next(iter(seen.values())) if len(seen) == 1 else None,
         backend=spec.backend,
-        filters=spec.filter,
-        max_depth=QUERY_MAX_DEPTH,
-        max_nodes=max_nodes,
-        max_results=QUERY_MAX_RESULTS,
-        wall_clock=(lambda: now) if now is not None else time.time,
+        all_windows=len(seen) > 1,
     )
-    title = window_context(windows[0]).title
-    recovery = _recovery(title, backend=spec.backend)
     if not any(report.status in ("ok", "partial") for report in result.windows):
         reasons = "; ".join(str(report.reason) for report in result.windows)
         return Resolution(
@@ -344,8 +349,8 @@ def resolve_query(
             )
         return Resolution(
             "not-found",
-            "No control in the window matches. It may be off screen, in another window or not "
-            "created yet.",
+            f"No control matches in {searched_windows(result)}. It may be off screen"
+            f"{', in another window' if spec.window is not None else ''} or not created yet.",
             recovery,
             count=0,
             inspection=result,

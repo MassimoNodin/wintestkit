@@ -402,6 +402,15 @@ Element(["ClrClassName", "SeriesCount"], ["SeriesChartControl", 5])
 - **Limits.** The Spy tree does not show a hosted control below its `WindowsFormsHost` node (pick it
   with the pointer), and `parent` of a hosted control stops at the host's container.
 
+What the typed controls do in a WinForms window:
+
+| Control | Works | Doesn't |
+|---|---|---|
+| `Button`, `CheckBox`, `TextBox` | `click()`, `check()`, `is_checked()`, `type()`, `value` | |
+| `ComboBox` | `select()`, `selected`, `items()`, `value`; `selected` is the text that the box shows | |
+| `ListBox`, `TabControl` | `select()`, `selected`, `items()` | |
+| `DataGrid` on a `DataGridView` | `cell()`, `find_row()`, clicking a cell | `select()`, `deselect()`, `selected_items()`: click a cell instead, and read the row with `grid.get("CurrentCell.RowIndex")` |
+
 ### Indexers
 
 A property or field name can end in an indexer, `Name[3]`: the integer applies to the member's

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import * as vscode from "vscode";
 import { friendlyApp } from "../appName";
 import type { Enablement } from "../enablement";
-import type { Projects } from "../projects";
+import { currentProject, type Projects } from "../projects";
 import {
   checkWintestkit,
   describeInterpreter,
@@ -27,7 +27,7 @@ import {
 } from "./health";
 import type { PackageInstaller } from "./install";
 import { configurationSetupProblem, setupProblem, type SetupProblem as PythonProblem } from "./problem";
-import { problemNotices, runSetupAction } from "./problemNotice";
+import { openNotice, problemNotices, runSetupAction, type Notice } from "./problemNotice";
 import {
   EXTRA_STEPS,
   planTour,
@@ -88,6 +88,8 @@ export class SetupMonitor implements vscode.Disposable {
   /** The user opened the checklist again after the first setup; until it is closed it shows every step not done. */
   private reopened = false;
   private extra?: ExtraStep;
+  /** The pop-up about a step that stopped working; it closes when the step works again. */
+  private announced?: { step: StepId; notice: Notice };
   constructor(
     private readonly projects: Projects,
     private readonly status: StatusBar,
@@ -163,6 +165,7 @@ export class SetupMonitor implements vscode.Disposable {
       closed: this.closed,
       installing: this.installer.busy,
       installError: this.installer.error,
+      creatingVenv: this.installer.creatingVenv,
       launchMode: this.project() ? effectiveRunMode(this.project()!.root, this.config.launch) : "per-test",
       appName: friendlyApp(this.config),
       pythonName: this.pythonName,
@@ -182,8 +185,7 @@ export class SetupMonitor implements vscode.Disposable {
   }
 
   private project(): Project | undefined {
-    const document = vscode.window.activeTextEditor?.document.uri;
-    return (document && this.projects.projectFor(document)) || this.projects.all[0];
+    return currentProject(this.projects);
   }
 
   private schedule(delay = 800): void {
@@ -244,6 +246,7 @@ export class SetupMonitor implements vscode.Disposable {
       this.configurationProblem = undefined;
       this.configUnavailable = false;
       this.status.setSetupProblem?.(undefined);
+      this.closeAnnouncement();
       await this.publishBlocked();
       this.changed.fire();
       return;
@@ -255,23 +258,24 @@ export class SetupMonitor implements vscode.Disposable {
     try {
       const project = this.project();
       this.appRunning = !!project && !!this.status.applicationState(project)?.running;
-      const health = await gatherHealth(this.probes());
+      const [health, python] = await Promise.all([gatherHealth(this.probes()), this.describePython()]);
       if (this.disposed) return;
+      if (python?.shared) health.interpreter.shared = ["Python", python.version?.split(".").slice(0, 2).join(".")].filter(Boolean).join(" ");
       this.current = health;
       const { announce, passedChanged } = this.tracker.update(health);
       if (passedChanged) void this.state.update(PASSED_KEY, this.tracker.passedSteps())
         .then(undefined, (error) => this.log.warn(`Cannot save setup checks: ${String(error)}`));
       this.views = this.tracker.views(health);
-      const python = await this.describePython();
       this.pythonName = python?.name;
       this.pythonVersion = python?.version;
       this.status.setSetupProblem?.(this.configurationProblem ? configurationSetupProblem(this.configurationProblem) : this.problem);
       await this.publishBlocked();
       this.changed.fire();
       if (project) this.notify(project);
+      if (this.announced && this.views[this.announced.step] !== "attention") this.closeAnnouncement();
       // The Python steps are worded and announced by the setup problem, once per problem.
       const pythonStep = announce?.step === "interpreter" || announce?.step === "package";
-      if (announce && !pythonStep && !this.tour && !this.configUnavailable) void this.announce(announce);
+      if (announce && !pythonStep && !this.tour && !this.configUnavailable) this.announce(announce);
     } catch (error) {
       this.log.warn(`Setup check failed: ${String(error)}`);
     }
@@ -290,7 +294,7 @@ export class SetupMonitor implements vscode.Disposable {
     if (opened) this.log.warn(`${target.title}: ${target.message}`);
   }
 
-  private async describePython(): Promise<{ name: string; version?: string } | undefined> {
+  private async describePython(): Promise<{ name: string; version?: string; shared?: boolean } | undefined> {
     const folder = this.project()?.root ?? vscode.workspace.workspaceFolders?.[0]?.uri;
     try {
       return folder ? await describeInterpreter(folder) : undefined;
@@ -321,7 +325,7 @@ export class SetupMonitor implements vscode.Disposable {
     );
   }
 
-  private async announce(problem: SetupProblem): Promise<void> {
+  private announce(problem: SetupProblem): void {
     const nextSteps: Record<StepId, string> = {
       interpreter: "Select a Python interpreter.",
       package: "Install wintestkit in the selected Python environment.",
@@ -334,13 +338,17 @@ export class SetupMonitor implements vscode.Disposable {
     const message = /[.!?]\s+\S/.test(detail)
       ? detail
       : `${detail.replace(/[.!?]?$/, ".")} ${nextSteps[problem.step]}`;
-    const choice = await vscode.window.showWarningMessage(
-      message,
-      "Open WinTestKit",
-      "Save diagnostics",
-    );
-    if (choice === "Open WinTestKit") await this.reveal();
-    if (choice === "Save diagnostics") await vscode.commands.executeCommand("wintestkit.saveDiagnostics");
+    this.closeAnnouncement();
+    const notice = openNotice(message, ["Open WinTestKit", "Save diagnostics"], (choice) => {
+      const done = choice === "Save diagnostics" ? vscode.commands.executeCommand("wintestkit.saveDiagnostics") : this.reveal();
+      void Promise.resolve(done).catch((error) => this.log.error(String(error)));
+    });
+    this.announced = { step: problem.step, notice };
+  }
+
+  private closeAnnouncement(): void {
+    this.announced?.notice.close();
+    this.announced = undefined;
   }
 
   /** Brings the sidebar forward as it is: the checklist during the first setup, the setup box after it. */
@@ -436,6 +444,7 @@ export class SetupMonitor implements vscode.Disposable {
 
   dispose(): void {
     this.disposed = true;
+    this.closeAnnouncement();
     clearTimeout(this.timer);
     this.subscriptions.forEach((subscription) => subscription.dispose());
     this.changed.dispose();

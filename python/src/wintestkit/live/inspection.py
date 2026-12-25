@@ -21,7 +21,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -31,7 +31,14 @@ from wintestkit.engine.locator import match_value
 from wintestkit.envelope import Diagnostic, Truncation, document
 from wintestkit.errors import UIAError, WtkError
 from wintestkit.live import generations
-from wintestkit.live.nodes import Backend, Matcher, NodeFilter, NodeView, is_sensitive_text
+from wintestkit.live.nodes import (
+    Backend,
+    Matcher,
+    NodeFilter,
+    NodeView,
+    is_sensitive_text,
+    matcher_text,
+)
 from wintestkit.live.refs import make_ref
 
 if TYPE_CHECKING:
@@ -48,8 +55,8 @@ MAX_NODES_CEILING = 50_000
 #: Coordinates in results: physical screen pixels (left, top, width, height).
 COORDINATES = "screen-pixels"
 
-NO_WINDOW_MESSAGE = "No application window matched. Check the window title and try again."
-MANY_WINDOWS_MESSAGE = "More than one window matched. Use a more specific window title."
+#: Window titles named in one message.
+MAX_TITLES = 6
 
 
 class WindowSelectionError(Exception):
@@ -58,6 +65,40 @@ class WindowSelectionError(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+def window_titles(titles: Iterable[str], *, joined: str = "") -> str:
+    """``titles`` for a message, each once: ``"Orders", "Settings"`` (``joined``: the last comma).
+
+    A window without a title is left out: nobody can pass ``--window`` for it.
+    """
+    known = [f'"{title}"' for title in dict.fromkeys(titles) if title.strip()]
+    if len(known) > MAX_TITLES:
+        return ", ".join(known[:MAX_TITLES]) + f" and {len(known) - MAX_TITLES} more"
+    if joined and len(known) > 1:
+        return f"{', '.join(known[:-1])} {joined} {known[-1]}"
+    return ", ".join(known)
+
+
+def _no_window(window: Matcher | None, opened: Sequence[Any]) -> str:
+    shown = window_titles(window_context(item).title for item in opened)
+    if not shown:
+        return "The app has no open window with a title."
+    if window is None:
+        return f"No window was found. Open windows: {shown}."
+    if isinstance(window, str):
+        return f'No window is titled "{window}". Open windows: {shown}.'
+    return f"No window title matches {matcher_text(window)}. Open windows: {shown}."
+
+
+def _many_windows(window: Matcher, windows: Sequence[Any]) -> str:
+    titles = [window_context(item).title for item in windows]
+    if len(set(titles)) == 1:
+        return f'{len(titles)} windows are titled "{titles[0]}". Close the others and try again.'
+    return (
+        f"More than one window title matches {matcher_text(window)}: {window_titles(titles)}. "
+        "Use a more specific title."
+    )
 
 
 def select_windows(
@@ -69,17 +110,31 @@ def select_windows(
     ``all_windows``). ``window`` (a title or regular expression) selects by title and must match
     exactly one window unless ``all_windows`` is set.
     """
-    if all_windows or window is not None or default_all:
-        windows: list[Any] = list(app.top_level_windows())
-        if window is not None:
-            windows = [item for item in windows if match_value(window, item.name)]
-    else:
-        windows = [app.main_window()]
+    if not (all_windows or window is not None or default_all):
+        return [app.main_window()]
+    opened: list[Any] = list(app.top_level_windows())
+    windows = opened
+    if window is not None:
+        windows = [item for item in opened if match_value(window, item.name)]
     if not windows:
-        raise WindowSelectionError("not-found", NO_WINDOW_MESSAGE)
+        raise WindowSelectionError("not-found", _no_window(window, opened))
     if window is not None and not all_windows and len(windows) > 1:
-        raise WindowSelectionError("ambiguous-window", MANY_WINDOWS_MESSAGE)
+        raise WindowSelectionError("ambiguous-window", _many_windows(window, windows))
     return windows
+
+
+def searched_windows(result: InspectionResult) -> str:
+    """The windows a search read, for a message: ``"Orders" or "Settings"``."""
+    titles = {item.window.title for item in result.windows}
+    return window_titles((item.window.title for item in result.windows), joined="or") or (
+        "the window" if len(titles) == 1 else "the windows"
+    )
+
+
+def other_windows(app: App, searched: Iterable[int]) -> list[Any]:
+    """The application's windows that are not in ``searched`` (window handles)."""
+    known = set(searched)
+    return [item for item in app.top_level_windows() if window_context(item).handle not in known]
 
 
 def process_start(pid: int) -> str | None:
@@ -714,6 +769,75 @@ def inspect_windows(
         limit_results,
         max_seconds,
         clock() - started,
+    )
+
+
+def search_windows(
+    app: App,
+    window: Matcher | None,
+    *,
+    all_windows: bool = False,
+    default_all: bool = False,
+    filters: NodeFilter,
+    max_seconds: float = DEFAULT_MAX_SECONDS,
+    **options: Any,
+) -> InspectionResult:
+    """Inspect the selected windows; without a match in the main one, the application's others too.
+
+    Which window is the main one depends on the one that was used last. A search that names no
+    window must find a control of another window as well, and say so when no window has it.
+    ``options`` are those of :func:`inspect_windows`.
+    """
+    started = time.monotonic()
+    windows = select_windows(app, window, all_windows=all_windows, default_all=default_all)
+    result = inspect_windows(app, windows, filters=filters, max_seconds=max_seconds, **options)
+    if window is not None or all_windows or default_all or not filters.active:
+        return result
+    if result.nodes or result.exit_code != common.EXIT_OK:  # found, or nothing can be read
+        return result
+    others = other_windows(app, (item.window.handle for item in result.windows))
+    if not others:
+        return result
+    left = max(0.001, max_seconds - (time.monotonic() - started))
+    more = inspect_windows(app, others, filters=filters, max_seconds=left, **options)
+    return _joined(result, more)
+
+
+def _joined(first: InspectionResult, second: InspectionResult) -> InspectionResult:
+    """Two searches with the same options as one; a control both walks reach counts once."""
+    nodes: dict[tuple[int, str], InspectedNode] = {}
+    for position, node in enumerate((*first.nodes, *second.nodes)):
+        # A dialog is listed on its own and below the window that owns it.
+        identity = node.view.runtime_id or f"#{position}"
+        nodes.setdefault((node.view.process_id, identity), node)
+    one, two = first.stats, second.stats
+    repeated = one.emitted + two.emitted - len(nodes)
+    stats = replace(
+        one,
+        visited=one.visited + two.visited,
+        emitted=len(nodes),
+        filtered=one.filtered + two.filtered + repeated,
+        unreadable=one.unreadable + two.unreadable,
+        foreign=one.foreign + two.foreign,
+        redacted=one.redacted + two.redacted,
+        max_depth_reached=max(one.max_depth_reached, two.max_depth_reached),
+        unexpanded=one.unexpanded + two.unexpanded,
+        exhausted=tuple(dict.fromkeys((*one.exhausted, *two.exhausted))),
+        seconds=round(one.seconds + two.seconds, 3),
+    )
+    limited = first if first.truncation is not None else second
+    # A window without WPF objects hides none of them, so it doesn't make the answer partial.
+    windows = tuple(item for item in second.windows if item.status != "unsupported")
+    diagnostics = (item for item in second.diagnostics if item.code != "window-unsupported")
+    return replace(
+        first,
+        nodes=tuple(nodes.values()),
+        windows=(*first.windows, *windows),
+        stats=stats,
+        truncation=limited.truncation,
+        advice=limited.advice,
+        raise_option=limited.raise_option,
+        diagnostics=tuple(dict.fromkeys((*first.diagnostics, *diagnostics))),
     )
 
 

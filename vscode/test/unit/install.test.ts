@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   localArgs: vi.fn(async () => ["-m", "pip", "install", "--upgrade", "C:/dev/wintestkit-0.1.2-py3-none-any.whl"]),
   execFile: vi.fn(),
   helper: vi.fn(),
+  venv: vi.fn(async (): Promise<string> => "C:/work/.venv/Scripts/python.exe"),
   warning: vi.fn(),
   requirePip: vi.fn(async (executable: string, args: string[]) => ({ executable, args })),
   check: vi.fn(async (): Promise<{ installed: boolean; version?: string }> => ({ installed: true, version: "0.4.0" })),
@@ -42,6 +43,7 @@ vi.mock("vscode", () => {
   }
   return { EventEmitter, window: { showWarningMessage: mocks.warning }, workspace: { get isTrusted() { return mocks.trusted; } } };
 });
+vi.mock("../../src/setup/venv", () => ({ createVenv: mocks.venv }));
 import { installFailure, PackageInstaller } from "../../src/setup/install";
 import { compareReleaseVersions as compareVersions } from "../../src/compatibility";
 
@@ -116,6 +118,17 @@ describe("installing the package", () => {
     expect(changed).toHaveBeenCalledTimes(2);
   });
 
+  it("creates the project's .venv, and says whether that or the package failed", async () => {
+    const installer = new PackageInstaller(log);
+    expect(await installer.createVenv(folder, "C:/py/python.exe")).toBe("C:/work/.venv/Scripts/python.exe");
+    expect(mocks.venv).toHaveBeenCalledWith("C:/work", "C:/py/python.exe");
+    mocks.venv.mockRejectedValueOnce(new Error("No module named venv"));
+    expect(await installer.createVenv(folder, "C:/py/python.exe")).toBeUndefined();
+    expect(installer).toMatchObject({ busy: false, creatingVenv: true, error: "No module named venv" });
+    finish(new Error("exit 1"), "", "ERROR: no network");
+    expect(await installer.install(folder, "C:/py/python.exe")).toBe(false);
+    expect(installer.creatingVenv).toBe(false);
+  });
   it("upgrades the extras that are installed", async () => {
     finish(null);
     mocks.extras.mockResolvedValueOnce(["mcp", "web"]);
