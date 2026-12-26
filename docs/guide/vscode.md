@@ -76,9 +76,10 @@ they are doing and why they failed stay in sight. Once you fold or unfold them y
 
 The checkbox with the Windows shield on **Launch calc** and **Restart** chooses whether the app starts as administrator.
 While it is on, the tile says **as administrator**. VS Code has to be administrator for that: until then there is only a
-grey shield. Point at it to see the restart icon, and click it to restart VS Code as administrator, after a question. All
-VS Code windows close and open again, running terminals stop, and Windows asks for permission. After the restart the checkbox is on; click **Launch** when you are
-ready. If you choose No in the Windows prompt, VS Code opens again as it was.
+grey shield. It turns into a restart icon when you point at it. Click it to restart VS Code as administrator, after a
+question. All VS Code windows close and open again, running terminals stop, and Windows asks for permission. After the
+restart the checkbox is on; click **Launch** when you are ready. If you choose No in the Windows prompt, VS Code opens
+again as it was.
 
 The checkbox is remembered for each project, on this PC only. It also counts for tests that you run from the Testing tab and
 that start a fresh copy; runs in a terminal or CI don't read it, and a test that needs these rights asks for them itself

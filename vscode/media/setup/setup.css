@@ -629,10 +629,13 @@ p {
 .tile-row.has-administrator .tile {
     padding-right: 62px;
 }
+.tile-row.has-administrator:has([data-available="false"]) .tile {
+    padding-right: 40px;
+}
 .administrator-toggle {
     gap: 6px;
 }
-.tile-menu.administrator-toggle {
+.tile-menu.administrator-toggle[data-available="true"] {
     right: 6px;
     width: auto;
     padding: 0 5px;
@@ -665,18 +668,12 @@ p {
     opacity: 0.45;
     filter: grayscale(1);
 }
-.administrator-restart {
-    visibility: hidden;
-}
-.administrator-toggle:is(:hover, :focus-visible) .administrator-restart {
-    visibility: visible;
-}
-/* Folded there is room for one icon: the restart icon takes the shield's place. */
-.folded .administrator-restart,
-.folded .administrator-toggle:is(:hover, :focus-visible) .administrator-restart + .administrator-shield {
+/* Under the mouse the restart icon takes the shield's place. */
+.administrator-toggle .administrator-restart,
+.administrator-toggle:is(:hover, :focus-visible) .administrator-restart + .administrator-shield {
     display: none;
 }
-.folded .administrator-toggle:is(:hover, :focus-visible) .administrator-restart {
+.administrator-toggle:is(:hover, :focus-visible) .administrator-restart {
     display: inline-block;
 }
 .folded .administrator-toggle[aria-checked="true"] {

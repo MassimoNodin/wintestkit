@@ -261,7 +261,7 @@
   };
   /**
    * Whether Launch or Restart starts the app as administrator: one area to press. While VS Code isn't one, there is
-   * nothing to tick: a press offers to restart VS Code, and pointing at the grey shield shows the restart icon.
+   * nothing to tick: a press offers to restart VS Code, and the grey shield turns into a restart icon under the mouse.
    */
   const administratorToggle = (spec, className, ...before) => {
     const toggle = el("button", className + " administrator-toggle");
