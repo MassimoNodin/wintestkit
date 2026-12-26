@@ -33,6 +33,7 @@ from wintestkit.errors import (
     AppError,
     AppNotRunningError,
     ConfigError,
+    ElevationError,
     EnvironmentNotReadyError,
     WtkError,
 )
@@ -1168,6 +1169,22 @@ class Server:
             raise AppNotRunningError("App is not running. Start it or call app.launch.")
         return self.app
 
+    @staticmethod
+    def _app_windows(app: App) -> list[UIAElement]:
+        """The application's windows, also of one that runs as administrator beside a WinTestKit
+        that doesn't: Windows still names those, and refuses only what is in them."""
+        try:
+            return list(app.top_level_windows())
+        except ElevationError:
+            from wintestkit.errors import UIAError
+            from wintestkit.uia import element, win32
+
+            windows: list[UIAElement] = []
+            for hwnd in win32.top_level_windows(set(app.pids)):
+                with contextlib.suppress(UIAError):  # the window closed while enumerating
+                    windows.append(element.from_handle(hwnd))
+            return windows
+
     def _inspector_failure(
         self, code: str, failure: Any = None, pid: int | None = None
     ) -> dict[str, Any]:
@@ -1959,6 +1976,13 @@ class Server:
             name = names.get(item["info"].get("processId"))
             if name:
                 item["info"]["processName"] = name
+            pid = item["info"].get("processId")
+            if pid and win32.process_is_out_of_reach(pid):
+                # Windows lets nothing in it be read, so there is nothing more to ask about it.
+                item["info"]["administrator"] = "blocked"
+                continue
+            if pid and win32.process_is_elevated(pid):
+                item["info"]["administrator"] = "readable"
             node_id = item["nodeId"]
             with self._node_lock:
                 node = self.nodes.get(node_id)
@@ -3537,19 +3561,11 @@ class Server:
             app = None if replacing else self._app(False)
             if app is None:
                 from wintestkit.pytest_plugin import launch_app
-                from wintestkit.uia import win32
 
-                elevated = params.get("elevated") is True
-                cfg = self.cfg
-                if elevated and cfg.app is not None and not win32.current_process_is_elevated():
-                    # Windows passes no environment variables to this start, and the debugging port
-                    # is one. The user was told so; the app is for them to use, not for tests.
-                    started = dataclasses.replace(cfg.app, env={}, webview_debug_port=None)
-                    cfg = dataclasses.replace(cfg, app=started)
                 app = launch_app(
-                    cfg,
+                    self.cfg,
                     progress=lambda stage: self.notify("app.starting", {"stage": stage}),
-                    elevated=elevated,
+                    elevated=params.get("elevated"),
                 )
                 if replacing:
                     with self._node_lock:
@@ -3780,7 +3796,7 @@ class Server:
                 self.coverage.invalidate()
             app = self._app(False)
             own_pids = list(app.pids) if app is not None else []
-            windows = list(app.top_level_windows()) if app is not None else []
+            windows = self._app_windows(app) if app is not None else []
             companions = app.companion_processes() if app is not None and own_pids else {}
             status = (
                 self._app_status(app, own_pids, windows, companions)
@@ -3992,6 +4008,17 @@ class Server:
                         },
                     )
 
+            def blocked(pid: int) -> None:
+                with self._spy_lock:
+                    if epoch != self._spy_epoch or self.spy is not session:
+                        return
+                    if host_window is not None:
+                        try:
+                            win32.bring_to_foreground(host_window)
+                        except Exception:
+                            log.exception("Could not reactivate the element picker host window")
+                    self.notify("spy.blocked", {**session_params, "processId": pid})
+
             def cancel() -> None:
                 with self._spy_lock:
                     if epoch != self._spy_epoch or self.spy is not session:
@@ -4016,6 +4043,8 @@ class Server:
                     options: dict[str, Any] = {"resolve": resolve}
                     if scope is not None:
                         options["on_reject"] = reject
+                    if not win32.current_process_is_elevated():
+                        options["on_blocked"] = blocked
                     session = SpySession(
                         hover,
                         pick,

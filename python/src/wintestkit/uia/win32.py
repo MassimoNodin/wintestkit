@@ -7,6 +7,7 @@ import contextlib
 import ctypes
 import logging
 import os
+import subprocess
 import time
 from collections.abc import Collection, Generator
 from ctypes import wintypes
@@ -93,10 +94,17 @@ SW_SHOWNOACTIVATE = 4
 ASFW_ANY = 0xFFFFFFFF
 
 PROCESS_TERMINATE = 0x0001
+ERROR_ACCESS_DENIED = 5
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 SYNCHRONIZE = 0x00100000
 TH32CS_SNAPPROCESS = 0x00000002
 TOKEN_QUERY = 0x0008
+TOKEN_DUPLICATE = 0x0002
+#: Assign primary, duplicate, query, adjust default, adjust session id: what the start needs.
+TOKEN_START_PROCESS = 0x018B
+SECURITY_IMPERSONATION = 2
+TOKEN_PRIMARY = 1
+CREATE_UNICODE_ENVIRONMENT = 0x00000400
 TOKEN_ELEVATION_CLASS = 20
 WAIT_OBJECT_0 = 0
 WAIT_TIMEOUT = 0x102
@@ -105,6 +113,8 @@ SEE_MASK_NOCLOSEPROCESS = 0x00000040
 SEE_MASK_NOASYNC = 0x00000100
 SEE_MASK_FLAG_NO_UI = 0x00000400
 SW_SHOWNORMAL = 1
+ERROR_ACCESS_DENIED = 5
+ERROR_ALREADY_EXISTS = 183
 ERROR_ELEVATION_REQUIRED = 740
 ERROR_CANCELLED = 1223
 INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
@@ -309,6 +319,38 @@ class TOKEN_ELEVATION(ctypes.Structure):
     _fields_ = [("TokenIsElevated", wintypes.DWORD)]
 
 
+class STARTUPINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("lpReserved", wintypes.LPWSTR),
+        ("lpDesktop", wintypes.LPWSTR),
+        ("lpTitle", wintypes.LPWSTR),
+        ("dwX", wintypes.DWORD),
+        ("dwY", wintypes.DWORD),
+        ("dwXSize", wintypes.DWORD),
+        ("dwYSize", wintypes.DWORD),
+        ("dwXCountChars", wintypes.DWORD),
+        ("dwYCountChars", wintypes.DWORD),
+        ("dwFillAttribute", wintypes.DWORD),
+        ("dwFlags", wintypes.DWORD),
+        ("wShowWindow", wintypes.WORD),
+        ("cbReserved2", wintypes.WORD),
+        ("lpReserved2", ctypes.c_void_p),
+        ("hStdInput", wintypes.HANDLE),
+        ("hStdOutput", wintypes.HANDLE),
+        ("hStdError", wintypes.HANDLE),
+    ]
+
+
+class PROCESS_INFORMATION(ctypes.Structure):
+    _fields_ = [
+        ("hProcess", wintypes.HANDLE),
+        ("hThread", wintypes.HANDLE),
+        ("dwProcessId", wintypes.DWORD),
+        ("dwThreadId", wintypes.DWORD),
+    ]
+
+
 class SHELLEXECUTEINFOW(ctypes.Structure):
     _fields_ = [
         ("cbSize", wintypes.DWORD),
@@ -348,6 +390,7 @@ GetCursorPos = _declare(user32, "GetCursorPos", _B, ctypes.POINTER(POINT))
 SetCursorPos = _declare(user32, "SetCursorPos", _B, _I, _I)
 GetSystemMetrics = _declare(user32, "GetSystemMetrics", _I, _I)
 GetForegroundWindow = _declare(user32, "GetForegroundWindow", HWND)
+GetShellWindow = _declare(user32, "GetShellWindow", HWND)
 GetLastInputInfo = _declare(user32, "GetLastInputInfo", _B, ctypes.POINTER(LASTINPUTINFO))
 GetLastActivePopup = _declare(user32, "GetLastActivePopup", HWND, HWND)
 WindowFromPoint = _declare(user32, "WindowFromPoint", HWND, POINT)
@@ -534,6 +577,7 @@ QueryFullProcessImageNameW = _declare(
 ProcessIdToSessionId = _declare(kernel32, "ProcessIdToSessionId", _B, _D, ctypes.POINTER(_D))
 GetModuleHandleW = _declare(kernel32, "GetModuleHandleW", wintypes.HMODULE, _S)
 GetProcessId = _declare(kernel32, "GetProcessId", _D, HANDLE)
+CreateMutexW = _declare(kernel32, "CreateMutexW", HANDLE, _P, _B, _S)
 
 # shell32
 ShellExecuteExW = _declare(shell32, "ShellExecuteExW", _B, ctypes.POINTER(SHELLEXECUTEINFOW))
@@ -545,6 +589,23 @@ WaitForInputIdle = _declare(user32, "WaitForInputIdle", _D, HANDLE, _D)
 OpenProcessToken = _declare(advapi32, "OpenProcessToken", _B, HANDLE, _D, ctypes.POINTER(HANDLE))
 GetTokenInformation = _declare(
     advapi32, "GetTokenInformation", _B, HANDLE, _I, _P, _D, ctypes.POINTER(_D)
+)
+DuplicateTokenEx = _declare(
+    advapi32, "DuplicateTokenEx", _B, HANDLE, _D, _P, _I, _I, ctypes.POINTER(HANDLE)
+)
+CreateProcessWithTokenW = _declare(
+    advapi32,
+    "CreateProcessWithTokenW",
+    _B,
+    HANDLE,
+    _D,
+    _S,
+    wintypes.LPWSTR,
+    _D,
+    _P,
+    _S,
+    ctypes.POINTER(STARTUPINFOW),
+    ctypes.POINTER(PROCESS_INFORMATION),
 )
 
 # -- helpers -------------------------------------------------------------------------------------
@@ -1145,6 +1206,62 @@ def shell_execute(
     return handle, int(GetProcessId(handle))
 
 
+def start_with_normal_rights(command: list[str], cwd: str, env: dict[str, str]) -> tuple[int, int]:
+    """Start ``command`` without this process's administrator rights; ``(process handle, pid)``.
+
+    It gets the rights of the desktop's shell, which are the signed-in user's normal ones. The
+    handle is the caller's to close. Raises ``OSError`` (``winerror`` 740 for a program that always
+    asks for administrator rights).
+    """
+    shell = window_pid(GetShellWindow() or 0)
+    if not shell:
+        raise OSError("Windows has no desktop to take the normal rights from")
+
+    def check(succeeded: Any) -> None:
+        if not succeeded:
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, shell)
+    check(process)
+    own, primary = HANDLE(), HANDLE()
+    try:
+        check(OpenProcessToken(process, TOKEN_DUPLICATE, ctypes.byref(own)))
+        check(
+            DuplicateTokenEx(
+                own,
+                TOKEN_START_PROCESS,
+                None,
+                SECURITY_IMPERSONATION,
+                TOKEN_PRIMARY,
+                ctypes.byref(primary),
+            )
+        )
+        startup, started = STARTUPINFOW(), PROCESS_INFORMATION()
+        startup.cb = ctypes.sizeof(STARTUPINFOW)
+        variables = sorted(env.items(), key=lambda item: item[0].upper())
+        block = "".join(f"{name}={value}\0" for name, value in variables) + "\0"
+        check(
+            CreateProcessWithTokenW(
+                primary,
+                0,
+                None,
+                ctypes.create_unicode_buffer(subprocess.list2cmdline(command)),
+                CREATE_UNICODE_ENVIRONMENT,
+                ctypes.create_unicode_buffer(block),
+                cwd,
+                ctypes.byref(startup),
+                ctypes.byref(started),
+            )
+        )
+        CloseHandle(started.hThread)
+        return int(started.hProcess), int(started.dwProcessId)
+    finally:
+        for handle in (own, primary):
+            if handle:
+                CloseHandle(handle)
+        CloseHandle(process)
+
+
 def process_exit_code(handle: int) -> int | None:
     """The exit code of the process behind ``handle``; ``None`` while it is still running."""
     code = wintypes.DWORD(0)
@@ -1182,6 +1299,27 @@ def process_is_elevated(pid: int) -> bool | None:
 
 def current_process_is_elevated() -> bool:
     return bool(process_is_elevated(os.getpid()))
+
+
+def process_is_out_of_reach(pid: int) -> bool:
+    """Whether ``pid`` runs as administrator and this process doesn't.
+
+    Windows also refuses to say it about some of those, so a refusal counts as yes. A process that
+    has ended doesn't.
+    """
+    if current_process_is_elevated():
+        return False
+    elevated = process_is_elevated(pid)
+    return process_exists(pid) if elevated is None else elevated
+
+
+def process_exists(pid: int) -> bool:
+    """Whether Windows has a process ``pid``, also one that this process may not open."""
+    process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if process:
+        CloseHandle(process)
+        return True
+    return ctypes.get_last_error() == ERROR_ACCESS_DENIED
 
 
 def window_rect(hwnd: int) -> Rect | None:

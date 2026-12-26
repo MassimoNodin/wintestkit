@@ -353,6 +353,10 @@
   let detailsFailure;
   let treeFailure;
   let rootIcons = {};
+  let shieldIcon;
+  const drawShields = (images) => {
+    if (/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(shieldIcon || "")) for (const image of images) image.src = shieldIcon;
+  };
   // nodeId -> { count, first }: objects that some element definition in the pages points at
   const coverage = new Map();
   const iconSource = (entry) => {
@@ -2599,12 +2603,26 @@
     if (use) row.setAttribute("aria-description", use.label);
     else row.removeAttribute("aria-description");
   };
+  // An app that runs as administrator while VS Code doesn't: Windows lets the Spy list it, not read it.
+  const isTestedApp = (node) => !!appState?.appPids?.includes(node.info.processId);
+  const blockedName = (node) => (isTestedApp(node) && appState.appName) || processName(node);
+  const blockedText = (node) => blockedName(node) + " runs as administrator and VS Code doesn't, so Windows won't let the Spy read it.";
+  const blockedMessage = (node) => {
+    const item = document.createElement("li");
+    item.className = "tree-message app-blocked";
+    item.setAttribute("role", "none");
+    const restart = document.createElement("button");
+    restart.textContent = "Restart VS Code as administrator";
+    restart.addEventListener("click", () => post("restartAsAdministrator", isTestedApp(node) ? {} : { name: blockedName(node) }));
+    item.append(managedNode("div", blockedText(node)), restart);
+    return item;
+  };
   const renderNodes = (parent, values, append = false) => {
     if (!append) {
       for (const row of parent.querySelectorAll(".node")) nodes.delete(row.dataset.nodeId);
       parent.replaceChildren();
     } else {
-      parent.querySelector(":scope > .tree-message")?.remove();
+      parent.querySelector(":scope > .tree-message:not(.app-blocked)")?.remove();
     }
     const offset = append ? parent.children.length : 0;
     values.forEach((node, pageIndex) => {
@@ -2665,6 +2683,14 @@
       text.className = "tree-name";
       text.textContent = name;
       label.append(icon, text);
+      if (node.info.controlType === "Process" && node.info.administrator) {
+        const shield = document.createElement("img");
+        shield.className = "administrator-marker";
+        shield.title = node.info.administrator === "blocked" ? blockedText(node) : blockedName(node) + " runs as administrator.";
+        shield.alt = shield.title;
+        drawShields([shield]);
+        label.append(shield);
+      }
       const badge = document.createElement("span");
       badge.className = "technology-badge";
       badge.textContent = WtkTreeLabels.badgeFor(node, parent.id === "tree");
@@ -3319,8 +3345,14 @@
       for (const entry of nodes.values()) if (entry.root) renderInspectorUse(entry.row, entry.node.info.processId);
     } else if (message.type === "rootIcons") {
       rootIcons = message.icons;
+      shieldIcon = message.shield ?? shieldIcon;
+      drawShields(document.querySelectorAll(".administrator-marker"));
       for (const entry of nodes.values()) rootIcon(entry);
       selectionIcon(selected);
+    } else if (message.type === "openBlocked") {
+      const id = "process:" + message.processId;
+      expand(id);
+      nodes.get(id)?.row.scrollIntoView?.({ block: "nearest" });
     } else if (message.type === "parentBoxes") {
       showBoxColors(message.boxes);
     } else if (message.type === "pageBoxes") {
@@ -3400,19 +3432,22 @@
       if (inPlace && nodes.size < previousSize) rememberExpanded();
       for (const [pid, windows] of groups) {
         const id = "process:" + pid;
+        const administrator = windows[0].info.administrator;
+        const blocked = administrator === "blocked";
         if (!nodes.has(id)) {
           const name = processName(windows[0]);
-          renderNodes(element("tree"), [{ nodeId: id, hasChildren: true, info: { controlType: "Process", name, processName: pid ? windows[0].info.processName : undefined, processId: pid, automationId: "process:" + name.toLowerCase(), className: "" } }], true);
-          nodes.get(id).open = true;
+          renderNodes(element("tree"), [{ nodeId: id, hasChildren: true, info: { controlType: "Process", name, processName: pid ? windows[0].info.processName : undefined, processId: pid, automationId: "process:" + name.toLowerCase(), className: "", ...(administrator ? { administrator } : {}) } }], true);
+          nodes.get(id).open = !blocked;
+          if (blocked) nodes.get(id).children.append(blockedMessage(nodes.get(id).node));
         }
         const process = nodes.get(id);
-        for (const node of windows) {
+        if (!blocked) for (const node of windows) {
           const existing = nodes.get(node.nodeId);
           if (existing && existing.parentId !== id) removeRow(node.nodeId);
           if (!nodes.has(node.nodeId)) addWindowRow(process, node);
         }
-        diffChildren(process, windows);
-        [...process.children.children].forEach((item, index) => { const row = item.firstElementChild; row.setAttribute("aria-posinset", String(index + 1)); row.setAttribute("aria-setsize", String(windows.length)); });
+        if (!blocked) diffChildren(process, windows);
+        if (!blocked) [...process.children.children].forEach((item, index) => { const row = item.firstElementChild; row.setAttribute("aria-posinset", String(index + 1)); row.setAttribute("aria-setsize", String(windows.length)); });
         const processIndex = [...groups.keys()].indexOf(pid);
         if (element("tree").children[processIndex] !== process.row.parentElement) element("tree").insertBefore(process.row.parentElement, element("tree").children[processIndex] || null);
       }

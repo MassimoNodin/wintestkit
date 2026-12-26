@@ -57,5 +57,4 @@ application's window titles, controls and behavior.
 
 - Windows 10 or 11 with an **interactive, unlocked desktop** while tests run.
 - Python 3.12 or later.
-- The application under test running at the same elevation level (administrator or not) as
-  WinTestKit.
+- If the application under test runs as administrator, WinTestKit must run as administrator too.

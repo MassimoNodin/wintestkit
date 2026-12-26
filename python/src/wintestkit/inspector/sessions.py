@@ -177,6 +177,11 @@ def _validate_hwnd(hwnd: int | None, pid: int) -> None:
         )
 
 
+def _integrity_level(sid: str) -> int:
+    """The level at the end of a mandatory label, such as 12288 (high) in ``S-1-16-12288``."""
+    return int(sid.rpartition("-")[2])
+
+
 def _validate_facts(facts: ProcessFacts, identity: ProcessIdentity) -> None:
     if facts.identity != identity:
         raise InspectorUnavailableError("Target process identity changed", code="processReused")
@@ -190,9 +195,18 @@ def _validate_facts(facts: ProcessFacts, identity: ProcessIdentity) -> None:
             code="unsupportedTarget",
         )
     user, integrity, session = probe.current_security()
-    if (facts.user_sid, facts.integrity, facts.session_id) != (user, integrity, session):
+    if (facts.user_sid, facts.session_id) != (user, session):
         raise InspectorUnavailableError(
-            "Target must have the same user, integrity, and Windows session", code="accessDenied"
+            "Target must have the same user and Windows session",
+            code="accessDenied",
+            title="{app} belongs to another Windows user.",
+            next_step="Start VS Code and {app} as the same user.",
+            actions=("details",),
+        )
+    # Windows lets a process reach one with fewer rights, never one with more.
+    if _integrity_level(facts.integrity) > _integrity_level(integrity):
+        raise InspectorUnavailableError(
+            "Target must not have more rights than the controller", code="accessDenied"
         )
     if not probe.controller_supported():
         raise InspectorUnavailableError(

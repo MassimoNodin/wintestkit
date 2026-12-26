@@ -96,6 +96,11 @@
           "type": "string"
         },
         "processName": { "type": "string" },
+        "administrator": {
+          "type": "string",
+          "enum": ["readable", "blocked"],
+          "description": "On top-level windows of an application that runs as administrator. blocked: this server doesn't, so Windows lets nothing inside be read. Omitted for every other application."
+        },
         "processId": {
           "type": "integer",
           "minimum": 0

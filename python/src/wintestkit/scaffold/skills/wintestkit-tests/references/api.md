@@ -164,12 +164,12 @@ Timeout precedence: call `timeout=` > `Element(timeout=)` > `@pytest.mark.wtk(ti
 `app.main_window(timeout=...)`. The plugin provides the fixtures `app` (launch mode from
 `launch: attach | per-test` in `wintestkit.yaml`), `page`, `apps` and `wtk_config`.
 
-Several apps in one test: `apps.launch(path, args=[...], elevated=False)` / `apps.attach("x.exe")` (the `apps` fixture, or
+Several apps in one test: `apps.launch(path, args=[...])` / `apps.attach("x.exe")` (the `apps` fixture, or
 `with Apps() as apps:`) return an `App`; bind a page to each (`ToolPage(tool)`), and the group closes or releases them at the end.
 `finders.process("x.exe")` (raises `AppNotRunningError`), `finders.wait_process("x.exe", ms)` (`App` or `None`, `0` checks once) and
 `finders.Sys.Process` / `Sys.WaitProcess` find a running process; `"x"` and `"x.exe"` are the same. `App.launch(..., elevated=True)` starts it
 with `runas`; a non-elevated runner cannot drive that app (`ElevationError`). A test that needs it says `@pytest.mark.wtk(elevated=True)`,
-which fails at once unless the runner is elevated.
+which fails at once unless the runner is elevated. `elevated=False` starts it with normal rights from an elevated runner.
 Closing: `app.request_close("wm_close" | "alt_f4")`, `app.close_gracefully(on_prompt=fn, prompt_timeout=3, exit_timeout=30, kill=False, force=False)`
 returns `"exited" | "killed" | "running"`; both close the first window the app opened, or `window=page.window`; `app.kill()` (all processes of the exe), `app.wait_for_exit(s)`.
 `close()` and `close_gracefully()` refuse an app attached to the Windows shell (`explorer.exe`: they would close every shell window) unless `force=True`.

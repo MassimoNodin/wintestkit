@@ -625,6 +625,70 @@ p {
     outline: 1px solid var(--accent);
     outline-offset: -1px;
 }
+/* The administrator checkbox of Launch and Restart, or the grey shield that restarts VS Code. */
+.tile-row.has-administrator .tile {
+    padding-right: 62px;
+}
+.tile-row.has-administrator:has([data-available="false"]) .tile {
+    padding-right: 40px;
+}
+.administrator-toggle {
+    gap: 6px;
+}
+.tile-menu.administrator-toggle[data-available="true"] {
+    right: 6px;
+    width: auto;
+    padding: 0 5px;
+}
+.administrator-box {
+    display: grid;
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    place-items: center;
+    /* A theme's own checkbox border is too faint on the coloured tile. */
+    border: 1px solid color-mix(in srgb, var(--vscode-foreground) 40%, transparent);
+    border-radius: 3px;
+    background: var(--vscode-checkbox-background, #313131);
+}
+.administrator-toggle[aria-checked="true"] .administrator-box {
+    border-color: transparent;
+    color: var(--vscode-button-foreground, #ffffff);
+    background: var(--vscode-button-background, #0078d4);
+}
+.administrator-box .codicon {
+    font-size: 12px;
+}
+.administrator-shield {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+}
+.administrator-toggle[data-available="false"] .administrator-shield {
+    opacity: 0.45;
+    filter: grayscale(1);
+}
+/* Under the mouse the restart icon takes the shield's place. */
+.administrator-toggle .administrator-restart,
+.administrator-toggle:is(:hover, :focus-visible) .administrator-restart + .administrator-shield {
+    display: none;
+}
+.administrator-toggle:is(:hover, :focus-visible) .administrator-restart {
+    display: inline-block;
+}
+.folded .administrator-toggle[aria-checked="true"] {
+    background: var(--vscode-inputOption-activeBackground, rgba(36, 137, 219, 0.4));
+}
+.tile-title > .administrator-shield {
+    width: 14px;
+    height: 14px;
+    margin-left: 6px;
+    vertical-align: -2px;
+}
+.folded-app .administrator-shield {
+    width: 14px;
+    height: 14px;
+}
 .tile-group .tile-row {
     flex: 1;
 }

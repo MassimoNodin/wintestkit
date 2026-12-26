@@ -592,28 +592,49 @@ describe("Test Target tiles", () => {
     expect(running.tiles[1].menu).toBeUndefined();
     expect(running.message).toBeUndefined();
   });
-  it("offers to start the app as administrator beside Launch and Restart, unless every start is one", () => {
-    const side = (state: Record<string, unknown>, index = 3) => build(launchable, state as never).tiles[index].side;
-    expect(side({ running: false })).toEqual({ id: "launchElevated", codicon: "shield", tooltip: "Launch Demo as administrator" });
-    expect(side({ running: false, failure: { action: "launch", message: "No", at: 1 } })?.tooltip).toBe("Launch Demo as administrator");
-    expect(side({ running: true, pids: [5] })?.tooltip).toBe("Restart Demo as administrator");
-    expect(side({ running: false, elevated: true })).toBeUndefined();
-    expect(parseTestAppMessage({ type: "tile", id: "launchElevated" })).toEqual({ type: "tile", id: "launchElevated" });
+  describe("the administrator checkbox on Launch and Restart", () => {
+    const tile = (state: Record<string, unknown>, administrator = false, config: Record<string, unknown> = launchable) =>
+      buildTestAppModel({ project: { name: "demo" }, trusted: true, config, state: state as never, administrator }).tiles[3];
+    const failure = { action: "launch", message: "No", at: 1 };
+    const starts = [{ running: false }, { running: false, failure }, { running: true, pids: [5] }];
+    it("says under Launch, Try again and Restart that the app starts as administrator, only while it is on", () => {
+      for (const state of starts) {
+        const administrator = { available: true, tooltip: "Run Demo as administrator" };
+        expect(tile({ ...state, elevated: true }, true)).toMatchObject({ administrator: { ...administrator, on: true }, subtitle: "as administrator" });
+        const off = tile({ ...state, elevated: true });
+        expect([off.administrator, off.subtitle]).toEqual([{ ...administrator, on: false }, undefined]);
+      }
+    });
+    it("is grey and off while VS Code isn't administrator, even when it was on before", () => {
+      for (const state of starts) {
+        const { administrator, subtitle } = tile({ ...state, elevated: false }, true);
+        expect([administrator, subtitle]).toEqual([{ on: false, available: false, tooltip: "Needs VS Code as administrator. Click to restart it." }, undefined]);
+      }
+    });
+    it("is not there without an app to start", () => {
+      expect(tile({ running: false }, true, { launch: "attach" })?.administrator).toBeUndefined();
+      expect(parseTestAppMessage({ type: "tile", id: "administrator" })).toEqual({ type: "tile", id: "administrator" });
+    });
   });
-  it("says that Windows blocks an app that runs as administrator, and can't close it", () => {
-    const blocked = { running: true, pids: [5], elevated: false, blocked: true };
-    const model = build(launchable, blocked);
-    const text = "Demo runs as administrator and VS Code doesn't, so Windows blocks the Spy, checks and tests. Start VS Code as administrator, or close Demo and start it normally.";
-    expect(model.message).toEqual({ tone: "warn", text });
-    for (const tile of model.tiles.slice(3))
-      expect(tile).toMatchObject({ locked: true, tooltip: "Demo runs as administrator, so WinTestKit can't close it. Close it yourself." });
-    expect(model.tiles[3].side).toBeUndefined();
-    const attached = build({ ...launchable, launch: "attach" }, blocked);
-    expect(attached.message?.text).toBe(text);
+  it("shows the shield on an app that runs as administrator; it says why nothing works on it", () => {
+    const blocked = { running: true, pids: [5], elevated: false, appElevated: true, blocked: true };
+    const model = build(launchable, blocked as never);
+    const text = "Demo runs as administrator and VS Code doesn't, so Windows blocks the Spy, checks and tests. Restart VS Code as administrator, or close Demo and start it normally.";
+    expect([model.message, model.tiles[1].shield]).toEqual([undefined, text]);
+    for (const tile of model.tiles.slice(3)) {
+      expect(tile).toMatchObject({
+        locked: true,
+        tooltip: "Demo runs as administrator and VS Code doesn't, so WinTestKit can't close it. Close it yourself, or restart VS Code as administrator.",
+      });
+      expect(tile.administrator).toBeUndefined();
+    }
+    const attached = build({ ...launchable, launch: "attach" }, blocked as never);
+    expect([attached.message, attached.tiles[1].shield]).toEqual([undefined, text]);
     expect(attached.tiles[1].menu?.items.map((item) => item.label)).toEqual(["Refresh", "Choose another app"]);
-    // The checklist says it at its own step.
-    const tour = { step: "launch", phase: "setup", kind: "todo", title: "x", text: "y", lit: [], panel: false, buttons: [], canBack: false, canNext: false } as const;
-    expect(buildTestAppModel({ project: { name: "demo" }, trusted: true, config: launchable, state: blocked, tour: tour as never }).message).toBeUndefined();
+    // Where VS Code is administrator too, everything works on it.
+    expect(build(launchable, { running: true, pids: [5], elevated: true, appElevated: true } as never).tiles[1].shield).toBe("Demo runs as administrator.");
+    for (const state of [{ running: true, pids: [5], elevated: true, appElevated: false }, { running: false, appElevated: true }])
+      expect(build(launchable, state as never).tiles[1].shield).toBeUndefined();
   });
   it("names the app by its process or exe name everywhere, never by its window title", () => {
     const config = { "app.process": "calc.exe", "app.path": "C:/Apps/Calculator Pro/calc.exe", launch: "attach" };
@@ -649,7 +670,7 @@ describe("Test Target tiles", () => {
     const during = (
       action: "launch" | "restart" | "close",
       kind: "starting" | "stopping",
-      stage?: "permission" | "process" | "window",
+      stage?: "process" | "window",
       config: Record<string, unknown> = launchable,
     ) =>
       build(config, {
@@ -671,7 +692,6 @@ describe("Test Target tiles", () => {
           disabled: true,
         }),
       ]);
-      expect(tail(during("launch", "starting", "permission"))[0].subtitle).toBe("Waiting for permission");
       expect(tail(during("launch", "starting", "process"))[0].subtitle).toBe(
         "Waiting for app",
       );

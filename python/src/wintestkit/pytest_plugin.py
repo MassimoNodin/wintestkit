@@ -139,7 +139,10 @@ def _marker_kwargs(node: Any, name: str) -> dict[str, Any]:
 
 
 def launch_app(
-    config: WtkConfig, progress: Callable[[str], None] | None = None, *, elevated: bool = False
+    config: WtkConfig,
+    progress: Callable[[str], None] | None = None,
+    *,
+    elevated: bool | None = None,
 ) -> App:
     """Start the application described by ``[tool.wintestkit.app]``.
 
@@ -147,7 +150,7 @@ def launch_app(
     the returned :class:`App` is attached to it and has ``launched == False``. Only with
     ``app.close_existing`` is it asked to close gracefully first; if it does not close (for example
     a save prompt), launching fails instead of force-killing it. ``progress`` reports the launch
-    stages, and ``elevated`` starts it as administrator (see :meth:`App.launch`).
+    stages, and ``elevated`` says whether it runs as administrator (see :meth:`App.launch`).
     """
     from wintestkit.app import App
     from wintestkit.errors import AppNotRunningError
@@ -1223,7 +1226,7 @@ def app(request: pytest.FixtureRequest) -> Generator[App, None, None]:
                 launched = None
                 del request.config.stash[_EXISTING_APP]
             if launched is None:
-                launched = launch_app(config, elevated=elevated)
+                launched = launch_app(config, elevated=elevated or _requested_rights())
                 if not launched.launched:
                     _announce(
                         request.config,
@@ -1287,6 +1290,14 @@ def _verify_started(app: App, config: WtkConfig) -> None:
     window = app.main_window(timeout=timeout)
     if not app.launched:
         app._attach_window(window, deadline)  # pyright: ignore[reportPrivateUsage]
+
+
+def _requested_rights() -> bool | None:
+    """How the editor's Testing tab wants the application started: ``WTK_APP_ELEVATED``.
+
+    It holds what the sidebar's administrator checkbox says. Terminal and CI runs don't have it.
+    """
+    return {"1": True, "0": False}.get(os.environ.get("WTK_APP_ELEVATED", ""))
 
 
 class _NotElevated(ElevationError, pytest.fail.Exception):

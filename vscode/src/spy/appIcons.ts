@@ -78,7 +78,16 @@ async function extractApplicationIcons(
   }
 }
 
-/** The executable of each process, by pid; a process that cannot be read (elevated) is left out. */
+/** Also names the program of a process that runs as administrator, which `MainModule` can't read. Compiled only when needed. */
+const PROGRAM_NAME =
+  "Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;public class WtkProgram{" +
+  "[DllImport(\"kernel32.dll\")]static extern IntPtr OpenProcess(uint access,bool inherit,int id);" +
+  "[DllImport(\"kernel32.dll\")]static extern bool CloseHandle(IntPtr handle);" +
+  "[DllImport(\"kernel32.dll\",CharSet=CharSet.Unicode)]static extern bool QueryFullProcessImageName(IntPtr handle,uint flags,StringBuilder name,ref int size);" +
+  "public static string Name(int id){var handle=OpenProcess(0x1000,false,id);if(handle==IntPtr.Zero)return null;" +
+  "try{int size=32768;var name=new StringBuilder(size);return QueryFullProcessImageName(handle,0,name,ref size)?name.ToString():null;}finally{CloseHandle(handle);}}}'";
+
+/** The executable of each process, by pid. */
 export async function readApplicationPaths(
   pids: number[],
 ): Promise<Record<string, string>> {
@@ -93,7 +102,11 @@ export async function readApplicationPaths(
     "  $process = $null",
     "  try {",
     "    $process = [System.Diagnostics.Process]::GetProcessById($processId)",
-    "    $file = $process.MainModule.FileName",
+    "    $file = try { $process.MainModule.FileName } catch { $null }",
+    "    if (-not $file) {",
+    "      if (-not ('WtkProgram' -as [type])) { " + PROGRAM_NAME + " }",
+    "      $file = [WtkProgram]::Name($processId)",
+    "    }",
     "    if ($file) { $paths[[string]$processId] = $file }",
     "  } catch {} finally {",
     "    if ($process) { $process.Dispose() }",

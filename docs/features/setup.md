@@ -44,9 +44,9 @@ solve what it finds.
 
 The arrow under the tiles folds them into two short rows.
 
-The shield on **Launch** and **Restart** starts your application as administrator. Windows asks you first. If VS Code
-isn't administrator too, Windows doesn't let it read that application: the Spy, checks and tests won't work on it, and
-the sidebar says so while it runs.
+The checkbox with the Windows shield on **Launch** and **Restart** starts your application as administrator, also for the
+tests you run from the Testing tab. VS Code has to be administrator for that. While it isn't, you see a
+grey shield instead: click it to restart VS Code as administrator.
 
 If your application opens windows from a second program, add that program as a **companion process**. The Spy then shows
 its windows with yours, and it is closed together with your application.
@@ -59,7 +59,8 @@ lets you read and change everything before it makes a zip. Nothing is sent anywh
 ## Good to know
 
 - You need Windows 10 or 11, Python 3.12 or later, and an unlocked desktop while tests run.
-- If the application runs as administrator, VS Code or the terminal has to run as administrator too.
+- If the application runs as administrator, VS Code or the terminal has to run as administrator too. The Windows shield
+  after a name, in the sidebar and in the Spy, marks such an application.
 - The extension and the Python package belong together. If the versions don't fit, the sidebar offers the update.
 
 More: [the walkthrough in the README](../../README.md#get-started), [guided setup](../guide/vscode.md#guided-setup),

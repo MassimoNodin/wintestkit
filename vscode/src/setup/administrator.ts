@@ -1,41 +1,52 @@
+import type * as vscode from "vscode";
+import { effectiveRunMode } from "../testing/runMode";
+
 /** The application's name where a sentence starts with it. */
 export const sentence = (name: string) => (name === "the application" ? "The application" : name);
 
 /** Why nothing works on an app that runs as administrator while VS Code doesn't, and what to do. */
 export function blockedText(name: string): string {
-  const { title, nextStep } = blocked(name);
-  return `${title} ${nextStep}`;
+  return `${sentence(name)} runs as administrator and VS Code doesn't, so Windows blocks the Spy, checks and tests. Restart VS Code as administrator, or close ${name} and start it normally.`;
 }
 
-/** The same, for a place that shows what is wrong and what to do apart. */
-export function blocked(name: string): { title: string; nextStep: string } {
+/** Asked before VS Code restarts itself; `reading` when only the Spy needs it, for an app that isn't the tested one. */
+export function restartQuestion(name: string, reading = false): { message: string; detail: string; button: string } {
   return {
-    title: `${sentence(name)} runs as administrator and VS Code doesn't, so Windows blocks the Spy, checks and tests.`,
-    nextStep: `Start VS Code as administrator, or close ${name} and start it normally.`,
-  };
-}
-
-/** Asked before an app starts as administrator from a VS Code that isn't. */
-export function administratorQuestion(
-  name: string,
-  running: boolean,
-  config: Record<string, unknown>,
-): { message: string; detail: string; button: string } {
-  const start = running ? "Restart" : "Start";
-  const env = config["app.env"];
-  // Windows passes neither to an app that starts through its permission prompt.
-  const lost = [
-    ...(env && typeof env === "object" && Object.keys(env).length ? ["environment variables"] : []),
-    ...(config["app.webview_debug_port"] ? ["web page debugging port"] : []),
-  ];
-  return {
-    message: `${start} ${name} as administrator?`,
+    message: "Restart VS Code as administrator?",
     detail: [
-      `VS Code doesn't run as administrator, so Windows won't let WinTestKit read the elements of ${name}: the Spy, checks and tests won't work on it. To use them, start VS Code as administrator instead.`,
-      ...(running ? [`The windows of ${name} close first, and unsaved work is lost.`] : []),
-      ...(lost.length ? [`${name} starts without the ${lost.join(" and the ")} from the settings.`] : []),
+      reading
+        ? `The Spy can only read ${name} when VS Code is administrator too.`
+        : `WinTestKit can only start and test ${name} as administrator when VS Code is administrator too.`,
+      "All VS Code windows close and open again, and running terminals stop.",
       "Windows then asks for your permission.",
     ].join("\n\n"),
-    button: `${start} as administrator`,
+    button: "Restart as administrator",
   };
+}
+
+// The checkbox beside Launch and Restart: remembered per project, on this PC only.
+let state: vscode.Memento | undefined;
+const listeners = new Set<() => unknown>();
+export const onDidChangeAdministrator: vscode.Event<void> = (listener, thisArgs, disposables) => {
+  const callback = () => listener.call(thisArgs, undefined);
+  listeners.add(callback);
+  const disposable = { dispose: () => { listeners.delete(callback); } };
+  disposables?.push(disposable);
+  return disposable;
+};
+export function initializeAdministrator(storage: vscode.Memento): void { state = storage; }
+const key = (root: vscode.Uri) => `wintestkit.app.administrator:${root.toString()}`;
+export const administratorChosen = (root: vscode.Uri): boolean => state?.get<boolean>(key(root)) === true;
+export async function chooseAdministrator(root: vscode.Uri, chosen: boolean): Promise<void> {
+  if (!state) throw new Error("The administrator choice is not initialized.");
+  await state.update(key(root), chosen || undefined);
+  listeners.forEach((listener) => listener());
+}
+
+/**
+ * Whether Launch, Restart and the Testing tab's runs start the app as administrator. The checkbox counts only
+ * where it is shown (a fresh copy for each test), and only an `elevated` VS Code can use what it starts then.
+ */
+export function startsAsAdministrator(root: vscode.Uri, configuredLaunch: unknown, elevated: boolean | undefined): boolean {
+  return !!elevated && administratorChosen(root) && effectiveRunMode(root, configuredLaunch) !== "attach";
 }

@@ -58,6 +58,8 @@ export type SpyRequest =
   | { type: "treeAttach"; nodeId: string }
   | { type: "treeMore"; nodeId: string; pageToken: string }
   | { type: "tour"; action: (typeof SPY_TOUR_ACTIONS)[number] }
+  /** From an app that runs as administrator; `name` when it isn't the tested one. */
+  | { type: "restartAsAdministrator"; name?: string }
   | {
       type: "pick" | "stopPick" | "refresh" | "chooseApp" | "startApp";
     }
@@ -122,7 +124,8 @@ export type SpyResponse =
   | { type: "objectPreview"; nodeId: string; preview?: PreviewImages; reason?: string }
   | { type: "selectionRestored"; nodeId: string }
   | { type: "enumerationIncomplete"; message: string; nodeId?: string }
-  | { type: "rootIcons"; icons: Record<string, string> }
+  | { type: "rootIcons"; icons: Record<string, string>; shield?: string }
+  | { type: "openBlocked"; processId: number }
   /** The guided tour is showing: dull the panel, and light Pick element when it is the subject. */
   | { type: "tour"; dim: boolean; spyLit: boolean; tutorial?: TourView }
   | {
@@ -268,6 +271,9 @@ export function parseSpyRequest(value: unknown): SpyRequest | undefined {
     return {
       type: message.type as "pick" | "stopPick" | "refresh" | "chooseApp" | "startApp",
     };
+  if (message.type === "restartAsAdministrator")
+    return message.name === undefined ? { type: "restartAsAdministrator" }
+      : typeof message.name === "string" && message.name && message.name.length <= 260 ? { type: "restartAsAdministrator", name: message.name } : undefined;
   if (message.type === "disclosure")
     return typeof message.nodeId === "string" && message.nodeId.length > 0 && message.nodeId.length <= 512 &&
       DISCLOSURES.includes(message.name as Disclosure) && typeof message.open === "boolean"

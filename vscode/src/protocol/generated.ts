@@ -1420,6 +1420,7 @@ export interface ProtocolContracts {
   ShutdownParams?: ShutdownParams;
   ShutdownResult?: ShutdownResult;
   SourceFrame?: SourceFrame;
+  SpyBlockedNotification?: SpyBlockedNotification;
   SpyCancelledNotification?: SpyCancelledNotification;
   SpyHostCapability?: SpyHostCapability;
   SpyHoverNotification?: SpyHoverNotification;
@@ -1666,7 +1667,7 @@ export interface AllowEntry {
  */
 export interface AppLaunchParams {
   /**
-   * Start the application as administrator. When the server isn't administrator, Windows asks the user, and app.env and app.webview_debug_port are left out: Windows doesn't pass them on.
+   * true starts the application as administrator, false with the user's normal rights even when this server is administrator. Omitted, it gets the server's rights.
    */
   elevated?: boolean;
 }
@@ -2018,6 +2019,10 @@ export interface ElementInfo {
   className: string;
   frameworkId: string;
   processName?: string;
+  /**
+   * On top-level windows of an application that runs as administrator. blocked: this server doesn't, so Windows lets nothing inside be read. Omitted for every other application.
+   */
+  administrator?: "readable" | "blocked";
   processId: number;
   rect: Rect | null;
   isEnabled: boolean;
@@ -5169,6 +5174,16 @@ export interface Session {
   architecture?: Identifier;
   agentVersion?: Identifier;
   error?: string;
+}
+/**
+ * Someone clicked an application that runs as administrator while this server doesn't, so nothing in it can be picked. The picker keeps running.
+ *
+ * This interface was referenced by `ProtocolContracts`'s JSON-Schema
+ * via the `definition` "SpyBlockedNotification".
+ */
+export interface SpyBlockedNotification {
+  sessionId?: string;
+  processId: number;
 }
 /**
  * This interface was referenced by `ProtocolContracts`'s JSON-Schema

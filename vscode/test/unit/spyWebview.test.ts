@@ -307,6 +307,41 @@ it("shows only one icon on process rows", () => {
 });
 
 
+it("marks apps that run as administrator, and says at the row of one it can't read what to do", () => {
+  const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "spy-view"), { runScripts: "outside-only" });
+  const posts: Record<string, unknown>[] = [];
+  Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage: (message: Record<string, unknown>) => posts.push(message) }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (fn: () => void) => fn() });
+  dom.window.eval(readFileSync("media/spy/treeLabels.js", "utf8") + "\n" + readFileSync("media/spy/spy.js", "utf8"));
+  const send = (data: unknown) => dom.window.dispatchEvent(new dom.window.MessageEvent("message", { data }));
+  const doc = dom.window.document;
+  const win = (nodeId: string, processId: number, processName: string, administrator?: string) =>
+    ({ nodeId, hasChildren: true, info: { controlType: "Window", name: nodeId, processId, processName, ...(administrator ? { administrator } : {}) } });
+  const nodes = [win("plain", 1, "Plain.exe"), win("orders", 2, "Orders.exe", "blocked"), win("regedit", 3, "regedit.exe", "blocked"), win("tool", 4, "Tool.exe", "readable")];
+  send({ type: "roots", nodes });
+  const row = (pid: number) => doc.querySelector(`[data-node-id="process:${pid}"]`) as HTMLElement;
+  const marker = (pid: number) => row(pid).querySelector<HTMLImageElement>(".administrator-marker");
+  const reason = (name: string) => name + " runs as administrator and VS Code doesn't, so Windows won't let the Spy read it.";
+  expect([1, 2, 3, 4].map((pid) => marker(pid)?.title)).toEqual([undefined, reason("Orders"), reason("regedit"), "Tool runs as administrator."]);
+  // Only an app it can read starts open, and its windows are the only ones shown.
+  expect([1, 2, 3, 4].map((pid) => row(pid).getAttribute("aria-expanded"))).toEqual(["true", "false", "false", "true"]);
+  expect(["plain", "orders", "regedit", "tool"].map((id) => !!doc.querySelector(`[data-node-id="${id}"]`))).toEqual([true, false, false, true]);
+  const shield = "data:image/png;base64,QUJD";
+  send({ type: "rootIcons", icons: {}, shield });
+  expect([2, 3, 4].map((pid) => marker(pid)?.src)).toEqual([shield, shield, shield]);
+
+  send({ type: "openBlocked", processId: 3 });
+  expect([2, 3].map((pid) => row(pid).getAttribute("aria-expanded"))).toEqual(["false", "true"]);
+  const message = row(3).parentElement!.querySelector(".app-blocked")!;
+  expect([...message.children].map((child) => child.textContent)).toEqual([reason("regedit"), "Restart VS Code as administrator"]);
+  message.querySelector("button")!.click();
+  expect(posts.at(-1)).toEqual({ type: "restartAsAdministrator", name: "regedit" });
+
+  // The next read keeps the open row and its message.
+  send({ type: "roots", nodes });
+  expect([row(3).getAttribute("aria-expanded"), row(3).parentElement!.querySelectorAll(".app-blocked").length]).toEqual(["true", 1]);
+  dom.window.close();
+});
+
 it("reveals an in-place picked path without replacing other branches", () => {
   const dom = new JSDOM(readFileSync("media/spy/spy.html", "utf8").replace("{{viewClass}}", "spy-view"), { runScripts: "outside-only" });
   Object.assign(dom.window, { acquireVsCodeApi: () => ({ postMessage() {} }), matchMedia: () => ({ matches: false, addEventListener() {} }), requestAnimationFrame: (callback: () => void) => callback() });

@@ -1,14 +1,15 @@
 import { Preferences } from "./preferences";
 import { legacySettings, migrateSettings, migrateHighlightActions } from "./preferencesMigration";
 import { friendlyApp } from "./appName";
-import { administratorQuestion, blockedText, sentence } from "./setup/administrator";
+import { blockedText, chooseAdministrator, initializeAdministrator, restartQuestion, startsAsAdministrator } from "./setup/administrator";
+import { restartAsAdministrator } from "./setup/restartEditor";
 import * as vscode from "vscode";
 import { plainFailure, setFailureOutput } from "./plainFailure";
 import { createLog } from "./log";
 import { saveDiagnostics } from "./diagnostics/command";
 import { DiagnosticsReviews } from "./diagnostics/review";
 import { onDidChangeInterpreter, runTerminal } from "./python";
-import { initializeRunMode } from "./testing/runMode";
+import { effectiveRunMode, initializeRunMode } from "./testing/runMode";
 import { ServerManager, type Project } from "./server/serverManager";
 import { StatusBar } from "./statusBar";
 import { currentProject as projectInUse, Projects } from "./projects";
@@ -55,8 +56,6 @@ interface CommandContribution {
 }
 
 const RPC_TIMEOUT_OVERHEAD_SECONDS = 5;
-/** How long someone can take to answer the Windows prompt before an app starts as administrator. */
-const PERMISSION_SECONDS = 120;
 const MAX_APP_RPC_TIMEOUT_SECONDS = 24 * 60 * 60;
 declare const __WTK_DEV__: boolean;
 
@@ -97,6 +96,7 @@ export interface ExtensionApi {
 
 export function activate(context: vscode.ExtensionContext): ExtensionApi {
   initializeRunMode(context.workspaceState);
+  initializeAdministrator(context.workspaceState);
   const log = createLog();
   const preferences = new Preferences(context.globalState, context.workspaceState);
   context.subscriptions.push(log, preferences, registerNoticeActions());
@@ -266,9 +266,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     unused,
   );
   const spy = new SpyView(projects, servers, context.extensionUri, log, setupMonitor, context.workspaceState, preferences);
-  context.subscriptions.push(spy, status.onDidChangeApplication((project) => {
-    if (!status.applicationState(project)?.blocked) void spy.appUnblocked(project);
-  }));
+  context.subscriptions.push(spy);
   if (enablement.enabled) void spy.restoreProperties();
   // Test Target shows the same numbers: read them again when the Spy sees one change.
   spy.onSessionsChanged = () => void status.refresh();
@@ -278,6 +276,15 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
   const tests = new TestController(projects, discovery, log, reports, {
     cleared: (project) => status.clearAttachFailure(project),
     notRunning: (project) => status.recordAttachFailure(project),
+    environment: async (project): Promise<Record<string, string>> => {
+      const elevated = status.applicationState(project)?.elevated
+        ?? await servers.get(project).then(({ client }) => client.request<AppStatusResult>("app.status"))
+          .then((app) => app.elevated, (error) => { log.warn(String(error)); return undefined; });
+      // An administrator VS Code gives a run its rights, and so the app, unless the run is told not to.
+      return elevated
+        ? { WTK_APP_ELEVATED: startsAsAdministrator(project.root, (await readConfiguration(project.root)).launch, true) ? "1" : "0" }
+        : {};
+    },
   }, servers, spy, preferences);
   context.subscriptions.push(
     new PytestConflict(projects, context.workspaceState, log, preferences),
@@ -370,6 +377,21 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
       await status.refresh();
     }
   };
+  /**
+   * Asks, then restarts VS Code as administrator. `choose` ticks the administrator checkbox for when it is back;
+   * `reading` when only the Spy needs the rights, for an app that isn't the tested one.
+   */
+  const offerRestart = async (project: Project, name: string, { choose = false, reading = false } = {}): Promise<void> => {
+    const { message, detail, button } = restartQuestion(name, reading);
+    if (await vscode.window.showWarningMessage(message, { modal: true, detail }, button) !== button) return;
+    try {
+      const { python } = await servers.get(project);
+      if (choose) await chooseAdministrator(project.root, true);
+      await restartAsAdministrator(python, context);
+    } catch (error) {
+      await plainFailure("Couldn't restart VS Code as administrator. Close it, right-click its icon and choose Run as administrator.", error, log);
+    }
+  };
   const changeApp = (
     methods: string[],
     target?: vscode.TreeItem,
@@ -392,25 +414,22 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
           );
       }
       const connection = await servers.get(project);
-      const before = administrator || methods.includes("app.close")
-        ? await connection.client.request<AppStatusResult>("app.status")
-        : undefined;
-      if (administrator && before?.running) {
+      const before = await connection.client.request<AppStatusResult>("app.status");
+      if (administrator && !before.elevated)
+        return offerRestart(project, name, { choose: effectiveRunMode(project.root, config.launch) !== "attach" });
+      if (administrator && before.running) {
         methods = ["app.close", "app.launch"];
         action = "restart";
       }
       const closing = methods.includes("app.close");
-      if (closing && before?.appElevated && !before.elevated) {
-        void vscode.window.showWarningMessage(`WinTestKit can't close ${name}. ${blockedText(name)}`);
+      if (closing && before.appElevated && !before.elevated) {
+        void vscode.window.showWarningMessage(`WinTestKit can't close ${name}. ${blockedText(name)}`, "Restart as administrator")
+          .then((choice) => choice && offerRestart(project, name));
         return;
       }
-      // Without administrator rights, Windows asks the user before the app gets them.
-      const asks = administrator && !before?.elevated;
-      if (asks) {
-        const { message, detail, button } = administratorQuestion(name, closing, config);
-        if (await vscode.window.showWarningMessage(message, { modal: true, detail }, button) !== button) return;
-        setupMonitor.administratorAccepted();
-      } else if (closing) {
+      // An administrator VS Code gives every app its rights, unless it is told not to.
+      const rights = before.elevated ? { elevated: administrator || startsAsAdministrator(project.root, config.launch, true) } : {};
+      if (closing) {
         const [question, button] = action === "restart"
           ? [`Restart ${name}? Its windows close and unsaved work is lost.`, "Restart"]
           : [`Closing ${name} will close all its windows and lose unsaved work. Close ${name}?`, `Close ${name}`];
@@ -440,24 +459,13 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
           status.beginTransition(
             project,
             closing ? "stopping" : "starting",
-            closing || asks ? undefined : startupTimeout - RPC_TIMEOUT_OVERHEAD_SECONDS * 1000,
+            closing ? undefined : startupTimeout - RPC_TIMEOUT_OVERHEAD_SECONDS * 1000,
             action,
-            asks && !closing ? "permission" : undefined,
           );
-          await connection.client.request(
-            method,
-            administrator && !closing ? { elevated: true } : {},
-            closing ? closeTimeout : startupTimeout + (asks ? PERMISSION_SECONDS * 1000 : 0),
-          );
+          await connection.client.request(method, closing ? {} : rights, closing ? closeTimeout : startupTimeout);
         }
         status.endTransition(project);
       } catch (error) {
-        // The user answered No to Windows. That is a choice, not a failure.
-        if (errorType(error) === "LaunchDeclinedError") {
-          status.endTransition(project);
-          void vscode.window.showInformationMessage(`${sentence(name)} wasn't started, because the Windows prompt was declined.`);
-          return;
-        }
         status.endTransition(project, {
           action,
           message: errorText(error),
@@ -465,6 +473,8 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
             ? { environment: true }
             : {}),
         });
+        // The app always runs as administrator, so nothing can start it from here.
+        if (!propagateErrors && errorType(error) === "ElevationError" && !before.elevated) return offerRestart(project, name);
         throw error;
       } finally {
         starting.dispose();
@@ -525,6 +535,15 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     "wintestkit.launchAppStrict": (target) =>
       changeApp(["app.launch"], target, true),
     "wintestkit.launchAppAsAdministrator": (target) => changeApp(["app.launch"], target, false, true),
+    "wintestkit.toggleAdministrator": (target) => withProject(async (project) => {
+      const config = await readConfiguration(project.root);
+      if (!status.applicationState(project)?.elevated) return offerRestart(project, friendlyApp(config), { choose: true });
+      await chooseAdministrator(project.root, !startsAsAdministrator(project.root, config.launch, true));
+    }, target),
+    "wintestkit.restartAsAdministrator": (target, name) => withProject(async (project) => {
+      const app = friendlyApp(await readConfiguration(project.root));
+      await offerRestart(project, typeof name === "string" ? name : app, { reading: typeof name === "string" && name !== app });
+    }, target),
     "wintestkit.closeApp": (target) => changeApp(["app.close"], target),
     "wintestkit.restartApp": (target) =>
       changeApp(["app.close", "app.launch"], target),
@@ -547,6 +566,14 @@ export function activate(context: vscode.ExtensionContext): ExtensionApi {
     vscode.commands.registerCommand(
       "wintestkit.launchAppStrict",
       (target?: vscode.TreeItem) => implemented["wintestkit.launchAppStrict"](target),
+    ),
+    vscode.commands.registerCommand(
+      "wintestkit.toggleAdministrator",
+      (target?: vscode.TreeItem) => implemented["wintestkit.toggleAdministrator"](target),
+    ),
+    vscode.commands.registerCommand(
+      "wintestkit.restartAsAdministrator",
+      (target?: vscode.TreeItem, name?: string) => implemented["wintestkit.restartAsAdministrator"](target, name),
     ),
   );
   void onDidChangeInterpreter((folder) => {

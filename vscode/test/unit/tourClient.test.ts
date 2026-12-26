@@ -66,7 +66,8 @@ class Node {
     this.children = [];
     this.scrollTop = 0;
   }
-  setAttribute() {}
+  attributes: Record<string, string> = {};
+  setAttribute(name: string, value: string) { this.attributes[name] = value; }
   addEventListener(type: string, callback: () => void) {
     this.listeners[type] = callback;
   }
@@ -737,18 +738,36 @@ describe("introduction clients", () => {
     buttons[0].listeners.click();
     expect(page.posts.at(-1)).toEqual({ type: "tile", id: "launch" });
   });
-  it("starts the app as administrator with the small button on Launch", () => {
+  it("has a checkbox with the Windows shield on Launch, and only a grey shield that restarts VS Code while it isn't administrator", () => {
     const page = client("setup");
-    const model = (state: Record<string, unknown>) => buildTestAppModel({
-      project: { name: "demo" }, trusted: true, config: { "app.path": "C:/Apps/calc.exe" }, state: { running: false, ...state },
-    });
-    page.send({ type: "model", model: model({}) });
-    const [side] = find(page.element("card"), "tile-menu");
-    expect(side.title).toBe("Launch calc as administrator");
-    side.listeners.click();
-    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "launchElevated" });
-    page.send({ type: "model", model: model({ elevated: true }) });
-    expect(find(page.element("card"), "tile-menu")).toHaveLength(0);
+    const shieldIcon = "data:image/png;base64,QUJD";
+    const show = (elevated: boolean, administrator: boolean, icon?: string) => page.send({ type: "model", model: buildTestAppModel({
+      project: { name: "demo" }, trusted: true, config: { "app.path": "C:/Apps/calc.exe" }, state: { running: false, elevated }, administrator, shieldIcon: icon,
+    }) });
+    const toggle = () => find(page.element("card"), "administrator-toggle")[0];
+    const looks = () => [toggle().title, toggle().dataset.available, toggle().attributes["aria-checked"], find(toggle(), "codicon-check").length, find(toggle(), "administrator-restart").length];
+    show(false, true);
+    expect(looks()).toEqual(["Needs VS Code as administrator. Click to restart it.", "false", undefined, 0, 1]);
+    expect(find(toggle(), "administrator-box")).toHaveLength(0);
+    expect(find(toggle(), "codicon-shield")).toHaveLength(1);
+    toggle().listeners.click();
+    expect(page.posts.at(-1)).toEqual({ type: "tile", id: "administrator" });
+    show(true, true, shieldIcon);
+    expect(looks()).toEqual(["Run calc as administrator", "true", "true", 1, 0]);
+    expect((find(toggle(), "administrator-shield")[0] as unknown as { src: string }).src).toBe(shieldIcon);
+    expect(find(page.element("card"), "tile-subtitle").map((node) => node.textContent)).toContain("as administrator");
+    show(true, false, shieldIcon);
+    expect(looks()).toEqual(["Run calc as administrator", "true", "false", 0, 0]);
+  });
+  it.each([[false], [true]])("shows the shield after the name of an app that runs as administrator (folded: %s)", (targetFolded) => {
+    const page = client("setup", { state: { targetFolded } });
+    const show = (appElevated: boolean) => page.send({ type: "model", model: buildTestAppModel({
+      project: { name: "demo" }, trusted: true, config: { "app.path": "C:/Apps/calc.exe" }, state: { running: true, pids: [5], elevated: true, appElevated },
+    }) });
+    show(true);
+    expect(find(page.element("card"), "administrator-shield").map((node) => node.title).filter(Boolean)).toEqual(["calc runs as administrator."]);
+    show(false);
+    expect(find(page.element("card"), "administrator-shield").filter((node) => node.title)).toEqual([]);
   });
   describe("folded Test Target", () => {
     const folded = { state: { targetFolded: true } };
@@ -809,7 +828,7 @@ describe("introduction clients", () => {
     it("offers Launch while the app is stopped, and spins the action that runs", () => {
       const page = client("setup", folded);
       page.send({ type: "model", model: build({ state: { running: false } }) });
-      expect(areas(page).slice(0, 3)).toEqual(["app", "launch", "launchElevated"]);
+      expect(areas(page).slice(0, 3)).toEqual(["app", "launch", "administrator"]);
       expect(areas(page).slice(0, 2)).toEqual(["app", "launch"]);
       expect(texts(page, "folded-state")).toEqual(["Not running"]);
       page.send({ type: "model", model: build({ state: { running: false, transition: { action: "launch", kind: "starting" } } }) });
@@ -885,10 +904,6 @@ describe("introduction clients", () => {
       const before = scrolled.length;
       page.send({ type: "model", model: { ...build({ running: false, failure: { action: "launch", message: "calc closed" } }), badge: "x" } });
       expect(scrolled).toHaveLength(before);
-      page.send({ type: "model", model: build({ running: true, pids: [5], blocked: true }) });
-      expect(scrolled.slice(before)).toEqual([expect.stringContaining("hint")]);
-      page.send({ type: "model", model: build({ running: true, pids: [5], blocked: true }) });
-      expect(scrolled).toHaveLength(before + 1);
     });
     it("gives the setup checklist the whole sidebar and scrolls to each new step", () => {
       const page = short();

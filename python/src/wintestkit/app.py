@@ -299,7 +299,7 @@ class App:
         startup_timeout: float = 30.0,
         progress: Callable[[str], None] | None = None,
         owned_only: bool = False,
-        elevated: bool = False,
+        elevated: bool | None = None,
         webview_debug_port: int | None = None,
         companions: Sequence[str] = (),
     ) -> App:
@@ -322,7 +322,9 @@ class App:
         someone has to click it, or the runner has to be started elevated. A non-elevated runner
         cannot drive an elevated application (Windows blocks it, see :class:`ElevationError`),
         so that App is only a handle for waiting and for ``kill``/``close`` errors to say why.
-        ``env`` cannot be passed to that kind of launch.
+        ``env`` cannot be passed to that kind of launch. ``elevated=False`` starts it with the
+        signed-in user's normal rights, also from an elevated runner; a program that always asks
+        for administrator rights still gets them there. Left out, it gets the runner's rights.
 
         ``webview_debug_port`` makes the application open that remote debugging port for its
         WebView2 content, which :meth:`web_page` then connects to. It adds
@@ -354,7 +356,8 @@ class App:
         process_name = process or exe.name
         baseline = frozenset(win32.pids_by_name(process_name))
         companion_baseline = frozenset(_companion_pids(companions))
-        through_shell = elevated and not win32.current_process_is_elevated()
+        runner_elevated = win32.current_process_is_elevated()
+        through_shell = bool(elevated) and not runner_elevated
         environment: dict[str, str] = {**os.environ, **(env or {})}
         if webview_debug_port is not None:
             from wintestkit import web
@@ -377,11 +380,11 @@ class App:
             popen = cls._start_elevated(exe, args, cwd, env)
         else:
             try:
-                popen = subprocess.Popen(
+                popen = cls._start(
                     [str(exe), *args],
-                    cwd=str(cwd) if cwd is not None else None,
-                    env=environment,
-                    creationflags=0,
+                    str(cwd) if cwd is not None else None,
+                    environment,
+                    normal_rights=elevated is False and runner_elevated,
                 )
             except OSError as exc:
                 if getattr(exc, "winerror", None) == win32.ERROR_ELEVATION_REQUIRED:
@@ -404,7 +407,7 @@ class App:
         app._companion_baseline = companion_baseline
         app._baseline_windows = baseline_windows
         app._launch_time = launch_time
-        app.elevated = elevated
+        app.elevated = bool(elevated)
         app.webview_debug_port = webview_debug_port
         _register(app)
         log.info("launched %s (pid %d)%s", exe, popen.pid, " elevated" if elevated else "")
@@ -465,6 +468,22 @@ class App:
                 f"Couldn't find {friendly_app(process)} running. Start it before attaching."
             )
         return _register(cls(running, companions=companions))
+
+    @staticmethod
+    def _start(
+        command: list[str], cwd: str | None, env: dict[str, str], *, normal_rights: bool
+    ) -> _Process:
+        __tracebackhide__ = True
+        if normal_rights:
+            try:
+                return _HandleProcess(
+                    *win32.start_with_normal_rights(command, cwd or os.getcwd(), env)
+                )
+            except OSError as exc:
+                # It always runs as administrator, and this runner may start it so.
+                if getattr(exc, "winerror", None) != win32.ERROR_ELEVATION_REQUIRED:
+                    raise
+        return subprocess.Popen(command, cwd=cwd, env=env, creationflags=0)
 
     @staticmethod
     def _start_elevated(
@@ -1330,7 +1349,7 @@ class Apps:
         process: str | None = None,
         startup_timeout: float = 30.0,
         owned_only: bool = True,
-        elevated: bool = False,
+        elevated: bool | None = None,
         webview_debug_port: int | None = None,
         companions: Sequence[str] = (),
     ) -> App:

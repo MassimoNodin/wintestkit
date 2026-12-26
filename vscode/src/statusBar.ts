@@ -7,8 +7,7 @@ import { readConfiguration, readConfigurationState } from "./settings/files";
 import { runStatusMenu, statusMenuActions, statusMenuApp } from "./statusMenu";
 import { effectiveRunMode } from "./testing/runMode";
 
-/** `permission`: Windows asks whether the app may start as administrator. */
-export type StartStage = "permission" | "process" | "window";
+export type StartStage = "process" | "window";
 
 export interface ApplicationState {
   running: boolean;
@@ -25,8 +24,10 @@ export interface ApplicationState {
    */
   companions?: { process: string; pids: number[]; earlierPids?: number[] }[];
   mainWindowTitle?: string;
-  /** WinTestKit runs as administrator, as VS Code does, and so does every app it starts. */
+  /** WinTestKit runs as administrator, as VS Code does. */
   elevated?: boolean;
+  /** The app runs as administrator. */
+  appElevated?: boolean;
   /** The app runs as administrator and WinTestKit doesn't, so Windows blocks the Spy, checks and tests. */
   blocked?: boolean;
   /** While the app runs: what is connected to the inspector in each of its processes and its companions'. */
@@ -151,6 +152,7 @@ export class StatusBar implements vscode.Disposable {
         companions: status.companions,
         mainWindowTitle: status.mainWindowTitle,
         elevated: status.elevated,
+        appElevated: status.appElevated,
         blocked: !!status.appElevated && !status.elevated,
         sessions,
         transition: previous?.transition,
@@ -219,7 +221,6 @@ export class StatusBar implements vscode.Disposable {
     action: "launch" | "restart" | "close" = kind === "stopping"
       ? "close"
       : "launch",
-    stage?: StartStage,
   ): void {
     const key = project.root.toString();
     const previous = this.applications.get(key) ?? { running: false };
@@ -234,7 +235,6 @@ export class StatusBar implements vscode.Disposable {
         kind,
         since: continued?.since ?? Date.now(),
         timeoutMs,
-        ...(stage ? { stage } : {}),
       },
     });
     this.changed.fire(project);

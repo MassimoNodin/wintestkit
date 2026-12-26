@@ -211,7 +211,9 @@ The test run has to be administrator too: start VS Code, the terminal or the CI 
 fails before the application starts, and says so. Windows would ask for permission where no test can answer, and it
 doesn't let a program without these rights read or use one that has them.
 
-- Every application that such a test run starts is administrator too, also for tests without `elevated=True`.
+- Every application that such a test run starts is administrator too, also for tests without `elevated=True`. Runs from VS
+  Code's Testing tab follow the checkbox on [Launch](vscode.md#test-target) instead: while it is off, the application starts with
+  normal rights, except for tests with `elevated=True`.
 - If the application is already open without administrator rights, the test fails and asks you to close it.
 - It isn't a project setting, because it depends on the test. Another application of a test takes it from
   `apps.launch(path, elevated=True)`; see [launch variants](migrating-existing-suites.md#launch-variants).

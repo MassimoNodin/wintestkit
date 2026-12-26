@@ -29,10 +29,9 @@ describe("WinTestKit status menu", () => {
     it("offers Refresh and Start when the app is not running", () => {
       expect(labels(false, calc)).toEqual(["Refresh", "Start calc", "Start calc as administrator\u2026", "Choose another app", "Run all tests"]);
     });
-    it("leaves out what Windows blocks, and the administrator start when every start is one", () => {
+    it("leaves out what Windows blocks", () => {
       const names = (state: Parameters<typeof statusMenuActions>[2]) => statusMenuActions(true, calc, state).map((item) => item.label).slice(0, 3);
       expect(names({ blocked: true })).toEqual(["Refresh", "Choose another app", "Run all tests"]);
-      expect(names({ elevated: true })).toEqual(["Refresh", "Close calc\u2026", "Restart calc\u2026"]);
     });
     it("keeps Launch, Restart and Close when each test gets a fresh copy, with the app's name", () => {
       const fresh = { ...calc, attach: false };

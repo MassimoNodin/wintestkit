@@ -106,6 +106,8 @@ export class TestController implements vscode.Disposable {
       cleared(project: Project): void;
       /** A test could not start because attach mode found the app not running. */
       notRunning(project: Project): void;
+      /** Variables that tell the run how to start the app. */
+      environment(project: Project): Promise<Record<string, string>>;
     } | undefined,
     private readonly servers: ServerManager | undefined,
     private readonly spy: { pauseForTests(project: Project): Promise<() => Promise<void>> } | undefined,
@@ -556,6 +558,7 @@ export class TestController implements vscode.Disposable {
         })),
         extraArgs,
       );
+      const appEnvironment = await this.attachFailures?.environment(project);
       const execute = (nodeids: string[]) => withSpyPaused(
         () => this.spy?.pauseForTests(project) ?? Promise.resolve(async () => {}),
         async () => debug
@@ -570,6 +573,7 @@ export class TestController implements vscode.Disposable {
             {
               extraArgs,
               mode: pickedRunMode(project.root),
+              env: appEnvironment,
             },
           )
           : await runProcess(
@@ -586,7 +590,7 @@ export class TestController implements vscode.Disposable {
               ),
               token,
               (text) => run.appendOutput(text),
-              snapshotEnvironment(this.preferences.get("spy.basicProperties")),
+              { ...snapshotEnvironment(this.preferences.get("spy.basicProperties")), ...appEnvironment },
             ),
         (error) => this.log.warn(String(error)),
       );

@@ -270,7 +270,7 @@ def test_as_usual(app): pass
 def test_marker_starts_the_app_as_administrator(
     pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, fake_apps: list[str]
 ) -> None:
-    started: list[bool] = []
+    started: list[bool | None] = []
     launch: Any = App.launch
 
     def noted(cls: type[App], path: Any, **kwargs: Any) -> App:
@@ -282,7 +282,13 @@ def test_marker_starts_the_app_as_administrator(
     project(pytester, tests=ELEVATED_TESTS)
     # A test's own marker adds to the one of its file, and comes first.
     pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=2)
-    assert started == [True, False]
+    assert started == [True, None]
+    # What the sidebar's checkbox says counts for the tests that don't ask for the rights.
+    monkeypatch.setenv("WTK_APP_ELEVATED", "0")
+    pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=2)
+    monkeypatch.setenv("WTK_APP_ELEVATED", "1")
+    pytester.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=2)
+    assert started[2:] == [True, False, True, True]
 
 
 def test_a_test_that_needs_administrator_rights_says_so_before_it_starts_the_app(

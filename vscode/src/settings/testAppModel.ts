@@ -19,6 +19,7 @@ export type TileId =
   | "interpreter"
   | "launch"
   | "launchElevated"
+  | "administrator"
   | "restart"
   | "close"
   | "refresh"
@@ -82,8 +83,13 @@ export interface Tile {
   strip?: TileStrip;
   /** A menu button beside the tile, for the actions that are not needed every day. */
   menu?: TileMenu;
-  /** A small button at the tile's edge that does the same in another way. */
-  side?: { id: TileId; codicon: string; tooltip: string };
+  /**
+   * The checkbox with the Windows shield at the tile's edge: whether this starts the app as administrator.
+   * While VS Code isn't administrator (not `available`) only a grey shield is shown; a press offers to restart VS Code.
+   */
+  administrator?: { on: boolean; available: boolean; tooltip: string };
+  /** The app runs as administrator: the shield is shown after the title, with this tooltip. */
+  shield?: string;
   /** Listed under the application tile: its companion processes. */
   companions?: CompanionRow[];
   /** A muted small line above the title (the label of a setting whose value is the title). */
@@ -150,6 +156,8 @@ export interface TestAppModel {
   /** The page while WinTestKit is off, around its Enable button. */
   welcome?: Welcome;
   tiles: Tile[];
+  /** The shield Windows shows for administrator rights (a PNG data URI), read from Windows. */
+  shieldIcon?: string;
   message?: {
     tone: Tone;
     text: string;
@@ -271,6 +279,9 @@ export interface TestAppInput {
   config?: Record<string, unknown>;
   configError?: string;
   state?: ApplicationState;
+  /** The administrator checkbox of the project as remembered on this PC. */
+  administrator?: boolean;
+  shieldIcon?: string;
   icon?: string;
   /** Program icons of running companion processes, by configured exe name. */
   companionIcons?: Record<string, string | undefined>;
@@ -338,11 +349,11 @@ export function appTarget(config: Record<string, unknown>): AppTarget {
 
 /**
  * The entries of the app tile's menu (and, with other commands, the status bar's), in order. Windows doesn't
- * let WinTestKit close an app it is `blocked` from; an `elevated` WinTestKit always starts it as administrator.
+ * let WinTestKit close an app it is `blocked` from.
  */
 export function appActionItems(
   name: string, running: boolean, launchable: boolean, companions: boolean,
-  { elevated, blocked }: Pick<ApplicationState, "elevated" | "blocked"> = {},
+  { blocked }: Pick<ApplicationState, "blocked"> = {},
 ) {
   const start = running ? "Restart" : "Start";
   return [
@@ -350,7 +361,7 @@ export function appActionItems(
     ...(running && !blocked ? [{ id: "close" as const, label: `Close ${name}…` }] : []),
     ...(launchable && !blocked ? [
       { id: running ? "restart" as const : "launch" as const, label: `${start} ${name}` + (running ? "…" : "") },
-      ...(elevated ? [] : [{ id: "launchElevated" as const, label: `${start} ${name} as administrator…` }]),
+      { id: "launchElevated" as const, label: `${start} ${name} as administrator…` },
     ] : []),
     { id: "app" as const, label: "Choose another app" },
     ...(companions ? [{ id: "companions" as const, label: "Companion processes" }] : []),
@@ -433,7 +444,6 @@ export function companionRows(
 
 /** One short phrase for where a launch is, shown under the clicked button's title. */
 function startingStatus(stage?: StartStage): string {
-  if (stage === "permission") return "Waiting for permission";
   if (stage === "window") return "Waiting for window";
   if (stage === "process") return "Waiting for app";
   return "Starting process";
@@ -649,6 +659,9 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
         ...(companionNames.length
           ? { companions: companionRows(companionNames, appTitle, state, input.companionIcons) }
           : {}),
+        ...(state?.running && state.appElevated
+          ? { shield: state.blocked ? blockedText(name) : `${name} runs as administrator.` }
+          : {}),
         icon: input.icon,
         codicon: "window",
         // Choosing another app while this one runs only changes the target; it stays open.
@@ -685,6 +698,7 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
     kind: "app",
     status: { label: "Checking\u2026", tone: "idle" },
     tiles,
+    shieldIcon: input.shieldIcon,
   };
   const launchTitle = target ? "Launch " + name : "Launch";
   // In attach mode the app is the user's: it shows whether it runs, and Restart and Close live in its menu.
@@ -701,11 +715,13 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
       };
   };
 
-  // Every app that a WinTestKit with administrator rights starts has them too, so there is nothing to choose.
-  const asAdministrator = (verb: string): Pick<Tile, "side"> =>
-    state?.elevated || !target
-      ? {}
-      : { side: { id: "launchElevated", codicon: "shield", tooltip: `${verb} ${name} as administrator` } };
+  const asAdministrator = (): Pick<Tile, "administrator" | "subtitle"> => {
+    if (!target) return {};
+    const available = !!state?.elevated;
+    const on = available && !!input.administrator;
+    const tooltip = available ? `Run ${name} as administrator` : "Needs VS Code as administrator. Click to restart it.";
+    return { administrator: { on, available, tooltip }, ...(on ? { subtitle: "as administrator" } : {}) };
+  };
 
   const transition = state?.transition;
   if (transition) {
@@ -778,16 +794,16 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
 
   if (state.running) {
     model.status = { label: "Running", tone: "ok" };
-    // The checklist says it at its own step.
-    if (state.blocked && input.tour?.step !== "launch")
-      model.message = { tone: "warn", text: blockedText(name) };
     if (attaching) {
       attachState(true);
       return model;
     }
     // Windows doesn't let WinTestKit close an app it is blocked from.
     const locked = state.blocked
-      ? { locked: true, tooltip: `${name} runs as administrator, so WinTestKit can't close it. Close it yourself.` }
+      ? {
+          locked: true,
+          tooltip: `${name} runs as administrator and VS Code doesn't, so WinTestKit can't close it. Close it yourself, or restart VS Code as administrator.`,
+        }
       : {};
     if (launchable)
       tiles.push({
@@ -795,7 +811,7 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
         title: "Restart",
         codicon: "debug-restart",
         tone: "launch",
-        ...(state.blocked ? locked : asAdministrator("Restart")),
+        ...(state.blocked ? locked : asAdministrator()),
       });
     tiles.push({
       id: "close",
@@ -830,7 +846,7 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
             title: "Try again",
             codicon: "debug-start",
             tone: "launch",
-            ...asAdministrator("Launch"),
+            ...asAdministrator(),
           }
         : {
             id: "refresh",
@@ -866,7 +882,7 @@ function buildModel(input: TestAppInput, problemShown = false): TestAppModel {
       codicon: "debug-start",
       tone: "launch",
       disabled: !target,
-      ...asAdministrator("Launch"),
+      ...asAdministrator(),
     });
   } else {
     model.status = { label: "Needs an executable", tone: "warn" };
