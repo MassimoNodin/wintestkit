@@ -15,7 +15,7 @@ import * as vscode from "vscode";
 import { currentProject, type Projects } from "../projects";
 import { registerWhenOn } from "../enablement";
 import { ServerManager, type Project } from "../server/serverManager";
-import { errorType, JsonRpcClient, RpcError } from "../server/jsonrpc";
+import { JsonRpcClient, RpcError } from "../server/jsonrpc";
 import type {
   AppStatusResult,
   DefinitionMatch,
@@ -37,6 +37,7 @@ import type {
   NodeInfo,
   SearchMatch,
   SpyHoverNotification,
+  SpyBlockedNotification,
   SpyOutOfScopeNotification,
   SpyPickedNotification,
   Suggestion,
@@ -55,7 +56,7 @@ import {
   type SpyResponse,
 } from "./messages";
 import type { SetupMonitor } from "../setup/monitor";
-import { blocked } from "../setup/administrator";
+import { ADMINISTRATOR_SHIELD, executableIcon } from "../settings/appIcon";
 import { readApplicationIcons } from "./appIcons";
 import { livePreviewImages } from "./objectPreviews";
 import { PreviewViewer } from "./previewViewer";
@@ -166,8 +167,6 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private currentTour?: Extract<SpyResponse, { type: "tour" }>;
   private previewRevision = 0;
   private readonly treeLoadErrors = new WeakSet<object>();
-  /** The tree wasn't loaded because the app runs as administrator and WinTestKit doesn't. */
-  private treeBlocked = false;
   private managedSnapshot?: unknown;
   private extrasActive = false;
   private tutorialEpoch = 0;
@@ -179,6 +178,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private tutorialNote?: string;
   private client?: JsonRpcClient;
   private project?: Project;
+  /** The shield Windows shows for administrator rights, read once. */
+  private shield?: Promise<string | undefined>;
   private picking = false;
   private pausedPickSelection?: string;
   private appRunning = false;
@@ -1085,8 +1086,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     for (const message of snapshot) this.post(message, true);
     this.tutorialPrepared = true;
     this.postTour();
-    void readApplicationIcons(roots.map((node) => node.info.processId)).then((icons) => {
-      if (client === this.client) this.addToTutorial(epoch, { type: "rootIcons", icons });
+    void this.readIcons(roots).then((message) => {
+      if (client === this.client) this.addToTutorial(epoch, message);
     }).catch((error: unknown) => this.log.error(String(error)));
   }
   private state(): void {
@@ -1200,10 +1201,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         this.post({ type: "error", message: failure.title, failure: { ...failure, failureId, actionLabels: Object.fromEntries(failure.actions.map(action => [action, labelFor(action as ErrorAction)])) } });
       } else if (error && typeof error === "object" && this.treeLoadErrors.has(error)) {
         const failure = managedFailure(error);
-        this.treeBlocked = errorType(error) === "ElevationError";
-        Object.assign(failure, this.treeBlocked
-          ? blocked(this.appName ?? "the application")
-          : { title: "Could not load the Spy tree.", nextStep: "Try again or open Details." });
+        Object.assign(failure, { title: "Could not load the Spy tree.", nextStep: "Try again or open Details." });
         failure.actions = ["retry", "details"];
         const failureId = this.registerFailure(failure, async action => {
           if (action === "retry") await this.refresh();
@@ -1360,6 +1358,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         if (!this.currentPick(client, value)) return;
         void this.safe(() => this.explainOutOfScope(value as SpyOutOfScopeNotification));
       }),
+      client.onNotification("spy.blocked", (value) => {
+        if (!this.currentPick(client, value)) return;
+        void this.safe(() => this.explainBlocked((value as SpyBlockedNotification).processId));
+      }),
     ];
     return { client, revision };
   }
@@ -1460,7 +1462,6 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     return stale ? this.refresh() : Promise.resolve();
   }
   private async refreshTree(): Promise<void> {
-    this.treeBlocked = false;
     this.treeInUse = this.treeKind();
     const scopeRevision = this.scopeRevision;
     const showOtherApps = this.showOtherApps;
@@ -2137,10 +2138,6 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     )
       await this.safe(() => this.refresh());
   }
-  /** The app has closed, or runs without the rights that blocked its tree. */
-  async appUnblocked(project: Project): Promise<void> {
-    if (this.treeBlocked) await this.refreshForProject(project);
-  }
   /** `dropFor`: pick the object that this one is dragged onto, instead of a new selection. */
   private async startPick(dropFor?: string): Promise<void> {
     if (this.tutorialActive()) return;
@@ -2227,6 +2224,13 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     const choice = await vscode.window.showWarningMessage(message, SHOW_OTHER_APPS);
     if (choice === SHOW_OTHER_APPS && !this.disposed) await this.setShowOtherApps(true);
   }
+  /** A click in an app that runs as administrator while VS Code doesn't: its row in the tree says why nothing was picked. */
+  private async explainBlocked(processId: number): Promise<void> {
+    await this.stopPick();
+    // It may have started after the tree was read.
+    if (!this.rootNodes.some((node) => node.info.processId === processId)) await this.refresh();
+    this.post({ type: "openBlocked", processId });
+  }
   /** Changes the tree's scope, and the running picker's with it, then reloads the tree. */
   private async setShowOtherApps(enabled: boolean): Promise<void> {
     if (this.showOtherApps === enabled) return;
@@ -2266,10 +2270,15 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   // Icons belong to the tree, not to what is selected in it: choosing a row (or restoring the
   // previous selection) while they load must not discard them, so only the tree revision counts.
   private deferIcons(client: JsonRpcClient, nodes: NodeInfo[], revision: number): void {
-    void readApplicationIcons(nodes.map((node) => node.info.processId)).then((icons) => {
-      if (!this.disposed && this.client === client && revision === this.revision)
-        this.post({ type: "rootIcons", icons });
+    void this.readIcons(nodes).then((message) => {
+      if (!this.disposed && this.client === client && revision === this.revision) this.post(message);
     }).catch((error: unknown) => this.log.error(String(error)));
+  }
+  private async readIcons(nodes: NodeInfo[]): Promise<SpyResponse> {
+    if (nodes.some((node) => node.info.administrator))
+      this.shield ??= executableIcon(ADMINISTRATOR_SHIELD).then((icon) => icon?.toString(true));
+    const [icons, shield] = await Promise.all([readApplicationIcons(nodes.map((node) => node.info.processId)), this.shield]);
+    return { type: "rootIcons", icons, ...(shield ? { shield } : {}) };
   }
   private partialNodes(error: unknown, nodeId?: string, current = true): NodeInfo[] | undefined {
     if (!(error instanceof RpcError) || error.code !== -32005 || !error.data || typeof error.data !== "object") return;
@@ -2669,6 +2678,11 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       return this.state();
     }
     if (message.type === "stopPick") { await this.stopPick(); return; }
+    if (message.type === "restartAsAdministrator") {
+      const project = this.currentProject();
+      await vscode.commands.executeCommand("wintestkit.restartAsAdministrator", project && { resourceUri: project.root }, message.name);
+      return;
+    }
     if (message.type === "pickDropTarget") return this.pickDropTarget(message.nodeId);
     if (message.type === "basicProperty") {
       await this.setBasicProperty(message.key, message.pinned);

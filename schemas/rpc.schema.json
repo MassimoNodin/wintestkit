@@ -385,7 +385,7 @@
       "properties": {
         "elevated": {
           "type": "boolean",
-          "description": "Start the application as administrator. When the server isn't administrator, Windows asks the user, and app.env and app.webview_debug_port are left out: Windows doesn't pass them on."
+          "description": "true starts the application as administrator, false with the user's normal rights even when this server is administrator. Omitted, it gets the server's rights."
         }
       },
       "required": [],
@@ -1399,6 +1399,16 @@
         "appRunning": {"type": "boolean", "description": "Whether the selected application had a process when the click was checked."}
       },
       "required": ["processId", "app", "appRunning"],
+      "additionalProperties": false
+    },
+    "SpyBlockedNotification": {
+      "type": "object",
+      "description": "Someone clicked an application that runs as administrator while this server doesn't, so nothing in it can be picked. The picker keeps running.",
+      "properties": {
+        "sessionId": {"type": "string", "minLength": 1},
+        "processId": {"type": "integer", "minimum": 0}
+      },
+      "required": ["processId"],
       "additionalProperties": false
     },
     "SpyCancelledNotification": {

@@ -48,7 +48,7 @@ def test_identify_reports_both_flags(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(probe, "_modules", lambda pid: modules)
     monkeypatch.setattr(probe, "_runtime", lambda found: ("net8", False))
     monkeypatch.setattr(probe, "_identity", lambda handle, pid: IDENTITY)
-    monkeypatch.setattr(probe, "_security", lambda handle, pid: ("sid", "medium", 1))
+    monkeypatch.setattr(probe, "_security", lambda handle, pid: ("sid", "S-1-16-8192", 1))
     monkeypatch.setattr(probe, "_open", lambda pid: 1)
     kernel = SimpleNamespace(
         QueryFullProcessImageNameW=lambda handle, flags, buffer, size: _fill(buffer),
@@ -79,9 +79,11 @@ def _machine(process: Any, native: Any) -> int:
 def test_attach_accepts_a_process_with_either_ui(
     monkeypatch: pytest.MonkeyPatch, wpf: bool, winforms: bool, accepted: bool
 ) -> None:
-    monkeypatch.setattr(probe, "current_security", lambda: ("sid", "medium", 1))
+    monkeypatch.setattr(probe, "current_security", lambda: ("sid", "S-1-16-8192", 1))
     monkeypatch.setattr(probe, "controller_supported", lambda: True)
-    facts = ProcessFacts(IDENTITY, "app.exe", "x64", "net10", wpf, 1, "sid", "medium", winforms)
+    facts = ProcessFacts(
+        IDENTITY, "app.exe", "x64", "net10", wpf, 1, "sid", "S-1-16-8192", winforms
+    )
     if accepted:
         sessions._validate_facts(facts, IDENTITY)  # pyright: ignore[reportPrivateUsage]
     else:

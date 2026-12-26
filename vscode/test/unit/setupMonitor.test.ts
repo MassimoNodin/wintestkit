@@ -186,28 +186,15 @@ describe("setup monitor", () => {
     monitor.dispose();
   });
 
-  it("warns about an app that runs as administrator until it closes, and not when the user just started it so", async () => {
+  it("shows no pop-up for an app that runs as administrator: the shield beside its name says it", async () => {
     const { monitor } = make({ memento: { "wintestkit.setup.passed": ["interpreter", "package", "machine", "project", "app", "launch"], "wintestkit.tour.completed": true } });
     await settle();
-    const change = async (running: boolean) => {
-      mocks.running = running;
-      mocks.elevation = running ? "fail" : "ok";
-      mocks.applicationListeners.forEach((listener) => listener());
-    };
-    await change(true);
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(mocks.notices.shown.map((notice) => [notice.text, notice.closed])).toEqual([["Demo runs as administrator. Start the application and try again.", false]]);
-    // It goes with the app, before the next check has run.
-    await change(false);
-    expect(mocks.notices.shown.map((notice) => notice.closed)).toEqual([true]);
-    // It ran normally in between, so the warning is due again, but this time the user agreed to it.
     mocks.running = true;
-    await monitor.check();
-    monitor.administratorAccepted();
-    await change(true);
-    await monitor.check();
+    mocks.elevation = "fail";
+    mocks.applicationListeners.forEach((listener) => listener());
+    await vi.advanceTimersByTimeAsync(2000);
     expect(monitor.health?.launch.state).toBe("broken");
-    expect(mocks.notices.shown).toHaveLength(1);
+    expect(mocks.notices.shown).toEqual([]);
     monitor.dispose();
   });
 

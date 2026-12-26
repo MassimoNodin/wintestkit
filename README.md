@@ -183,8 +183,7 @@ You need:
 - Python 3.12 or later.
 - Your application's executable and any data or accounts needed for testing.
 - VS Code with its Python extension if you want the visual Spy and Test Explorer.
-- The application and WinTestKit running at the same elevation level. If the app runs as
-  administrator, your terminal and VS Code must run as administrator too.
+- If the app runs as administrator, your terminal and VS Code must run as administrator too.
 
 The commands below use PowerShell. Keep the test desktop available: locking the session can
 prevent UI Automation, screenshots and mouse input from working.

@@ -613,6 +613,11 @@ ul {
 }
 .tree-message { padding: 4px 8px 4px 24px; color: var(--vscode-descriptionForeground); }
 .tree-message button { margin-left: 8px; }
+.tree-message.app-blocked { padding: 6px 8px 10px 34px; color: var(--vscode-foreground); }
+.tree-message.app-blocked button { margin: 8px 0 0; }
+/* The shield Windows shows for administrator rights. */
+.administrator-marker { width: 14px; height: 14px; flex-shrink: 0; }
+.administrator-marker:not([src]) { visibility: hidden; }
 .metadata {
     padding-right: 10px;
     color: var(--muted);

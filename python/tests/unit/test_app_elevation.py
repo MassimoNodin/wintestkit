@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -32,6 +34,9 @@ class Shell:
         self.closed_handles: list[int] = []
         self.terminated: list[int] = []
         self.running: list[tuple[int, str]] = []
+        self.normal_calls: list[tuple[list[str], str, dict[str, str]]] = []
+        self.normal_fail: OSError | None = None
+        monkeypatch.setattr(win32, "start_with_normal_rights", self.start_with_normal_rights)
         monkeypatch.setattr(win32, "current_process_is_elevated", lambda: self.runner_elevated)
         monkeypatch.setattr(win32, "process_is_elevated", lambda pid: self.target_elevated)
         monkeypatch.setattr(win32, "shell_execute", self.shell_execute)
@@ -56,6 +61,15 @@ class Shell:
             raise self.fail
         self.running.append((700, "Admin.exe"))
         return 55, 700
+
+    def start_with_normal_rights(
+        self, command: list[str], cwd: str, env: dict[str, str]
+    ) -> tuple[int, int]:
+        self.normal_calls.append((command, cwd, env))
+        if self.normal_fail is not None:
+            raise self.normal_fail
+        self.running.append((900, "Admin.exe"))
+        return 56, 900
 
     def popen(self, command: list[str], **kwargs: Any) -> Any:
         self.popen_calls.append({"command": command, **kwargs})
@@ -131,6 +145,61 @@ def test_an_elevated_runner_starts_it_directly_with_env_and_waits_for_the_window
 def test_not_elevated_is_the_plain_launch(shell: Shell, exe: Path) -> None:
     app = App.launch(exe)
     assert shell.executed == [] and not app.elevated and len(shell.popen_calls) == 2
+
+
+def test_an_elevated_runner_can_start_it_with_normal_rights(shell: Shell, exe: Path) -> None:
+    shell.runner_elevated = True
+    app = App.launch(exe, args=["-x"], cwd=exe.parent, env={"A": "1"}, elevated=False)
+    [(command, cwd, env)] = shell.normal_calls
+    assert (command, cwd, env["A"]) == ([str(exe), "-x"], str(exe.parent), "1")
+    assert shell.popen_calls == [{"waited": True}]
+    assert app.pids == [900] and not app.elevated
+
+
+@pytest.mark.parametrize(("runner_elevated", "elevated"), [(True, None), (False, False)])
+def test_it_keeps_the_runners_rights_otherwise(
+    shell: Shell, exe: Path, runner_elevated: bool, elevated: bool | None
+) -> None:
+    shell.runner_elevated = runner_elevated
+    App.launch(exe, elevated=elevated)
+    assert shell.normal_calls == [] and len(shell.popen_calls) == 2
+
+
+def test_a_program_that_always_wants_administrator_rights_gets_them_from_an_elevated_runner(
+    shell: Shell, exe: Path
+) -> None:
+    shell.runner_elevated = True
+    shell.normal_fail = OSError(0, "The requested operation requires elevation", None, 740)
+    assert App.launch(exe, elevated=False).pids == [800]
+
+
+def test_a_failed_start_with_normal_rights_is_an_app_error(shell: Shell, exe: Path) -> None:
+    shell.runner_elevated = True
+    shell.normal_fail = OSError("Windows has no desktop")
+    with pytest.raises(AppError, match=r"Couldn.t start Admin(?s:.*)no desktop"):
+        App.launch(exe, elevated=False)
+
+
+def test_a_program_started_with_normal_rights_gets_its_arguments_folder_and_variables(
+    tmp_path: Path,
+) -> None:
+    out = tmp_path / "said by child.txt"
+    code = (
+        "import os, sys, pathlib;"
+        "pathlib.Path(sys.argv[1]).write_text('|'.join([os.environ['WTK_X'], os.getcwd()]))"
+    )
+    command = [sys.executable, "-c", code, str(out)]
+    env = {**os.environ, "WTK_X": "a b"}
+    try:
+        handle, pid = win32.start_with_normal_rights(command, str(tmp_path), env)
+    except OSError as error:
+        # Windows allows it only to an administrator (1314), and a service has no desktop.
+        if win32.current_process_is_elevated() and win32.GetShellWindow():
+            raise
+        pytest.skip(str(error))
+    process = _HandleProcess(handle, pid)
+    assert process.wait(timeout=30) == 0
+    assert out.read_text() == f"a b|{tmp_path}"
 
 
 def test_the_handle_process_follows_the_exit_and_closes_its_handle(shell: Shell) -> None:
@@ -226,5 +295,17 @@ def test_the_launch_is_elevated_when_asked(monkeypatch: pytest.MonkeyPatch, tmp_
     config = load_config(tmp_path, {"app.path": "A.exe"})
     launch_app(config)
     launch_app(config, elevated=True)
-    assert [kwargs["elevated"] for kwargs in seen] == [False, True]
+    assert [kwargs["elevated"] for kwargs in seen] == [None, True]
     assert seen[1]["owned_only"] is True
+
+
+def test_only_a_process_that_exists_can_be_out_of_reach(monkeypatch: pytest.MonkeyPatch) -> None:
+    ended, system = 0xFFFFFFF0, 4  # Windows lets nobody open its own process
+    monkeypatch.setattr(win32, "current_process_is_elevated", lambda: False)
+    assert [win32.process_is_out_of_reach(pid) for pid in (ended, os.getpid())] == [False, False]
+    monkeypatch.setattr(win32, "process_is_elevated", lambda pid: None)
+    assert [win32.process_is_out_of_reach(pid) for pid in (ended, system)] == [False, True]
+    monkeypatch.setattr(win32, "process_is_elevated", lambda pid: True)
+    assert win32.process_is_out_of_reach(system)
+    monkeypatch.setattr(win32, "current_process_is_elevated", lambda: True)
+    assert not win32.process_is_out_of_reach(system)

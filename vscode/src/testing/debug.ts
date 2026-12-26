@@ -9,6 +9,8 @@ export interface DebugRunOptions {
   /** Additional run arguments from WinTestKit User Settings, after the debug defaults so they can override them. */
   extraArgs?: readonly string[];
   mode?: RunMode;
+  /** Variables that tell the run how to start the app. */
+  env?: Record<string, string>;
 }
 
 export function debugConfiguration(
@@ -46,7 +48,7 @@ export function debugConfiguration(
     python,
     console: "internalConsole",
     justMyCode: true,
-    env: { PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" },
+    env: { ...options.env, PYTHONUNBUFFERED: "1", PYTHONIOENCODING: "utf-8" },
   };
 }
 export async function runDebugSession(

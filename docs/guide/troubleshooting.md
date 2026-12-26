@@ -158,7 +158,8 @@ instead; use `expect(...).to_be_enabled()` or `expect(...).to_be_visible()` to w
 ## Elevated applications
 
 Windows blocks input and UI Automation from a process with lower privileges. If the application
-runs as administrator, run your terminal, VS Code or CI agent as administrator too. `wtk doctor`
+runs as administrator, run your terminal, VS Code or CI agent as administrator too. In VS Code, the grey shield on
+**Launch**, or the button under such an application in the Spy, restarts it as administrator. `wtk doctor`
 checks this when the application is running.
 
 ## Display scaling (DPI)

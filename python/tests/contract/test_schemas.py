@@ -480,6 +480,7 @@ def definition_examples() -> dict[str, dict[str, Any]]:
             "suggestion": fixture_data("suggestion.json"),
         },
         "SpyCancelledNotification": {},
+        "SpyBlockedNotification": {"sessionId": "picker-1", "processId": 4242},
         "SpyOutOfScopeNotification": {
             "sessionId": "picker-1",
             "processId": 4242,

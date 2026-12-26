@@ -181,14 +181,15 @@ describe("setup tracker", () => {
     });
     expect(new SetupTracker().update(await noPackage(async () => undefined)).announce).toBeUndefined();
   });
-  it("does not mention a stopped application, but does mention an elevated one", async () => {
+  it("does not mention a stopped application, nor one that runs as administrator: the shield says that", async () => {
     const tracker = new SetupTracker();
     tracker.update(await healthy());
     expect(tracker.update(await gatherHealth(probes({ appRunning: () => false }))).announce).toBeUndefined();
     const elevated = await gatherHealth(
       probes({ doctor: async () => [check("elevation", "fail", "pid 5 is elevated")] }),
     );
-    expect(tracker.update(elevated).announce).toMatchObject({ step: "launch" });
+    expect(elevated.launch.state).toBe("broken");
+    expect(tracker.update(elevated).announce).toBeUndefined();
   });
   it("says so when the application disappears", async () => {
     const tracker = new SetupTracker();

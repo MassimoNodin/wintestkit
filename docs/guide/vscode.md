@@ -74,14 +74,21 @@ they are doing and why they failed stay in sight. Once you fold or unfold them y
   says **calc isn't running. Start it to run tests.** with **Start calc** as the main button and **Refresh**
   beside it. Without a configured executable there is only **Refresh**.
 
-The shield button on **Launch calc** and **Restart** (or **WinTestKit: Launch App as Administrator**) starts the app as
-administrator, and closes a running copy first. When VS Code isn't administrator, it asks before that: Windows then
-doesn't let WinTestKit read the app's elements, so the Spy, checks and tests won't work on it, and Windows doesn't pass
-on `app.env` and `app.webview_debug_port`. Windows asks for permission, and the tile says **Waiting for permission**.
-While such an app runs, the sidebar says that Windows blocks it, and Restart and Close can't be pressed: close the app
-yourself. When VS Code runs as administrator, every app it starts does too, so there is no shield. A test that needs
-these rights asks for them itself; see [as administrator](running-tests.md#as-administrator). While the app runs, the folded
-tiles leave the shield out.
+The checkbox with the Windows shield on **Launch calc** and **Restart** chooses whether the app starts as administrator.
+While it is on, the tile says **as administrator**. VS Code has to be administrator for that: until then there is only a
+grey shield. Point at it to see the restart icon, and click it to restart VS Code as administrator, after a question. All
+VS Code windows close and open again, running terminals stop, and Windows asks for permission. After the restart the checkbox is on; click **Launch** when you are
+ready. If you choose No in the Windows prompt, VS Code opens again as it was.
+
+The checkbox is remembered for each project, on this PC only. It also counts for tests that you run from the Testing tab and
+that start a fresh copy; runs in a terminal or CI don't read it, and a test that needs these rights asks for them itself
+([as administrator](running-tests.md#as-administrator)). While it is off, an administrator VS Code starts the app with
+normal rights. **WinTestKit: Launch App as Administrator** starts the app as administrator whatever the checkbox says, and
+closes a running copy first. While the app runs, the folded tiles leave the checkbox out.
+
+An app that runs as administrator has the shield after its name. If VS Code isn't administrator, Windows doesn't let
+WinTestKit read or close that app: the shield's tooltip says so, and **Restart** and **Close** are grey. Close the app
+yourself, or restart VS Code as administrator.
 
 While the app starts, the tile that starts it says **Starting…** and what it waits for: **Starting process**,
 **Waiting for app**, then **Waiting for window**. If the launch fails, the reason stays under
@@ -419,6 +426,9 @@ and its fix rather than silently falling back to UI Automation. See [Managed ins
   process row carries a tick, a companion's a link icon; hover the icon to read what it means. An object
   that one of your pages defines carries a small Python logo, and its tooltip names the
   definition, such as `LoginPage.sign_in`.
+- An app that runs as administrator has the Windows shield after its name. If VS Code isn't administrator, Windows doesn't
+  let the Spy read that app: its row starts folded, and opening it, or picking in the app, shows why and a button,
+  **Restart VS Code as administrator**. All other apps work as usual.
 - In a low panel the filter and the number of loaded objects move up beside the toolbar's buttons, which leaves
   the height to the tree.
 - The selected object has one home at a time. While the **Properties** view (in the right sidebar by default) is open, Spy shows only the tree, at full width, and Properties shows the object above its tabs: its name, type and path, **Highlight**, **Defined in pages** (one row per file; click a row to open the definition; in a very large project the first matches show while it still says "Checking your pages…"), the **Suggested locator** with **Copy locator** and **Add to page…**, and a folded **Preview**. When Properties is closed or hidden, Spy shows the same section beside the tree, without the preview and the property tables, and ends it with **Open Properties**; if the view cannot be opened, Spy says so. Switching between the two never reads the object again. A process row has no path, Highlight, definitions or locator; a window row has Highlight and its matching page windows, but no element locator. You can drag the view elsewhere; VS Code remembers its location. If it was showing when you closed the window, it opens again with it, and has an **Open Spy** button until you open the Spy. The **suggested locator** is
@@ -600,10 +610,9 @@ After the first setup, a problem shows as one box at the bottom of Test Target, 
 checklist step would use. Its fix is on the tile it is about: **Install WinTestKit**, **Upgrade WinTestKit**,
 **Update extension** or **Try again** sits under the Python tile, next to what is wrong; clicking the Python
 tile chooses another Python, and clicking the application tile chooses the application again. A problem
-with this machine, the project or elevation has no tile, so its buttons stay in the box. WinTestKit keeps checking what it set up, so the box appears when
+with this machine or the project has no tile, so its buttons stay in the box. WinTestKit keeps checking what it set up, so the box appears when
 a step that worked stops working (the interpreter is deleted, the package is uninstalled or too old, the
-project's files are removed, the application's executable is gone, or the application runs elevated
-while VS Code does not), and when a step WinTestKit cannot work without was skipped. While a box like
+project's files are removed, or the application's executable is gone), and when a step WinTestKit cannot work without was skipped. While a box like
 that is about Python, the package, this machine or the project, the sidebar shows only the interpreter
 tile and the box. A notification names the problem once. A stopped application is not a problem.
 **WinTestKit: Check Setup** looks again on demand.

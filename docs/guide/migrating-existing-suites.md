@@ -501,6 +501,9 @@ def test_export_opens_in_the_other_tool(app, apps):
   such an app raise `ElevationError`, whose message names the process and says to start the runner elevated, instead of timeouts
   and "not found" errors. The returned `App` is then only good for `is_running()`, `wait_for_exit()` and similar process queries.
 
+`elevated=False` starts the application with normal rights, also from an elevated runner. Without `elevated`, it gets the
+runner's rights.
+
 ### WebView2 content
 
 A suite that drives web pages embedded in the application through the browser's debugging port

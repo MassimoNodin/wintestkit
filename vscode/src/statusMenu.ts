@@ -27,7 +27,7 @@ const APP_COMMANDS = {
   companions: "wintestkit.chooseCompanions",
 } as const;
 
-export function statusMenuActions(running: boolean, app?: StatusMenuApp, state?: Pick<ApplicationState, "elevated" | "blocked">): StatusAction[] {
+export function statusMenuActions(running: boolean, app?: StatusMenuApp, state?: Pick<ApplicationState, "blocked">): StatusAction[] {
   const appActions: StatusAction[] = app?.attach
     ? appActionItems(app.name, running, app.launchable, app.companions, state).map((item) => ({
         label: item.label,

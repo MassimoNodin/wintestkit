@@ -117,6 +117,36 @@ def test_refused_pick_reports_its_process(monkeypatch: pytest.MonkeyPatch) -> No
     assert refused == [2]  # nothing is reported once the session stops
 
 
+@pytest.mark.parametrize("scope", [None, lambda pid: pid == 1])
+def test_an_app_out_of_reach_is_reported_when_it_is_clicked(
+    monkeypatch: pytest.MonkeyPatch, scope: Any
+) -> None:
+    front = [5]
+    monkeypatch.setattr(win32, "GetForegroundWindow", lambda: front[0])
+    monkeypatch.setattr(win32, "window_pid", lambda hwnd: hwnd)
+    monkeypatch.setattr(win32, "process_is_out_of_reach", lambda pid: pid != 5)
+    element = FakeElement("Button", "OK")
+    element.process_id = 1
+    monkeypatch.setattr(spy, "from_point", lambda *coords: element)
+    blocked: list[int] = []
+    session = spy.SpySession(
+        lambda el: None, lambda el: None, lambda: None, scope, on_blocked=blocked.append
+    )
+    session._watch_front()
+    assert blocked == []  # the editor
+    # Windows keeps the click from the hooks: the app only comes to the front.
+    front[0] = 1
+    session._watch_front()
+    session._watch_front()
+    assert blocked == [1]
+    front[0] = 2  # another such app: not one to pick from when the Spy shows only the selected one
+    session._watch_front()
+    assert blocked == ([1] if scope else [1, 2])
+    blocked.clear()
+    assert session._element_at(0, 0) is None and blocked == []
+    assert session._element_at(0, 0, True) is None and blocked == [1]
+
+
 def test_invalid_throttle() -> None:
     with pytest.raises(ValueError):
         spy.SpySession(lambda el: None, lambda el: None, lambda: None, throttle_ms=0)

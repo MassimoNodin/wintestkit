@@ -53,15 +53,23 @@ class SpySession:
         color: int = RED,
         thickness: int = 3,
         on_reject: Callable[[int], None] | None = None,
+        on_blocked: Callable[[int], None] | None = None,
     ) -> None:
         """``process_filter`` limits hover and pick to the processes it accepts. A Ctrl+Click in
-        any other process is still swallowed, and its process id goes to ``on_reject``."""
+        any other process is still swallowed, and its process id goes to ``on_reject``.
+
+        ``on_blocked`` gets the process id when someone clicks an application that runs as
+        administrator while this process doesn't. Windows keeps that click from the hooks, so it
+        shows only as that application coming to the front."""
         if throttle_ms <= 0:
             raise ValueError("throttle_ms must be positive")
         self._on_hover = on_hover
         self._on_pick = on_pick
         self._on_cancel = on_cancel
         self._on_reject = on_reject
+        self._on_blocked = on_blocked
+        self._reach: dict[int, bool] = {}
+        self._front = 0
         self._process_filter = process_filter
         self._resolve = resolve
         self._color = color
@@ -193,11 +201,38 @@ class SpySession:
         if self._on_reject is not None:
             self._callback(self._on_reject, process_id)
 
+    def _blocked(self, process_id: int) -> bool:
+        """Whether Windows keeps this process from reading that one."""
+        if self._on_blocked is None or not process_id:
+            return False
+        if process_id not in self._reach:
+            self._reach[process_id] = win32.process_is_out_of_reach(process_id)
+        return self._reach[process_id]
+
+    def _report_blocked(self, process_id: int) -> None:
+        if self._on_blocked is not None:
+            self._callback(self._on_blocked, process_id)
+
+    def _watch_front(self) -> None:
+        """Report an application out of reach that has just come to the front."""
+        if self._on_blocked is None:
+            return
+        front = win32.window_pid(win32.GetForegroundWindow() or 0)
+        if front == self._front:
+            return
+        self._front = front
+        if self._blocked(front) and (self._process_filter is None or self._process_filter(front)):
+            self._report_blocked(front)
+
     def _element_at(self, horizontal: int, vertical: int, pick: bool = False) -> Any:
         element = element_at(
             horizontal, vertical, self._process_filter, self._reject if pick else None
         )
         if element is None:
+            return None
+        if self._blocked(element.process_id):
+            if pick:
+                self._report_blocked(element.process_id)
             return None
         return self._resolve(element, horizontal, vertical, pick) if self._resolve else element
 
@@ -209,6 +244,8 @@ class SpySession:
         try:
             com.ensure_com_initialized()
             overlay = Overlay(self._color, self._thickness)
+            if self._on_blocked is not None:
+                self._front = win32.window_pid(win32.GetForegroundWindow() or 0)
             self._worker_ready.set()
             while not self._stop.is_set():
                 timeout = (
@@ -223,6 +260,7 @@ class SpySession:
                 if kind == "stop":
                     break
                 try:
+                    self._watch_front()
                     if kind == "cancel":
                         self._callback(self._on_cancel)
                     elif kind == "pick":

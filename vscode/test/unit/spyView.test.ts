@@ -1989,6 +1989,33 @@ describe("Spy view bridge", () => {
       );
       fixture.provider.dispose();
     });
+    it("opens the app's row when the click was in an app that runs as administrator", async () => {
+      const fixture = await create(undefined, undefined, undefined, false, true, true);
+      await picking(fixture);
+      const blocked = mocks.notifications.get("spy.blocked")!;
+      const session = latestSession();
+      blocked({ sessionId: "an earlier picker", processId: 9 });
+      expect(mocks.request).not.toHaveBeenCalledWith("spy.stop");
+      mocks.request.mockClear();
+      mocks.request.mockImplementation((method: string) => Promise.resolve(method === "inspect.refresh"
+        ? { nodes: [{ nodeId: "w", hasChildren: false, info: { controlType: "Window", name: "Orders", processId: 9, administrator: "blocked" } }], status: { running: true } } : {}));
+      const reads = () => mocks.request.mock.calls.filter(([method]) => method === "inspect.refresh").length;
+      const opened = () => fixture.sent.filter((message) => message.type === "openBlocked");
+      blocked({ sessionId: session, processId: 9 });
+      await vi.waitFor(() => expect(opened()).toEqual([{ type: "openBlocked", processId: 9 }]));
+      expect(mocks.request).toHaveBeenCalledWith("spy.stop");
+      expect([reads(), mocks.warning.mock.calls.length]).toEqual([1, 0]);
+      expect(fixture.sent.map((message) => message.type).lastIndexOf("roots")).toBeLessThan(fixture.sent.findIndex((message) => message.type === "openBlocked"));
+      fixture.provider.dispose();
+    });
+    it("passes on the button of that row, with the app's name when it isn't the tested one", async () => {
+      const fixture = await create();
+      for (const name of [undefined, "regedit"]) {
+        fixture.receive({ type: "restartAsAdministrator", ...(name ? { name } : {}) });
+        await vi.waitFor(() => expect(mocks.command).toHaveBeenLastCalledWith("wintestkit.restartAsAdministrator", expect.objectContaining({ resourceUri: expect.anything() }), name));
+      }
+      fixture.provider.dispose();
+    });
     it("says when the selected app is not running and keeps the scope if dismissed", async () => {
       const fixture = await create(undefined, undefined, undefined, false, true, true);
       await picking(fixture);
@@ -4086,7 +4113,7 @@ describe("Spy view bridge", () => {
     await Promise.resolve();
     expect(mocks.request).not.toHaveBeenCalledWith("spy.stop");
     fixture.provider.dispose();
-    expect(fixture.notificationDisposals).toHaveLength(7);
+    expect(fixture.notificationDisposals).toHaveLength(8);
   });
   it("reports stale node handles without reloading the tree on its own", async () => {
     mocks.request.mockImplementation((method: string) =>
@@ -5273,34 +5300,16 @@ describe("Spy view bridge", () => {
         failure: expect.objectContaining({ actions: ["refresh", "pickAgain"], nextStep: "Refresh the Spy tree or pick the element again." }),
       })));
     });
-    it.each([
-      [{ type: "ElevationError" }, /^Demo runs as administrator and VS Code doesn't/, /^Start VS Code as administrator, or close Demo/],
-      [undefined, /^Could not load the Spy tree\.$/, /^Try again or open Details\.$/],
-    ])("says why the tree can't be read: %j", async (data, title, nextStep) => {
+    it("says when the tree can't be read", async () => {
       mocks.request.mockImplementation((method: string) => method === "inspect.roots" || method === "inspect.refresh"
-        ? Promise.reject(new RpcError(-32603, "refused", data)) : Promise.resolve(undefined));
+        ? Promise.reject(new RpcError(-32603, "refused")) : Promise.resolve(undefined));
       const fixture = await create();
       fixture.receive({ type: "refresh" });
       await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({
-        type: "error", failure: expect.objectContaining({ message: "refused", title: expect.stringMatching(title), nextStep: expect.stringMatching(nextStep), actions: ["retry", "details"] }),
+        type: "error", failure: expect.objectContaining({
+          message: "refused", title: "Could not load the Spy tree.", nextStep: "Try again or open Details.", actions: ["retry", "details"],
+        }),
       })));
-    });
-    it("reads the tree again once the app that ran as administrator is gone, and only then", async () => {
-      let data: unknown = { type: "ElevationError" };
-      mocks.request.mockImplementation((method: string) => method === "inspect.roots" || method === "inspect.refresh"
-        ? Promise.reject(new RpcError(-32603, "refused", data)) : Promise.resolve(undefined));
-      const reads = () => mocks.request.mock.calls.filter(([method]) => method === "inspect.roots" || method === "inspect.refresh").length;
-      const fixture = await create();
-      fixture.receive({ type: "refresh" });
-      await vi.waitFor(() => expect(fixture.sent).toContainEqual(expect.objectContaining({ failure: expect.objectContaining({ title: expect.stringMatching(/runs as administrator/) }) })));
-      const before = reads();
-      data = undefined;
-      await fixture.provider.appUnblocked({ root: { fsPath: "C:/demo", toString: () => "demo" }, name: "demo" } as never);
-      expect(reads()).toBeGreaterThan(before);
-      // It failed for another reason this time, which the app's rights don't change.
-      const after = reads();
-      await fixture.provider.appUnblocked({ root: { fsPath: "C:/demo", toString: () => "demo" }, name: "demo" } as never);
-      expect(reads()).toBe(after);
     });
     it("explains a failed process or window capture instead of showing nothing", async () => {
       mocks.request.mockImplementation((method: string) =>

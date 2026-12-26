@@ -143,7 +143,7 @@ def test_launcher_uses_fixed_arguments_without_token_or_inherited_handles(
     "mismatch", ["user", "integrity", "session", "identity", "wpf", "runtime", "architecture"]
 )
 def test_probe_facts_reject_unsafe_targets(monkeypatch: pytest.MonkeyPatch, mismatch: str) -> None:
-    monkeypatch.setattr(probe, "current_security", lambda: ("sid", "medium", 1))
+    monkeypatch.setattr(probe, "current_security", lambda: ("sid", "S-1-16-8192", 1))
     monkeypatch.setattr(probe, "controller_supported", lambda: True)
     values: dict[str, Any] = {
         "identity": IDENTITY,
@@ -153,11 +153,11 @@ def test_probe_facts_reject_unsafe_targets(monkeypatch: pytest.MonkeyPatch, mism
         "wpf_loaded": True,
         "session_id": 1,
         "user_sid": "sid",
-        "integrity": "medium",
+        "integrity": "S-1-16-8192",
     }
     changes = {
         "user": ("user_sid", "other"),
-        "integrity": ("integrity", "high"),
+        "integrity": ("integrity", "S-1-16-12288"),
         "session": ("session_id", 2),
         "identity": ("identity", ProcessIdentity(42, "2026-10-29T00:00:01Z")),
         "wpf": ("wpf_loaded", False),
@@ -168,6 +168,22 @@ def test_probe_facts_reject_unsafe_targets(monkeypatch: pytest.MonkeyPatch, mism
     values[key] = value
     with pytest.raises(InspectorUnavailableError):
         sessions._validate_facts(ProcessFacts(**values), IDENTITY)
+
+
+def test_a_controller_with_more_rights_may_inspect_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(probe, "current_security", lambda: ("sid", "S-1-16-12288", 1))
+    monkeypatch.setattr(probe, "controller_supported", lambda: True)
+    facts = ProcessFacts(
+        identity=IDENTITY,
+        executable="app.exe",
+        architecture="x64",
+        runtime="net10",
+        wpf_loaded=True,
+        session_id=1,
+        user_sid="sid",
+        integrity="S-1-16-8192",
+    )
+    sessions._validate_facts(facts, IDENTITY)
 
 
 @pytest.mark.parametrize("result", [1260, 577, 0xC0000428])

@@ -72,6 +72,10 @@ describe("debug profile", () => {
       ],
     });
   });
+  it("tells the run how to start the app", () => {
+    expect(debugConfiguration("C:/demo", "python.exe", "tcp://127.0.0.1:10", [], { env: { WTK_APP_ELEVATED: "1" } }).env)
+      .toMatchObject({ WTK_APP_ELEVATED: "1", PYTHONUNBUFFERED: "1" });
+  });
   it("passes the run settings a normal run uses, after the debug defaults", async () => {
     mocks.start.mockResolvedValue(true);
     await runDebugSession(

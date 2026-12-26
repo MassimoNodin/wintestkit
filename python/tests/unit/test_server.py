@@ -121,24 +121,19 @@ def test_app_status_says_whether_windows_blocks_the_app(
     assert (status["elevated"], status["appElevated"]) == (server_elevated, app_elevated)
 
 
-@pytest.mark.parametrize("server_elevated", [False, True])
-def test_app_launch_as_administrator(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_elevated: bool
+@pytest.mark.parametrize("elevated", [True, False, None])
+def test_app_launch_passes_on_the_rights_the_app_should_have(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, elevated: bool | None
 ) -> None:
     from wintestkit.app import App
 
     server, output, _ = make_server(tmp_path, monkeypatch)
-    (tmp_path / "pyproject.toml").write_text(
-        "[tool.wintestkit.app]\nprocess = 'Demo.exe'\nwebview_debug_port = 9223\n"
-        "[tool.wintestkit.app.env]\nMODE = 'test'\n",
-        encoding="utf-8",
-    )
     request(server, output, "initialize", {"root": str(tmp_path)})
     server.app = None
-    seen: list[tuple[Any, bool]] = []
+    seen: list[bool | None] = []
 
-    def launch(config: Any, progress: Any = None, elevated: bool = False) -> FakeApp:
-        seen.append((config.app, elevated))
+    def launch(config: Any, progress: Any = None, elevated: bool | None = None) -> FakeApp:
+        seen.append(elevated)
         return FakeApp([])
 
     def not_running(**kwargs: Any) -> None:
@@ -146,14 +141,37 @@ def test_app_launch_as_administrator(
 
     monkeypatch.setattr("wintestkit.pytest_plugin.launch_app", launch)
     monkeypatch.setattr(App, "attach", staticmethod(not_running))
+    params = {} if elevated is None else {"elevated": elevated}
+    assert "result" in request(server, output, "app.launch", params)
+    assert seen == [elevated]
+
+
+@pytest.mark.parametrize("server_elevated", [False, True])
+def test_the_spy_lists_an_administrator_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, server_elevated: bool
+) -> None:
+    from wintestkit.errors import ElevationError
+    from wintestkit.uia import element
+
+    server, output, _ = make_server(tmp_path, monkeypatch)
+    request(server, output, "initialize", {"root": str(tmp_path)})
+    app: Any = server.app
+    [window] = app.windows
+
+    def refused() -> list[Any]:
+        raise ElevationError("Demo runs as administrator")
+
+    if not server_elevated:
+        monkeypatch.setattr(app, "top_level_windows", refused)
     monkeypatch.setattr(win32, "current_process_is_elevated", lambda: server_elevated)
-    assert "result" in request(server, output, "app.launch", {"elevated": True})
-    [(settings, elevated)] = seen
-    assert elevated
-    # A start through the permission prompt can't have environment variables, so it goes without.
-    assert (dict(settings.env), settings.webview_debug_port) == (
-        ({"MODE": "test"}, 9223) if server_elevated else ({}, None)
-    )
+    monkeypatch.setattr(win32, "process_is_elevated", lambda pid: True)
+    monkeypatch.setattr(win32, "top_level_windows", lambda pids=None, **_: [100])
+    monkeypatch.setattr(element, "from_handle", lambda hwnd: window)
+    refreshed = request(server, output, "inspect.refresh")["result"]
+    assert refreshed["status"]["running"] is True
+    [node] = refreshed["nodes"]
+    assert node["info"]["name"] == "Demo"
+    assert node["info"]["administrator"] == ("readable" if server_elevated else "blocked")
 
 
 def test_app_launch_with_close_existing_replaces_a_running_copy(
@@ -1040,6 +1058,7 @@ def test_picker_scope_follows_the_spy_tree(tmp_path: Path, monkeypatch: pytest.M
             self, hover: Any, pick: Any, cancel: Any, process_filter: Any, **kwargs: Any
         ) -> None:
             self.process_filter, self.on_reject = process_filter, kwargs.get("on_reject")
+            self.on_blocked = kwargs.get("on_blocked")
             sessions.append(self)
 
         def start(self) -> None:
@@ -1056,6 +1075,9 @@ def test_picker_scope_follows_the_spy_tree(tmp_path: Path, monkeypatch: pytest.M
         assert request(server, output, "spy.stop")["result"] is None
         return sessions[-1]
 
+    monkeypatch.setattr(win32, "current_process_is_elevated", lambda: True)
+    assert start({}).on_blocked is None  # nothing is out of an administrator's reach
+    monkeypatch.setattr(win32, "current_process_is_elevated", lambda: False)
     legacy = start({})  # an editor that does not send the scope: the running app only
     assert legacy.process_filter(1) and not legacy.process_filter(7)
     assert legacy.on_reject is None
@@ -1079,7 +1101,14 @@ def test_picker_scope_follows_the_spy_tree(tmp_path: Path, monkeypatch: pytest.M
     }
     output.seek(0)
     output.truncate()
+    only_app.on_blocked(1)
+    [message] = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert message["method"] == "spy.blocked"
+    assert message["params"] == {"sessionId": "s1", "processId": 1}
+    output.seek(0)
+    output.truncate()
     assert request(server, output, "spy.stop")["result"] is None
+    only_app.on_blocked(1)
     only_app.on_reject(7)  # a click that arrives after the picker stopped is not reported
     assert output.getvalue() == b""
 

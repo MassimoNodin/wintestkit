@@ -1,5 +1,6 @@
 import { friendlyApp } from "../appName";
 import { effectiveRunMode, onDidChangeRunMode, setRunMode } from "../testing/runMode";
+import { administratorChosen, onDidChangeAdministrator } from "../setup/administrator";
 import { readFile } from "node:fs/promises";
 import * as path from "node:path";
 import * as vscode from "vscode";
@@ -16,7 +17,7 @@ import { TOUR_ACTIONS, type TourAction } from "../setup/tour";
 import type { AppProcessesResult } from "../protocol/generated";
 import type { Project, ServerManager } from "../server/serverManager";
 import type { ApplicationState, StatusBar } from "../statusBar";
-import { executableIcon } from "./appIcon";
+import { ADMINISTRATOR_SHIELD, executableIcon } from "./appIcon";
 import { openConfigurationProblem, readConfiguration, writeLocalSettings } from "./files";
 import { companionList, userCompanionsSetting } from "./companions";
 import { chooseCompanions, pickRunningApplication } from "./runningApps";
@@ -44,6 +45,7 @@ const TILES = new Set<string>([
   "interpreter",
   "launch",
   "launchElevated",
+  "administrator",
   "restart",
   "close",
   "refresh",
@@ -117,6 +119,7 @@ export class TestAppView implements vscode.Disposable {
         this.refresh();
       }),
       onDidChangeRunMode(() => this.refresh()),
+      onDidChangeAdministrator(() => this.refresh()),
       status.onDidChangeApplication(() => this.refresh()),
       vscode.window.onDidChangeActiveTextEditor(() => this.refresh()),
     ];
@@ -248,6 +251,8 @@ export class TestAppView implements vscode.Disposable {
         trusted,
         config: { ...config, launch: effectiveRunMode(project.root, config.launch) },
         state,
+        administrator: administratorChosen(project.root),
+        shieldIcon: this.icon(ADMINISTRATOR_SHIELD),
         icon: source ? this.icon(source) : undefined,
         companionIcons: this.companionIcons(config, state),
         lastRun: this.shownLastRun(project),
@@ -455,6 +460,8 @@ export class TestAppView implements vscode.Disposable {
             "wintestkit.launchAppAsAdministrator",
             target,
           ));
+        case "administrator":
+          return void (await vscode.commands.executeCommand("wintestkit.toggleAdministrator", target));
         case "restart":
           return void (await vscode.commands.executeCommand(
             "wintestkit.restartApp",

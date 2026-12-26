@@ -61,7 +61,7 @@
     node.setAttribute(
       "aria-label",
       (spec.overline ? spec.overline + ", " : "") + spec.title + (spec.subtitle ? ", " + spec.subtitle : "") +
-        (spec.sessions ? ", " + spec.sessions.label : ""),
+        (spec.sessions ? ", " + spec.sessions.label : "") + (spec.shield ? ", " + spec.shield : ""),
     );
 
     const icon = el("span", "tile-icon");
@@ -85,7 +85,13 @@
     }
     const text = el("span", "tile-text");
     if (spec.overline) text.append(el("span", "tile-overline", spec.overline));
-    text.append(el("span", "tile-title", spec.title));
+    const title = el("span", "tile-title", spec.title);
+    if (spec.shield) {
+      const mark = shield();
+      mark.title = spec.shield;
+      title.append(mark);
+    }
+    text.append(title);
     if (spec.subtitle) {
       const subtitle = el("span", "tile-subtitle", spec.subtitle);
       if (spec.subtitleTone) subtitle.dataset.tone = spec.subtitleTone;
@@ -239,6 +245,38 @@
     }
     return list;
   };
+  let shieldIcon;
+  /** The shield Windows shows for administrator rights. */
+  const shield = () => {
+    if (!IMAGE_ICON.test(shieldIcon ?? "")) return codicon("shield administrator-shield");
+    const image = el("img", "administrator-shield");
+    image.alt = "";
+    image.src = shieldIcon;
+    return image;
+  };
+  const checkbox = (on) => {
+    const box = el("span", "administrator-box");
+    if (on) box.append(codicon("check"));
+    return box;
+  };
+  /**
+   * Whether Launch or Restart starts the app as administrator: one area to press. While VS Code isn't one, there is
+   * nothing to tick: a press offers to restart VS Code, and pointing at the grey shield shows the restart icon.
+   */
+  const administratorToggle = (spec, className, ...before) => {
+    const toggle = el("button", className + " administrator-toggle");
+    toggle.dataset.area = "administrator";
+    toggle.title = spec.tooltip;
+    if (spec.available) {
+      toggle.setAttribute("role", "checkbox");
+      toggle.setAttribute("aria-checked", String(spec.on));
+    }
+    toggle.setAttribute("aria-label", spec.tooltip);
+    toggle.dataset.available = String(spec.available);
+    toggle.append(...(spec.available ? before : [codicon("debug-restart administrator-restart")]), shield());
+    toggle.addEventListener("click", () => press("administrator"));
+    return toggle;
+  };
   const tileGroup = (spec) => {
     const group = el("div", "tile-group");
     if (spec.alert) group.dataset.state = "error";
@@ -257,14 +295,9 @@
       menu.append(codicon("menu"));
       menu.addEventListener("click", () => press(spec.menu.open));
       row.append(menu);
-    } else if (spec.side) {
-      row.classList.add("has-menu");
-      const side = el("button", "tile-menu");
-      side.title = spec.side.tooltip;
-      side.setAttribute("aria-label", spec.side.tooltip);
-      side.append(codicon(spec.side.codicon));
-      side.addEventListener("click", () => press(spec.side.id));
-      row.append(side);
+    } else if (spec.administrator) {
+      row.classList.add("has-administrator");
+      row.append(administratorToggle(spec.administrator, "tile-menu", checkbox(spec.administrator.on)));
     }
     if (spec.strip) group.append(strip(spec.strip));
     if (spec.companions?.length) group.append(companions(spec.companions));
@@ -316,6 +349,11 @@
       [app.title + (state ? " (" + state + ")" : ""), app.tooltip].filter(Boolean).join("\n"));
     if (app.tone) name.dataset.tone = app.tone;
     name.append(tileIcon(app), el("span", "folded-name", app.title));
+    if (app.shield) {
+      const mark = shield();
+      mark.title = app.shield;
+      name.append(mark);
+    }
     if (state) {
       const note = el("span", "folded-state", state);
       if (!busy && app.subtitleTone) note.dataset.tone = app.subtitleTone;
@@ -344,11 +382,7 @@
       action.append(tileIcon(spec));
       head.append(action);
       // Beside Restart and Close it would leave no room for the application's name.
-      if (spec.side && actions.length === 1) {
-        const side = foldedButton("folded-action", {}, spec.side.id, spec.side.tooltip, spec.side.tooltip);
-        side.append(codicon(spec.side.codicon));
-        head.append(side);
-      }
+      if (spec.administrator && actions.length === 1) head.append(administratorToggle(spec.administrator, "folded-action"));
     }
 
     const parts = el("div", "folded-parts");
@@ -741,6 +775,7 @@
     const text = JSON.stringify(model);
     if (text === shownModel) return;
     shownModel = text;
+    shieldIcon = model.shieldIcon;
     render();
   });
   vscode.postMessage({ type: "ready" });
