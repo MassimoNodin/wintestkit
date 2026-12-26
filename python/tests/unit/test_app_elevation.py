@@ -302,9 +302,11 @@ def test_the_launch_is_elevated_when_asked(monkeypatch: pytest.MonkeyPatch, tmp_
 def test_only_a_process_that_exists_can_be_out_of_reach(monkeypatch: pytest.MonkeyPatch) -> None:
     ended, system = 0xFFFFFFF0, 4  # Windows lets nobody open its own process
     monkeypatch.setattr(win32, "current_process_is_elevated", lambda: False)
-    assert [win32.process_is_out_of_reach(pid) for pid in (ended, os.getpid())] == [False, False]
+    assert win32.process_is_out_of_reach(ended) is False
     monkeypatch.setattr(win32, "process_is_elevated", lambda pid: None)
     assert [win32.process_is_out_of_reach(pid) for pid in (ended, system)] == [False, True]
+    monkeypatch.setattr(win32, "process_is_elevated", lambda pid: False)
+    assert not win32.process_is_out_of_reach(system)
     monkeypatch.setattr(win32, "process_is_elevated", lambda pid: True)
     assert win32.process_is_out_of_reach(system)
     monkeypatch.setattr(win32, "current_process_is_elevated", lambda: True)
