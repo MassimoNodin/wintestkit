@@ -97,15 +97,16 @@ describe("wrappers that hold one thing", () => {
 
 describe("the parents of a row", () => {
   const lit = (document: Document) => [...document.querySelectorAll(".on-path")].map((row) => (row as HTMLElement).dataset.nodeId);
-  it("light up for the selected row, and for the row pointed at", async () => {
+  it("light up for the selected row, and not for a row pointed at", async () => {
     const { dom, document, row } = openChain();
     (row("save").querySelector(".label") as HTMLElement).click();
     await Promise.resolve();
     expect(lit(document)).toEqual(["process:7", "w", "grid", "border", "dock", "save"]);
     row("w").dispatchEvent(new dom.window.MouseEvent("mouseover", { bubbles: true }));
+    expect(lit(document)).toEqual(["process:7", "w", "grid", "border", "dock", "save"]);
+    (row("w").querySelector(".label") as HTMLElement).click();
+    await Promise.resolve();
     expect(lit(document)).toEqual(["process:7", "w"]);
-    document.getElementById("tree")!.dispatchEvent(new dom.window.MouseEvent("mouseleave"));
-    expect(lit(document)).toContain("save");
   });
   it("keep only the process at the top in the Spy", () => {
     const { dom, document } = openChain();

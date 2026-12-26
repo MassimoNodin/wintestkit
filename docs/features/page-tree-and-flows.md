@@ -12,8 +12,8 @@ right now.
 - **Check a whole page.** **Check all** looks for every element and says how many are missing.
 - **Skip the clicking.** Run a flow to bring the application to the page you want to work on.
 
-Rows that hold others are bold. Select or point at an element and the names of its page and folder turn blue. While you
-scroll, they stay at the top: choose one to go back to it.
+Rows that hold others are bold. Select an element and the names of its page and folder turn blue. While you scroll, they
+stay at the top: choose one to go back to it.
 
 ## How to see which pages are open
 

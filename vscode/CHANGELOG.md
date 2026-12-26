@@ -7,7 +7,7 @@ Unreleased changes must be moved to a dated candidate section before a release c
 
 ## [Unreleased]
 
-- **Page Tree, Flows and Spy, clearer levels:** the dotted lines are gone. Each level is indented further, by the same amount in all three, rows that hold others are bold and, except in light themes, the rest are softer. The parents of the row you point at or select turn blue, up to the top. While you scroll the Page Tree or Flows, up to three parents of the first row in view stay at the top. In the Spy, the name of the process does. Choosing one goes back to it.
+- **Page Tree, Flows and Spy, clearer levels:** the dotted lines are gone. Each level is indented further, by the same amount in all three, rows that hold others are bold and, except in light themes, the rest are softer. The parents of the row you select turn blue, up to the top. While you scroll the Page Tree or Flows, up to three parents of the first row in view stay at the top. In the Spy, the name of the process does. Choosing one goes back to it.
 - **Spy, fewer rows:** a panel or border without a name that only holds one thing shares its row, as in `Grid › Border › WPFObject("DockPanel", "")`. Click a name in it to select that wrapper; it then gets a row of its own. In the dark high contrast theme the selected row is outlined; before, its text was hard to read on a pale fill.
 - **Find in Spy:** it also works when the Spy hasn't been opened yet in that VS Code window, and so does a **Ctrl+Click** on a page box. Before, it waited 15 seconds and said it couldn't find the element.
 - **Spy, high contrast:** buttons stay readable while you point at them. Before, the dark theme showed white text on a pale fill.

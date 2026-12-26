@@ -1,6 +1,6 @@
 /**
  * What the Page Tree, Flows and the Spy's object tree share: the names of a row's parents light up
- * while the row is pointed at or selected, and the parents of the first row in view stay at the top
+ * while the row is selected, and the parents of the first row in view stay at the top
  * while the tree scrolls: up to three in the Page Tree and Flows, only the process in the Spy. It only reads the rows, so each tree keeps drawing them its own way.
  */
 (function () {
@@ -23,30 +23,15 @@
   const shown = (row) => !!row && row.getClientRects().length > 0;
 
   let lit = [];
-  const light = (row) => {
+  const lightSelected = () => {
     for (const other of lit) other.classList.remove("on-path");
     lit = [];
-    for (let item = row?.closest(kind.item); item && tree.contains(item); item = parentOf(item)) {
+    for (let item = tree.querySelector(kind.selected)?.closest(kind.item); item; item = parentOf(item)) {
       const own = rowOf(item);
       if (own) lit.push(own);
     }
     for (const own of lit) own.classList.add("on-path");
   };
-  let pointed;
-  const lightCurrent = () => {
-    if (!pointed?.isConnected) pointed = undefined;
-    light(pointed || tree.querySelector(kind.selected));
-  };
-  tree.addEventListener("mouseover", (event) => {
-    const row = event.target instanceof Element ? event.target.closest(kind.row) : null;
-    if (!row || row === pointed || parents.contains(row)) return;
-    pointed = row;
-    lightCurrent();
-  });
-  tree.addEventListener("mouseleave", () => {
-    pointed = undefined;
-    lightCurrent();
-  });
 
   // A copy for the eyes only: the rows themselves stay in the tree for the keyboard and screen readers.
   const parents = document.createElement("div");
@@ -138,10 +123,10 @@
   if (typeof ResizeObserver === "function") new ResizeObserver(fit).observe(scroller);
   new MutationObserver((records) => {
     if (records.every((record) => parents.contains(record.target) || [...record.addedNodes, ...record.removedNodes].includes(parents))) return;
-    lightCurrent();
+    lightSelected();
     pinned = [];
     keepParents();
   }).observe(tree, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["aria-selected", "aria-expanded", "hidden"] });
   fit();
-  lightCurrent();
+  lightSelected();
 })();
