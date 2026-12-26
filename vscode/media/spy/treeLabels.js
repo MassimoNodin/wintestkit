@@ -125,6 +125,12 @@
     Process:"gear", Window:"window", Button:"symbol-method", CheckBox:"checklist", RadioButton:"circle-large-outline", ComboBox:"list-selection", ListBox:"list-unordered", List:"list-unordered", ListItem:"symbol-field", ListBoxItem:"symbol-field", TextBox:"edit", Edit:"edit", Text:"text-size", TextBlock:"text-size", DataGrid:"table", Tree:"list-tree", TreeItem:"symbol-field", Menu:"list-unordered", MenuBar:"layout-menubar", MenuItem:"list-flat", Tab:"layout-panel", TabItem:"file", Pane:"layout", Group:"symbol-namespace", Border:"layout", StackPanel:"layout", Grid:"layout", DockPanel:"layout", Canvas:"layout", ContentPresenter:"layout", ScrollViewer:"layout", Image:"file-media", Hyperlink:"link", ScrollBar:"arrow-swap", Slider:"settings", ProgressBar:"loading", ToolBar:"layout-menubar", StatusBar:"ellipsis", TitleBar:"layout-menubar", Header:"layout-menubar", Document:"file-text", Custom:"symbol-misc", Calendar:"calendar", Spinner:"arrow-swap", ToolTip:"comment", Thumb:"grabber", DataItem:"list-flat", SplitButton:"symbol-method", HeaderItem:"symbol-field", Table:"table", Separator:"dash", SemanticZoom:"zoom-in", AppBar:"layout-menubar", Form:"window", Label:"text-size", GroupBox:"symbol-namespace", TabControl:"layout-panel", TabPage:"file", DataGridView:"table", MenuStrip:"layout-menubar", ToolStrip:"layout-menubar", StatusStrip:"ellipsis", ToolStripMenuItem:"list-flat", ToolStripButton:"symbol-method", ToolStripLabel:"text-size", ToolStripTextBox:"edit", ToolStripComboBox:"list-selection", ToolStripSeparator:"dash", Panel:"layout", FlowLayoutPanel:"layout", TableLayoutPanel:"layout", SplitContainer:"layout", UserControl:"layout", ListView:"list-unordered", TreeView:"list-tree", PictureBox:"file-media", RichTextBox:"edit", MaskedTextBox:"edit", NumericUpDown:"arrow-swap", DateTimePicker:"calendar", TrackBar:"settings", LinkLabel:"link"
   };
   const iconFor = (type, clrType) => icons[(["Custom", "Pane", "Group"].includes(type) && icons[clrType]) ? clrType : type] || "symbol-object";
+  // A panel, border or presenter without a name of its own: it only holds what is in it.
+  const isWrapper = (node) => {
+    if (["Window", "WindowNode"].includes(kind(node)) || node.info.controlType === "Process") return false;
+    if (xName(node) || node.info.automationId || node.info.name || wpfText(node)) return false;
+    return iconFor(node.info.controlType, shortType(node)) === "layout" || /(Panel|Presenter|Decorator|Viewbox)$/.test(shortType(node));
+  };
   const badgeFor = (node, topLevel) => node.source === "winforms" || node.info.frameworkId === "WinForms" || node.info.frameworkId === "WinForm" ? "WinForms" : node.source === "wpf" ? "WPF" : node.info.frameworkId === "WPF" || (topLevel && (node.info.className || "").startsWith("HwndWrapper")) ? "WPF" : node.info.frameworkId === "Win32" || ((topLevel || node.info.controlType === "Window") && node.info.frameworkId !== "WPF" && !(node.info.className || "").startsWith("HwndWrapper")) ? "Win32" : "UIA";
   // Move only far enough to reveal the rightmost requested label. A label wider than
   // the viewport is aligned at its start, so its beginning remains readable.
@@ -136,7 +142,7 @@
     return Math.max(scrollLeft, Math.min(right - clientWidth, widestStart));
   };
   const formatAdapter = (index) => formatStep("WinFormsObject", ["WinFormsAdapter", "", index]);
-  const api = { formatAdapter, labelsFor, legacyLabel, legacyProcessLabel, kind, pasteable, processLabel, copyAsCode, pythonString, iconFor, badgeFor, scrollForLabels };
+  const api = { formatAdapter, labelsFor, legacyLabel, legacyProcessLabel, kind, pasteable, processLabel, copyAsCode, pythonString, iconFor, isWrapper, shortType, badgeFor, scrollForLabels };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.WtkTreeLabels = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

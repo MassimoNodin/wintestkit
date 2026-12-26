@@ -457,9 +457,10 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     if (this.tutorialActive()) this.extrasActive = true;
     const assets = vscode.Uri.joinPath(this.extensionUri, "media", "spy");
     const icons = vscode.Uri.joinPath(this.extensionUri, "media", "codicons");
+    const shared = vscode.Uri.joinPath(this.extensionUri, "media", "tree");
     view.webview.options = {
       enableScripts: true,
-      localResourceRoots: [assets, icons],
+      localResourceRoots: [assets, icons, shared],
     };
     const nonce = randomBytes(24).toString("hex");
     let html = await readFile(
@@ -474,6 +475,8 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
         .asWebviewUri(vscode.Uri.joinPath(assets, "spy.css"))
         .toString(),
       treeLabelsJs: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "treeLabels.js")).toString(),
+      treeCss: view.webview.asWebviewUri(vscode.Uri.joinPath(shared, "tree.css")).toString(),
+      treeJs: view.webview.asWebviewUri(vscode.Uri.joinPath(shared, "tree.js")).toString(),
       actionsJs: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "actions.js")).toString(),
       js: view.webview
         .asWebviewUri(vscode.Uri.joinPath(assets, "spy.js"))
@@ -529,13 +532,16 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.postPropertiesVisibility();
     const assets = vscode.Uri.joinPath(this.extensionUri, "media", "spy");
     const icons = vscode.Uri.joinPath(this.extensionUri, "media", "codicons");
-    view.webview.options = { enableScripts: true, localResourceRoots: [assets, icons] };
+    const shared = vscode.Uri.joinPath(this.extensionUri, "media", "tree");
+    view.webview.options = { enableScripts: true, localResourceRoots: [assets, icons, shared] };
     const nonce = randomBytes(24).toString("hex");
     let html = await readFile(vscode.Uri.joinPath(assets, "spy.html").fsPath, "utf8");
     for (const [name, value] of Object.entries({
       viewClass: "properties-view", cspSource: view.webview.cspSource, nonce,
       css: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "spy.css")).toString(),
       treeLabelsJs: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "treeLabels.js")).toString(),
+      treeCss: view.webview.asWebviewUri(vscode.Uri.joinPath(shared, "tree.css")).toString(),
+      treeJs: view.webview.asWebviewUri(vscode.Uri.joinPath(shared, "tree.js")).toString(),
       actionsJs: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "actions.js")).toString(),
       js: view.webview.asWebviewUri(vscode.Uri.joinPath(assets, "spy.js")).toString(),
       icons: view.webview.asWebviewUri(vscode.Uri.joinPath(icons, "codicon.css")).toString(),

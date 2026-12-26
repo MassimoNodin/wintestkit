@@ -39,6 +39,11 @@ custom-drawn control, its live picture, and the value of its `Stage`.*
 
 Only what the app has created so far can be found. If a screen hasn't been open yet, open it first.
 
+## How to select a panel that shares a row
+
+A panel or border without a name that only holds one thing shares its row, as in `Grid › Border › WPFObject("DockPanel", "")`.
+Click `Grid` or `Border` in it to select that one. It then gets a row of its own.
+
 ## How to read a value for a check
 
 1. Select the control and search its **Properties**, for example for `Stage`.

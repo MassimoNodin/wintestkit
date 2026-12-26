@@ -1856,7 +1856,7 @@ describe("Spy view bridge", () => {
     expect(fixture.sent).toContainEqual({ type: "roots", nodes: [] });
     fixture.provider.dispose();
   });
-  it("places the other-apps toggle after collapse and keeps the tree guides on the last child", async () => {
+  it("places the other-apps toggle after collapse and draws no lines in the tree", async () => {
     const fixture = await create();
     const html = fixture.view.webview.html;
     expect(html).toMatch(/id="pick"[\s\S]*id="refresh"[\s\S]*id="collapse"/);
@@ -1868,12 +1868,9 @@ describe("Spy view bridge", () => {
     expect(html).toMatch(/id="page-boxes-color"[\s\S]*?\/>\s*<\/span>\s*<button\s+id="other-apps"[\s\S]*?<span>Other apps<\/span>/);
     expect(html).not.toContain("Show Only Selected App");
     const css = readFileSync("media/spy/spy.css", "utf8");
-    expect(css).not.toMatch(/#tree ul\s*\{[^}]*border-left/);
-    expect(css).toMatch(
-      /#tree ul > li:last-child::after,\s*#tree ul > li\.last-branch::after\s*\{[^}]*height:\s*14px/,
-    );
+    expect(css).not.toMatch(/#tree ul[^{]*::(before|after)/);
+    expect(css).toMatch(/#tree ul\s*\{[^}]*margin-left:\s*var\(--tree-indent, 22px\)/);
     const script = readFileSync("media/spy/spy.js", "utf8");
-    expect(script).toContain("last-branch");
     expect(script).toContain('post("showOtherApps"');
     expect(script).toContain("vscode.getState()");
     fixture.provider.dispose();

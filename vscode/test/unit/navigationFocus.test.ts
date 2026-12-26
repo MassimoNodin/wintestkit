@@ -5,7 +5,7 @@ import {
   reduceNavigation,
   type NavNode,
 } from "../../src/views/navigationModel";
-import { renderBody } from "../../src/views/navigationDocument";
+import { NAVIGATION_STYLE, renderBody } from "../../src/views/navigationDocument";
 import { sidebarDocument } from "../../src/views/sidebarDocument";
 
 /** The sidebar page around the Pages & Flows part, as the extension builds it. */
@@ -20,6 +20,8 @@ function navigationDocument(options: {
     ...options,
     stylesHref: "setup.css",
     scriptHref: "setup.js",
+    treeStylesHref: "tree.css",
+    treeScriptHref: "tree.js",
   });
 }
 
@@ -623,29 +625,12 @@ describe("leaf rows under a page", () => {
     expect(html).toMatch(/class="item page-item entry leaf"[^>]*data-id="other"/);
     expect(html).toMatch(/class="item page-item entry"[^>]*data-id="parent"/);
   });
-  it("narrows the chevron gap only for nested leaves, not for root rows", () => {
-    const css = /<style[^>]*>([\s\S]*?)<\/style>/.exec(
-      navigationDocument({
-        cspSource: "csp",
-        nonce: "n",
-        iconsHref: "codicon.css",
-        section: "pages",
-        treeHtml: "",
-      }),
-    )?.[1];
-    expect(css).toContain(
-      ".page-item .group > .item.leaf > .line > .spacer { width: 0; }",
-    );
-    expect(css).toContain(
-      ".page-item .group > .item.leaf::before { width: 15px; }",
-    );
-    expect(css).not.toMatch(/#tree > \.page-item[^{]*\.spacer/);
-    // The indent lives on the line, so the highlight covers it; padding on the row itself would
-    // start the highlight further right than other rows do.
-    expect(css).toContain(
-      ".page-item .group > .item.leaf > .line { padding-left: 16px; }",
-    );
-    expect(css).not.toMatch(/\.item\.leaf\s*\{[^}]*padding/);
+  it("shows the hierarchy with the indent and the type, not with lines", () => {
+    expect(NAVIGATION_STYLE).toContain(".group { margin-left: var(--tree-indent, 22px); }");
+    expect(NAVIGATION_STYLE).toContain(".item:not(.leaf) > .line > .label { font-weight: 600; }");
+    expect(NAVIGATION_STYLE).not.toContain("tree-indentGuidesStroke");
+    // A row without children keeps the chevron's place, so the icons of one level line up.
+    expect(NAVIGATION_STYLE).not.toMatch(/\.leaf[^{]*\{[^}]*(padding|width)/);
   });
 });
 

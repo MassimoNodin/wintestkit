@@ -28,6 +28,8 @@ const page = {
   iconsHref: "https://icons/codicon.css",
   stylesHref: "https://media/setup.css",
   scriptHref: "https://media/setup.js",
+  treeStylesHref: "https://media/tree.css",
+  treeScriptHref: "https://media/tree.js",
   section: "pages" as const,
   treeHtml: "<div>$&</div>",
 };
@@ -136,6 +138,7 @@ describe("sidebar view", () => {
     expect(webview.options.localResourceRoots?.map((uri) => uri.fsPath)).toEqual([
       "C:/ext/media/setup",
       "C:/ext/media/codicons",
+      "C:/ext/media/tree",
     ]);
     expect(webview.html).toContain('data-section="flows" aria-selected="true"');
     expect(webview.html).toContain("<i>rows</i>");
