@@ -77,14 +77,24 @@ type RevealTarget = Omit<SpyPickedNotification, "suggestion" | "point"> & Partia
 
 const SPY_OPEN_WAIT_MS = 15_000;
 
-/** Settles once a new Spy webview has asked for its tree: a selection made before that is lost. */
+/** Whether the Spy webview has asked for its tree: a selection made before that is lost. */
 class TreeAsked {
-  done: () => void = () => undefined;
-  private readonly asked = new Promise<void>((resolve) => { this.done = resolve; });
-  async wait(): Promise<void> {
-    let timer: NodeJS.Timeout | undefined;
-    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("The Spy view did not open in time.")), SPY_OPEN_WAIT_MS); });
-    try { await Promise.race([this.asked, late]); } finally { clearTimeout(timer); }
+  private asked = false;
+  private readonly waiting = new Set<() => void>();
+  /** A new webview starts empty. Who already waits, waits for that one: focusing the Spy can return before its view exists. */
+  restart(): void { this.asked = false; }
+  done(): void {
+    this.asked = true;
+    for (const resolve of this.waiting) resolve();
+    this.waiting.clear();
+  }
+  wait(): Promise<void> {
+    if (this.asked) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const settle = () => { clearTimeout(timer); resolve(); };
+      const timer = setTimeout(() => { this.waiting.delete(settle); reject(new Error("The Spy view did not open in time.")); }, SPY_OPEN_WAIT_MS);
+      this.waiting.add(settle);
+    });
   }
 }
 
@@ -289,7 +299,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
   private retryAttempt = 0;
   private recovering = false;
   private expandedPaths: PathSegment[][] = [];
-  private treeAsked = new TreeAsked();
+  private readonly treeAsked = new TreeAsked();
   private recoveryAttempts = new Map<string, number>();
   private recoveryFailures = new Set<string>();
   private recoveryProcess?: ManagedProcessIdentity;
@@ -453,7 +463,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
     this.viewSubscriptions.forEach((subscription) => subscription.dispose());
     this.view = view;
     this.loaded = false; // a new webview starts empty
-    this.treeAsked = new TreeAsked();
+    this.treeAsked.restart();
     if (this.tutorialActive()) this.extrasActive = true;
     const assets = vscode.Uri.joinPath(this.extensionUri, "media", "spy");
     const icons = vscode.Uri.joinPath(this.extensionUri, "media", "codicons");
@@ -515,7 +525,7 @@ export class SpyView implements vscode.WebviewViewProvider, vscode.Disposable {
       view.onDidDispose(() => {
         if (this.view !== view) return;
         this.view = undefined;
-        this.treeAsked = new TreeAsked();
+        this.treeAsked.restart();
         this.updateKeepalive();
         void this.safe(() => this.stopPick());
       }),

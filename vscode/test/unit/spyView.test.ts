@@ -2628,6 +2628,19 @@ describe("Spy view bridge", () => {
       expect(mocks.information).not.toHaveBeenCalled();
       spy.provider.dispose();
     });
+    it("waits for a Spy that opens only after it was asked for", async () => {
+      const spy = await setup(() => ({ status: "found", durationMs: 1, node: save }));
+      const finding = spy.find();
+      await vi.waitFor(() => expect(mocks.command).toHaveBeenCalledWith("wintestkit.spy.focus"));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      // The first time in a window, VS Code makes the view after the focus command has returned.
+      await spy.provider.resolveWebviewView(spy.view as unknown as vscode.WebviewView);
+      spy.receive({ type: "ready" });
+      await finding;
+      expect(spy.selected()).toEqual([expect.objectContaining({ nodeId: "save" })]);
+      expect(mocks.failure).not.toHaveBeenCalled();
+      spy.provider.dispose();
+    });
     it("keeps a loaded tree in place", async () => {
       const spy = await setup(() => ({ status: "found", durationMs: 1, node: save }));
       spy.receive({ type: "ready" });
